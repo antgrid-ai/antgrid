@@ -1,9 +1,10 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:fleather/fleather.dart';
+import 'package:flutter/material.dart'
+    show TextSelectionTheme, TextSelectionThemeData;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_tokens.dart';
 import '../../../services/clipboard_image_reader.dart';
 import '../../../util/ab_log.dart';
 import 'composer_controller.dart';
@@ -149,7 +150,8 @@ class _RichComposerState extends State<RichComposer> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.antgrid;
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
     return Stack(
       children: [
         // Fleather has no placeholder; overlay the hint while empty.
@@ -157,36 +159,39 @@ class _RichComposerState extends State<RichComposer> {
           ListenableBuilder(
             listenable: widget.controller,
             builder: (context, _) => widget.controller.isEmpty
-                ? Padding(
-                    // +space4 on top matches the paragraph block's top
-                    // VerticalSpacing (composer_theme) so the hint sits on
-                    // the same baseline as the first typed character.
-                    padding: const EdgeInsets.only(
-                      top: AbTokens.space8 + AbTokens.space4,
-                      bottom: AbTokens.space8,
-                    ),
-                    child: IgnorePointer(
-                      child: Text(
-                        widget.hintText!,
-                        style: AbTokens.sansStyle(color: colors.textMuted),
+                ? IgnorePointer(
+                    // Same body role and zero inset as the editor's first
+                    // line, so the hint sits on the baseline of the first
+                    // typed character.
+                    child: Text(
+                      widget.hintText!,
+                      style: t.typography.body.copyWith(
+                        color: c.textPlaceholder,
                       ),
                     ),
                   )
                 : const SizedBox.shrink(),
           ),
-        FleatherTheme(
-          data: buildComposerTheme(context),
-          child: FleatherEditor(
-            controller: widget.controller.fleather,
-            focusNode: _focus,
-            clipboardManager: _clipboardManager,
-            // Horizontal insets come from the parent surface; keeping them
-            // here would double the gap after the ❯ prompt marker.
-            padding: const EdgeInsets.symmetric(vertical: AbTokens.space8),
-            maxHeight: _maxEditorHeight,
-            scrollable: true,
-            expands: false,
-            textCapitalization: TextCapitalization.sentences,
+        TextSelectionTheme(
+          data: TextSelectionThemeData(
+            cursorColor: c.textPrimary,
+            selectionColor: c.highlight,
+            selectionHandleColor: c.interactive,
+          ),
+          child: FleatherTheme(
+            data: buildComposerTheme(context),
+            child: FleatherEditor(
+              controller: widget.controller.fleather,
+              focusNode: _focus,
+              clipboardManager: _clipboardManager,
+              // Insets come from the parent surface; the prompt marker beside
+              // the editor is seated against the first line's top edge.
+              padding: EdgeInsets.zero,
+              maxHeight: _maxEditorHeight,
+              scrollable: true,
+              expands: false,
+              textCapitalization: TextCapitalization.sentences,
+            ),
           ),
         ),
       ],

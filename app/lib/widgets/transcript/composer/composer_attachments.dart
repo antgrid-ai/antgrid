@@ -1,14 +1,8 @@
 import 'dart:typed_data';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_icons.dart';
-import '../../../design/ab_tokens.dart';
-import '../../../design/widgets/ab_icon_button.dart';
-import '../../../design/widgets/ab_loading.dart';
-import '../../../design/widgets/ab_progress_rule.dart';
-import '../../../design/widgets/ab_tap_target.dart';
 import '../../attach_progress.dart';
 
 enum AttachmentStatus { uploading, done, error }
@@ -70,8 +64,11 @@ String appendAttachmentPaths(String text, List<String> paths) {
   return text.isEmpty ? block : '$text\n\n$block';
 }
 
-/// Renders attachment rows above the composer's control strip. Pure widget:
-/// all mutation goes through the callbacks.
+/// Renders one FileUploader-style item per attachment above the composer's
+/// control strip. Pure widget: all mutation goes through the callbacks. Only
+/// valid inside an `AbCarbonScope`.
+///
+/// Touch density stacks full-width rows; desktop wraps fixed-width items.
 class ComposerAttachmentChips extends StatelessWidget {
   const ComposerAttachmentChips({
     super.key,
@@ -86,50 +83,200 @@ class ComposerAttachmentChips extends StatelessWidget {
   final void Function(ComposerAttachment) onRetry;
 
   /// Opens a preview. Only ever offered for an attachment the BRIDGE said it
-  /// can render ([ComposerAttachment.canPreview]) — a chip with no viewer
+  /// can render ([ComposerAttachment.canPreview]) — an item with no viewer
   /// behind it stays inert rather than opening an error.
   final void Function(ComposerAttachment)? onPreview;
 
   @override
   Widget build(BuildContext context) {
     if (attachments.isEmpty) return const SizedBox.shrink();
+    final touch = CarbonTheme.of(context).isTouch;
+    final items = [
+      for (final a in attachments)
+        _AttachmentItem(
+          attachment: a,
+          onRemove: onRemove,
+          onRetry: onRetry,
+          onPreview: a.status == AttachmentStatus.done && a.canPreview
+              ? onPreview
+              : null,
+        ),
+    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        AbTokens.space10,
-        AbTokens.space6,
-        AbTokens.space10,
+        CarbonSpacing.spacing03,
+        CarbonSpacing.spacing03,
+        CarbonSpacing.spacing03,
         0,
       ),
-      child: Wrap(
-        spacing: AbTokens.space8,
-        runSpacing: AbTokens.space4,
-        children: [
-          for (final a in attachments)
-            // Chip-sized row: the filename's type sets the height, not the
-            // retry/remove glyphs beside it.
-            AbCompactTapTargets(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _AttachmentLabel(
-                    attachment: a,
-                    onPreview: a.status == AttachmentStatus.done && a.canPreview
-                        ? onPreview
-                        : null,
-                  ),
-                  const SizedBox(width: AbTokens.space4),
-                  if (a.status == AttachmentStatus.error)
-                    AbIconButton(
-                      icon: AbIcons.refresh,
-                      tooltip: 'Retry upload',
-                      onTap: () => onRetry(a),
-                    ),
-                  AbIconButton(
-                    icon: AbIcons.close,
-                    tooltip: 'Remove attachment',
-                    onTap: () => onRemove(a),
-                  ),
+      child: touch
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) const SizedBox(height: CarbonSpacing.spacing02),
+                  items[i],
                 ],
+              ],
+            )
+          : Wrap(
+              spacing: CarbonSpacing.spacing03,
+              runSpacing: CarbonSpacing.spacing02,
+              children: [
+                for (final item in items)
+                  SizedBox(width: _kDesktopItemWidth, child: item),
+              ],
+            ),
+    );
+  }
+}
+
+class _AttachmentItem extends StatelessWidget {
+  const _AttachmentItem({
+    required this.attachment,
+    required this.onRemove,
+    required this.onRetry,
+    this.onPreview,
+  });
+
+  final ComposerAttachment attachment;
+  final void Function(ComposerAttachment) onRemove;
+  final void Function(ComposerAttachment) onRetry;
+  final void Function(ComposerAttachment)? onPreview;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
+    final a = attachment;
+    final uploading = a.status == AttachmentStatus.uploading;
+    final failed = a.status == AttachmentStatus.error;
+    final level = (CarbonLayer.of(context) + 1).clamp(1, 3);
+    final thumbnail = a.thumbnail;
+    final code = theme.typography.code;
+    final nameColor = uploading ? colors.textSecondary : colors.textPrimary;
+
+    final Widget name = failed
+        ? Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: a.fileName,
+                  style: TextStyle(color: nameColor),
+                ),
+                TextSpan(
+                  text: ' · failed',
+                  style: TextStyle(color: colors.textError),
+                ),
+              ],
+            ),
+            style: code,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          )
+        : Text(
+            uploading ? a.progress.label : a.fileName,
+            style: code.copyWith(color: nameColor),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          );
+
+    final body = Padding(
+      padding: const EdgeInsets.only(left: CarbonSpacing.spacing03),
+      child: Row(
+        children: [
+          SizedBox.square(
+            dimension: _kThumbnailExtent,
+            child: thumbnail != null
+                ? Image.memory(
+                    thumbnail,
+                    width: _kThumbnailExtent,
+                    height: _kThumbnailExtent,
+                    fit: BoxFit.cover,
+                    // The still is already decoded at its display size;
+                    // letting Flutter re-scale it on every rebuild would undo
+                    // that.
+                    filterQuality: FilterQuality.medium,
+                  )
+                : Center(
+                    child: CarbonIcon(
+                      CarbonIcons.document,
+                      color: colors.iconSecondary,
+                    ),
+                  ),
+          ),
+          const SizedBox(width: CarbonSpacing.spacing03),
+          if (failed) ...[
+            CarbonIcon(CarbonIcons.errorFilled, color: colors.supportError),
+            const SizedBox(width: CarbonSpacing.spacing02),
+          ],
+          Expanded(child: name),
+        ],
+      ),
+    );
+
+    final Widget tappable = onPreview == null
+        ? body
+        : CarbonInteraction(
+            onPressed: () => onPreview!(a),
+            label: a.fileName,
+            excludeChildSemantics: true,
+            builder: (context, state, _) => CarbonFocusRing(
+              visible: state.focusVisible,
+              child: ColoredBox(
+                color: state.pressed
+                    ? theme.layerActive(level)
+                    : state.hovered
+                    ? theme.layerHover(level)
+                    : const Color(0x00000000),
+                child: body,
+              ),
+            ),
+          );
+
+    return SizedBox(
+      height: theme.isTouch ? theme.minTarget : _kCompactItemHeight,
+      child: Stack(
+        children: [
+          Positioned.fill(child: ColoredBox(color: theme.layer(level))),
+          Row(
+            children: [
+              Expanded(child: tappable),
+              if (failed)
+                CarbonButton.iconOnly(
+                  icon: const CarbonIcon(CarbonIcons.renew),
+                  semanticLabel: 'Retry upload',
+                  onPressed: () => onRetry(a),
+                ),
+              CarbonButton.iconOnly(
+                icon: const CarbonIcon(CarbonIcons.close),
+                semanticLabel: 'Remove attachment',
+                onPressed: () => onRemove(a),
+              ),
+            ],
+          ),
+          if (uploading)
+            // Painted over the bottom edge rather than stacked below the row,
+            // so the item keeps the height it settles at.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: _kProgressExtent,
+              child: _ProgressRule(fraction: a.progress.fraction),
+            ),
+          if (failed)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: colors.supportError,
+                      width: CarbonBorders.focus,
+                    ),
+                  ),
+                ),
               ),
             ),
         ],
@@ -138,87 +285,90 @@ class ComposerAttachmentChips extends StatelessWidget {
   }
 }
 
-/// The thumbnail + filename half of a chip, tappable only when a preview
-/// actually exists behind it.
-class _AttachmentLabel extends StatelessWidget {
-  const _AttachmentLabel({required this.attachment, this.onPreview});
+/// Determinate fill over a track; an unknown [fraction] (staging, finishing)
+/// sweeps a short segment instead, so a wait of seconds never looks stalled.
+class _ProgressRule extends StatelessWidget {
+  const _ProgressRule({required this.fraction});
 
-  final ComposerAttachment attachment;
-  final void Function(ComposerAttachment)? onPreview;
+  final double? fraction;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
-    final a = attachment;
-    final thumbnail = a.thumbnail;
-    final uploading = a.status == AttachmentStatus.uploading;
-    final label = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (thumbnail != null) ...[
-          ClipRRect(
-            borderRadius: AbTokens.borderRadius3,
-            child: Image.memory(
-              thumbnail,
-              width: _kThumbnailExtent,
-              height: _kThumbnailExtent,
-              fit: BoxFit.cover,
-              // The still is already decoded at its display size; letting
-              // Flutter re-scale it on every rebuild would undo that.
-              filterQuality: FilterQuality.medium,
+    final colors = CarbonTheme.of(context).colors;
+    final f = fraction;
+    return ColoredBox(
+      color: colors.borderSubtle01,
+      child: f == null
+          ? _IndeterminateSweep(color: colors.interactive)
+          : Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: f.clamp(0.0, 1.0),
+                child: ColoredBox(
+                  color: colors.interactive,
+                  child: const SizedBox.expand(),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(width: AbTokens.space6),
-        ],
-        if (uploading) ...[
-          AbLoadingDot(size: AbTokens.dotSizeMd, color: p.accent),
-          const SizedBox(width: AbTokens.space6),
-        ],
-        Text(
-          switch (a.status) {
-            AttachmentStatus.uploading => a.progress.label,
-            AttachmentStatus.done => a.fileName,
-            AttachmentStatus.error => '${a.fileName} — failed',
-          },
-          style: AbTokens.monoStyle(
-            fontSize: AbTokens.fontXs,
-            color: switch (a.status) {
-              AttachmentStatus.error => p.error,
-              AttachmentStatus.done ||
-              AttachmentStatus.uploading => p.textSecondary,
-            },
-          ),
-        ),
-      ],
     );
-    if (uploading) {
-      // Hung below the label rather than stacked under it: the chip keeps the
-      // height it settles at, so the Wrap does not reflow when it finishes.
-      return Stack(
-        clipBehavior: Clip.none,
-        children: [
-          label,
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: -AbTokens.space4,
-            child: AbProgressRule(fraction: a.progress.fraction),
-          ),
-        ],
-      );
-    }
-    final onPreview = this.onPreview;
-    if (onPreview == null) return label;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: () => onPreview(a),
-        behavior: HitTestBehavior.opaque,
-        child: label,
+  }
+}
+
+class _IndeterminateSweep extends StatefulWidget {
+  const _IndeterminateSweep({required this.color});
+
+  final Color color;
+
+  @override
+  State<_IndeterminateSweep> createState() => _IndeterminateSweepState();
+}
+
+class _IndeterminateSweepState extends State<_IndeterminateSweep>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _kSweepPeriod,
+  )..repeat();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) => Align(
+        alignment: AlignmentDirectional(_controller.value * 2 - 1, 0),
+        child: child,
+      ),
+      child: FractionallySizedBox(
+        key: _kIndeterminateKey,
+        widthFactor: _kSweepWidthFactor,
+        child: ColoredBox(color: widget.color, child: const SizedBox.expand()),
       ),
     );
   }
 }
 
-/// Square side of a chip thumbnail, in logical pixels.
-const double _kThumbnailExtent = 18;
+/// Marks the sweeping segment so tests can tell it from a determinate fill.
+const Key _kIndeterminateKey = ValueKey('attachment-indeterminate-progress');
+
+/// Segment length as a fraction of the rule.
+const double _kSweepWidthFactor = 0.3;
+
+const Duration _kSweepPeriod = Duration(milliseconds: 1400);
+
+/// Square side of an item thumbnail, in logical pixels.
+const double _kThumbnailExtent = 32;
+
+/// Height of the upload progress bar along an item's bottom edge.
+const double _kProgressExtent = 2;
+
+/// Item height at compact density; touch uses the theme's finger target.
+const double _kCompactItemHeight = 40;
+
+/// Item width on desktop, where items wrap in a row.
+const double _kDesktopItemWidth = 240;

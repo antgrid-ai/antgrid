@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/slash_suggestions.dart';
+
+Widget _host(Widget child) => MaterialApp(
+  home: AbCarbonScope(child: Scaffold(body: child)),
+);
 
 const _commands = [
   AgentCapabilityCommand(
@@ -64,20 +69,51 @@ void main() {
   ) async {
     AgentCapabilityCommand? picked;
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SlashSuggestions(
-            commands: _commands,
-            selectedIndex: 0,
-            onPick: (c) => picked = c,
-          ),
+      _host(
+        SlashSuggestions(
+          commands: _commands,
+          selectedIndex: 0,
+          onPick: (c) => picked = c,
         ),
       ),
     );
     expect(find.text('/compact'), findsOneWidget);
     expect(find.text('/review'), findsOneWidget);
+    final name = tester.widget<Text>(find.text('/compact'));
+    expect(name.style?.fontFamily, endsWith('IBM Plex Mono'));
+    expect(find.text('Free context'), findsOneWidget);
     await tester.tap(find.text('/review'));
     expect(picked?.id, 'cmd:review');
+  });
+
+  testWidgets('long name, hint and description do not overflow at 320px', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _host(
+        SlashSuggestions(
+          commands: const [
+            AgentCapabilityCommand(
+              id: 'p',
+              name: 'pr-review-toolkit:review-pr',
+              argHint: '[pr-number] [aspects...]',
+              description: 'Comprehensive PR review using specialized agents',
+            ),
+            AgentCapabilityCommand(
+              id: 'q',
+              name: 'pr-review-toolkit:review-pr-again',
+              argHint: '[pr-number] [aspects...]',
+            ),
+          ],
+          selectedIndex: 0,
+          onPick: (_) {},
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('caps visible rows at 6', (tester) async {
@@ -86,16 +122,26 @@ void main() {
         AgentCapabilityCommand(id: 'c$i', name: 'cmd$i'),
     ];
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: SlashSuggestions(
-            commands: many,
-            selectedIndex: 0,
-            onPick: (_) {},
-          ),
-        ),
+      _host(
+        SlashSuggestions(commands: many, selectedIndex: 0, onPick: (_) {}),
       ),
     );
     expect(find.textContaining('/cmd'), findsNWidgets(6));
+  });
+
+  testWidgets('scrolls the selected row into view', (tester) async {
+    final many = [
+      for (var i = 0; i < 10; i++)
+        AgentCapabilityCommand(id: 'c$i', name: 'cmd$i'),
+    ];
+    Widget build(int selected) => _host(
+      SlashSuggestions(commands: many, selectedIndex: selected, onPick: (_) {}),
+    );
+    await tester.pumpWidget(build(0));
+    expect(find.text('/cmd9'), findsNothing);
+    await tester.pumpWidget(build(9));
+    await tester.pump();
+    expect(find.text('/cmd9'), findsOneWidget);
+    expect(find.text('/cmd0'), findsNothing);
   });
 }

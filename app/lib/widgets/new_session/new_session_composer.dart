@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
@@ -24,6 +23,7 @@ import '../../util/detached.dart';
 import '../ab_status_helpers.dart'
     show agentsCheckingCopy, agentsUnlistedCopy, sessionRefusalCopy;
 import '../carbon_confirm.dart';
+import '../composer/carbon_prompt_parts.dart';
 import 'branch_menu.dart';
 import 'branch_remote_advisory.dart';
 import 'context_picker.dart';
@@ -171,8 +171,6 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
   late final FocusNode _promptFocus;
   bool _hovered = false;
   bool _promptFocused = false;
-  /// The pointer now pressing Send, if any.
-  int? _sendPointer;
 
   @override
   void initState() {
@@ -742,7 +740,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                       ? 'Starts a terminal session — set the command in '
                             'Session settings'
                       : 'Describe a task or ask a question (optional)',
-                  prefix: _PromptMarker(
+                  prefix: CarbonPromptMarker(
                     focused: _promptFocused,
                     enabled: !isCustom,
                   ),
@@ -906,71 +904,27 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                         if (progress != null && progress.isCancellable)
                           KeyedSubtree(
                             key: const Key('new-session-stop-button'),
-                            child: labelledSend
-                                ? CarbonButton(
-                                    key: const Key('new-session-send-button'),
-                                    label: 'Stop',
-                                    kind: CarbonButtonKind.danger,
-                                    icon: const CarbonIcon(
-                                      CarbonIcons.stopFilled,
-                                    ),
-                                    semanticLabel: 'Stop starting session',
-                                    maxLines: 1,
-                                    onPressed: () => ref
-                                        .read(
-                                          newSessionStartProgressProvider
-                                              .notifier,
-                                        )
-                                        .requestCancel(),
-                                  ).reservingWidthOf(stop: false)
-                                : CarbonButton.iconOnly(
-                                    key: const Key('new-session-send-button'),
-                                    kind: CarbonButtonKind.danger,
-                                    icon: const CarbonIcon(
-                                      CarbonIcons.stopFilled,
-                                    ),
-                                    semanticLabel: 'Stop starting session',
-                                    onPressed: () => ref
-                                        .read(
-                                          newSessionStartProgressProvider
-                                              .notifier,
-                                        )
-                                        .requestCancel(),
-                                  ),
+                            child: CarbonComposerStopKey(
+                              buttonKey: const Key('new-session-send-button'),
+                              label: labelledSend ? 'Stop' : null,
+                              semanticLabel: 'Stop starting session',
+                              onPressed: () => ref
+                                  .read(newSessionStartProgressProvider.notifier)
+                                  .requestCancel(),
+                            ),
                           )
                         else
-                          Listener(
-                            onPointerDown: (event) =>
-                                _sendPointer = event.pointer,
-                            onPointerUp: (_) => _forgetSendPress(),
-                            onPointerCancel: (_) => _forgetSendPress(),
-                            child: labelledSend
-                                ? CarbonButton(
-                                    key: const Key('new-session-send-button'),
-                                    label: 'Start',
-                                    kind: CarbonButtonKind.primary,
-                                    icon: const CarbonIcon(CarbonIcons.send),
-                                    semanticLabel: 'Start session',
-                                    busy: starting,
-                                    maxLines: 1,
-                                    // Kept live while busy so the key keeps
-                                    // its primary fill — working, not off;
-                                    // `busy` swallows the press.
-                                    onPressed: canSend
-                                        ? _onSendPressed
-                                        : (starting ? _noop : null),
-                                  ).reservingWidthOf(stop: true)
-                                : CarbonButton.iconOnly(
-                                    key: const Key('new-session-send-button'),
-                                    kind: CarbonButtonKind.primary,
-                                    icon: const CarbonIcon(CarbonIcons.send),
-                                    semanticLabel: 'Start session',
-                                    busy: starting,
-                                    // As above: live while busy.
-                                    onPressed: canSend
-                                        ? _onSendPressed
-                                        : (starting ? _noop : null),
-                                  ),
+                          CarbonComposerSendKey(
+                            buttonKey: const Key('new-session-send-button'),
+                            label: labelledSend ? 'Start' : null,
+                            semanticLabel: 'Start session',
+                            busy: starting,
+                            // Kept live while busy so the key keeps its
+                            // primary fill — working, not off; `busy`
+                            // swallows the press.
+                            onPressed: canSend
+                                ? _onSendPressed
+                                : (starting ? _noop : null),
                           ),
                       ],
                     );
@@ -984,22 +938,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     );
   }
 
-  /// Cleared after the release has been delivered: the tap that reads it
-  /// fires later in the same dispatch.
-  void _forgetSendPress() => scheduleMicrotask(() => _sendPointer = null);
-
-  /// A popup closes on the press of a tap outside it and passes the tap on, so
-  /// the tap that only meant to dismiss a picker would otherwise also start
-  /// the session, with whatever the user was about to change unchanged. Asked
-  /// of the popup itself rather than inferred from the route: the app shell
-  /// holds the route's pop for its own back handling, so "the route cannot
-  /// pop" says nothing about whether a picker was open.
   void _onSendPressed() {
-    final pointer = _sendPointer;
-    _sendPointer = null;
-    if (pointer != null && CarbonAnchoredPopup.dismissedByPointer(pointer)) {
-      return;
-    }
     detached('new-session', 'start session', _submit);
   }
 
@@ -1014,76 +953,6 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
 }
 
 void _noop() {}
-
-extension on CarbonButton {
-  /// Lays this labelled send key over an invisible, inert copy of the other
-  /// one ([stop] picks which), so the slot is as wide as the wider of Start and
-  /// Stop at whatever font and scale is in use, and the key keeps one width
-  /// when a start begins and again when it passes the cancel boundary.
-  Widget reservingWidthOf({required bool stop}) => Stack(
-    alignment: AlignmentDirectional.centerEnd,
-    children: [
-      Visibility(
-        visible: false,
-        maintainSize: true,
-        maintainAnimation: true,
-        maintainState: true,
-        child: CarbonButton(
-          label: stop ? 'Stop' : 'Start',
-          kind: stop ? CarbonButtonKind.danger : CarbonButtonKind.primary,
-          icon: CarbonIcon(stop ? CarbonIcons.stopFilled : CarbonIcons.send),
-          maxLines: 1,
-        ),
-      ),
-      this,
-    ],
-  );
-}
-
-/// The shell-prompt marker before the editable: the terminal-native "type
-/// here" affordance, lit while the prompt has focus.
-/// The app's bundled mono family, which carries the prompt marker's glyph.
-const String _promptMarkerFallback = 'JetBrains Mono NL';
-
-class _PromptMarker extends StatelessWidget {
-  const _PromptMarker({required this.focused, required this.enabled});
-
-  final bool focused;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    final c = t.colors;
-    final code = t.typography.code;
-    double lineHeight(TextStyle s) => (s.fontSize ?? 0) * (s.height ?? 1);
-    // Seats the marker on the first line of the prompt, whose text is body
-    // sized, however the density sizes the two.
-    final top = math.max(
-      0.0,
-      (lineHeight(t.typography.body) - lineHeight(code)) / 2,
-    );
-    return Padding(
-      padding: EdgeInsetsDirectional.only(
-        top: top,
-        end: CarbonSpacing.spacing03,
-      ),
-      child: Text(
-        '❯',
-        style: code.copyWith(
-          // IBM Plex Mono has no U+276F; without a named fallback the platform
-          // substitutes whatever font has it, or draws a missing-glyph box.
-          fontFamilyFallback: const [_promptMarkerFallback],
-          color: !enabled
-              ? c.iconDisabled
-              : focused
-              ? c.interactive
-              : c.iconSecondary,
-        ),
-      ),
-    );
-  }
-}
 
 /// The phase of a running start: a spinner and one ellipsized line, announced
 /// as it changes.

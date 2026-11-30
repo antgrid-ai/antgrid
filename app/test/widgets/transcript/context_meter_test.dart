@@ -1,11 +1,39 @@
-import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/ab_colors.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/context_meter.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
 
-Future<void> _pump(WidgetTester tester, Widget child) {
-  return tester.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+import '../../helpers/carbon_guard.dart';
+
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  CarbonDensity density = CarbonDensity.compact,
+}) {
+  return tester.pumpWidget(
+    MaterialApp(
+      theme: ThemeData.dark(),
+      home: AbCarbonScope(
+        density: density,
+        child: Scaffold(
+          body: Align(alignment: Alignment.topLeft, child: child),
+        ),
+      ),
+    ),
+  );
+}
+
+Finder get _ring => find.descendant(
+  of: find.byType(ContextMeter),
+  matching: find.byType(CustomPaint),
+);
+
+/// The breakdown the tooltip shows once the meter has been tapped.
+Future<void> _openBreakdown(WidgetTester tester) async {
+  await tester.tap(find.byType(ContextMeter));
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -17,13 +45,8 @@ void main() {
       );
       await _pump(tester, const ContextMeter(usage: usage));
 
-      expect(
-        find.descendant(
-          of: find.byType(ContextMeter),
-          matching: find.byType(CustomPaint),
-        ),
-        findsNothing,
-      );
+      expect(_ring, findsNothing);
+      expect(find.byType(CarbonTooltip), findsNothing);
     });
 
     testWidgets('renders an empty ring with –% when occupancy is unknown', (
@@ -35,19 +58,11 @@ void main() {
       );
       await _pump(tester, const ContextMeter(usage: usage));
 
-      expect(
-        find.descendant(
-          of: find.byType(ContextMeter),
-          matching: find.byType(CustomPaint),
-        ),
-        findsOneWidget,
-      );
+      expect(_ring, findsOneWidget);
       expect(find.text('–%'), findsOneWidget);
 
-      await tester.tap(find.byType(GestureDetector));
-      await tester.pumpAndSettle();
+      await _openBreakdown(tester);
 
-      expect(find.text('CONTEXT · –%'), findsOneWidget);
       expect(find.text('— / 195.0k tokens'), findsOneWidget);
       expect(find.textContaining('free'), findsNothing);
     });
@@ -69,13 +84,7 @@ void main() {
       );
       await _pump(tester, const ContextMeter(usage: usage));
 
-      expect(
-        find.descendant(
-          of: find.byType(ContextMeter),
-          matching: find.byType(CustomPaint),
-        ),
-        findsNothing,
-      );
+      expect(_ring, findsNothing);
     });
 
     testWidgets('45% usage paints and exposes 45%', (tester) async {
@@ -85,17 +94,36 @@ void main() {
       );
       await _pump(tester, const ContextMeter(usage: usage));
 
-      expect(
-        find.descendant(
-          of: find.byType(ContextMeter),
-          matching: find.byType(CustomPaint),
-        ),
-        findsOneWidget,
-      );
+      expect(_ring, findsOneWidget);
       expect(find.bySemanticsLabel('45%'), findsOneWidget);
     });
 
-    testWidgets('tap opens popover with tokens and input/output/cache lines', (
+    testWidgets('the semantics node carries the breakdown as its tooltip', (
+      tester,
+    ) async {
+      const usage = AgentUsage(
+        total: AgentTokenUsage(totalTokens: 87750),
+        contextWindow: 195000,
+      );
+      final handle = tester.ensureSemantics();
+      await _pump(tester, const ContextMeter(usage: usage));
+
+      final node = tester.getSemantics(find.bySemanticsLabel('45%'));
+      expect(node.tooltip, contains('tokens'));
+      handle.dispose();
+    });
+
+    testWidgets('holds no Ab widget', (tester) async {
+      const usage = AgentUsage(
+        total: AgentTokenUsage(totalTokens: 87750),
+        contextWindow: 195000,
+      );
+      await _pump(tester, const ContextMeter(usage: usage));
+
+      expect(abWidgetsInScope(tester), isEmpty);
+    });
+
+    testWidgets('a tooltip carries tokens and input/output/cache lines', (
       tester,
     ) async {
       const usage = AgentUsage(
@@ -109,17 +137,22 @@ void main() {
       );
       await _pump(tester, const ContextMeter(usage: usage));
 
-      await tester.tap(find.byType(GestureDetector));
-      await tester.pumpAndSettle();
+      expect(find.byType(CarbonTooltip), findsOneWidget);
+      await _openBreakdown(tester);
 
-      expect(find.text('87.4k / 195.0k tokens'), findsOneWidget);
-      expect(find.text('107.6k free'), findsOneWidget);
-      expect(find.text('input 60.0k'), findsOneWidget);
-      expect(find.text('output 27.4k'), findsOneWidget);
-      expect(find.text('cache read 12.0k'), findsOneWidget);
+      expect(
+        find.text(
+          '87.4k / 195.0k tokens\n'
+          'input 60.0k\n'
+          'output 27.4k\n'
+          'cache read 12.0k\n'
+          '107.6k free',
+        ),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('popover clamps free tokens to zero when usage is over cap', (
+    testWidgets('the breakdown clamps free tokens to zero over the cap', (
       tester,
     ) async {
       const usage = AgentUsage(
@@ -127,12 +160,29 @@ void main() {
         contextWindow: 200000,
       );
       await _pump(tester, const ContextMeter(usage: usage));
+      await _openBreakdown(tester);
 
-      await tester.tap(find.byType(GestureDetector));
-      await tester.pumpAndSettle();
+      expect(find.textContaining('\n0 free'), findsOneWidget);
+      expect(find.textContaining('-50.0k free'), findsNothing);
+    });
 
-      expect(find.text('0 free'), findsOneWidget);
-      expect(find.text('-50.0k free'), findsNothing);
+    testWidgets('is at least the touch target high on touch density', (
+      tester,
+    ) async {
+      const usage = AgentUsage(
+        total: AgentTokenUsage(totalTokens: 87750),
+        contextWindow: 195000,
+      );
+      await _pump(
+        tester,
+        const ContextMeter(usage: usage),
+        density: CarbonDensity.touch,
+      );
+
+      expect(
+        tester.getSize(find.byType(ContextMeter)).height,
+        greaterThanOrEqualTo(44),
+      );
     });
 
     // codex's `total` is a running sum across every API round-trip in the
@@ -169,27 +219,26 @@ void main() {
   });
 
   group('MeterPainter', () {
-    testWidgets('uses accent below 50%, warning 50-90%, error above 90%', (
+    testWidgets('uses interactive below 50%, warning 50-90%, error above 90%', (
       tester,
     ) async {
-      late AbColors colors;
+      late CarbonColors colors;
       await _pump(
         tester,
         Builder(
           builder: (context) {
-            colors = context.antgrid;
+            colors = CarbonTheme.of(context).colors;
             return const SizedBox.shrink();
           },
         ),
       );
 
-      final low = MeterPainter(fraction: 0.45, colors: colors);
-      final mid = MeterPainter(fraction: 0.7, colors: colors);
-      final high = MeterPainter(fraction: 0.95, colors: colors);
+      MeterPainter at(double fraction) =>
+          MeterPainter(fraction: fraction, colors: colors, track: Colors.grey);
 
-      expect(low.color, colors.accent);
-      expect(mid.color, colors.warning);
-      expect(high.color, colors.error);
+      expect(at(0.45).color, colors.interactive);
+      expect(at(0.7).color, colors.supportWarning);
+      expect(at(0.95).color, colors.supportError);
     });
   });
 }

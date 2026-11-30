@@ -1,7 +1,6 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../design/ab_colors.dart';
-import '../../design/ab_tokens.dart';
 import '../../models/agent_event.dart';
 import 'suggestion_panel.dart';
 
@@ -70,38 +69,42 @@ class SlashSuggestions extends StatelessWidget {
     AgentCapabilityCommand c,
     bool selected,
   ) {
-    final colors = context.antgrid;
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
+    // textHelper falls below AA contrast on the selected row's fill.
+    final quiet = selected ? colors.textSecondary : colors.textHelper;
     return Row(
       children: [
-        Text(
-          '/${c.name}',
-          style: AbTokens.monoStyle(
-            fontSize: AbTokens.fontSm,
-            color: selected ? colors.textPrimary : colors.textSecondary,
+        Flexible(
+          child: Text(
+            '/${c.name}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.typography.code.copyWith(
+              color: selected ? colors.textPrimary : colors.textSecondary,
+            ),
           ),
         ),
         if (c.argHint != null) ...[
-          const SizedBox(width: AbTokens.space4),
-          Text(
-            c.argHint!,
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontXs,
-              color: colors.textMuted,
+          const SizedBox(width: CarbonSpacing.spacing02),
+          Flexible(
+            child: Text(
+              c.argHint!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.typography.code.copyWith(color: quiet),
             ),
           ),
         ],
         if (c.description != null) ...[
-          const SizedBox(width: AbTokens.space8),
+          const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: Text(
               c.description!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.end,
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: colors.textMuted,
-              ),
+              style: theme.typography.helper.copyWith(color: quiet),
             ),
           ),
         ],
