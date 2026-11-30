@@ -13,6 +13,7 @@ import 'package:path/path.dart' as path;
 import '../services/bounded_http_request.dart';
 import '../services/keychain_device_store.dart';
 import '../services/license_token_minter.dart';
+import '../util/ab_log.dart';
 
 Future<void>? _bundledIrohInitialization;
 
@@ -180,6 +181,8 @@ class PeerRuntime implements PeerConnector {
   Future<void>? _preparing;
   Future<NativeEndpointOwner>? _native;
   NativeEndpointOwner? _nativeOwner;
+  final Set<Future<void>> _unsettledCloses = {};
+  DateTime? _recycledAt;
   void Function()? _retireInitialization;
   String? _nativeRelayPolicy;
   Future<bool>? _resuming;
@@ -374,6 +377,28 @@ class PeerRuntime implements PeerConnector {
     );
   }
 
+  /// Makes the next dial bind a fresh native endpoint in place of this one.
+  ///
+  /// The endpoint is the only dial state an app restart replaces that a ladder
+  /// restart keeps, and nothing tells it the network changed (the binding has
+  /// no network-change hook), so a manual retry offers the same reset. It
+  /// serves every machine on the account: the caller recycles only when none
+  /// of them is connected.
+  void recycleEndpoint() {
+    if (_disposed || _native == null) return;
+    // One refresh gesture retries every machine concurrently; a second recycle
+    // inside the init window would close the endpoint the first one's dial is
+    // still climbing on.
+    final now = DateTime.now();
+    final last = _recycledAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 30)) {
+      return;
+    }
+    _recycledAt = now;
+    AbLog.info('PeerRuntime', 'recycling the native endpoint');
+    _nativeRelayPolicy = null;
+  }
+
   Future<PeerDial> _nativeDial(List<String> relayUrls) async =>
       (await _nativeFor(relayUrls)).dial;
 
@@ -399,7 +424,23 @@ class PeerRuntime implements PeerConnector {
             try {
               previousOwner = await previous;
             } catch (_) {}
-            if (previousOwner != null) await _closeOwner(previousOwner);
+            if (previousOwner != null) {
+              // The endpoint being replaced may be the wedged one, whose close
+              // never settles; the fresh endpoint must not wait on it, or
+              // every later dial joins this initialization until it times out.
+              // Still tracked after the wait gives up, so dispose() cannot
+              // report the endpoint destroyed while this close is unsettled.
+              final closing = _closeOwner(
+                previousOwner,
+              ).catchError((Object _) {});
+              _unsettledCloses.add(closing);
+              unawaited(
+                closing.whenComplete(() => _unsettledCloses.remove(closing)),
+              );
+              try {
+                await closing.timeout(const Duration(seconds: 5));
+              } on TimeoutException catch (_) {}
+            }
           }
           if (_disposed) {
             throw const PeerConnectionFailure('DISPOSED', terminal: true);
@@ -487,23 +528,35 @@ class PeerRuntime implements PeerConnector {
         owner = _nativeOwner;
       }
     }
-    if (owner == null) return true;
+    if (owner == null) return _replacedEndpointsClosed();
 
     final graceful = _closeOwner(owner);
     try {
       await graceful.timeout(const Duration(seconds: 5));
-      return true;
+      return await _replacedEndpointsClosed();
     } on TimeoutException {
       try {
         await Future.wait<void>([
           graceful,
           _closeOwner(owner),
         ]).timeout(const Duration(seconds: 5));
-        return true;
+        return await _replacedEndpointsClosed();
       } catch (_) {
         return false;
       }
     } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _replacedEndpointsClosed() async {
+    if (_unsettledCloses.isEmpty) return true;
+    try {
+      await Future.wait<void>(
+        _unsettledCloses.toList(),
+      ).timeout(const Duration(seconds: 5));
+      return true;
+    } on TimeoutException {
       return false;
     }
   }

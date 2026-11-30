@@ -16,6 +16,7 @@ import 'drawer_expansion.dart';
 import 'eager_control_planes.dart';
 import 'memory_surface.dart' show memoryTargetProvider;
 import 'new_session_picker.dart';
+import 'peer_runtime.dart' show peerRuntimeProvider;
 import 'provider_retry.dart';
 import 'relay_connection.dart';
 import 'ui_attention_providers.dart';
@@ -294,8 +295,12 @@ Future<void> retryMachineControlPlane(RefreshRef ref, String uuid) async {
         .read(controlPlaneClientForProvider(uuid).future)
         .timeout(_kRefreshDialWait);
     if (client != null) {
-      await _probeAndReconcile(client);
-      return;
+      if (await client.refresh()) return;
+      client.clearAdvert();
+      // A client can outlive its session: with no session under it the probe
+      // can only ever fail, and returning here would leave a stalled ladder
+      // exactly as the gesture found it.
+      if (client.transport.isEstablished) return;
     }
   } catch (_) {
     // Fall through to a fresh connection attempt below.
@@ -310,6 +315,13 @@ Future<void> retryMachineControlPlane(RefreshRef ref, String uuid) async {
   // for its fresh attempt. Restarted, never released: the machine is still
   // wanted, and a release would strand every open project bound to it.
   if (relayManager.peek(uuid)?.supervisor?.status is! Connected) {
+    // The ladder restart keeps the account's native endpoint; an app restart
+    // does not, and after a network loss that is the difference between
+    // reconnecting and not. Shared by every machine, so it is replaced only
+    // while none of them has a connection to lose.
+    if (!relayManager.anyConnected && ref.exists(peerRuntimeProvider)) {
+      ref.read(peerRuntimeProvider).value?.recycleEndpoint();
+    }
     await relayManager.restart(uuid);
   }
   invalidateControlPlaneProviders(ref, uuid);
