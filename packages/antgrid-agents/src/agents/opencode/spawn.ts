@@ -5,8 +5,8 @@ import { normalizeMessage, OpencodeV2Events } from "./v2-events";
 
 // A location's plugins settle in about a second after it boots; this waits up
 // to five, OpenCode's own bound for the same wait.
-const REGISTRY_POLLS = 50;
-const REGISTRY_POLL_MS = 100;
+const REGISTRY_POLLS = 200;
+const REGISTRY_POLL_MS = 25;
 
 /**
  * Resolves once a location has loaded its registries.
@@ -66,11 +66,11 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
     const model: ModelRef = { ...current, ...(selection.variant ? { variant: selection.variant } : {}) };
     await client.session.switchModel({ sessionID, model }, request);
   };
-  // A slow load still leaves the session usable, only without those pickers.
+  // A failed readiness poll skips the wait, never the list, and the next list
+  // polls again.
   let registries: Promise<void> | undefined;
-  const registriesLoaded = () => registries ??= locationRegistriesLoaded(client, location, request).catch((error) => {
+  const registriesLoaded = () => registries ??= locationRegistriesLoaded(client, location, request).catch(() => {
     registries = undefined;
-    throw error;
   });
 
   const like: OpencodeClientLike = {
@@ -101,16 +101,15 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
       await client.session.prompt({ sessionID, text }, request);
     },
     listCommands: async () => {
-      // A readiness poll that fails only skips the wait, never the list.
-      await registriesLoaded().catch(() => {});
+      await registriesLoaded();
       return (await client.command.list({ location }, request)).data;
     },
     listAgents: async () => {
-      await registriesLoaded().catch(() => {});
+      await registriesLoaded();
       return (await client.agent.list({ location }, request)).data.map((agent) => ({ ...agent, name: agent.id }));
     },
     listProviders: async () => {
-      await registriesLoaded().catch(() => {});
+      await registriesLoaded();
       const [providers, models] = await Promise.all([
         client.provider.list({ location }, request), client.model.list({ location }, request),
       ]);

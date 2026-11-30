@@ -6,7 +6,7 @@ import type { NamingModelProbe } from "../types";
 import { startOpencodeServer } from "./server";
 import { locationRegistriesLoaded } from "./spawn";
 
-/** Covers the server's start, its plugins settling and the three reads. */
+/** Bounds the whole probe; the server's own start keeps its shorter timeout. */
 const NAMING_PROBE_TIMEOUT_MS = 20_000;
 
 /**
@@ -40,7 +40,7 @@ const NAMING_PROBE_TIMEOUT_MS = 20_000;
 export async function resolveOpencodeNamingModel(probe: NamingModelProbe): Promise<string | undefined> {
   const { command, cwd, env, spawn } = probe.launch;
   const signal = AbortSignal.timeout(NAMING_PROBE_TIMEOUT_MS);
-  const server = await startOpencodeServer({ command, cwd, env, spawn, signal, timeoutMs: NAMING_PROBE_TIMEOUT_MS });
+  const server = await startOpencodeServer({ command, cwd, env, spawn, signal });
   try {
     const client = OpenCode.make({ baseUrl: server.url, headers: server.headers });
     const location = { directory: cwd };

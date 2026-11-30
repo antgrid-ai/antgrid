@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { OpenCodeEvent } from "@opencode/client";
 import { normalizeMessage, OpencodeV2Events } from "../src/agents/opencode/v2-events";
 import { connectOpencode } from "../src/agents/opencode/spawn";
+import { BUILTIN_PLUGIN, locatedIn } from "./fixtures/opencode-serve";
 import { prepareOpencodeTerminal } from "../src/agents/opencode/terminal";
 import { opencodeUpgradeArgs, requireOpencodeV2 } from "../src/agents/opencode/version";
 import { createAgentRunScope } from "../src/run-scope";
@@ -114,8 +115,7 @@ test("V2 client preserves native defaults, paginates history and reverts without
 
 const registryAgents = ["build", "plan", "general", "title"].map((id) => ({ id, name: id, mode: id === "general" ? "subagent" : "primary",
   hidden: id === "title", permissions: [], request: { settings: {}, headers: {}, body: {} } }));
-const builtinPlugin = { id: "opencode.tool.input.repair", source: { type: "builtin" }, features: { server: true }, state: { status: "active" } };
-const located = (data: unknown) => Response.json({ location: { directory: "/checkout" }, data });
+const located = locatedIn("/checkout");
 
 // 2.2.7 and 2.3.x answer agent.list with no agents for the first few hundred
 // milliseconds after a location boots, and command.list with no commands until
@@ -127,7 +127,7 @@ test("V2 client waits for the location's agents and commands before listing them
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
     const loaded = ++requests > 4;
-    if (path === "/api/plugin") return located(loaded ? [builtinPlugin] : []);
+    if (path === "/api/plugin") return located(loaded ? [BUILTIN_PLUGIN] : []);
     if (path === "/api/agent") return located(loaded ? registryAgents : []);
     if (path === "/api/command") return located(loaded ? commands : []);
     return new Response(null, { status: 404 });
@@ -155,7 +155,7 @@ test("V2 client waits for the location's plugins before listing models and comma
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
     const settled = pluginRequests > 3;
-    if (path === "/api/plugin") return located(++pluginRequests > 3 ? [builtinPlugin] : []);
+    if (path === "/api/plugin") return located(++pluginRequests > 3 ? [BUILTIN_PLUGIN] : []);
     if (path === "/api/agent") return located(registryAgents);
     if (path === "/api/command") return located(settled ? [...builtin, { name: "automation", description: "automation fixture" }] : builtin);
     if (path === "/api/provider") return located(settled ? [provider] : []);

@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { withAgentHost, type AgentHostServices, type AgentLogger } from "../src/host";
 import type { NamingModelProbe } from "../src/agents/types";
+import { BUILTIN_PLUGIN, commandLine, fakeServeProcess, locatedIn } from "./fixtures/opencode-serve";
+import { withEnv } from "./fixtures/with-env";
 import {
   parseVerboseModels, resolveOpencodeNamingModel, resolveOpencodeV1FamilyNamingModel, smallModelFor, type OpencodeModel,
 } from "../src/agents/opencode/naming-model";
@@ -229,7 +231,6 @@ function v2Agent(id: string, model?: Record<string, string>) {
 
 const V2_AGENTS = ["build", "plan", "general", "explore", "compaction", "title", "summary"].map((id) => v2Agent(id));
 const FREE_MODEL = v2Model("opencode", "big-pickle", "big-pickle");
-const BUILTIN_PLUGIN = { id: "opencode.tool.input.repair", source: { type: "builtin" }, features: { server: true }, state: { status: "active" } };
 
 const log: AgentLogger = { child: () => log, debug() {}, info() {}, warn() {}, error() {} };
 const host: AgentHostServices = {
@@ -242,42 +243,34 @@ function v2Probe(opts: {
   agents?: unknown[]; defaultModel?: Record<string, unknown>; models?: unknown[]; fail?: string; settleAfter?: number;
 }) {
   const settleAfter = opts.settleAfter ?? 2;
+  const located = locatedIn(LOCATION.directory);
   let pluginPolls = 0;
-  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+  const fetch = (request: Request) => {
     const path = new URL(request.url).pathname;
     if (path === opts.fail) return new Response("fault", { status: 500 });
     const settled = pluginPolls >= settleAfter;
-    const located = (data: unknown) => Response.json({ location: LOCATION, data });
     if (path === "/api/info") return Response.json({ version: "2.4.3" });
     if (path === "/api/plugin") return located(++pluginPolls > settleAfter ? [BUILTIN_PLUGIN] : []);
     if (path === "/api/agent") return located(opts.agents ?? V2_AGENTS);
     if (path === "/api/model/default") return located(settled ? opts.defaultModel ?? null : FREE_MODEL);
     if (path === "/api/model") return located(settled ? opts.models ?? [] : [FREE_MODEL]);
     return new Response(null, { status: 404 });
-  } });
-  const runs: string[][] = [];
+  };
   const spawned: Array<{ cmd: string[]; env: Record<string, string> }> = [];
   let stopped = false;
   const spawn = ((cmd: string[], options: { env: Record<string, string> }) => {
     spawned.push({ cmd, env: options.env });
-    let exit!: (code: number) => void;
-    return {
-      stdout: new Response(`opencode server listening on ${server.url.origin}\n`).body,
-      stderr: new Response("").body,
-      exited: new Promise<number>((resolve) => { exit = resolve; }),
-      kill() { stopped = true; void server.stop(true); exit(0); },
-    };
+    return fakeServeProcess(fetch, () => { stopped = true; });
   }) as unknown as typeof Bun.spawn;
   const probe: NamingModelProbe = {
-    async run(args) { runs.push(args); return undefined; },
+    async run() { throw new Error("OpenCode 2 is asked through a server, never a one-shot command"); },
     async readText() { return undefined; },
     launch: { command: "opencode", cwd: LOCATION.directory, env: { OPENCODE_DB: ":memory:" }, spawn },
   };
-  return { probe, runs, spawned, stopped: () => stopped };
+  return { probe, spawned, stopped: () => stopped };
 }
 
-const resolveV2 = (opts: Parameters<typeof v2Probe>[0]) =>
-  withAgentHost(host, () => resolveOpencodeNamingModel(v2Probe(opts).probe));
+const resolveV2 = (fake: ReturnType<typeof v2Probe>) => withAgentHost(host, () => resolveOpencodeNamingModel(fake.probe));
 
 const SMOKE = [
   v2Model("smoke", "big"),
@@ -291,35 +284,28 @@ describe("resolveOpencodeNamingModel (OpenCode 2)", () => {
   // settle, with an empty catalog and no default; without --standalone it
   // starts the user's background service with this probe's OPENCODE_DB=:memory:.
   test("asks a private serve with the naming spawn's env, and stops it", async () => {
-    process.env.ANTGRID_TERMINAL_ID = "term-1";
-    try {
-      const fake = v2Probe({ defaultModel: SMOKE[0], models: SMOKE });
-      expect(await withAgentHost(host, () => resolveOpencodeNamingModel(fake.probe))).toBe("smoke/flash");
-      expect(fake.runs).toEqual([]);
-      expect(fake.spawned.length).toBe(1);
-      // Windows carries a quoted command line in ANTGRID_CMDLINE through cmd.exe.
-      const { cmd, env } = fake.spawned[0]!;
-      expect([...cmd, env.ANTGRID_CMDLINE ?? ""].join(" ")).toMatch(/\bserve\W+--hostname\W+127\.0\.0\.1\b/);
-      expect(env.OPENCODE_DB).toBe(":memory:");
-      expect("ANTGRID_TERMINAL_ID" in env).toBe(false);
-      expect(fake.stopped()).toBe(true);
-    } finally {
-      delete process.env.ANTGRID_TERMINAL_ID;
-    }
+    const fake = v2Probe({ defaultModel: SMOKE[0], models: SMOKE });
+    expect(await withEnv("ANTGRID_TERMINAL_ID", "term-1", () => resolveV2(fake))).toBe("smoke/flash");
+    expect(fake.spawned.length).toBe(1);
+    const { cmd, env } = fake.spawned[0]!;
+    expect(commandLine(cmd, env)).toMatch(/\bserve\W+--hostname\W+127\.0\.0\.1\b/);
+    expect(env.OPENCODE_DB).toBe(":memory:");
+    expect("ANTGRID_TERMINAL_ID" in env).toBe(false);
+    expect(fake.stopped()).toBe(true);
   });
 
   test("waits for the plugins to settle before reading the catalog and default", async () => {
-    expect(await resolveV2({ defaultModel: SMOKE[0], models: SMOKE, settleAfter: 6 })).toBe("smoke/flash");
+    expect(await resolveV2(v2Probe({ defaultModel: SMOKE[0], models: SMOKE, settleAfter: 6 }))).toBe("smoke/flash");
   });
 
   test("a failed read rejects and still stops the server", async () => {
     const fake = v2Probe({ defaultModel: SMOKE[0], models: SMOKE, fail: "/api/model" });
-    await expect(withAgentHost(host, () => resolveOpencodeNamingModel(fake.probe))).rejects.toThrow();
+    await expect(resolveV2(fake)).rejects.toThrow();
     expect(fake.stopped()).toBe(true);
   });
 
   test("the default model's provider names with its first small-family model", async () => {
-    expect(await resolveV2({ defaultModel: SMOKE[0], models: SMOKE })).toBe("smoke/flash");
+    expect(await resolveV2(v2Probe({ defaultModel: SMOKE[0], models: SMOKE }))).toBe("smoke/flash");
   });
 
   test("families rank gpt-luna, gemini-flash-lite, gemini-flash, claude-haiku; catalog order breaks ties", async () => {
@@ -327,9 +313,9 @@ describe("resolveOpencodeNamingModel (OpenCode 2)", () => {
       v2Model("p", "haiku", "claude-haiku"), v2Model("p", "flash", "gemini-flash"),
       v2Model("p", "lite-old", "gemini-flash-lite"), v2Model("p", "lite-new", "gemini-flash-lite"),
     ];
-    expect(await resolveV2({ defaultModel: v2Model("p", "main"), models })).toBe("p/lite-old");
+    expect(await resolveV2(v2Probe({ defaultModel: v2Model("p", "main"), models }))).toBe("p/lite-old");
     const luna = [...models, v2Model("p", "luna", "gpt-luna")];
-    expect(await resolveV2({ defaultModel: v2Model("p", "main"), models: luna })).toBe("p/luna");
+    expect(await resolveV2(v2Probe({ defaultModel: v2Model("p", "main"), models: luna }))).toBe("p/luna");
   });
 
   test("inactive and non-text models are not small-model candidates", async () => {
@@ -338,7 +324,7 @@ describe("resolveOpencodeNamingModel (OpenCode 2)", () => {
       v2Model("p", "speech", "gemini-flash", { capabilities: { tools: false, input: ["audio"], output: ["audio"] } }),
       v2Model("p", "haiku", "claude-haiku"),
     ];
-    expect(await resolveV2({ defaultModel: v2Model("p", "main"), models })).toBe("p/haiku");
+    expect(await resolveV2(v2Probe({ defaultModel: v2Model("p", "main"), models }))).toBe("p/haiku");
   });
 
   // 2.2.6 `run --model smoke/tiny#low` ran on that variant; `#nope` failed the
@@ -347,23 +333,23 @@ describe("resolveOpencodeNamingModel (OpenCode 2)", () => {
     const titled = (model: Record<string, string>) => [...V2_AGENTS.filter((agent) => agent.id !== "title"), v2Agent("title", model)];
     const models = [...SMOKE, v2Model("other", "sol", "gpt-sol", { variants: [{ id: "low", settings: { reasoningEffort: "low" } }] })];
     const agents = titled({ providerID: "other", id: "sol", variant: "low" });
-    expect(await resolveV2({ agents, defaultModel: SMOKE[0], models })).toBe("other/sol#low");
-    expect(await resolveV2({ agents: titled({ providerID: "other", id: "sol" }), defaultModel: SMOKE[0], models }))
+    expect(await resolveV2(v2Probe({ agents, defaultModel: SMOKE[0], models }))).toBe("other/sol#low");
+    expect(await resolveV2(v2Probe({ agents: titled({ providerID: "other", id: "sol" }), defaultModel: SMOKE[0], models })))
       .toBe("other/sol");
-    expect(await resolveV2({
+    expect(await resolveV2(v2Probe({
       agents: titled({ providerID: "other", id: "sol", variant: "max" }), defaultModel: SMOKE[0], models,
-    })).toBeUndefined();
+    }))).toBeUndefined();
     const unknown = [...V2_AGENTS.filter((agent) => agent.id !== "title"), v2Agent("title", { providerID: "other", id: "gone" })];
-    expect(await resolveV2({ agents: unknown, defaultModel: SMOKE[0], models: SMOKE })).toBeUndefined();
+    expect(await resolveV2(v2Probe({ agents: unknown, defaultModel: SMOKE[0], models: SMOKE }))).toBeUndefined();
   });
 
   test("no small model, or no title agent leaves OpenCode's default", async () => {
-    expect(await resolveV2({ defaultModel: SMOKE[3], models: [SMOKE[3]!, v2Model("other", "big")] }))
+    expect(await resolveV2(v2Probe({ defaultModel: SMOKE[3], models: [SMOKE[3]!, v2Model("other", "big")] })))
       .toBe("other/luna");
-    expect(await resolveV2({ defaultModel: v2Model("other", "big"), models: [v2Model("other", "big")] }))
+    expect(await resolveV2(v2Probe({ defaultModel: v2Model("other", "big"), models: [v2Model("other", "big")] })))
       .toBeUndefined();
-    expect(await resolveV2({
+    expect(await resolveV2(v2Probe({
       agents: V2_AGENTS.filter((agent) => agent.id !== "title"), defaultModel: SMOKE[0], models: SMOKE,
-    })).toBeUndefined();
+    }))).toBeUndefined();
   });
 });

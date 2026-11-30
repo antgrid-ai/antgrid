@@ -6,6 +6,7 @@ import {
   buildTitleContext, generateTitleFromContext, parseTitleFromOutput,
 } from "../src/agents/title-generate";
 import { handoffPrompt } from "../src/handoff/handoff-prompt";
+import { BUILTIN_PLUGIN, commandLine, fakeServeProcess, locatedIn } from "../../packages/antgrid-agents/tests/fixtures/opencode-serve";
 
 function tmp() { return mkdtempSync(join(tmpdir(), "ab-tg-")); }
 
@@ -370,14 +371,14 @@ describe("cheapNamingModel", () => {
   // server answering its routes once its plugin list is non-empty; kilo 7.8.x
   // keeps opencode 1.19.5's debug/models output. The resolution rules
   // themselves are covered by opencode-naming-model.test.ts in antgrid-agents.
-  function opencodeSpawn(answers: { config: object; models: string; stateDir: string; api?: Record<string, unknown>; agents?: unknown[] }) {
+  type OpencodeAnswers = { config: object; models: string; stateDir: string; agents?: unknown[]; defaultModel?: unknown; v2Models?: unknown[] };
+  function opencodeSpawn(answers: OpencodeAnswers) {
     const calls: string[][] = [];
     const options: Array<Record<string, any>> = [];
     const spawn = ((cmd: string[], o?: Record<string, any>) => {
       calls.push(cmd);
       options.push(o ?? {});
-      // Windows carries a quoted command line in ANTGRID_CMDLINE through cmd.exe.
-      if (/\bserve\b/.test([...cmd, o?.env?.ANTGRID_CMDLINE ?? ""].join(" "))) return opencodeServe(answers);
+      if (/\bserve\b/.test(commandLine(cmd, o?.env))) return opencodeServe(answers);
       const key = cmd.slice(1, 3).join(" ");
       const stdout = key === "debug config" ? JSON.stringify(answers.config, null, 2)
         : key === "debug paths" ? `home       /scratch\nstate      ${answers.stateDir}\n`
@@ -387,24 +388,17 @@ describe("cheapNamingModel", () => {
     }) as unknown as typeof Bun.spawn;
     return { spawn, calls, options };
   }
-  function opencodeServe(answers: { api?: Record<string, unknown>; agents?: unknown[] }) {
-    const located = (data: unknown) => Response.json({ location: { directory: "/scratch" }, data });
-    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+  function opencodeServe(answers: OpencodeAnswers) {
+    const located = locatedIn("/scratch");
+    return fakeServeProcess((request) => {
       const path = new URL(request.url).pathname;
       if (path === "/api/info") return Response.json({ version: "2.4.3" });
-      if (path === "/api/plugin") return located([{ id: "opencode.tool.input.repair", source: { type: "builtin" } }]);
+      if (path === "/api/plugin") return located([BUILTIN_PLUGIN]);
       if (path === "/api/agent") return located(answers.agents ?? []);
-      if (path === "/api/model/default") return located(answers.api?.["model.default"] ?? null);
-      if (path === "/api/model") return located(answers.api?.["model.list"] ?? []);
+      if (path === "/api/model/default") return located(answers.defaultModel ?? null);
+      if (path === "/api/model") return located(answers.v2Models ?? []);
       return new Response(null, { status: 404 });
-    } });
-    let exit!: (code: number) => void;
-    return {
-      stdout: new Response(`opencode server listening on ${server.url.origin}\n`).body,
-      stderr: new Response("").body,
-      exited: new Promise<number>((resolve) => { exit = resolve; }),
-      kill() { void server.stop(true); exit(0); },
-    };
+    });
   }
   const verboseModel = (providerID: string, id: string, family: string, release_date: string) =>
     `${providerID}/${id}\n${JSON.stringify({ id, providerID, family, release_date, name: id, status: "active" }, null, 2)}\n`;
@@ -422,14 +416,12 @@ describe("cheapNamingModel", () => {
   test("opencode names with the small model opencode itself would title with", async () => {
     const { spawn, calls, options } = opencodeSpawn({
       config: {}, stateDir: tmp(), models: "", agents: V2_AGENTS,
-      api: {
-        "model.default": v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
-        "model.list": [
-          v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
-          v2Model("anthropic", "claude-haiku-5-5", "claude-haiku"),
-          v2Model("anthropic", "claude-haiku-4-5", "claude-haiku"),
-        ],
-      },
+      defaultModel: v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
+      v2Models: [
+        v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
+        v2Model("anthropic", "claude-haiku-5-5", "claude-haiku"),
+        v2Model("anthropic", "claude-haiku-4-5", "claude-haiku"),
+      ],
     });
     const result = await generateTitleFromContext("ctx", { tool: "opencode", spawn, installedTools: ["opencode"] });
     expect(result).toMatchObject({ ok: true, title: "Name the task" });
@@ -440,7 +432,7 @@ describe("cheapNamingModel", () => {
     // with the same env: never the user's shared OpenCode service, which would
     // outlive it with this :memory: database.
     expect(calls.length).toBe(2);
-    expect([...calls[0]!, options[0]!.env.ANTGRID_CMDLINE ?? ""].join(" ")).toMatch(/\bopencode\b.*\bserve\b/);
+    expect(commandLine(calls[0]!, options[0]!.env)).toMatch(/\bopencode\b.*\bserve\b/);
     for (const o of options) expect(o.env.OPENCODE_DB).toBe(":memory:");
   });
 
@@ -449,10 +441,8 @@ describe("cheapNamingModel", () => {
   test("opencode with no small model for its provider names on its own default", async () => {
     const { spawn, calls } = opencodeSpawn({
       config: {}, stateDir: tmp(), models: "", agents: V2_AGENTS,
-      api: {
-        "model.default": v2Model("openai", "gpt-6.1-sol", "gpt-sol"),
-        "model.list": [v2Model("openai", "gpt-6.1-sol", "gpt-sol")],
-      },
+      defaultModel: v2Model("openai", "gpt-6.1-sol", "gpt-sol"),
+      v2Models: [v2Model("openai", "gpt-6.1-sol", "gpt-sol")],
     });
     await generateTitleFromContext("ctx", { tool: "opencode", spawn, installedTools: ["opencode"] });
     expect(calls.at(-1)!.slice(0, 2)).toEqual(["opencode", "run"]);
