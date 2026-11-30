@@ -1,10 +1,10 @@
-// The Chat cell of the in-session mode switch: what an unanswered capability
-// does to it, and the one thing that outranks the answer.
+// The session overflow menu's mode row: what an unanswered capability does to
+// it, and the one thing that outranks the answer.
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/focused_tools.dart';
 import 'package:antgrid/providers/sessions.dart';
-import 'package:antgrid/widgets/mode_segmented.dart';
 import 'package:antgrid/widgets/session_mode_control.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,11 +22,12 @@ SessionEntry _session({required String mode, String? tool}) => SessionEntry(
   tool: tool,
 );
 
-Future<ModeSegmented> _pumpControl(
+Future<CarbonMenuItem> _pumpEntry(
   WidgetTester tester, {
   required SessionEntry session,
   required bool? chatCapable,
 }) async {
+  CarbonMenuEntry? entry;
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -38,13 +39,18 @@ Future<ModeSegmented> _pumpControl(
           session.tool,
         ).overrideWith((ref) => chatCapable),
       ],
-      child: const MaterialApp(
-        home: Scaffold(body: Center(child: SessionModeControl())),
+      child: MaterialApp(
+        home: Consumer(
+          builder: (context, ref, _) {
+            entry = sessionModeMenuEntry(context, ref);
+            return const SizedBox.shrink();
+          },
+        ),
       ),
     ),
   );
   await tester.pump();
-  return tester.widget<ModeSegmented>(find.byType(ModeSegmented));
+  return entry! as CarbonMenuItem;
 }
 
 void main() {
@@ -52,40 +58,51 @@ void main() {
 
   setUp(useInMemoryPrefs);
 
-  testWidgets('a session running in chat mode is never chat-incapable', (
+  testWidgets('a session running in chat mode can always switch back', (
     tester,
   ) async {
-    // Proof by existence outranks the advert: greying the cell the session is
-    // sitting in would say the mode on screen is impossible.
-    final control = await _pumpControl(
+    // Proof by existence outranks the advert: a chat session's agent can chat,
+    // and leaving it for the terminal is never gated.
+    final item = await _pumpEntry(
       tester,
       session: _session(mode: 'chat', tool: 'kilo'),
       chatCapable: null,
     );
-    expect(control.chatEnabled, isTrue);
+    expect(item.label, 'Switch to terminal');
+    expect(item.onPressed, isNotNull);
   });
 
   testWidgets('an unanswered capability blames neither the agent nor the '
       'bridge alone', (tester) async {
     // The same null covers a machine that hasn't reported yet and a bridge too
     // old to carry the field; only the second is the user's to fix.
-    final control = await _pumpControl(
+    final item = await _pumpEntry(
       tester,
       session: _session(mode: 'terminal', tool: 'kilo'),
       chatCapable: null,
     );
-    expect(control.chatEnabled, isFalse);
-    expect(control.chatDisabledReason, contains("hasn't said"));
-    expect(control.chatDisabledReason, contains('still be connecting'));
+    expect(item.label, 'Switch to chat');
+    expect(item.onPressed, isNull);
+    expect(item.disabledReason, contains("hasn't said"));
+    expect(item.disabledReason, contains('still be connecting'));
   });
 
   testWidgets('a described incapable agent names the agent', (tester) async {
-    final control = await _pumpControl(
+    final item = await _pumpEntry(
       tester,
       session: _session(mode: 'terminal', tool: 'kilo'),
       chatCapable: false,
     );
-    expect(control.chatEnabled, isFalse);
-    expect(control.chatDisabledReason, "kilo doesn't support chat sessions.");
+    expect(item.onPressed, isNull);
+    expect(item.disabledReason, "kilo doesn't support chat sessions.");
+  });
+
+  testWidgets('a capable agent can switch to chat', (tester) async {
+    final item = await _pumpEntry(
+      tester,
+      session: _session(mode: 'terminal', tool: 'kilo'),
+      chatCapable: true,
+    );
+    expect(item.onPressed, isNotNull);
   });
 }

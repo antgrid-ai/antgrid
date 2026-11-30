@@ -15,7 +15,7 @@ import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import '../helpers/fake_agent_transport.dart';
-import 'package:antgrid/widgets/session_mode_control.dart';
+import 'package:antgrid/widgets/session_overflow_menu.dart';
 import 'package:antgrid/widgets/session_breadcrumb.dart';
 import 'package:antgrid/widgets/window_title_bar.dart';
 import 'package:antgrid/window/window_chrome.dart';
@@ -197,7 +197,7 @@ void main() {
   // it up here, same as it carries none for the agent mark or the handler
   // shield. The chip is machine-scoped and unaffected either way.
   testWidgets(
-    'the title bar never shows the session mode control, mounted agent bar or not',
+    'the title bar never carries the session menu, mounted agent bar or not',
     (tester) async {
       try {
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
@@ -208,7 +208,7 @@ void main() {
             agentBarMountedProvider.overrideWith(() => ValueController(true)),
           ],
         );
-        expect(find.byType(SessionModeControl), findsNothing);
+        expect(find.byType(SessionOverflowButton), findsNothing);
         expect(find.byKey(WindowTitleBarContents.chipSlotKey), findsOneWidget);
         // Still no name, in either state.
         expect(find.byType(TitleBarBreadcrumb), findsNothing);
@@ -220,7 +220,7 @@ void main() {
             agentBarMountedProvider.overrideWith(() => ValueController(false)),
           ],
         );
-        expect(find.byType(SessionModeControl), findsNothing);
+        expect(find.byType(SessionOverflowButton), findsNothing);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -237,7 +237,7 @@ void main() {
     try {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       await pumpAt(tester, 1400, projectId: null);
-      expect(find.byType(SessionModeControl), findsNothing);
+      expect(find.byType(SessionOverflowButton), findsNothing);
       expect(find.byKey(WindowTitleBarContents.searchSlotKey), findsOneWidget);
       expect(find.byType(AbBrandMark), findsOneWidget);
     } finally {

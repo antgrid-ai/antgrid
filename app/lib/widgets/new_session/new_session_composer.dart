@@ -1110,7 +1110,7 @@ class _IsolationChip extends ConsumerWidget {
 /// Session-mode dropdown ([ Terminal v ]) — Terminal is the default for every
 /// agent and Chat is opened into deliberately, so the control shows the current
 /// mode and hides the alternative behind a tap rather than presenting both as
-/// equals (the in-session switch keeps `ModeSegmented`).
+/// equals.
 ///
 /// "This agent can't do chat" is still said in place: the Chat row renders
 /// greyed under a heading giving its reason instead of vanishing, so a missing

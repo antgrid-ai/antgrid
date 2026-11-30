@@ -3,6 +3,7 @@
 // prove row widgets wire up end-to-end, plus the empty-state fallback.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -30,6 +31,7 @@ import 'package:antgrid/widgets/transcript/slash_suggestions.dart';
 import 'package:antgrid/services/file_service.dart';
 import 'package:antgrid/widgets/transcript/file_mention_suggestions.dart';
 import 'package:flutter/services.dart';
+import '../../helpers/carbon_guard.dart';
 import '../../helpers/prefs_test_mock.dart';
 import 'package:markdown_widget/markdown_widget.dart' show MarkdownBlock;
 import 'package:antgrid/design/theme_presets.dart';
@@ -1312,6 +1314,112 @@ void main() {
 
         await _disposeTree(tester);
       },
+    );
+  });
+
+  // The whole chat surface, every part open at once: nothing under the view
+  // may be an Ab widget, on either density.
+  group('Carbon surface', () {
+    final everything = AgentSessionState(
+      turns: [
+        ..._twoTurnState().turns.take(1),
+        AgentTurn(
+          turnId: 't2',
+          items: [
+            _item('u2', 'message', role: 'user', text: 'now this'),
+            _item('r2', 'reasoning', text: 'Thinking it through'),
+            _item('p2', 'plan'),
+            AgentItem(
+              itemId: 'c2',
+              kind: 'tool_call',
+              title: 'grep',
+              status: 'running',
+            ),
+            _item('m2', 'message', role: 'assistant', text: 'Some `code`'),
+          ],
+          startedAt: DateTime(2026, 1, 1, 0, 2, 0),
+        ),
+      ],
+      pendingPermissions: const [
+        AgentPermissionRequest(
+          sessionId: _sessionId,
+          permissionId: 'perm-1',
+          title: 'Run flutter test?',
+          options: [
+            PermissionOption(optionId: 'ok', label: 'Allow', kind: 'allow_once'),
+            PermissionOption(optionId: 'no', label: 'Reject', kind: 'reject'),
+          ],
+        ),
+      ],
+      pendingQuestions: const [
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'q-1',
+          kind: 'text',
+          prompt: 'Which branch?',
+        ),
+      ],
+      backgroundTasks: const AgentBackgroundTasks(
+        sessionId: _sessionId,
+        tasks: [
+          AgentBackgroundTask(
+            taskId: 'bg-1',
+            kind: 'shell',
+            title: 'npm run dev',
+            status: 'running',
+          ),
+        ],
+      ),
+      updateAvailable: const AgentUpdateAvailable(
+        tool: 'codex',
+        installed: '1.0.0',
+        latest: '1.2.0',
+      ),
+      capabilities: _capsFixture,
+      usage: const AgentUsage(
+        total: AgentTokenUsage(totalTokens: 6000),
+        contextWindow: 1000000,
+      ),
+    );
+
+    testWidgets(
+      'holds no Ab widget',
+      (tester) async {
+        final phone = defaultTargetPlatform == TargetPlatform.android;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = phone
+            ? const Size(390, 844)
+            : const Size(1280, 800);
+        addTearDown(tester.view.reset);
+
+        await _pumpWithService(tester, everything);
+        await _typeIntoComposer(tester, '/');
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(SlashSuggestions), findsOneWidget);
+        // Every part is really on screen, or an empty result proves nothing.
+        expect(find.byType(PendingPromptPanel), findsOneWidget);
+        expect(find.byType(ContextMeter), findsOneWidget);
+        expect(find.byType(ComposerSelectors), findsOneWidget);
+        expect(find.textContaining('background task'), findsOneWidget);
+        expect(find.textContaining('1.2.0'), findsWidgets);
+        expect(find.byType(ToolCallCard), findsWidgets);
+
+        expect(
+          // From the view rather than its scope, so a part built outside the
+          // scope is caught too; the scope itself is the one Ab widget allowed.
+          abWidgetsInScope(
+            tester,
+            scope: find.byType(AgentTranscriptView),
+            allow: const {'AbCarbonScope', 'AbAgentMark'},
+          ),
+          isEmpty,
+        );
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.windows,
+        TargetPlatform.android,
+      }),
     );
   });
 }

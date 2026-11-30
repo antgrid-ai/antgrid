@@ -3,7 +3,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/widgets/ab_confirm_dialog.dart';
-import '../design/widgets/pulsing_opacity.dart';
 import '../models/agent_work_status.dart';
 import '../models/session_entry.dart';
 import '../project/project_session_registry.dart';
@@ -16,95 +15,22 @@ import '../providers/session_mode.dart';
 import '../providers/sessions.dart';
 import '../services/sessions_service.dart';
 import '../util/detached.dart';
-import 'mode_segmented.dart';
-import 'session_agent_mark.dart';
 
-/// Switches the focused session between terminal and chat.
+/// The focused session's terminal/chat switch, as a single [CarbonMenuItem] for
+/// the session overflow menu. A menu row has no room to show the option NOT
+/// being picked, so the label names the action ("Switch to terminal"/"Switch to
+/// chat").
 ///
-/// [ModeSegmented] at header density: both options visible, the live one
-/// accented, labels demoted to tooltips. A single destination glyph would be
-/// narrower still, but a header that also carries a [SessionAgentMark] can't
-/// afford a second unlabelled glyph whose meaning is "the thing you are NOT
-/// looking at" — and the box, divider and accent fill are what make a
-/// two-state choice legible without a caption.
+/// The two ways the switch can be unavailable are answered differently on
+/// purpose. A conversation that can no longer be resumed
+/// ([SessionEntry.agentSessionResumable]) drops the row: that is transient,
+/// per-session, and there is no honest short copy for "the conversation this
+/// would carry over is gone". An agent with no chat driver, or one nothing has
+/// yet described, is permanent and knowable, so the row stays, disabled, with
+/// the reason.
 ///
-/// The two ways this can be unavailable are answered differently on purpose.
-/// A conversation that can no longer be resumed
-/// ([SessionEntry.agentSessionResumable]) hides the whole control — it is
-/// transient, per-session, and there is no honest short copy for "the
-/// conversation this would carry over is gone". An agent with no chat driver —
-/// or one nothing has yet described, which carries its own copy — is permanent
-/// and knowable, so the Chat cell stays visible and greyed, carrying the reason;
-/// `AbSegmented` keeps disabled cells hit-testing precisely so that reason
-/// survives on phones, which have no hover.
-///
-/// Mounted in BOTH the mobile agent-panel header and the desktop window title
-/// bar (which replaced that header) — either one alone ships the feature to
-/// half the platforms.
-class SessionModeControl extends ConsumerWidget {
-  const SessionModeControl({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final active = ref.watch(activeSessionProvider);
-    if (active == null || !active.agentSessionResumable) {
-      return const SizedBox.shrink();
-    }
-    final pending = ref.watch(pendingSessionModeProvider);
-    final inFlight = pending?.sessionId == active.id;
-    // Anything that isn't chat is a terminal: the selected value has to match a
-    // cell exactly, and an unknown mode string must not leave both unlit.
-    final mode = (ref.watch(activeSessionModeProvider) ?? active.mode) == 'chat'
-        ? 'chat'
-        : 'terminal';
-    final chatCapable = ref.watch(focusedToolChatCapableProvider(active.tool));
-    final agent =
-        ref.watch(focusedMachineToolsProvider).value?.labels[active.tool] ??
-        sessionAgentDisplayLabel(active, ref.watch(agentCatalogProvider));
-    // A session RUNNING in chat mode is its own proof that its agent can, and
-    // that proof outranks every advert: greying the cell the session is
-    // currently sitting in would say the mode you are looking at is impossible.
-    final chatEnabled = mode == 'chat' || chatCapable == true;
-
-    final control = ModeSegmented(
-      keyPrefix: 'session-mode',
-      mode: mode,
-      iconOnly: true,
-      chatEnabled: chatEnabled,
-      // An unanswered capability says so rather than blaming the agent: the
-      // cell is dead either way, but only one of the two is fixable by
-      // updating the machine's bridge — and an answer that simply hasn't
-      // arrived yet must not be reported as an old bridge.
-      chatDisabledReason: chatCapable == null
-          ? "This machine hasn't said whether $agent supports chat sessions — "
-                'it may still be connecting, or its bridge may be too old to '
-                'answer.'
-          : "$agent doesn't support chat sessions.",
-      // Both cells inert while a flip is in flight, so a second tap can't queue
-      // a second one. No reason attached: the user just tapped.
-      enabled: !inFlight,
-      onChanged: (target) => detached(
-        'SessionModeControl',
-        'switch session mode',
-        () => _switchMode(context, ref.container, active, target),
-      ),
-    );
-    // Dimming a control whose whole job is to look chooseable reads as broken,
-    // so the pending state pulses instead.
-    return inFlight ? PulsingOpacity(child: control) : control;
-  }
-}
-
-/// [SessionModeControl]'s state, redone as a single [CarbonMenuItem] for a
-/// text-menu host (the session overflow menu) instead of a segmented
-/// control. A menu row has no room to show the option NOT being picked, so
-/// the label names the action ("Switch to terminal"/"Switch to chat")
-/// instead of the two-state choice. Same visibility/capability rules as
-/// [SessionModeControl] — keep the two in lockstep by hand; neither is a
-/// special case of the other's build method.
-///
-/// Null when the session's conversation can no longer be resumed. Call it from
-/// the consumer that owns the menu so the watches below rebuild the entry.
+/// Call it from the consumer that owns the menu so the watches below rebuild
+/// the entry.
 /// [context] presents the confirm dialog, and runs after the menu has closed,
 /// so it must be the trigger's: the menu is an overlay, so the row has no
 /// route of its own to pop and no context that outlives it.
@@ -127,7 +53,7 @@ CarbonMenuEntry? sessionModeMenuEntry(BuildContext context, WidgetRef ref) {
       sessionAgentDisplayLabel(active, ref.watch(agentCatalogProvider));
   final chatEnabled = mode == 'chat' || chatCapable == true;
   // Switching TO terminal is always reachable; switching to chat carries
-  // the same capability gate as the segmented control's Chat cell.
+  // the capability gate.
   final targetEnabled = target == 'terminal' || chatEnabled;
   final container = ref.container;
 

@@ -1,8 +1,8 @@
 // Both session actions that can wait on a project warm-up (up to 10s) plus a
 // bridge round trip (up to 15s) have to say they are working, and go inert so a
-// second press can't queue a second request behind the first. Same shape
-// SessionModeControl uses for a mode flip: show what the user asked for, pulse
-// it, and take the control out of play until it is answered.
+// second press can't queue a second request behind the first: show what the
+// user asked for, pulse it, and take the control out of play until it is
+// answered.
 import 'package:antgrid/design/widgets/pulsing_opacity.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/terminal_models.dart';

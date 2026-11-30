@@ -256,9 +256,8 @@ class EditableSessionLeaf extends ConsumerStatefulWidget {
 class _EditableSessionLeafState extends ConsumerState<EditableSessionLeaf> {
   /// The name the user asked for while the rename is in flight, else null.
   ///
-  /// Shown in place of the committed name and pulsing, which is the same shape
-  /// `SessionModeControl` uses for a flip in flight (`activeSessionModeProvider`
-  /// hands out the pending mode the same way): the breadcrumb reads as "being
+  /// Shown in place of the committed name and pulsing, the way
+  /// `activeSessionModeProvider` hands out a pending mode: the breadcrumb reads as "being
   /// applied" without claiming it landed. A refusal clears it, so the old name
   /// comes back alongside the message rather than a wrong name sticking.
   ///
