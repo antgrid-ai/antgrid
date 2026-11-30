@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:collection/collection.dart';
 
+import '../design/ab_carbon.dart';
 import '../design/ab_colors.dart';
 import '../design/ab_tokens.dart';
 import '../design/widgets/ab_button.dart';
@@ -433,7 +434,8 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         (toolKey != null && toolKey.isNotEmpty ? toolKey : null);
 
 
-    return Center(
+    return AbCarbonScope(
+      child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
           maxWidth: AbTokens.transcriptMaxWidth,
@@ -491,6 +493,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
