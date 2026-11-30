@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/rows/usage_footer_row.dart';
 
 Future<void> _pump(WidgetTester tester, Widget child) =>
-    tester.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+    tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: AbCarbonScope(child: child)),
+      ),
+    );
 
 void main() {
   testWidgets('renders in/out/total and cached segments', (tester) async {

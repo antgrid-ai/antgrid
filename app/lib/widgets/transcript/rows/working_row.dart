@@ -1,12 +1,10 @@
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_tokens.dart';
-import '../../../design/widgets/ab_button.dart';
-import '../../../design/widgets/ab_loading.dart';
 import '../format.dart';
+import '../transcript_carbon_kit.dart';
 import '../transcript_rows.dart';
 
 class WorkingRow extends StatefulWidget {
@@ -43,34 +41,32 @@ class _WorkingRowState extends State<WorkingRow> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
-    final elapsed = _elapsed;
+    final theme = CarbonTheme.of(context);
     final label = widget.data.waitingOnUser
         ? 'Waiting for you'
-        : 'Working for ${formatDuration(elapsed)}';
+        : 'Working for ${formatDuration(_elapsed)}';
     return Padding(
       padding: const EdgeInsets.symmetric(
-        horizontal: AbTokens.space8,
-        vertical: AbTokens.space4,
+        horizontal: CarbonSpacing.spacing03,
+        vertical: CarbonSpacing.spacing02,
       ),
       child: Row(
         children: [
-          AbLoadingDot(size: AbTokens.fontSm, color: c.accent),
-          const SizedBox(width: AbTokens.space8),
+          const CarbonSpinner(size: TranscriptDisclosureRow.iconSlot),
+          const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: Text(
               label,
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontSm,
-                color: c.textMuted,
+              style: theme.typography.label.copyWith(
+                color: theme.colors.textSecondary,
               ),
             ),
           ),
-          AbButton(
+          CarbonButton(
             label: 'Stop',
-            compact: true,
-            color: c.error,
-            onTap: widget.onStop,
+            kind: CarbonButtonKind.dangerGhost,
+            size: CarbonButtonSize.small,
+            onPressed: widget.onStop,
           ),
         ],
       ),

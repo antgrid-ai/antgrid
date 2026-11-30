@@ -1,7 +1,6 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_tokens.dart';
 import '../../../models/agent_event.dart';
 import '../format.dart';
 
@@ -19,7 +18,7 @@ class UsageFooterRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.antgrid;
+    final theme = CarbonTheme.of(context);
     final parts = <String>[
       if (usage.inputTokens != null) '${formatTokens(usage.inputTokens!)} in',
       if (usage.outputTokens != null)
@@ -36,9 +35,12 @@ class UsageFooterRow extends StatelessWidget {
       softWrap: false,
       overflow: TextOverflow.fade,
       textAlign: TextAlign.end,
-      style: AbTokens.monoStyle(
-        fontSize: AbTokens.fontXs,
-        color: colors.textMuted,
+      // Numbers are data, so the mono face, at the helper role's size to sit
+      // beside the timestamp.
+      style: theme.typography.code.copyWith(
+        fontSize: theme.typography.helper.fontSize,
+        height: theme.typography.helper.height,
+        color: theme.colors.textHelper,
       ),
     );
   }

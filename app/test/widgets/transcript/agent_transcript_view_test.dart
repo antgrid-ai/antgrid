@@ -37,6 +37,8 @@ import 'package:flutter/services.dart';
 import '../../helpers/prefs_test_mock.dart';
 import 'package:markdown_widget/markdown_widget.dart' show MarkdownBlock;
 import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/models/capability_catalog.dart';
 import 'package:antgrid/providers/capability_catalog.dart';
 import 'package:antgrid/services/capability_catalog_cache.dart';
@@ -395,7 +397,11 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byTooltip('Revert conversation'));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.semanticLabel == 'Revert conversation',
+      ),
+    );
     await tester.pump();
 
     final msg = t.sent.lastWhere((m) => m['type'] == 'agent:session-action');
@@ -433,7 +439,7 @@ void main() {
     expect(panelField, findsOneWidget);
     expect(tester.widget<EditableText>(panelField).focusNode.hasFocus, isFalse);
 
-    await tester.tap(find.textContaining('waiting for'));
+    await tester.tap(find.textContaining('Waiting for your'));
     await tester.pump();
 
     expect(tester.widget<EditableText>(panelField).focusNode.hasFocus, isTrue);
@@ -997,12 +1003,8 @@ void main() {
             builder: (context, setState) {
               setTheme = setState;
               return MaterialApp(
-                builder: (context, child) => Theme(
-                  data: ThemeData(
-                    extensions: <ThemeExtension<dynamic>>[palette],
-                  ),
-                  child: child!,
-                ),
+                theme: buildAbTheme(palette),
+                themeAnimationDuration: Duration.zero,
                 home: const Scaffold(
                   body: AgentTranscriptView(sessionId: _sessionId),
                 ),
@@ -1014,7 +1016,13 @@ void main() {
       await tester.pump();
 
       final light = kPresets[AbThemePreset.light]!;
-      expect(palette.textPrimary, isNot(light.textPrimary));
+      final carbonDark = CarbonThemeData.forBrightness(Brightness.dark);
+      final carbonLight = CarbonThemeData.forBrightness(Brightness.light);
+      expect(carbonDark.colors.textPrimary, isNot(carbonLight.colors.textPrimary));
+      expect(
+        tester.widget<Text>(find.text('question')).style!.color,
+        carbonDark.colors.textPrimary,
+      );
 
       setTheme(() => palette = light);
       await tester.pump();
@@ -1022,7 +1030,7 @@ void main() {
 
       expect(
         tester.widget<Text>(find.text('question')).style!.color,
-        light.textPrimary,
+        carbonLight.colors.textPrimary,
       );
       expect(
         tester
@@ -1031,7 +1039,7 @@ void main() {
             .p
             .textStyle
             .color,
-        light.textPrimary,
+        carbonLight.colors.textPrimary,
       );
 
       await _disposeTree(tester);

@@ -1,190 +1,286 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 
-import '../../design/ab_colors.dart';
-import '../../design/ab_icons.dart';
-import '../../design/ab_tokens.dart';
-import '../../design/widgets/ab_icon_button.dart';
 import '../../providers/providers.dart';
 import '../../providers/visible_surface.dart';
 import '../../util/external_url.dart';
+import '../carbon_code_style.dart';
 import '../markdown_document_config.dart';
 import '../markdown_heading_configs.dart';
 
+/// Prose leading, not the font's default (~1.2). Body copy is the one run in a
+/// transcript that gets read rather than scanned. Inline code tracks it so a
+/// run of code shares the line box of the sentence around it.
+const double _proseHeight = 1.55;
+
+const double _fenceHeight = 1.5;
+
 /// Markdown for assistant messages: MarkdownBlock (non-scrollable — the
-/// transcript ListView scrolls), AbTokens-themed, code fences get a copy
-/// button. Mirrors `markdown_document_config.dart` — the file viewer's own
-/// config — so a document and a message render the same markdown alike.
+/// transcript ListView scrolls), on Carbon roles, code fences get a copy
+/// button. Same family and palette as `markdown_document_config.dart`, the
+/// file viewer's own config, on a tighter scale.
 class TranscriptMarkdown extends ConsumerWidget {
   final String data;
   const TranscriptMarkdown({super.key, required this.data});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final c = context.antgrid;
+    final theme = CarbonTheme.of(context);
+    final c = theme.colors;
+    final type = theme.typography;
+    final codeStyle = CarbonCodeStyle.of(context);
+    final body = markdownMergingStyle(
+      type.body.copyWith(color: c.textPrimary, height: _proseHeight),
+    );
+    final fence = codeStyle.text.copyWith(height: _fenceHeight);
+    // Colourless: it is merged over every token's palette style, so a colour
+    // here would flatten the highlighting to one hue.
+    final fenceBase = CarbonCodeStyle.baseTextFor(
+      theme,
+    ).copyWith(height: _fenceHeight);
+    void open(String url) => openContentLink(
+      context,
+      url,
+      fileService: () =>
+          focusedCheckoutServiceOrNull(ref.container, (s) => s.fileService),
+      previewService: () =>
+          focusedCheckoutServiceOrNull(ref.container, (s) => s.previewService),
+      revealView: (view) => revealWorkspaceView(ref, view),
+    );
+    TextStyle heading(TextStyle role, Color color) => markdownMergingStyle(
+      role.copyWith(color: color, fontWeight: FontWeight.w600, height: 1.35),
+    );
+
     return MarkdownBlock(
       data: data,
       selectable: false,
       generator: markdownAntgridGenerator,
       config: MarkdownConfig(
         configs: [
-          PConfig(
-            // Prose leading, not the font's default (~1.2). Body copy is the
-            // one run in a transcript that gets read rather than scanned, and
-            // tight leading is what makes a wall of agent output feel dense.
-            textStyle: AbTokens.sansStyle(
-              fontSize: AbTokens.fontMd,
-              color: c.textPrimary,
-              height: 1.55,
-            ),
-          ),
-          // Underline is the whole affordance — links take body color, no tint.
-          // The package default is GitHub blue (#0969DA), a light-theme link
-          // color that lands near 3:1 on our dark surfaces.
+          PConfig(textStyle: body),
           // `onTap` routes through the same file/preview/browser split every
           // other link-bearing surface uses — see [openContentLink].
           LinkConfig(
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontMd,
-              color: c.textPrimary,
-              height: 1.55,
-            ).copyWith(decoration: TextDecoration.underline),
-            onTap: (url) => openContentLink(
-              context,
-              url,
-              fileService: () => focusedCheckoutServiceOrNull(
-                ref.container,
-                (s) => s.fileService,
-              ),
-              previewService: () => focusedCheckoutServiceOrNull(
-                ref.container,
-                (s) => s.previewService,
-              ),
-              revealView: (view) => revealWorkspaceView(ref, view),
+            style: body.copyWith(
+              color: c.linkPrimary,
+              decoration: TextDecoration.underline,
+              decorationColor: c.linkPrimary,
             ),
+            onTap: open,
           ),
+          // Body size and leading, not the code role's own: BoxHeightStyle.tight
+          // sizes each selection rect to raw glyph metrics, so a smaller inline
+          // font paints a shorter highlight box on the same line.
           CodeConfig(
-            // Match body (fontMd), not the smaller fontSm, so an inline-code run
-            // and surrounding prose highlight at the same height under selection
-            // (BoxHeightStyle.tight sizes each rect to raw glyph metrics — a
-            // smaller font paints a shorter selection box on the same line).
-            // height tracks PConfig for the same reason fontSize does: an
-            // inline-code run shares a line box with the prose around it, and a
-            // shorter line box paints a misaligned selection rect.
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontMd,
-              color: c.textPrimary,
-              height: 1.55,
+            style: markdownMergingStyle(
+              type.code.copyWith(
+                fontSize: type.body.fontSize,
+                color: c.textPrimary,
+                height: _proseHeight,
+                backgroundColor: c.layer01,
+              ),
             ),
           ),
+          // The builder, not the package's own fence, so highlighting can be
+          // cached: a streaming message rebuilds every fence on each update.
           PreConfig(
-            textStyle: AbTokens.monoStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.textPrimary,
-              height: 1.5,
-            ),
-            // Package default is a11yLightTheme — light-bg token colors on our
-            // dark UI, and the spec says no syntax coloring (v1). Empty theme +
-            // styleNotMatched = plain mono.
-            theme: const {},
-            styleNotMatched: AbTokens.monoStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.textPrimary,
-              height: 1.5,
-            ),
-            decoration: BoxDecoration(
-              color: c.bgElevated,
-              border: Border.all(color: c.borderSubtle),
-              borderRadius: BorderRadius.circular(AbTokens.radius),
-            ),
-            padding: const EdgeInsets.all(AbTokens.space8),
-            wrapper: (child, code, language) =>
-                _CodeBlockFrame(code: code, child: child),
-          ),
-          // Tight chat scale: body is fontMd (13), so headings stay close to it
-          // and lean on weight, not size, for hierarchy — a big display scale
-          // reads as shouting in a transcript. height 1.3 keeps heading rows
-          // from stacking tall. H4-H6 are pinned too, else they fall back to the
-          // package's large defaults when an agent emits `####`+. Headings use
-          // textSecondary (body is textPrimary): the bold weight carries
-          // prominence while the tone sets them apart from the body run.
-          H1ConfigNoRule(
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontLg,
-              color: c.textSecondary,
-              fontWeight: FontWeight.w700,
-              height: 1.3,
+            builder: (code, language) => _TranscriptFence(
+              code: code,
+              language: language,
+              codeStyle: codeStyle,
+              baseStyle: fenceBase,
+              plainStyle: fence,
             ),
           ),
-          H2ConfigNoRule(
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontBody,
-              color: c.textSecondary,
-              fontWeight: FontWeight.w700,
-              height: 1.3,
-            ),
-          ),
-          H3ConfigNoRule(
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontMd,
-              color: c.textSecondary,
-              fontWeight: FontWeight.w600,
-              height: 1.35,
-            ),
-          ),
-          H4Config(
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontMd,
-              color: c.textSecondary,
-              fontWeight: FontWeight.w600,
-              height: 1.35,
-            ),
-          ),
-          H5Config(
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.textSecondary,
-              fontWeight: FontWeight.w600,
-              height: 1.35,
-            ),
-          ),
-          H6Config(
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.textSecondary,
-              fontWeight: FontWeight.w600,
-              height: 1.35,
-            ),
-          ),
+          // Chat scale: headings stay within a step of the body and lean on
+          // weight for hierarchy; the display sizes the file viewer uses read
+          // as shouting in a transcript. H4-H6 are pinned too, else they fall
+          // back to the package's large defaults when an agent emits `####`+.
+          H1ConfigNoRule(style: heading(type.headingLarge, c.textPrimary)),
+          H2ConfigNoRule(style: heading(type.heading, c.textPrimary)),
+          H3ConfigNoRule(style: heading(type.heading, c.textPrimary)),
+          H4Config(style: heading(type.body, c.textSecondary)),
+          H5Config(style: heading(type.body, c.textSecondary)),
+          H6Config(style: heading(type.body, c.textSecondary)),
+          markdownListConfig(),
+          markdownCheckBoxConfig(),
+          markdownImageConfig(onOpen: open),
         ],
       ),
     );
   }
 }
 
-class _CodeBlockFrame extends StatelessWidget {
+class _FenceKey {
   final String code;
-  final Widget child;
-  const _CodeBlockFrame({required this.code, required this.child});
+  final String language;
+  final CarbonCodeStyle style;
+  const _FenceKey(this.code, this.language, this.style);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _FenceKey &&
+      other.code == code &&
+      other.language == language &&
+      other.style == style;
+
+  @override
+  int get hashCode => Object.hash(code, language, style);
+}
+
+const int _fenceCacheCap = 64;
+
+// Insertion-ordered, so the first key is the oldest; a streaming message
+// re-asks for its finished fences on every update and only the growing last
+// one misses.
+final Map<_FenceKey, List<List<InlineSpan>>> _fenceCache = {};
+
+List<List<InlineSpan>> _highlightedLines(
+  _FenceKey key,
+  TextStyle baseStyle,
+  TextStyle plainStyle,
+) {
+  final cached = _fenceCache.remove(key);
+  if (cached != null) {
+    _fenceCache[key] = cached;
+    return cached;
+  }
+  final lines = key.code.trim().split(WidgetVisitor.defaultSplitRegExp);
+  if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
+  final spans = [
+    for (final line in lines)
+      () {
+        try {
+          return highLightSpans(
+            line,
+            // The package defaults an untagged fence to Dart.
+            language: key.language.isEmpty ? 'plaintext' : key.language,
+            theme: key.style.highlightTheme,
+            textStyle: baseStyle,
+            styleNotMatched: plainStyle,
+          );
+        } catch (_) {
+          // An unregistered language name: show the line unhighlighted.
+          return <InlineSpan>[TextSpan(text: line, style: plainStyle)];
+        }
+      }(),
+  ];
+  _fenceCache[key] = spans;
+  if (_fenceCache.length > _fenceCacheCap) {
+    _fenceCache.remove(_fenceCache.keys.first);
+  }
+  return spans;
+}
+
+/// A code fence with a copy button hung over it. Touch has no hover, so the
+/// button is always shown there; on desktop it follows pointer hover and focus,
+/// and keeps its size and focusability while hidden so keyboard users still
+/// reach it.
+class _TranscriptFence extends StatefulWidget {
+  final String code;
+  final String language;
+  final CarbonCodeStyle codeStyle;
+  final TextStyle baseStyle;
+  final TextStyle plainStyle;
+  const _TranscriptFence({
+    required this.code,
+    required this.language,
+    required this.codeStyle,
+    required this.baseStyle,
+    required this.plainStyle,
+  });
+
+  @override
+  State<_TranscriptFence> createState() => _TranscriptFenceState();
+}
+
+class _TranscriptFenceState extends State<_TranscriptFence> {
+  bool _hovered = false;
+
+  // Read live in build: a focused descendant that is disposed drops primary
+  // focus without notifying its ancestors, so a cached flag would hold the
+  // button revealed.
+  final FocusNode _focus = FocusNode(
+    canRequestFocus: false,
+    skipTraversal: true,
+    debugLabel: 'TranscriptCodeBlockFrame',
+  );
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _setHover(bool value) {
+    if (_hovered != value) setState(() => _hovered = value);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        child,
-        Positioned(
-          top: AbTokens.space2,
-          right: AbTokens.space2,
-          child: AbIconButton(
-            icon: AbIcons.copy,
-            tone: AbIconButtonTone.muted,
-            tooltip: 'Copy',
-            onTap: () => Clipboard.setData(ClipboardData(text: code)),
-          ),
+    final theme = CarbonTheme.of(context);
+    final touch = theme.isTouch;
+    final lines = _highlightedLines(
+      _FenceKey(widget.code, widget.language, widget.codeStyle),
+      widget.baseStyle,
+      widget.plainStyle,
+    );
+    final child = Container(
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
+      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+      decoration: BoxDecoration(
+        color: theme.colors.layer01,
+        border: Border.all(color: theme.colors.borderSubtle01),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final line in lines)
+              Text.rich(TextSpan(children: line), style: widget.baseStyle),
+          ],
         ),
-      ],
+      ),
+    );
+    final button = CarbonButton.iconOnly(
+      icon: const CarbonIcon(CarbonIcons.copy),
+      semanticLabel: 'Copy',
+      size: CarbonButtonSize.small,
+      onPressed: () => Clipboard.setData(ClipboardData(text: widget.code)),
+    );
+    return MouseRegion(
+      onEnter: (_) => _setHover(true),
+      onExit: (_) => _setHover(false),
+      child: Focus(
+        focusNode: _focus,
+        onFocusChange: (_) => setState(() {}),
+        child: Stack(
+          children: [
+            child,
+            Positioned(
+              // Inside the frame, past the margin the box is inset by.
+              top: CarbonSpacing.spacing03 + CarbonSpacing.spacing02,
+              right: CarbonSpacing.spacing02,
+              child: touch
+                  ? button
+                  : Visibility(
+                      visible: _hovered || _focus.hasFocus,
+                      maintainState: true,
+                      maintainAnimation: true,
+                      maintainSize: true,
+                      maintainSemantics: true,
+                      maintainFocusability: true,
+                      child: button,
+                    ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

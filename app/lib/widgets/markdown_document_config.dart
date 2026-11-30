@@ -133,25 +133,36 @@ MarkdownConfig buildMarkdownDocumentConfig(
       // Tables are built by [markdownDocumentGenerator] (`_DocTableNode`), not
       // from a TableConfig: the package's own node centres every header,
       // ignores column alignment, and never wraps a column.
-      ListConfig(
-        marginLeft: _listGutter,
-        marker: (isOrdered, depth, index) =>
-            _ListMarker(isOrdered: isOrdered, depth: depth, index: index),
-      ),
-      // The package default draws a raw Material `Icons.check_box`.
-      CheckBoxConfig(builder: (checked) => _TaskMarker(checked: checked)),
-      ImgConfig(
-        builder: (url, attributes) => _MarkdownImage(
-          url: url,
-          alt: attributes['alt'] ?? '',
-          width: double.tryParse(attributes['width'] ?? ''),
-          height: double.tryParse(attributes['height'] ?? ''),
-          onOpen: onLinkTap,
-        ),
-      ),
+      markdownListConfig(),
+      markdownCheckBoxConfig(),
+      markdownImageConfig(onOpen: onLinkTap),
     ],
   );
 }
+
+/// [style] merging with its parent's rather than replacing it; see [_merging].
+TextStyle markdownMergingStyle(TextStyle style) => _merging(style);
+
+/// List markers shared by every Carbon markdown surface.
+ListConfig markdownListConfig() => ListConfig(
+  marginLeft: _listGutter,
+  marker: (isOrdered, depth, index) =>
+      _ListMarker(isOrdered: isOrdered, depth: depth, index: index),
+);
+
+/// The package default draws a raw Material `Icons.check_box`.
+CheckBoxConfig markdownCheckBoxConfig() =>
+    CheckBoxConfig(builder: (checked) => _TaskMarker(checked: checked));
+
+ImgConfig markdownImageConfig({ValueChanged<String>? onOpen}) => ImgConfig(
+  builder: (url, attributes) => _MarkdownImage(
+    url: url,
+    alt: attributes['alt'] ?? '',
+    width: double.tryParse(attributes['width'] ?? ''),
+    height: double.tryParse(attributes['height'] ?? ''),
+    onOpen: onOpen,
+  ),
+);
 
 TextStyle _heading(TextStyle role, Color color) => _merging(
   role.copyWith(color: color, fontWeight: FontWeight.w600, height: 1.35),
