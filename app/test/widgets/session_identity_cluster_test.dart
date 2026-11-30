@@ -2,6 +2,7 @@
 // tag, agent mark and the YOLO badge. Assertions read what is painted (colours
 // resolved off the live Carbon theme, positions, tag labels), not constructor
 // arguments.
+import 'package:antgrid/demo/demo_identity.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/design/widgets/ab_branch_pill.dart';
@@ -61,10 +62,11 @@ Widget _host(
   SessionEntry? session,
   String project = 'antgrid',
   String branch = 'main',
+  String entryId = _projectId,
 }) => ProviderScope(
   overrides: [
     ..._stores.overrides,
-    selectedRegistrationIdProvider.overrideWith((_) => _projectId),
+    selectedRegistrationIdProvider.overrideWith((_) => entryId),
     activeSessionProvider.overrideWithValue(session ?? _session()),
     focusedMachineToolsProvider.overrideWith(
       (ref) async => const FocusedTools(),
@@ -265,6 +267,35 @@ void main() {
       expect(paragraph('breadcrumb-session').didExceedMaxLines, isFalse);
       expect(paragraph('breadcrumb-project').didExceedMaxLines, isTrue);
       expect(tester.takeException(), isNull);
+    });
+
+    // Geometry where the bare name fits whole but the suffixed one would not,
+    // so the assertions fail if the suffix is still painted.
+    testWidgets('the sample project paints without its "(sample)" suffix, '
+        'so a desktop bar never cuts it mid-word', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await tester.pumpWidget(
+          _host(
+            const TitleBarBreadcrumb(showBranchPill: false),
+            width: 400,
+            entryId: kDemoProjectId,
+            project: kDemoDisplayName,
+            session: _session(name: 'Fix checkout'),
+          ),
+        );
+        await _settle(tester);
+
+        final project = find.byKey(const Key('breadcrumb-project'));
+        expect(tester.widget<Text>(project).data, kDemoBaseName);
+        expect(find.textContaining('(sample)'), findsNothing);
+        expect(
+          tester.renderObject<RenderParagraph>(project).didExceedMaxLines,
+          isFalse,
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
 
     testWidgets('the session name is tappable a little above and below its '

@@ -594,7 +594,8 @@ class _ProjectRow extends StatelessWidget {
                 ? Text(name)
                 // The tag is the part a phone row lost, so the name gives way
                 // first — but keeps a few characters, so the row still names
-                // its project.
+                // its project. A tag that cannot fit whole is dropped rather
+                // than clipped to "S…"; the spoken name still says "sample".
                 : YieldingPair(
                     leading: Text(name),
                     trailing: Padding(
@@ -606,6 +607,7 @@ class _ProjectRow extends StatelessWidget {
                     yielding: YieldingSide.leading,
                     keep: CarbonSpacing.spacing08,
                     keepFraction: 1 / 2,
+                    dropHolderUnlessWhole: true,
                   ),
           ),
           if (error != null) ...[

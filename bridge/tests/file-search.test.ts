@@ -339,8 +339,12 @@ describe("FileSearcher end to end", () => {
   });
 
   test("a timed-out search reports a failure, not zero results", async () => {
-    // A zero timeout fires long before any engine can spawn and answer.
-    await new FileSearcher(dir, "p", (m) => messages.push(m), [], { timeoutMs: 0 }).search(opts("r-timeout"));
+    // A zero timeout alone races an engine that answers this fixture in
+    // milliseconds; holding the read past it makes the timer win every time.
+    await new FileSearcher(dir, "p", (m) => messages.push(m), [], {
+      timeoutMs: 0,
+      beforeRead: () => Bun.sleep(20),
+    }).search(opts("r-timeout"));
     const done = messages.find((m) => m.type === "file:search-done");
     expect(done?.type === "file:search-done" && done.error).toMatch(/timed out/);
   });

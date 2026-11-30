@@ -244,6 +244,7 @@ export class FileSearcher {
   private activeProcess: ReturnType<typeof Bun.spawn> | null = null;
   private activeRequestId: string | null = null;
   private timeoutMs: number;
+  private beforeRead: (() => Promise<void>) | undefined;
 
   /**
    * `excludeDirs` are absolute directories that are not project content even
@@ -251,20 +252,23 @@ export class FileSearcher {
    * managed worktree. Without it a main-scoped search reports hits from the
    * isolated checkouts it is supposed to be isolated from (file-tree.ts keeps
    * the same directory out of the tree). `testHooks.timeoutMs` exists so a
-   * test can make the timeout fire on a fixture git answers in milliseconds.
+   * test can make the timeout fire on a fixture git answers in milliseconds;
+   * `beforeRead` holds the read loop so that timer wins the race against an
+   * engine that exits first, which a zero timeout alone does not guarantee.
    */
   constructor(
     projectRoot: string,
     projectId: string,
     sendMessage: (msg: AbMessage) => void,
     excludeDirs: readonly string[] = [],
-    testHooks?: { timeoutMs?: number },
+    testHooks?: { timeoutMs?: number; beforeRead?: () => Promise<void> },
   ) {
     this.projectRoot = projectRoot;
     this.projectId = projectId;
     this.sendMessage = sendMessage;
     this.excludes = containedExcludes(projectRoot, excludeDirs);
     this.timeoutMs = testHooks?.timeoutMs ?? TIMEOUT_MS;
+    this.beforeRead = testHooks?.beforeRead;
   }
 
   /** Also honoured before the process exists: clearing the request id is what
@@ -390,6 +394,7 @@ export class FileSearcher {
     const parser = new SearchOutputParser(engine, this.projectRoot, addMatch);
     const reader = proc.stdout.getReader();
     const decoder = new TextDecoder();
+    await this.beforeRead?.();
     try {
       while (true) {
         const { done, value } = await reader.read();

@@ -59,6 +59,25 @@ Future<ProjectSession> _pumpEmptyList(
   return session;
 }
 
+double _paneHeight(WidgetTester tester) =>
+    tester.getSize(find.byType(TerminalListView)).height;
+
+/// Height of the tallest backdrop inside the pane: the empty-state surface
+/// fills the pane only when no tab strip sits above it.
+double _paneSurfaceHeight(WidgetTester tester) {
+  var tallest = 0.0;
+  for (final box in find
+      .descendant(
+        of: find.byType(TerminalListView),
+        matching: find.byType(DecoratedBox),
+      )
+      .evaluate()) {
+    final h = (box.renderObject! as RenderBox).size.height;
+    if (h > tallest) tallest = h;
+  }
+  return tallest;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -109,6 +128,25 @@ void main() {
       expect(find.text('New terminal'), findsOneWidget);
       expect(find.text('Attaching terminals…'), findsNothing);
       expect(find.text("Couldn't load terminals"), findsNothing);
+    });
+
+    for (final attach in [
+      CheckoutAttachStatus.ready,
+      CheckoutAttachStatus.failed,
+    ]) {
+      testWidgets('leaves no empty tab band above the $attach state', (
+        tester,
+      ) async {
+        await _pumpEmptyList(tester, attach);
+        expect(_paneSurfaceHeight(tester), _paneHeight(tester));
+      });
+    }
+
+    testWidgets('keeps the tab strip with its New button while attaching', (
+      tester,
+    ) async {
+      await _pumpEmptyList(tester, CheckoutAttachStatus.attaching);
+      expect(_paneSurfaceHeight(tester), lessThan(_paneHeight(tester)));
     });
 
     testWidgets('renders the neutral empty state for a state nobody derived', (

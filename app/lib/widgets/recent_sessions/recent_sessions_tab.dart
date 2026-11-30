@@ -152,6 +152,7 @@ class _RecentSessionsTabState extends ConsumerState<RecentSessionsTab> {
         HostPhase.starting || HostPhase.restarting => const _RecentsEmptyState(
           title: 'Loading recent sessions…',
           subtitle: "Waiting for this computer's bridge to start.",
+          loading: true,
         ),
         HostPhase.failed => _RecentsEmptyState(
           title: "Couldn't load this computer's sessions",
@@ -404,12 +405,17 @@ class _RecentsEmptyState extends StatelessWidget {
     required this.subtitle,
     this.actionLabel,
     this.onAction,
+    this.loading = false,
   });
 
   final String title;
   final String subtitle;
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// Shows progress above the title so a wait does not read as a finished
+  /// empty state.
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -424,6 +430,12 @@ class _RecentsEmptyState extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (loading) ...[
+                const CarbonInlineLoading(
+                  status: CarbonInlineLoadingStatus.active,
+                ),
+                const SizedBox(height: CarbonSpacing.spacing03),
+              ],
               Text(
                 title,
                 textAlign: TextAlign.center,

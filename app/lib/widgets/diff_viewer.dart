@@ -420,6 +420,7 @@ class _DiffViewerState extends State<DiffViewer> {
     // tint runs the full width of the longest line: a band that stops at the
     // viewport edge reads as a smaller change than it is.
     final contentWidth =
+        CarbonSpacing.spacing04 +
         _gutterWidth +
         CarbonSpacing.spacing03 +
         _gutterWidth +
@@ -629,6 +630,9 @@ class _DiffViewerState extends State<DiffViewer> {
     return Container(
       color: bgColor,
       alignment: Alignment.centerLeft,
+      // The same inset the headers use; inside the tinted Container so the
+      // add/delete band still runs edge to edge.
+      padding: const EdgeInsetsDirectional.only(start: CarbonSpacing.spacing04),
       child: Row(
         spacing: CarbonSpacing.spacing03,
         children: [

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../demo/demo_identity.dart'
+    show isDemoEntryId, kDemoBaseName, kDemoDisplayName;
 import '../design/ab_carbon.dart';
 import '../design/widgets/ab_toast.dart';
 import '../design/widgets/pulsing_opacity.dart';
@@ -50,6 +52,12 @@ class TitleBarBreadcrumb extends ConsumerWidget {
             ? 'Antgrid'
             : ref.watch(projectDisplayNameProvider(activeId)) ??
                   projectNameFromId(activeId));
+    // The sample banner already labels the demo project; an ellipsized
+    // "(sample)" suffix would only cut the word that explains it.
+    final projectLabel =
+        isDemoEntryId(activeId) && agentName == kDemoDisplayName
+        ? kDemoBaseName
+        : agentName;
     final gitBranch = terminalState?.gitBranch;
     final active = ref.watch(activeSessionProvider);
     final title = Row(
@@ -57,8 +65,8 @@ class TitleBarBreadcrumb extends ConsumerWidget {
       children: [
         Flexible(
           child: active == null
-              ? _Segment(text: agentName, secondary: false)
-              : _Path(project: agentName, session: active),
+              ? _Segment(text: projectLabel, secondary: false)
+              : _Path(project: projectLabel, session: active),
         ),
         if (active != null) ...[
           CarbonSessionIsolationBadge(

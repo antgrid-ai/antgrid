@@ -371,9 +371,12 @@ class _TabStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // No tabs and the empty state offering New: a strip would be an empty
+    // ruled band above the pane. The slot stays so the pane is not re-parented.
+    if (tabs.isEmpty && !showNew) return const SizedBox.shrink();
     final t = CarbonTheme.of(context);
-    // The tabs' own height, held while there are none so the strip does not
-    // jump when the first terminal opens.
+    // The tabs' own height, held while attaching (no tabs yet, New shown) so
+    // the strip does not resize when the first tab arrives.
     final minHeight = math.max(
       t.isTouch ? t.touchTarget : CarbonSizes.md,
       t.minTarget,

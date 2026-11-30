@@ -84,6 +84,18 @@ void main() {
         expect(find.text(title), findsOneWidget);
         expect(find.textContaining('No recent sessions'), findsNothing);
         if (button != null) expect(find.text(button), findsOneWidget);
+        // A wait must show progress above its title, not read as a finished
+        // empty state; the failed state is final and shows none.
+        final spinner = find.byType(CarbonInlineLoading);
+        if (phase == HostPhase.failed) {
+          expect(spinner, findsNothing);
+        } else {
+          expect(spinner, findsOneWidget);
+          expect(
+            tester.getBottomLeft(spinner).dy,
+            lessThanOrEqualTo(tester.getTopLeft(find.text(title)).dy),
+          );
+        }
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }

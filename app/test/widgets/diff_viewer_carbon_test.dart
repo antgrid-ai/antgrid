@@ -169,6 +169,21 @@ void main() {
     expect(line.textSpan!.style!.fontSize, style.text.fontSize);
   });
 
+  testWidgets('line numbers start at the header text inset', (tester) async {
+    await _pump(tester);
+
+    final viewer = tester.getTopLeft(find.byType(DiffViewer)).dx;
+    final hunk = tester.getTopLeft(find.text('@@ -1,3 +1,3 @@')).dx;
+    expect(hunk - viewer, CarbonSpacing.spacing04);
+
+    // The gutter box itself, not its right-aligned digits, so the check does
+    // not depend on font metrics.
+    final gutter = find
+        .ancestor(of: find.text('1').first, matching: find.byType(SizedBox))
+        .first;
+    expect(tester.getTopLeft(gutter).dx - viewer, CarbonSpacing.spacing04);
+  });
+
   testWidgets('every row has the same extent at 1.0 and 2.0 text scale', (
     tester,
   ) async {

@@ -16,6 +16,11 @@ enum YieldingSide { leading, trailing }
 /// and a fixed cap truncates beside empty space. Measured by layout, not by
 /// intrinsics: a `CarbonTag`, like anything that collapses by width, sits
 /// behind a [LayoutBuilder], which cannot report an intrinsic width.
+///
+/// With [dropHolderUnlessWhole], the non-yielding child is for a mark that
+/// reads wrong when clipped (a tag cut to "S…"): it is shown whole or not at
+/// all, and is dropped when its natural width does not fit beside the
+/// yielding child's floor.
 class YieldingPair extends MultiChildRenderObjectWidget {
   YieldingPair({
     super.key,
@@ -24,17 +29,20 @@ class YieldingPair extends MultiChildRenderObjectWidget {
     required this.yielding,
     required this.keep,
     required this.keepFraction,
+    this.dropHolderUnlessWhole = false,
   }) : super(children: [leading, trailing]);
 
   final YieldingSide yielding;
   final double keep;
   final double keepFraction;
+  final bool dropHolderUnlessWhole;
 
   @override
   RenderObject createRenderObject(BuildContext context) => _RenderYieldingPair(
     yielding: yielding,
     keep: keep,
     keepFraction: keepFraction,
+    dropHolderUnlessWhole: dropHolderUnlessWhole,
     textDirection: Directionality.of(context),
   );
 
@@ -44,6 +52,7 @@ class YieldingPair extends MultiChildRenderObjectWidget {
       ..yielding = yielding
       ..keep = keep
       ..keepFraction = keepFraction
+      ..dropHolderUnlessWhole = dropHolderUnlessWhole
       ..textDirection = Directionality.of(context);
   }
 }
@@ -51,7 +60,12 @@ class YieldingPair extends MultiChildRenderObjectWidget {
 class _PairParentData extends ContainerBoxParentData<RenderBox> {}
 
 typedef _PairSlot = ({BoxConstraints constraints, Size size});
-typedef _PairLayout = ({_PairSlot leading, _PairSlot trailing, Size size});
+typedef _PairLayout = ({
+  _PairSlot leading,
+  _PairSlot trailing,
+  Size size,
+  bool holderDropped,
+});
 
 class _RenderYieldingPair extends RenderBox
     with
@@ -61,10 +75,12 @@ class _RenderYieldingPair extends RenderBox
     required YieldingSide yielding,
     required double keep,
     required double keepFraction,
+    required bool dropHolderUnlessWhole,
     required TextDirection textDirection,
   }) : _yielding = yielding,
        _keep = keep,
        _keepFraction = keepFraction,
+       _dropHolderUnlessWhole = dropHolderUnlessWhole,
        _textDirection = textDirection;
 
   YieldingSide _yielding;
@@ -87,6 +103,16 @@ class _RenderYieldingPair extends RenderBox
     _keepFraction = value;
     markNeedsLayout();
   }
+
+  bool _dropHolderUnlessWhole;
+  set dropHolderUnlessWhole(bool value) {
+    if (value == _dropHolderUnlessWhole) return;
+    _dropHolderUnlessWhole = value;
+    markNeedsLayout();
+  }
+
+  // Set by performLayout so paint and hit-testing skip a dropped child.
+  RenderBox? _dropped;
 
   TextDirection _textDirection;
   set textDirection(TextDirection value) {
@@ -126,6 +152,31 @@ class _RenderYieldingPair extends RenderBox
       yielderSize.width,
       math.min(_keep, width * _keepFraction),
     );
+    if (_dropHolderUnlessWhole) {
+      final holderNatural = layoutChild(
+        holder,
+        BoxConstraints(maxHeight: constraints.maxHeight),
+      ).width;
+      if (holderNatural > width - kept) {
+        // A child still has to be laid out; a tight zero box is valid for any.
+        final zero = BoxConstraints.tight(Size.zero);
+        layoutChild(holder, zero);
+        final holderSlot = (constraints: zero, size: Size.zero);
+        final yielderSlot = (
+          constraints: yielderConstraints,
+          size: yielderSize,
+        );
+        final (leadingSlot, trailingSlot) = yieldsLeading
+            ? (yielderSlot, holderSlot)
+            : (holderSlot, yielderSlot);
+        return (
+          leading: leadingSlot,
+          trailing: trailingSlot,
+          size: constraints.constrain(yielderSize),
+          holderDropped: true,
+        );
+      }
+    }
     var holderConstraints = upTo(width - kept);
     var holderSize = layoutChild(holder, holderConstraints);
     yielderConstraints = upTo(width - holderSize.width);
@@ -151,6 +202,7 @@ class _RenderYieldingPair extends RenderBox
           math.max(leadingSlot.size.height, trailingSlot.size.height),
         ),
       ),
+      holderDropped: false,
     );
   }
 
@@ -208,7 +260,11 @@ class _RenderYieldingPair extends RenderBox
   void performLayout() {
     final leading = firstChild!;
     final trailing = lastChild!;
-    size = _layoutChildren(constraints, ChildLayoutHelper.layoutChild).size;
+    final layout = _layoutChildren(constraints, ChildLayoutHelper.layoutChild);
+    size = layout.size;
+    _dropped = layout.holderDropped
+        ? (_yielding == YieldingSide.leading ? trailing : leading)
+        : null;
     final ltr = _textDirection == TextDirection.ltr;
     var x = ltr ? 0.0 : size.width;
     for (final child in [leading, trailing]) {
@@ -221,15 +277,52 @@ class _RenderYieldingPair extends RenderBox
     }
   }
 
+  // A dropped holder is zero-sized but still laid out, so the default helper
+  // would let its text's baseline win and misplace the pair.
   @override
-  double? computeDistanceToActualBaseline(TextBaseline baseline) =>
-      defaultComputeDistanceToHighestActualBaseline(baseline);
+  double? computeDistanceToActualBaseline(TextBaseline baseline) {
+    double? result;
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child == _dropped) continue;
+      final distance = child.getDistanceToActualBaseline(baseline);
+      if (distance == null) continue;
+      final y = distance + (child.parentData! as _PairParentData).offset.dy;
+      result = result == null ? y : math.min(result, y);
+    }
+    return result;
+  }
 
   @override
-  void paint(PaintingContext context, Offset offset) =>
-      defaultPaint(context, offset);
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child != _dropped) visitor(child);
+    }
+  }
 
   @override
-  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
-      defaultHitTestChildren(result, position: position);
+  void paint(PaintingContext context, Offset offset) {
+    for (var child = firstChild; child != null; child = childAfter(child)) {
+      if (child == _dropped) continue;
+      context.paintChild(
+        child,
+        (child.parentData! as _PairParentData).offset + offset,
+      );
+    }
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    for (var child = lastChild; child != null; child = childBefore(child)) {
+      if (child == _dropped) continue;
+      final data = child.parentData! as _PairParentData;
+      final hit = result.addWithPaintOffset(
+        offset: data.offset,
+        position: position,
+        hitTest: (result, transformed) =>
+            child!.hitTest(result, position: transformed),
+      );
+      if (hit) return true;
+    }
+    return false;
+  }
 }

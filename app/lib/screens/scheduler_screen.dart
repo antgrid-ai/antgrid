@@ -312,9 +312,9 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final wide = constraints.maxWidth >= kMediumBreakpoint;
-                final inset = wide
-                    ? CarbonSpacing.spacing06
-                    : CarbonSpacing.spacing05;
+                // Banners sit between the header and the content, so they share
+                // the gutter both use rather than a wider one of their own.
+                const inset = CarbonSpacing.spacing05;
                 Widget banner(Widget notification) => Padding(
                   padding: EdgeInsets.fromLTRB(
                     inset,
@@ -631,9 +631,12 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     if (wide) {
       return rule(
         Padding(
-          padding: const EdgeInsetsDirectional.only(
+          padding: EdgeInsetsDirectional.only(
             start: CarbonSpacing.spacing05,
-            end: CarbonSpacing.spacing03,
+            // A filled button paints to its bounds and needs the full gutter
+            // to meet the content; while editing the last control is an
+            // icon-only ghost button whose glyph sits inside its hit box.
+            end: _editing ? CarbonSpacing.spacing03 : CarbonSpacing.spacing05,
           ),
           // Centred in the rule's minimum height like Memory's row; the full
           // width is what lets spaceBetween push the actions to the end.
@@ -837,9 +840,9 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
 
     final padding = wide
         ? const EdgeInsets.fromLTRB(
-            CarbonSpacing.spacing06,
             CarbonSpacing.spacing05,
-            CarbonSpacing.spacing06,
+            CarbonSpacing.spacing05,
+            CarbonSpacing.spacing05,
             CarbonSpacing.spacing06,
           )
         : const EdgeInsets.fromLTRB(
@@ -886,12 +889,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
             // A hint, not a group name: the phone list is named for its rows
             // like the paused group below it.
             if (!stripShown && (!wide || listed.isEmpty))
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CarbonSpacing.spacing02,
-                ),
-                child: _label(zoneLabel),
-              ),
+              _label(zoneLabel),
             if (listed.isNotEmpty)
               wide
                   ? table(listed, description: stripShown ? null : zoneLabel)

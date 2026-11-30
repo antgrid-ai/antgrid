@@ -2131,6 +2131,19 @@ void main() {
   );
 
   schedulerTestWidgets(
+    'the phone zone hint starts on the same edge as the list tiles',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      sizeView(tester, const Size(400, 850));
+      await pumpScreen(tester, containerFor(Host()));
+      final hint = tester.getRect(find.text('Times in Asia/Kolkata'));
+      final tiles = tester.getRect(find.byType(CarbonContainedList).first);
+      expect(hint.left, tiles.left);
+    },
+  );
+
+  schedulerTestWidgets(
     'the phone header gives the machine name the room the title does not use',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -2599,4 +2612,40 @@ void main() {
       },
     );
   }
+
+  schedulerTestWidgets(
+    'the wide header, its action and the content share one gutter on both tabs',
+    (tester) async {
+      sizeView(tester, const Size(1400, 950));
+      final container = containerFor(richHost());
+      await pumpScreen(tester, container);
+      final screen = tester.getRect(find.byType(SchedulerScreen));
+      final title = tester.getTopLeft(find.text('Scheduler').first).dx;
+      final action = find.widgetWithText(CarbonButton, 'New schedule');
+      expect(action, findsOneWidget);
+      for (final tabName in ['Schedules', 'Runs']) {
+        await tester.tap(tab(tabName));
+        await tester.pumpAndSettle();
+        final table = tester.getRect(find.byType(CarbonDataTable).first);
+        expect(table.left, closeTo(title, 0.5), reason: '$tabName left edge');
+        expect(
+          tester.getRect(action).right,
+          closeTo(table.right, 0.5),
+          reason: '$tabName right edge',
+        );
+        expect(
+          screen.right - tester.getRect(action).right,
+          closeTo(title - screen.left, 0.5),
+          reason: '$tabName end gutter matches start gutter',
+        );
+      }
+      container.read(connectedProvider.notifier).set(false);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.byType(CarbonNotification)).dx,
+        closeTo(title, 0.5),
+        reason: 'banners share the header gutter',
+      );
+    },
+  );
 }
