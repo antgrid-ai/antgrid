@@ -3,8 +3,9 @@ import { OpencodeStartupError, startOpencodeServer, type OpencodeServerOptions }
 import type { OpencodeClientLike, OpencodePromptOpts } from "./chat-backend";
 import { normalizeMessage, OpencodeV2Events } from "./v2-events";
 
-// A location's registries load well under a second after it boots; this waits up to three.
-const REGISTRY_POLLS = 30;
+// A location's plugins settle in about a second after it boots; this waits up
+// to five, OpenCode's own bound for the same wait.
+const REGISTRY_POLLS = 50;
 const REGISTRY_POLL_MS = 100;
 
 export interface SpawnedOpencode {
@@ -45,15 +46,18 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
     const model: ModelRef = { ...current, ...(selection.variant ? { variant: selection.variant } : {}) };
     await client.session.switchModel({ sessionID, model }, request);
   };
-  // A location loads its agent and command registries after it boots, and the
-  // list routes answer before that with nothing (agents from 2.2.7, commands
-  // since 2.0). OpenCode always has built-in agents, so the first non-empty
-  // agent list is the sign both have loaded. Bounded: a slow load still leaves
-  // the session usable, only without those pickers.
+  // A location loads its registries after it boots, and the list routes answer
+  // before that with nothing or with part of the catalog: no agents (from
+  // 2.2.7) or commands (since 2.0), and from 2.4 no configured providers'
+  // models and no plugin commands until its plugins settle. OpenCode's own
+  // `models` and `debug agents` wait for a non-empty plugin list (built-in
+  // plugins are always listed), so that is the sign all of them have loaded.
+  // Bounded: a slow load still leaves the session usable, only without those
+  // pickers.
   let registries: Promise<void> | undefined;
   const registriesLoaded = () => registries ??= (async () => {
     for (let attempt = 0; attempt < REGISTRY_POLLS; attempt++) {
-      if ((await client.agent.list({ location }, request)).data.length) return;
+      if ((await client.plugin.list({ location }, request)).data.length) return;
       await Bun.sleep(REGISTRY_POLL_MS);
     }
   })().catch((error) => {
@@ -89,15 +93,16 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
       await client.session.prompt({ sessionID, text }, request);
     },
     listCommands: async () => {
-      // An agent route that fails must not take the command list down with it.
+      // A readiness poll that fails only skips the wait, never the list.
       await registriesLoaded().catch(() => {});
       return (await client.command.list({ location }, request)).data;
     },
     listAgents: async () => {
-      await registriesLoaded();
+      await registriesLoaded().catch(() => {});
       return (await client.agent.list({ location }, request)).data.map((agent) => ({ ...agent, name: agent.id }));
     },
     listProviders: async () => {
+      await registriesLoaded().catch(() => {});
       const [providers, models] = await Promise.all([
         client.provider.list({ location }, request), client.model.list({ location }, request),
       ]);
