@@ -310,6 +310,7 @@ class _MenuHost {
   double maxWidth = 320;
   double? rowHeight;
   bool border = false;
+  bool autofocus = true;
 
   void closeAll() => root.close();
 
@@ -365,6 +366,7 @@ class CarbonMenu extends StatefulWidget {
     this.closeOnToggle = true,
     this.rowHeight,
     this.border = false,
+    this.autofocus = true,
     this.restoreFocus,
     this.onDismissed,
     this.semanticLabel,
@@ -394,6 +396,12 @@ class CarbonMenu extends StatefulWidget {
   /// Draws Carbon's optional 1px `border-subtle` outline around the panel. The
   /// default is the shadow alone.
   final bool border;
+
+  /// Whether opening the menu moves focus to its first item. False leaves
+  /// focus where it was, for a menu that acts on state its owner drops when it
+  /// loses focus, such as a text selection; the menu is then reached by
+  /// pointer, or by Tab from the focused control.
+  final bool autofocus;
 
   /// Where focus returns when the menu closes with focus inside it. Defaults
   /// to whatever held focus when the menu opened.
@@ -439,6 +447,7 @@ class _CarbonMenuState extends State<CarbonMenu> {
     _host.maxWidth = widget.maxWidth;
     _host.rowHeight = widget.rowHeight;
     _host.border = widget.border;
+    _host.autofocus = widget.autofocus;
     final host = _host;
     // Outside taps are judged here rather than by the popup because a submenu
     // is a second popup: a tap inside it is outside the root popup's own
@@ -517,6 +526,8 @@ class _MenuPanelState extends State<_MenuPanel> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // Submenus always take focus: they open from a focused parent row.
+      if (widget.closeSelf == null && !widget.host.autofocus) return;
       final first = _flat.indexWhere((e) => e.focusable);
       if (first >= 0) _nodes[_ids[first]]?.requestFocus();
     });
@@ -1382,12 +1393,15 @@ class CarbonMenuAtHandle {
 ///
 /// The menu closes by itself when the route that presented it is popped or
 /// covered by another route, or when [context] unmounts.
+///
+/// [autofocus] is [CarbonMenu.autofocus].
 CarbonMenuAtHandle showCarbonMenuAt(
   BuildContext context,
   Offset globalPosition,
   List<CarbonMenuEntry> entries, {
   String? semanticLabel,
   bool rootOverlay = false,
+  bool autofocus = true,
 }) {
   final overlay = Overlay.of(context, rootOverlay: rootOverlay);
   final overlayBox = overlay.context.findRenderObject();
@@ -1422,6 +1436,7 @@ CarbonMenuAtHandle showCarbonMenuAt(
         host: context,
         closer: closer,
         semanticLabel: semanticLabel,
+        autofocus: autofocus,
         onClosed: finish,
       ),
     ),
@@ -1451,6 +1466,7 @@ class _PointMenu extends StatefulWidget {
     required this.closer,
     required this.onClosed,
     this.semanticLabel,
+    this.autofocus = true,
   });
 
   final Offset position;
@@ -1460,6 +1476,7 @@ class _PointMenu extends StatefulWidget {
   final _PointCloser closer;
   final VoidCallback onClosed;
   final String? semanticLabel;
+  final bool autofocus;
 
   @override
   State<_PointMenu> createState() => _PointMenuState();
@@ -1546,6 +1563,7 @@ class _PointMenuState extends State<_PointMenu> {
             controller: _controller,
             entries: widget.entries,
             gap: -1,
+            autofocus: widget.autofocus,
             semanticLabel: widget.semanticLabel,
             child: const SizedBox(width: 1, height: 1),
           ),
