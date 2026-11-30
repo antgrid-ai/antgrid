@@ -567,7 +567,7 @@ describe("the PTY job's source invariants", () => {
   const source = readFileSync(join(import.meta.dir, "../src/terminal-session.ts"), "utf8");
 
   test("encloses the pid with nothing awaited in between", () => {
-    const spawned = source.indexOf("this.pty = ptySpawn(");
+    const spawned = source.indexOf("this.pty = spawnPty(");
     const enclosed = source.indexOf("this.encloseInJob(this.pty.pid)");
     expect(spawned).toBeGreaterThan(-1);
     expect(enclosed).toBeGreaterThan(spawned);

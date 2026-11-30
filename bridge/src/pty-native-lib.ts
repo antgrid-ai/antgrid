@@ -12,6 +12,7 @@ import { atomicWriteFile } from "./discovery";
 // embedded one.
 
 type BunPty = typeof import("bun-pty");
+type PtySpawnOptions = import("bun-pty").IPtyForkOptions;
 
 const PTY_LIB_ENV = "BUN_PTY_LIB";
 
@@ -36,6 +37,29 @@ export function loadBunPty(): BunPty {
     }
   }
   return bunPty;
+}
+
+/**
+ * Spawns a PTY whose environment is exactly `opts.env`, as node-pty's is.
+ *
+ * bun-pty 0.4.8 starts the child from this process's own environment and only
+ * layers `opts.env` over it, so a key a caller removed (a parent Claude
+ * session's, an inherited cert override) still reaches the child with this
+ * process's value. Its native spawn reads that environment during the
+ * synchronous call, so those keys are unset for just that call and put back
+ * before any other JavaScript runs.
+ */
+export function spawnPty(file: string, args: string[], opts: PtySpawnOptions): ReturnType<BunPty["spawn"]> {
+  const { spawn } = loadBunPty();
+  const env = opts.env;
+  if (!env) return spawn(file, args, opts);
+  const withheld = Object.entries(process.env).filter(([key]) => !Object.hasOwn(env, key));
+  for (const [key] of withheld) delete process.env[key];
+  try {
+    return spawn(file, args, opts);
+  } finally {
+    for (const [key, value] of withheld) process.env[key] = value;
+  }
 }
 
 function embeddedPtyLibPath(): string {
