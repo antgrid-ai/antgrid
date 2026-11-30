@@ -76,6 +76,15 @@ abstract interface class CentralControlContract {
   void disconnect();
 }
 
+/// Every await inside a rung step carries its own bound, and the slowest
+/// legitimate payload step (lease refresh, endpoint registration, endpoint
+/// init, dial) stays under this. It exists for the await nobody bounded: one
+/// step that never settles parks every later kick on the single-flight
+/// evaluation, and the ladder goes silent until the process restarts.
+const Duration kSupervisorStepDeadline = Duration(minutes: 2);
+
+class _StepDeadlineExceeded implements Exception {}
+
 const int _kMaxInitialHandshakeAttempts = 6;
 const int kMaxPayloadFailuresPerCoords = 3;
 const Duration kPresenceRetryAccelerationCooldown = Duration(seconds: 30);
@@ -102,6 +111,7 @@ class NativeConnectionSupervisor {
     SupervisorTimerFactory? timerFactory,
     this.gracefulStopTimeout = const Duration(seconds: 5),
     this.forcedStopTimeout = const Duration(seconds: 5),
+    this.stepDeadline = kSupervisorStepDeadline,
     this.onCoordsResolved,
     this.onBlocked,
   }) : _jitter = jitter ?? _defaultJitter,
@@ -116,6 +126,7 @@ class NativeConnectionSupervisor {
   final SupervisorTimerFactory _timerFactory;
   final Duration gracefulStopTimeout;
   final Duration forcedStopTimeout;
+  final Duration stepDeadline;
   final void Function(ConnCoords coords)? onCoordsResolved;
 
   /// Observes every transition INTO a block, with the failure code the input
@@ -135,6 +146,9 @@ class NativeConnectionSupervisor {
   };
   SupervisorStatus _status = const Released();
   ConnCoords? _coords;
+  // Bumped when a step is abandoned at its deadline: the abandoned future
+  // keeps running, and its late result must not overwrite the retry's state.
+  int _stepGeneration = 0;
   bool _wanted = false;
   bool _stopping = false;
   bool _rerun = false;
@@ -269,26 +283,31 @@ class NativeConnectionSupervisor {
       return;
     }
     backoff.nextAttemptAt = null;
+    AbLog.debug(
+      'NativeConnectionSupervisor',
+      '${rung.name} attempt started',
+      fields: {'rung': rung.name, 'attempt': backoff.attempt},
+    );
     try {
-      switch (rung) {
-        case ConnRung.coords:
-          final coords = await _mech.resolveCoords();
-          if (_stopping) return;
-          _coords = coords;
-          if (coords != null) onCoordsResolved?.call(coords);
-        case ConnRung.payload:
-          final coords = _coords;
-          if (coords == null) {
-            _rerun = true;
-            return;
-          }
-          await _mech.connectPayload(coords);
-        case ConnRung.established:
-          await _mech.establishSession();
-        case ConnRung.wanted:
-          return;
-      }
+      final ran = await _step(rung).timeout(
+        stepDeadline,
+        onTimeout: () => throw _StepDeadlineExceeded(),
+      );
+      if (!ran) return;
     } on ConnectionAttemptCancelled {
+      return;
+    } on _StepDeadlineExceeded {
+      _stepGeneration++;
+      if (_stopping) return;
+      AbLog.warn(
+        'NativeConnectionSupervisor',
+        '${rung.name} attempt exceeded its deadline; abandoning it',
+        fields: {'rung': rung.name, 'deadlineMs': stepDeadline.inMilliseconds},
+      );
+      // Strands the abandoned step's dial: it re-checks the dial generation
+      // before publishing a link, so it cannot land under the next attempt.
+      if (rung != ConnRung.coords) _mech.fenceDispatch();
+      _failed(rung);
       return;
     } catch (error) {
       if (_stopping) return;
@@ -307,7 +326,36 @@ class NativeConnectionSupervisor {
       _rerun = true;
       return;
     }
+    AbLog.warn(
+      'NativeConnectionSupervisor',
+      '${rung.name} attempt returned without satisfying its rung',
+      fields: {'rung': rung.name},
+    );
     _failed(rung);
+  }
+
+  /// False when the rung cannot run yet and the evaluation should just end.
+  Future<bool> _step(ConnRung rung) async {
+    switch (rung) {
+      case ConnRung.coords:
+        final generation = _stepGeneration;
+        final coords = await _mech.resolveCoords();
+        if (_stopping || generation != _stepGeneration) return false;
+        _coords = coords;
+        if (coords != null) onCoordsResolved?.call(coords);
+      case ConnRung.payload:
+        final coords = _coords;
+        if (coords == null) {
+          _rerun = true;
+          return false;
+        }
+        await _mech.connectPayload(coords);
+      case ConnRung.established:
+        await _mech.establishSession();
+      case ConnRung.wanted:
+        return false;
+    }
+    return true;
   }
 
   ConnRung? _lowestBrokenRung() {

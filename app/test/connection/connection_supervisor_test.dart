@@ -16,6 +16,7 @@ class _Native implements PeerConnectionContract {
   int fenceCalls = 0;
   int payloadFailures = 0;
   Completer<ConnCoords?>? coordsGate;
+  Completer<void>? payloadGate;
   Completer<void>? establishGate;
   Completer<void>? releaseGate;
   Completer<void>? forceGate;
@@ -41,6 +42,11 @@ class _Native implements PeerConnectionContract {
   @override
   Future<void> connectPayload(ConnCoords coords) async {
     payloadCalls++;
+    final gate = payloadGate;
+    if (gate != null) {
+      payloadGate = null;
+      await gate.future;
+    }
     if (payloadFailures > 0) {
       payloadFailures--;
       throw StateError('native unavailable');
@@ -121,6 +127,7 @@ NativeConnectionSupervisor _supervisor(
   Duration graceful = const Duration(milliseconds: 10),
   Duration forced = const Duration(milliseconds: 10),
   void Function(BlockReason, String?)? onBlocked,
+  Duration stepDeadline = kSupervisorStepDeadline,
 }) => NativeConnectionSupervisor(
   native,
   backoffBaseMs: 0,
@@ -130,6 +137,7 @@ NativeConnectionSupervisor _supervisor(
   gracefulStopTimeout: graceful,
   forcedStopTimeout: forced,
   onBlocked: onBlocked,
+  stepDeadline: stepDeadline,
 );
 
 void main() {
@@ -441,4 +449,48 @@ void main() {
       expect(native.payloadCalls, 0);
     },
   );
+
+  test(
+    'a payload step that never settles is abandoned, fenced and retried',
+    () async {
+      // The gate is never completed: the first dial hangs forever, as one
+      // with an unbounded await does. Without the deadline every later kick
+      // joins that evaluation and the ladder never tries again.
+      final native = _Native()..payloadGate = Completer<void>();
+      final supervisor = _supervisor(
+        native,
+        stepDeadline: const Duration(milliseconds: 20),
+      );
+      addTearDown(supervisor.stop);
+      supervisor.setWanted(true);
+      await _settle();
+      expect(native.payloadCalls, 1);
+      expect(supervisor.status, isNot(const Connected()));
+
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await _settle();
+      expect(native.fenceCalls, 1);
+      expect(native.payloadCalls, 2);
+      expect(supervisor.status, const Connected());
+    },
+  );
+
+  test('a coordinate step that never settles is retried without a fence', () async {
+    final native = _Native()..coordsGate = Completer<ConnCoords?>();
+    final supervisor = _supervisor(
+      native,
+      stepDeadline: const Duration(milliseconds: 20),
+    );
+    addTearDown(supervisor.stop);
+    supervisor.setWanted(true);
+    await _settle();
+    expect(native.coordsCalls, 1);
+
+    native.coordsGate = null;
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await _settle();
+    expect(native.coordsCalls, 2);
+    expect(native.fenceCalls, 0);
+    expect(supervisor.status, const Connected());
+  });
 }
