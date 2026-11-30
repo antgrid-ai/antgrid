@@ -36,6 +36,7 @@ import 'transcript/rows/usage_footer_row.dart';
 import 'transcript/rows/working_row.dart';
 import 'transcript/selection/transcript_clipboard.dart';
 import 'transcript/selection/transcript_selection_scope.dart';
+import 'transcript/selection/transcript_selection_menu.dart';
 import 'transcript/transcript_composer.dart';
 import 'transcript/transcript_row_memo.dart';
 import 'transcript/transcript_rows.dart';
@@ -519,8 +520,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         return SelectionArea(
           onSelectionChanged: (content) =>
               _selection.onSelectionChanged(content?.plainText),
-          contextMenuBuilder: (_, s) =>
-              _SelectionMenuLauncher(onLaunch: () => _openSelectionMenu(scoped, s)),
+          // The menu opens from the list's own context: the toolbar overlay
+          // sits above AbCarbonScope.
+          contextMenuBuilder: (_, s) => _selectionMenu(scoped, s),
           child: _listBody(rows, backgroundItemIds),
         );
       },
@@ -564,42 +566,27 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     );
   }
 
-  // The Carbon menu opens in this view's overlay, not in the selection
-  // toolbar's: it takes focus, and SelectableRegion clears its selection (and
-  // with it the toolbar and anything inside) when focus leaves. Copy still
-  // works because the selection controller falls back to its last non-empty
-  // snapshot.
-  void _openSelectionMenu(BuildContext host, SelectableRegionState state) {
-    final anchor = state.contextMenuAnchors.primaryAnchor;
-    state.hideToolbar();
-    if (!host.mounted) return;
-
-    void run(CopyKind kind) {
-      // Fire-and-forget, but never let a clipboard write reject unobserved: an
-      // unhandled async error crashes the debug zone and tells the user nothing.
-      _selection
-          .copy(kind)
-          .catchError(
-            (Object e) => AbLog.error(
-              'AgentTranscript',
-              'copy failed',
-              fields: {'error': '$e'},
-            ),
-          );
-    }
-
-    showCarbonMenuAt(host, anchor, [
-      CarbonMenuItem(label: 'Copy', onPressed: () => run(CopyKind.rich)),
-      CarbonMenuItem(
-        label: 'Copy as Plain Text',
-        onPressed: () => run(CopyKind.plain),
-      ),
-      CarbonMenuItem(
-        label: 'Copy as Markdown',
-        onPressed: () => run(CopyKind.markdown),
-      ),
-    ]);
-  }
+  Widget _selectionMenu(BuildContext host, SelectableRegionState state) =>
+      TranscriptSelectionMenu(
+        host: host,
+        anchors: state.contextMenuAnchors,
+        onDismissed: () => state.hideToolbar(false),
+        onCopy: (kind) {
+          // Fire-and-forget, but never let a clipboard write reject
+          // unobserved: an unhandled async error crashes the debug zone and
+          // tells the user nothing.
+          _selection
+              .copy(kind)
+              .catchError(
+                (Object e) => AbLog.error(
+                  'AgentTranscript',
+                  'copy failed',
+                  fields: {'error': '$e'},
+                ),
+              );
+          state.hideToolbar();
+        },
+      );
 
   Widget _buildRow(
     TranscriptRow row,
@@ -710,30 +697,6 @@ class _HydrationRetryRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Stands in for the selection toolbar for one frame, then hands off to the
-/// Carbon menu (see `_openSelectionMenu`).
-class _SelectionMenuLauncher extends StatefulWidget {
-  const _SelectionMenuLauncher({required this.onLaunch});
-
-  final VoidCallback onLaunch;
-
-  @override
-  State<_SelectionMenuLauncher> createState() => _SelectionMenuLauncherState();
-}
-
-class _SelectionMenuLauncherState extends State<_SelectionMenuLauncher> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onLaunch();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
 /// Update notice above the composer. Renders one of three mutually-exclusive
