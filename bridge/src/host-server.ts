@@ -1150,13 +1150,15 @@ export class HostServer {
 
   private async openRemoteControlPlane(): Promise<void> {
     const r = this.requireRemoteConfig();
-    if (!r.auth.userId || !r.auth.endpointSecret) {
-      throw new RemoteEnrollmentRequiredError("Remote transport requires a secure endpoint enrollment; sign in again");
-    }
+    // Minted before the enrollment check: the runtime alone carries the tier
+    // claim and heartbeat, which a host without a native enrollment still needs.
     await this.ensureRemoteRuntime();
     // Nothing below awaits, so this one check keeps a start that outlived
     // shutdown from opening a client nobody will close.
     if (this.stopping) throw new Error("host is shutting down");
+    if (!r.auth.userId || !r.auth.endpointSecret) {
+      throw new RemoteEnrollmentRequiredError("Remote transport requires a secure endpoint enrollment; sign in again");
+    }
     const rt = this.remoteRuntime!;
     const bus = new MessageBus();
     const abDir = resolveAbDir();
