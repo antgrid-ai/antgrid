@@ -1,24 +1,15 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart'
     show SelectionArea, SelectableRegionState;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:collection/collection.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/ab_colors.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_menu.dart';
-import '../design/ab_icons.dart';
-import '../design/widgets/ab_chip.dart';
-import '../design/widgets/ab_confirm_dialog.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_loading.dart';
+import '../design/ab_tokens.dart' show AbTokens;
 import '../models/agent_event.dart';
 import '../models/workspace_view.dart';
 import '../providers/providers.dart';
@@ -27,6 +18,8 @@ import '../providers/visible_surface.dart';
 import '../services/agent_session_service.dart';
 import '../services/attach_hydration.dart';
 import '../util/ab_log.dart';
+import 'carbon_confirm.dart';
+import 'carbon_empty_state.dart';
 import 'transcript/background_tasks_strip.dart';
 import 'transcript/pending_prompt_panel.dart';
 import 'transcript/rows/compaction_divider.dart';
@@ -221,8 +214,8 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     BuildContext context,
     AgentUpdateAvailable upd,
   ) async {
-    final confirmed = await AbConfirmDialog.show(
-      context: context,
+    final confirmed = await showCarbonConfirm(
+      context,
       title: '${upd.tool} update available',
       body:
           'You have ${upd.tool} ${upd.installed}; ${upd.latest} is available. '
@@ -274,16 +267,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     Widget body;
     if (state == null) {
       body = stateAsync.hasError
-          ? Center(
-              child: Text(
-                'Could not load this session',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: context.antgrid.textMuted,
-                ),
-              ),
+          ? const CarbonEmptyState.compact(
+              heading: 'Could not load this session',
             )
-          : const AbLoading();
+          : const _BodyLoading();
     } else {
       if (!identical(state, _cachedState) ||
           _cachedVersion != _ephemeralVersion ||
@@ -326,17 +313,11 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       // is reading. It only ever stands in for an empty body.
       body = rows.isEmpty
           ? (state.loading
-                ? const AbLoading()
+                ? const _BodyLoading()
                 : state.hydrationFailed
                 ? _HydrationRetryRow(onRetry: _retryHydration)
-                : Center(
-                    child: Text(
-                      'Send a message to start',
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontMd,
-                        color: context.antgrid.textMuted,
-                      ),
-                    ),
+                : const CarbonEmptyState.compact(
+                    heading: 'Send a message to start',
                   ))
           : TranscriptSelectionScope(
               controller: _selection,
@@ -382,16 +363,18 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                     _transcriptList(state, rows),
                     if (!_following)
                       Positioned(
-                        bottom: AbTokens.space8,
+                        bottom: CarbonSpacing.spacing03,
                         left: 0,
                         right: 0,
                         child: Center(
-                          child: AbChip.label(
+                          child: CarbonButton(
                             label: _newSinceScroll
-                                ? '• jump to latest'
-                                : 'jump to latest',
-                            color: context.antgrid.accent,
-                            onTap: _jumpToLatest,
+                                ? 'New messages · Jump to latest'
+                                : 'Jump to latest',
+                            kind: CarbonButtonKind.secondary,
+                            size: CarbonButtonSize.small,
+                            icon: const CarbonIcon(CarbonIcons.arrowDown),
+                            onPressed: _jumpToLatest,
                           ),
                         ),
                       ),
@@ -428,10 +411,11 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     // the update, then the session's own tool. All three null (a custom launch
     // command) disables the button — firing an update for an agent nobody named
     // is worse than not offering one.
-    final retryTool =
-        effectiveState.updateResult?.tool ??
-        availableUpdate?.tool ??
-        (toolKey != null && toolKey.isNotEmpty ? toolKey : null);
+    final retryTool = [
+      effectiveState.updateResult?.tool,
+      availableUpdate?.tool,
+      toolKey,
+    ].firstWhereOrNull((t) => t != null && t.isNotEmpty);
 
 
     return AbCarbonScope(
@@ -451,14 +435,16 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                 onStop: (task) =>
                     _service()?.stopTask(widget.sessionId, task.taskId),
               ),
+              // The State's own context sits above AbCarbonScope; the confirm
+              // modal needs one beneath it.
               if (showUpdateBanner)
-                _UpdateBanner(
+                Builder(builder: (scopedContext) => _UpdateBanner(
                   updating: effectiveState.updating,
                   result: effectiveState.updateResult,
                   available: availableUpdate,
                   onUpdate: availableUpdate == null
                       ? null
-                      : () => _showUpdateDialog(context, availableUpdate),
+                      : () => _showUpdateDialog(scopedContext, availableUpdate),
                   onRetry: retryTool == null
                       ? null
                       : () => _service()?.requestUpdate(
@@ -472,7 +458,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                       : () => setState(
                           () => _dismissedUpdateVersion = availableUpdate.latest,
                         ),
-                ),
+                )),
               PendingPromptPanel(
                 permissions: effectiveState.pendingPermissions,
                 questions: effectiveState.pendingQuestions,
@@ -528,11 +514,21 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           in state.backgroundTasks?.tasks ?? const <AgentBackgroundTask>[])
         if (t.itemId != null) t.itemId!,
     };
-    return SelectionArea(
-      onSelectionChanged: (content) =>
-          _selection.onSelectionChanged(content?.plainText),
-      contextMenuBuilder: _selectionMenu,
-      child: NotificationListener<UserScrollNotification>(
+    return Builder(
+      builder: (scoped) {
+        return SelectionArea(
+          onSelectionChanged: (content) =>
+              _selection.onSelectionChanged(content?.plainText),
+          contextMenuBuilder: (_, s) =>
+              _SelectionMenuLauncher(onLaunch: () => _openSelectionMenu(scoped, s)),
+          child: _listBody(rows, backgroundItemIds),
+        );
+      },
+    );
+  }
+
+  Widget _listBody(List<TranscriptRow> rows, Set<String> backgroundItemIds) {
+    return NotificationListener<UserScrollNotification>(
         onNotification: (notification) {
           if (notification.direction == ScrollDirection.forward) {
             if (_following) setState(() => _following = false);
@@ -550,7 +546,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         },
         child: ListView.builder(
           controller: _scroll,
-          padding: const EdgeInsets.symmetric(vertical: AbTokens.space8),
+          padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
           itemCount: rows.length,
           itemBuilder: (context, i) {
             final row = rows[i];
@@ -565,11 +561,19 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
             );
           },
         ),
-      ),
     );
   }
 
-  Widget _selectionMenu(BuildContext context, SelectableRegionState state) {
+  // The Carbon menu opens in this view's overlay, not in the selection
+  // toolbar's: it takes focus, and SelectableRegion clears its selection (and
+  // with it the toolbar and anything inside) when focus leaves. Copy still
+  // works because the selection controller falls back to its last non-empty
+  // snapshot.
+  void _openSelectionMenu(BuildContext host, SelectableRegionState state) {
+    final anchor = state.contextMenuAnchors.primaryAnchor;
+    state.hideToolbar();
+    if (!host.mounted) return;
+
     void run(CopyKind kind) {
       // Fire-and-forget, but never let a clipboard write reject unobserved: an
       // unhandled async error crashes the debug zone and tells the user nothing.
@@ -582,27 +586,19 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
               fields: {'error': '$e'},
             ),
           );
-      state.hideToolbar();
     }
 
-    // Design-system menu positioned at the selection anchor, in place of
-    // Material's AdaptiveTextSelectionToolbar (raw Material chrome + fonts).
-    return CustomSingleChildLayout(
-      delegate: _SelectionMenuLayout(state.contextMenuAnchors.primaryAnchor),
-      child: AbMenu(
-        items: [
-          AbMenuItem(label: 'Copy', onTap: () => run(CopyKind.rich)),
-          AbMenuItem(
-            label: 'Copy as Plain Text',
-            onTap: () => run(CopyKind.plain),
-          ),
-          AbMenuItem(
-            label: 'Copy as Markdown',
-            onTap: () => run(CopyKind.markdown),
-          ),
-        ],
+    showCarbonMenuAt(host, anchor, [
+      CarbonMenuItem(label: 'Copy', onPressed: () => run(CopyKind.rich)),
+      CarbonMenuItem(
+        label: 'Copy as Plain Text',
+        onPressed: () => run(CopyKind.plain),
       ),
-    );
+      CarbonMenuItem(
+        label: 'Copy as Markdown',
+        onPressed: () => run(CopyKind.markdown),
+      ),
+    ]);
   }
 
   Widget _buildRow(
@@ -668,14 +664,23 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     ),
     UsageRowData r => Padding(
       padding: const EdgeInsets.only(
-        left: AbTokens.space16,
-        right: AbTokens.space8,
-        top: AbTokens.space2,
-        bottom: AbTokens.space8,
+        left: CarbonSpacing.spacing03,
+        right: CarbonSpacing.spacing03,
+        top: CarbonSpacing.spacing01,
+        bottom: CarbonSpacing.spacing03,
       ),
       child: UsageFooterRow(usage: r.usage),
     ),
   };
+}
+
+class _BodyLoading extends StatelessWidget {
+  const _BodyLoading();
+
+  @override
+  Widget build(BuildContext context) => const Center(
+    child: CarbonInlineLoading(status: CarbonInlineLoadingStatus.active),
+  );
 }
 
 class _HydrationRetryRow extends StatelessWidget {
@@ -685,61 +690,60 @@ class _HydrationRetryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        spacing: CarbonSpacing.spacing03,
         children: [
           Text(
             "Couldn't load earlier messages",
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontSm,
-              color: context.antgrid.textMuted,
-            ),
+            style: t.typography.helper.copyWith(color: t.colors.textHelper),
           ),
-          const SizedBox(height: AbTokens.space8),
-          AbButton(label: 'Retry', onTap: onRetry),
+          CarbonButton(
+            label: 'Retry',
+            kind: CarbonButtonKind.tertiary,
+            size: CarbonButtonSize.small,
+            onPressed: onRetry,
+          ),
         ],
       ),
     );
   }
 }
 
-/// Positions the selection copy-menu near the selection's primary anchor:
-/// above it when there's room, otherwise below, clamped into the viewport.
-class _SelectionMenuLayout extends SingleChildLayoutDelegate {
-  const _SelectionMenuLayout(this.anchor);
+/// Stands in for the selection toolbar for one frame, then hands off to the
+/// Carbon menu (see `_openSelectionMenu`).
+class _SelectionMenuLauncher extends StatefulWidget {
+  const _SelectionMenuLauncher({required this.onLaunch});
 
-  final Offset anchor;
-  static const double _pad = AbTokens.space8;
-
-  @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints.loose(constraints.biggest);
+  final VoidCallback onLaunch;
 
   @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    var x = anchor.dx - childSize.width / 2;
-    // Anchor sits at the top edge of the selection — prefer above, drop below
-    // when the menu would clip off the top.
-    var y = anchor.dy - childSize.height - _pad;
-    if (y < _pad) y = anchor.dy + _pad;
-    x = x.clamp(_pad, math.max(_pad, size.width - childSize.width - _pad));
-    y = y.clamp(_pad, math.max(_pad, size.height - childSize.height - _pad));
-    return Offset(x, y);
+  State<_SelectionMenuLauncher> createState() => _SelectionMenuLauncherState();
+}
+
+class _SelectionMenuLauncherState extends State<_SelectionMenuLauncher> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onLaunch();
+    });
   }
 
   @override
-  bool shouldRelayout(_SelectionMenuLayout oldDelegate) =>
-      anchor != oldDelegate.anchor;
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-/// Update strip above the composer. Renders one of three mutually-exclusive
+/// Update notice above the composer. Renders one of three mutually-exclusive
 /// states (precedence updating > result > available):
-///   • updating — in-flight `agent:update` (pulsing dot, not dismissible);
-///   • result   — the outcome: success confirmation, or failure + Retry;
-///   • available — advisory "newer CLI available" chip; tap opens the confirm.
-/// The close button dismisses the result or the advisory version (see
-/// `_dismissedUpdateVersion`). 1px top border, no elevation — per Design Rules.
+///   - updating: in-flight `agent:update`, not dismissible;
+///   - result: the outcome, a success confirmation or a failure with Retry;
+///   - available: advisory "newer CLI available" with an Update action that
+///     opens the confirm.
+/// Closing dismisses the result or the advisory version (see
+/// `_dismissedUpdateVersion`).
 class _UpdateBanner extends StatelessWidget {
   const _UpdateBanner({
     required this.updating,
@@ -768,36 +772,23 @@ class _UpdateBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
-    return Container(
+    final child = _content();
+    if (child == null) return const SizedBox.shrink();
+    return Padding(
+      // Matches the transcript rows' inset.
       padding: const EdgeInsets.symmetric(
-        horizontal: AbTokens.space8,
-        vertical: AbTokens.space4,
+        horizontal: CarbonSpacing.spacing03,
+        vertical: CarbonSpacing.spacing02,
       ),
-      decoration: BoxDecoration(
-        color: c.bgElevated,
-        border: Border(top: BorderSide(color: c.borderSubtle)),
-      ),
-      child: _content(c),
+      child: child,
     );
   }
 
-  Widget _content(AbColors c) {
+  Widget? _content() {
     if (updating) {
-      return Row(
-        children: [
-          const AbLoadingDot(size: 10),
-          const SizedBox(width: AbTokens.space8),
-          Expanded(
-            child: Text(
-              'Updating… pausing and restarting the session.',
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: c.textSecondary,
-              ),
-            ),
-          ),
-        ],
+      return const CarbonInlineLoading(
+        status: CarbonInlineLoadingStatus.active,
+        description: 'Updating… pausing and restarting the session.',
       );
     }
 
@@ -809,54 +800,30 @@ class _UpdateBanner extends StatelessWidget {
                 ? '${res.tool} updated to ${res.installed}.'
                 : '${res.tool} updated.')
           : '${res.tool} update failed.';
-      return Row(
-        children: [
-          AbIcon(
-            ok ? AbIcons.check : AbIcons.warning,
-            size: 14,
-            color: ok ? c.success : c.error,
-          ),
-          const SizedBox(width: AbTokens.space8),
-          Expanded(
-            child: Text(
-              label,
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: c.textSecondary,
-              ),
-            ),
-          ),
-          if (!ok) ...[
-            AbButton(label: 'Retry', onTap: onRetry, compact: true),
-            const SizedBox(width: AbTokens.space4),
-          ],
-          AbIconButton(
-            icon: AbIcons.close,
-            onTap: onDismissResult,
-            tooltip: 'Dismiss',
-          ),
-        ],
+      return CarbonNotification(
+        kind: ok
+            ? CarbonNotificationKind.success
+            : CarbonNotificationKind.error,
+        title: label,
+        action: ok
+            ? null
+            : CarbonNotificationAction(label: 'Retry', onPressed: onRetry),
+        // Only a failure is worth interrupting for; a success is already
+        // visible and may sit on screen across rebuilds.
+        announce: !ok,
+        onClose: onDismissResult,
       );
     }
 
     final info = available;
-    if (info == null) return const SizedBox.shrink();
-    return Row(
-      children: [
-        Expanded(
-          child: AbChip.label(
-            label:
-                '${info.tool} ${info.latest} available — you have ${info.installed}',
-            color: c.accent,
-            onTap: onUpdate,
-          ),
-        ),
-        AbIconButton(
-          icon: AbIcons.close,
-          onTap: onDismissAvailable,
-          tooltip: 'Dismiss',
-        ),
-      ],
+    if (info == null) return null;
+    return CarbonNotification(
+      kind: CarbonNotificationKind.info,
+      title: '${info.tool} ${info.latest} is available',
+      subtitle: 'You have ${info.installed}.',
+      action: CarbonNotificationAction(label: 'Update', onPressed: onUpdate),
+      announce: false,
+      onClose: onDismissAvailable,
     );
   }
 }

@@ -30,7 +30,6 @@ import 'package:antgrid/widgets/transcript/slash_suggestions.dart';
 import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/widgets/ab_composer_send_button.dart';
 import 'package:antgrid/design/widgets/ab_icon_button.dart';
-import 'package:antgrid/design/widgets/ab_loading.dart';
 import 'package:antgrid/services/file_service.dart';
 import 'package:antgrid/widgets/transcript/file_mention_suggestions.dart';
 import 'package:flutter/services.dart';
@@ -282,7 +281,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(AbLoading), findsOneWidget);
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
       expect(find.byType(ComposerSendButton), findsOneWidget);
 
@@ -296,7 +295,7 @@ void main() {
       await _pump(tester, const AgentSessionState(loading: true));
       await tester.pump();
 
-      expect(find.byType(AbLoading), findsOneWidget);
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
       expect(find.byType(ComposerSendButton), findsOneWidget);
 
@@ -447,6 +446,102 @@ void main() {
     await _disposeTree(tester);
   });
 
+  group('update notice', () {
+    const available = AgentUpdateAvailable(
+      tool: 'codex',
+      installed: '1.0.0',
+      latest: '1.2.0',
+    );
+
+    testWidgets('offers the update and sends agent:update once confirmed', (
+      tester,
+    ) async {
+      final t = await _pumpWithService(
+        tester,
+        const AgentSessionState(updateAvailable: available),
+      );
+
+      final notice = tester.widget<CarbonNotification>(
+        find.byType(CarbonNotification),
+      );
+      expect(notice.kind, CarbonNotificationKind.info);
+      expect(notice.title, 'codex 1.2.0 is available');
+      expect(notice.subtitle, 'You have 1.0.0.');
+
+      await tester.tap(find.text('Update'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CarbonModal), findsOneWidget);
+      expect(find.text('Later'), findsOneWidget);
+
+      await tester.tap(find.text('Update now'));
+      await tester.pumpAndSettle();
+
+      final msg = t.sent.lastWhere((m) => m['type'] == 'agent:update');
+      expect(msg['tool'], 'codex');
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a failed update with no known agent disables Retry', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const AgentSessionState(
+          updateResult: AgentUpdateResult(tool: '', ok: false),
+        ),
+      );
+      await tester.pump();
+
+      final notice = tester.widget<CarbonNotification>(
+        find.byType(CarbonNotification),
+      );
+      expect(notice.kind, CarbonNotificationKind.error);
+      expect(notice.action?.label, 'Retry');
+      expect(notice.action?.onPressed, isNull);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a finished update is a success notice with no Retry', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const AgentSessionState(
+          updateResult: AgentUpdateResult(
+            tool: 'codex',
+            ok: true,
+            installed: '1.2.0',
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final notice = tester.widget<CarbonNotification>(
+        find.byType(CarbonNotification),
+      );
+      expect(notice.kind, CarbonNotificationKind.success);
+      expect(find.text('Retry'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('an in-flight update shows the inline loading description', (
+      tester,
+    ) async {
+      await _pump(tester, const AgentSessionState(updating: true));
+      await tester.pump();
+
+      final loading = tester.widget<CarbonInlineLoading>(
+        find.byType(CarbonInlineLoading),
+      );
+      expect(loading.description, 'Updating… pausing and restarting the session.');
+
+      await _disposeTree(tester);
+    });
+  });
+
   group('jump to latest pill', () {
     testWidgets('appears when scrolled up and jumps to bottom on tap', (
       tester,
@@ -457,17 +552,17 @@ void main() {
       await _pump(tester, _tallState());
       await tester.pump();
 
-      expect(find.text('jump to latest'), findsNothing);
+      expect(find.text('Jump to latest'), findsNothing);
 
       await tester.drag(find.byType(ListView), const Offset(0, 300));
       await tester.pump();
 
-      expect(find.text('jump to latest'), findsOneWidget);
+      expect(find.text('Jump to latest'), findsOneWidget);
 
-      await tester.tap(find.text('jump to latest'));
+      await tester.tap(find.text('Jump to latest'));
       await tester.pumpAndSettle();
 
-      expect(find.text('jump to latest'), findsNothing);
+      expect(find.text('Jump to latest'), findsNothing);
       final listView = tester.widget<ListView>(find.byType(ListView));
       final controller = listView.controller!;
       expect(controller.offset, controller.position.maxScrollExtent);

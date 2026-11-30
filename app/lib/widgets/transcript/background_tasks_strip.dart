@@ -1,17 +1,12 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../design/ab_colors.dart';
-import '../../design/ab_icons.dart';
-import '../../design/ab_tokens.dart';
-import '../../design/widgets/ab_icon.dart';
-import '../../design/widgets/ab_icon_button.dart';
-import '../../design/widgets/ab_list_row.dart';
-import '../../design/widgets/ab_loading.dart';
 import '../../models/agent_event.dart';
+import 'transcript_carbon_kit.dart';
 
 /// Pinned strip above the composer listing the session's live background
 /// tasks (backgrounded shells, subagents). Collapsed: one summary row with a
-/// running dot and count. Expanded: one row per task with a stop button.
+/// running spinner and count. Expanded: one row per task with a stop button.
 /// Collapses to nothing when the list is empty (mirrors _UpdateBanner).
 class BackgroundTasksStrip extends StatefulWidget {
   final List<AgentBackgroundTask> tasks;
@@ -29,64 +24,83 @@ class BackgroundTasksStrip extends StatefulWidget {
 class _BackgroundTasksStripState extends State<BackgroundTasksStrip> {
   bool _expanded = false;
 
+  // The wire status is driver-native (running | pending | paused), which
+  // TranscriptStatusIcon does not draw for the last two.
+  Widget _taskLeading(String status) {
+    if (status == 'running') return const TranscriptStatusIcon('running');
+    final (kind, word) = switch (status) {
+      'pending' => (CarbonIconIndicatorKind.pending, 'Pending'),
+      'paused' => (CarbonIconIndicatorKind.incomplete, 'Paused'),
+      _ => (CarbonIconIndicatorKind.unknown, status),
+    };
+    return SizedBox.square(
+      dimension: TranscriptDisclosureRow.iconSlot,
+      child: FittedBox(
+        child: CarbonIconIndicator(kind: kind, label: word, compact: true),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
     if (widget.tasks.isEmpty) return const SizedBox.shrink();
-    return Container(
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
+    final summary = theme.typography.label.copyWith(
+      color: colors.textSecondary,
+    );
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: c.bgElevated,
-        border: Border(top: BorderSide(color: c.borderSubtle)),
+        color: colors.layer01,
+        border: Border(top: BorderSide(color: colors.borderSubtle01)),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AbListRow(
-            density: AbRowDensity.sm,
-            onTap: () => setState(() => _expanded = !_expanded),
-            leading: const AbLoadingDot(size: 10),
-            title: Text(
-              widget.tasks.length == 1
-                  ? '1 background task'
-                  : '${widget.tasks.length} background tasks',
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: c.textSecondary,
+      child: CarbonLayer(
+        level: 1,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TranscriptDisclosureRow(
+              leading: const TranscriptStatusIcon('running'),
+              title: Text(
+                widget.tasks.length == 1
+                    ? '1 background task'
+                    : '${widget.tasks.length} background tasks',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: summary,
               ),
+              expanded: _expanded,
+              onTap: () => setState(() => _expanded = !_expanded),
             ),
-            trailing: AbIcon(
-              _expanded ? AbIcons.chevronDown : AbIcons.chevronRight,
-              size: AbTokens.fontSm,
-              color: c.textMuted,
-            ),
-          ),
-          if (_expanded)
-            for (final task in widget.tasks)
-              AbListRow(
-                density: AbRowDensity.sm,
-                leading: AbIcon(
-                  AbIcons.terminal,
-                  size: AbTokens.fontSm,
-                  color: c.textMuted,
-                ),
-                title: Text(
-                  task.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AbTokens.monoStyle(
-                    fontSize: AbTokens.fontSm,
-                    color: c.textSecondary,
+            if (_expanded)
+              for (final task in widget.tasks)
+                TranscriptDisclosureRow(
+                  leading: _taskLeading(task.status),
+                  title: Text(
+                    task.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    // Only a shell's title is a command; the other kinds
+                    // carry a prose description.
+                    style: task.kind == 'shell'
+                        ? transcriptDataStyle(context)
+                        : theme.typography.label.copyWith(
+                            color: colors.textPrimary,
+                          ),
                   ),
+                  trailing: [
+                    if (task.killable)
+                      CarbonButton.iconOnly(
+                        icon: const CarbonIcon(CarbonIcons.stop),
+                        semanticLabel: 'Stop task',
+                        kind: CarbonButtonKind.ghost,
+                        size: CarbonButtonSize.small,
+                        onPressed: () => widget.onStop(task),
+                      ),
+                  ],
                 ),
-                trailing: task.killable
-                    ? AbIconButton(
-                        icon: AbIcons.stop,
-                        tooltip: 'Stop task',
-                        onTap: () => widget.onStop(task),
-                      )
-                    : null,
-              ),
-        ],
+          ],
+        ),
       ),
     );
   }
