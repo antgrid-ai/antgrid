@@ -39,11 +39,14 @@ class CarbonPromptMarker extends StatelessWidget {
       child: Text(
         '❯',
         // IBM Plex Mono has no U+276F; without a named fallback the platform
-        // substitutes whatever font has it, or draws a missing-glyph box. A
-        // fresh style rather than code.copyWith: Carbon's styles carry
-        // package: 'carbon_flutter', which TextStyle prefixes onto every
-        // fallback too, and the app bundles this family, not the package.
+        // substitutes whatever font has it, or draws a missing-glyph box.
+        // Carbon's styles carry package: 'carbon_flutter', which TextStyle
+        // prefixes onto every fallback, and the app bundles this family, not
+        // the package. So a fresh style rather than code.copyWith, and
+        // inherit: false, because merging into an ambient Carbon text style
+        // adopts its package and prefixes the fallback all over again.
         style: TextStyle(
+          inherit: false,
           fontFamily: code.fontFamily,
           fontFamilyFallback: const [_promptMarkerFallback],
           fontSize: code.fontSize,

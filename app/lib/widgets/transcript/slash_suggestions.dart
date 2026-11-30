@@ -73,7 +73,8 @@ class SlashSuggestions extends StatelessWidget {
     final colors = theme.colors;
     // textHelper falls below AA contrast on the selected row's fill.
     final quiet = selected ? colors.textSecondary : colors.textHelper;
-    return Row(
+    final command = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(
           child: Text(
@@ -96,7 +97,19 @@ class SlashSuggestions extends StatelessWidget {
             ),
           ),
         ],
-        if (c.description != null) ...[
+      ],
+    );
+    if (c.description == null) return Row(children: [Flexible(child: command)]);
+    // A capped command beside an Expanded description, not flex siblings: a
+    // loose Flexible leaves its unused share empty, which stranded each
+    // end-aligned description mid-row at a different x.
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+            child: command,
+          ),
           const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: Text(
@@ -108,7 +121,7 @@ class SlashSuggestions extends StatelessWidget {
             ),
           ),
         ],
-      ],
+      ),
     );
   }
 }

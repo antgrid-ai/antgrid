@@ -116,6 +116,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('descriptions end on one edge whatever the command length', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      _host(
+        SlashSuggestions(
+          commands: const [
+            AgentCapabilityCommand(id: 'a', name: 'init', description: 'One'),
+            AgentCapabilityCommand(
+              id: 'b',
+              name: 'review',
+              argHint: '[path]',
+              description: 'Two',
+            ),
+          ],
+          selectedIndex: 0,
+          onPick: (_) {},
+        ),
+      ),
+    );
+    final one = tester.getTopRight(find.text('One')).dx;
+    final two = tester.getTopRight(find.text('Two')).dx;
+    expect(one, two);
+    expect(one, greaterThan(1200 * 0.9));
+  });
+
   testWidgets('caps visible rows at 6', (tester) async {
     final many = [
       for (var i = 0; i < 10; i++)

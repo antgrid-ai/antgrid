@@ -22,14 +22,35 @@ void main() {
         tester.widget<Text>(find.text('❯')).style!.color!;
 
     testWidgets('names a mono fallback for the glyph', (tester) async {
-      await _pump(
-        tester,
-        const CarbonPromptMarker(focused: false, enabled: true),
+      // The style the text is laid out with, after merging into an ambient
+      // Carbon style: that merge must not lend the fallback Carbon's package.
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AbCarbonScope(
+            child: Builder(
+              builder: (context) => DefaultTextStyle(
+                style: CarbonTheme.of(context).typography.body,
+                child: const Center(
+                  child: CarbonPromptMarker(focused: false, enabled: true),
+                ),
+              ),
+            ),
+          ),
+        ),
       );
-      final style = tester.widget<Text>(find.text('❯')).style!;
+      final style = tester
+          .widget<RichText>(
+            find.descendant(
+              of: find.byType(CarbonPromptMarker),
+              matching: find.byType(RichText),
+            ),
+          )
+          .text
+          .style!;
       // Bare: the app bundles the family, so a package prefix misses it.
       expect(style.fontFamilyFallback, ['JetBrains Mono NL']);
       expect(style.fontFamily, endsWith('IBM Plex Mono'));
+      expect(style.fontFamily, isNot(contains('packages/carbon_flutter/packages')));
     });
 
     testWidgets('is lit by focus and dimmed when disabled', (tester) async {
