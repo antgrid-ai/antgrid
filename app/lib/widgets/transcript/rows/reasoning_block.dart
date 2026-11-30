@@ -41,7 +41,15 @@ class ReasoningBlock extends StatelessWidget {
               ],
             ),
             if (preview.isNotEmpty)
-              Text(preview, style: transcriptHelperStyle(context)),
+              Padding(
+                // Spinner + gap: the preview starts under the label, as the
+                // settled body does under its title.
+                padding: const EdgeInsets.only(
+                  left:
+                      TranscriptDisclosureRow.iconSlot + CarbonSpacing.spacing03,
+                ),
+                child: Text(preview, style: transcriptHelperStyle(context)),
+              ),
           ],
         ),
       );

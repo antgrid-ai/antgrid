@@ -231,7 +231,14 @@ class _TranscriptFenceState extends State<_TranscriptFence> {
     final child = Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
-      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+      // The end gutter keeps the copy button, which floats over the frame's
+      // corner, clear of the code on every line.
+      padding: EdgeInsetsDirectional.only(
+        start: CarbonSpacing.spacing04,
+        top: CarbonSpacing.spacing04,
+        bottom: CarbonSpacing.spacing04,
+        end: theme.minTarget + CarbonSpacing.spacing02,
+      ),
       decoration: BoxDecoration(
         color: theme.colors.layer01,
         border: Border.all(color: theme.colors.borderSubtle01),
