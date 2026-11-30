@@ -8,6 +8,26 @@ import { normalizeMessage, OpencodeV2Events } from "./v2-events";
 const REGISTRY_POLLS = 50;
 const REGISTRY_POLL_MS = 100;
 
+/**
+ * Resolves once a location has loaded its registries.
+ *
+ * A location loads them after it boots, and the list routes answer before that
+ * with nothing or with part of the catalog: no agents (from 2.2.7) or commands
+ * (since 2.0), and from 2.4 no configured providers' models, no default model
+ * and no plugin commands until its plugins settle. OpenCode's own `models` and
+ * `debug agents` wait for a non-empty plugin list (built-in plugins are always
+ * listed), so that is the sign all of them have loaded. Bounded: a slow load
+ * resolves anyway, and the caller reads whatever has loaded by then.
+ */
+export async function locationRegistriesLoaded(
+  client: ReturnType<typeof OpenCode.make>, location: { directory: string }, request?: { signal?: AbortSignal },
+): Promise<void> {
+  for (let attempt = 0; attempt < REGISTRY_POLLS; attempt++) {
+    if ((await client.plugin.list({ location }, request)).data.length) return;
+    await Bun.sleep(REGISTRY_POLL_MS);
+  }
+}
+
 export interface SpawnedOpencode {
   client: OpencodeClientLike;
 }
@@ -46,21 +66,9 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
     const model: ModelRef = { ...current, ...(selection.variant ? { variant: selection.variant } : {}) };
     await client.session.switchModel({ sessionID, model }, request);
   };
-  // A location loads its registries after it boots, and the list routes answer
-  // before that with nothing or with part of the catalog: no agents (from
-  // 2.2.7) or commands (since 2.0), and from 2.4 no configured providers'
-  // models and no plugin commands until its plugins settle. OpenCode's own
-  // `models` and `debug agents` wait for a non-empty plugin list (built-in
-  // plugins are always listed), so that is the sign all of them have loaded.
-  // Bounded: a slow load still leaves the session usable, only without those
-  // pickers.
+  // A slow load still leaves the session usable, only without those pickers.
   let registries: Promise<void> | undefined;
-  const registriesLoaded = () => registries ??= (async () => {
-    for (let attempt = 0; attempt < REGISTRY_POLLS; attempt++) {
-      if ((await client.plugin.list({ location }, request)).data.length) return;
-      await Bun.sleep(REGISTRY_POLL_MS);
-    }
-  })().catch((error) => {
+  const registriesLoaded = () => registries ??= locationRegistriesLoaded(client, location, request).catch((error) => {
     registries = undefined;
     throw error;
   });

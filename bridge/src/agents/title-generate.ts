@@ -7,7 +7,7 @@ import { headlessScratchCwd, logBorrow, resolveHeadless, executeHeadless, runHea
 import { detectAvailableTools } from "../tool-detector";
 import { authoredText } from "antgrid-agents/handoff";
 import { unwrapEnvelope } from "antgrid-agents/usage-envelope";
-import { agentSpec } from "../agent-runtime";
+import { agentRuntime, agentSpec, useAgentRuntime } from "../agent-runtime";
 
 const log = logger.child({ component: "title-generate" });
 
@@ -220,10 +220,11 @@ function resolvedNamingModel(
   // both resolve the same config.
   const [binary] = command.cmd("", undefined);
   const cwd = headlessScratchCwd();
-  const model = resolve({
+  const model = useAgentRuntime(agentRuntime, () => resolve({
     run: (args) => runHeadlessProbe([binary!, ...args], { cwd, env: command.env, timeoutMs: PROBE_TIMEOUT_MS, spawn }),
     readText: (path) => readFile(path, "utf8").catch(() => undefined),
-  }).catch((error) => {
+    launch: { command: binary!, cwd, env: command.env, spawn },
+  })).catch((error) => {
     log.warn({ error, tool: serving }, "naming model resolution failed; naming with the CLI's default");
     return undefined;
   });

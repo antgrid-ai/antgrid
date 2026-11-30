@@ -1,6 +1,13 @@
 import { join } from "node:path";
 
+import { OpenCode } from "@opencode/client";
+
 import type { NamingModelProbe } from "../types";
+import { startOpencodeServer } from "./server";
+import { locationRegistriesLoaded } from "./spawn";
+
+/** Covers the server's start, its plugins settling and the three reads. */
+const NAMING_PROBE_TIMEOUT_MS = 20_000;
 
 /**
  * The model OpenCode 2 itself would title a session with, so a naming call asks
@@ -9,8 +16,8 @@ import type { NamingModelProbe } from "../types";
  * opencode reaches many providers, so no fixed `provider/model` string is right
  * for every install: an account with no `openai` provider has no `openai/…`
  * model at all, and a ChatGPT sign-in serves only that account's Codex catalog.
- * This ports OpenCode 2.2.6's `SessionContext.selectTitle` for a call with no
- * session of its own:
+ * This ports OpenCode 2's `SessionContext.selectTitle` (unchanged from 2.2.6 to
+ * 2.4.3) for a call with no session of its own:
  *
  *   1. the `title` agent's model (a legacy `small_model` is translated into it),
  *      when the install knows that model;
@@ -18,26 +25,39 @@ import type { NamingModelProbe } from "../types";
  *      ranks for the default model's provider.
  *
  * Undefined means "no --model", which leaves `opencode run` on its default
- * model, as OpenCode's own last fallback does; so does any probe failure.
+ * model, as OpenCode's own last fallback does.
  *
- * Every probe runs `--standalone`. Without it, a 2.x command that needs a server
- * starts the user's shared background service, which outlives the probe and
- * inherits the naming spawn's `OPENCODE_DB=:memory:`: every later session the
- * user opens through that service would be written to memory and lost.
- *
- * Agents come from `debug agents`, not `api agent.list`: from 2.2.7 the agent
- * registry loads after the location boots, and a one-shot `api agent.list`
- * answers before it with no agents at all, title included. `debug agents`
- * prints the same records as a bare array once they have loaded.
+ * Asked of a private `serve` started with the naming spawn's own command, cwd
+ * and env, once the location's registries have loaded. One-shot commands cannot
+ * do it: from 2.4 a location fills its model catalog and default only once its
+ * plugins settle, and `api --standalone model.list` answers before that with
+ * nothing, so every probe resolved undefined. And never the user's shared
+ * background service, which a server-backed command without `--standalone`
+ * starts: it outlives the probe and inherits the naming spawn's
+ * `OPENCODE_DB=:memory:`, so every later session the user opens through it
+ * would be written to memory and lost.
  */
 export async function resolveOpencodeNamingModel(probe: NamingModelProbe): Promise<string | undefined> {
-  const [agentsText, defaultText, modelsText] = await Promise.all([
-    probe.run(["debug", "agents", "--standalone"]),
-    probe.run(["api", "--standalone", "model.default"]),
-    probe.run(["api", "--standalone", "model.list"]),
-  ]);
-  const agents = parseJson(agentsText);
-  const models = rec(parseJson(modelsText)).data;
+  const { command, cwd, env, spawn } = probe.launch;
+  const signal = AbortSignal.timeout(NAMING_PROBE_TIMEOUT_MS);
+  const server = await startOpencodeServer({ command, cwd, env, spawn, signal, timeoutMs: NAMING_PROBE_TIMEOUT_MS });
+  try {
+    const client = OpenCode.make({ baseUrl: server.url, headers: server.headers });
+    const location = { directory: cwd };
+    const request = { signal };
+    await locationRegistriesLoaded(client, location, request);
+    const [agents, defaultModel, models] = await Promise.all([
+      client.agent.list({ location }, request),
+      client.model.default({ location }, request),
+      client.model.list({ location }, request),
+    ]);
+    return selectNamingModel(agents.data, defaultModel.data, models.data);
+  } finally {
+    await server.close();
+  }
+}
+
+function selectNamingModel(agents: unknown, defaultModel: unknown, models: unknown): string | undefined {
   if (!Array.isArray(agents) || !Array.isArray(models)) return undefined;
   const title = agents.map(rec).find((agent) => agent.id === "title");
   // No title agent, no generated title in OpenCode either.
@@ -58,7 +78,7 @@ export async function resolveOpencodeNamingModel(probe: NamingModelProbe): Promi
     return variants.some((entry) => entry.id === variant) ? `${providerID}/${id}#${variant}` : undefined;
   }
 
-  const provider = str(rec(rec(parseJson(defaultText)).data).providerID);
+  const provider = str(rec(defaultModel).providerID);
   if (!provider) return undefined;
   const text = (kinds: unknown) => Array.isArray(kinds) && kinds.some((kind) => typeof kind === "string" && kind.startsWith("text"));
   const candidates = listed.filter((model) => model.providerID === provider && model.status === "active"

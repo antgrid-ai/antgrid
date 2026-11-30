@@ -33,6 +33,7 @@ function fakeSpawn(
     let onKill: (() => void) | undefined;
     return {
       stdout: new Response(stdout).body,
+      stderr: new Response("").body,
       exited: opts.hang
         ? new Promise<number>((res) => { onKill = () => res(143); })
         : Promise.resolve(opts.exitCode ?? 0),
@@ -365,28 +366,45 @@ describe("cheapNamingModel", () => {
 
   // opencode and its fork kilo serve whatever providers the user configured, so
   // naming asks the installed CLI for the model it titles its own sessions with.
-  // OpenCode 2 is probed through `opencode api --standalone <operation>`, which
-  // prints the request location and `data`, and `debug agents --standalone`,
-  // which prints the agents as a bare array; kilo 7.8.x keeps opencode 1.19.5's
-  // debug/models output. The resolution rules themselves are covered by
-  // opencode-naming-model.test.ts in antgrid-agents.
+  // OpenCode 2 is asked through a private `opencode serve`, faked here by a
+  // server answering its routes once its plugin list is non-empty; kilo 7.8.x
+  // keeps opencode 1.19.5's debug/models output. The resolution rules
+  // themselves are covered by opencode-naming-model.test.ts in antgrid-agents.
   function opencodeSpawn(answers: { config: object; models: string; stateDir: string; api?: Record<string, unknown>; agents?: unknown[] }) {
     const calls: string[][] = [];
     const options: Array<Record<string, any>> = [];
     const spawn = ((cmd: string[], o?: Record<string, any>) => {
       calls.push(cmd);
       options.push(o ?? {});
+      // Windows carries a quoted command line in ANTGRID_CMDLINE through cmd.exe.
+      if (/\bserve\b/.test([...cmd, o?.env?.ANTGRID_CMDLINE ?? ""].join(" "))) return opencodeServe(answers);
       const key = cmd.slice(1, 3).join(" ");
-      const api = key === "api --standalone" ? answers.api?.[cmd[3]!] : undefined;
-      const stdout = api !== undefined ? JSON.stringify({ location: { directory: "/scratch" }, data: api }, null, 2)
-        : key === "debug agents" ? JSON.stringify(answers.agents ?? [], null, 2)
-        : key === "debug config" ? JSON.stringify(answers.config, null, 2)
+      const stdout = key === "debug config" ? JSON.stringify(answers.config, null, 2)
         : key === "debug paths" ? `home       /scratch\nstate      ${answers.stateDir}\n`
         : key === "models --verbose" ? answers.models
         : "Name the task\n";
       return { stdout: new Response(stdout).body, exited: Promise.resolve(0), kill() {} };
     }) as unknown as typeof Bun.spawn;
     return { spawn, calls, options };
+  }
+  function opencodeServe(answers: { api?: Record<string, unknown>; agents?: unknown[] }) {
+    const located = (data: unknown) => Response.json({ location: { directory: "/scratch" }, data });
+    const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path === "/api/info") return Response.json({ version: "2.4.3" });
+      if (path === "/api/plugin") return located([{ id: "opencode.tool.input.repair", source: { type: "builtin" } }]);
+      if (path === "/api/agent") return located(answers.agents ?? []);
+      if (path === "/api/model/default") return located(answers.api?.["model.default"] ?? null);
+      if (path === "/api/model") return located(answers.api?.["model.list"] ?? []);
+      return new Response(null, { status: 404 });
+    } });
+    let exit!: (code: number) => void;
+    return {
+      stdout: new Response(`opencode server listening on ${server.url.origin}\n`).body,
+      stderr: new Response("").body,
+      exited: new Promise<number>((resolve) => { exit = resolve; }),
+      kill() { void server.stop(true); exit(0); },
+    };
   }
   const verboseModel = (providerID: string, id: string, family: string, release_date: string) =>
     `${providerID}/${id}\n${JSON.stringify({ id, providerID, family, release_date, name: id, status: "active" }, null, 2)}\n`;
@@ -418,11 +436,11 @@ describe("cheapNamingModel", () => {
     const run = calls.at(-1)!;
     expect(run.slice(0, 2)).toEqual(["opencode", "run"]);
     expect(run.slice(-3, -1)).toEqual(["--model", "anthropic/claude-haiku-5-5"]);
-    // The probes resolve the config the naming run sees: same binary, same env.
-    expect(calls.slice(0, -1).map((argv) => argv[0])).toEqual(["opencode", "opencode", "opencode"]);
-    // A probe without --standalone would start the user's shared OpenCode
-    // service with this :memory: database, and it outlives the probe.
-    for (const argv of calls.slice(0, -1)) expect(argv).toContain("--standalone");
+    // The probe resolves the config the naming run sees, on a private server
+    // with the same env: never the user's shared OpenCode service, which would
+    // outlive it with this :memory: database.
+    expect(calls.length).toBe(2);
+    expect([...calls[0]!, options[0]!.env.ANTGRID_CMDLINE ?? ""].join(" ")).toMatch(/\bopencode\b.*\bserve\b/);
     for (const o of options) expect(o.env.OPENCODE_DB).toBe(":memory:");
   });
 
