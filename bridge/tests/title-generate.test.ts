@@ -6,6 +6,7 @@ import {
   buildTitleContext, generateTitleFromContext, parseTitleFromOutput,
 } from "../src/agents/title-generate";
 import { handoffPrompt } from "../src/handoff/handoff-prompt";
+import { BUILTIN_PLUGIN, commandLine, fakeServeProcess, locatedIn } from "../../packages/antgrid-agents/tests/fixtures/opencode-serve";
 
 function tmp() { return mkdtempSync(join(tmpdir(), "ab-tg-")); }
 
@@ -33,6 +34,7 @@ function fakeSpawn(
     let onKill: (() => void) | undefined;
     return {
       stdout: new Response(stdout).body,
+      stderr: new Response("").body,
       exited: opts.hang
         ? new Promise<number>((res) => { onKill = () => res(143); })
         : Promise.resolve(opts.exitCode ?? 0),
@@ -365,28 +367,38 @@ describe("cheapNamingModel", () => {
 
   // opencode and its fork kilo serve whatever providers the user configured, so
   // naming asks the installed CLI for the model it titles its own sessions with.
-  // OpenCode 2 is probed through `opencode api --standalone <operation>`, which
-  // prints the request location and `data`, and `debug agents --standalone`,
-  // which prints the agents as a bare array; kilo 7.8.x keeps opencode 1.19.5's
-  // debug/models output. The resolution rules themselves are covered by
-  // opencode-naming-model.test.ts in antgrid-agents.
-  function opencodeSpawn(answers: { config: object; models: string; stateDir: string; api?: Record<string, unknown>; agents?: unknown[] }) {
+  // OpenCode 2 is asked through a private `opencode serve`, faked here by a
+  // server answering its routes once its plugin list is non-empty; kilo 7.8.x
+  // keeps opencode 1.19.5's debug/models output. The resolution rules
+  // themselves are covered by opencode-naming-model.test.ts in antgrid-agents.
+  type OpencodeAnswers = { config: object; models: string; stateDir: string; agents?: unknown[]; defaultModel?: unknown; v2Models?: unknown[] };
+  function opencodeSpawn(answers: OpencodeAnswers) {
     const calls: string[][] = [];
     const options: Array<Record<string, any>> = [];
     const spawn = ((cmd: string[], o?: Record<string, any>) => {
       calls.push(cmd);
       options.push(o ?? {});
+      if (/\bserve\b/.test(commandLine(cmd, o?.env))) return opencodeServe(answers);
       const key = cmd.slice(1, 3).join(" ");
-      const api = key === "api --standalone" ? answers.api?.[cmd[3]!] : undefined;
-      const stdout = api !== undefined ? JSON.stringify({ location: { directory: "/scratch" }, data: api }, null, 2)
-        : key === "debug agents" ? JSON.stringify(answers.agents ?? [], null, 2)
-        : key === "debug config" ? JSON.stringify(answers.config, null, 2)
+      const stdout = key === "debug config" ? JSON.stringify(answers.config, null, 2)
         : key === "debug paths" ? `home       /scratch\nstate      ${answers.stateDir}\n`
         : key === "models --verbose" ? answers.models
         : "Name the task\n";
       return { stdout: new Response(stdout).body, exited: Promise.resolve(0), kill() {} };
     }) as unknown as typeof Bun.spawn;
     return { spawn, calls, options };
+  }
+  function opencodeServe(answers: OpencodeAnswers) {
+    const located = locatedIn("/scratch");
+    return fakeServeProcess((request) => {
+      const path = new URL(request.url).pathname;
+      if (path === "/api/info") return Response.json({ version: "2.4.3" });
+      if (path === "/api/plugin") return located([BUILTIN_PLUGIN]);
+      if (path === "/api/agent") return located(answers.agents ?? []);
+      if (path === "/api/model/default") return located(answers.defaultModel ?? null);
+      if (path === "/api/model") return located(answers.v2Models ?? []);
+      return new Response(null, { status: 404 });
+    });
   }
   const verboseModel = (providerID: string, id: string, family: string, release_date: string) =>
     `${providerID}/${id}\n${JSON.stringify({ id, providerID, family, release_date, name: id, status: "active" }, null, 2)}\n`;
@@ -404,25 +416,23 @@ describe("cheapNamingModel", () => {
   test("opencode names with the small model opencode itself would title with", async () => {
     const { spawn, calls, options } = opencodeSpawn({
       config: {}, stateDir: tmp(), models: "", agents: V2_AGENTS,
-      api: {
-        "model.default": v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
-        "model.list": [
-          v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
-          v2Model("anthropic", "claude-haiku-5-5", "claude-haiku"),
-          v2Model("anthropic", "claude-haiku-4-5", "claude-haiku"),
-        ],
-      },
+      defaultModel: v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
+      v2Models: [
+        v2Model("anthropic", "claude-sonnet-5", "claude-sonnet"),
+        v2Model("anthropic", "claude-haiku-5-5", "claude-haiku"),
+        v2Model("anthropic", "claude-haiku-4-5", "claude-haiku"),
+      ],
     });
     const result = await generateTitleFromContext("ctx", { tool: "opencode", spawn, installedTools: ["opencode"] });
     expect(result).toMatchObject({ ok: true, title: "Name the task" });
     const run = calls.at(-1)!;
     expect(run.slice(0, 2)).toEqual(["opencode", "run"]);
     expect(run.slice(-3, -1)).toEqual(["--model", "anthropic/claude-haiku-5-5"]);
-    // The probes resolve the config the naming run sees: same binary, same env.
-    expect(calls.slice(0, -1).map((argv) => argv[0])).toEqual(["opencode", "opencode", "opencode"]);
-    // A probe without --standalone would start the user's shared OpenCode
-    // service with this :memory: database, and it outlives the probe.
-    for (const argv of calls.slice(0, -1)) expect(argv).toContain("--standalone");
+    // The probe resolves the config the naming run sees, on a private server
+    // with the same env: never the user's shared OpenCode service, which would
+    // outlive it with this :memory: database.
+    expect(calls.length).toBe(2);
+    expect(commandLine(calls[0]!, options[0]!.env)).toMatch(/\bopencode\b.*\bserve\b/);
     for (const o of options) expect(o.env.OPENCODE_DB).toBe(":memory:");
   });
 
@@ -431,10 +441,8 @@ describe("cheapNamingModel", () => {
   test("opencode with no small model for its provider names on its own default", async () => {
     const { spawn, calls } = opencodeSpawn({
       config: {}, stateDir: tmp(), models: "", agents: V2_AGENTS,
-      api: {
-        "model.default": v2Model("openai", "gpt-6.1-sol", "gpt-sol"),
-        "model.list": [v2Model("openai", "gpt-6.1-sol", "gpt-sol")],
-      },
+      defaultModel: v2Model("openai", "gpt-6.1-sol", "gpt-sol"),
+      v2Models: [v2Model("openai", "gpt-6.1-sol", "gpt-sol")],
     });
     await generateTitleFromContext("ctx", { tool: "opencode", spawn, installedTools: ["opencode"] });
     expect(calls.at(-1)!.slice(0, 2)).toEqual(["opencode", "run"]);
