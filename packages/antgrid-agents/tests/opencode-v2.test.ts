@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { OpenCodeEvent } from "@opencode/client";
 import { normalizeMessage, OpencodeV2Events } from "../src/agents/opencode/v2-events";
 import { connectOpencode } from "../src/agents/opencode/spawn";
+import { BUILTIN_PLUGIN, locatedIn } from "./fixtures/opencode-serve";
 import { prepareOpencodeTerminal } from "../src/agents/opencode/terminal";
 import { opencodeUpgradeArgs, requireOpencodeV2 } from "../src/agents/opencode/version";
 import { createAgentRunScope } from "../src/run-scope";
@@ -112,19 +113,23 @@ test("V2 client preserves native defaults, paginates history and reverts without
   } finally { await client.dispose(); }
 });
 
-// 2.2.7 and 2.3.0 answer agent.list with no agents for the first few hundred
+const registryAgents = ["build", "plan", "general", "title"].map((id) => ({ id, name: id, mode: id === "general" ? "subagent" : "primary",
+  hidden: id === "title", permissions: [], request: { settings: {}, headers: {}, body: {} } }));
+const located = locatedIn("/checkout");
+
+// 2.2.7 and 2.3.x answer agent.list with no agents for the first few hundred
 // milliseconds after a location boots, and command.list with no commands until
-// the same load (2.2.6 already did for commands). Records as 2.3.0 lists them.
+// the same load (2.2.6 already did for commands); the plugin list fills on the
+// same poll. Records as 2.3.0 lists them.
 test("V2 client waits for the location's agents and commands before listing them", async () => {
-  let agentRequests = 0;
-  const agents = ["build", "plan", "general", "title"].map((id) => ({ id, name: id, mode: id === "general" ? "subagent" : "primary",
-    hidden: id === "title", permissions: [], request: { settings: {}, headers: {}, body: {} } }));
+  let requests = 0;
   const commands = ["init", "review", "goal"].map((name) => ({ name, description: `${name} fixture` }));
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
     const path = new URL(request.url).pathname;
-    const loaded = agentRequests > 2;
-    if (path === "/api/agent") return Response.json({ location: { directory: "/checkout" }, data: ++agentRequests > 3 ? agents : [] });
-    if (path === "/api/command") return Response.json({ location: { directory: "/checkout" }, data: loaded ? commands : [] });
+    const loaded = ++requests > 4;
+    if (path === "/api/plugin") return located(loaded ? [BUILTIN_PLUGIN] : []);
+    if (path === "/api/agent") return located(loaded ? registryAgents : []);
+    if (path === "/api/command") return located(loaded ? commands : []);
     return new Response(null, { status: 404 });
   } });
   const { client } = connectOpencode({ url: server.url.href, close: async () => { await server.stop(true); } }, "/checkout");
@@ -132,6 +137,36 @@ test("V2 client waits for the location's agents and commands before listing them
     const [listedCommands, listedAgents] = await Promise.all([client.listCommands(), client.listAgents()]);
     expect(listedAgents.map((agent) => agent.name)).toEqual(["build", "plan", "general", "title"]);
     expect(listedCommands.map((command) => command.name)).toEqual(["init", "review", "goal"]);
+  } finally { await client.dispose(); }
+});
+
+// 2.4.x lists its built-in agents and commands first, then OpenCode's own free
+// models with no configured provider, and only once its plugins settle the
+// configured providers' models and the plugin-provided `automation` command.
+// Records as 2.4.3 lists them for an openai-compatible provider from config.
+test("V2 client waits for the location's plugins before listing models and commands", async () => {
+  let pluginRequests = 0;
+  const builtin = ["init", "review", "goal"].map((name) => ({ name, description: `${name} fixture` }));
+  const provider = { id: "fixture", name: "Fixture provider", activation: "enabled", package: "@opencode/ai/providers/openai-compatible", settings: {} };
+  const model = { id: "big", modelID: "big", providerID: "fixture", name: "Big", package: provider.package, settings: {},
+    capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [{ id: "low", settings: { reasoningEffort: "low" } }],
+    time: { released: 0 }, cost: [], status: "active", enabled: true, limit: { context: 32000, output: 2048 } };
+  const freeModel = { ...model, id: "free", modelID: "free", providerID: "opencode", name: "Free" };
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(request) {
+    const path = new URL(request.url).pathname;
+    const settled = pluginRequests > 3;
+    if (path === "/api/plugin") return located(++pluginRequests > 3 ? [BUILTIN_PLUGIN] : []);
+    if (path === "/api/agent") return located(registryAgents);
+    if (path === "/api/command") return located(settled ? [...builtin, { name: "automation", description: "automation fixture" }] : builtin);
+    if (path === "/api/provider") return located(settled ? [provider] : []);
+    if (path === "/api/model") return located(settled ? [freeModel, model] : [freeModel]);
+    return new Response(null, { status: 404 });
+  } });
+  const { client } = connectOpencode({ url: server.url.href, close: async () => { await server.stop(true); } }, "/checkout");
+  try {
+    const [listedCommands, listedProviders] = await Promise.all([client.listCommands(), client.listProviders()]);
+    expect(listedCommands.map((command) => command.name)).toEqual(["init", "review", "goal", "automation"]);
+    expect(listedProviders.map((entry) => [entry.id, Object.keys(entry.models)])).toEqual([["fixture", ["big"]]]);
   } finally { await client.dispose(); }
 });
 

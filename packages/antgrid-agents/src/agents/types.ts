@@ -639,12 +639,15 @@ export interface AgentCliSpec {
   env?: (ctx: LaunchEnvCtx) => Record<string, string>;
 }
 
-/** What `AgentSpec.resolveNamingModel` may ask of the host. Both answer
- *  undefined on any failure rather than throwing. */
+/** What `AgentSpec.resolveNamingModel` may ask of the host. `run` and
+ *  `readText` answer undefined on any failure rather than throwing. */
 export interface NamingModelProbe {
   /** Stdout of the agent's binary run with these arguments, on exit 0. */
   run(args: string[]): Promise<string | undefined>;
   readText(path: string): Promise<string | undefined>;
+  /** The naming spawn's binary, cwd, env overrides and spawner, for a resolver
+   *  that has to hold the agent's server rather than run one-shot commands. */
+  launch: { command: string; cwd: string; env?: Record<string, string>; spawn?: typeof Bun.spawn };
 }
 
 export interface AgentSpec {

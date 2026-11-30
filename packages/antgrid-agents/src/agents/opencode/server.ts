@@ -12,6 +12,7 @@ export interface OpencodeServerOptions {
   prefixArgs?: string[];
   signal?: AbortSignal;
   timeoutMs?: number;
+  spawn?: typeof Bun.spawn;
 }
 
 // Acquisition failures use this only after every allocated child has exited.
@@ -34,8 +35,11 @@ export async function startOpencodeServer(opts: OpencodeServerOptions): Promise<
   close(): Promise<void>;
 }> {
   if (opts.signal?.aborted) throw new OpencodeStartupCancelledError();
+  // A host started from an Antgrid terminal carries that terminal's id, which
+  // would attribute this server's plugin events to it; a chat passes its own.
+  const { ANTGRID_TERMINAL_ID: _hostTerminal, ...inherited } = process.env;
   const env = stripInheritedCertOverrides({
-    ...stripParentClaudeSession(process.env), ...opts.env,
+    ...stripParentClaudeSession(inherited), ...opts.env,
   } as Record<string, string>);
   // V2 always authenticates its API; retain native credentials or scope a fresh
   // password to this child rather than parsing a generated secret from stdout.
@@ -48,7 +52,7 @@ export async function startOpencodeServer(opts: OpencodeServerOptions): Promise<
   ], env);
   const proc = (() => {
     try {
-      return Bun.spawn(launch.cmd, {
+      return (opts.spawn ?? Bun.spawn)(launch.cmd, {
         cwd: opts.cwd, env: launch.env, ...processGroupSpawn(),
         stdin: "ignore", stdout: "pipe", stderr: "pipe",
       });

@@ -5,6 +5,7 @@ import '../services/keychain_device_store.dart';
 import '../services/devices_api.dart' show ProvisioningException;
 import '../util/detached.dart';
 import '../utils/platform_utils.dart';
+import 'agent_transport.dart' show connectionMinterResolverProvider;
 import 'auth.dart';
 import 'connection_identity.dart';
 import 'provider_retry.dart';
@@ -77,6 +78,17 @@ final peerRuntimeProvider = FutureProvider<PeerRuntime>((ref) async {
     throw StateError('Peer runtime provider disposed during provisioning');
   }
   final endpointSecret = record.endpointSecret!;
+  // The runtime outlives the minter it was built with: every resume replaces
+  // that minter, and the one captured here would keep its renewal backoff (up
+  // to five minutes of replaying a failure from before the network returned).
+  final minters = ref.read(connectionMinterResolverProvider);
+  var issuer = minter;
+  Future<String> mintToken() async {
+    final live = await minters.resolve(minter) ?? minter;
+    issuer = live;
+    return live.token();
+  }
+
   return ref
       .read(peerRuntimeOwnerProvider)
       .obtain(
@@ -88,8 +100,8 @@ final peerRuntimeProvider = FutureProvider<PeerRuntime>((ref) async {
         PeerRuntimeRequest(
           record: record,
           licenseApiUrl: ref.watch(licenseApiUrlProvider),
-          mintToken: minter.token,
-          rejectToken: minter.discard,
+          mintToken: mintToken,
+          rejectToken: (token) => issuer.discard(token),
         ),
       );
 }, retry: noProviderRetry);
