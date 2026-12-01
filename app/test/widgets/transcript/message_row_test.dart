@@ -226,12 +226,16 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('5 mins ago'), findsOneWidget);
+    const full = '1.5k in · 200 out · 1.7k tok · 8.2k cached';
     final usageText = tester.widget<Text>(
-      find.text('1.5k in · 200 out · 1.7k tok · 8.2k cached'),
+      find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == full),
     );
     expect(usageText.maxLines, 1);
-    expect(usageText.softWrap, isFalse);
-    expect(usageText.overflow, TextOverflow.fade);
+    // Whole segments only, in their original order: a clipped number reads as
+    // a different one.
+    final shown = usageText.data!.split(' · ');
+    expect(shown.length, lessThan(4));
+    expect(full.split(' · ').where(shown.contains).toList(), shown);
     expect(tester.takeException(), isNull);
   });
 
