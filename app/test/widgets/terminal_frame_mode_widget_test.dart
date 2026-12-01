@@ -24,8 +24,6 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_button.dart';
-import 'package:antgrid/design/widgets/ab_empty_state.dart';
 import 'package:antgrid/design/widgets/ab_toast.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_history_model.dart';
@@ -46,8 +44,8 @@ import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/util/terminal_links.dart';
 import '../helpers/fake_agent_transport.dart';
 import '../helpers/clipboard.dart';
+import 'package:antgrid/widgets/carbon_empty_state.dart';
 import 'package:antgrid/widgets/clipboard_image.dart';
-import 'package:antgrid/widgets/send_to_agent_button.dart';
 import 'package:antgrid/widgets/terminal_drop_target.dart';
 import 'package:antgrid/widgets/terminal_history_view.dart';
 import 'package:antgrid/widgets/terminal_history_scrollbar.dart';
@@ -294,9 +292,30 @@ final Finder _historyScrollbar = find.byWidgetPredicate(
   (w) => w is TerminalHistoryScrollbar,
 );
 
-final Finder _backToLiveButton = find.byWidgetPredicate(
-  (w) => w is AbButton && w.label == 'Live \u2193',
+Finder _carbonButtonNamed(String name) => find.byWidgetPredicate(
+  (w) => w is CarbonButton && (w.semanticLabel ?? w.label) == name,
 );
+
+final Finder _backToLiveButton = _carbonButtonNamed('Jump to live');
+
+final Finder _sendToAgent = _carbonButtonNamed('Send to agent');
+
+/// Opens the reader the way a touch user does: only the scrollbar's thumb takes
+/// touches, so the gesture starts on it and drags to the control's centre. A
+/// thumb already there takes a tap instead.
+Future<void> _scrubScrollbar(WidgetTester tester) async {
+  final thumb = find.byKey(TerminalHistoryScrollbar.thumbKey);
+  final from = tester.getCenter(thumb);
+  final to = tester.getCenter(_historyScrollbar);
+  if ((to.dy - from.dy).abs() < 1) {
+    await tester.tap(thumb);
+    return;
+  }
+  final gesture = await tester.startGesture(from);
+  await gesture.moveTo(Offset(from.dx, (from.dy + to.dy) / 2));
+  await gesture.moveTo(Offset(from.dx, to.dy));
+  await gesture.up();
+}
 
 /// Runs out everything a press or a mount books before the wire is read: the
 /// grid-freeze settle, the post-frame that carries the settled size back, and
@@ -442,8 +461,8 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    expect(find.text('Copy'), findsNothing);
-    expect(find.text('Return to live'), findsNothing);
+    expect(_carbonButtonNamed('Copy'), findsNothing);
+    expect(_carbonButtonNamed('Return to live'), findsNothing);
     // Output written after the click reaches the screen: nothing froze it.
     tab.latestFrame.value = frame('after click', 2);
     await tester.pump();
@@ -553,7 +572,7 @@ void main() {
             ),
             findsOneWidget,
           );
-          await tester.tap(find.text('Copy'));
+          await tester.tap(_carbonButtonNamed('Copy'));
         } else {
           await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
           await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
@@ -576,7 +595,7 @@ void main() {
           GhosttyTerminalTouchDragBehavior.scroll,
         );
         expect(replaced.controller.plainText, contains('new run'));
-        expect(find.text('Return to live'), findsNothing);
+        expect(_carbonButtonNamed('Return to live'), findsNothing);
         selectText(tester);
         await tester.pump();
         final replacementEngine = GhosttyTerminalController();
@@ -598,7 +617,7 @@ void main() {
           remounted.touchDragBehavior,
           GhosttyTerminalTouchDragBehavior.scroll,
         );
-        expect(find.text('Return to live'), findsNothing);
+        expect(_carbonButtonNamed('Return to live'), findsNothing);
       },
     );
   }
@@ -787,7 +806,7 @@ void main() {
       );
       view.onSelectionContentChanged!(selected);
       await tester.pump();
-      expect(find.byType(SendToAgentButton), findsOneWidget);
+      expect(_sendToAgent, findsOneWidget);
       return view;
     }
 
@@ -812,7 +831,7 @@ void main() {
       final view = await pumpSelected(tester, _tab(id: 'copy-failure'));
       await view.onCopySelection!('hello');
       await tester.pump();
-      expect(find.byType(SendToAgentButton), findsOneWidget);
+      expect(_sendToAgent, findsOneWidget);
     });
 
     testWidgets(
@@ -847,7 +866,7 @@ void main() {
         write.complete(null);
         await copied;
         await tester.pump();
-        expect(find.byType(SendToAgentButton), findsOneWidget);
+        expect(_sendToAgent, findsOneWidget);
       },
     );
 
@@ -868,7 +887,7 @@ void main() {
         await tester.pump();
 
         expect(copied, ['hello']);
-        expect(find.byType(SendToAgentButton), findsNothing);
+        expect(_sendToAgent, findsNothing);
         expect(pty, isNot(contains(0x03)));
       } finally {
         debugDefaultTargetPlatformOverride = null;
@@ -888,7 +907,7 @@ void main() {
       await tester.pump();
 
       expect(copied, ['hello']);
-      expect(find.byType(SendToAgentButton), findsNothing);
+      expect(_sendToAgent, findsNothing);
     });
 
     testWidgets('touch: sticky Ctrl then c copies instead of interrupting', (
@@ -910,7 +929,7 @@ void main() {
       await tester.pump();
 
       expect(copied, ['hello']);
-      expect(find.byType(SendToAgentButton), findsNothing);
+      expect(_sendToAgent, findsNothing);
       // The latch is spent on the copy, so the next key types plainly.
       expect(bar.modifiers.value.ctrl, isFalse);
     });
@@ -918,7 +937,7 @@ void main() {
 
   group('an applied frame clears a live selection mirror', () {
     testWidgets(
-      'SendToAgentButton disappears once TerminalTab.replaceEpoch bumps',
+      'the Send to agent button disappears once TerminalTab.replaceEpoch bumps',
       (tester) async {
         final h = await _makeService(addTearDown);
         final tab = _tab(id: 't1', type: 'agent');
@@ -935,7 +954,7 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.byType(SendToAgentButton), findsNothing);
+        expect(_sendToAgent, findsNothing);
 
         // Simulates the engine reporting a live selection — the same
         // callback GhosttyTerminalView invokes for a real drag-select, fired
@@ -954,7 +973,7 @@ void main() {
         );
         await tester.pump();
         expect(
-          find.byType(SendToAgentButton),
+          _sendToAgent,
           findsOneWidget,
           reason:
               'a live selection must show the button before any frame '
@@ -968,7 +987,7 @@ void main() {
         tab.replaceEpoch.value++;
         await tester.pump();
 
-        expect(find.byType(SendToAgentButton), findsNothing);
+        expect(_sendToAgent, findsNothing);
       },
     );
 
@@ -1006,11 +1025,11 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.byType(SendToAgentButton), findsOneWidget);
+        expect(_sendToAgent, findsOneWidget);
 
         tab.replaceEpoch.value++;
         await tester.pump();
-        expect(find.byType(SendToAgentButton), findsNothing);
+        expect(_sendToAgent, findsNothing);
 
         // GhosttyTerminalView re-resolves its selection's text and fires this
         // callback on EVERY controller notify while it holds a selection, and
@@ -1026,10 +1045,10 @@ void main() {
         await tester.pump();
 
         expect(
-          find.byType(SendToAgentButton),
+          _sendToAgent,
           findsNothing,
           reason:
-              'Ctrl+C and SendToAgentButton both read the mirror, and '
+              'Ctrl+C and the Send to agent button both read the mirror, and '
               'handing the user glyphs they never selected is the harm this '
               'mirror exists to prevent',
         );
@@ -1070,7 +1089,7 @@ void main() {
       await tester.pump();
       tab.replaceEpoch.value++;
       await tester.pump();
-      expect(find.byType(SendToAgentButton), findsNothing);
+      expect(_sendToAgent, findsNothing);
 
       // Refusing the invalidated anchors must not deafen the wrapper: the
       // user's next drag produces different anchors and has to arm again.
@@ -1085,7 +1104,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(SendToAgentButton), findsOneWidget);
+      expect(_sendToAgent, findsOneWidget);
     });
 
     testWidgets(
@@ -1115,7 +1134,7 @@ void main() {
           view.selectionController,
           isNotNull,
           reason:
-              'the mirror covers Ctrl+C and SendToAgentButton; the '
+              'the mirror covers Ctrl+C and the Send to agent button; the '
               'engine highlight and the view own copy paths resolve from the '
               'anchors themselves, and only this handle reaches those',
         );
@@ -1155,11 +1174,11 @@ void main() {
           ),
         );
         await tester.pump();
-        expect(find.byType(SendToAgentButton), findsOneWidget);
+        expect(_sendToAgent, findsOneWidget);
 
         tab.replaceEpoch.value++;
         await tester.pump();
-        expect(find.byType(SendToAgentButton), findsNothing);
+        expect(_sendToAgent, findsNothing);
 
         // What _selectionController.clear() reports back once it has dropped
         // the engine's selection. A view holding nothing can no longer
@@ -1178,7 +1197,7 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.byType(SendToAgentButton), findsOneWidget);
+        expect(_sendToAgent, findsOneWidget);
       },
     );
 
@@ -1202,7 +1221,7 @@ void main() {
       tab.replaceEpoch.value++;
       await tester.pump();
 
-      expect(find.byType(SendToAgentButton), findsNothing);
+      expect(_sendToAgent, findsNothing);
     });
   });
 
@@ -1549,11 +1568,78 @@ void main() {
       );
       await tester.pump();
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
 
       expect(find.byType(TerminalHistoryView), findsOneWidget);
       expect(_historyScrollbar, findsOneWidget);
+    });
+
+    testWidgets('the scrollbar survives the reader opening mid-drag', (
+      tester,
+    ) async {
+      final h = await _makeService(addTearDown);
+      final tab = _tab(id: 't1');
+      _archive(tab);
+
+      await tester.pumpWidget(
+        _wrap(_pane(tab, h.service), terminalState: Stream.value(_stateWith())),
+      );
+      await tester.pump();
+      final before = tester.element(_historyScrollbar);
+
+      final from = tester.getCenter(find.byKey(TerminalHistoryScrollbar.thumbKey));
+      final to = tester.getCenter(_historyScrollbar);
+      final gesture = await tester.startGesture(from);
+      await gesture.moveTo(Offset(from.dx, (from.dy + to.dy) / 2));
+      await tester.pump();
+      expect(find.byType(TerminalHistoryView), findsOneWidget);
+      expect(
+        identical(tester.element(_historyScrollbar), before),
+        isTrue,
+        reason:
+            'the drag that opens the reader must keep reaching the same '
+            'gesture recognizer for the rest of the drag',
+      );
+      await gesture.up();
+      await tester.pump();
+    });
+
+    testWidgets('the reader cluster offers Copy only while it has a selection', (
+      tester,
+    ) async {
+      final h = await _makeService(addTearDown);
+      final tab = _tab(id: 't1');
+      _archive(tab);
+
+      await tester.pumpWidget(
+        _wrap(_pane(tab, h.service), terminalState: Stream.value(_stateWith())),
+      );
+      await tester.pump();
+      await _scrubScrollbar(tester);
+      await tester.pump();
+
+      expect(_backToLiveButton, findsOneWidget);
+      expect(_carbonButtonNamed('Copy'), findsNothing);
+
+      final reader = tester.widget<TerminalHistoryView>(
+        find.byType(TerminalHistoryView),
+      );
+      reader.onSelectionChanged!(true);
+      await tester.pump();
+      expect(_carbonButtonNamed('Copy'), findsOneWidget);
+      // Copy leads in reading order: left of Jump to live on one row, or
+      // above it once a narrow pane wraps the cluster.
+      final copyAt = tester.getCenter(_carbonButtonNamed('Copy'));
+      final jumpAt = tester.getCenter(_backToLiveButton);
+      expect(copyAt.dx < jumpAt.dx || copyAt.dy < jumpAt.dy, isTrue);
+      await tester.tap(_carbonButtonNamed('Copy'));
+      await tester.pump();
+      expect(find.byType(TerminalHistoryView), findsOneWidget);
+
+      reader.onSelectionChanged!(false);
+      await tester.pump();
+      expect(_carbonButtonNamed('Copy'), findsNothing);
     });
 
     testWidgets('closing returns the live pane without remounting it', (
@@ -1569,7 +1655,7 @@ void main() {
       await tester.pump();
       final before = tester.element(find.byType(GhosttyTerminalView).first);
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       expect(find.byType(TerminalHistoryView), findsOneWidget);
 
@@ -1601,7 +1687,7 @@ void main() {
         _wrap(_pane(tab, h.service), terminalState: Stream.value(_stateWith())),
       );
       await tester.pump();
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       expect(find.byType(TerminalHistoryView), findsOneWidget);
 
@@ -1646,7 +1732,7 @@ void main() {
       await tester.pump();
       expect(pty, isNotEmpty);
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       await tester.pump();
 
@@ -1696,7 +1782,7 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await tester.pump();
 
@@ -1733,7 +1819,7 @@ void main() {
         final live = _liveView(tester).focusNode!;
         expect(live.hasFocus, isTrue);
 
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await tester.pump();
 
@@ -1787,7 +1873,7 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await tester.pump();
         pty.clear();
@@ -1853,7 +1939,7 @@ void main() {
         );
         await tester.pump();
         final keyboard = _liveView(tester).softKeyboardController!;
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await tester.pump();
         expect(find.byType(GhosttyTerminalView), findsNWidgets(2));
@@ -1906,7 +1992,7 @@ void main() {
         _wrap(_pane(tab, h.service), terminalState: Stream.value(_stateWith())),
       );
       await tester.pump();
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       await tester.pump();
       pty.clear();
@@ -1942,7 +2028,7 @@ void main() {
           ),
         );
         await tester.pump();
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await tester.pump();
 
@@ -1987,7 +2073,7 @@ void main() {
       );
       await tester.pump();
       for (final entry in _touchKeys.entries) {
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         expect(find.byType(TerminalHistoryView), findsOneWidget);
         expect(find.byType(TerminalQuickActionsBar), findsOneWidget);
@@ -2036,7 +2122,7 @@ void main() {
       await enter();
       expect(find.text(_dropOffer), findsOneWidget);
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
 
       expect(find.text(_dropOffer), findsOneWidget);
@@ -2078,7 +2164,7 @@ void main() {
 
         await _pressPasteChord(tester);
 
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
 
         clipboard.complete(
@@ -2131,7 +2217,7 @@ void main() {
         clearAbToasts(tester.element(find.byType(Scaffold)));
         await tester.pump();
 
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await drop();
         await tester.pump();
@@ -2183,7 +2269,7 @@ void main() {
         clearAbToasts(tester.element(find.byType(Scaffold)));
         await tester.pump();
 
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await onPicked(picked);
         await tester.pump();
@@ -2238,7 +2324,7 @@ void main() {
         clearAbToasts(tester.element(find.byType(Scaffold)));
         await tester.pump();
 
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         await onPicked(picked);
         await tester.pump();
@@ -2288,7 +2374,7 @@ void main() {
           expect(h.transport.uploadCalls, isNotEmpty);
           final exchange = h.transport.uploadCalls.last;
           if (openReaderMidUpload) {
-            await tester.tap(_historyScrollbar);
+            await _scrubScrollbar(tester);
             await tester.pump();
           }
           exchange.progress(3, 3);
@@ -2350,7 +2436,7 @@ void main() {
       await tester.pump();
       await _pressPasteChord(tester);
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       clipboard.complete(<String, Object?>{'text': 'echo hello'});
       await tester.pump();
@@ -2378,7 +2464,7 @@ void main() {
       await tester.pump();
       expect(find.byType(TerminalAttachOverlayButton), findsOneWidget);
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
 
       expect(find.byType(TerminalAttachOverlayButton), findsOneWidget);
@@ -2401,7 +2487,7 @@ void main() {
         _wrap(_pane(tab, h.service), terminalState: Stream.value(_stateWith())),
       );
       await tester.pump();
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       expect(find.byType(TerminalHistoryView), findsOneWidget);
 
@@ -2471,7 +2557,7 @@ void main() {
       move(30);
       expect(pty, isEmpty);
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       expect(find.byType(TerminalHistoryView), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 50));
@@ -2529,7 +2615,7 @@ void main() {
               'wheel, which is every pane this feature exists for',
         );
 
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await tester.pump();
         expect(find.byType(TerminalHistoryView), findsOneWidget);
       },
@@ -2590,7 +2676,7 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.byType(SendToAgentButton), findsOneWidget);
+      expect(_sendToAgent, findsOneWidget);
 
       expect(
         _historyScrollbar,
@@ -2599,7 +2685,7 @@ void main() {
             'suppressing it here leaves a Claude Code pane with a live '
             'selection no route to the archive at all',
       );
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       expect(find.byType(TerminalHistoryView), findsOneWidget);
     });
@@ -2630,10 +2716,10 @@ void main() {
       );
       await tester.pump();
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await tester.pump();
       expect(
-        find.byType(SendToAgentButton),
+        _sendToAgent,
         findsNothing,
         reason:
             'it positions itself into the same Stack, so under a '
@@ -2643,7 +2729,7 @@ void main() {
       await tester.tap(_backToLiveButton);
       await tester.pump();
       expect(
-        find.byType(SendToAgentButton),
+        _sendToAgent,
         findsOneWidget,
         reason: 'the engine kept the selection, so the offer is real again',
       );
@@ -2670,7 +2756,7 @@ void main() {
       await _settleWire(tester, h);
       expect(_resizes(h), isEmpty);
 
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await _settleWire(tester, h);
       h.transport.sent.clear();
 
@@ -2715,7 +2801,7 @@ void main() {
         expect(_resizes(h), isNotEmpty);
         h.transport.sent.clear();
 
-        await tester.tap(_historyScrollbar);
+        await _scrubScrollbar(tester);
         await _settleWire(tester, h);
         expect(
           _resizes(h),
@@ -2750,7 +2836,7 @@ void main() {
       );
       await tester.pump();
       expect(find.byType(GhosttyTerminalView), findsOneWidget);
-      expect(find.byType(AbEmptyState), findsNothing);
+      expect(find.byType(CarbonEmptyState), findsNothing);
       expect(find.text('Start'), findsOneWidget);
     });
     testWidgets('offers Start in place of the grid, and asks for it', (
@@ -2764,7 +2850,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(AbEmptyState), findsOneWidget);
+      expect(find.byType(CarbonEmptyState), findsOneWidget);
       expect(find.text('Terminal stopped'), findsOneWidget);
       expect(
         find.byType(GhosttyTerminalView),
@@ -2772,7 +2858,7 @@ void main() {
         reason: 'there is no screen to paint and no grid to size',
       );
 
-      await tester.tap(find.byType(AbButton));
+      await tester.tap(find.widgetWithText(CarbonButton, 'Start'));
       await tester.pump();
 
       expect(
@@ -2796,12 +2882,12 @@ void main() {
         _wrap(_pane(tab, h.service), terminalState: Stream.value(_stateWith())),
       );
       await tester.pump();
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await _settle(tester);
       history.seeks.clear();
 
       final gesture = await tester.startGesture(
-        tester.getCenter(_historyScrollbar),
+        tester.getCenter(find.byKey(TerminalHistoryScrollbar.thumbKey)),
       );
       for (var i = 0; i < 4; i++) {
         await gesture.moveBy(const Offset(0, -30));
@@ -2829,7 +2915,7 @@ void main() {
         _wrap(_pane(tab, h.service), terminalState: Stream.value(_stateWith())),
       );
       await tester.pump();
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await _settle(tester);
 
       TerminalHistoryView reader() =>
@@ -2871,7 +2957,7 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(_historyScrollbar);
+      await _scrubScrollbar(tester);
       await _settleWire(tester, h);
       h.transport.sent.clear();
 

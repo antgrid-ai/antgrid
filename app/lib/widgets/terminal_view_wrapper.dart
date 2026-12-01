@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -16,10 +17,6 @@ import '../design/ab_status_tone.dart';
 import '../design/ab_tokens.dart';
 import '../design/ab_colors.dart';
 import '../design/ansi_palette.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_tooltip.dart';
-import '../design/widgets/ab_empty_state.dart';
 import '../design/widgets/ab_toast.dart';
 import '../models/terminal_models.dart';
 import '../models/ab_message.dart';
@@ -39,10 +36,11 @@ import '../util/wrapped_url.dart';
 import '../util/external_url.dart';
 import '../util/terminal_links.dart';
 import 'attach_progress.dart';
+import 'carbon_empty_state.dart';
+import 'carbon_pane_surface.dart';
 import 'clipboard_image.dart';
 import 'clipboard_files.dart';
 import 'send_capture_to_agent.dart';
-import 'send_to_agent_button.dart';
 import 'send_to_agent_comment.dart';
 import 'terminal_attachment_uploader.dart';
 import 'terminal_cell_metrics.dart';
@@ -61,6 +59,10 @@ import 'terminal_presentation_controller.dart';
 import 'terminal_scroll_physics.dart';
 import 'terminal_upload_button.dart';
 import 'terminal_upload_strip.dart';
+
+/// How far a frame that is not yet trustworthy fades. A plain number: the
+/// glyph grid is outside the design system's tokens.
+const double _staleFrameOpacity = 0.4;
 
 /// True on desktop platforms (not web) where a physical keyboard is guaranteed.
 ///
@@ -369,8 +371,8 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     null,
   );
 
-  /// Anchors the follow-up comment popover under [SendToAgentButton] instead
-  /// of the window's centre — see [showSendToAgentComment]'s `anchorLink`.
+  /// Anchors the follow-up comment popover under the toolbar's Send to agent
+  /// button instead of the window's centre — see [showSendToAgentComment]'s `anchorLink`.
   final LayerLink _sendToAgentLink = LayerLink();
 
   /// A hovered URI still waiting for the pointer position that produced it.
@@ -393,6 +395,10 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   bool _historyOpen = false;
   bool _shiftScroll = false;
   final _historyKey = GlobalKey<TerminalHistoryViewState>();
+
+  /// Whether the open reader holds a selection, for the Copy control the
+  /// wrapper owns. Reset on every open: a reader's selection never outlives it.
+  final ValueNotifier<bool> _readerHasSelection = ValueNotifier<bool>(false);
   int? _historyEndRow;
   List<TerminalHistoryRow> _historyScreen = const [];
 
@@ -1184,6 +1190,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     _hoveredLink.dispose();
     _dropQueuedSeek();
     _historyRow.dispose();
+    _readerHasSelection.dispose();
     super.dispose();
   }
 
@@ -1276,6 +1283,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       boundary.nextRowId,
     );
     _historyRow.value = math.max(boundary.firstRowId, boundary.nextRowId - 3);
+    _readerHasSelection.value = false;
     setState(() => _historyOpen = true);
   }
 
@@ -1826,16 +1834,17 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
 
     return Column(
       children: [
+        // Fixed height and in flow like the take-control strip: a height that
+        // changes while driving would send a resize for what is only chrome.
         if (!showStoppedView && !widget.tab.isAgent && isExited)
-          AbButton(
-            label: 'Start',
-            onTap: () =>
+          _ProcessExitedRow(
+            onStart: () =>
                 widget.terminalService.requestStart(widget.tab.terminalId),
           ),
         // Stopped state: centered start button; running: terminal view
         Expanded(
           child: showStoppedView
-              ? _buildStoppedView(context)
+              ? _buildStoppedView()
               : Stack(
                   fit: StackFit.expand,
                   children: [
@@ -1876,7 +1885,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     );
   }
 
-  /// Top-LEFT, deliberately: `SendToAgentButton` owns top-right and both can
+  /// Top-LEFT, deliberately: the selection toolbar owns top-right and both can
   /// be live at once, while the bottom edge is where the prompt — and the path
   /// this types into it — lands.
   Widget _buildAttachChrome() {
@@ -1889,7 +1898,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
           return const SizedBox.shrink();
         }
         return Padding(
-          padding: const EdgeInsets.all(AbTokens.space8),
+          padding: const EdgeInsets.all(CarbonSpacing.spacing03),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1906,7 +1915,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
                   },
                 ),
               if (attach != null) ...[
-                if (showAttachButton) const SizedBox(height: AbTokens.space6),
+                if (showAttachButton) const SizedBox(height: CarbonSpacing.spacing03),
                 TerminalUploadStrip(progress: attach),
               ],
             ],
@@ -1924,11 +1933,19 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   /// `refreshing` and `painted` both render nothing: the screen is real and
   /// current, and a strip there would fire on every re-establishment and every
   /// mobile focus resume — training the user to ignore it.
-  ({String? label, AbStatusTone tone, int? startedAtMs, bool retry, bool dim})
+  ({
+    String? label,
+    AbStatusTone tone,
+    bool inFlight,
+    int? startedAtMs,
+    bool retry,
+    bool dim,
+  })
   _chromeFor(TerminalHydration hydration) => switch (hydration.stage) {
     TerminalAttachStage.unavailable => (
       label: 'Terminal no longer available',
       tone: AbStatusTone.neutral,
+      inFlight: false,
       startedAtMs: null,
       retry: false,
       dim: false,
@@ -1940,20 +1957,23 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     TerminalAttachStage.failed => (
       label: hydration.message ?? "couldn't load this terminal",
       tone: AbStatusTone.danger,
+      inFlight: false,
       startedAtMs: null,
       retry: true,
       dim: true,
     ),
     TerminalAttachStage.cold || TerminalAttachStage.awaitingScreen => (
       label: 'attaching to terminal',
-      tone: AbStatusTone.warning,
+      tone: AbStatusTone.neutral,
+      inFlight: true,
       startedAtMs: hydration.requestedAtMs,
       retry: false,
       dim: true,
     ),
     TerminalAttachStage.refreshing || TerminalAttachStage.painted => (
       label: null,
-      tone: AbStatusTone.warning,
+      tone: AbStatusTone.neutral,
+      inFlight: false,
       startedAtMs: null,
       retry: false,
       dim: false,
@@ -1964,6 +1984,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     TerminalAttachStage.ended => (
       label: hydration.message ?? 'this session has ended',
       tone: AbStatusTone.neutral,
+      inFlight: false,
       startedAtMs: null,
       retry: false,
       dim: false,
@@ -1980,6 +2001,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       return const TerminalHydrationStrip(
         label: 'reconnecting — input paused',
         tone: AbStatusTone.warning,
+        inFlight: true,
       );
     }
     if (hydration == null) return const SizedBox.shrink();
@@ -1989,6 +2011,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     return TerminalHydrationStrip(
       label: label,
       tone: chrome.tone,
+      inFlight: chrome.inFlight,
       startedAtMs: chrome.startedAtMs,
       onRetry: chrome.retry
           ? () => widget.terminalService.retryAttach(widget.tab.terminalId)
@@ -2302,7 +2325,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
                           // here even though the driver arm above covers it too.
                           child: dim
                               ? Opacity(
-                                  opacity: AbTokens.opacityDisabled,
+                                  opacity: _staleFrameOpacity,
                                   child: terminalView,
                                 )
                               : terminalView,
@@ -2346,37 +2369,27 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
                     },
                   ),
                 ),
-                if (showSendButton)
-                  SendToAgentButton(
+                // One toolbar for every live-pane selection, mouse or touch:
+                // a touch user has no Ctrl+C or any-key exit, and a mouse user
+                // gets the same named actions. The explicit touch Select text
+                // is a frozen mode that shows it before anything is selected
+                // ([_onSelectionPointerUp]).
+                if (!_historyOpen &&
+                    (_hasSelection ||
+                        (_presentation.selecting && _touchSelection)))
+                  _SelectionToolbar(
                     link: _sendToAgentLink,
-                    onPressed: () => detached(
+                    clearsRail:
+                        _hasArchivedRows && widget.tab.history.boundary != null,
+                    canCopy: _hasSelection,
+                    canSend: showSendButton,
+                    onCopy: _copySelectionAndClear,
+                    onSend: () => detached(
                       'TerminalView',
                       'send to agent failed',
                       _onSendToAgent,
                     ),
-                  ),
-                // Only for the explicit Select text: a mouse selection copies
-                // with Ctrl+C and leaves on any key, and a click that selected
-                // nothing never stays frozen ([_onSelectionPointerUp]).
-                if (!_historyOpen && _presentation.selecting && _touchSelection)
-                  Positioned(
-                    top: AbTokens.space4,
-                    right: AbTokens.space4,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AbButton(
-                          label: 'Copy',
-                          compact: true,
-                          onTap: _hasSelection ? _copySelectionAndClear : null,
-                        ),
-                        AbButton(
-                          label: 'Return to live',
-                          compact: true,
-                          onTap: _returnToLive,
-                        ),
-                      ],
-                    ),
+                    onReturn: _returnToLive,
                   ),
                 if (_historyOpen)
                   Positioned.fill(
@@ -2435,6 +2448,8 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
                             onLoadMore: () => widget.terminalService
                                 .requestTerminalHistoryPage(tab.terminalId),
                             onClose: _closeHistory,
+                            onSelectionChanged: (has) =>
+                                _readerHasSelection.value = has,
                             // The live pane's own measured type, not a
                             // re-derived copy, so zoom and the UI Size setting
                             // land on both surfaces identically.
@@ -2451,11 +2466,11 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
                     ),
                   ),
                 if (_hasArchivedRows && widget.tab.history.boundary != null)
-                  Positioned(
-                    top: 0,
-                    bottom: 0,
-                    right: 0,
-                    width: AbTokens.space24,
+                  _HistoryRail(
+                    // Keyed so it survives the reader appearing before it in
+                    // this list: a thumb drag that opens the reader must keep
+                    // delivering its remaining updates to the same gesture.
+                    key: const ValueKey<String>('history-rail'),
                     child: ValueListenableBuilder<int>(
                       valueListenable: widget.tab.replaceEpoch,
                       builder: (context, _, child) {
@@ -2480,10 +2495,10 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
                     ),
                   ),
                 if (_historyOpen)
-                  Positioned(
-                    bottom: AbTokens.space8,
-                    right: AbTokens.space24,
-                    child: AbButton(label: 'Live \u2193', onTap: _closeHistory),
+                  _ReaderCluster(
+                    hasSelection: _readerHasSelection,
+                    onCopy: () => _historyKey.currentState?.copySelection(),
+                    onJump: _closeHistory,
                   ),
                 Positioned.fill(
                   child: ValueListenableBuilder<({String uri, Offset at})?>(
@@ -2578,7 +2593,9 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   }
 
   Future<void> _openContentLink(String uri) => openContentLink(
-    context,
+    // This State's own context sits above the Carbon scope; the modal's scrim
+    // takes its theme from the context it is shown from.
+    _viewKey.currentContext ?? context,
     uri,
     terminalId: widget.tab.terminalId,
     fileService: () => widget.terminalService.session
@@ -2759,13 +2776,18 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     });
   }
 
-  Widget _buildStoppedView(BuildContext context) {
-    return AbEmptyState(
-      icon: AbIcons.terminal,
-      title: 'Terminal stopped',
-      action: AbButton(
-        label: 'Start',
-        onTap: () => widget.terminalService.requestStart(widget.tab.terminalId),
+  Widget _buildStoppedView() {
+    return CarbonPaneSurface(
+      child: CarbonEmptyState(
+        icon: CarbonIcons.terminal,
+        heading: 'Terminal stopped',
+        action: CarbonButton(
+          label: 'Start',
+          kind: CarbonButtonKind.tertiary,
+          icon: const CarbonIcon(CarbonIcons.play),
+          onPressed: () =>
+              widget.terminalService.requestStart(widget.tab.terminalId),
+        ),
       ),
     );
   }
@@ -2881,21 +2903,25 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     _closeCompose();
   }
 
-  /// Height the box needs besides its text lines: padding and the field's own
-  /// insets.
-  static const double _composeChromeHeight = 48;
-
   Widget _buildComposeBox() {
     return Positioned.fill(
       child: LayoutBuilder(
         builder: (context, constraints) {
+          // The box is never shorter than its minimum height, so the margin
+          // gives way before the box does; the line budget is what is left.
+          final inset =
+              ((constraints.maxHeight - TerminalComposeBox.minHeight) / 2)
+                  .clamp(0.0, CarbonSpacing.spacing03)
+                  .toDouble();
           final maxLines =
-              ((constraints.maxHeight - _composeChromeHeight) /
+              ((constraints.maxHeight -
+                          2 * inset -
+                          TerminalComposeBox.chromeHeight) /
                       TerminalComposeBox.lineHeight)
                   .floor()
                   .clamp(1, 10);
           return Padding(
-            padding: const EdgeInsets.all(AbTokens.space8),
+            padding: EdgeInsets.all(inset),
             child: Align(
               alignment: Alignment.bottomCenter,
               child: TerminalComposeBox(
@@ -2917,6 +2943,10 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
 /// the one action that changes it. The pane is letterboxed to the other
 /// device's grid, so on a roomy surface the strip also says why it looks that
 /// way; a phone-width pane keeps just the title.
+///
+/// Its height is the button's and nothing else's: the row is subtracted from
+/// the grid, so a height that varied with width, text or the busy label would
+/// resize the PTY for what is only chrome.
 class _TakeControlStrip extends StatelessWidget {
   const _TakeControlStrip({required this.busy, required this.onTap});
 
@@ -2927,67 +2957,294 @@ class _TakeControlStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
+    final t = CarbonTheme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final roomy = constraints.maxWidth >= _roomyWidth;
-        return Container(
+        return DecoratedBox(
           decoration: BoxDecoration(
-            color: p.bgElevated,
-            border: Border(top: BorderSide(color: p.borderDefault)),
+            color: t.colors.layer01,
+            border: Border(top: BorderSide(color: t.colors.borderSubtle01)),
           ),
-          padding: EdgeInsets.symmetric(
-            horizontal: roomy ? AbTokens.space12 : AbTokens.space8,
-            vertical: roomy ? AbTokens.space8 : AbTokens.space4,
-          ),
-          child: Row(
-            children: [
-              AbIcon(AbIcons.deviceMobile, size: 14, color: p.accent),
-              const SizedBox(width: AbTokens.space8),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Sized by another device',
-                      overflow: TextOverflow.ellipsis,
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontSm,
-                        fontWeight: FontWeight.w600,
-                        color: p.textSecondary,
-                      ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: CarbonSpacing.spacing04,
+              vertical: CarbonSpacing.spacing02,
+            ),
+            child: Row(
+              children: [
+                CarbonIcon(CarbonIcons.mobile, color: t.colors.iconSecondary),
+                const SizedBox(width: CarbonSpacing.spacing03),
+                Expanded(
+                  child: Text(
+                    roomy
+                        ? 'Sized by another device. Take control to resize it '
+                              'to this window.'
+                        : 'Sized by another device',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.helper.copyWith(
+                      color: t.colors.textSecondary,
                     ),
-                    if (roomy)
-                      Text(
-                        'The terminal is fitted to that screen. Take control '
-                        'to resize it to this window.',
-                        overflow: TextOverflow.ellipsis,
-                        style: AbTokens.sansStyle(
-                          fontSize: AbTokens.fontXs,
-                          color: p.textMuted,
-                        ),
-                      ),
-                  ],
+                  ),
                 ),
-              ),
-              const SizedBox(width: AbTokens.space8),
-              AbTooltip(
-                message:
-                    'Fit the shared terminal to this device. Other viewers will follow this size.',
-                child: AbButton(
-                  compact: !roomy,
-                  variant: AbButtonVariant.primary,
-                  label: busy ? 'Taking control…' : 'Take control',
-                  onTap: onTap,
+                const SizedBox(width: CarbonSpacing.spacing03),
+                // Capped so a long busy label ellipsizes instead of pushing the
+                // row wider than the pane.
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: math.max(
+                      0.0,
+                      (constraints.maxWidth - 2 * CarbonSpacing.spacing04) *
+                          0.6,
+                    ),
+                  ),
+                  child: CarbonTooltip(
+                    message:
+                        'Fit the shared terminal to this device. Other viewers will follow this size.',
+                    alignment: CarbonTooltipAlignment.end,
+                    child: CarbonButton(
+                      label: busy ? 'Taking control…' : 'Take control',
+                      kind: CarbonButtonKind.tertiary,
+                      size: CarbonButtonSize.small,
+                      icon: const CarbonIcon(CarbonIcons.maximize),
+                      content: CarbonButtonContent.centered,
+                      maxLines: 1,
+                      busy: busy,
+                      onPressed: onTap,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
     );
   }
+}
+
+/// The quiet row above the grid of a non-agent terminal whose process has
+/// exited but whose last screen is still worth reading.
+class _ProcessExitedRow extends StatelessWidget {
+  const _ProcessExitedRow({required this.onStart});
+
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: t.colors.layer01,
+        border: Border(bottom: BorderSide(color: t.colors.borderSubtle01)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: CarbonSpacing.spacing04,
+          vertical: CarbonSpacing.spacing02,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Process exited',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.helper.copyWith(
+                  color: t.colors.textSecondary,
+                ),
+              ),
+            ),
+            const SizedBox(width: CarbonSpacing.spacing03),
+            CarbonButton(
+              label: 'Start',
+              kind: CarbonButtonKind.tertiary,
+              size: CarbonButtonSize.small,
+              icon: const CarbonIcon(CarbonIcons.play),
+              maxLines: 1,
+              onPressed: onStart,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The floating actions for a live-pane selection, top right, on one plate:
+/// Copy, Send to agent (when an agent tab exists) and Return to live.
+///
+/// Controls never take primary focus on a tap (the interaction's
+/// `requestFocusOnTap` is off), so typing keeps reaching the PTY after any of
+/// them. Names are shown on desktop; touch density goes icon-only, named by a
+/// tooltip and the semantics label, because three labels would cover a phone's
+/// output.
+class _SelectionToolbar extends StatelessWidget {
+  const _SelectionToolbar({
+    required this.link,
+    required this.clearsRail,
+    required this.canCopy,
+    required this.canSend,
+    required this.onCopy,
+    required this.onSend,
+    required this.onReturn,
+  });
+
+  /// Where the follow-up comment popover hangs from, so it opens beside the
+  /// Send to agent button instead of in the window's centre.
+  final LayerLink link;
+
+  /// Whether the scrollback rail is drawn down the right edge. It sits above
+  /// this toolbar in the stack and would swallow taps on its last button.
+  final bool clearsRail;
+  final bool canCopy;
+  final bool canSend;
+  final VoidCallback onCopy;
+  final VoidCallback onSend;
+  final VoidCallback onReturn;
+
+  static Widget _action(
+    bool labelled,
+    String label,
+    CarbonIcons icon,
+    VoidCallback? onPressed,
+  ) => labelled
+      ? CarbonButton(
+          label: label,
+          kind: CarbonButtonKind.ghost,
+          size: CarbonButtonSize.small,
+          icon: CarbonIcon(icon),
+          maxLines: 1,
+          onPressed: onPressed,
+        )
+      : CarbonTooltip(
+          message: label,
+          alignment: CarbonTooltipAlignment.end,
+          child: CarbonButton.iconOnly(
+            icon: CarbonIcon(icon),
+            semanticLabel: label,
+            size: CarbonButtonSize.small,
+            onPressed: onPressed,
+          ),
+        );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
+    final labelled = !theme.isTouch;
+    return Positioned(
+      top: CarbonSpacing.spacing03,
+      right:
+          CarbonSpacing.spacing03 +
+          (clearsRail ? terminalHistoryRailWidth(theme) : 0),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.layer01,
+          border: Border.all(
+            color: colors.borderSubtle01,
+            width: CarbonBorders.hairline,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _action(
+              labelled,
+              'Copy',
+              CarbonIcons.copy,
+              canCopy ? onCopy : null,
+            ),
+            if (canSend)
+              CompositedTransformTarget(
+                link: link,
+                child: _action(
+                  labelled,
+                  'Send to agent',
+                  CarbonIcons.send,
+                  onSend,
+                ),
+              ),
+            _action(labelled, 'Return to live', CarbonIcons.close, onReturn),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The reader's controls, bottom centre, owned here so the two can never
+/// overlap and the rail on the right edge stays clear: Copy while the reader
+/// holds a selection, and the way back to the live screen.
+class _ReaderCluster extends StatelessWidget {
+  const _ReaderCluster({
+    required this.hasSelection,
+    required this.onCopy,
+    required this.onJump,
+  });
+
+  final ValueListenable<bool> hasSelection;
+  final VoidCallback onCopy;
+  final VoidCallback onJump;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: 0,
+      right: terminalHistoryRailWidth(CarbonTheme.of(context)),
+      bottom: CarbonSpacing.spacing03,
+      child: Align(
+        heightFactor: 1,
+        alignment: Alignment.bottomCenter,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: hasSelection,
+          builder: (context, has, _) => Wrap(
+            alignment: WrapAlignment.center,
+            spacing: CarbonSpacing.spacing03,
+            runSpacing: CarbonSpacing.spacing03,
+            children: [
+              if (has)
+                CarbonButton(
+                  label: 'Copy',
+                  kind: CarbonButtonKind.secondary,
+                  size: CarbonButtonSize.small,
+                  icon: const CarbonIcon(CarbonIcons.copy),
+                  maxLines: 1,
+                  onPressed: onCopy,
+                ),
+              CarbonButton(
+                label: 'Jump to live',
+                kind: CarbonButtonKind.secondary,
+                size: CarbonButtonSize.small,
+                icon: const CarbonIcon(CarbonIcons.arrowDown),
+                maxLines: 1,
+                onPressed: onJump,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Hosts the scrollback scrollbar down the right edge at the width the reader
+/// reserves for it. Laid out by the scrollbar alone: on touch everything but
+/// its thumb passes touches through to the terminal.
+class _HistoryRail extends StatelessWidget {
+  const _HistoryRail({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Positioned(
+    top: 0,
+    bottom: 0,
+    right: 0,
+    width: terminalHistoryRailWidth(CarbonTheme.of(context)),
+    child: child,
+  );
 }
 
 /// Pins its child to the most recently *settled* size. While the incoming

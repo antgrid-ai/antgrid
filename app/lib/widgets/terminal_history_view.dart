@@ -30,6 +30,7 @@ import '../util/detached.dart';
 import '../design/widgets/ab_toast.dart';
 import 'carbon_empty_state.dart';
 import 'carbon_pane_surface.dart';
+import 'terminal_history_scrollbar.dart';
 import 'terminal_scroll_physics.dart';
 
 /// The SGR a cell with no attributes at all serializes to (`xterm-adapter.ts`
@@ -254,6 +255,7 @@ class TerminalHistoryView extends StatefulWidget {
     this.onInput,
     this.historyEndRow,
     this.softKeyboardController,
+    this.onSelectionChanged,
   });
 
   final TerminalHistoryModel model;
@@ -269,6 +271,11 @@ class TerminalHistoryView extends StatefulWidget {
   final ValueChanged<String>? onInput;
   final int? historyEndRow;
   final GhosttyTerminalSoftKeyboardController? softKeyboardController;
+
+  /// Reports whether the reader holds a non-empty selection, once per change.
+  /// The host owns the Copy control, so it needs the state without reaching
+  /// into this widget.
+  final ValueChanged<bool>? onSelectionChanged;
 
   /// The live pane's own measured type, passed in rather than re-derived, so
   /// zoom and the UI Size setting land on both surfaces identically. Every
@@ -970,61 +977,53 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
         child: Focus(
           focusNode: _focusNode,
           onKeyEvent: _onKey,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Positioned.fill(child: _buildBody(context)),
-              if (model.rows.isNotEmpty &&
-                  (model.loading ||
-                      model.gapped ||
-                      !model.recording ||
-                      model.atOldest))
-                Positioned(
-                  top: CarbonSpacing.spacing03,
-                  right: CarbonSpacing.spacing06,
-                  child: IgnorePointer(
-                    child: _cornerTag(model),
-                  ),
-                ),
-              if (failure != null)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: CarbonSpacing.spacing06,
-                  // The banner overlays the engine rather than sharing a column
-                  // with it, so a state change that alters its height cannot
-                  // resize the terminal grid. Retry stays mounted and disabled
-                  // for the same reason: the row keeps its height.
-                  child: CarbonNotification(
-                    // Warning asks the reader to act on something. A run whose
-                    // archive has settled shut offers nothing to act on; a
-                    // retry already in flight is still an open failure.
-                    kind: model.canLoadMore || model.loading
-                        ? CarbonNotificationKind.warning
-                        : CarbonNotificationKind.info,
-                    title: model.canLoadMore || model.loading
-                        ? null
-                        : 'Scrollback is unavailable for this run',
-                    subtitle: failure,
-                    action: CarbonNotificationAction(
-                      label: _retryLabel(model),
-                      onPressed: model.canLoadMore ? widget.onLoadMore : null,
+          // The reader owns its scope, so the rail width is read below it.
+          child: Builder(
+            builder: (context) {
+              final rail = terminalHistoryRailWidth(CarbonTheme.of(context));
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fill(child: _buildBody(context)),
+                  if (model.rows.isNotEmpty &&
+                      (model.loading ||
+                          model.gapped ||
+                          !model.recording ||
+                          model.atOldest))
+                    Positioned(
+                      top: CarbonSpacing.spacing03,
+                      right: rail + CarbonSpacing.spacing03,
+                      child: IgnorePointer(child: _cornerTag(model)),
                     ),
-                  ),
-                ),
-              if (_hasSelection)
-                Positioned(
-                  bottom: CarbonSpacing.spacing03,
-                  right: CarbonSpacing.spacing06,
-                  child: CarbonButton(
-                    label: 'Copy',
-                    kind: CarbonButtonKind.secondary,
-                    size: CarbonButtonSize.small,
-                    icon: const CarbonIcon(CarbonIcons.copy),
-                    onPressed: copySelection,
-                  ),
-                ),
-            ],
+                  if (failure != null)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: rail,
+                      // The banner overlays the engine rather than sharing a column
+                      // with it, so a state change that alters its height cannot
+                      // resize the terminal grid. Retry stays mounted and disabled
+                      // for the same reason: the row keeps its height.
+                      child: CarbonNotification(
+                        // Warning asks the reader to act on something. A run whose
+                        // archive has settled shut offers nothing to act on; a
+                        // retry already in flight is still an open failure.
+                        kind: model.canLoadMore || model.loading
+                            ? CarbonNotificationKind.warning
+                            : CarbonNotificationKind.info,
+                        title: model.canLoadMore || model.loading
+                            ? null
+                            : 'Scrollback is unavailable for this run',
+                        subtitle: failure,
+                        action: CarbonNotificationAction(
+                          label: _retryLabel(model),
+                          onPressed: model.canLoadMore ? widget.onLoadMore : null,
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -1111,6 +1110,7 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             _hasSelectionNotifier.value = _hasSelection;
+            widget.onSelectionChanged?.call(_hasSelection);
             setState(() {
               if (!_hasSelection) _syncEngine();
             });

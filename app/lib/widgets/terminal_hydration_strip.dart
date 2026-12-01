@@ -14,24 +14,31 @@ import 'terminal_elapsed.dart';
 /// changes the terminal's size and must not send a resize to the guest's grid.
 ///
 /// Three shapes, by what the user can do about the state: a failure that
-/// offers [onRetry] is an error notification; a neutral [tone] (the run is
-/// over, nothing is pending) is one quiet line; anything else is in flight and
-/// gets the strip with a measure under it. Needs a Carbon scope above it.
+/// offers [onRetry] is an error notification; a state with nothing pending
+/// ([inFlight] false) is one quiet line; anything else is in flight and gets
+/// the strip with a measure under it. Needs a Carbon scope above it.
 class TerminalHydrationStrip extends StatelessWidget {
   const TerminalHydrationStrip({
     super.key,
     required this.label,
     required this.tone,
+    required this.inFlight,
     this.startedAtMs,
     this.onRetry,
   });
 
   final String label;
 
-  /// Only [AbStatusTone.neutral] changes the rendering, and it means the run is
-  /// over with nothing pending (no progress bar); every other tone is in flight
-  /// and shows one. The kind of a failure follows [onRetry].
+  /// A warning leads with the warning glyph, because it says keystrokes are not
+  /// being delivered. Whether a measure is drawn is [inFlight]'s call alone,
+  /// because routine progress is neutral and still shows one. The kind of a
+  /// failure follows [onRetry].
   final AbStatusTone tone;
+
+  /// Whether something is still pending: draws the progress bar. False for a
+  /// lifecycle fact (the run ended, the terminal is gone) that has nothing to
+  /// measure.
+  final bool inFlight;
 
   /// Drives a [TerminalElapsed] readout when set; omitted (no counter) when
   /// null, e.g. a failure with no in-flight pull left to time.
@@ -53,7 +60,6 @@ class TerminalHydrationStrip extends StatelessWidget {
       );
     }
     final t = CarbonTheme.of(context);
-    final inFlight = tone != AbStatusTone.neutral;
     return Semantics(
       label: label,
       liveRegion: true,
@@ -79,6 +85,10 @@ class TerminalHydrationStrip extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
+                    if (tone == AbStatusTone.warning) ...[
+                      const CarbonStatusIcon(CarbonStatusKind.warning),
+                      const SizedBox(width: CarbonSpacing.spacing03),
+                    ],
                     Expanded(
                       child: Text(
                         label,

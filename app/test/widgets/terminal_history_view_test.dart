@@ -253,15 +253,18 @@ void main() {
     final view = tester.widget<GhosttyTerminalView>(
       find.byType(GhosttyTerminalView),
     );
+    final reader = tester.state<TerminalHistoryViewState>(
+      find.byType(TerminalHistoryView),
+    );
     await _touchSelectRow(tester, 0);
-    await tester.tap(find.text('Copy'));
+    expect(reader.copySelection(), isTrue);
     await tester.pump();
     await _touchSelectRow(tester, 4);
     write.complete(null);
     await tester.pumpAndSettle();
     expect(view.selectionController!.hasSelection, isTrue);
-    expect(find.text('Copy'), findsOneWidget);
-    await tester.tap(find.text('Copy'));
+    expect(reader.hasSelection.value, isTrue);
+    expect(reader.copySelection(), isTrue);
     await tester.pumpAndSettle();
     expect(copied, ['row 0', 'row 4']);
     expect(view.selectionController!.hasSelection, isFalse);
@@ -298,18 +301,26 @@ void main() {
       await _touchSelectRow(tester, 0);
       expect(view.selectionController!.hasSelection, isTrue);
       expect(tester.testTextInput.isVisible, isFalse);
-      expect(find.text('Copy'), findsOneWidget);
-      await tester.tap(find.text('Copy'));
+      final reader = tester.state<TerminalHistoryViewState>(
+        find.byType(TerminalHistoryView),
+      );
+      expect(reader.hasSelection.value, isTrue);
+      expect(
+        find.text('Copy'),
+        findsNothing,
+        reason: 'the wrapper owns the reader Copy control, not the reader',
+      );
+      expect(reader.copySelection(), isTrue);
       await tester.pumpAndSettle();
       expect(view.selectionController!.hasSelection, isTrue);
-      expect(find.text('Copy'), findsOneWidget);
+      expect(reader.hasSelection.value, isTrue);
       expect(copied, isEmpty);
       deny = false;
-      await tester.tap(find.text('Copy'));
+      expect(reader.copySelection(), isTrue);
       await tester.pumpAndSettle();
       expect(copied, ['row 0']);
       expect(view.selectionController!.hasSelection, isFalse);
-      expect(find.text('Copy'), findsNothing);
+      expect(reader.hasSelection.value, isFalse);
       expect(tester.testTextInput.isVisible, isFalse);
     },
   );
