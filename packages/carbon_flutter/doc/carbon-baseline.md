@@ -47,8 +47,9 @@ node tool/generate_colors.cjs <scratch-directory> lib/src/foundations/colors.dar
 
 Icons (append names to `ICONS` in the script to bundle more; the bundled set
 includes `user`, `login` and `download` for account and update affordances,
-`attachment`, `paste` and `mobile` for clipboard and device cues, `cellTower`
-(`cell-tower`) for a machine reachable remotely and `workspace` for the
+`attachment`, `paste` and `mobile` for clipboard and device cues,
+`keyboard`, `returnKey` (`return`) and `image` for key and attachment
+affordances, `cellTower` (`cell-tower`) for a machine reachable remotely and `workspace` for the
 workspace views):
 
 ```bash

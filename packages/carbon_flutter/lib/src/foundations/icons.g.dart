@@ -239,6 +239,12 @@ enum CarbonIcons {
   cellTower,
   /// Carbon `workspace`.
   workspace,
+  /// Carbon `keyboard`.
+  keyboard,
+  /// Carbon `return`.
+  returnKey,
+  /// Carbon `image`.
+  image,
   ;
 
   /// Whether the glyph points along the reading direction and so mirrors
@@ -613,5 +619,14 @@ const Map<CarbonIcons, _CarbonGlyph> _glyphs = <CarbonIcons, _CarbonGlyph>{
   ),
   CarbonIcons.workspace: _CarbonGlyph(
     <_CarbonIconPath>[_CarbonIconPath('M16,17v8H6V17H16m0-2H6a2,2,0,0,0-2,2v8a2,2,0,0,0,2,2H16a2,2,0,0,0,2-2V17a2,2,0,0,0-2-2Z'), _CarbonIconPath('M27,6v5H17V6H27m0-2H17a2,2,0,0,0-2,2v5a2,2,0,0,0,2,2H27a2,2,0,0,0,2-2V6a2,2,0,0,0-2-2Z'), _CarbonIconPath('M27,17v5H22V17h5m0-2H22a2,2,0,0,0-2,2v5a2,2,0,0,0,2,2h5a2,2,0,0,0,2-2V17a2,2,0,0,0-2-2Z'), _CarbonIconPath('M11,6v5H6V6h5m0-2H6A2,2,0,0,0,4,6v5a2,2,0,0,0,2,2h5a2,2,0,0,0,2-2V6a2,2,0,0,0-2-2Z')],
+  ),
+  CarbonIcons.keyboard: _CarbonGlyph(
+    <_CarbonIconPath>[_CarbonIconPath('M28,26H4a2,2,0,0,1-2-2V10A2,2,0,0,1,4,8H28a2,2,0,0,1,2,2V24A2,2,0,0,1,28,26ZM4,10V24H28V10Z'), _CarbonIconPath('M10 20H21V22H10z'), _CarbonIconPath('M6 12H8V14H6z'), _CarbonIconPath('M10 12H12V14H10z'), _CarbonIconPath('M14 12H16V14H14z'), _CarbonIconPath('M18 12H20V14H18z'), _CarbonIconPath('M6 20H8V22H6z'), _CarbonIconPath('M6 16H8V18H6z'), _CarbonIconPath('M10 16H12V18H10z'), _CarbonIconPath('M14 16H16V18H14z'), _CarbonIconPath('M22 12H26V14H22z'), _CarbonIconPath('M22 16H26V18H22z'), _CarbonIconPath('M18 16H20V18H18z'), _CarbonIconPath('M23 20H26V22H23z')],
+  ),
+  CarbonIcons.returnKey: _CarbonGlyph(
+    <_CarbonIconPath>[_CarbonIconPath('m22,8v2c2.2061,0,4,1.7944,4,4s-1.7939,4-4,4h-12v-5l-6,6,6,6v-5h12c3.3086,0,6-2.6914,6-6s-2.6914-6-6-6Z')],
+  ),
+  CarbonIcons.image: _CarbonGlyph(
+    <_CarbonIconPath>[_CarbonIconPath('M19,14a3,3,0,1,0-3-3A3,3,0,0,0,19,14Zm0-4a1,1,0,1,1-1,1A1,1,0,0,1,19,10Z'), _CarbonIconPath('M26,4H6A2,2,0,0,0,4,6V26a2,2,0,0,0,2,2H26a2,2,0,0,0,2-2V6A2,2,0,0,0,26,4Zm0,22H6V20l5-5,5.59,5.59a2,2,0,0,0,2.82,0L21,19l5,5Zm0-4.83-3.59-3.59a2,2,0,0,0-2.82,0L18,19.17l-5.59-5.59a2,2,0,0,0-2.82,0L6,17.17V6H26Z')],
   ),
 };

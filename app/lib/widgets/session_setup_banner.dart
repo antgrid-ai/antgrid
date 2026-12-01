@@ -123,8 +123,8 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
     }
 
     // One scope for the whole column, at a position that never moves: the
-    // strip, the notification and the panel all read the Carbon theme, while
-    // the terminal the log mounts paints itself.
+    // strip, the notification and the panel all read the Carbon theme, and the
+    // log's terminal carries its own scope.
     return AbCarbonScope(
       child: Builder(
         builder: (context) => LayoutBuilder(

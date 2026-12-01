@@ -135,6 +135,9 @@ const ICONS = [
   ['mobile', 'mobile', false],
   ['cellTower', 'cell-tower', false],
   ['workspace', 'workspace', false],
+  ['keyboard', 'keyboard', false],
+  ['returnKey', 'return', false],
+  ['image', 'image', false],
 ];
 
 const attr = (el, name) => {

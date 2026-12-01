@@ -28,6 +28,7 @@ import '../../util/image_thumbnail.dart';
 import '../../utils/platform_utils.dart';
 import '../attach_progress.dart';
 import '../attachment_preview_dialog.dart';
+import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
 import 'composer/composer_attachments.dart';
 import 'composer/composer_controller.dart';
@@ -69,10 +70,8 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   // as its prelude so suggestion nav keeps priority over smart-enter send.
   final _inputFocus = FocusNode();
 
-  // Interaction state for the composer surface's border (subtle at rest →
-  // strong on hover → Carbon focus colour while the prompt has focus) — the same "armed instrument"
-  // contract as the New Session composer.
-  bool _composerHovered = false;
+  // Mirrors _inputFocus for the prompt marker and the send key; the frame
+  // tracks focus itself (CarbonComposerFrame).
   bool _inputFocused = false;
   List<AgentCapabilityCommand> _suggestions = const [];
   int _suggestionIndex = 0;
@@ -722,123 +721,101 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   }) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    // The frame, not the editable, carries the state: subtle at rest, strong
-    // on hover, Carbon's 2px focus colour while the prompt has focus. Painted
-    // in the foreground so the thicker focus edge never shifts the content.
-    final frameColor = _inputFocused
-        ? c.focus
-        : _composerHovered
-        ? t.borderStrong(1)
-        : t.borderSubtle(1);
-    final frameWidth = _inputFocused
-        ? CarbonBorders.focus
-        : CarbonBorders.hairline;
     const gap = SizedBox(width: CarbonSpacing.spacing03);
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _composerHovered = true),
-      onExit: (_) => setState(() => _composerHovered = false),
-      child: Container(
-        color: t.layer(1),
-        foregroundDecoration: BoxDecoration(
-          border: Border.all(color: frameColor, width: frameWidth),
-        ),
-        // The frame is a layer-1 surface, so what sits on it is one layer up.
-        child: CarbonLayer(
-          level: 2,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(
-                  _promptInset,
-                  CarbonSpacing.spacing04,
-                  _promptInset,
-                  0,
+    return CarbonComposerFrame(
+      focusNode: _inputFocus,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              _promptInset,
+              CarbonSpacing.spacing04,
+              _promptInset,
+              0,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CarbonPromptMarker(focused: _inputFocused, enabled: true),
+                Expanded(
+                  child: RichComposer(
+                    controller: _input,
+                    focusNode: _inputFocus,
+                    hintText: 'Send a message…',
+                    keyEventPrelude: _onComposerKey,
+                    onSend: _submit,
+                    onImagePasted: _onImagePasted,
+                  ),
                 ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    CarbonPromptMarker(focused: _inputFocused, enabled: true),
-                    Expanded(
-                      child: RichComposer(
-                        controller: _input,
-                        focusNode: _inputFocus,
-                        hintText: 'Send a message…',
-                        keyEventPrelude: _onComposerKey,
-                        onSend: _submit,
-                        onImagePasted: _onImagePasted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              ComposerAttachmentChips(
-                attachments: _attachments,
-                onRemove: (a) => setState(() => _attachments.remove(a)),
-                onRetry: _runUpload,
-                onPreview: _onPreviewAttachment,
-              ),
-              Padding(
-                padding: const EdgeInsets.all(CarbonSpacing.spacing03),
-                child: Row(
-                  children: [
-                    CarbonButton.iconOnly(
-                      icon: const CarbonIcon(CarbonIcons.attachment),
-                      semanticLabel: 'Attach file',
-                      onPressed: () => detached(
-                        'TranscriptComposer',
-                        'attach file',
-                        _pickAndAttach,
-                      ),
-                    ),
-                    if (usage != null) ...[gap, ContextMeter(usage: usage)],
-                    gap,
-                    Expanded(
-                      child: ComposerSelectors(
-                        capabilities: capabilities,
-                        onSetConfig: (key, value) => _service()?.setConfig(
-                          widget.sessionId,
-                          key,
-                          value,
-                        ),
-                      ),
-                    ),
-                    // Hardware-Enter hint — desktop only. Fades rather than
-                    // pops so the control row doesn't reflow while typing.
-                    if (!isMobilePlatform) ...[
-                      gap,
-                      AnimatedOpacity(
-                        duration: CarbonMotion.resolve(
-                          context,
-                          CarbonMotion.moderate01,
-                        ),
-                        opacity: _inputFocused && !_input.isEmpty ? 1 : 0,
-                        child: Text(
-                          'Enter to send',
-                          maxLines: 1,
-                          style: t.typography.helper.copyWith(
-                            color: c.textHelper,
-                          ),
-                        ),
-                      ),
-                    ],
-                    gap,
-                    isRunning
-                        ? CarbonComposerStopKey(
-                            semanticLabel: 'Stop',
-                            onPressed: () => _service()?.cancel(widget.sessionId),
-                          )
-                        : CarbonComposerSendKey(
-                            semanticLabel: 'Send message',
-                            onPressed: _canSubmit ? _submit : null,
-                          ),
-                  ],
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+          ComposerAttachmentChips(
+            attachments: _attachments,
+            onRemove: (a) => setState(() => _attachments.remove(a)),
+            onRetry: _runUpload,
+            onPreview: _onPreviewAttachment,
+          ),
+          Padding(
+            padding: const EdgeInsets.all(CarbonSpacing.spacing03),
+            child: Row(
+              children: [
+                CarbonButton.iconOnly(
+                  icon: const CarbonIcon(CarbonIcons.attachment),
+                  semanticLabel: 'Attach file',
+                  onPressed: () => detached(
+                    'TranscriptComposer',
+                    'attach file',
+                    _pickAndAttach,
+                  ),
+                ),
+                if (usage != null) ...[gap, ContextMeter(usage: usage)],
+                gap,
+                Expanded(
+                  child: ComposerSelectors(
+                    capabilities: capabilities,
+                    onSetConfig: (key, value) => _service()?.setConfig(
+                      widget.sessionId,
+                      key,
+                      value,
+                    ),
+                  ),
+                ),
+                // Hardware-Enter hint — desktop only. Fades rather than
+                // pops so the control row doesn't reflow while typing.
+                if (!isMobilePlatform) ...[
+                  gap,
+                  AnimatedOpacity(
+                    duration: CarbonMotion.resolve(
+                      context,
+                      CarbonMotion.moderate01,
+                    ),
+                    opacity: _inputFocused && !_input.isEmpty ? 1 : 0,
+                    child: Text(
+                      'Enter to send',
+                      maxLines: 1,
+                      style: t.typography.helper.copyWith(
+                        color: c.textHelper,
+                      ),
+                    ),
+                  ),
+                ],
+                gap,
+                isRunning
+                    ? CarbonComposerStopKey(
+                        semanticLabel: 'Stop',
+                        onPressed: () => _service()?.cancel(widget.sessionId),
+                      )
+                    : CarbonComposerSendKey(
+                        semanticLabel: 'Send message',
+                        onPressed: _canSubmit ? _submit : null,
+                      ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -4,7 +4,6 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_carbon.dart';
 import '../design/widgets/ab_toast.dart';
 import '../models/terminal_models.dart';
 import '../project/checkout_readiness.dart';
@@ -20,6 +19,7 @@ import '../services/sessions_service.dart' show SessionOperationException;
 import '../util/ab_log.dart';
 import '../util/detached.dart';
 import '../widgets/carbon_empty_state.dart';
+import '../widgets/carbon_pane_surface.dart';
 import '../widgets/session_start_refusal.dart';
 import '../widgets/terminal_view_wrapper.dart';
 
@@ -46,7 +46,7 @@ class TerminalScreen extends ConsumerWidget {
     // this provider names — `session`/`terminalAsync` alone can't.
     final readiness = ref.watch(checkoutReadinessProvider);
     if (session == null || !terminalAsync.hasValue) {
-      return _PaneWait(message: _bootstrapWaitMessage(readiness));
+      return CarbonPaneWait(message: _bootstrapWaitMessage(readiness));
     }
     final terminalService = session
         .servicesForCheckout(ref.watch(focusedCheckoutIdProvider))
@@ -129,7 +129,7 @@ class TerminalScreen extends ConsumerWidget {
         // it would re-pull every checkout's tree to fix one workspace's
         // missing tabs. No in-flight label — the re-ask clears the verdict
         // synchronously, so this arm is gone before one could paint.
-        return _PaneSurface(
+        return CarbonPaneSurface(
           child: CarbonEmptyState(
             error: true,
             heading: "couldn't reach the agent",
@@ -144,7 +144,7 @@ class TerminalScreen extends ConsumerWidget {
           ),
         );
       }
-      return const _PaneWait(message: 'Waiting for agent…');
+      return const CarbonPaneWait(message: 'Waiting for agent…');
     }
 
     return ClipRect(
@@ -158,41 +158,6 @@ class TerminalScreen extends ConsumerWidget {
       ),
     );
   }
-}
-
-/// A Carbon piece's own backdrop. Carbon is scoped around each non-terminal
-/// state rather than around [TerminalScreen]'s whole output, so the live
-/// terminal (and the Antgrid chrome around it) never inherits a CarbonTheme.
-class _PaneSurface extends StatelessWidget {
-  const _PaneSurface({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => AbCarbonScope(
-    child: Builder(
-      builder: (context) => ColoredBox(
-        color: CarbonTheme.of(context).colors.background,
-        child: child,
-      ),
-    ),
-  );
-}
-
-/// A wait with nothing to show yet, centred in the pane.
-class _PaneWait extends StatelessWidget {
-  const _PaneWait({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) => _PaneSurface(
-    child: SizedBox.expand(
-      child: Center(
-        child: CarbonLoading(size: CarbonLoadingSize.small, message: message),
-      ),
-    ),
-  );
 }
 
 /// Copy for the pre-session-list wait, keyed off the checkout-wide verdict
@@ -330,7 +295,7 @@ class _StoppedSessionEmptyStateState
 
   @override
   Widget build(BuildContext context) {
-    return _PaneSurface(
+    return CarbonPaneSurface(
       child: CarbonEmptyState(
         icon: CarbonIcons.terminal,
         heading: widget.title,
@@ -364,7 +329,7 @@ class _NoSessionEmptyState extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return _PaneSurface(
+    return CarbonPaneSurface(
       child: CarbonEmptyState(
         icon: CarbonIcons.terminal,
         heading: 'No active session',
@@ -471,7 +436,7 @@ class _ProvisioningSessionStateState
             (s) => s.actingVerbs.containsKey(widget.sessionId),
           ),
         );
-    return _PaneSurface(
+    return CarbonPaneSurface(
       child: Builder(
         builder: (context) {
           final t = CarbonTheme.of(context);

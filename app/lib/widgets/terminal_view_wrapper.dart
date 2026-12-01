@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
+import '../design/ab_carbon.dart';
 import '../design/ab_icons.dart';
 import '../design/ab_status_tone.dart';
 import '../design/ab_tokens.dart';
@@ -1093,8 +1094,8 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     }
     // The booking below is per-PTY, but this State is not: `terminal_screen`
     // and `terminal_list_view` key the wrapper by terminalId, but
-    // `terminal_detail_view` and the setup banner mount it unkeyed, so swapping
-    // which terminal they show reuses this State.
+    // the setup banner mounts it unkeyed, so swapping which terminal it shows
+    // reuses this State.
     // Carried over, `_lastSent*` gate the new PTY against the old one's grid,
     // and two tabs sitting at the same epoch (the common case — both 0, or both
     // bumped in lockstep by a reattach) make the bump no edge at all. That is
@@ -1786,6 +1787,17 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
 
   @override
   Widget build(BuildContext context) {
+    // Outermost and unconditional: every branch of the pane sits at the same
+    // depth below the scope, so the terminal view is never re-parented when
+    // the pane hides or shows. The pane is built with this State's own
+    // context so its ref.watch calls run in the consumer element's build (a
+    // Builder would make Riverpod drop and re-open every subscription on each
+    // rebuild). That context is ABOVE the scope: Carbon chrome must be its
+    // own widget class or sit under a Builder, never read CarbonTheme here.
+    return AbCarbonScope(child: _buildPane(context));
+  }
+
+  Widget _buildPane(BuildContext context) {
     final lifecycle = ref.watch(appLifecycleStateProvider);
     // An inactive desktop window is still visible beside the focused app.
     final visible =
@@ -1798,10 +1810,10 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     final showStoppedView =
         !widget.tab.isAgent && isExited && widget.tab.replaceEpoch.value == 0;
 
-    // Read by terminalId, never held in State: three of this widget's five
-    // mount sites are unkeyed and reuse this State across terminal swaps, so
-    // a value cached here would show the previous terminal's chrome for one
-    // frame after every swap.
+    // Read by terminalId, never held in State: one of this widget's mount
+    // sites (the setup banner) is unkeyed and reuses this State across
+    // terminal swaps, so a value cached here would show the previous
+    // terminal's chrome for one frame after every swap.
     final hydration = ref.watch(
       terminalStateProvider.select(
         (s) => s.value?.hydration[widget.tab.terminalId],

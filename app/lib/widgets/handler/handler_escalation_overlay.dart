@@ -112,8 +112,8 @@ class _HandlerEscalationOverlayState
           //
           // The Carbon scope sits here, at a fixed position under the
           // Positioned and never around the terminal this floats over: the
-          // terminal is not Carbon, and the scope must not follow the card in
-          // and out of the tree as escalations come and go.
+          // terminal carries its own scope, and this one must not follow the
+          // card in and out of the tree as escalations come and go.
           child: AbCarbonScope(
             child: Builder(
               builder: (context) {

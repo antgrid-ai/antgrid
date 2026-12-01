@@ -1,3 +1,4 @@
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/widgets/terminal_history_scrollbar.dart';
 import 'package:flutter/material.dart';
@@ -16,12 +17,14 @@ void main() {
           child: SizedBox(
             width: 24,
             height: 400,
-            child: TerminalHistoryScrollbar(
-              firstRow: 1000,
-              liveRow: 11000,
-              position: 11000,
-              viewportRows: 24,
-              onSeek: seeks.add,
+            child: AbCarbonScope(
+              child: TerminalHistoryScrollbar(
+                firstRow: 1000,
+                liveRow: 11000,
+                position: 11000,
+                viewportRows: 24,
+                onSeek: seeks.add,
+              ),
             ),
           ),
         ),
@@ -53,12 +56,14 @@ void main() {
               child: SizedBox(
                 width: 24,
                 height: 400,
-                child: TerminalHistoryScrollbar(
-                  firstRow: 0,
-                  liveRow: end,
-                  position: position,
-                  viewportRows: 24,
-                  onSeek: (row) => setState(() => position = row),
+                child: AbCarbonScope(
+                  child: TerminalHistoryScrollbar(
+                    firstRow: 0,
+                    liveRow: end,
+                    position: position,
+                    viewportRows: 24,
+                    onSeek: (row) => setState(() => position = row),
+                  ),
                 ),
               ),
             );

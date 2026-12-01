@@ -109,26 +109,38 @@ Future<FakeAgentTransport> _pump(
   return transport;
 }
 
-/// Every scope the surface mounts must be free of Ab widgets, and none may
-/// enclose the terminal pane.
-void _expectCleanScopes(WidgetTester tester) {
+/// The tab's own scopes (those not inside the terminal pane, which carries its
+/// own) must be free of Ab widgets.
+List<Finder> _ownScopes(WidgetTester tester) {
   final scopes = find.byType(AbCarbonScope);
-  expect(scopes, findsWidgets);
-  for (var i = 0; i < scopes.evaluate().length; i++) {
+  return [
+    for (var i = 0; i < scopes.evaluate().length; i++)
+      if (find
+          .ancestor(
+            of: scopes.at(i),
+            matching: find.byType(TerminalViewWrapper),
+          )
+          .evaluate()
+          .isEmpty)
+        scopes.at(i),
+  ];
+}
+
+void _expectCleanScopes(WidgetTester tester, {int? count}) {
+  final own = _ownScopes(tester);
+  expect(own, isNotEmpty);
+  if (count != null) expect(own, hasLength(count));
+  for (var i = 0; i < own.length; i++) {
     expect(
       abWidgetsInScope(
         tester,
-        scope: scopes.at(i),
+        scope: own[i],
         allow: {'AbAgentMark', 'AbCarbonScope'},
       ),
       isEmpty,
       reason: 'scope $i',
     );
   }
-  expect(
-    find.descendant(of: scopes, matching: find.byType(TerminalViewWrapper)),
-    findsNothing,
-  );
 }
 
 // The binding checks its debug overrides before any tearDown runs, so the
@@ -155,8 +167,14 @@ void main() {
         await _pump(tester, platform: platform, brightness: brightness);
 
         expect(find.byType(TerminalViewWrapper), findsOneWidget);
-        expect(find.byType(AbCarbonScope), findsNWidgets(2));
-        _expectCleanScopes(tester);
+        expect(
+          find.descendant(
+            of: find.byType(TerminalViewWrapper),
+            matching: find.byType(AbCarbonScope),
+          ),
+          findsWidgets,
+        );
+        _expectCleanScopes(tester, count: 2);
       });
 
       testWidgets('empty: no Ab widget ($name)', (tester) async {

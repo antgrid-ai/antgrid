@@ -23,8 +23,8 @@ import 'terminal_view_wrapper.dart';
 /// panel below a toolbar naming the folder it runs in.
 ///
 /// The strip, the toolbar and the empty states are Carbon, each in its own
-/// scope. The terminal pane is not: [TerminalViewWrapper] is Ab throughout and
-/// is shared with the agent panel, so no scope may enclose it.
+/// scope. [TerminalViewWrapper], shared with the agent panel, carries its own
+/// scope, so the pane is Carbon-themed without one here enclosing it.
 class TerminalListView extends ConsumerStatefulWidget {
   const TerminalListView({super.key});
 
@@ -191,7 +191,7 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
     final emptyStateOffersNew =
         active == null && attach != CheckoutAttachStatus.attaching;
 
-    // The terminal pane is Ab, so this host paints its backdrop and each
+    // The pane carries its own scope, so this host paints its backdrop and each
     // Carbon piece paints its own. The slots keep fixed positions so the pane
     // below is never re-parented by the toolbar coming and going.
     return ColoredBox(

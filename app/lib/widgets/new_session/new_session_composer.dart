@@ -23,6 +23,7 @@ import '../../util/detached.dart';
 import '../ab_status_helpers.dart'
     show agentsCheckingCopy, agentsUnlistedCopy, sessionRefusalCopy;
 import '../carbon_confirm.dart';
+import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
 import 'branch_menu.dart';
 import 'branch_remote_advisory.dart';
@@ -169,7 +170,6 @@ class NewSessionComposer extends ConsumerStatefulWidget {
 class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
   late final TextEditingController _prompt;
   late final FocusNode _promptFocus;
-  bool _hovered = false;
   bool _promptFocused = false;
 
   @override
@@ -568,372 +568,350 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     // One "armed instrument" surface: context row, prompt and controls share a
-    // single frame around a chromeless editable, and the frame — not the
-    // editable — carries the state: subtle at rest, strong on hover, Carbon's
-    // 2px focus colour while the prompt has focus. Painted in the foreground
-    // so the thicker focus edge never shifts the content inside it.
-    final frameColor = _promptFocused
-        ? c.focus
-        : _hovered
-        ? t.borderStrong(1)
-        : t.borderSubtle(1);
-    final frameWidth = _promptFocused
-        ? CarbonBorders.focus
-        : CarbonBorders.hairline;
+    // single frame around a chromeless editable.
     const gap = SizedBox(width: CarbonSpacing.spacing03);
 
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: Container(
-        color: t.layer(1),
-        foregroundDecoration: BoxDecoration(
-          border: Border.all(color: frameColor, width: frameWidth),
-        ),
-        // The frame is a layer-1 surface, so what sits on it is one layer up.
-        child: CarbonLayer(
-          level: 2,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Context row: where the session will run. Docked inside the
-              // surface so environment/project read as part of the command,
-              // not as detached chrome floating above it.
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(
-                  _rowInset,
-                  _rowInset,
-                  _rowInset,
-                  0,
-                ),
-                // One line, always. The row is the session's target stated as
-                // a sentence, and a sentence that folds reads as two unrelated
-                // fragments. Every label here is data with an unbounded
-                // intrinsic width (a machine name carries a device-uuid
-                // suffix, a branch carries `Base: ` plus a generated name), so
-                // the row has to decide what gives:
-                //   - the branch takes the slack and ellipsizes, because it is
-                //     the one that is long in practice and the one that stays
-                //     legible truncated;
-                //   - machine and project are capped at a fraction of the row
-                //     so a pathological label cannot crowd the branch out, but
-                //     stay intrinsic below that cap so the branch keeps the
-                //     TRUE remainder — flexing all three instead would strand
-                //     each one's unused share and truncate the branch early;
-                //   - the isolation checkbox keeps its word until keeping it
-                //     would starve the branch, then shows only its box: the
-                //     word is a constant the tooltip repeats, the branch name
-                //     isn't.
-                // A phone cannot seat four touch-sized triggers with readable
-                // labels at all, so there the line scrolls instead of
-                // truncating every label to a letter.
-                child: LayoutBuilder(
-                  builder: (context, rowConstraints) {
-                    // Guards against Infinity - Infinity = NaN below: the only
-                    // production ancestor bounds this row (see
-                    // new_session_content.dart's ConstrainedBox), but an
-                    // unbounded one must degrade the pickers to their
-                    // narrowest state rather than poison every constraint
-                    // downstream.
-                    final row = rowConstraints.maxWidth.isFinite
-                        ? rowConstraints.maxWidth
-                        : 0.0;
-                    final environment = EnvironmentChip(enabled: !starting);
-                    final project = ProjectChip(
-                      onOpenFolder: widget.onOpenFolder,
-                      enabled: !starting,
-                    );
-                    final branch = BranchChip(enabled: !starting);
-                    final isolation = _IsolationChip(enabled: !starting);
-                    if (t.isTouch && row < _composerRowRoomyMinWidth) {
-                      // Unbounded inside the scroller, each picker caps its
-                      // own label.
-                      return SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            environment,
-                            gap,
-                            project,
-                            gap,
-                            branch,
-                            gap,
-                            isolation,
-                          ],
-                        ),
-                      );
-                    }
-                    const gaps = CarbonSpacing.spacing03 * 3;
-                    // Room the branch is guaranteed: a readable stub of the
-                    // ref. A fraction-only cap can leave a remainder below the
-                    // field's own chrome — which is a render overflow, not a
-                    // truncation.
-                    final branchFloor = contextPickerFullMinWidth(t);
-                    // The cap is a fraction of the row, but never more than
-                    // what is left once the branch holds its floor and the
-                    // isolation checkbox its box. The fraction alone is not
-                    // enough: two long labels claiming it left the branch a
-                    // remainder below its own chrome.
-                    final cap = math.max(
-                      0.0,
-                      math.min(
-                        row * _chipLabelCapFraction,
-                        (row - gaps - contextPickerGlyphWidth(t) - branchFloor) /
-                            2,
-                      ),
-                    );
-                    // Whatever the caps left above the branch's floor: enough
-                    // for the isolation word, or it falls back to its box.
-                    final isolationMax = math.max(
-                      0.0,
-                      row - gaps - cap * 2 - branchFloor,
-                    );
-                    final capBox = BoxConstraints(maxWidth: cap);
-                    return Row(
+    return CarbonComposerFrame(
+      focusNode: _promptFocus,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Context row: where the session will run. Docked inside the
+          // surface so environment/project read as part of the command,
+          // not as detached chrome floating above it.
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              _rowInset,
+              _rowInset,
+              _rowInset,
+              0,
+            ),
+            // One line, always. The row is the session's target stated as
+            // a sentence, and a sentence that folds reads as two unrelated
+            // fragments. Every label here is data with an unbounded
+            // intrinsic width (a machine name carries a device-uuid
+            // suffix, a branch carries `Base: ` plus a generated name), so
+            // the row has to decide what gives:
+            //   - the branch takes the slack and ellipsizes, because it is
+            //     the one that is long in practice and the one that stays
+            //     legible truncated;
+            //   - machine and project are capped at a fraction of the row
+            //     so a pathological label cannot crowd the branch out, but
+            //     stay intrinsic below that cap so the branch keeps the
+            //     TRUE remainder — flexing all three instead would strand
+            //     each one's unused share and truncate the branch early;
+            //   - the isolation checkbox keeps its word until keeping it
+            //     would starve the branch, then shows only its box: the
+            //     word is a constant the tooltip repeats, the branch name
+            //     isn't.
+            // A phone cannot seat four touch-sized triggers with readable
+            // labels at all, so there the line scrolls instead of
+            // truncating every label to a letter.
+            child: LayoutBuilder(
+              builder: (context, rowConstraints) {
+                // Guards against Infinity - Infinity = NaN below: the only
+                // production ancestor bounds this row (see
+                // new_session_content.dart's ConstrainedBox), but an
+                // unbounded one must degrade the pickers to their
+                // narrowest state rather than poison every constraint
+                // downstream.
+                final row = rowConstraints.maxWidth.isFinite
+                    ? rowConstraints.maxWidth
+                    : 0.0;
+                final environment = EnvironmentChip(enabled: !starting);
+                final project = ProjectChip(
+                  onOpenFolder: widget.onOpenFolder,
+                  enabled: !starting,
+                );
+                final branch = BranchChip(enabled: !starting);
+                final isolation = _IsolationChip(enabled: !starting);
+                if (t.isTouch && row < _composerRowRoomyMinWidth) {
+                  // Unbounded inside the scroller, each picker caps its
+                  // own label.
+                  return SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        ConstrainedBox(constraints: capBox, child: environment),
+                        environment,
                         gap,
-                        ConstrainedBox(constraints: capBox, child: project),
+                        project,
                         gap,
-                        Flexible(child: branch),
+                        branch,
                         gap,
-                        ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: isolationMax),
-                          child: isolation,
-                        ),
+                        isolation,
                       ],
-                    );
-                  },
-                ),
-              ),
-              // Advisory about the branch named on the row above. Sits between
-              // the two because it explains that row, not the prompt; it is
-              // absent (zero height) in every state but a stale base. Inset to
-              // the pickers' glyph column, as the prompt below is.
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: _textInset),
-                child: BranchRemoteAdvisory(),
-              ),
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(
-                  _textInset,
-                  CarbonSpacing.spacing04,
-                  _textInset,
-                  0,
-                ),
-                child: CarbonTextInput(
-                  key: const Key('new-session-prompt-field'),
-                  bare: true,
-                  variant: CarbonTextInputVariant.multiline,
-                  controller: _prompt,
-                  focusNode: _promptFocus,
-                  semanticLabel: 'Task prompt',
-                  enabled: !isCustom,
-                  readOnly: starting,
-                  // Grows, then scrolls internally so a long prompt cannot
-                  // squeeze the recents list above.
-                  minLines: 3,
-                  maxLines: _promptMaxLines,
-                  placeholder: isCustom
-                      ? 'Starts a terminal session — set the command in '
-                            'Session settings'
-                      : 'Describe a task or ask a question (optional)',
-                  prefix: CarbonPromptMarker(
-                    focused: _promptFocused,
-                    enabled: !isCustom,
+                    ),
+                  );
+                }
+                const gaps = CarbonSpacing.spacing03 * 3;
+                // Room the branch is guaranteed: a readable stub of the
+                // ref. A fraction-only cap can leave a remainder below the
+                // field's own chrome — which is a render overflow, not a
+                // truncation.
+                final branchFloor = contextPickerFullMinWidth(t);
+                // The cap is a fraction of the row, but never more than
+                // what is left once the branch holds its floor and the
+                // isolation checkbox its box. The fraction alone is not
+                // enough: two long labels claiming it left the branch a
+                // remainder below its own chrome.
+                final cap = math.max(
+                  0.0,
+                  math.min(
+                    row * _chipLabelCapFraction,
+                    (row - gaps - contextPickerGlyphWidth(t) - branchFloor) /
+                        2,
                   ),
-                  onChanged: (v) =>
-                      ref.read(newSessionPromptProvider.notifier).set(v),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(_rowInset),
-                child: LayoutBuilder(
-                  builder: (context, rowConstraints) {
-                    // Tight rows (phones, narrow desktop panes) degrade before
-                    // overflowing: the mode trigger drops to its glyph and the
-                    // agent selector's slot takes the row slack so its label
-                    // ellipsizes (see _composerRowRoomyMinWidth).
-                    final roomy =
-                        rowConstraints.maxWidth >= _composerRowRoomyMinWidth;
-                    final labelledSend =
-                        rowConstraints.maxWidth >=
-                        _composerRowLabelledSendMinWidth;
-                    // The Enter hint is desktop-only (a soft keyboard has no
-                    // meaningful Enter-to-send) but the phase line is not: a
-                    // cold remote start is a 30s wait, and a phone is where it
-                    // is most often watched. So the slot is present whenever
-                    // either of the two has something to say.
-                    final showTrailingSlot =
-                        starting || (roomy && !isMobilePlatform);
-                    return Row(
-                      children: [
-                        _ModeSelector(
-                          supportsChat: supportsChat,
-                          enabled: !starting,
-                          glyphOnly: !roomy,
-                        ),
-                        gap,
-                        CarbonButton.iconOnly(
-                          key: const Key('new-session-gear-button'),
-                          icon: const CarbonIcon(CarbonIcons.settings),
-                          semanticLabel: 'Session settings',
-                          onPressed: starting ? null : _openSessionSettings,
-                        ),
-                        if (showTrailingSlot) ...[
-                          // The slot fades on READINESS (focus, canSend) so
-                          // the row doesn't reflow; the hint-to-phase swap
-                          // inside it is a hard cut (see the key below). It
-                          // lives in the row's slack (not after a Spacer) so a
-                          // narrow pane drops its content instead of
-                          // overflowing — the invisible slot still occupies
-                          // layout space.
-                          Expanded(
-                            flex: starting ? _statusSlotFlex : 1,
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                if (constraints.maxWidth <
-                                    (starting
-                                        ? _statusLineMinWidth
-                                        : _enterHintMinWidth)) {
-                                  return const SizedBox.shrink();
-                                }
-                                return Align(
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  child: Padding(
-                                    padding: const EdgeInsetsDirectional.only(
-                                      end: CarbonSpacing.spacing04,
-                                    ),
-                                    child: KeyedSubtree(
-                                      key: const Key(
-                                        'new-session-trailing-slot',
-                                      ),
-                                      child: _SlotFade(
-                                        // Re-keyed on WHICH of the two the
-                                        // slot holds. The fade animates one
-                                        // child, so without this the swap and
-                                        // the visibility change land on the
-                                        // same frame and it is the newly
-                                        // substituted child that plays the
-                                        // other one's animation: a start
-                                        // ending with the prompt unfocused
-                                        // faded the Enter hint out, text the
-                                        // user never had. A new key mounts a
-                                        // fresh tween already settled at its
-                                        // target, so each child appears and
-                                        // leaves on its own terms. The trade
-                                        // is that the status line appears at
-                                        // once rather than fading in — the
-                                        // better half of it, on the frame
-                                        // Send was pressed.
-                                        key: ValueKey(progress == null),
-                                        visible:
-                                            starting ||
-                                            (_promptFocused && canSend),
-                                        child: progress == null
-                                            ? Text(
-                                                'Enter to start',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: t.typography.helper
-                                                    .copyWith(
-                                                      color: c.textHelper,
-                                                    ),
-                                              )
-                                            : _StatusLine(
-                                                label: phaseLabel(progress),
-                                              ),
-                                      ),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                          if (starting)
-                            // A bounded slot rather than an intrinsic child:
-                            // the status line took the larger share. The
-                            // locked selector has nothing left to say, so a
-                            // slot too narrow for a readable trigger drops it
-                            // rather than push the row into an overflow.
-                            // Expanded + Align, not a loose Flexible — a
-                            // Flexible the trigger underfills leaves its slack
-                            // AFTER the last child, unpinning the send key
-                            // from the row's right edge.
-                            Expanded(
-                              child: LayoutBuilder(
-                                builder: (context, slot) =>
-                                    slot.maxWidth <
-                                    _agentTriggerFloor(t)
-                                    ? const SizedBox.shrink()
-                                    : const Align(
-                                        alignment:
-                                            AlignmentDirectional.centerEnd,
-                                        child: _AgentSelector(enabled: false),
-                                      ),
-                              ),
-                            )
-                          else
-                            // Shares the slack with the hint rather than
-                            // sizing to its label: a long agent name in a
-                            // pane just past the roomy width overflowed the
-                            // row. Aligned to the end so the send key stays
-                            // pinned to the row's right edge.
-                            const Expanded(
-                              child: Align(
-                                alignment: AlignmentDirectional.centerEnd,
-                                child: _AgentSelector(),
-                              ),
-                            ),
-                        ] else
-                          // No trailing slot: hand the slack to the selector
-                          // so a long agent label ellipsizes inside it instead
-                          // of overflowing.
-                          const Expanded(
-                            child: Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: _AgentSelector(),
-                            ),
-                          ),
-                        gap,
-                        // Stop is the same key in the same slot, so the send
-                        // affordance keeps its test key across both; the
-                        // outer key is what tells the two variants apart.
-                        if (progress != null && progress.isCancellable)
-                          KeyedSubtree(
-                            key: const Key('new-session-stop-button'),
-                            child: CarbonComposerStopKey(
-                              buttonKey: const Key('new-session-send-button'),
-                              label: labelledSend ? 'Stop' : null,
-                              semanticLabel: 'Stop starting session',
-                              onPressed: () => ref
-                                  .read(newSessionStartProgressProvider.notifier)
-                                  .requestCancel(),
-                            ),
-                          )
-                        else
-                          CarbonComposerSendKey(
-                            buttonKey: const Key('new-session-send-button'),
-                            label: labelledSend ? 'Start' : null,
-                            semanticLabel: 'Start session',
-                            busy: starting,
-                            // Kept live while busy so the key keeps its
-                            // primary fill — working, not off; `busy`
-                            // swallows the press.
-                            onPressed: canSend
-                                ? _onSendPressed
-                                : (starting ? _noop : null),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
+                );
+                // Whatever the caps left above the branch's floor: enough
+                // for the isolation word, or it falls back to its box.
+                final isolationMax = math.max(
+                  0.0,
+                  row - gaps - cap * 2 - branchFloor,
+                );
+                final capBox = BoxConstraints(maxWidth: cap);
+                return Row(
+                  children: [
+                    ConstrainedBox(constraints: capBox, child: environment),
+                    gap,
+                    ConstrainedBox(constraints: capBox, child: project),
+                    gap,
+                    Flexible(child: branch),
+                    gap,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: isolationMax),
+                      child: isolation,
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
-        ),
+          // Advisory about the branch named on the row above. Sits between
+          // the two because it explains that row, not the prompt; it is
+          // absent (zero height) in every state but a stale base. Inset to
+          // the pickers' glyph column, as the prompt below is.
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: _textInset),
+            child: BranchRemoteAdvisory(),
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              _textInset,
+              CarbonSpacing.spacing04,
+              _textInset,
+              0,
+            ),
+            child: CarbonTextInput(
+              key: const Key('new-session-prompt-field'),
+              bare: true,
+              variant: CarbonTextInputVariant.multiline,
+              controller: _prompt,
+              focusNode: _promptFocus,
+              semanticLabel: 'Task prompt',
+              enabled: !isCustom,
+              readOnly: starting,
+              // Grows, then scrolls internally so a long prompt cannot
+              // squeeze the recents list above.
+              minLines: 3,
+              maxLines: _promptMaxLines,
+              placeholder: isCustom
+                  ? 'Starts a terminal session — set the command in '
+                        'Session settings'
+                  : 'Describe a task or ask a question (optional)',
+              prefix: CarbonPromptMarker(
+                focused: _promptFocused,
+                enabled: !isCustom,
+              ),
+              onChanged: (v) =>
+                  ref.read(newSessionPromptProvider.notifier).set(v),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(_rowInset),
+            child: LayoutBuilder(
+              builder: (context, rowConstraints) {
+                // Tight rows (phones, narrow desktop panes) degrade before
+                // overflowing: the mode trigger drops to its glyph and the
+                // agent selector's slot takes the row slack so its label
+                // ellipsizes (see _composerRowRoomyMinWidth).
+                final roomy =
+                    rowConstraints.maxWidth >= _composerRowRoomyMinWidth;
+                final labelledSend =
+                    rowConstraints.maxWidth >=
+                    _composerRowLabelledSendMinWidth;
+                // The Enter hint is desktop-only (a soft keyboard has no
+                // meaningful Enter-to-send) but the phase line is not: a
+                // cold remote start is a 30s wait, and a phone is where it
+                // is most often watched. So the slot is present whenever
+                // either of the two has something to say.
+                final showTrailingSlot =
+                    starting || (roomy && !isMobilePlatform);
+                return Row(
+                  children: [
+                    _ModeSelector(
+                      supportsChat: supportsChat,
+                      enabled: !starting,
+                      glyphOnly: !roomy,
+                    ),
+                    gap,
+                    CarbonButton.iconOnly(
+                      key: const Key('new-session-gear-button'),
+                      icon: const CarbonIcon(CarbonIcons.settings),
+                      semanticLabel: 'Session settings',
+                      onPressed: starting ? null : _openSessionSettings,
+                    ),
+                    if (showTrailingSlot) ...[
+                      // The slot fades on READINESS (focus, canSend) so
+                      // the row doesn't reflow; the hint-to-phase swap
+                      // inside it is a hard cut (see the key below). It
+                      // lives in the row's slack (not after a Spacer) so a
+                      // narrow pane drops its content instead of
+                      // overflowing — the invisible slot still occupies
+                      // layout space.
+                      Expanded(
+                        flex: starting ? _statusSlotFlex : 1,
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            if (constraints.maxWidth <
+                                (starting
+                                    ? _statusLineMinWidth
+                                    : _enterHintMinWidth)) {
+                              return const SizedBox.shrink();
+                            }
+                            return Align(
+                              alignment: AlignmentDirectional.centerEnd,
+                              child: Padding(
+                                padding: const EdgeInsetsDirectional.only(
+                                  end: CarbonSpacing.spacing04,
+                                ),
+                                child: KeyedSubtree(
+                                  key: const Key(
+                                    'new-session-trailing-slot',
+                                  ),
+                                  child: _SlotFade(
+                                    // Re-keyed on WHICH of the two the
+                                    // slot holds. The fade animates one
+                                    // child, so without this the swap and
+                                    // the visibility change land on the
+                                    // same frame and it is the newly
+                                    // substituted child that plays the
+                                    // other one's animation: a start
+                                    // ending with the prompt unfocused
+                                    // faded the Enter hint out, text the
+                                    // user never had. A new key mounts a
+                                    // fresh tween already settled at its
+                                    // target, so each child appears and
+                                    // leaves on its own terms. The trade
+                                    // is that the status line appears at
+                                    // once rather than fading in — the
+                                    // better half of it, on the frame
+                                    // Send was pressed.
+                                    key: ValueKey(progress == null),
+                                    visible:
+                                        starting ||
+                                        (_promptFocused && canSend),
+                                    child: progress == null
+                                        ? Text(
+                                            'Enter to start',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: t.typography.helper
+                                                .copyWith(
+                                                  color: c.textHelper,
+                                                ),
+                                          )
+                                        : _StatusLine(
+                                            label: phaseLabel(progress),
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      if (starting)
+                        // A bounded slot rather than an intrinsic child:
+                        // the status line took the larger share. The
+                        // locked selector has nothing left to say, so a
+                        // slot too narrow for a readable trigger drops it
+                        // rather than push the row into an overflow.
+                        // Expanded + Align, not a loose Flexible — a
+                        // Flexible the trigger underfills leaves its slack
+                        // AFTER the last child, unpinning the send key
+                        // from the row's right edge.
+                        Expanded(
+                          child: LayoutBuilder(
+                            builder: (context, slot) =>
+                                slot.maxWidth <
+                                _agentTriggerFloor(t)
+                                ? const SizedBox.shrink()
+                                : const Align(
+                                    alignment:
+                                        AlignmentDirectional.centerEnd,
+                                    child: _AgentSelector(enabled: false),
+                                  ),
+                          ),
+                        )
+                      else
+                        // Shares the slack with the hint rather than
+                        // sizing to its label: a long agent name in a
+                        // pane just past the roomy width overflowed the
+                        // row. Aligned to the end so the send key stays
+                        // pinned to the row's right edge.
+                        const Expanded(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: _AgentSelector(),
+                          ),
+                        ),
+                    ] else
+                      // No trailing slot: hand the slack to the selector
+                      // so a long agent label ellipsizes inside it instead
+                      // of overflowing.
+                      const Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: _AgentSelector(),
+                        ),
+                      ),
+                    gap,
+                    // Stop is the same key in the same slot, so the send
+                    // affordance keeps its test key across both; the
+                    // outer key is what tells the two variants apart.
+                    if (progress != null && progress.isCancellable)
+                      KeyedSubtree(
+                        key: const Key('new-session-stop-button'),
+                        child: CarbonComposerStopKey(
+                          buttonKey: const Key('new-session-send-button'),
+                          label: labelledSend ? 'Stop' : null,
+                          semanticLabel: 'Stop starting session',
+                          onPressed: () => ref
+                              .read(newSessionStartProgressProvider.notifier)
+                              .requestCancel(),
+                        ),
+                      )
+                    else
+                      CarbonComposerSendKey(
+                        buttonKey: const Key('new-session-send-button'),
+                        label: labelledSend ? 'Start' : null,
+                        semanticLabel: 'Start session',
+                        busy: starting,
+                        // Kept live while busy so the key keeps its
+                        // primary fill — working, not off; `busy`
+                        // swallows the press.
+                        onPressed: canSend
+                            ? _onSendPressed
+                            : (starting ? _noop : null),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -54,4 +54,23 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('a supplied style replaces the default one outright', (
+    tester,
+  ) async {
+    const style = TextStyle(fontSize: 21, letterSpacing: 3);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: TerminalElapsed(
+          startedAtMs: DateTime.now().millisecondsSinceEpoch - 5000,
+          style: style,
+        ),
+      ),
+    );
+
+    expect(tester.widget<Text>(find.byType(Text)).style, same(style));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
