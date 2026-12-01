@@ -1,10 +1,11 @@
-import 'package:antgrid/design/ab_icons.dart';
-import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_icon.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/widgets/terminal_hyperlink_preview.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'helpers/carbon_guard.dart';
 
 const Size _panel = Size(600, 400);
 
@@ -16,24 +17,24 @@ Future<void> _pump(
 }) {
   return tester.pumpWidget(
     MaterialApp(
-      // The shipped palette, not `context.antgrid`'s tests-only fallback:
-      // without the extension both the widget and the assertions resolve to
-      // `_zincFallback`, so a colour assertion compares the fallback against
-      // itself and stays green however the emphasis is wired.
-      theme: ThemeData.dark().copyWith(
-        extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
-      ),
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: width,
-            height: _panel.height,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: TerminalHyperlinkPreview(uri: uri, anchor: anchor),
-                ),
-              ],
+      // Dark, so the scope resolves a theme that differs from the one
+      // `CarbonTheme.of` falls back to without a scope: a colour assertion
+      // against the fallback would otherwise stay green however the emphasis
+      // is wired.
+      theme: ThemeData.dark(),
+      home: AbCarbonScope(
+        child: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: width,
+              height: _panel.height,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: TerminalHyperlinkPreview(uri: uri, anchor: anchor),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -77,9 +78,46 @@ List<(String, Color?)> _spans(WidgetTester tester) {
 
 String _text(WidgetTester tester) => _spans(tester).map((s) => s.$1).join();
 
+/// The colours the card resolved, read from inside it.
+CarbonColors _colors(WidgetTester tester) => CarbonTheme.of(
+  tester.element(find.byKey(TerminalHyperlinkPreview.cardKey)),
+).colors;
+
+/// What `CarbonTheme.of` yields with no scope above: a painted colour equal to
+/// one of these did not come from the scope.
+final CarbonColors _fallback = CarbonThemeData.forBrightness(
+  Brightness.light,
+).colors;
+
 void main() {
   group('TerminalHyperlinkPreview', () {
     const link = 'https://github.com/antgrid-ai/antgrid/pull/13';
+
+    testWidgets('paints from the scope theme, not the unscoped fallback', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        'https://github.com@evil.example/x',
+        const Offset(100, 100),
+      );
+
+      final colors = _colors(tester);
+      expect(colors.textPrimary, isNot(_fallback.textPrimary));
+      expect(colors.textHelper, isNot(_fallback.textHelper));
+      final spans = _spans(tester);
+      expect(spans[1].$2, colors.textPrimary);
+      expect(spans.first.$2, colors.textHelper);
+    });
+
+    testWidgets('builds from Carbon widgets only', (tester) async {
+      await _pump(tester, link, const Offset(100, 100));
+
+      expect(
+        abWidgetsInScope(tester, scope: find.byType(TerminalHyperlinkPreview)),
+        isEmpty,
+      );
+    });
 
     testWidgets('shows the payload verbatim', (tester) async {
       await _pump(tester, link, const Offset(100, 100));
@@ -108,8 +146,8 @@ void main() {
       );
 
       final spans = _spans(tester);
-      expect(spans.first, ('https://github.com@', kDefaultPalette.textMuted));
-      expect(spans[1], ('evil.example', kDefaultPalette.textPrimary));
+      expect(spans.first, ('https://github.com@', _colors(tester).textHelper));
+      expect(spans[1], ('evil.example', _colors(tester).textPrimary));
       expect(spans.last.$1, '/antgrid/pull/13');
     });
 
@@ -122,8 +160,8 @@ void main() {
       await _pump(tester, 'https://b.com.evil@b.com/x', const Offset(100, 100));
 
       final spans = _spans(tester);
-      expect(spans.first, ('https://b.com.evil@', kDefaultPalette.textMuted));
-      expect(spans[1], ('b.com', kDefaultPalette.textPrimary));
+      expect(spans.first, ('https://b.com.evil@', _colors(tester).textHelper));
+      expect(spans[1], ('b.com', _colors(tester).textPrimary));
       expect(spans.last.$1, '/x');
     });
 
@@ -134,7 +172,7 @@ void main() {
       await _pump(tester, 'https://\u0430pple.com/login', const Offset(10, 10));
 
       final spans = _spans(tester);
-      expect(spans[1], ('\u0430pple.com', kDefaultPalette.textPrimary));
+      expect(spans[1], ('\u0430pple.com', _colors(tester).textPrimary));
     });
 
     // A single rich run elides its TAIL, and behind a padded userinfo the tail
@@ -241,9 +279,9 @@ void main() {
   });
 
   group('TerminalHyperlinkPreview detected links', () {
-    Finder icon(String glyph) => find.byWidgetPredicate(
-      (w) => w is AbIcon && w.icon == glyph,
-      description: 'AbIcon',
+    Finder icon(CarbonIcons glyph) => find.byWidgetPredicate(
+      (w) => w is CarbonIcon && w.icon == glyph,
+      description: 'CarbonIcon($glyph)',
     );
 
     testWidgets('shows a path with its line and none of the scheme', (
@@ -257,7 +295,7 @@ void main() {
 
       expect(_text(tester), 'src/a.ts:12');
       expect(find.textContaining('antgrid'), findsNothing);
-      expect(icon(AbIcons.file), findsOneWidget);
+      expect(icon(CarbonIcons.document), findsOneWidget);
     });
 
     testWidgets('shows the column when the link carries one', (tester) async {
@@ -278,15 +316,16 @@ void main() {
         'antgrid-path:?p=app%2Flib&b=r&k=d',
         const Offset(100, 100),
       );
-      expect(icon(AbIcons.folder), findsOneWidget);
+      expect(icon(CarbonIcons.folder), findsOneWidget);
 
       await _pump(
         tester,
         'antgrid-path:?p=C%3A%2Fx%2Fa.png&b=a&k=i',
         const Offset(100, 100),
       );
-      expect(icon(AbIcons.fileMedia), findsOneWidget);
-      expect(icon(AbIcons.folder), findsNothing);
+      expect(icon(CarbonIcons.image), findsOneWidget);
+      expect(icon(CarbonIcons.folder), findsNothing);
+      expect(icon(CarbonIcons.document), findsNothing);
     });
 
     testWidgets('spells out a bidi control in a printed path', (tester) async {
@@ -311,8 +350,8 @@ void main() {
       );
 
       expect(_text(tester), 'a/b');
-      expect(icon(AbIcons.file), findsOneWidget);
-      expect(icon(AbIcons.link), findsNothing);
+      expect(icon(CarbonIcons.document), findsOneWidget);
+      expect(icon(CarbonIcons.link), findsNothing);
     });
 
     testWidgets('a malformed path link shows a neutral label, not its scheme', (
@@ -327,8 +366,8 @@ void main() {
       expect(_text(tester), 'Unreadable path link');
       expect(find.textContaining('antgrid'), findsNothing);
       expect(find.textContaining('%FF'), findsNothing);
-      expect(icon(AbIcons.file), findsOneWidget);
-      expect(icon(AbIcons.link), findsNothing);
+      expect(icon(CarbonIcons.document), findsOneWidget);
+      expect(icon(CarbonIcons.link), findsNothing);
     });
 
     testWidgets('a long path keeps its file name and line, not its head', (
@@ -406,11 +445,11 @@ void main() {
       );
 
       final spans = _spans(tester);
-      expect(spans.first, ('https://github.com@', kDefaultPalette.textMuted));
-      expect(spans[1], ('evil.example', kDefaultPalette.textPrimary));
+      expect(spans.first, ('https://github.com@', _colors(tester).textHelper));
+      expect(spans[1], ('evil.example', _colors(tester).textPrimary));
       expect(spans.last.$1, '/a?b=1#c');
       expect(find.textContaining('antgrid-url'), findsNothing);
-      expect(icon(AbIcons.link), findsOneWidget);
+      expect(icon(CarbonIcons.link), findsOneWidget);
     });
   });
 }

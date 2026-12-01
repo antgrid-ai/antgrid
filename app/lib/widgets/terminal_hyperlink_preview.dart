@@ -1,12 +1,9 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_icon.dart';
 import '../util/terminal_links.dart';
 
 /// Gap between the pointer and the card, in logical pixels.
@@ -16,7 +13,7 @@ import '../util/terminal_links.dart';
 const double _gap = 18;
 
 /// Distance kept from the panel's edges when the anchor is near one.
-const double _margin = AbTokens.space8;
+const double _margin = CarbonSpacing.spacing03;
 
 /// Longest run of prefix, host or trailing text laid out.
 ///
@@ -114,6 +111,8 @@ bool _isLowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
 /// overlays read as one family, and [IgnorePointer] for the same reason: it
 /// floats over live terminal text, and the pointer it is describing is by
 /// definition somewhere underneath it.
+///
+/// Reads the Carbon theme, so it must sit under an `AbCarbonScope`.
 class TerminalHyperlinkPreview extends StatelessWidget {
   const TerminalHyperlinkPreview({
     super.key,
@@ -155,7 +154,7 @@ class TerminalHyperlinkPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
+    final theme = CarbonTheme.of(context);
     final isPathLink = uri.startsWith(kPrintedPathLinkScheme);
     final path = parsePrintedPathLink(uri);
     // The wrapper scheme marks a link the bridge detected, not what the link
@@ -168,23 +167,24 @@ class TerminalHyperlinkPreview extends StatelessWidget {
           key: cardKey,
           constraints: const BoxConstraints(maxWidth: _maxWidth),
           padding: const EdgeInsets.symmetric(
-            horizontal: AbTokens.space10,
-            vertical: AbTokens.space6,
+            horizontal: CarbonSpacing.spacing04,
+            vertical: CarbonSpacing.spacing03,
           ),
+          // A plain plate: it floats over code, and a layer fill would blend
+          // into a terminal that is itself a layer-coloured surface.
           decoration: BoxDecoration(
-            color: p.bgElevated,
-            borderRadius: AbTokens.borderRadius5,
-            border: Border.all(color: p.accent.withValues(alpha: 0.3)),
+            color: theme.colors.background,
+            border: Border.all(color: theme.borderSubtle(0)),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AbIcon(
-                isPathLink ? _pathIcon(path?.kind) : AbIcons.link,
-                size: 12,
-                color: p.accent,
+              CarbonIcon(
+                isPathLink ? _pathIcon(path?.kind) : CarbonIcons.link,
+                size: 16,
+                color: theme.colors.iconSecondary,
               ),
-              const SizedBox(width: AbTokens.space6),
+              const SizedBox(width: CarbonSpacing.spacing03),
               Flexible(
                 child: !isPathLink
                     ? _HyperlinkText(uri: shownUrl)
@@ -205,10 +205,10 @@ class TerminalHyperlinkPreview extends StatelessWidget {
 
 const String _unreadablePathLabel = 'Unreadable path link';
 
-String _pathIcon(PrintedPathKind? kind) => switch (kind) {
-  PrintedPathKind.directory => AbIcons.folder,
-  PrintedPathKind.image => AbIcons.fileMedia,
-  PrintedPathKind.file || null => AbIcons.file,
+CarbonIcons _pathIcon(PrintedPathKind? kind) => switch (kind) {
+  PrintedPathKind.directory => CarbonIcons.folder,
+  PrintedPathKind.image => CarbonIcons.image,
+  PrintedPathKind.file || null => CarbonIcons.document,
 };
 
 /// A printed path, as the terminal showed it.
@@ -226,9 +226,9 @@ class _PathText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final style = AbTokens.monoStyle(
-      fontSize: AbTokens.fontXs,
-      color: context.antgrid.textSecondary,
+    final theme = CarbonTheme.of(context);
+    final style = theme.typography.code.copyWith(
+      color: theme.colors.textSecondary,
     );
     final shown = _display(_cap(label, keepTail: true));
     // What [Text] will actually lay out: a bare TextPainter does not inherit
@@ -317,13 +317,12 @@ class _HyperlinkText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
+    final colors = CarbonTheme.of(context).colors;
     // Mono: this is a URL, and the whole point is that its exact characters can
     // be compared.
-    final base = AbTokens.monoStyle(
-      fontSize: AbTokens.fontXs,
-      color: p.textSecondary,
-    );
+    final base = CarbonTheme.of(
+      context,
+    ).typography.code.copyWith(color: colors.textSecondary);
     final range = _hostRange(uri);
     // Nothing to emphasize, and a guess about which characters are the host
     // would be exactly the wrong thing to be confident about.
@@ -346,7 +345,7 @@ class _HyperlinkText extends StatelessWidget {
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: base.copyWith(color: p.textMuted),
+            style: base.copyWith(color: colors.textHelper),
           ),
         ),
         ConstrainedBox(
@@ -357,7 +356,7 @@ class _HyperlinkText extends StatelessWidget {
             _display(_cap(uri.substring(start, end))),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: base.copyWith(color: p.textPrimary),
+            style: base.copyWith(color: colors.textPrimary),
           ),
         ),
         Flexible(

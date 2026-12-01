@@ -13,7 +13,7 @@ import 'dart:async';
 
 import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_button.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/providers/client_id.dart';
@@ -169,7 +169,7 @@ void main() {
     }
   });
 
-  testWidgets('failed renders a danger strip with a Retry that reaches '
+  testWidgets('failed renders an error notification with a Retry that reaches '
       'retryAttach', (tester) async {
     final h = await _makeService(addTearDown);
     final tab = _tab(id: 't1');
@@ -206,7 +206,7 @@ void main() {
 
     expect(find.text("couldn't load this terminal"), findsOneWidget);
     expect(_dimmedTerminal, findsOneWidget);
-    final retry = find.widgetWithText(AbButton, 'Retry');
+    final retry = find.widgetWithText(CarbonButton, 'Retry');
     expect(retry, findsOneWidget);
 
     await tester.tap(retry);

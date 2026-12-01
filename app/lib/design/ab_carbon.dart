@@ -24,6 +24,13 @@ class AbCarbonScope extends StatelessWidget {
 
   final Widget child;
 
+  /// The touch density's minimum target, for layout math done outside a
+  /// build (a line budget, a static height floor).
+  static const double touchTarget = AbTokens.tapTargetMin;
+
+  /// The line height of touch body text, for the same callers.
+  static const double touchBodyLine = AbTokens.appleBodyLine;
+
   static CarbonDensity get platformDensity =>
       isMobilePlatform ? CarbonDensity.touch : CarbonDensity.compact;
 
@@ -67,7 +74,7 @@ class AbCarbonScope extends StatelessWidget {
     data: CarbonThemeData.forBrightness(
       Theme.of(context).brightness,
       density: density ?? platformDensity,
-      touchTarget: AbTokens.tapTargetMin,
+      touchTarget: touchTarget,
     ).copyWith(touchTypography: _touchTypography),
     child: child,
   );

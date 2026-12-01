@@ -57,6 +57,7 @@ import 'package:antgrid/widgets/terminal_upload_button.dart';
 import 'package:antgrid/widgets/terminal_view_wrapper.dart';
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show UploadStreamResult;
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -107,11 +108,17 @@ const _keysWithdrawn = 'Keys are off while the scrollback is open';
 const _touchKeys = <String, String>{
   'Tab': '\t',
   'Esc': '\x1b',
-  '↑': '\x1b[A',
-  '↓': '\x1b[B',
-  '→': '\x1b[C',
-  '←': '\x1b[D',
+  'Up': '\x1b[A',
+  'Down': '\x1b[B',
+  'Right': '\x1b[C',
+  'Left': '\x1b[D',
 };
+
+/// A quick-bar key by its accessible name. The arrows are glyphs with no text,
+/// so the label is the only handle they offer.
+Finder _touchKey(String label) => find.byWidgetPredicate(
+  (w) => w is CarbonInteraction && w.label == label,
+);
 
 /// A drag session carrying one file, the only thing `TerminalDropTarget`
 /// inspects. A native drag cannot be synthesized under `flutter_test`, but the
@@ -1986,9 +1993,9 @@ void main() {
         expect(find.byType(TerminalQuickActionsBar), findsOneWidget);
         expect(find.text(_keysWithdrawn), findsNothing);
         h.transport.sent.clear();
-        await tester.ensureVisible(find.text(entry.key));
+        await tester.ensureVisible(_touchKey(entry.key));
         await tester.pump();
-        await tester.tap(find.text(entry.key));
+        await tester.tap(_touchKey(entry.key));
         await tester.pump();
         expect(find.byType(TerminalHistoryView), findsNothing);
         expect(_inputs(h).map((m) => m['data']), [entry.value]);

@@ -17,14 +17,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_empty_state.dart';
-import 'package:antgrid/design/widgets/ab_icon_button.dart';
-import 'package:antgrid/design/widgets/ab_inline_banner.dart';
-import 'package:antgrid/design/widgets/ab_loading.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_history_model.dart';
 import 'package:antgrid/util/terminal_links.dart';
+import 'package:antgrid/widgets/carbon_empty_state.dart';
 import 'package:antgrid/widgets/terminal_history_view.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -165,6 +163,15 @@ Widget _wrap(Widget child, {double width = 320, double height = 240}) =>
         body: SizedBox(width: width, height: height, child: child),
       ),
     );
+
+/// The banner's one action, whatever label it currently carries.
+Finder _retryButton() => find.descendant(
+  of: find.byType(CarbonNotification),
+  matching: find.byType(CarbonButton),
+);
+
+CarbonNotificationKind _bannerKind(WidgetTester tester) =>
+    tester.widget<CarbonNotification>(find.byType(CarbonNotification)).kind;
 
 TerminalHistoryView _view({
   required TerminalHistoryModel model,
@@ -731,7 +738,7 @@ void main() {
         await tester.pumpWidget(_wrap(_view(model: m)));
         await tester.pump();
 
-        expect(find.byType(AbLoading), findsOneWidget);
+        expect(find.byType(CarbonLoading), findsOneWidget);
         expect(find.text('Loading scrollback'), findsOneWidget);
         expect(find.byType(GhosttyTerminalView), findsNothing);
       },
@@ -753,7 +760,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.byType(GhosttyTerminalView), findsNothing);
-        expect(find.byType(AbLoading), findsNothing);
+        expect(find.byType(CarbonLoading), findsNothing);
       },
     );
 
@@ -763,8 +770,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(GhosttyTerminalView), findsOneWidget);
-      expect(find.byType(AbEmptyState), findsNothing);
-      expect(find.byType(AbLoading), findsNothing);
+      expect(find.byType(CarbonEmptyState), findsNothing);
+      expect(find.byType(CarbonLoading), findsNothing);
     });
 
     testWidgets(
@@ -1561,13 +1568,10 @@ void main() {
         await tester.pump();
 
         expect(find.text('The agent did not answer.'), findsOneWidget);
-        expect(
-          tester.widget<AbInlineBanner>(find.byType(AbInlineBanner)).color,
-          kDefaultPalette.warning,
-        );
+        expect(_bannerKind(tester), CarbonNotificationKind.warning);
 
         final before = calls;
-        await tester.tap(find.byTooltip('Retry'));
+        await tester.tap(find.text('Retry'));
         await tester.pump();
         expect(calls, before + 1);
       },
@@ -1598,7 +1602,11 @@ void main() {
         await tester.pump();
 
         expect(
-          find.text('Output was dropped; this scrollback has a gap'),
+          find.text('Scrollback has a gap'),
+          findsOneWidget,
+        );
+        expect(
+          find.bySemanticsLabel('Output was dropped; this scrollback has a gap'),
           findsOneWidget,
         );
         expect(find.text('History recording stopped'), findsNothing);
@@ -1752,17 +1760,19 @@ void main() {
         await tester.pump();
 
         expect(
-          find.text('Scrollback is disabled for this run.'),
+          find.textContaining('Scrollback is disabled for this run.'),
           findsOneWidget,
         );
-        final retry = find.descendant(
-          of: find.byType(AbInlineBanner),
-          matching: find.byType(AbIconButton),
+        final notice = tester.widget<CarbonNotification>(
+          find.byType(CarbonNotification),
         );
-        expect(tester.widget<AbIconButton>(retry).onTap, isNull);
+        expect(notice.title, 'Scrollback is unavailable for this run');
+        expect(notice.subtitle, 'Scrollback is disabled for this run.');
+        final retry = _retryButton();
+        expect(tester.widget<CarbonButton>(retry).onPressed, isNull);
         expect(
-          tester.widget<AbInlineBanner>(find.byType(AbInlineBanner)).color,
-          kDefaultPalette.textMuted,
+          _bannerKind(tester),
+          CarbonNotificationKind.info,
           reason:
               'warning yellow is the tone of a request that went wrong; '
               'this is the answer the run has settled on',
@@ -1795,19 +1805,26 @@ void main() {
       );
       await tester.pump();
 
-      final retry = find.descendant(
-        of: find.byType(AbInlineBanner),
-        matching: find.byType(AbIconButton),
-      );
-      expect(tester.widget<AbIconButton>(retry).onTap, isNull);
-      expect(find.byTooltip('Retry'), findsNothing);
+      final retry = _retryButton();
+      expect(tester.widget<CarbonButton>(retry).onPressed, isNull);
       expect(
-        find.byTooltip('Scrollback is unavailable for this run'),
+        find.byWidgetPredicate(
+          (w) => w is CarbonButton && w.label == 'Retry' && w.onPressed != null,
+        ),
+        findsNothing,
+        reason: 'no live Retry may remain once the archive has settled',
+      );
+      expect(
+        find.textContaining('Scrollback is unavailable for this run'),
         findsOneWidget,
       );
       expect(
-        tester.widget<AbInlineBanner>(find.byType(AbInlineBanner)).color,
-        kDefaultPalette.textMuted,
+        tester.widget<CarbonNotification>(find.byType(CarbonNotification)).title,
+        'Scrollback is unavailable for this run',
+      );
+      expect(
+        _bannerKind(tester),
+        CarbonNotificationKind.info,
         reason:
             'warning yellow asks the reader to act on something they '
             'cannot act on',
@@ -1839,19 +1856,20 @@ void main() {
         await tester.pumpWidget(_wrap(_view(model: m)));
         await tester.pump();
 
-        final retry = find.descendant(
-          of: find.byType(AbInlineBanner),
-          matching: find.byType(AbIconButton),
-        );
-        expect(tester.widget<AbIconButton>(retry).onTap, isNull);
+        final retry = _retryButton();
+        expect(tester.widget<CarbonButton>(retry).onPressed, isNull);
         expect(
-          find.byTooltip('Scrollback is unavailable for this run'),
-          findsNothing,
+          tester
+              .widget<CarbonNotification>(find.byType(CarbonNotification))
+              .title,
+          isNull,
         );
-        expect(find.byTooltip('Retrying…'), findsOneWidget);
+        expect(find.textContaining('unavailable'), findsNothing);
+        expect(tester.widget<CarbonButton>(retry).label, 'Retrying…');
+        expect(find.text('Retrying…'), findsOneWidget);
         expect(
-          tester.widget<AbInlineBanner>(find.byType(AbInlineBanner)).color,
-          kDefaultPalette.warning,
+          _bannerKind(tester),
+          CarbonNotificationKind.warning,
           reason: 'the failure is still the unresolved thing on screen',
         );
       },
@@ -1862,9 +1880,9 @@ void main() {
       'retryable failure gives it',
       (tester) async {
         if (_skipWithoutNative()) return;
-        // The banner is a sibling of the Expanded that holds the terminal, so
-        // anything that changes its height resizes the reader's engine. The
-        // refused state must disable the control in place, never drop it.
+        // The banner overlays the terminal, so a state change must not resize
+        // the engine whatever height the banner takes. The refused state
+        // disables the control in place, never drops it.
         Size paneUnder() => tester.getSize(find.byType(GhosttyTerminalView));
 
         final retryable = _loadedModel(count: 20);

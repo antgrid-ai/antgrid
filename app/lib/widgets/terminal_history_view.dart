@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -19,19 +20,16 @@ import 'package:flutter/widgets.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
 import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
+import '../design/ab_carbon.dart';
 import '../design/ab_tokens.dart';
 import '../design/ansi_palette.dart';
-import '../design/widgets/ab_empty_state.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_inline_banner.dart';
-import '../design/widgets/ab_loading.dart';
 import '../models/ab_message.dart';
 import '../models/terminal_history_model.dart';
 import '../services/terminal_clipboard_coordinator.dart';
 import '../util/detached.dart';
 import '../design/widgets/ab_toast.dart';
+import 'carbon_empty_state.dart';
+import 'carbon_pane_surface.dart';
 import 'terminal_scroll_physics.dart';
 
 /// The SGR a cell with no attributes at all serializes to (`xterm-adapter.ts`
@@ -327,9 +325,14 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
   int? _prefetchedCursor;
   final _selectionController = GhosttyTerminalSelectionController();
   bool _hasSelection = false;
+  final ValueNotifier<bool> _hasSelectionNotifier = ValueNotifier(false);
   String? _selectedText;
   GhosttyTerminalSelection? _selectedAnchors;
   int _selectionGeneration = 0;
+
+  /// Whether the reader holds a non-empty selection. Changes only between
+  /// frames, so a listener may rebuild from it.
+  ValueListenable<bool> get hasSelection => _hasSelectionNotifier;
 
   bool copySelection() {
     final text = _selectedText;
@@ -571,6 +574,7 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     _scrollController.dispose();
     // Releases the focus taken on mount; the host restores the live pane's.
     _focusNode.dispose();
+    _hasSelectionNotifier.dispose();
     super.dispose();
   }
 
@@ -932,11 +936,8 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
   /// `TerminalService.requestTerminalHistoryPage` checks before it sends
   /// anything, so any narrower gate leaves a live Retry whose tap the service
   /// drops on the floor.
-  String _retryTooltip(TerminalHistoryModel model) {
-    if (model.canLoadMore) return 'Retry';
-    if (model.loading) return 'Retrying…';
-    return 'Scrollback is unavailable for this run';
-  }
+  String _retryLabel(TerminalHistoryModel model) =>
+      !model.canLoadMore && model.loading ? 'Retrying…' : 'Retry';
 
   @override
   Widget build(BuildContext context) {
@@ -944,7 +945,8 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     final model = widget.model;
     final failure = model.failure;
 
-    return Listener(
+    return AbCarbonScope(
+      child: Listener(
       onPointerSignal: (event) {
         final bar = _controller.viewportScrollbar;
         if (event is PointerScrollEvent &&
@@ -978,70 +980,85 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
                       !model.recording ||
                       model.atOldest))
                 Positioned(
-                  top: AbTokens.space8,
-                  right: AbTokens.space24,
+                  top: CarbonSpacing.spacing03,
+                  right: CarbonSpacing.spacing06,
                   child: IgnorePointer(
-                    child: Text(
-                      // A gap outranks the three below it because they all
-                      // describe an EDGE of the archive -- where it starts,
-                      // whether it is still growing -- and a reader can see
-                      // those for itself in the rows it holds. A hole in the
-                      // middle is the one thing it cannot: the ids run
-                      // straight through it.
-                      model.loading
-                          ? 'Loading…'
-                          : model.gapped
-                          ? 'Output was dropped; this scrollback has a gap'
-                          : !model.recording
-                          ? 'History recording stopped'
-                          : (model.boundary!.firstRowId > 0
-                                ? 'Earlier output expired'
-                                : 'Oldest output'),
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXxs,
-                        color: colors.textMuted,
-                      ),
-                    ),
+                    child: _cornerTag(model),
                   ),
                 ),
               if (failure != null)
                 Positioned(
                   top: 0,
                   left: 0,
-                  right: AbTokens.space24,
-                  child: AbInlineBanner(
-                    text: failure,
-                    // Warning yellow asks the reader to act on something. A run
-                    // whose archive has settled shut offers nothing to act on; a
+                  right: CarbonSpacing.spacing06,
+                  // The banner overlays the engine rather than sharing a column
+                  // with it, so a state change that alters its height cannot
+                  // resize the terminal grid. Retry stays mounted and disabled
+                  // for the same reason: the row keeps its height.
+                  child: CarbonNotification(
+                    // Warning asks the reader to act on something. A run whose
+                    // archive has settled shut offers nothing to act on; a
                     // retry already in flight is still an open failure.
-                    color: model.canLoadMore || model.loading
-                        ? colors.warning
-                        : colors.textMuted,
-                    // Disabled in place rather than dropped from the row: the pane
-                    // under this banner is sized by what is left over, so
-                    // withdrawing the affordance by removing the widget would
-                    // resize the reader's engine.
-                    trailing: AbIconButton(
-                      icon: AbIcons.refresh,
-                      tooltip: _retryTooltip(model),
-                      onTap: model.canLoadMore ? widget.onLoadMore : null,
+                    kind: model.canLoadMore || model.loading
+                        ? CarbonNotificationKind.warning
+                        : CarbonNotificationKind.info,
+                    title: model.canLoadMore || model.loading
+                        ? null
+                        : 'Scrollback is unavailable for this run',
+                    subtitle: failure,
+                    action: CarbonNotificationAction(
+                      label: _retryLabel(model),
+                      onPressed: model.canLoadMore ? widget.onLoadMore : null,
                     ),
                   ),
                 ),
               if (_hasSelection)
                 Positioned(
-                  bottom: AbTokens.space8,
-                  right: AbTokens.space24,
-                  child: AbButton(
+                  bottom: CarbonSpacing.spacing03,
+                  right: CarbonSpacing.spacing06,
+                  child: CarbonButton(
                     label: 'Copy',
-                    compact: true,
-                    onTap: copySelection,
+                    kind: CarbonButtonKind.secondary,
+                    size: CarbonButtonSize.small,
+                    icon: const CarbonIcon(CarbonIcons.copy),
+                    onPressed: copySelection,
                   ),
                 ),
             ],
           ),
         ),
       ),
+    ),
+    );
+  }
+
+  /// One status for the archive's edge. A gap outranks the three below it
+  /// because they all describe an EDGE of the archive -- where it starts,
+  /// whether it is still growing -- and a reader can see those for itself in
+  /// the rows it holds. A hole in the middle is the one thing it cannot: the
+  /// ids run straight through it.
+  Widget _cornerTag(TerminalHistoryModel model) {
+    final (label, spoken) = model.loading
+        ? ('Loading…', null)
+        : model.gapped
+        ? (
+            'Scrollback has a gap',
+            'Output was dropped; this scrollback has a gap',
+          )
+        : !model.recording
+        ? ('History recording stopped', null)
+        : (
+            model.boundary!.firstRowId > 0
+                ? 'Earlier output expired'
+                : 'Oldest output',
+            null,
+          );
+    final tag = CarbonTag(label: label, size: CarbonTagSize.small);
+    if (spoken == null) return tag;
+    return Semantics(
+      label: spoken,
+      container: true,
+      child: ExcludeSemantics(child: tag),
     );
   }
 
@@ -1050,13 +1067,15 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     if (model.rows.isEmpty) {
       final Widget status;
       if (model.loading) {
-        status = const Center(child: AbLoading(message: 'Loading scrollback'));
+        status = const CarbonPaneWait(message: 'Loading scrollback');
       } else {
-        status = AbEmptyState(
-          icon: AbIcons.terminal,
-          title: model.recording
-              ? 'Nothing has scrolled off yet'
-              : 'Scrollback was not recorded for this run',
+        status = CarbonPaneSurface(
+          child: CarbonEmptyState(
+            icon: CarbonIcons.terminal,
+            heading: model.recording
+                ? 'Nothing has scrolled off yet'
+                : 'Scrollback was not recorded for this run',
+          ),
         );
       }
       if (widget.onInput == null) return status;
@@ -1091,6 +1110,7 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
         if (hadSelection != _hasSelection) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
+            _hasSelectionNotifier.value = _hasSelection;
             setState(() {
               if (!_hasSelection) _syncEngine();
             });

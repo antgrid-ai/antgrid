@@ -1,11 +1,7 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_separator.dart';
 import 'pane_swipe_exclusion.dart';
 import 'terminal_modifier_keys.dart';
 import 'terminal_upload_button.dart';
@@ -17,7 +13,13 @@ import 'terminal_upload_button.dart';
 /// and on a long press raises the raw soft keyboard onto the terminal instead.
 ///
 /// All dependencies are plain callbacks so the bar renders without a session,
-/// a picker, or the Ghostty engine (see the golden test).
+/// a picker, or the Ghostty engine.
+///
+/// The control keys are [CarbonInteraction]s rather than `CarbonButton`s (the attach key
+/// has no long press, so it can be one): the zoom and
+/// keyboard keys need a long press, and an icon-only button's tooltip owns the
+/// long-press timer and would cancel it. No key takes focus on a tap, so the
+/// terminal keeps focus and the soft keyboard stays up.
 class TerminalQuickActionsBar extends StatelessWidget {
   const TerminalQuickActionsBar({
     super.key,
@@ -77,263 +79,243 @@ class TerminalQuickActionsBar extends StatelessWidget {
   }
 
   Widget _buildBar(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final colors = t.colors;
+    // Container, not DecoratedBox: it insets the keys by the rule's width so
+    // the 1px top border is not painted over by the key plates.
     return Container(
-      color: context.antgrid.bgElevated,
-      padding: const EdgeInsets.symmetric(
-        vertical: AbTokens.space4,
-        horizontal: AbTokens.space4,
+      decoration: BoxDecoration(
+        color: colors.background,
+        border: Border(top: BorderSide(color: colors.borderSubtle00)),
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  TerminalUploadButton(
-                    onAttach: onAttach,
-                    pick: onPick,
-                    onPicked: onPicked,
-                    busy: uploadBusy,
-                    onError: onUploadError,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: CarbonSpacing.spacing01,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ValueListenableBuilder<TerminalModifiers>(
+                  valueListenable: modifiers,
+                  builder: (context, m, _) => Row(
+                    children: _spaced([
+                      TerminalUploadButton(
+                        onAttach: onAttach,
+                        pick: onPick,
+                        onPicked: onPicked,
+                        busy: uploadBusy,
+                        onError: onUploadError,
+                      ),
+                      _textKey('Esc', '\x1b'),
+                      _textKey('Tab', '\t'),
+                      _modifierKey('Ctrl', TerminalModifierKey.ctrl, m.ctrl),
+                      _modifierKey('Alt', TerminalModifierKey.alt, m.alt),
+                      _modifierKey('Shift', TerminalModifierKey.shift, m.shift),
+                      _iconKey(
+                        CarbonIcons.returnKey,
+                        'Enter',
+                        () => onSendInput('\r'),
+                      ),
+                      _iconKey(
+                        CarbonIcons.arrowUp,
+                        'Up',
+                        () => onSendInput('\x1b[A'),
+                      ),
+                      _iconKey(
+                        CarbonIcons.arrowDown,
+                        'Down',
+                        () => onSendInput('\x1b[B'),
+                      ),
+                      _iconKey(
+                        CarbonIcons.arrowLeft,
+                        'Left',
+                        () => onSendInput('\x1b[D'),
+                      ),
+                      _iconKey(
+                        CarbonIcons.arrowRight,
+                        'Right',
+                        () => onSendInput('\x1b[C'),
+                      ),
+                      _iconKey(
+                        CarbonIcons.zoomOut,
+                        'Decrease terminal text size',
+                        onZoomOut,
+                        onLongPress: onZoomReset,
+                      ),
+                      _iconKey(
+                        CarbonIcons.zoomIn,
+                        'Increase terminal text size',
+                        onZoomIn,
+                        onLongPress: onZoomReset,
+                      ),
+                    ]),
                   ),
-                  _actionButton(context, 'Esc', '\x1b'),
-                  _actionButton(context, 'Tab', '\t'),
-                  ValueListenableBuilder<TerminalModifiers>(
-                    valueListenable: modifiers,
-                    builder: (context, m, _) => Row(
-                      children: [
-                        _modifierButton(
-                          context,
-                          'Ctrl',
-                          TerminalModifierKey.ctrl,
-                          m.ctrl,
-                        ),
-                        _modifierButton(
-                          context,
-                          'Alt',
-                          TerminalModifierKey.alt,
-                          m.alt,
-                        ),
-                        _modifierButton(
-                          context,
-                          'Shift',
-                          TerminalModifierKey.shift,
-                          m.shift,
-                        ),
-                      ],
-                    ),
-                  ),
-                  _key(
-                    context,
-                    icon: AbIcons.enterKey,
-                    semanticLabel: 'Enter',
-                    onTap: () => onSendInput('\r'),
-                  ),
-                  _actionButton(context, '↑', '\x1b[A'),
-                  _actionButton(context, '↓', '\x1b[B'),
-                  _actionButton(context, '←', '\x1b[D'),
-                  _actionButton(context, '→', '\x1b[C'),
-                  _zoomButton(
-                    context,
-                    icon: AbIcons.zoomOut,
-                    semanticLabel: 'Decrease terminal text size',
-                    onTap: onZoomOut,
-                  ),
-                  _zoomButton(
-                    context,
-                    icon: AbIcons.zoomIn,
-                    semanticLabel: 'Increase terminal text size',
-                    onTap: onZoomIn,
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: AbTokens.space2),
-            child: SizedBox(
-              height: AbTokens.rowHeightXl,
-              child: AbSeparator.vertical(),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: CarbonSpacing.spacing01,
+              ),
+              child: SizedBox(
+                width: CarbonBorders.hairline,
+                height: t.minTarget,
+                child: ColoredBox(color: colors.borderSubtle01),
+              ),
             ),
-          ),
-          // Pinned trailing control in the right corner (thumb-reachable),
-          // kept OUT of the horizontal scroll so it never slides off-screen.
-          // Terminal taps never summon the IME (showKeyboardOnInteraction
-          // false), so this key is the one way in: a tap for the prompt box,
-          // a long press for the raw keyboard.
-          _KeyboardToggleButton(
-            open: composeOpen,
-            onTap: onToggleCompose,
-            onLongPress: onDirectInput,
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Zoom key. Same shell as [_actionButton] so the strip reads as one row of
-  /// keys, but carries a glyph plus a long-press reset.
-  Widget _zoomButton(
-    BuildContext context, {
-    required String icon,
-    required String semanticLabel,
-    required VoidCallback onTap,
-  }) {
-    final p = context.antgrid;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AbTokens.space2),
-      child: Semantics(
-        label: semanticLabel,
-        button: true,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          onLongPress: onZoomReset,
-          child: Container(
-            height: AbTokens.rowHeightXl,
-            padding: const EdgeInsets.symmetric(horizontal: AbTokens.space10),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: p.bgSurface,
-              borderRadius: AbTokens.borderRadius5,
-              border: Border.all(color: p.borderDefault),
+            // Pinned trailing control in the right corner (thumb-reachable),
+            // kept OUT of the horizontal scroll so it never slides off-screen.
+            // Terminal taps never summon the IME (showKeyboardOnInteraction
+            // false), so this key is the one way in: a tap for the prompt box,
+            // a long press for the raw keyboard.
+            _BarKey(
+              semanticLabel: composeOpen ? 'Hide keyboard' : 'Show keyboard',
+              onPressed: onToggleCompose,
+              onLongPress: onDirectInput,
+              builder: (context, ink) =>
+                  _KeyboardGlyph(open: composeOpen, color: ink),
             ),
-            child: AbIcon(icon, size: AbTokens.fontLg, color: p.textSecondary),
-          ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _actionButton(
-    BuildContext context,
-    String label,
-    String data, {
-    String? semanticLabel,
-  }) => _key(
-    context,
-    label: label,
+  static List<Widget> _spaced(List<Widget> keys) => [
+    for (var i = 0; i < keys.length; i++) ...[
+      if (i > 0) const SizedBox(width: CarbonSpacing.spacing01),
+      keys[i],
+    ],
+  ];
+
+  Widget _textKey(String label, String data) => _BarKey(
+    semanticLabel: label,
+    onPressed: () => onSendInput(data),
+    builder: (context, ink) => _KeyLabel(label, color: ink),
+  );
+
+  Widget _modifierKey(String label, TerminalModifierKey key, bool armed) =>
+      _BarKey(
+        semanticLabel: label,
+        armed: armed,
+        toggled: armed,
+        onPressed: () => onToggleModifier(key),
+        builder: (context, ink) => _KeyLabel(label, color: ink),
+      );
+
+  /// For a key whose symbol the mono font lacks: the fallback glyph draws at a
+  /// different size, and a screen reader reads out the raw character.
+  Widget _iconKey(
+    CarbonIcons icon,
+    String semanticLabel,
+    VoidCallback onPressed, {
+    VoidCallback? onLongPress,
+  }) => _BarKey(
     semanticLabel: semanticLabel,
-    onTap: () => onSendInput(data),
+    onPressed: onPressed,
+    onLongPress: onLongPress,
+    builder: (context, ink) => CarbonIcon(icon, color: ink),
   );
+}
 
-  Widget _modifierButton(
-    BuildContext context,
-    String label,
-    TerminalModifierKey key,
-    bool armed,
-  ) => Semantics(
-    toggled: armed,
-    child: _key(
-      context,
-      label: label,
-      armed: armed,
-      onTap: () => onToggleModifier(key),
-    ),
+class _KeyLabel extends StatelessWidget {
+  const _KeyLabel(this.text, {required this.color});
+
+  final String text;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text,
+    maxLines: 1,
+    style: CarbonTheme.of(context).typography.code.copyWith(color: color),
   );
+}
 
-  /// One key of the strip: a [label], or an [icon] for a key whose symbol the
-  /// mono font lacks (its fallback glyph drew at a different size).
-  Widget _key(
-    BuildContext context, {
-    String? label,
-    String? icon,
-    required VoidCallback onTap,
-    String? semanticLabel,
-    bool armed = false,
-  }) {
-    final p = context.antgrid;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AbTokens.space2),
-      child: Semantics(
-        label: semanticLabel,
-        button: true,
-        excludeSemantics: semanticLabel != null,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
+/// One key cap: a square layer-01 plate, at least a touch target square and
+/// as wide as its content. An armed key is a latched modifier, so it wears the
+/// interactive fill and must read as unmistakable before the next keystroke
+/// spends it.
+class _BarKey extends StatelessWidget {
+  const _BarKey({
+    required this.semanticLabel,
+    required this.onPressed,
+    required this.builder,
+    this.onLongPress,
+    this.armed = false,
+    this.toggled,
+  });
+
+  final String semanticLabel;
+  final VoidCallback onPressed;
+  final VoidCallback? onLongPress;
+  final bool armed;
+  final bool? toggled;
+
+  /// Builds the key's content in the ink colour for its current fill.
+  final Widget Function(BuildContext context, Color ink) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final colors = t.colors;
+    return CarbonInteraction(
+      onPressed: onPressed,
+      onLongPress: onLongPress,
+      label: semanticLabel,
+      toggled: toggled,
+      excludeChildSemantics: true,
+      builder: (context, state, _) {
+        final fill = armed
+            ? colors.interactive
+            : state.pressed
+            ? t.layerActive(1)
+            : state.hovered
+            ? t.layerHover(1)
+            : t.layer(1);
+        final ink = armed ? colors.textOnColor : colors.iconPrimary;
+        return CarbonFocusRing(
+          visible: state.focusVisible,
+          onColor: armed,
           child: Container(
-            height: AbTokens.rowHeightXl,
-            padding: const EdgeInsets.symmetric(horizontal: AbTokens.space10),
-            alignment: Alignment.center,
-            // Armed wears the primary button's pair: accent-on-accentMuted all
-            // but vanished on the slate theme, and a latched key has to be
-            // unmistakable before the next keystroke spends it.
-            decoration: BoxDecoration(
-              color: armed ? p.accent : p.bgSurface,
-              borderRadius: AbTokens.borderRadius5,
-              border: Border.all(color: armed ? p.accent : p.borderDefault),
+            height: t.minTarget,
+            constraints: BoxConstraints(minWidth: t.minTarget),
+            padding: const EdgeInsets.symmetric(
+              horizontal: CarbonSpacing.spacing04,
             ),
-            child: icon != null
-                ? AbIcon(icon, size: AbTokens.fontLg, color: p.textSecondary)
-                : Text(
-                    label ?? '',
-                    style: AbTokens.monoStyle(
-                      fontSize: AbTokens.fontLg,
-                      color: armed ? p.accentForeground : p.textSecondary,
-                    ),
-                  ),
+            alignment: Alignment.center,
+            color: fill,
+            child: builder(context, ink),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
 
-/// The pinned keyboard control: the keyboard glyph plus a SINGLE state-driven
-/// arrowhead — an up-chevron ABOVE it while the prompt box is closed (tap to
-/// raise), a down-chevron BELOW it while it is open (tap to dismiss). Only one
-/// arrowhead shows at a time, so the glyph always points the way the tap moves
-/// the box. A long press bypasses the box and raises the raw keyboard.
-class _KeyboardToggleButton extends StatelessWidget {
-  const _KeyboardToggleButton({
-    required this.open,
-    required this.onTap,
-    required this.onLongPress,
-  });
+/// The keyboard glyph plus a SINGLE state-driven arrowhead: an up-chevron
+/// ABOVE it while the prompt box is closed (tap to raise), a down-chevron
+/// BELOW it while it is open (tap to dismiss), so the glyph always points the
+/// way the tap moves the box.
+class _KeyboardGlyph extends StatelessWidget {
+  const _KeyboardGlyph({required this.open, required this.color});
 
   final bool open;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
-    final color = context.antgrid.textSecondary;
-    final keyboard = AbIcon(
-      AbIcons.keyboard,
-      size: AbTokens.iconButtonGlyphXl,
+    final keyboard = CarbonIcon(CarbonIcons.keyboard, color: color);
+    final chevron = CarbonIcon(
+      open ? CarbonIcons.chevronDown : CarbonIcons.chevronUp,
+      size: CarbonSpacing.spacing05,
       color: color,
     );
-    final chevron = AbIcon(
-      open ? AbIcons.chevronDown : AbIcons.chevronUp,
-      size: AbTokens.space10,
-      color: color,
-    );
-    return Padding(
-      padding: const EdgeInsets.only(left: AbTokens.space2),
-      child: Tooltip(
-        message: open ? 'Hide keyboard' : 'Show keyboard',
-        // The tooltip's own long-press trigger would race the one below for
-        // the pointer; this bar only mounts on touch, where hover never shows
-        // it anyway, so the message is left as the key's accessible name.
-        triggerMode: TooltipTriggerMode.manual,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          onLongPress: onLongPress,
-          child: SizedBox(
-            width: AbTokens.rowHeightXl,
-            height: AbTokens.rowHeightXl,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              // Chevron sits above the keyboard when closed (points up/raise),
-              // below it when open (points down/dismiss).
-              children: open ? [keyboard, chevron] : [chevron, keyboard],
-            ),
-          ),
-        ),
-      ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: open ? [keyboard, chevron] : [chevron, keyboard],
     );
   }
 }
