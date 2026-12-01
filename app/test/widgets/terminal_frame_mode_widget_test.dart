@@ -44,6 +44,7 @@ import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/util/terminal_links.dart';
 import '../helpers/fake_agent_transport.dart';
 import '../helpers/clipboard.dart';
+import '../helpers/fake_drop_session.dart';
 import 'package:antgrid/widgets/carbon_empty_state.dart';
 import 'package:antgrid/widgets/clipboard_image.dart';
 import 'package:antgrid/widgets/terminal_drop_target.dart';
@@ -64,7 +65,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:super_clipboard/super_clipboard.dart' show DataReader;
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
 import '../helpers/prefs_test_mock.dart';
@@ -117,35 +117,6 @@ const _touchKeys = <String, String>{
 Finder _touchKey(String label) => find.byWidgetPredicate(
   (w) => w is CarbonInteraction && w.label == label,
 );
-
-/// A drag session carrying one file, the only thing `TerminalDropTarget`
-/// inspects. A native drag cannot be synthesized under `flutter_test`, but the
-/// region's own callbacks are plain functions on the widget — which is where
-/// the accept/refuse decision lives.
-class _FakeDropSession extends DropSession {
-  @override
-  final List<DropItem> items = [_FakeDropItem()];
-
-  @override
-  final Listenable onDisposed = Listenable.merge(const <Listenable?>[]);
-
-  @override
-  Set<DropOperation> get allowedOperations => const {DropOperation.copy};
-}
-
-class _FakeDropItem extends DropItem {
-  @override
-  bool canProvide(DataFormat f) => f == Formats.fileUri;
-
-  @override
-  DataReader? get dataReader => null;
-
-  @override
-  Object? get localData => null;
-
-  @override
-  List<PlatformFormat> get platformFormats => const [];
-}
 
 /// Mirrors terminal_hydration_overlay_test.dart's `_makeService` — a real
 /// (local) ProjectSession + TerminalService over a FakeAgentTransport. Only
@@ -2100,7 +2071,7 @@ void main() {
       );
       await tester.pump();
 
-      final session = _FakeDropSession();
+      final session = FakeDropSession();
       DropRegion region() => tester.widget<DropRegion>(find.byType(DropRegion));
       Future<DropOperation> dragOver() async => await region().onDropOver(
         DropOverEvent(

@@ -1,6 +1,6 @@
 // What the Carbon Terminals tab owes beyond the behaviour the older tests pin:
-// no Ab widgets in any of its scopes, no scope around the terminal pane (which
-// is Ab and shared with the agent panel), both densities and brightnesses,
+// no Ab widgets in any of its scopes (the terminal wrapper's own included, which
+// owns exactly one), both densities and brightnesses,
 // manual tab activation, and the failed and empty panes.
 import 'dart:async';
 
@@ -109,8 +109,7 @@ Future<FakeAgentTransport> _pump(
   return transport;
 }
 
-/// The tab's own scopes (those not inside the terminal pane, which carries its
-/// own) must be free of Ab widgets.
+/// The tab's own scopes: those not inside a terminal wrapper.
 List<Finder> _ownScopes(WidgetTester tester) {
   final scopes = find.byType(AbCarbonScope);
   return [
@@ -126,15 +125,32 @@ List<Finder> _ownScopes(WidgetTester tester) {
   ];
 }
 
+/// Walks EVERY scope on screen, each wrapper's own included. [count] is the
+/// number of the tab's own scopes; each mounted wrapper must add exactly one.
 void _expectCleanScopes(WidgetTester tester, {int? count}) {
   final own = _ownScopes(tester);
   expect(own, isNotEmpty);
   if (count != null) expect(own, hasLength(count));
-  for (var i = 0; i < own.length; i++) {
+  final wrappers = find.byType(TerminalViewWrapper).evaluate().length;
+  final wrapperScopes = find
+      .descendant(
+        of: find.byType(TerminalViewWrapper),
+        matching: find.byType(AbCarbonScope),
+      )
+      .evaluate()
+      .length;
+  expect(
+    wrapperScopes,
+    wrappers,
+    reason: 'the wrapper owns exactly one AbCarbonScope',
+  );
+  final scopes = find.byType(AbCarbonScope);
+  expect(scopes.evaluate().length, own.length + wrapperScopes);
+  for (var i = 0; i < scopes.evaluate().length; i++) {
     expect(
       abWidgetsInScope(
         tester,
-        scope: own[i],
+        scope: scopes.at(i),
         allow: {'AbAgentMark', 'AbCarbonScope'},
       ),
       isEmpty,
@@ -172,8 +188,10 @@ void main() {
             of: find.byType(TerminalViewWrapper),
             matching: find.byType(AbCarbonScope),
           ),
-          findsWidgets,
+          findsOneWidget,
+          reason: 'the wrapper owns exactly one AbCarbonScope',
         );
+        expect(find.byType(AbCarbonScope), findsNWidgets(3));
         _expectCleanScopes(tester, count: 2);
       });
 

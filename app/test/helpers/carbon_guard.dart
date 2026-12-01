@@ -15,7 +15,13 @@ List<String> abWidgetsInScope(
   final found = <String>[];
   void visit(Element element) {
     final name = element.widget.runtimeType.toString();
-    if (allow.contains(name)) return;
+    if (allow.contains(name)) {
+      // A scope is only a theme boundary: what it wraps is still the
+      // surface under test, so the walk goes through it. Any other allowed
+      // widget is opaque content.
+      if (name == 'AbCarbonScope') element.visitChildren(visit);
+      return;
+    }
     if (RegExp(r'^Ab[A-Z]').hasMatch(name)) found.add(name);
     element.visitChildren(visit);
   }

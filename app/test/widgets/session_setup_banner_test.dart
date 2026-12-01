@@ -9,17 +9,23 @@
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/client_id.dart';
+import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/session_setup.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
+import '../helpers/fake_project_session.dart';
 import 'package:antgrid/widgets/session_setup_banner.dart';
 import 'package:antgrid/widgets/session_setup_progress.dart';
+import 'package:antgrid/widgets/terminal_view_wrapper.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -83,6 +89,7 @@ Future<void> pumpBanner(
   List<Override> extraOverrides = const [],
   bool sessionRunning = false,
   String mode = 'terminal',
+  Brightness brightness = Brightness.dark,
 }) async {
   SessionsState listWith(SessionSetup? s) => SessionsState(
     projectId: _projectId,
@@ -101,9 +108,11 @@ Future<void> pumpBanner(
       ],
       child: MaterialApp(
         builder: abToastHostBuilder,
-        theme: ThemeData.dark().copyWith(
-          extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
-        ),
+        theme:
+            (brightness == Brightness.dark
+                    ? ThemeData.dark()
+                    : ThemeData.light())
+                .copyWith(extensions: <ThemeExtension<dynamic>>[kDefaultPalette]),
         home: const Scaffold(body: SessionSetupBanner()),
       ),
     ),
@@ -617,6 +626,85 @@ void main() {
           expect(
             abWidgetsInScope(tester, scope: find.byType(AbCarbonScope).at(i)),
             isEmpty,
+          );
+        }
+        expect(tester.takeException(), isNull);
+        await unmount(tester);
+      });
+    }
+
+    // The cases above only ever reach 'Setup log not available yet', so the
+    // terminal the log embeds is walked here against a real tab and service.
+    for (final brightness in Brightness.values) {
+      testWidgets('the embedded setup log walks a real terminal pane '
+          '(${brightness.name})', (tester) async {
+        final transport = FakeAgentTransport();
+        final session = await newFakeProjectSession(
+          transport,
+          projectId: _projectId,
+        );
+        final bundle = session.servicesForCheckout('main');
+        addTearDown(() async {
+          await bundle.dispose();
+          await session.close();
+        });
+        final prefs = await openAppSettingsPrefs();
+        final tab = TerminalTab(
+          terminalId: 'worktree-1:setup',
+          name: 'setup',
+          sessionState: TerminalSessionState.running,
+          type: 'service',
+          cols: 80,
+          rows: 24,
+        );
+        tab.ghostty.attachExternalTransport(writeBytes: (_) => true);
+        addTearDown(() async => tab.ghostty.dispose());
+
+        await pumpBanner(
+          tester,
+          _setup('running'),
+          brightness: brightness,
+          extraOverrides: [
+            selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+            projectSessionProvider(
+              _projectId,
+            ).overrideWith((ref) async => session),
+            terminalServiceProvider.overrideWithValue(bundle.terminalService),
+            terminalStateProvider.overrideWith(
+              (ref) => Stream.value(
+                TerminalState(tabs: {'worktree-1:setup': tab}),
+              ),
+            ),
+            clientIdProvider.overrideWith((ref) async => 'this-install'),
+            agentTerminalProvider.overrideWith((ref) => null),
+            appSettingsServiceProvider.overrideWith(
+              () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+            ),
+          ],
+        );
+        await tester.tap(_button('View setup details'));
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('Setup log not available yet'), findsNothing);
+        expect(find.byType(TerminalViewWrapper), findsOneWidget);
+        final wrapperScope = find.descendant(
+          of: find.byType(TerminalViewWrapper),
+          matching: find.byType(AbCarbonScope),
+        );
+        expect(wrapperScope, findsOneWidget);
+
+        final scopes = find.byType(AbCarbonScope);
+        for (var i = 0; i < scopes.evaluate().length; i++) {
+          expect(
+            abWidgetsInScope(
+              tester,
+              scope: scopes.at(i),
+              allow: {'AbAgentMark', 'AbCarbonScope'},
+            ),
+            isEmpty,
+            reason: 'scope $i',
           );
         }
         expect(tester.takeException(), isNull);
