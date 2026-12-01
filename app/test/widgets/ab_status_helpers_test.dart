@@ -25,6 +25,23 @@ void main() {
     );
   });
 
+  test('connection refusal copy never mentions a plan or subscription', () {
+    // App Store review rejects a build whose copy points at plans its listing
+    // does not sell, and no refusal here is caused by a plan anyway.
+    final copy = [
+      for (final reason in BlockReason.values) ...[
+        blockReasonPresentation(reason).statusLabel,
+        blockReasonPresentation(reason).connectFailure,
+        blockReasonPresentation(reason).workspaceHeadline,
+        blockReasonPresentation(reason).workspaceTip,
+      ],
+      friendlyErrorCopy('LICENSE_EXPIRED')!,
+    ];
+    for (final line in copy) {
+      expect(line, isNot(matches(RegExp(r'\b(plan|subscri)', caseSensitive: false))));
+    }
+  });
+
   group('sessionRefusalCopy', () {
     test('dedicated copy outranks the bridge\'s own wording', () {
       // The whole point of an arm in friendlyErrorCopy is that the bridge's
