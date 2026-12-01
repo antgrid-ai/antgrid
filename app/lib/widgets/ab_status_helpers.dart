@@ -66,14 +66,15 @@ BlockReasonPresentation blockReasonPresentation(
   BlockReason reason,
 ) => switch (reason) {
   BlockReason.licenseExpired => const BlockReasonPresentation(
-    statusLabel: 'Plan or sign-in needed',
-    connectFailure:
-        'Connect failed: this machine needs an active plan or a sign-in.',
-    workspaceHeadline: 'this account can\'t reach machines remotely',
+    // No plan wording: the relay never branches on tier, so LICENSE_EXPIRED
+    // means a lapsed or superseded token, which a fresh sign-in fixes. Naming
+    // a plan here also contradicts store listings that sell no plan.
+    statusLabel: 'Sign-in needed',
+    connectFailure: 'Connect failed: this device needs a fresh sign-in.',
+    workspaceHeadline: 'this device\'s sign-in has lapsed',
     workspaceTip:
-        'The relay declined this connection\'s access token. Sign in '
-        'again on this device to mint a fresh one, or check that your '
-        'plan includes remote access, then Retry.',
+        'The relay declined this connection\'s access token. Retry to mint '
+        'a fresh one; if that fails, sign out and back in on this device.',
     retryLabel: 'retry',
     interruptsWorkspace: true,
   ),
@@ -82,9 +83,9 @@ BlockReasonPresentation blockReasonPresentation(
     connectFailure: "Connect failed: this device's access was revoked.",
     workspaceHeadline: 'the relay would not accept this device',
     workspaceTip:
-        'The relay rejected this device\'s access token — it was revoked, '
-        'it no longer matches your plan, or this build is pointed at a '
-        'different server. Check you are signed in on the right account, '
+        'The relay rejected this device\'s access token — it was removed '
+        'from your account, or this build is pointed at a different server. '
+        'Check you are signed in on the right account, '
         'then sign out and back in to re-provision this device and Retry.',
     retryLabel: 'retry',
     interruptsWorkspace: true,
@@ -122,10 +123,9 @@ String? friendlyErrorCopy(String? code) => switch (code) {
   'NOT_ALLOWED' =>
     'Remote access is off on this machine. Turn it on in Antgrid on that '
         'computer — the Remote chip in the title bar.',
-  // Same never-subscribed caveat as the centralized licenseExpired presentation.
+  // Same cause, and same no-plan wording, as the licenseExpired presentation.
   'LICENSE_EXPIRED' =>
-    'This account can\'t reach machines remotely right now. Sign in again, '
-        'or check your plan.',
+    'This device\'s sign-in has lapsed. Retry, or sign out and back in.',
   // Isolated-session refusals (WorktreeErrorCode in
   // `bridge/src/worktrees/worktree-manager.ts`). An arm here REPLACES the
   // bridge's own message, so a code earns one only where a single sentence is
