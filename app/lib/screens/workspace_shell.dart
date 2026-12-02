@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart'
     show PointerDownEvent, PointerMoveEvent, PointerUpEvent, VelocityTracker;
 import 'package:flutter/material.dart';
@@ -13,6 +14,7 @@ import '../connection/peer_connection.dart' show ConnectionBlockedException;
 import '../connection/supervisor_state.dart'
     show BlockReason, Blocked, SupervisorStatus;
 import '../constants/breakpoints.dart';
+import '../design/ab_carbon.dart';
 import '../design/ab_tokens.dart';
 import '../design/ab_colors.dart';
 import '../design/widgets/ab_button.dart';
@@ -3001,75 +3003,85 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
     );
   }
 
+  /// The diagnoses are written lowercase for the old chrome; Carbon text is
+  /// sentence case.
+  static String _sentence(String text) =>
+      text.isEmpty ? text : '${text[0].toUpperCase()}${text.substring(1)}';
+
   @override
   Widget build(BuildContext context) {
     final d = _diagnose();
-    return Container(
-      color: context.antgrid.bgDeepest,
-      alignment: Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: const EdgeInsets.all(AbTokens.space16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                d.headline,
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontMd,
-                  color: context.antgrid.error,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: AbTokens.space10),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: context.antgrid.bgDeep,
-                  border: Border.all(color: context.antgrid.borderDefault),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(AbTokens.space12),
-                  child: SelectableText(
-                    error.toString(),
-                    style: AbTokens.monoStyle(
-                      fontSize: AbTokens.fontXs,
-                      color: context.antgrid.textPrimary,
-                      height: 1.4,
-                    ),
+    return AbCarbonScope(
+      child: Builder(
+        builder: (scoped) {
+          final t = CarbonTheme.of(scoped);
+          return ColoredBox(
+            color: t.colors.background,
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _sentence(d.headline),
+                        style: t.typography.heading.copyWith(
+                          color: t.colors.textError,
+                        ),
+                      ),
+                      const SizedBox(height: CarbonSpacing.spacing04),
+                      ColoredBox(
+                        color: t.colors.layer01,
+                        child: Padding(
+                          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+                          child: SelectionArea(
+                            child: Text(
+                              error.toString(),
+                              style: t.typography.code.copyWith(
+                                color: t.colors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: CarbonSpacing.spacing04),
+                      Text(
+                        _sentence(d.tip),
+                        style: t.typography.helper.copyWith(
+                          color: t.colors.textHelper,
+                        ),
+                      ),
+                      const SizedBox(height: CarbonSpacing.spacing05),
+                      Wrap(
+                        spacing: CarbonSpacing.spacing03,
+                        runSpacing: CarbonSpacing.spacing03,
+                        children: [
+                          if (onRetry != null)
+                            CarbonButton(
+                              label: _sentence(d.retryLabel),
+                              size: CarbonButtonSize.small,
+                              onPressed: onRetry,
+                            ),
+                          if (projectId != null || isMobilePlatform)
+                            const LogFilesButton(compact: true),
+                          CarbonButton(
+                            label: 'Back',
+                            kind: CarbonButtonKind.secondary,
+                            size: CarbonButtonSize.small,
+                            onPressed: onBack,
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: AbTokens.space10),
-              Text(
-                d.tip,
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: context.antgrid.textMuted,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: AbTokens.space12),
-              Wrap(
-                spacing: AbTokens.space8,
-                runSpacing: AbTokens.space8,
-                children: [
-                  if (onRetry != null)
-                    AbButton(
-                      label: d.retryLabel,
-                      color: context.antgrid.accent,
-                      onTap: onRetry,
-                      compact: true,
-                    ),
-                  if (projectId != null || isMobilePlatform)
-                    const LogFilesButton(compact: true),
-                  AbButton(label: 'back', onTap: onBack, compact: true),
-                ],
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }

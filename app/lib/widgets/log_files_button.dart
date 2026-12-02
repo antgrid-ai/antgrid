@@ -1,18 +1,18 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
-import '../design/widgets/ab_button.dart';
 import '../design/app_toast.dart';
 import '../util/detached.dart';
 import '../util/log_location.dart';
 import '../util/log_sharing.dart';
 
-/// 'share logs' on Android/iOS (no file manager, so the share sheet is the
-/// only way the log leaves the device); 'open log folder' on desktop.
+/// 'Share logs' on Android/iOS (no file manager, so the share sheet is the
+/// only way the log leaves the device); 'Open log folder' on desktop.
 String logFilesActionLabel({TargetPlatform? platform}) =>
     logsLiveInAppSupport(platform ?? defaultTargetPlatform)
-    ? 'share logs'
-    : 'open log folder';
+    ? 'Share logs'
+    : 'Open log folder';
 
 Future<void> runLogFilesAction(
   BuildContext context, {
@@ -49,23 +49,22 @@ class LogFilesButton extends StatelessWidget {
   const LogFilesButton({
     super.key,
     this.compact = false,
-    this.uppercase = false,
     @visibleForTesting this.share,
     @visibleForTesting this.openFolder,
   });
 
   final bool compact;
-  final bool uppercase;
   final Future<LogShareOutcome> Function(Rect? origin)? share;
   final Future<bool> Function()? openFolder;
 
   @override
   Widget build(BuildContext context) {
     final label = logFilesActionLabel();
-    return AbButton(
-      label: uppercase ? label.toUpperCase() : label,
-      compact: compact,
-      onTap: () =>
+    return CarbonButton(
+      label: label,
+      kind: CarbonButtonKind.ghost,
+      size: compact ? CarbonButtonSize.small : null,
+      onPressed: () =>
           detached('LogFilesButton', 'log files action', () => _run(context)),
     );
   }

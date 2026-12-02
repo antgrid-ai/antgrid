@@ -1482,8 +1482,10 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
     final sourceUrl = _tabStates[port]?.currentUrl ?? '';
     setState(() => _drawActiveForPort = null);
 
+    // This State sits above the screen's Carbon scope; the scoped context
+    // gives the modal the app's Carbon theme and density.
     await showAutoSendCapture(
-      context: context,
+      context: _scopeKey.currentContext ?? context,
       container: container,
       text: '[from preview screenshot: $sourceUrl]',
       imageBytes: bytes,

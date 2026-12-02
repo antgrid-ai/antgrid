@@ -2,8 +2,6 @@ import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/widgets/ab_dialog_surface.dart';
-import 'package:antgrid/design/widgets/ab_progress_rule.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/providers/subscription.dart';
 import 'package:antgrid/update/update_check_controller.dart';
@@ -12,6 +10,7 @@ import 'package:antgrid/update/update_install_controller.dart';
 import 'package:antgrid/update/update_status_dialog.dart';
 import 'package:antgrid/update/update_strategy.dart';
 import 'package:antgrid/widgets/account_footer.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,6 +56,12 @@ void main() {
         container: container,
         child: MaterialApp(
           theme: buildAbTheme(),
+          // The indeterminate bar sweeps forever, which pumpAndSettle cannot
+          // outwait; reduced motion rests it.
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
           home: Scaffold(
             body: Builder(
               builder: (context) {
@@ -99,13 +104,13 @@ void main() {
       final strategy = FakeUpdateStrategy()..onDetect = () => completion.future;
       final h = await pump(tester, strategy);
       expect(find.text('Checking for updates…'), findsOneWidget);
-      expect(find.byType(AbProgressRule), findsOneWidget);
+      expect(find.byType(CarbonProgressBar), findsOneWidget);
       expect(find.text('You’re up to date'), findsNothing);
       expect(h.install.starts, 0);
       completion.complete(UpdateCheckResult.upToDate);
       await tester.pumpAndSettle();
       expect(find.text('You’re up to date'), findsOneWidget);
-      expect(find.byType(AbProgressRule), findsNothing);
+      expect(find.byType(CarbonProgressBar), findsNothing);
     },
   );
 
@@ -170,7 +175,7 @@ void main() {
         case 'Outside':
           await tester.tapAt(const Offset(4, 4));
         case 'Close':
-          await tester.tap(find.byTooltip('Close'));
+          await tester.tap(find.bySemanticsLabel('Close').last);
       }
       await tester.pumpAndSettle();
       expect(find.byType(UpdateStatusDialog), findsNothing);
@@ -192,7 +197,8 @@ void main() {
     'Tab traversal reaches the update action and keyboard activation works',
     (tester) async {
       final h = await pump(tester, FakeUpdateStrategy(result: available));
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      // The modal opens on its first control, the close button, and the
+      // action follows it.
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
@@ -234,21 +240,13 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await pump(tester, FakeUpdateStrategy(result: available));
-      final surface = tester.getRect(
-        find.descendant(
-          of: find.byType(Dialog),
-          matching: find.byWidgetPredicate(
-            (widget) =>
-                widget is ConstrainedBox && widget.constraints.maxWidth == 380,
-          ),
-        ),
-      );
-      expect(surface.left, greaterThanOrEqualTo(16));
-      expect(surface.right, lessThanOrEqualTo(304));
+      final surface = tester.getRect(find.byType(CarbonModal));
+      expect(surface.left, greaterThanOrEqualTo(0));
+      expect(surface.right, lessThanOrEqualTo(320));
       expect(surface.center.dx, closeTo(160, 1));
       expect(surface.center.dy, closeTo(284, 1));
       expect(tester.takeException(), isNull);
-      expect(find.byType(AbDialogSurface), findsOneWidget);
+      expect(find.byType(CarbonModal), findsOneWidget);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.android,

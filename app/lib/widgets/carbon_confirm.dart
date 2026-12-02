@@ -13,10 +13,14 @@ import '../design/ab_carbon.dart';
 Future<T?> showCarbonConfirmModal<T>(
   BuildContext context, {
   required WidgetBuilder builder,
+  bool barrierDismissible = true,
+  ValueGetter<bool>? canDismiss,
 }) {
   final scoped = CarbonTheme.listenableOf(context) != null;
   return showCarbonModal<T>(
     context,
+    barrierDismissible: barrierDismissible,
+    canDismiss: canDismiss,
     presentation: const CarbonModalPresentation.centered(),
     builder: scoped
         ? builder
