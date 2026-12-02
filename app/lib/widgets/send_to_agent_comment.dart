@@ -1,16 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/app_toast.dart';
+import 'package:flutter/widgets.dart';
 
 import '../constants/breakpoints.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/ab_colors.dart';
+import '../design/ab_carbon.dart';
+import '../design/app_toast.dart';
+import 'carbon_code_style.dart';
 
 /// Returns the formatted message string, or null if cancelled.
 ///
@@ -22,9 +20,8 @@ import '../design/ab_colors.dart';
 /// [anchorLink] pins the popover under whatever triggered it (typically a
 /// `CompositedTransformTarget` around a "Send to Agent" button) instead of
 /// the window centre — so the box appears where the user was just looking,
-/// beside the selection it's about. Desktop/tablet only: the mobile bottom
-/// sheet is already anchored to the action by sliding up from the bottom of
-/// the same screen, so it ignores this.
+/// beside the selection it's about. Desktop/tablet only: the phone modal is
+/// full screen, so there is nothing to anchor and it ignores this.
 Future<String?> showSendToAgentComment({
   required BuildContext context,
   required String selectedText,
@@ -36,7 +33,7 @@ Future<String?> showSendToAgentComment({
   final isMobile = screenWidth < kCompactBreakpoint;
 
   if (isMobile) {
-    return _showBottomSheet(context, selectedText, sourceLabel, imageBytes);
+    return _showModal(context, selectedText, sourceLabel, imageBytes);
   } else {
     return _showPopover(
       context,
@@ -71,31 +68,40 @@ void showSendRefusedToast(BuildContext context) {
   );
 }
 
-Future<String?> _showBottomSheet(
+/// The caller's relay when it sits under a Carbon scope, else null: a caller
+/// outside any `AbCarbonScope` (the preview screen) must not let the box fall
+/// back to the package's Carbon White compact.
+CarbonScopeRelay? _relayOf(BuildContext context) =>
+    CarbonTheme.listenableOf(context) != null
+    ? CarbonScopeRelay.of(context)
+    : null;
+
+Widget _scoped(CarbonScopeRelay? relay, Widget child) =>
+    relay != null ? relay.wrap(child) : AbCarbonScope(child: child);
+
+/// Form modals stay adaptive: full screen on a phone.
+Future<String?> _showModal(
   BuildContext context,
   String selectedText,
   String sourceLabel,
   Uint8List? imageBytes,
 ) {
-  return showModalBottomSheet<String>(
-    context: context,
-    isScrollControlled: true,
-    backgroundColor: context.antgrid.bgSurface,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(4)),
-    ),
-    builder: (context) => Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-      ),
-      child: _CommentContent(
-        selectedText: selectedText,
-        sourceLabel: sourceLabel,
-        imageBytes: imageBytes,
-        onSend: (message) => Navigator.of(context).pop(message),
-        onCancel: () => Navigator.of(context).pop(null),
-      ),
-    ),
+  final scoped = CarbonTheme.listenableOf(context) != null;
+  Widget form(BuildContext modalContext) => _CommentContent(
+    selectedText: selectedText,
+    sourceLabel: sourceLabel,
+    imageBytes: imageBytes,
+    modal: true,
+    onSend: (message) => Navigator.of(modalContext).pop(message),
+    onCancel: () => Navigator.of(modalContext).pop(),
+  );
+  return showCarbonModal<String>(
+    context,
+    // The modal route re-wraps the caller's own theme; only an unscoped
+    // caller needs a scope supplied here.
+    builder: scoped
+        ? form
+        : (_) => AbCarbonScope(child: Builder(builder: form)),
   );
 }
 
@@ -118,67 +124,74 @@ Future<String?> _showPopover(
   LayerLink? anchorLink,
 ) async {
   final overlay = Overlay.of(context);
+  final relay = _relayOf(context);
   final completer = Completer<String?>();
   late OverlayEntry entry;
 
+  void close([String? message]) {
+    entry.remove();
+    if (!completer.isCompleted) completer.complete(message);
+  }
+
   entry = OverlayEntry(
-    builder: (context) {
-      final size = MediaQuery.sizeOf(context);
-      final width = _clampedPopoverWidth(size.width);
-      final surface = Material(
-        color: const Color(0x00000000),
-        child: Container(
-          width: width,
-          // Never taller than the window it floats in — a large capture
-          // preview would otherwise push the comment field and the Send
-          // button off the bottom.
-          constraints: BoxConstraints(maxHeight: size.height * 0.8),
-          decoration: BoxDecoration(
-            color: context.antgrid.bgSurface,
-            border: Border.all(color: context.antgrid.borderDefault),
-            borderRadius: AbTokens.borderRadius8,
-          ),
-          child: _CommentContent(
-            selectedText: selectedText,
-            sourceLabel: sourceLabel,
-            imageBytes: imageBytes,
-            onSend: (message) {
-              entry.remove();
-              if (!completer.isCompleted) completer.complete(message);
-            },
-            onCancel: () {
-              entry.remove();
-              if (!completer.isCompleted) completer.complete(null);
-            },
-          ),
-        ),
-      );
-      return Stack(
-        children: [
-          GestureDetector(
-            onTap: () {
-              entry.remove();
-              if (!completer.isCompleted) completer.complete(null);
-            },
-            behavior: HitTestBehavior.opaque,
-            child: const SizedBox.expand(),
-          ),
-          anchorLink == null
-              ? Center(child: surface)
-              : CompositedTransformFollower(
-                  link: anchorLink,
-                  targetAnchor: Alignment.bottomRight,
-                  followerAnchor: Alignment.topRight,
-                  offset: const Offset(0, AbTokens.space8),
-                  // The follower otherwise hangs off the RIGHT edge of its
-                  // target with no bound — off the button is off the window
-                  // too, since the button itself sits at the panel's own
-                  // trailing edge.
-                  child: Align(alignment: Alignment.topRight, child: surface),
-                ),
-        ],
-      );
-    },
+    builder: (_) => _scoped(
+      relay,
+      Builder(
+        builder: (context) {
+          final theme = CarbonTheme.of(context);
+          final size = MediaQuery.sizeOf(context);
+          final surface = Container(
+            width: _clampedPopoverWidth(size.width),
+            // Never taller than the window it floats in — a large capture
+            // preview would otherwise push the comment field and the Send
+            // button off the bottom.
+            constraints: BoxConstraints(maxHeight: size.height * 0.8),
+            decoration: BoxDecoration(
+              color: theme.layer(1),
+              border: Border.all(
+                color: theme.borderSubtle(1),
+                width: CarbonBorders.hairline,
+              ),
+            ),
+            child: _CommentContent(
+              selectedText: selectedText,
+              sourceLabel: sourceLabel,
+              imageBytes: imageBytes,
+              modal: false,
+              onSend: close,
+              onCancel: close,
+            ),
+          );
+          return Stack(
+            children: [
+              // Opaque and full-screen so the click that dismisses the box is
+              // swallowed rather than landing on whatever is underneath.
+              GestureDetector(
+                onTap: close,
+                behavior: HitTestBehavior.opaque,
+                child: const SizedBox.expand(),
+              ),
+              anchorLink == null
+                  ? Center(child: surface)
+                  : CompositedTransformFollower(
+                      link: anchorLink,
+                      targetAnchor: Alignment.bottomRight,
+                      followerAnchor: Alignment.topRight,
+                      offset: const Offset(0, CarbonSpacing.spacing03),
+                      // The follower otherwise hangs off the RIGHT edge of its
+                      // target with no bound — off the button is off the window
+                      // too, since the button itself sits at the panel's own
+                      // trailing edge.
+                      child: Align(
+                        alignment: Alignment.topRight,
+                        child: surface,
+                      ),
+                    ),
+            ],
+          );
+        },
+      ),
+    ),
   );
 
   overlay.insert(entry);
@@ -191,7 +204,7 @@ Future<String?> _showPopover(
 /// run past the LEFT edge on a narrow panel (a docked context pane, a
 /// tablet split) that the centred placement never had to worry about.
 double _clampedPopoverWidth(double screenWidth) =>
-    math.min(_kPopoverWidth, screenWidth - AbTokens.space16 * 2);
+    math.min(_kPopoverWidth, screenWidth - CarbonSpacing.spacing05 * 2);
 
 const double _kPopoverWidth = 480.0;
 
@@ -204,6 +217,10 @@ class _CommentContent extends StatefulWidget {
   final String selectedText;
   final String sourceLabel;
   final Uint8List? imageBytes;
+
+  /// The modal layout (title, footer actions) rather than the popover's own
+  /// header and Send row.
+  final bool modal;
   final ValueChanged<String> onSend;
   final VoidCallback onCancel;
 
@@ -211,6 +228,7 @@ class _CommentContent extends StatefulWidget {
     required this.selectedText,
     required this.sourceLabel,
     required this.imageBytes,
+    required this.modal,
     required this.onSend,
     required this.onCancel,
   });
@@ -226,6 +244,8 @@ class _CommentContentState extends State<_CommentContent> {
   @override
   void initState() {
     super.initState();
+    // Enter sends and Shift+Enter breaks the line, so Send cannot ride on
+    // onSubmitted: a multiline field answers Enter with a newline action.
     _focusNode = FocusNode(
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
@@ -242,7 +262,9 @@ class _CommentContentState extends State<_CommentContent> {
         return KeyEventResult.ignored;
       },
     );
-    _focusNode.requestFocus();
+    // An overlay entry has no focus containment of its own to hand focus to
+    // the field, unlike the modal route, which the field's autofocus joins.
+    if (!widget.modal) _focusNode.requestFocus();
   }
 
   @override
@@ -263,8 +285,8 @@ class _CommentContentState extends State<_CommentContent> {
     widget.onSend(buffer.toString());
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _fields(BuildContext context) {
+    final theme = CarbonTheme.of(context);
     final preview = widget.selectedText.length > 200
         ? '${widget.selectedText.substring(0, 200)}...'
         : widget.selectedText;
@@ -272,129 +294,107 @@ class _CommentContentState extends State<_CommentContent> {
     final truncatedPreview = previewLines.length > 3
         ? '${previewLines.take(3).join('\n')}...'
         : preview;
-
     final image = widget.imageBytes;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (image != null) ...[
+          CaptureImagePreview(bytes: image),
+          const SizedBox(height: CarbonSpacing.spacing03),
+        ],
+        Container(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing03),
+          decoration: BoxDecoration(
+            color: theme.field(1),
+            border: Border.all(
+              color: theme.borderSubtle(1),
+              width: CarbonBorders.hairline,
+            ),
+          ),
+          child: Text(
+            truncatedPreview,
+            style: CarbonCodeStyle.of(
+              context,
+            ).text.copyWith(color: theme.colors.textSecondary),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const SizedBox(height: CarbonSpacing.spacing04),
+        CarbonTextInput(
+          controller: _commentController,
+          focusNode: _focusNode,
+          variant: CarbonTextInputVariant.multiline,
+          minLines: 2,
+          maxLines: 2,
+          placeholder: 'Add a comment (optional)',
+          semanticLabel: 'Comment',
+          autofocus: true,
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.modal) {
+      return CarbonModal(
+        title: 'Send to agent',
+        label: widget.sourceLabel,
+        body: _fields(context),
+        actions: [
+          CarbonModalAction(
+            label: 'Cancel',
+            kind: CarbonButtonKind.secondary,
+            onPressed: widget.onCancel,
+          ),
+          CarbonModalAction(label: 'Send', onPressed: _send),
+        ],
+      );
+    }
+    final theme = CarbonTheme.of(context);
     return Padding(
-      padding: const EdgeInsets.all(AbTokens.space16),
+      padding: const EdgeInsets.all(CarbonSpacing.spacing05),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               Expanded(
                 child: Text(
                   widget.sourceLabel,
-                  style: AbTokens.monoStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: context.antgrid.textMuted,
-                  ),
+                  style: CarbonCodeStyle.baseTextFor(
+                    theme,
+                  ).copyWith(color: theme.colors.textHelper),
                 ),
               ),
-              AbIconButton(
-                icon: AbIcons.close,
-                tooltip: 'Cancel',
-                onTap: widget.onCancel,
-              ),
-            ],
-          ),
-          const SizedBox(height: AbTokens.space8),
-          if (image != null) ...[
-            CaptureImagePreview(bytes: image),
-            const SizedBox(height: AbTokens.space8),
-          ],
-          Container(
-            padding: const EdgeInsets.all(AbTokens.space8),
-            decoration: BoxDecoration(
-              color: context.antgrid.bgDeepest,
-              borderRadius: AbTokens.borderRadius3,
-              border: Border.all(color: context.antgrid.borderSubtle),
-            ),
-            child: Text(
-              truncatedPreview,
-              style: AbTokens.monoStyle(
-                fontSize: AbTokens.fontXs,
-                height: 1.3,
-                color: context.antgrid.textSecondary,
-              ),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(height: AbTokens.space12),
-          TextField(
-            controller: _commentController,
-            focusNode: _focusNode,
-            minLines: 2,
-            maxLines: 2,
-            style: AbTokens.sansStyle(fontSize: AbTokens.fontMd),
-            decoration: InputDecoration(
-              hintText: 'Add a comment (optional)',
-              hintStyle: AbTokens.sansStyle(
-                fontSize: AbTokens.fontMd,
-                color: context.antgrid.textMuted,
-              ),
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AbTokens.space12,
-                vertical: AbTokens.space10,
-              ),
-              border: OutlineInputBorder(
-                borderRadius: AbTokens.borderRadius5,
-                borderSide: BorderSide(color: context.antgrid.borderDefault),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: AbTokens.borderRadius5,
-                borderSide: BorderSide(color: context.antgrid.borderDefault),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: AbTokens.borderRadius5,
-                borderSide: BorderSide(color: context.antgrid.accent),
-              ),
-              filled: true,
-              fillColor: context.antgrid.bgDeepest,
-            ),
-          ),
-          const SizedBox(height: AbTokens.space12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              GestureDetector(
-                onTap: _send,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AbTokens.space12,
-                      vertical: AbTokens.space6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: context.antgrid.bgElevated,
-                      border: Border.all(color: context.antgrid.borderDefault),
-                      borderRadius: AbTokens.borderRadius5,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AbIcon(
-                          AbIcons.send,
-                          size: 12,
-                          color: context.antgrid.accent,
-                        ),
-                        const SizedBox(width: AbTokens.space4),
-                        Text(
-                          'Send',
-                          style: AbTokens.sansStyle(
-                            color: context.antgrid.accent,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+              CarbonTooltip(
+                message: 'Cancel',
+                alignment: CarbonTooltipAlignment.end,
+                child: CarbonButton.iconOnly(
+                  key: const ValueKey<String>('send-to-agent-cancel'),
+                  icon: const CarbonIcon(CarbonIcons.close),
+                  semanticLabel: 'Cancel',
+                  size: CarbonButtonSize.small,
+                  onPressed: widget.onCancel,
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: CarbonSpacing.spacing03),
+          Flexible(child: SingleChildScrollView(child: _fields(context))),
+          const SizedBox(height: CarbonSpacing.spacing04),
+          Align(
+            alignment: Alignment.centerRight,
+            child: CarbonButton(
+              label: 'Send',
+              size: CarbonButtonSize.small,
+              icon: const CarbonIcon(CarbonIcons.send),
+              onPressed: _send,
+            ),
           ),
         ],
       ),
@@ -425,31 +425,30 @@ class CaptureImagePreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxHeight),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: context.antgrid.bgDeepest,
-          borderRadius: AbTokens.borderRadius3,
-          border: Border.all(color: context.antgrid.borderSubtle),
+          color: theme.field(1),
+          border: Border.all(
+            color: theme.borderSubtle(1),
+            width: CarbonBorders.hairline,
+          ),
         ),
-        child: ClipRRect(
-          borderRadius: AbTokens.borderRadius3,
-          child: Image.memory(
-            bytes,
-            cacheWidth: _kCaptureDecodeWidth,
-            fit: BoxFit.contain,
-            // A capture that somehow won't decode must not take the whole
-            // send flow down with it — the text half of the message is still
-            // worth sending.
-            errorBuilder: (context, _, _) => Padding(
-              padding: const EdgeInsets.all(AbTokens.space8),
-              child: Text(
-                'Preview unavailable',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: context.antgrid.textMuted,
-                ),
+        child: Image.memory(
+          bytes,
+          cacheWidth: _kCaptureDecodeWidth,
+          fit: BoxFit.contain,
+          // A capture that somehow won't decode must not take the whole
+          // send flow down with it — the text half of the message is still
+          // worth sending.
+          errorBuilder: (context, _, _) => Padding(
+            padding: const EdgeInsets.all(CarbonSpacing.spacing03),
+            child: Text(
+              'Preview unavailable',
+              style: theme.typography.helper.copyWith(
+                color: theme.colors.textHelper,
               ),
             ),
           ),

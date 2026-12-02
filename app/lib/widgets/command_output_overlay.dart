@@ -1,23 +1,22 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/rendering.dart' show SelectedContent;
+import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart' show SelectionArea;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/theme_presets.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_loading.dart';
+import '../design/ab_carbon.dart';
 import '../models/command_models.dart';
 import '../providers/agent_transport.dart';
 import '../providers/providers.dart';
 import '../providers/sessions.dart';
 import '../services/command_service.dart';
 import '../util/detached.dart';
-import '../utils/platform_utils.dart';
+import 'carbon_code_style.dart';
+import 'carbon_send_to_agent_button.dart';
+import 'handler/handler_layout.dart';
 import 'send_capture_to_agent.dart';
-import 'send_to_agent_button.dart';
 import 'send_to_agent_comment.dart';
 
 /// What "Send to Agent" hands over. A trimmed run says so up front: the dropped
@@ -46,22 +45,21 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
   bool _expanded = true;
   Timer? _autoHideTimer;
 
-  static const double _topBorder = 2;
-
-  // The header is also the expand/collapse tap target, so on mobile it is the
-  // 44pt touch minimum rather than Material's 48 less the border.
-  double get _headerHeight => isMobilePlatform ? AbTokens.tapTargetMin : 46;
-
-  // The border is drawn inside the container's height, so a collapsed bar that
-  // is only as tall as its header overflows by the border width.
-  double get _barHeight => _headerHeight + _topBorder;
   final ScrollController _scrollController = ScrollController();
   bool _scrollPending = false;
+
+  /// What the output's [SelectionArea] holds right now. Kept as text because
+  /// the floating send button must hand over the selection, never the whole
+  /// run; [_hasOutputSelection] is the only part that needs a rebuild.
+  String _selectedText = '';
   bool _hasOutputSelection = false;
 
-  /// Anchors the follow-up comment popover under [SendToAgentButton] instead
-  /// of the window's centre — see [showSendToAgentComment]'s `anchorLink`.
+  /// Anchor the follow-up comment popover under the control that opened it
+  /// instead of the window's centre — see [showSendToAgentComment]'s
+  /// `anchorLink`. One per control: the header's action is not where the
+  /// floating button sits, and a link nothing leads is no anchor at all.
   final LayerLink _sendToAgentLink = LayerLink();
+  final LayerLink _headerSendLink = LayerLink();
 
   /// The project and checkout [_lastState] came from. [commandStateProvider]
   /// follows focus, so states from different checkouts must not be compared.
@@ -104,6 +102,7 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
 
     if (prevExec == null || prevExec.output != current.output) {
       _autoHideTimer?.cancel();
+      _forgetSelection();
       setState(() => _expanded = true);
     }
 
@@ -123,6 +122,15 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
       _autoHideTimer?.cancel();
       setState(() => _expanded = true);
     }
+  }
+
+  /// A [SelectableRegion] that unmounts with text selected never reports the
+  /// selection cleared, so wherever the pane goes away (collapsed, dismissed,
+  /// replaced by a new run) the remembered text must go with it, or the
+  /// floating button would offer a selection that is no longer on screen.
+  void _forgetSelection() {
+    _selectedText = '';
+    _hasOutputSelection = false;
   }
 
   void _toggleExpanded() {
@@ -145,7 +153,7 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
   /// Routed through [sendCaptureToAgent] — see the same doc on
   /// `TerminalViewWrapper._onSendToAgent` for why this no longer resolves a
   /// terminal service and sends by hand.
-  Future<void> _sendTextToAgent(String text) async {
+  Future<void> _sendTextToAgent(String text, LayerLink link) async {
     final current = ref.read(commandStateProvider).value?.current;
     if (current == null) return;
 
@@ -154,7 +162,7 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
       context: context,
       selectedText: text,
       sourceLabel: sourceLabel,
-      anchorLink: _sendToAgentLink,
+      anchorLink: link,
     );
 
     if (message == null || !mounted) return;
@@ -174,8 +182,27 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
     detached(
       'CommandOutputOverlay',
       'send to agent failed',
-      () => _sendTextToAgent(outputText),
+      () => _sendTextToAgent(outputText, _headerSendLink),
     );
+  }
+
+  void _sendSelectionToAgent() {
+    final text = _selectedText;
+    if (text.trim().isEmpty) return;
+    detached(
+      'CommandOutputOverlay',
+      'send selection to agent failed',
+      () => _sendTextToAgent(text, _sendToAgentLink),
+    );
+  }
+
+  void _onSelectionChanged(SelectedContent? value) {
+    final text = value?.plainText ?? '';
+    _selectedText = text;
+    final hasSelection = text.isNotEmpty;
+    if (hasSelection != _hasOutputSelection) {
+      setState(() => _hasOutputSelection = hasSelection);
+    }
   }
 
   void _scheduleScroll() {
@@ -194,271 +221,278 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
     ref.listen(commandStateProvider, (_, next) => _onCommandStateChanged(next));
 
     final current = ref.watch(commandStateProvider).value?.current;
+    if (current == null || !_expanded) _forgetSelection();
     if (current == null) return const SizedBox.shrink();
 
     final agentTab = ref.watch(agentTerminalProvider);
-    final colorScheme = Theme.of(context).colorScheme;
-    final borderColor = switch (current.status) {
-      CommandStatus.running => Colors.amber,
-      CommandStatus.success => const Color(0xFF4CAF50),
-      CommandStatus.failed => const Color(0xFFE05050),
-      CommandStatus.idle => Colors.grey,
-    };
+    // Read here, outside the scope, from the same formula as the escalation
+    // strip, so a collapsed command bar and a collapsed question stack to one
+    // height.
+    final collapsedHeight = handlerEscalationCollapsedHeight(context);
 
     return Positioned(
       left: 0,
       right: 0,
       bottom: 0,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeInOut,
-        height: _expanded ? 280 : _barHeight,
-        decoration: BoxDecoration(
-          color: colorScheme.surface,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
-          border: Border(top: BorderSide(color: borderColor, width: _topBorder)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.3),
-              blurRadius: 12,
-              offset: const Offset(0, -2),
-            ),
-          ],
-        ),
-        child: Column(
-          children: [
-            GestureDetector(
-              onTap: _toggleExpanded,
-              child: Container(
-                height: _headerHeight,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AbTokens.space16,
+      // The scope sits here, between the Positioned and the panel, and never
+      // around the terminal this floats over: that carries its own.
+      child: AbCarbonScope(
+        child: Builder(
+          builder: (context) {
+            final theme = CarbonTheme.of(context);
+            return Listener(
+              // Opaque over the panel's whole box: mouse reporting is always
+              // on in an agent session, so a pointer this lets through is a
+              // click delivered into the agent's own TUI.
+              behavior: HitTestBehavior.opaque,
+              child: AnimatedContainer(
+                key: const ValueKey<String>('command-output-panel'),
+                duration: CarbonMotion.resolve(
+                  context,
+                  CarbonMotion.moderate02,
                 ),
-                child: Row(
+                curve: CarbonMotion.standard,
+                height: _expanded ? 280 : collapsedHeight,
+                decoration: BoxDecoration(
+                  color: theme.layer(1),
+                  border: Border(
+                    top: BorderSide(
+                      color: theme.borderSubtle(1),
+                      width: CarbonBorders.hairline,
+                    ),
+                  ),
+                ),
+                child: Column(
                   children: [
-                    _buildStatusIcon(current.status, borderColor),
-                    const SizedBox(width: AbTokens.space8),
-                    _buildTitle(current, borderColor),
-                    if (current.exitCode != null) ...[
-                      const SizedBox(width: AbTokens.space8),
-                      _buildExitCodeBadge(current.exitCode!, colorScheme),
-                    ],
-                    const Spacer(),
-                    ..._buildActions(current, colorScheme, agentTab != null),
-                  ],
-                ),
-              ),
-            ),
-            if (_expanded)
-              Expanded(
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF0A0A10),
-                    border: Border(
-                      top: BorderSide(
-                        color: colorScheme.outlineVariant.withValues(
-                          alpha: 0.2,
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleExpanded,
+                      child: SizedBox(
+                        // The hairline above takes its pixel out of the
+                        // collapsed height.
+                        height: collapsedHeight - CarbonBorders.hairline,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: CarbonSpacing.spacing05,
+                          ),
+                          child: _header(context, current, agentTab != null),
                         ),
                       ),
                     ),
-                  ),
-                  child: ListenableBuilder(
-                    listenable: current.output,
-                    builder: (context, _) {
-                      _scheduleScroll();
-                      final output = current.output;
-                      // Built here, not hoisted: monoStyle reads the mutable
-                      // AbTokens.activeWeightOffset.
-                      final outputStyle = AbTokens.monoStyle(
-                        fontSize: AbTokens.fontMd,
-                        height: 1.4,
-                        color: const Color(0xFFD4D4D4),
-                      );
-                      final showSendButton =
-                          _hasOutputSelection && agentTab != null;
-                      return Stack(
-                        children: [
-                          SingleChildScrollView(
-                            controller: _scrollController,
-                            padding: const EdgeInsets.all(AbTokens.space12),
-                            child: SelectionArea(
-                              onSelectionChanged: (value) {
-                                final hasSelection =
-                                    value != null && value.plainText.isNotEmpty;
-                                if (hasSelection != _hasOutputSelection) {
-                                  setState(
-                                    () => _hasOutputSelection = hasSelection,
-                                  );
-                                }
-                              },
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  // Output past the cap is gone, and a view
-                                  // that starts mid-run without saying so reads
-                                  // as the whole run. The fixed default palette
-                                  // tints it because this surface is the same
-                                  // dark under every theme; the light theme's
-                                  // textMuted is under AA on it.
-                                  if (output.trimmed)
-                                    SelectionContainer.disabled(
-                                      key: const ValueKey<String>('trimmed'),
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: AbTokens.space6,
-                                        ),
-                                        child: Text(
-                                          'Earlier output trimmed',
-                                          style: AbTokens.sansStyle(
-                                            fontSize: AbTokens.fontXs,
-                                            color: kDefaultPalette.textMuted,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  _OutputBlocks(
-                                    key: const ValueKey<String>('blocks'),
-                                    output: output,
-                                    style: outputStyle,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (showSendButton)
-                            SendToAgentButton(
-                              link: _sendToAgentLink,
-                              onPressed: () {
-                                // Extract selected text at press time
-                                // SelectionArea doesn't expose text programmatically,
-                                // so we send the full output as fallback
-                                _sendFullOutputToAgent();
-                              },
-                            ),
-                        ],
-                      );
-                    },
-                  ),
+                    if (_expanded)
+                      Expanded(child: _outputPane(context, current, agentTab)),
+                  ],
                 ),
               ),
-          ],
+            );
+          },
         ),
       ),
     );
   }
 
-  Widget _buildStatusIcon(CommandStatus status, Color color) {
-    return switch (status) {
-      CommandStatus.running => AbLoadingDot(size: 14, color: color),
-      CommandStatus.success => Icon(Icons.check_circle, size: 18, color: color),
-      CommandStatus.failed => Icon(Icons.cancel, size: 18, color: color),
-      CommandStatus.idle => Icon(Icons.circle_outlined, size: 18, color: color),
-    };
-  }
-
-  Widget _buildTitle(CommandExecution current, Color color) {
+  Widget _header(
+    BuildContext context,
+    CommandExecution current,
+    bool hasAgentTerminal,
+  ) {
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
     final prefix = switch (current.status) {
       CommandStatus.running => 'Running',
       CommandStatus.success => 'Success',
       CommandStatus.failed => 'Failed',
       CommandStatus.idle => '',
     };
-    return Text(
-      '$prefix: ${current.commandName}',
-      style: AbTokens.sansStyle(
-        fontWeight: FontWeight.w600,
-        fontSize: AbTokens.fontMd,
-        color: color,
+    final glyph = switch (current.status) {
+      CommandStatus.running => CarbonSpinner(size: theme.iconSize),
+      CommandStatus.success => CarbonIcon(
+        CarbonIcons.checkmarkFilled,
+        color: colors.supportSuccess,
       ),
-    );
-  }
-
-  Widget _buildExitCodeBadge(int exitCode, ColorScheme colorScheme) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AbTokens.space6,
-        vertical: 1,
-      ), // 1px badge inset
-      decoration: BoxDecoration(
-        color: colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(4),
+      CommandStatus.failed => CarbonIcon(
+        CarbonIcons.errorFilled,
+        color: colors.supportError,
       ),
-      child: Text(
-        'exit $exitCode',
-        style: AbTokens.monoStyle(
-          fontSize: AbTokens.fontXs,
-          color: colorScheme.onSurface.withValues(alpha: 0.5),
-        ),
+      CommandStatus.idle => CarbonIcon(
+        CarbonIcons.circleDash,
+        color: colors.iconSecondary,
       ),
-    );
-  }
+    };
+    final done =
+        current.status == CommandStatus.success ||
+        current.status == CommandStatus.failed;
+    // Labelled on compact, icon-only on touch: three labelled buttons would
+    // crowd a phone's header out of its title.
+    final labelled = !theme.isTouch;
 
-  List<Widget> _buildActions(
-    CommandExecution current,
-    ColorScheme colorScheme,
-    bool hasAgentTerminal,
-  ) {
-    return [
-      if (current.status == CommandStatus.failed && hasAgentTerminal) ...[
-        _actionButton(
-          icon: Icons.upload_outlined,
-          label: 'Send to Agent',
-          color: const Color(0xFF80B0FF),
-          backgroundColor: const Color(0xFF1A2A3A),
-          onTap: _sendFullOutputToAgent,
-        ),
-        const SizedBox(width: AbTokens.space6),
-      ],
-      if (current.status == CommandStatus.success ||
-          current.status == CommandStatus.failed) ...[
-        _actionButton(
-          icon: Icons.replay,
-          label: 'Re-run',
-          color: const Color(0xFF63D297),
-          backgroundColor: const Color(0xFF1A3A2A),
-          onTap: _rerun,
-        ),
-        const SizedBox(width: AbTokens.space6),
-      ],
-      AbIconButton(icon: AbIcons.close, onTap: _dismiss, tooltip: 'Close'),
-    ];
-  }
-
-  Widget _actionButton({
-    required IconData icon,
-    required String label,
-    required Color color,
-    required Color backgroundColor,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AbTokens.space8,
-          vertical: AbTokens.space4,
-        ),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 14, color: color),
-            const SizedBox(width: AbTokens.space4),
-            Text(
-              label,
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: color,
-                fontWeight: FontWeight.w500,
+    return Row(
+      children: [
+        glyph,
+        const SizedBox(width: CarbonSpacing.spacing03),
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    '$prefix: ${current.commandName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.typography.body.copyWith(
+                      color: colors.textPrimary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ],
+              if (current.exitCode != null) ...[
+                const SizedBox(width: CarbonSpacing.spacing03),
+                CarbonTag(
+                  label: 'exit ${current.exitCode}',
+                  size: CarbonTagSize.small,
+                ),
+              ],
+            ],
+          ),
         ),
+        const SizedBox(width: CarbonSpacing.spacing03),
+        if (current.status == CommandStatus.failed && hasAgentTerminal)
+          CompositedTransformTarget(
+            link: _headerSendLink,
+            child: _action(
+              labelled,
+              'Send to agent',
+              CarbonIcons.send,
+              CarbonButtonKind.tertiary,
+              _sendFullOutputToAgent,
+              const ValueKey<String>('command-output-send'),
+            ),
+          ),
+        if (done)
+          _action(
+            labelled,
+            'Re-run',
+            CarbonIcons.restart,
+            CarbonButtonKind.ghost,
+            _rerun,
+            const ValueKey<String>('command-output-rerun'),
+          ),
+        CarbonTooltip(
+          message: 'Close',
+          alignment: CarbonTooltipAlignment.end,
+          child: CarbonButton.iconOnly(
+            key: const ValueKey<String>('command-output-close'),
+            icon: const CarbonIcon(CarbonIcons.close),
+            semanticLabel: 'Close',
+            size: CarbonButtonSize.small,
+            onPressed: _dismiss,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _action(
+    bool labelled,
+    String label,
+    CarbonIcons icon,
+    CarbonButtonKind kind,
+    VoidCallback onPressed,
+    Key key,
+  ) => labelled
+      ? CarbonButton(
+          key: key,
+          label: label,
+          kind: kind,
+          size: CarbonButtonSize.small,
+          icon: CarbonIcon(icon),
+          maxLines: 1,
+          onPressed: onPressed,
+        )
+      : CarbonTooltip(
+          message: label,
+          alignment: CarbonTooltipAlignment.end,
+          child: CarbonButton.iconOnly(
+            key: key,
+            icon: CarbonIcon(icon),
+            semanticLabel: label,
+            kind: kind,
+            size: CarbonButtonSize.small,
+            onPressed: onPressed,
+          ),
+        );
+
+  Widget _outputPane(
+    BuildContext context,
+    CommandExecution current,
+    Object? agentTab,
+  ) {
+    final theme = CarbonTheme.of(context);
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: theme.colors.background,
+        border: Border(
+          top: BorderSide(
+            color: theme.borderSubtle(1),
+            width: CarbonBorders.hairline,
+          ),
+        ),
+      ),
+      child: ListenableBuilder(
+        listenable: current.output,
+        builder: (context, _) {
+          _scheduleScroll();
+          final output = current.output;
+          final outputStyle = CarbonCodeStyle.of(context).text;
+          final showSendButton = _hasOutputSelection && agentTab != null;
+          return Stack(
+            children: [
+              SingleChildScrollView(
+                controller: _scrollController,
+                padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+                child: SelectionArea(
+                  onSelectionChanged: _onSelectionChanged,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Output past the cap is gone, and a view that starts
+                      // mid-run without saying so reads as the whole run.
+                      if (output.trimmed)
+                        SelectionContainer.disabled(
+                          key: const ValueKey<String>('trimmed'),
+                          child: Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: CarbonSpacing.spacing02,
+                            ),
+                            child: Text(
+                              'Earlier output trimmed',
+                              style: theme.typography.helper.copyWith(
+                                color: theme.colors.textHelper,
+                              ),
+                            ),
+                          ),
+                        ),
+                      _OutputBlocks(
+                        key: const ValueKey<String>('blocks'),
+                        output: output,
+                        style: outputStyle,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (showSendButton)
+                CarbonSendToAgentButton(
+                  link: _sendToAgentLink,
+                  onPressed: _sendSelectionToAgent,
+                ),
+            ],
+          );
+        },
       ),
     );
   }

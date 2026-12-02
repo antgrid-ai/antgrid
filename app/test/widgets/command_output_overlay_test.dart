@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:antgrid/design/ab_tokens.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/command_models.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -8,12 +8,15 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/widgets/carbon_code_style.dart';
 import 'package:antgrid/widgets/command_output_overlay.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/carbon_guard.dart';
 
 final _focus = NotifierProvider<ValueController<String>, String>(
   () => ValueController<String>('a'),
@@ -205,11 +208,12 @@ void main() {
             alignment: Alignment.topLeft,
             child: SizedBox(
               width: w,
-              child: Text(
-                text,
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontMd,
-                  height: 1.4,
+              // Same scope as the overlay's own, so the reference measures
+              // at the density and face the output is drawn in.
+              child: AbCarbonScope(
+                child: Builder(
+                  builder: (context) =>
+                      Text(text, style: CarbonCodeStyle.of(context).text),
                 ),
               ),
             ),
@@ -290,6 +294,18 @@ void main() {
     expect(find.textContaining('alpha', skipOffstage: false), findsNothing);
     expect(find.text(b.blocks.first, skipOffstage: false), findsOneWidget);
   });
+
+  for (final status in [CommandStatus.running, CommandStatus.failed]) {
+    testWidgets('a ${status.name} run draws no Ab widget in its Carbon scope', (
+      tester,
+    ) async {
+      final controller = await _pumpOverlay(tester);
+      await _show(tester, controller, _state(status, 'output'));
+
+      expect(find.text('output', skipOffstage: false), findsOneWidget);
+      expect(abWidgetsInScope(tester), isEmpty);
+    });
+  }
 
   test('sending trimmed output tells the agent it was trimmed', () {
     final trimmed = _lines(40, blockChars: 32, maxChars: 128);

@@ -1,9 +1,8 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-/// The floating "Send to Agent" pill for a Carbon surface; the Ab
-/// `SendToAgentButton` stays for the terminal. Place inside a Stack: it
-/// positions itself top-right.
+/// The floating "Send to Agent" pill for a Carbon surface. Place inside a Stack:
+/// it positions itself top-right.
 class CarbonSendToAgentButton extends StatelessWidget {
   const CarbonSendToAgentButton({
     super.key,

@@ -10,6 +10,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // Riverpod 3 keeps `Override` out of the main barrel.
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -163,8 +164,9 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Send to Agent'), findsOneWidget);
-      await tester.tap(find.text('Send to Agent'));
+      const sendKey = ValueKey<String>('command-output-send');
+      expect(find.byKey(sendKey), findsOneWidget);
+      await tester.tap(find.byKey(sendKey));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -182,6 +184,90 @@ void main() {
         s.transport.sent.where((m) => m['type'] == 'terminal:input'),
         isEmpty,
       );
+
+      await _quiesce(tester);
+    });
+
+    testWidgets('the floating send button hands over the selection, not the '
+        'whole output', (tester) async {
+      final s = await _buildSession();
+      addTearDown(() => unawaited(s.session.close()));
+
+      await _pump(tester, s, const Stack(children: [CommandOutputOverlay()]));
+
+      s.transport.emit('agent:status', _agentStatus());
+      await tester.pump();
+
+      s.session.commandService.runCommand('build');
+      await tester.pump();
+      s.transport.emit('command:output', {
+        'projectId': s.session.wireProjectId,
+        'commandName': 'build',
+        'data': 'boom',
+      });
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+
+      // SelectionArea exposes no range to drive from a test, so the callback
+      // it would fire is invoked with the text a drag would have selected.
+      tester
+          .widget<SelectionArea>(find.byType(SelectionArea))
+          .onSelectionChanged!(const SelectedContent(plainText: 'oo'));
+      await tester.pump();
+
+      await tester.tap(find.byType(CarbonSendToAgentButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The output pane still shows 'boom' once; a popover previewing the
+      // full output would make it twice.
+      expect(find.text('oo'), findsOneWidget);
+      expect(find.text('boom', skipOffstage: false), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey<String>('send-to-agent-cancel')));
+      await tester.pump();
+      await _quiesce(tester);
+    });
+
+    testWidgets('a selection does not outlive the pane it was made in', (
+      tester,
+    ) async {
+      final s = await _buildSession();
+      addTearDown(() => unawaited(s.session.close()));
+
+      await _pump(tester, s, const Stack(children: [CommandOutputOverlay()]));
+
+      s.transport.emit('agent:status', _agentStatus());
+      await tester.pump();
+
+      s.session.commandService.runCommand('build');
+      await tester.pump();
+      s.transport.emit('command:output', {
+        'projectId': s.session.wireProjectId,
+        'commandName': 'build',
+        'data': 'boom',
+      });
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+
+      tester
+          .widget<SelectionArea>(find.byType(SelectionArea))
+          .onSelectionChanged!(const SelectedContent(plainText: 'oo'));
+      await tester.pump();
+      expect(find.byType(CarbonSendToAgentButton), findsOneWidget);
+
+      // Collapsing unmounts the pane without the region reporting a cleared
+      // selection; expanding again must not bring the old text back.
+      await tester.tap(find.text('Running: build'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SelectionArea), findsNothing);
+      await tester.tap(find.text('Running: build'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byType(SelectionArea), findsOneWidget);
+      expect(find.byType(CarbonSendToAgentButton), findsNothing);
 
       await _quiesce(tester);
     });

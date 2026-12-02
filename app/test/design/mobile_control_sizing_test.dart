@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart' show CarbonSpacing;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -286,31 +287,31 @@ void main() {
       await tester.pump();
       await tester.tapAt(
         tester.getTopLeft(
-          find.descendant(
-            of: find.byType(CommandOutputOverlay),
-            matching: find.byType(AnimatedContainer),
-          ).first,
+          find.byKey(const ValueKey<String>('command-output-panel')),
         ) + const Offset(40, 24),
       );
-      await tester.pumpAndSettle();
+      // The running spinner never settles: one frame starts the collapse,
+      // the next lands past its end.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       return tester
-          .getSize(
-            find.descendant(
-              of: find.byType(CommandOutputOverlay),
-              matching: find.byType(AnimatedContainer),
-            ).first,
-          )
+          .getSize(find.byKey(const ValueKey<String>('command-output-panel')))
           .height;
     }
 
     testWidgets('phone: the collapsed header is 44 inside its border', (tester) async {
       _phone(tester);
-      expect(await barHeight(tester), AbTokens.tapTargetMin + 2);
+      expect(
+        await barHeight(tester),
+        AbTokens.tapTargetMin + CarbonSpacing.spacing02 * 2,
+      );
       expect(tester.takeException(), isNull);
     }, variant: _android);
 
-    testWidgets('desktop: the collapsed bar stays 48', (tester) async {
-      expect(await barHeight(tester), 48);
+    testWidgets('desktop: the collapsed bar is a compact control plus padding', (
+      tester,
+    ) async {
+      expect(await barHeight(tester), 32 + CarbonSpacing.spacing02 * 2);
       expect(tester.takeException(), isNull);
     }, variant: _windows);
   });
