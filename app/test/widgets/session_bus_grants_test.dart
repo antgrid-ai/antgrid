@@ -1,11 +1,11 @@
 import 'dart:convert';
 
-import 'package:antgrid/design/widgets/ab_switch.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/services/devices_api.dart';
 import 'package:antgrid/widgets/remote_access_panel.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -101,7 +101,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Accept control from orchestrators'), findsNothing);
-    expect(tester.widget<AbSwitch>(_orchestrator).value, isTrue);
+    expect(tester.widget<CarbonToggle>(_orchestrator).value, isTrue);
   });
 
   testWidgets('toggling orchestrator PATCHes only orchestrator', (tester) async {
@@ -120,7 +120,7 @@ void main() {
     expect(calls.single.headers['cookie'], 'session=abc');
     expect(jsonDecode(calls.single.body), {'orchestrator': true});
     // The switch shows what the server answered, not what was tapped.
-    expect(tester.widget<AbSwitch>(_orchestrator).value, isTrue);
+    expect(tester.widget<CarbonToggle>(_orchestrator).value, isTrue);
   });
 
   testWidgets('a refused PATCH leaves the switch where it was', (tester) async {
@@ -135,7 +135,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(calls, hasLength(1));
-    expect(tester.widget<AbSwitch>(_orchestrator).value, isFalse);
+    expect(tester.widget<CarbonToggle>(_orchestrator).value, isFalse);
     expect(find.text(_failedToast), findsOneWidget);
   });
 

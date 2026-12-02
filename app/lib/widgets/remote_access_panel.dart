@@ -1,20 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import 'carbon_confirm.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_list_row.dart';
+import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
-import '../design/widgets/ab_switch.dart';
-import '../design/widgets/ab_tooltip.dart';
-import '../design/widgets/pulsing_opacity.dart';
 import '../launcher/host_control_client.dart';
 import '../models/device_stats.dart';
 import '../providers/device_provisioning.dart';
@@ -24,6 +15,7 @@ import '../services/device_stats_reporter.dart';
 import '../services/devices_api.dart';
 import '../util/detached.dart';
 import '../util/relative_time.dart';
+import 'carbon_confirm.dart';
 
 /// The machine-wide remote-access switch, what it grants, and the roster of
 /// devices that have connected — the panel behind the title-bar chip.
@@ -42,20 +34,63 @@ import '../util/relative_time.dart';
 /// other: the switch is THIS machine for ALL devices and reverses in a tap;
 /// signing a device out is THAT device across EVERY machine and holds until it
 /// signs in again.
-class RemoteAccessPanel extends ConsumerWidget {
-  const RemoteAccessPanel({super.key});
+class RemoteAccessPanel extends StatefulWidget {
+  const RemoteAccessPanel({super.key, this.onConfirmingChanged});
+
+  /// Reported around each confirm modal this panel opens. The modal is a route
+  /// under the same root tap region as the popup hosting the panel, so a tap on
+  /// its buttons reads as an outside tap there; the host uses this to hold the
+  /// popup open until the answer is in.
+  final ValueChanged<bool>? onConfirmingChanged;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final p = context.antgrid;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _AccessSection(),
-        Container(height: 1, color: p.borderSubtle),
-        const _DevicesSection(),
-      ],
+  State<RemoteAccessPanel> createState() => _RemoteAccessPanelState();
+}
+
+class _RemoteAccessPanelState extends State<RemoteAccessPanel> {
+  final _masterFocus = FocusNode(debugLabel: 'Remote access switch');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _masterFocus.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _masterFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The panel reads CarbonTheme throughout and an unscoped read silently
+    // falls back to Carbon White, so it carries its own scope rather than
+    // trusting every host to have one.
+    return AbCarbonScope(
+      child: Builder(
+        builder: (context) {
+          final t = CarbonTheme.of(context);
+          final level = CarbonLayer.of(context);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _AccessSection(
+                masterFocus: _masterFocus,
+                onConfirmingChanged: widget.onConfirmingChanged,
+              ),
+              SizedBox(
+                height: 1,
+                child: ColoredBox(color: t.borderSubtle(level)),
+              ),
+              _DevicesSection(onConfirmingChanged: widget.onConfirmingChanged),
+            ],
+          );
+        },
+      ),
     );
   }
 }
@@ -98,12 +133,35 @@ Future<void> confirmAndEnableRemoteAccess(
 // The switch
 // ──────────────────────────────────────────────────────────────────────────────
 
+/// A confirm modal's lifetime, reported to the host so it can hold its popup
+/// open: see [RemoteAccessPanel.onConfirmingChanged].
+Future<T> _whileConfirming<T>(
+  ValueChanged<bool>? report,
+  Future<T> Function() confirm,
+) async {
+  report?.call(true);
+  try {
+    return await confirm();
+  } finally {
+    report?.call(false);
+  }
+}
+
 class _AccessSection extends ConsumerWidget {
-  const _AccessSection();
+  const _AccessSection({
+    required this.masterFocus,
+    required this.onConfirmingChanged,
+  });
+
+  final FocusNode masterFocus;
+  final ValueChanged<bool>? onConfirmingChanged;
 
   Future<void> _set(BuildContext context, WidgetRef ref, bool next) async {
     if (next) {
-      await confirmAndEnableRemoteAccess(context, ref);
+      await _whileConfirming(
+        onConfirmingChanged,
+        () => confirmAndEnableRemoteAccess(context, ref),
+      );
       return;
     }
     await ref.read(remoteAccessPolicyProvider.notifier).setEnabled(false);
@@ -111,7 +169,7 @@ class _AccessSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final p = context.antgrid;
+    final t = CarbonTheme.of(context);
     final async = ref.watch(remoteAccessPolicyProvider);
     final policy = async.value;
     final enabled = policy?.enabled == true;
@@ -120,64 +178,59 @@ class _AccessSection extends ConsumerWidget {
     // Same reason a flip in flight locks it — one flip at a time.
     final live = policy != null && !async.isLoading;
 
-    final control = AbSwitch(
-      key: const Key('remote-access-switch'),
-      value: enabled,
-      semanticLabel: 'Remote access',
-      // Green, not accent: this reports a machine that is on the air, and it
-      // has to agree with the title-bar chip that reports the same fact.
-      tone: p.statusRunning,
-      onChanged: live ? (next) => _set(context, ref, next) : null,
-    );
-
     return Padding(
-      padding: const EdgeInsets.all(AbTokens.space8),
+      padding: const EdgeInsets.all(CarbonSpacing.spacing05),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'REMOTE ACCESS',
-                  style: AbTokens.monoStyle(
-                    fontSize: AbTokens.fontXs,
-                    letterSpacing: 0.66,
-                    color: p.textMuted,
-                  ),
-                ),
-              ),
-              async.isLoading ? PulsingOpacity(child: control) : control,
-            ],
+          CarbonToggle(
+            key: const Key('remote-access-switch'),
+            labelText: 'Remote access',
+            focusNode: masterFocus,
+            value: enabled,
+            // An unread setting is not "Off"; the word beside the track would
+            // state a decision the notification below says nobody knows.
+            hideStateText: policy == null,
+            busy: async.isLoading,
+            onChanged: live
+                ? (next) => detached(
+                    'RemoteAccessPanel',
+                    'remote access switch',
+                    () => _set(context, ref, next),
+                  )
+                : null,
           ),
-          const SizedBox(height: AbTokens.space6),
-          if (policy == null)
-            _Note(
-              text: "Couldn't read this machine's setting. It stays as it was.",
-              color: p.error,
-              // The switch is inert without a value, so without this a read
-              // that failed for good leaves nothing to press but an app
-              // restart.
-              action: async.hasError && !async.isLoading
-                  ? AbButton(
-                      key: const Key('remote-access-retry'),
-                      label: 'Retry',
-                      compact: true,
-                      onTap: () => ref.invalidate(remoteAccessPolicyProvider),
-                    )
-                  : null,
-            )
-          else
+          const SizedBox(height: CarbonSpacing.spacing03),
+          if (policy == null) ...[
+            const CarbonNotification(
+              kind: CarbonNotificationKind.error,
+              subtitle:
+                  "Couldn't read this machine's setting. It stays as it was.",
+            ),
+            // The switch is inert without a value, so without this a read
+            // that failed for good leaves nothing to press but an app
+            // restart. A separate button rather than the notification's own
+            // action, which cannot carry the key the retry is found by.
+            if (async.hasError && !async.isLoading) ...[
+              const SizedBox(height: CarbonSpacing.spacing03),
+              CarbonButton(
+                key: const Key('remote-access-retry'),
+                label: 'Retry',
+                kind: CarbonButtonKind.ghost,
+                size: CarbonButtonSize.small,
+                onPressed: () => ref.invalidate(remoteAccessPolicyProvider),
+              ),
+            ],
+          ] else
             Text(
               'Any device signed in to your account — phone, tablet or '
               'another desktop — can open and drive every project on this '
               'machine.',
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXxs,
-                color: p.textMuted,
+              style: t.typography.helper.copyWith(
+                color: t.colors.textSecondary,
               ),
             ),
-          const SizedBox(height: AbTokens.space10),
+          const SizedBox(height: CarbonSpacing.spacing06),
           // The nullable policy, not the coerced `enabled` above: this row
           // says what the bit does RIGHT NOW, and "remote access is off" is a
           // claim about the machine that an unread policy cannot support.
@@ -212,7 +265,7 @@ class _AgentReachRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final p = context.antgrid;
+    final t = CarbonTheme.of(context);
     // A failed write leaves the switch where it was with nothing said, exactly
     // as the sibling switch would (see RemoteAccessControl) — and this one has
     // no chip elsewhere to report for it.
@@ -235,42 +288,35 @@ class _AgentReachRow extends ConsumerWidget {
     // value nothing on that machine reads.
     final live = policy != null && !async.isLoading;
 
-    final control = AbSwitch(
-      key: const Key('agent-reach-switch'),
-      value: policy?.enabled == true,
-      semanticLabel: 'Reachable by agents',
-      onChanged: live
-          ? (next) =>
-                ref.read(agentReachPolicyProvider.notifier).setEnabled(next)
-          : null,
-    );
-
     return Padding(
-      padding: const EdgeInsets.only(left: AbTokens.space12),
+      padding: const EdgeInsetsDirectional.only(start: CarbonSpacing.spacing05),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'REACHABLE BY AGENTS',
-                  style: AbTokens.monoStyle(
-                    fontSize: AbTokens.fontXs,
-                    letterSpacing: 0.66,
-                    color: p.textMuted,
-                  ),
-                ),
-              ),
-              async.isLoading ? PulsingOpacity(child: control) : control,
-            ],
+          CarbonToggle(
+            key: const Key('agent-reach-switch'),
+            small: true,
+            labelText: 'Reachable by agents',
+            value: policy?.enabled == true,
+            hideStateText: policy == null,
+            busy: async.isLoading,
+            onChanged: live
+                ? (next) => detached(
+                    'RemoteAccessPanel',
+                    'agent reach switch',
+                    () => ref
+                        .read(agentReachPolicyProvider.notifier)
+                        .setEnabled(next),
+                  )
+                : null,
           ),
-          const SizedBox(height: AbTokens.space4),
+          const SizedBox(height: CarbonSpacing.spacing02),
           Text(
             _reachCopy(policy, remoteAccessOn),
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontXxs,
-              color: policy == null ? p.error : p.textMuted,
+            style: t.typography.helper.copyWith(
+              color: policy == null
+                  ? t.colors.textError
+                  : t.colors.textSecondary,
             ),
           ),
         ],
@@ -303,9 +349,9 @@ class _BusGrantsSection extends ConsumerWidget {
     final live = !async.isLoading;
     final notifier = ref.read(sessionBusGrantsProvider.notifier);
     return Padding(
-      padding: const EdgeInsets.only(
-        left: AbTokens.space12,
-        top: AbTokens.space10,
+      padding: const EdgeInsetsDirectional.only(
+        start: CarbonSpacing.spacing05,
+        top: CarbonSpacing.spacing05,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -317,6 +363,7 @@ class _BusGrantsSection extends ConsumerWidget {
                 'Agents here can start and drive sessions on your other '
                 'machines that are reachable by agents.',
             value: grants.orchestrator,
+            busy: !live,
             onChanged: live
                 ? (v) => _set(context, notifier.setGrants(orchestrator: v))
                 : null,
@@ -333,6 +380,7 @@ class _GrantRow extends StatelessWidget {
     required this.label,
     required this.copy,
     required this.value,
+    required this.busy,
     required this.onChanged,
   });
 
@@ -340,41 +388,27 @@ class _GrantRow extends StatelessWidget {
   final String label;
   final String copy;
   final bool value;
+  final bool busy;
   final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
-    final control = AbSwitch(
-      key: switchKey,
-      value: value,
-      semanticLabel: label,
-      onChanged: onChanged,
-    );
+    final t = CarbonTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                label,
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: p.textPrimary,
-                ),
-              ),
-            ),
-            onChanged == null ? PulsingOpacity(child: control) : control,
-          ],
+        CarbonToggle(
+          key: switchKey,
+          small: true,
+          labelText: label,
+          value: value,
+          busy: busy,
+          onChanged: onChanged,
         ),
-        const SizedBox(height: AbTokens.space4),
+        const SizedBox(height: CarbonSpacing.spacing02),
         Text(
           copy,
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontXxs,
-            color: p.textMuted,
-          ),
+          style: t.typography.helper.copyWith(color: t.colors.textSecondary),
         ),
       ],
     );
@@ -413,7 +447,9 @@ String _reachCopy(AgentReachPolicy? policy, bool? remoteAccessOn) {
 // ──────────────────────────────────────────────────────────────────────────────
 
 class _DevicesSection extends ConsumerStatefulWidget {
-  const _DevicesSection();
+  const _DevicesSection({required this.onConfirmingChanged});
+
+  final ValueChanged<bool>? onConfirmingChanged;
 
   @override
   ConsumerState<_DevicesSection> createState() => _DevicesSectionState();
@@ -457,73 +493,77 @@ class _DevicesSectionState extends ConsumerState<_DevicesSection> {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
+    final t = CarbonTheme.of(context);
     final async = ref.watch(remoteDevicesProvider);
     // A mutation keeps the prior data (copyWithPrevious in the notifier), so a
     // forget never blanks the roster to a spinner.
     final phones = async.value?.phones ?? const <PairedPhoneSummary>[];
+    final failed = async.hasError && phones.isEmpty;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AbTokens.space8,
-        AbTokens.space8,
-        AbTokens.space8,
-        AbTokens.space6,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            phones.isEmpty ? 'DEVICES' : 'DEVICES · ${phones.length}',
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontXs,
-              letterSpacing: 0.66,
-              color: p.textMuted,
+      padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+      child: ConstrainedBox(
+        // Bounded so a machine with many devices scrolls the roster instead
+        // of growing the popup past the screen.
+        constraints: const BoxConstraints(maxHeight: 208),
+        child: SingleChildScrollView(
+          child: CarbonContainedList(
+            label: phones.isEmpty ? 'Devices' : 'Devices (${phones.length})',
+            variant: CarbonContainedListVariant.disclosed,
+            status: failed
+                ? CarbonContainedListStatus.error
+                : CarbonContainedListStatus.content,
+            errorContent: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  "Couldn't load this machine's devices.",
+                  style: t.typography.helper.copyWith(
+                    color: t.colors.textError,
+                  ),
+                ),
+                CarbonButton(
+                  label: 'Retry',
+                  kind: CarbonButtonKind.ghost,
+                  size: CarbonButtonSize.small,
+                  onPressed: () => ref.invalidate(remoteDevicesProvider),
+                ),
+              ],
             ),
-          ),
-          const SizedBox(height: AbTokens.space4),
-          if (async.hasError && phones.isEmpty)
-            _Note(
-              text: "Couldn't load this machine's devices.",
-              color: p.error,
-              action: AbButton(
-                label: 'Retry',
-                compact: true,
-                onTap: () => ref.invalidate(remoteDevicesProvider),
-              ),
-            )
-          else if (phones.isEmpty)
             // No CTA: there is nothing to do here. A device signed in to this
             // account admits itself on first connect, so the only instruction
             // is where to go and sign in.
-            _Note(
-              text:
-                  'None yet. Sign in to Antgrid on your phone or another '
-                  'desktop and it shows up here.',
-              color: p.textMuted,
-            )
-          else
-            // Bounded so a machine with many devices scrolls the roster instead
-            // of growing the popup past the screen.
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 208),
-              child: ListView.builder(
-                shrinkWrap: true,
-                padding: EdgeInsets.zero,
-                itemCount: phones.length,
-                itemBuilder: (_, i) => _DeviceRow(phone: phones[i]),
+            emptyContent: Text(
+              'None yet. Sign in to Antgrid on your phone or another '
+              'desktop and it shows up here.',
+              style: t.typography.helper.copyWith(
+                color: t.colors.textSecondary,
               ),
             ),
-        ],
+            children: [
+              for (final phone in phones)
+                _DeviceRow(
+                  key: ValueKey('device-${phone.phonePubkey}'),
+                  phone: phone,
+                  onConfirmingChanged: widget.onConfirmingChanged,
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
 class _DeviceRow extends ConsumerStatefulWidget {
-  const _DeviceRow({required this.phone});
+  const _DeviceRow({
+    super.key,
+    required this.phone,
+    required this.onConfirmingChanged,
+  });
   final PairedPhoneSummary phone;
+  final ValueChanged<bool>? onConfirmingChanged;
 
   @override
   ConsumerState<_DeviceRow> createState() => _DeviceRowState();
@@ -539,7 +579,7 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
   /// actually chose lives on the ACCOUNT device record, which is why the join
   /// through [accountDevicesByBridgeIdProvider] is what makes this row readable
   /// at all. Falling back to a truncated id keeps the row scannable when the
-  /// account is unreachable; the full id stays one line down.
+  /// account is unreachable.
   String _nameFor(DeviceSummary? account) =>
       account?.displayName ?? phone.label ?? _shortId(phone.phoneDeviceId);
 
@@ -551,29 +591,35 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
   /// The local clear is best-effort — a failed one leaves a stale row, which is
   /// cosmetic, while a failed revoke means access is still live and must be
   /// said out loud.
+  ///
+  /// Everything it needs after the confirm is captured before it: the popup
+  /// hosting this row can be dismissed while the modal is up, which unmounts
+  /// the row, and the revoke must still land.
   Future<void> _signOut(DeviceSummary account) async {
     final devices = ref.read(devicesApiProvider);
     final roster = ref.read(remoteDevicesProvider.notifier);
+    final toaster = AppToaster.maybeOf(context);
     final name = _nameFor(account);
-    final ok = await showCarbonConfirm(
-      context,
-      title: 'Sign out $name?',
-      body:
-          'It loses access to every machine on your account, not just this '
-          'one, until you sign in on it again.',
-      confirmLabel: 'Sign out',
-      danger: true,
+    final ok = await _whileConfirming(
+      widget.onConfirmingChanged,
+      () => showCarbonConfirm(
+        context,
+        title: 'Sign out $name?',
+        body:
+            'It loses access to every machine on your account, not just this '
+            'one, until you sign in on it again.',
+        confirmLabel: 'Sign out',
+        danger: true,
+      ),
     );
-    if (!ok || !mounted) return;
+    if (!ok) return;
 
-    setState(() => _busy = true);
+    if (mounted) setState(() => _busy = true);
     final revoked = await devices.revoke(account.id);
     if (revoked) await roster.unpair(phonePubkey: phone.phonePubkey);
-    if (!mounted) return;
-    setState(() => _busy = false);
+    if (mounted) setState(() => _busy = false);
     if (!revoked) {
-      showAppToast(
-        context,
+      toaster?.showMessage(
         "Couldn't sign $name out. It still has access.",
         kind: ToastKind.error,
       );
@@ -592,7 +638,7 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
+    final t = CarbonTheme.of(context);
     // Three states, not two. Until the account inventory resolves we cannot
     // tell "still signed in" from "already gone", and the two take opposite
     // actions — so the row waits rather than guessing a label.
@@ -600,81 +646,59 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
     final account = accounts?[phone.phoneDeviceId];
     final named = account?.displayName ?? phone.label;
 
-    return AbListRow(
-      key: ValueKey('device-${phone.phonePubkey}'),
-      density: AbRowDensity.sm,
-      horizontalPadding: 0,
-      leading: AbIcon(
-        _glyphFor(account?.platform),
-        size: 13,
-        color: p.textMuted,
+    // Icon, not a labelled button: the row's job is to name a device, and a
+    // word-wide action next to a name that can run long is the first thing to
+    // squeeze it. What the glyph costs in explicitness the tooltip repays, and
+    // sign-out also confirms. Forget does not: the record it clears is only
+    // the leftover of a device the account no longer has.
+    final action = switch ((accounts, account)) {
+      // Until the account inventory resolves we cannot tell "still signed in"
+      // from "already gone", and the two do different things — so the row
+      // waits rather than firing whichever we guessed.
+      (null, _) => CarbonButton.iconOnly(
+        key: ValueKey('signout-${phone.phonePubkey}'),
+        icon: const CarbonIcon(CarbonIcons.trashCan),
+        semanticLabel: 'Checking which devices are still on your account…',
+        focusableWhenDisabled: true,
       ),
-      title: Text(
-        _nameFor(account),
-        overflow: TextOverflow.ellipsis,
-        // A human name is chrome (sans); the id we fall back to is data (mono).
-        style: named != null
-            ? AbTokens.sansStyle(
-                fontSize: AbTokens.fontSm,
-                color: p.textPrimary,
-                fontWeight: FontWeight.w500,
-              )
-            : AbTokens.monoStyle(
-                fontSize: AbTokens.fontSm,
-                color: p.textPrimary,
-              ),
+      (_, final DeviceSummary a) => CarbonButton.iconOnly(
+        key: ValueKey('signout-${phone.phonePubkey}'),
+        icon: const CarbonIcon(CarbonIcons.trashCan),
+        kind: CarbonButtonKind.dangerGhost,
+        semanticLabel:
+            'Sign out — revokes this device on your account, on every '
+            'machine, not just here',
+        onPressed: _busy
+            ? null
+            : () => detached('RemoteAccessPanel', 'device sign-out', () => _signOut(a)),
       ),
-      subtitleMaxLines: 2,
-      subtitle: _subtitle(p),
-      // Icon, not a labelled button: the row's job is to name a device, and a
-      // word-wide action next to a name that can run long is the first thing to
-      // squeeze it. What the glyph costs in explicitness the tooltip and the
-      // confirm both repay — and neither action lands without a confirm.
-      trailing: switch ((accounts, account)) {
-        // Until the account inventory resolves we cannot tell "still signed in"
-        // from "already gone", and the two do different things — so the row
-        // waits rather than firing whichever we guessed.
-        (null, _) => AbTooltip(
-          message: 'Checking which devices are still on your account…',
-          child: AbIconButton(
-            key: ValueKey('signout-${phone.phonePubkey}'),
-            icon: AbIcons.trash,
-            tone: AbIconButtonTone.muted,
-            onTap: null,
-          ),
-        ),
-        (_, final DeviceSummary a) => AbIconButton(
-          key: ValueKey('signout-${phone.phonePubkey}'),
-          icon: AbIcons.trash,
-          tone: AbIconButtonTone.danger,
-          tooltip:
-              'Sign out — revokes this device on your account, on every '
-              'machine, not just here',
-          onTap: _busy ? null : () => _signOut(a),
-        ),
-        _ => AbIconButton(
-          key: ValueKey('forget-${phone.phonePubkey}'),
-          icon: AbIcons.trash,
-          tone: AbIconButtonTone.muted,
-          tooltip:
-              'Forget — this device is no longer on your account; clears the '
-              'record it left behind',
-          onTap: _busy ? null : _forget,
-        ),
-      },
+      _ => CarbonButton.iconOnly(
+        key: ValueKey('forget-${phone.phonePubkey}'),
+        icon: const CarbonIcon(CarbonIcons.trashCan),
+        semanticLabel:
+            'Forget — this device is no longer on your account; clears the '
+            'record it left behind',
+        onPressed: _busy
+            ? null
+            : () => detached('RemoteAccessPanel', 'device forget', _forget),
+      ),
+    };
+
+    return CarbonContainedListRow(
+      title: _nameFor(account),
+      leading: CarbonIcon(_glyphFor(account?.platform)),
+      content: _content(t, named != null, account),
+      actions: [action],
     );
   }
 
-  /// `Pixel 9 · last seen 2 mins ago`, then what that device last said about
-  /// its RAM. The RAM line shows only while the device is live: the figure is
-  /// a snapshot, so once it stops reporting it describes a device nobody can
-  /// see, and the bridge keeps it until it next connects.
-  Widget _subtitle(AbColors p) {
+  /// The name, then `Pixel 9 · last seen 2 mins ago`, then what that device
+  /// last said about its RAM. The RAM line shows only while the device is
+  /// live: the figure is a snapshot, so once it stops reporting it describes a
+  /// device nobody can see, and the bridge keeps it until it next connects.
+  Widget _content(CarbonThemeData t, bool named, DeviceSummary? account) {
     final stats = phone.stats;
-    final style = AbTokens.monoStyle(
-      fontSize: AbTokens.fontXxs,
-      color: p.textMuted,
-    );
+    final helper = t.typography.helper.copyWith(color: t.colors.textSecondary);
     final model = stats?.model;
     final live = stats != null && isLiveReport(stats.reportedAt);
     final usage = live
@@ -685,11 +709,20 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
+          _nameFor(account),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          // A human name is chrome; the id we fall back to is data.
+          style: (named ? t.typography.body : t.typography.code).copyWith(
+            color: t.colors.textPrimary,
+          ),
+        ),
+        Text(
           model == null ? _lastSeen() : '$model · ${_lastSeen()}',
           key: ValueKey('device-seen-${phone.phonePubkey}'),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: style,
+          style: helper,
         ),
         if (usage != null)
           Text(
@@ -697,7 +730,7 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
             key: ValueKey('device-usage-${phone.phonePubkey}'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: style,
+            style: helper,
           ),
       ],
     );
@@ -734,41 +767,10 @@ bool isLiveReport(String? reportedAt, {DateTime? now}) {
 /// Platform strings come from the account record (`DeviceSummary.platform`),
 /// written at provisioning by each client. Unknown falls to the phone glyph:
 /// the roster's overwhelming case is a phone, and a wrong guess here is
-/// cosmetic — the name below it is what identifies the device.
-String _glyphFor(String? platform) => switch (platform?.toLowerCase()) {
-  'macos' || 'windows' || 'linux' => AbIcons.deviceDesktop,
-  _ => AbIcons.deviceMobile,
+/// cosmetic — the name beside it is what identifies the device.
+CarbonIcons _glyphFor(String? platform) => switch (platform?.toLowerCase()) {
+  'macos' || 'windows' || 'linux' => CarbonIcons.laptop,
+  _ => CarbonIcons.mobile,
 };
 
 String _shortId(String id) => id.length > 8 ? id.substring(0, 8) : id;
-
-/// One-line explanation and, where there is one, its single action — the empty
-/// and error bodies, kept compact so the popup doesn't grow a full-screen
-/// empty state.
-class _Note extends StatelessWidget {
-  const _Note({required this.text, required this.color, this.action});
-
-  final String text;
-  final Color color;
-
-  /// Omitted when the state has no remedy the user can act on here.
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          text,
-          style: AbTokens.sansStyle(fontSize: AbTokens.fontXxs, color: color),
-        ),
-        if (action != null) ...[
-          const SizedBox(height: AbTokens.space6),
-          Align(alignment: Alignment.centerLeft, child: action!),
-        ],
-      ],
-    );
-  }
-}

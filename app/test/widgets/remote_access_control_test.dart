@@ -2,6 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:antgrid/design/widgets/ab_state_chip.dart';
+import 'package:antgrid/providers/device_provisioning.dart';
+import 'package:antgrid/services/devices_api.dart';
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/widgets/pulsing_opacity.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/providers/remote_access.dart';
@@ -10,10 +14,13 @@ import 'package:antgrid/widgets/remote_access_control.dart';
 import 'package:antgrid/widgets/remote_access_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+import '../helpers/carbon_guard.dart';
 
 HostControlClient _fakeClient(Map<String, int> calls) {
   var enabled = false;
@@ -60,6 +67,87 @@ Future<void> _pump(
   await tester.pump();
 }
 
+class _Devices extends RemoteDevicesNotifier {
+  final List<String> unpaired = [];
+
+  @override
+  Future<PhonesList> build() async => const PhonesList(
+    phones: [
+      PairedPhoneSummary(
+        phonePubkey: 'pk-1',
+        phoneDeviceId: 'ph-1',
+        pairedAt: 'x',
+        lastSeenAt: 'y',
+      ),
+    ],
+    knownProjects: [],
+  );
+
+  @override
+  Future<void> unpair({required String phonePubkey}) async {
+    unpaired.add(phonePubkey);
+  }
+}
+
+class _Policy extends RemoteAccessPolicyNotifier {
+  @override
+  Future<RemoteAccessPolicy> build() async =>
+      const RemoteAccessPolicy(enabled: true);
+}
+
+class _Reach extends AgentReachPolicyNotifier {
+  @override
+  Future<AgentReachPolicy> build() async => AgentReachPolicy(enabled: true);
+}
+
+/// The control with the roster, account inventory and devices API faked, so the
+/// panel it opens can act on a device. Returns the requests the API saw.
+Future<({List<http.Request> requests, _Devices roster})> _pumpWithDevice(
+  WidgetTester tester,
+) async {
+  final requests = <http.Request>[];
+  final roster = _Devices();
+  final api = DevicesApi(
+    licenseApiUrl: 'http://web.test',
+    cookieProvider: () async => 'session=abc',
+    httpClient: MockClient((req) async {
+      requests.add(req);
+      return http.Response('{}', 200);
+    }),
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        localDeviceUuidProvider.overrideWith((ref) async => null),
+        currentUserProvider.overrideWith(
+          (ref) => CurrentUser(userId: 'u-1', email: 'a@b.test'),
+        ),
+        remoteDevicesProvider.overrideWith(() => roster),
+        remoteAccessPolicyProvider.overrideWith(_Policy.new),
+        agentReachPolicyProvider.overrideWith(_Reach.new),
+        accountDevicesByBridgeIdProvider.overrideWith(
+          (ref) async => {
+            'ph-1': DeviceSummary(
+              id: 'acct-uuid-1',
+              deviceId: 'ph-1',
+              kind: 'app',
+              platform: 'ios',
+              displayName: 'iPhone',
+            ),
+          },
+        ),
+        devicesApiProvider.overrideWithValue(api),
+      ],
+      child: const MaterialApp(
+        home: Scaffold(body: Center(child: RemoteAccessControl())),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+  return (requests: requests, roster: roster);
+}
+
 void main() {
   testWidgets('reports the machine state, and never an action', (tester) async {
     final calls = <String, int>{};
@@ -80,7 +168,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('REMOTE ACCESS'), findsOneWidget);
+    expect(find.text('Remote access'), findsOneWidget);
     expect(find.byKey(const Key('remote-access-switch')), findsOneWidget);
   });
 
@@ -176,5 +264,100 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the open panel renders no Ab widgets', (tester) async {
+    await _pump(tester, () async => _fakeClient(<String, int>{}));
+    await tester.tap(find.byKey(const Key('remote-access-chip')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(RemoteAccessPanel), findsOneWidget);
+    expect(
+      abWidgetsInScope(
+        tester,
+        scope: find.byType(AbCarbonScope).first,
+        allow: const {'AbAgentMark', 'AbCarbonScope'},
+      ),
+      isEmpty,
+    );
+  });
+
+  testWidgets('Escape closes the panel', (
+    tester,
+  ) async {
+    await _pump(tester, () async => _fakeClient(<String, int>{}));
+    await tester.tap(find.byKey(const Key('remote-access-chip')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(RemoteAccessPanel), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(RemoteAccessPanel), findsNothing);
+  });
+
+  testWidgets('signing a device out from the open panel survives the confirm', (
+    tester,
+  ) async {
+    final seen = await _pumpWithDevice(tester);
+    await tester.tap(find.byKey(const Key('remote-access-chip')));
+    await tester.pumpAndSettle();
+
+    // The panel is taller than the 600 test surface and scrolls inside the
+    // popup.
+    await tester.ensureVisible(find.byKey(const ValueKey('signout-pk-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('signout-pk-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign out iPhone?'), findsOneWidget);
+
+    // The confirm is a route under the popup's own tap region: pressing its
+    // button must not read as an outside tap that closes the panel and drops
+    // the revoke with the row.
+    await tester.tap(find.text('Sign out'));
+    await tester.pumpAndSettle();
+
+    expect(seen.requests.map((r) => '${r.method} ${r.url.path}'), [
+      'DELETE /account/devices/acct-uuid-1',
+    ]);
+    expect(seen.roster.unpaired, ['pk-1']);
+    expect(find.byType(RemoteAccessPanel), findsOneWidget);
+  });
+
+  testWidgets('a policy re-read keeps the open panel mounted', (tester) async {
+    await _pump(tester, () async => _fakeClient(<String, int>{}));
+    await tester.tap(find.byKey(const Key('remote-access-chip')));
+    await tester.pump();
+    await tester.pump();
+    final before = tester.state(find.byType(RemoteAccessPanel));
+
+    ProviderScope.containerOf(
+      tester.element(find.byType(RemoteAccessControl)),
+    ).invalidate(remoteAccessPolicyProvider);
+    await tester.pump();
+    // The chip pulses while the read is in flight, so the flip did happen.
+    expect(find.byType(PulsingOpacity), findsOneWidget);
+    await tester.pump();
+    await tester.pump();
+
+    // A remount would reset the roster's scroll and pull focus back to the
+    // main switch on every flip, Retry and confirm.
+    expect(tester.state(find.byType(RemoteAccessPanel)), same(before));
+  });
+
+  testWidgets('a tap outside the panel still closes it', (tester) async {
+    await _pump(tester, () async => _fakeClient(<String, int>{}));
+    await tester.tap(find.byKey(const Key('remote-access-chip')));
+    await tester.pump();
+    await tester.pump();
+
+    await tester.tapAt(const Offset(5, 590));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byType(RemoteAccessPanel), findsNothing);
   });
 }
