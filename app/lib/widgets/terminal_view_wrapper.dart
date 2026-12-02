@@ -12,11 +12,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/ab_icons.dart';
 import '../design/ab_tokens.dart';
 import '../design/ab_colors.dart';
 import '../design/ansi_palette.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/terminal_models.dart';
 import '../models/ab_message.dart';
 import '../project/project_session.dart';
@@ -182,7 +181,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       this,
       widget.tab.terminalId,
       onCopied: () {
-        if (mounted) showAbToast(context, 'Copied');
+        if (mounted) showAppToast(context, 'Copied', kind: ToastKind.success);
       },
     );
   }
@@ -207,7 +206,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       terminalId,
       programCopies: !_historyOpen && !_presentation.selecting,
       onCopied: () {
-        if (mounted) showAbToast(context, 'Copied');
+        if (mounted) showAppToast(context, 'Copied', kind: ToastKind.success);
       },
     );
     detached('TerminalView', 'host clipboard copy failed', () async {
@@ -218,9 +217,10 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
           terminalId == widget.tab.terminalId &&
           _appForeground &&
           _focusScope.hasFocus) {
-        showAbToast(
+        showAppToast(
           context,
           copied ? 'Copied' : 'Host clipboard could not be copied',
+          kind: copied ? ToastKind.success : ToastKind.error,
         );
       }
     });
@@ -261,7 +261,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
           : null,
       programCopies: !_historyOpen && !_presentation.selecting,
       onCopied: () {
-        if (mounted) showAbToast(context, 'Copied');
+        if (mounted) showAppToast(context, 'Copied', kind: ToastKind.success);
       },
     );
   }
@@ -550,9 +550,9 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     }
     if (copied) {
       _returnToLive();
-      showAbToast(context, 'Copied');
+      showAppToast(context, 'Copied', kind: ToastKind.success);
     } else {
-      showAbToast(context, 'Copy failed. Try again.');
+      showAppToast(context, 'Copy failed. Try again.', kind: ToastKind.error);
     }
   }
 
@@ -700,14 +700,22 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       grid.rows,
     );
     if (!sent) {
-      showAbToast(context, 'Unable to take control. Try again when connected.');
+      showAppToast(
+        context,
+        'Unable to take control. Try again when connected.',
+        kind: ToastKind.error,
+      );
       return;
     }
     setState(() {
       _takeoverTimer = Timer(const Duration(seconds: 5), () {
         if (!mounted) return;
         setState(_cancelTakeover);
-        showAbToast(context, 'Taking control timed out. Please try again.');
+        showAppToast(
+          context,
+          'Taking control timed out. Please try again.',
+          kind: ToastKind.error,
+        );
       });
     });
   }
@@ -859,7 +867,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   /// focused-* provider: the file has to be staged into the tree the terminal
   /// writes to, and focus can move during a multi-second upload.
   late final TerminalAttachmentUploader _uploader;
-  AbToaster? _attachmentToaster;
+  AppToaster? _attachmentToaster;
   UploadTarget? _pickerTarget;
   String? _pickerTerminalId;
 
@@ -869,7 +877,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   late ValueNotifier<AttachProgress?> _board;
 
   Future<void> _pickAndUpload() async {
-    _attachmentToaster = AbToaster.maybeOf(context);
+    _attachmentToaster = AppToaster.maybeOf(context);
     _pickerTarget = UploadTarget(
       _container,
       widget.terminalService.session.projectId,
@@ -885,7 +893,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
           onPicked: (picked) =>
               uploader.attach(bytes: picked.bytes, fileName: picked.name),
           onError: (message) =>
-              toaster?.show(AbToast(icon: AbIcons.warning, title: message)),
+              toaster?.show(AppToast(kind: ToastKind.error, title: message)),
         ),
       );
     } finally {
@@ -897,7 +905,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   TerminalAttachmentUploader _createUploader({
     UploadTarget? fixedTarget,
     String? fixedTerminalId,
-    AbToaster? toaster,
+    AppToaster? toaster,
   }) {
     UploadService? activeUploadService;
     String? uploadTerminalId;
@@ -953,10 +961,10 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       },
       onError: (message) {
         if (mounted) {
-          showAbToast(context, message);
+          showAppToast(context, message, kind: ToastKind.error);
         } else {
           (toaster ?? _attachmentToaster)?.show(
-            AbToast(icon: AbIcons.warning, title: message),
+            AppToast(kind: ToastKind.error, title: message),
           );
         }
       },
@@ -1647,7 +1655,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
           terminalService.checkoutId,
         ),
         fixedTerminalId: terminalId,
-        toaster: AbToaster.maybeOf(context),
+        toaster: AppToaster.maybeOf(context),
       );
       try {
         final files = await readFiles();
@@ -1910,7 +1918,9 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
                       _dropAttach(bytes: picked.bytes, fileName: picked.name),
                   busy: attach != null,
                   onError: (m) {
-                    if (mounted) showAbToast(context, m);
+                    if (mounted) {
+                      showAppToast(context, m, kind: ToastKind.error);
+                    }
                   },
                 ),
               if (attach != null) ...[
@@ -2246,7 +2256,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
         accepting: true,
         attach: _dropAttach,
         onError: (m) {
-          if (mounted) showAbToast(context, m);
+          if (mounted) showAppToast(context, m, kind: ToastKind.error);
         },
         child: ColoredBox(
           color: context.antgrid.bgDeepest,
@@ -2792,7 +2802,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
           _dropAttach(bytes: picked.bytes, fileName: picked.name),
       uploadBusy: uploadBusy,
       onUploadError: (m) {
-        if (mounted) showAbToast(context, m);
+        if (mounted) showAppToast(context, m, kind: ToastKind.error);
       },
       onSendInput: _typeIntoTerminal,
       onZoomOut: () => _stepZoom(-0.1),

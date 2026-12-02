@@ -4,7 +4,7 @@ import '../ab_colors.dart';
 import '../ab_tokens.dart';
 import 'ab_focus_ring.dart';
 import 'ab_icon.dart';
-import 'ab_toast.dart';
+import '../app_toast.dart';
 import 'ab_tooltip.dart';
 import 'ab_touch_sizing.dart';
 
@@ -174,7 +174,7 @@ class _SegmentCellState<T> extends State<_SegmentCell<T>> {
       if (onDisabledTap != null) {
         onDisabledTap(s);
       } else if (s.disabledReason != null) {
-        showAbToast(context, s.disabledReason!);
+        showAppToast(context, s.disabledReason!);
       }
       return;
     }

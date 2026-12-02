@@ -147,7 +147,7 @@ Future<void> _pumpPane(
         if (board != null) terminalAttachBoardProvider.overrideWithValue(board),
       ],
       child: MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         theme:
             (brightness == Brightness.dark
                     ? ThemeData.dark()

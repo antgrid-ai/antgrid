@@ -19,7 +19,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/widgets/ab_toast.dart';
+import 'package:antgrid/design/app_toast.dart';
 import 'package:antgrid/models/ab_message.dart'
     show NotificationPushMessage, TerminalNotificationMessage;
 import 'package:antgrid/models/session_target.dart';
@@ -81,7 +81,7 @@ void main() {
     overrides: overrides,
     child: MaterialApp(
       theme: buildAbTheme(),
-      builder: abToastHostBuilder,
+      builder: appToastHostBuilder,
       home: const MediaQuery(
         data: MediaQueryData(size: Size(1200, 800)),
         child: AppShell(),
@@ -218,7 +218,7 @@ void main() {
       expect(find.text('Build finished'), findsOneWidget);
       expect(find.text('✅ Tests pass'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
-      clearAbToasts(tester.element(find.byType(AppShell)));
+      clearAppToasts(tester.element(find.byType(AppShell)));
     },
   );
 }

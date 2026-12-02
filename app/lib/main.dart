@@ -20,7 +20,7 @@ import 'design/ab_colors.dart';
 import 'design/ab_text_density.dart';
 import 'design/ab_theme.dart';
 import 'design/theme_presets.dart';
-import 'design/widgets/ab_toast.dart';
+import 'design/app_toast.dart';
 import 'launcher/host_teardown.dart';
 import 'project/limits.dart';
 import 'project/perf_recorder.dart';
@@ -683,7 +683,7 @@ class AbApp extends ConsumerWidget {
                 // Inside the console so a card never covers its command
                 // field, around the demo frame so its title bar shares the
                 // app's one stack.
-                child: AbToastHost(
+                child: AppToastHost(
                   toaster: ref.watch(appToasterProvider),
                   child: DemoFrame(child: child!),
                 ),

@@ -2,7 +2,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../models/agent_work_status.dart';
 import '../../models/memory.dart';
 import '../../providers/providers.dart';
@@ -196,10 +196,11 @@ class _MemoryRestartSheetState extends ConsumerState<MemoryRestartSheet> {
         .where((r) => r.outcome == _Outcome.restarted)
         .length;
     final noops = _results.length - restarted;
-    showAbToast(
+    showAppToast(
       context,
       '${restarted == 1 ? 'Restarted 1 session.' : 'Restarted $restarted sessions.'}'
       '${noops > 0 ? ' $noops already had Memory.' : ''}',
+      kind: ToastKind.success,
     );
     Navigator.of(context).pop();
   }

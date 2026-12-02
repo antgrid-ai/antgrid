@@ -140,7 +140,7 @@ void main() {
         overrides: [memoryRequestProvider(_target).overrideWithValue(request)],
         child: MaterialApp(
           theme: buildAbTheme(),
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: body,
         ),
       ),
@@ -603,7 +603,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: buildAbTheme(),
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: Scaffold(
             body: AbCarbonScope(
               child: MemoryDetailPane(

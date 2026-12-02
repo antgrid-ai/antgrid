@@ -9,7 +9,7 @@ import '../design/ab_carbon.dart';
 import '../design/ab_colors.dart' show AbColors;
 import '../design/ab_theme.dart' show paletteFor;
 import '../design/theme_presets.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/pending_nav.dart';
 import '../models/settings_section.dart';
 import '../providers/agent_transport.dart';
@@ -136,7 +136,7 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
       case DeleteAccountResult.ok:
         // Full local teardown + provider invalidation; the root re-renders in
         // its signed-out state (sign-in screen on mobile).
-        await hardSignOutFromUi(ref.container, AbToaster.maybeOf(scoped));
+        await hardSignOutFromUi(ref.container, AppToaster.maybeOf(scoped));
       case DeleteAccountResult.blockedBySubscription:
         final go = await showCarbonConfirm(
           scoped,
@@ -177,9 +177,10 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
         if (!mounted) return;
         if (go) await openAccountInBrowser(ref.container);
       case DeleteAccountResult.error:
-        showAbToast(
+        showAppToast(
           scoped,
           'Could not delete account. Check your connection and try again.',
+          kind: ToastKind.error,
           clearPrevious: true,
         );
     }

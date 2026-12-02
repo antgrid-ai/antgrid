@@ -27,7 +27,7 @@ import '../models/ab_message.dart';
 import '../models/terminal_history_model.dart';
 import '../services/terminal_clipboard_coordinator.dart';
 import '../util/detached.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import 'carbon_empty_state.dart';
 import 'carbon_pane_surface.dart';
 import 'terminal_history_scrollbar.dart';
@@ -355,7 +355,11 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     );
     if (!mounted || generation != _selectionGeneration) return;
     if (copied) _selectionController.clear();
-    showAbToast(context, copied ? 'Copied' : 'Copy failed. Try again.');
+    showAppToast(
+      context,
+      copied ? 'Copied' : 'Copy failed. Try again.',
+      kind: copied ? ToastKind.success : ToastKind.error,
+    );
   }
 
   int? _measuredCols;

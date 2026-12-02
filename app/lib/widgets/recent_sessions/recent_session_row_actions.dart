@@ -83,7 +83,7 @@ void deleteRecentSessionWithConfirm(
   BuildContext context,
   ProviderContainer container,
   RecentSessionRow row, {
-  SessionDeleteDialogs dialogs = abSessionDeleteDialogs,
+  SessionDeleteDialogs dialogs = carbonSessionDeleteDialogs,
   VoidCallback? onDeleted,
 }) => detached(
   'RecentSessionRow',

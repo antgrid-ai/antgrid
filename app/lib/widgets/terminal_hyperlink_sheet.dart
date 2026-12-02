@@ -29,6 +29,7 @@ Future<bool> showTerminalHyperlinkSheet(
 ) async {
   final confirmed = await showCarbonModal<bool>(
     context,
+    presentation: const CarbonModalPresentation.centered(),
     builder: (_) =>
         AbCarbonScope(child: _TerminalHyperlinkConfirm(target: target)),
   );

@@ -9,7 +9,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/widgets/ab_agent_mark.dart';
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../launcher/host_control_client.dart' show HostControlException;
 import '../../models/agent_descriptor.dart';
 import '../../providers/agent_catalog.dart';
@@ -370,13 +370,14 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       // can't act on; either beats the raw exception the generic arm prints.
       // No navigation — the user stays here with the form intact.
       if (mounted && !_endedByCancel) {
-        showAbToast(
+        showAppToast(
           context,
           sessionRefusalCopy(
             e.errorCode,
             e.message,
             'Could not start the session.',
           ),
+          kind: ToastKind.error,
           duration: const Duration(seconds: 8),
         );
       }
@@ -387,18 +388,20 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       // instead would print the exception's type and code as if they were
       // part of the sentence.
       if (mounted && !_endedByCancel) {
-        showAbToast(
+        showAppToast(
           context,
           sessionRefusalCopy(e.code, e.message, 'Could not switch branch.'),
+          kind: ToastKind.error,
           duration: const Duration(seconds: 8),
         );
       }
     } on RpcException catch (e) {
       // Same refusal, over the remote control plane.
       if (mounted && !_endedByCancel) {
-        showAbToast(
+        showAppToast(
           context,
           sessionRefusalCopy(e.code, e.message, 'Could not switch branch.'),
+          kind: ToastKind.error,
           duration: const Duration(seconds: 8),
         );
       }
@@ -411,9 +414,10 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
           'session start failed',
           fields: {'error': '$e', 'stack': '$stack'},
         );
-        showAbToast(
+        showAppToast(
           context,
           'Couldn’t start the session. Check the selected agent and try again.',
+          kind: ToastKind.error,
           duration: const Duration(seconds: 8),
         );
       }
@@ -442,9 +446,15 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
         .takeAbort();
     if (abort == null) return;
     _reportedAbort = abort;
-    showAbToast(
+    showAppToast(
       context,
       _abortCopy(abort),
+      kind: switch (abort.reason) {
+        NewSessionStartAbortReason.cancelled =>
+          abort.branchSwitchedTo == null ? ToastKind.info : ToastKind.warning,
+        NewSessionStartAbortReason.startedAfterSwitch => ToastKind.info,
+        _ => ToastKind.error,
+      },
       // A cancel the user asked for is a confirmation, not something to read —
       // unless it also has to account for a checkout it could not take back.
       duration:

@@ -2,7 +2,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../launcher/host_control_client.dart';
 import '../../providers/first_run.dart';
 import '../../providers/remote_access.dart';
@@ -43,7 +43,7 @@ class RemoteAccessNudgeBanner extends ConsumerWidget {
       // misses enables performed while no nudge renders, so it lives in
       // confirmAndEnableRemoteAccess — the flow every enable routes through.)
       if (next is AsyncError && prev is! AsyncError) {
-        showAbToast(context, 'Could not update remote access. Try again.');
+        showAppToast(context, 'Could not update remote access. Try again.', kind: ToastKind.error);
       }
     });
 

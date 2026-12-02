@@ -95,7 +95,7 @@ Future<void> _mount(
       ],
       child: MaterialApp(
         theme: buildAbTheme(),
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: home,
       ),
     ),

@@ -4,8 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:push/push.dart';
 
-import '../design/ab_icons.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/ab_message.dart';
 import '../models/handler_state.dart' show HandlerEscalation;
 import '../navigation/notification_route.dart';
@@ -294,8 +293,8 @@ class _AgentNotificationSurfacerState
     NotificationRoute? route,
   }) {
     if (shouldShowInAppToast(_lifecycle)) {
-      // Gate the tap target on the route RESOLVING: a card that opens nothing
-      // is worse than a plain one. The OS payload is re-resolved at tap time instead.
+      // Gate the Open action on the route RESOLVING: an action that opens
+      // nothing is worse than none. The OS payload is re-resolved at tap time instead.
       final destination = route == null
           ? null
           : resolveNotificationRoute(
@@ -304,9 +303,9 @@ class _AgentNotificationSurfacerState
               localDeviceUuid: ref.read(localDeviceUuidProvider).value,
             );
       if (destination == null) {
-        showAbToastOverlay(
+        showAppToastOverlay(
           context,
-          toast: AbToast(icon: AbIcons.bell, title: title, description: body),
+          toast: AppToast(title: title, subtitle: body),
         );
         return;
       }
@@ -314,13 +313,13 @@ class _AgentNotificationSurfacerState
       // State's `context` getter would throw then; the element says unmounted.
       final container = ref.container;
       final toastContext = context;
-      showAbToastOverlay(
+      showAppToastOverlay(
         context,
-        toast: AbToast(
-          icon: AbIcons.bell,
+        toast: AppToast(
           title: title,
-          description: body,
-          onTap: () => detached(
+          subtitle: body,
+          actionLabel: 'Open',
+          onAction: () => detached(
             'AgentNotificationSurfacer',
             'notification route failed',
             () => applyNotificationRoute(toastContext, container, route!),

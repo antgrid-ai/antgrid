@@ -12,7 +12,7 @@ import 'package:webview_all/webview_all.dart';
 
 import '../analytics/events.dart';
 import '../design/ab_carbon.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/preview_models.dart';
 import '../models/workspace_view.dart';
 import '../navigation/back_intent.dart';
@@ -665,7 +665,7 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
 
       final target = parsePreviewTarget(trimmed);
       if (target == null) {
-        showAbToast(
+        showAppToast(
           context,
           'Enter a port (e.g. 3000) or a link like localhost:3000/path',
         );
@@ -778,7 +778,7 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
     // page inside the demo. Decline in the same words every other demo refusal
     // uses instead.
     if (ref.read(demoModeProvider)) {
-      showAbToast(context, kDemoRefusalText);
+      showAppToast(context, kDemoRefusalText);
       return;
     }
     try {
@@ -819,7 +819,11 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
         fields: {'port': port, 'error': '$e'},
       );
       if (!mounted) return;
-      showAbToast(context, "Couldn't open a preview on port $port. Try again.");
+      showAppToast(
+        context,
+        "Couldn't open a preview on port $port. Try again.",
+        kind: ToastKind.error,
+      );
     }
   }
 
@@ -881,7 +885,17 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
             'by it',
       PreviewClearStatus.refused || null => null,
     };
-    if (message != null) showAbToast(context, message);
+    if (message != null) {
+      showAppToast(
+        context,
+        message,
+        kind: switch (outcome.status) {
+          PreviewClearStatus.cleared => ToastKind.success,
+          PreviewClearStatus.partial => ToastKind.warning,
+          _ => ToastKind.error,
+        },
+      );
+    }
   }
 
   void _onSiteDataWiped() {
@@ -905,7 +919,7 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
     // The clear covers the whole profile, so a clear from inside the demo
     // would wipe the user's real preview logins.
     if (ref.read(demoModeProvider)) {
-      showAbToast(context, kDemoRefusalText);
+      showAppToast(context, kDemoRefusalText);
       return;
     }
     final scoped = _scopeKey.currentContext;
@@ -923,7 +937,7 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
     if (!ok || !mounted) return;
     final status = await _siteData.clearManually();
     if (!mounted) return;
-    showAbToast(
+    showAppToast(
       context,
       switch (status) {
         PreviewClearStatus.cleared => 'Preview site data cleared',
@@ -931,6 +945,12 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
           'Preview site data partly cleared: this device keeps some of it',
         PreviewClearStatus.failed => "Couldn't clear preview site data",
         PreviewClearStatus.refused => kDemoRefusalText,
+      },
+      kind: switch (status) {
+        PreviewClearStatus.cleared => ToastKind.success,
+        PreviewClearStatus.partial => ToastKind.warning,
+        PreviewClearStatus.failed => ToastKind.error,
+        PreviewClearStatus.refused => ToastKind.info,
       },
     );
   }
@@ -1080,9 +1100,10 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
                     drawController,
                     onError: (reason) {
                       if (mounted) {
-                        showAbToast(
+                        showAppToast(
                           context,
                           'Could not capture the preview: $reason',
+                          kind: ToastKind.error,
                         );
                       }
                     },
@@ -1786,7 +1807,9 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
 
   Future<void> _copyToClipboard(String text, [String? confirm]) async {
     await Clipboard.setData(ClipboardData(text: text));
-    if (confirm != null && mounted) showAbToast(context, confirm);
+    if (confirm != null && mounted) {
+      showAppToast(context, confirm, kind: ToastKind.success);
+    }
   }
 
   /// Opens a link/image address found by the content script — routed through

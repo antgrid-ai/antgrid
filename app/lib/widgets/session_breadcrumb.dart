@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../demo/demo_identity.dart'
     show isDemoEntryId, kDemoBaseName, kDemoDisplayName;
 import '../design/ab_carbon.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../design/widgets/pulsing_opacity.dart';
 import '../models/session_entry.dart';
 import '../providers/agent_transport.dart';
@@ -221,9 +221,10 @@ class SessionBranchPill extends ConsumerWidget {
             detached('WindowTitleBar', 'copy branch name', () async {
               await Clipboard.setData(ClipboardData(text: gitBranch));
               if (!context.mounted) return;
-              showAbToast(
+              showAppToast(
                 context,
                 'Copied "$gitBranch"',
+                kind: ToastKind.success,
                 duration: const Duration(seconds: 2),
               );
             }),
@@ -322,7 +323,7 @@ class _EditableSessionLeafState extends ConsumerState<EditableSessionLeaf> {
     // never happened.
     void report(String reason) {
       if (mounted) {
-        showAbToast(context, "Couldn't rename the session — $reason");
+        showAppToast(context, "Couldn't rename the session — $reason", kind: ToastKind.error);
       }
     }
 

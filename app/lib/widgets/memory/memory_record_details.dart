@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/ab_carbon.dart';
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../models/memory.dart';
 import '../../providers/account_machines.dart';
 import 'memory_detail_pane.dart';
@@ -70,7 +70,7 @@ class _MemoryRecordDetailsState extends ConsumerState<MemoryRecordDetails> {
                     onSaved: (id) => setState(() => _id = id),
                     onForgotten: () => Navigator.of(context).pop(),
                     onGone: () {
-                      showAbToast(context, 'This memory was forgotten.');
+                      showAppToast(context, 'This memory was forgotten.');
                       Navigator.of(context).pop();
                     },
                   ),

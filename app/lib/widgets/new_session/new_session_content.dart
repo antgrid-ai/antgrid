@@ -8,7 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../constants/breakpoints.dart';
 import '../../design/ab_carbon.dart';
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
 import '../../providers/projects.dart';
@@ -257,9 +257,10 @@ class NewSessionContent extends ConsumerWidget {
       id = await openFolderPicker(container, select: false);
     } catch (e) {
       if (context.mounted) {
-        showAbToast(
+        showAppToast(
           context,
           "Couldn't open the folder. ${caughtErrorCopy(e, 'Try again.')}",
+          kind: ToastKind.error,
         );
       }
       return;

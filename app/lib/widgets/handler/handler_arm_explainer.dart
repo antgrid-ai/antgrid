@@ -4,8 +4,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../design/ab_icons.dart';
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../models/handler_state.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/agent_transport.dart';
@@ -730,6 +729,10 @@ void _reportArmFailure(
   container
       .read(appToasterProvider)
       .show(
-        AbToast(icon: AbIcons.warning, title: title, description: description),
+        AppToast(
+          kind: ToastKind.warning,
+          title: title,
+          subtitle: description,
+        ),
       );
 }

@@ -10,7 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../constants/breakpoints.dart';
 import '../demo/demo_identity.dart' show kDemoEntryLabel, kDemoMachineName;
 import '../design/ab_carbon.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/memory.dart';
 import '../providers/account_machines.dart';
 import '../providers/control_plane.dart'
@@ -369,7 +369,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
 
   Future<void> _repair({required bool announce}) async {
     final ok = await sendMutation({'op': 'repair'});
-    if (ok && announce && mounted) showAbToast(context, 'Search rebuilt');
+    if (ok && announce && mounted) showAppToast(context, 'Search rebuilt', kind: ToastKind.success);
   }
 
   Future<void> _turnOn() async {
@@ -518,7 +518,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
       _pinned = false;
     });
     ref.invalidate(memoryStatusProvider(_target));
-    showAbToast(context, 'This memory was forgotten.');
+    showAppToast(context, 'This memory was forgotten.');
   }
 
   Future<void> _showMemory(MemoryFailure failure, {required bool wide}) async {

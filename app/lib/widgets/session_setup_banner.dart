@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/session_entry.dart';
 import '../models/terminal_models.dart';
 import '../providers/agent_transport.dart';
@@ -522,9 +522,10 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
           // has logged it either way, and a refusal narrated over a DIFFERENT
           // session's banner reads as that session having failed.
           if (container.read(activeSessionIdProvider) != sessionId) return;
-          showAbToast(
+          showAppToast(
             context,
             '${sessionSetupFailureCopy(verb)} — ${result.error}',
+            kind: ToastKind.error,
           );
         } finally {
           ui.setActing(sessionId, null);

@@ -76,7 +76,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: const Scaffold(body: PreviewScreen()),
         ),
       ),
@@ -167,7 +167,7 @@ void main() {
       UncontrolledProviderScope(
         container: rig.container,
         child: MaterialApp(
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: const Scaffold(body: PreviewScreen()),
         ),
       ),

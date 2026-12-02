@@ -3,8 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show remoteCommandOutcomeUnknownMessage;
 
-import '../design/widgets/ab_confirm_dialog.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../services/sessions_service.dart';
 import 'ab_status_helpers.dart' show sessionRefusalCopy;
 import 'carbon_confirm.dart';
@@ -43,39 +42,6 @@ abstract class SessionDeleteDialogs {
   });
 }
 
-class _AbSessionDeleteDialogs extends SessionDeleteDialogs {
-  const _AbSessionDeleteDialogs();
-
-  @override
-  Future<bool> confirm(
-    BuildContext context, {
-    required String title,
-    required String body,
-  }) => AbConfirmDialog.show(
-    context: context,
-    title: title,
-    body: body,
-    confirmLabel: 'Delete',
-    destructive: true,
-  );
-
-  @override
-  Future<({bool confirmed, bool optionSelected})> confirmWithOption(
-    BuildContext context, {
-    required String title,
-    required String body,
-    required String confirmLabel,
-    String? optionLabel,
-  }) => AbConfirmDialog.showWithOption(
-    context: context,
-    title: title,
-    body: body,
-    confirmLabel: confirmLabel,
-    destructive: true,
-    optionLabel: optionLabel,
-  );
-}
-
 class _CarbonSessionDeleteDialogs extends SessionDeleteDialogs {
   const _CarbonSessionDeleteDialogs();
 
@@ -103,7 +69,7 @@ class _CarbonSessionDeleteDialogs extends SessionDeleteDialogs {
     // Outside the builder: the modal route rebuilds it on any size, inset or
     // theme change, and a choice held inside would silently reset.
     var optionSelected = false;
-    final result = await showCarbonModal<({bool confirmed, bool optionSelected})>(
+    final result = await showCarbonConfirmModal<({bool confirmed, bool optionSelected})>(
       context,
       builder: (modalContext) {
         // The whole modal rebuilds with the checkbox: its actions sit outside
@@ -156,7 +122,6 @@ class _CarbonSessionDeleteDialogs extends SessionDeleteDialogs {
   }
 }
 
-const SessionDeleteDialogs abSessionDeleteDialogs = _AbSessionDeleteDialogs();
 const SessionDeleteDialogs carbonSessionDeleteDialogs =
     _CarbonSessionDeleteDialogs();
 
@@ -195,7 +160,7 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
   required SessionDeleter delete,
   bool sharedWorkspace = false,
   void Function(bool inFlight)? onInFlight,
-  SessionDeleteDialogs dialogs = abSessionDeleteDialogs,
+  SessionDeleteDialogs dialogs = carbonSessionDeleteDialogs,
 }) async {
   final (String title, String consequence) = switch (checkoutKind) {
     'main' => ('Delete session?', sharedBody),
@@ -237,7 +202,11 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
     onInFlight?.call(false);
     final result = _resultFor(ack);
     if (result == SessionDeleteResult.outcomeUnknown && context.mounted) {
-      showAbToast(context, remoteCommandOutcomeUnknownMessage);
+      showAppToast(
+        context,
+        remoteCommandOutcomeUnknownMessage,
+        kind: ToastKind.error,
+      );
     }
     return result;
   } on SessionOperationException catch (error) {
@@ -290,7 +259,11 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
     onInFlight?.call(false);
     final result = _resultFor(ack);
     if (result == SessionDeleteResult.outcomeUnknown && context.mounted) {
-      showAbToast(context, remoteCommandOutcomeUnknownMessage);
+      showAppToast(
+        context,
+        remoteCommandOutcomeUnknownMessage,
+        kind: ToastKind.error,
+      );
     }
     return result;
   } on SessionOperationException catch (error) {
@@ -313,8 +286,9 @@ SessionDeleteResult _resultFor(SessionDeleteAck ack) => switch (ack) {
 /// here: the analyzer recognises only the literal form, and folding the check
 /// into this helper turns a checked lint into an unchecked convention.
 void _report(BuildContext context, String? code, String? message) {
-  showAbToast(
+  showAppToast(
     context,
     sessionRefusalCopy(code, message, 'Could not delete the session'),
+    kind: ToastKind.error,
   );
 }

@@ -7,11 +7,11 @@ import '../design/ab_colors.dart';
 import '../design/ab_icons.dart';
 import '../design/ab_tokens.dart';
 import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_confirm_dialog.dart';
+import 'carbon_confirm.dart';
 import '../design/widgets/ab_icon.dart';
 import '../design/widgets/ab_icon_button.dart';
 import '../design/widgets/ab_list_row.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../design/widgets/ab_switch.dart';
 import '../design/widgets/ab_tooltip.dart';
 import '../design/widgets/pulsing_opacity.dart';
@@ -73,8 +73,8 @@ Future<void> confirmAndEnableRemoteAccess(
 ) async {
   final container = ref.container;
   final notifier = ref.read(remoteAccessPolicyProvider.notifier);
-  final ok = await AbConfirmDialog.show(
-    context: context,
+  final ok = await showCarbonConfirm(
+    context,
     title: 'Turn on remote access?',
     body:
         'Every device signed in to your account will be able to open and '
@@ -221,7 +221,11 @@ class _AgentReachRow extends ConsumerWidget {
       next,
     ) {
       if (next is AsyncError && prev is! AsyncError) {
-        showAbToast(context, 'Could not update agent reach. Try again.');
+        showAppToast(
+          context,
+          'Could not update agent reach. Try again.',
+          kind: ToastKind.error,
+        );
       }
     });
     final async = ref.watch(agentReachPolicyProvider);
@@ -283,7 +287,11 @@ class _BusGrantsSection extends ConsumerWidget {
 
   Future<void> _set(BuildContext context, Future<bool> change) async {
     if (!await change && context.mounted) {
-      showAbToast(context, 'Could not update agent control. Try again.');
+      showAppToast(
+        context,
+        'Could not update agent control. Try again.',
+        kind: ToastKind.error,
+      );
     }
   }
 
@@ -547,14 +555,14 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
     final devices = ref.read(devicesApiProvider);
     final roster = ref.read(remoteDevicesProvider.notifier);
     final name = _nameFor(account);
-    final ok = await AbConfirmDialog.show(
-      context: context,
+    final ok = await showCarbonConfirm(
+      context,
       title: 'Sign out $name?',
       body:
           'It loses access to every machine on your account, not just this '
           'one, until you sign in on it again.',
       confirmLabel: 'Sign out',
-      destructive: true,
+      danger: true,
     );
     if (!ok || !mounted) return;
 
@@ -564,7 +572,11 @@ class _DeviceRowState extends ConsumerState<_DeviceRow> {
     if (!mounted) return;
     setState(() => _busy = false);
     if (!revoked) {
-      showAbToast(context, "Couldn't sign $name out. It still has access.");
+      showAppToast(
+        context,
+        "Couldn't sign $name out. It still has access.",
+        kind: ToastKind.error,
+      );
     }
   }
 

@@ -1,11 +1,34 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
+import '../design/ab_carbon.dart';
+
+/// Presents a confirmation modal as a centred card on every form factor.
+///
+/// A confirm is a question, not a form: the adaptive default goes full screen
+/// on a phone, which makes "Delete?" feel like a destination. [builder] always
+/// runs under a Carbon theme: when the presenting [context] sits outside any
+/// [AbCarbonScope] (the modal route would otherwise fall back to Carbon White
+/// compact), the modal gets its own.
+Future<T?> showCarbonConfirmModal<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+}) {
+  final scoped = CarbonTheme.listenableOf(context) != null;
+  return showCarbonModal<T>(
+    context,
+    presentation: const CarbonModalPresentation.centered(),
+    builder: scoped
+        ? builder
+        : (modalContext) =>
+              AbCarbonScope(child: Builder(builder: builder)),
+  );
+}
+
 /// Asks a yes/no question in a Carbon confirmation modal; dismissing it any
 /// other way answers no.
 ///
-/// [context] must sit under a Carbon scope. A [danger] confirmation opens on
-/// Cancel, the safe choice.
+/// A [danger] confirmation opens on Cancel, the safe choice.
 Future<bool> showCarbonConfirm(
   BuildContext context, {
   required String title,
@@ -14,7 +37,7 @@ Future<bool> showCarbonConfirm(
   String cancelLabel = 'Cancel',
   bool danger = false,
 }) async {
-  final confirmed = await showCarbonModal<bool>(
+  final confirmed = await showCarbonConfirmModal<bool>(
     context,
     builder: (modalContext) {
       final t = CarbonTheme.of(modalContext);

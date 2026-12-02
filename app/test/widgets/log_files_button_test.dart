@@ -10,7 +10,7 @@ Future<void> _pump(WidgetTester tester, LogFilesButton button) =>
     tester.pumpWidget(
       MaterialApp(
         theme: buildAbTheme(),
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: Scaffold(body: Center(child: button)),
       ),
     );

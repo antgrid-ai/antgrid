@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../design/widgets/ab_icon.dart';
 import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 
 import '../constants/breakpoints.dart';
 import '../design/ab_icons.dart';
@@ -49,9 +49,10 @@ Future<String?> showSendToAgentComment({
 }
 
 void showSentToAgentToast(BuildContext context) {
-  showAbToast(
+  showAppToast(
     context,
     'Sent to agent',
+    kind: ToastKind.success,
     duration: const Duration(milliseconds: 1500),
   );
 }
@@ -63,7 +64,11 @@ void showSentToAgentToast(BuildContext context) {
 /// owes the same sentence, or the same failure reads differently depending on
 /// where it happened.
 void showSendRefusedToast(BuildContext context) {
-  showAbToast(context, "couldn't send — the session is reconnecting");
+  showAppToast(
+    context,
+    "couldn't send — the session is reconnecting",
+    kind: ToastKind.error,
+  );
 }
 
 Future<String?> _showBottomSheet(

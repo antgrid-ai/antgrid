@@ -86,7 +86,7 @@ Widget _host(
     theme: ThemeData.dark().copyWith(
       extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
     ),
-    builder: abToastHostBuilder,
+    builder: appToastHostBuilder,
     home: Scaffold(
       body: Align(
         alignment: Alignment.topLeft,

@@ -88,7 +88,7 @@ Future<({BuildContext context, ProviderContainer container})> _pump(
         ...extraOverrides,
       ],
       child: MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: Scaffold(
           body: Consumer(
             builder: (context, ref, _) {

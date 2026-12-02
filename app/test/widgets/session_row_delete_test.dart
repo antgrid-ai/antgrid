@@ -61,7 +61,7 @@ void main() {
       UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: AbCarbonScope(child: Scaffold(
             body: SessionRow(entryId: _projectId, session: _isolated),
           )),

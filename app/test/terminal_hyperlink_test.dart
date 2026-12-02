@@ -156,7 +156,7 @@ void main() {
       late BuildContext captured;
       await tester.pumpWidget(
         MaterialApp(
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: Scaffold(
             body: Builder(
               builder: (context) {
@@ -404,7 +404,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: ThemeData(brightness: brightness),
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: Scaffold(
             body: Builder(
               builder: (context) => ElevatedButton(

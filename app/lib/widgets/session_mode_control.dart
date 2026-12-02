@@ -2,7 +2,8 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/widgets/ab_confirm_dialog.dart';
+import 'carbon_confirm.dart';
+import '../design/app_toast.dart' show ToastKind;
 import '../models/agent_work_status.dart';
 import '../models/session_entry.dart';
 import '../project/project_session_registry.dart';
@@ -140,8 +141,8 @@ Future<void> _switchMode(
       sessionAgentDisplayLabel(session, container.read(agentCatalogProvider));
 
   final warning = _modeSwitchWarning(session.workStatus, agent);
-  final confirmed = await AbConfirmDialog.show(
-    context: context,
+  final confirmed = await showCarbonConfirm(
+    context,
     title: 'Switch to $target?',
     // A stopped session is not restarted by the flip (setMode only re-launches
     // what was running), so promising a restart there would be wrong. Every
@@ -177,6 +178,7 @@ Future<void> _switchMode(
     toaster.showMessage(
       "Couldn't switch to $target — this project isn't connected yet. Try "
       'again in a moment.',
+      kind: ToastKind.error,
     );
     return;
   }
@@ -216,5 +218,9 @@ Future<void> _switchMode(
   }
   // A toast, not a second modal: the user already confirmed once, and the
   // session is no worse off than before the tap.
-  toaster.showMessage(body, duration: const Duration(seconds: 8));
+  toaster.showMessage(
+    body,
+    kind: ToastKind.error,
+    duration: const Duration(seconds: 8),
+  );
 }

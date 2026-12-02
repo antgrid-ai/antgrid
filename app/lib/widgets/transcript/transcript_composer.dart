@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:collection/collection.dart';
 
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../models/agent_event.dart';
 import '../../models/capability_catalog.dart';
 import '../../models/file_tree_models.dart';
@@ -228,7 +228,13 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     try {
       file = await openFile();
     } catch (_) {
-      if (mounted) showAbToast(context, 'Could not open the file picker');
+      if (mounted) {
+        showAppToast(
+          context,
+          'Could not open the file picker',
+          kind: ToastKind.error,
+        );
+      }
       return;
     }
     if (file == null) return;
@@ -237,9 +243,10 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     // just to fail the cap.
     if (await _isOverCap(file)) {
       if (mounted) {
-        showAbToast(
+        showAppToast(
           context,
           uploadErrorText(const UploadException('TOO_LARGE', ''), file.name),
+          kind: ToastKind.error,
         );
       }
       return;
@@ -248,7 +255,13 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     try {
       bytes = await file.readAsBytes();
     } catch (e) {
-      if (mounted) showAbToast(context, uploadErrorText(e, file.name));
+      if (mounted) {
+        showAppToast(
+          context,
+          uploadErrorText(e, file.name),
+          kind: ToastKind.error,
+        );
+      }
       return;
     }
     await _attachBytes(fileName: file.name, bytes: bytes, target: target);
@@ -264,9 +277,10 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   }) async {
     if (!mounted) return;
     if (bytes.length > UploadService.kMaxUploadBytes) {
-      showAbToast(
+      showAppToast(
         context,
         uploadErrorText(const UploadException('TOO_LARGE', ''), fileName),
+        kind: ToastKind.error,
       );
       return;
     }
@@ -390,7 +404,11 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     } catch (e) {
       if (!mounted) return;
       setState(() => attachment.status = AttachmentStatus.error);
-      showAbToast(context, uploadErrorText(e, attachment.fileName));
+      showAppToast(
+        context,
+        uploadErrorText(e, attachment.fileName),
+        kind: ToastKind.error,
+      );
     }
   }
 

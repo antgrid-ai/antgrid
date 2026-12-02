@@ -24,7 +24,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_toast.dart';
+import 'package:antgrid/design/app_toast.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_history_model.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -370,7 +370,7 @@ Widget _wrap(
     terminalStateProvider.overrideWith((ref) => terminalState),
   ],
   child: MaterialApp(
-    builder: abToastHostBuilder,
+    builder: appToastHostBuilder,
     theme: ThemeData.dark().copyWith(
       extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
     ),
@@ -2241,7 +2241,7 @@ void main() {
         await drop();
         await tester.pump();
         expect(find.text(_pipelineRefusal), findsOneWidget);
-        clearAbToasts(tester.element(find.byType(Scaffold)));
+        clearAppToasts(tester.element(find.byType(Scaffold)));
         await tester.pump();
 
         await _scrubScrollbar(tester);
@@ -2293,7 +2293,7 @@ void main() {
         await onPicked(picked);
         await tester.pump();
         expect(find.text(_pipelineRefusal), findsOneWidget);
-        clearAbToasts(tester.element(find.byType(Scaffold)));
+        clearAppToasts(tester.element(find.byType(Scaffold)));
         await tester.pump();
 
         await _scrubScrollbar(tester);
@@ -2348,7 +2348,7 @@ void main() {
         await onPicked(picked);
         await tester.pump();
         expect(find.text(_pipelineRefusal), findsOneWidget);
-        clearAbToasts(tester.element(find.byType(Scaffold)));
+        clearAppToasts(tester.element(find.byType(Scaffold)));
         await tester.pump();
 
         await _scrubScrollbar(tester);

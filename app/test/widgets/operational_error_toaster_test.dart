@@ -1,10 +1,9 @@
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/ab_icons.dart';
-import 'package:antgrid/design/widgets/ab_icon.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
@@ -43,7 +42,7 @@ void main() {
           ),
         ],
         child: const MaterialApp(
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: Scaffold(
             body: OperationalErrorToaster(child: SizedBox.shrink()),
           ),
@@ -107,8 +106,8 @@ void main() {
     ));
     await deliver(tester);
 
-    expect(_iconCount(AbIcons.error), 1);
-    expect(_iconCount(AbIcons.info), 1);
+    expect(_kindCount(CarbonNotificationKind.error), 1);
+    expect(_kindCount(CarbonNotificationKind.success), 1);
 
     await tester.pump(const Duration(seconds: 5));
     await tester.pump(const Duration(milliseconds: 500));
@@ -121,8 +120,8 @@ void main() {
   });
 }
 
-int _iconCount(String icon) => find
-    .byWidgetPredicate((w) => w is AbIcon && w.icon == icon)
+int _kindCount(CarbonNotificationKind kind) => find
+    .byWidgetPredicate((w) => w is CarbonToast && w.kind == kind)
     .evaluate()
     .length;
 

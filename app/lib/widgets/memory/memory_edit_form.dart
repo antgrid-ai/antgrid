@@ -7,7 +7,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../models/memory.dart';
 import '../../providers/memory.dart';
 import '../../util/detached.dart';
@@ -158,9 +158,10 @@ class MemoryEditFormState extends ConsumerState<MemoryEditForm> {
         'save': save,
       });
       if (!mounted) return;
-      showAbToast(
+      showAppToast(
         context,
         'Changes saved',
+        kind: ToastKind.success,
         duration: const Duration(milliseconds: 2400),
       );
       widget.onSaved(result['id'] as String);

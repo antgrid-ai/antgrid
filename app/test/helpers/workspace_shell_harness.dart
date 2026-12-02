@@ -137,7 +137,7 @@ Future<ProviderContainer> pumpWorkspaceShell(
         // Last so a caller can replace any of the defaults above.
         ...extraOverrides,
       ],
-      child: const MaterialApp(builder: abToastHostBuilder, home: AppShell()),
+      child: const MaterialApp(builder: appToastHostBuilder, home: AppShell()),
     ),
   );
   await tester.pump();

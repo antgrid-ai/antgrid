@@ -4,15 +4,13 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/build_info.dart';
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/widgets/ab_confirm_dialog.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../project/project_session_registry.dart';
 import '../providers/control_plane.dart' show hostControllerProvider;
 import '../providers/providers.dart' show preferencesServiceProvider;
 import '../providers/update_available.dart';
 import '../util/ab_log.dart';
+import '../widgets/carbon_confirm.dart';
 import 'update_strategy.dart';
 
 /// Where the install sequence has got to. Carries value equality so a
@@ -174,8 +172,8 @@ class UpdateInstallController extends Notifier<UpdateInstallState> {
       // would render a dead affordance for the rest of the process.
       bool confirmed;
       try {
-        confirmed = await AbConfirmDialog.show(
-          context: context,
+        confirmed = await showCarbonConfirm(
+          context,
           title: 'Install update and restart?',
           body: _confirmBody(strategy.pendingVersion),
           confirmLabel: 'Install & restart',
@@ -294,23 +292,23 @@ class UpdateInstallController extends Notifier<UpdateInstallState> {
       case UpdateInstallResult.nothingPending:
         _toast(
           context,
-          icon: AbIcons.check,
+          kind: ToastKind.success,
           title: 'Already up to date',
-          description: 'There was nothing left to install.$drained',
+          subtitle: 'There was nothing left to install.$drained',
         );
       case UpdateInstallResult.notInstalled:
         _toast(
           context,
-          icon: AbIcons.warning,
+          kind: ToastKind.warning,
           title: 'Update not installed',
-          description: 'It is still pending — you can start it again.$drained',
+          subtitle: 'It is still pending — you can start it again.$drained',
         );
       case UpdateInstallResult.unavailable:
         _toast(
           context,
-          icon: AbIcons.error,
+          kind: ToastKind.error,
           title: "Couldn't start the update",
-          description: 'Try again later.$drained',
+          subtitle: 'Try again later.$drained',
         );
     }
   }
@@ -483,19 +481,18 @@ class UpdateInstallController extends Notifier<UpdateInstallState> {
 
   void _toast(
     BuildContext context, {
-    required String icon,
+    required ToastKind kind,
     required String title,
-    required String description,
+    required String subtitle,
   }) {
     if (!context.mounted) return;
-    showAbToastOverlay(
+    showAppToastOverlay(
       context,
       duration: const Duration(seconds: 8),
-      toast: AbToast(
-        icon: icon,
-        iconColor: context.antgrid.textMuted,
+      toast: AppToast(
+        kind: kind,
         title: title,
-        description: description,
+        subtitle: subtitle,
       ),
     );
   }

@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/agent_work_status.dart';
 import '../models/session_entry.dart';
 import '../navigation/nav_controller.dart';
@@ -417,7 +417,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // switch its own tap triggers (mobile pops the drawer, a cross-project
     // activate rebuilds it), and a refusal the user asked for must not vanish
     // with it.
-    final toaster = AbToaster.maybeOf(context);
+    final toaster = AppToaster.maybeOf(context);
 
     final liveId = ref.read(selectedRegistrationIdProvider);
     if (widget.entryId == liveId) {
@@ -468,11 +468,11 @@ class _SessionRowState extends ConsumerState<SessionRow> {
           // spawned the PTY anyway (`session:updated` then reconciles the row).
           // Leaving the activeSessionId set while the surface never switches is
           // the worst of both — a tap that visibly did nothing.
-          reportSessionNotice(toaster, _startNoAnswerMessage);
+          reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
         } on SessionDownException {
           // Same "may still be coming up" shape as the timeout above — the
           // machine went away, not the bridge refusing.
-          reportSessionNotice(toaster, _startNoAnswerMessage);
+          reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
         }
         // A different project can be activated while start() is in flight. The
         // writes below (focus, surface, nav entry) all belong to THIS project,
@@ -768,7 +768,7 @@ class _SessionMenu extends ConsumerWidget {
     ProviderContainer ref,
     _SessionAction action,
   ) async {
-    final toaster = AbToaster.maybeOf(anchor);
+    final toaster = AppToaster.maybeOf(anchor);
     final svc = await warmServiceFor(ref, entryId, (s) => s.sessionsService);
     if (svc == null || !anchor.mounted) return;
     // Every branch here is an explicit menu pick, so a dropped reply owes the
@@ -844,7 +844,7 @@ class _SessionMenu extends ConsumerWidget {
             // fork had happened. The same answer the New Session canvas treats
             // as a refused create.
             if (fork == null) {
-              reportSessionNotice(toaster, sessionForkRefusalCopy(null, null));
+              reportSessionNotice(toaster, sessionForkRefusalCopy(null, null), kind: ToastKind.error);
               return;
             }
             // Started before the focus switch, not after: focusing another
@@ -863,26 +863,28 @@ class _SessionMenu extends ConsumerWidget {
                 reportSessionNotice(
                   toaster,
                   sessionStartRefusalCopy(null, null),
+                  kind: ToastKind.error,
                 );
               }
             } on SessionOperationException catch (error) {
               reportStartRefusal(toaster, error);
             } on TimeoutException {
-              reportSessionNotice(toaster, _startNoAnswerMessage);
+              reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
             } on SessionDownException {
-              reportSessionNotice(toaster, _startNoAnswerMessage);
+              reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
             }
             if (anchor.mounted) await _focusSession(anchor, ref, svc, fork.id);
           } on SessionOperationException catch (error) {
             reportSessionNotice(
               toaster,
               sessionForkRefusalCopy(error.errorCode, error.message),
+              kind: ToastKind.error,
             );
           } on TimeoutException {
             // Not a failure: staging a long conversation can outlast even the
             // extended wait, and the fork may still land. Never retried here,
             // since a second request would duplicate a large fork.
-            reportSessionNotice(toaster, _forkNoAnswerMessage);
+            reportSessionNotice(toaster, _forkNoAnswerMessage, kind: ToastKind.warning);
             detached('SessionRow', 'refresh after fork timeout', () async {
               await svc.requestList();
             });
@@ -891,7 +893,7 @@ class _SessionMenu extends ConsumerWidget {
             // demoted in the background while the bridge was still staging,
             // which can outlast both. The same unknown outcome as a timeout,
             // with no service left to refresh the list through.
-            reportSessionNotice(toaster, _forkNoAnswerMessage);
+            reportSessionNotice(toaster, _forkNoAnswerMessage, kind: ToastKind.warning);
           } finally {
             _forksInFlight.remove(forkKey);
           }
@@ -913,9 +915,10 @@ class _SessionMenu extends ConsumerWidget {
     } on TimeoutException {
       toaster?.showMessage(
         "The agent didn't answer. Check the connection and try again.",
+        kind: ToastKind.error,
       );
     } on SessionDownException catch (e) {
-      toaster?.showMessage(e.toString());
+      toaster?.showMessage(e.toString(), kind: ToastKind.error);
     }
   }
 

@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../models/memory.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/memory.dart';
@@ -132,9 +132,10 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
       if (mounted) setState(() => _forgetting = false);
     }
     if (!done || !mounted) return;
-    showAbToast(
+    showAppToast(
       context,
       'Memory forgotten',
+      kind: ToastKind.success,
       duration: const Duration(milliseconds: 2400),
     );
     widget.onForgotten();

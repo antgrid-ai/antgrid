@@ -236,7 +236,7 @@ Widget _host({
     overrides: overrides,
     child: MaterialApp(
       theme: buildAbTheme(),
-      builder: abToastHostBuilder,
+      builder: appToastHostBuilder,
       // The canvas scopes the composer in production; without it the theme
       // falls back to compact on every platform.
       // The app shell holds the route's pop for its own back handling, so a
@@ -809,7 +809,7 @@ void main() {
           ],
           child: MaterialApp(
             theme: buildAbTheme(),
-            builder: abToastHostBuilder,
+            builder: appToastHostBuilder,
             home: Scaffold(
               body: AbCarbonScope(
                 child: Align(
@@ -2001,7 +2001,7 @@ void main() {
           overrides: _baseOverrides(target: _project, worktreeSupported: true),
           child: MaterialApp(
             theme: buildAbTheme(),
-            builder: abToastHostBuilder,
+            builder: appToastHostBuilder,
             home: Scaffold(
               body: AbCarbonScope(
                 child: Align(

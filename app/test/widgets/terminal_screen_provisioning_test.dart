@@ -163,7 +163,7 @@ Future<FakeAgentTransport> pumpPaneWith(
         checkoutReadinessProvider.overrideWithValue(readiness),
       ],
       child: MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         theme: ThemeData.dark().copyWith(
           extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
         ),
@@ -517,7 +517,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            builder: abToastHostBuilder,
+            builder: appToastHostBuilder,
             theme: ThemeData.dark().copyWith(
               extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
             ),
@@ -716,7 +716,7 @@ void main() {
             machineConnectionProvider.overrideWith(() => spy),
           ],
           child: MaterialApp(
-            builder: abToastHostBuilder,
+            builder: appToastHostBuilder,
             theme: ThemeData.dark().copyWith(
               extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
             ),

@@ -10,7 +10,7 @@ import '../ab_tokens.dart';
 import '../../utils/platform_utils.dart';
 import '../widgets/ab_chip.dart';
 import '../widgets/ab_icon.dart';
-import '../widgets/ab_toast.dart';
+import '../app_toast.dart';
 import '../widgets/ab_tooltip.dart';
 import 'ab_touch_sizing.dart';
 
@@ -328,7 +328,7 @@ class AbLiveMenuRow extends StatelessWidget {
     void activate() {
       if (!live) {
         final reason = enabled ? null : disabledReason;
-        if (reason != null) showAbToast(context, reason);
+        if (reason != null) showAppToast(context, reason);
         return;
       }
       onTap!();
@@ -1322,7 +1322,7 @@ class _MenuItemTileState extends State<_MenuItemTile> {
     final i = widget.item;
     if (!i.enabled) {
       final reason = i.disabledReason;
-      if (reason != null) showAbToast(context, reason);
+      if (reason != null) showAppToast(context, reason);
       return;
     }
     i.onTap?.call();

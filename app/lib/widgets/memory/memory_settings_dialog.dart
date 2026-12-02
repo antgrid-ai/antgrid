@@ -56,6 +56,7 @@ class _MemorySettingsDialogState extends ConsumerState<MemorySettingsDialog>
     final confirmed =
         await showCarbonModal<bool>(
           context,
+          presentation: const CarbonModalPresentation.centered(),
           builder: (dialog) {
             final t = CarbonTheme.of(dialog);
             return CarbonModal.confirmation(

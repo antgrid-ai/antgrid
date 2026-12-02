@@ -584,6 +584,7 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
     if (scoped == null || !scoped.mounted) return false;
     final discard = await showCarbonModal<bool>(
       scoped,
+      presentation: const CarbonModalPresentation.centered(),
       builder: (dialog) => CarbonModal.confirmation(
         title: 'Discard changes?',
         body: const Text('Your draft for this schedule will be deleted.'),

@@ -35,7 +35,7 @@ Widget _wrap(Widget child, {required List<Override> overrides}) {
   return ProviderScope(
     overrides: overrides,
     child: MaterialApp(
-      builder: abToastHostBuilder,
+      builder: appToastHostBuilder,
       home: AbCarbonScope(child: Scaffold(body: child)),
     ),
   );

@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../util/detached.dart';
 import '../util/log_location.dart';
 import '../util/log_sharing.dart';
@@ -20,20 +20,28 @@ Future<void> runLogFilesAction(
   Future<LogShareOutcome> Function(Rect? origin)? share,
   Future<bool> Function()? openFolder,
 }) async {
-  final toaster = AbToaster.maybeOf(context);
+  final toaster = AppToaster.maybeOf(context);
   if (logsLiveInAppSupport(defaultTargetPlatform)) {
     final outcome = await (share ?? (o) => shareAppLogs(origin: o))(origin);
     switch (outcome) {
       case LogShareOutcome.noLogFiles:
         toaster?.showMessage('No log file on this device yet.');
       case LogShareOutcome.failed:
-        toaster?.showMessage('Could not open the share sheet for the logs.');
+        toaster?.showMessage(
+          'Could not open the share sheet for the logs.',
+          kind: ToastKind.error,
+        );
       case LogShareOutcome.presented:
         break;
     }
   } else {
     final ok = await (openFolder ?? openLogFolder)();
-    if (!ok) toaster?.showMessage('Could not open the log folder.');
+    if (!ok) {
+      toaster?.showMessage(
+        'Could not open the log folder.',
+        kind: ToastKind.error,
+      );
+    }
   }
 }
 

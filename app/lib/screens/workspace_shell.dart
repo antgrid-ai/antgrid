@@ -16,8 +16,7 @@ import '../constants/breakpoints.dart';
 import '../design/ab_tokens.dart';
 import '../design/ab_colors.dart';
 import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_confirm_dialog.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
@@ -48,6 +47,7 @@ import '../util/detached.dart';
 import '../widgets/ab_status_helpers.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/agent_panel.dart';
+import '../widgets/carbon_confirm.dart';
 import '../widgets/log_files_button.dart';
 import '../widgets/mobile_bottom_nav.dart';
 import '../widgets/pane_swipe_exclusion.dart';
@@ -611,7 +611,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             await _startBestEffort(svc, desired.id, raiseRefusal: true);
           } on SessionOperationException catch (error) {
             if (mounted && isCurrent()) {
-              reportStartRefusal(AbToaster.maybeOf(context), error);
+              reportStartRefusal(AppToaster.maybeOf(context), error);
             }
             return;
           }
@@ -1376,12 +1376,12 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // the dialog is up, and the exit must still flush prefs.
     final container = ref.container;
     try {
-      final go = await AbConfirmDialog.show(
-        context: context,
+      final go = await showCarbonConfirm(
+        context,
         title: 'Close Antgrid?',
         body: 'Sessions keep running on your machine.',
         confirmLabel: 'Close',
-        destructive: true,
+        danger: true,
       );
       if (go) await exitApp(container);
     } finally {

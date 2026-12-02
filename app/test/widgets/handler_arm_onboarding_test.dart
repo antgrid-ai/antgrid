@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:antgrid/billing/pricing_visibility.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_toast.dart';
+import 'package:antgrid/design/app_toast.dart';
 import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
@@ -67,7 +67,7 @@ Widget _wrap(Widget child, {required List<Override> overrides}) {
 /// the arm flow's failure reports go through the provider because every
 /// widget that could have shown one is gone by then, so a host with its own
 /// toaster would never render them.
-Widget _appToastHost(BuildContext context, Widget? child) => AbToastHost(
+Widget _appToastHost(BuildContext context, Widget? child) => AppToastHost(
   toaster: ProviderScope.containerOf(
     context,
     listen: false,

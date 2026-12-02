@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:antgrid/design/widgets/ab_toast.dart';
 import 'package:antgrid/providers/update_available.dart';
 import 'package:antgrid/update/update_gate.dart';
 import 'package:antgrid/update/update_install_controller.dart';
@@ -8,6 +7,7 @@ import 'package:antgrid/update/update_strategy.dart';
 import 'package:antgrid/update/update_check_result.dart';
 import 'package:antgrid/update/update_check_controller.dart';
 import '../helpers/update_fakes.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,7 +103,7 @@ Future<({ProviderContainer container, _SpyController install})> _pumpGate(
     UncontrolledProviderScope(
       container: container,
       child: const MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: UpdateGate(child: SizedBox.shrink()),
       ),
     ),
@@ -130,7 +130,7 @@ void main() {
 
     expect(h.container.read(updateAvailableProvider), isTrue);
     expect(strategy.checks, 1);
-    expect(find.byType(AbToast), findsOneWidget);
+    expect(find.byType(CarbonToast), findsOneWidget);
     expect(find.text('Update available'), findsOneWidget);
 
     // The toast's action runs the same install sequence as the drawer row.
@@ -153,7 +153,7 @@ void main() {
     final h = await _pumpGate(tester, strategy);
 
     expect(h.container.read(updateAvailableProvider), isTrue);
-    expect(find.byType(AbToast), findsNothing);
+    expect(find.byType(CarbonToast), findsNothing);
     expect(h.install.starts, 1);
     expect(h.install.confirmArgs, [false]);
     expect(strategy.installs, 0, reason: 'the strategy must not self-install');
@@ -167,7 +167,7 @@ void main() {
     // the row must stay latched without a toast on every throttled check.
     expect(strategy.checks, 1);
     expect(h.container.read(updateAvailableProvider), isTrue);
-    expect(find.byType(AbToast), findsNothing);
+    expect(find.byType(CarbonToast), findsNothing);
   });
 
   testWidgets('restart-ready prompts AND lights the row as a fallback', (
@@ -200,7 +200,7 @@ void main() {
     final h = await _pumpGate(tester, strategy, preLit: true);
 
     expect(h.container.read(updateAvailableProvider), isTrue);
-    expect(find.byType(AbToast), findsNothing);
+    expect(find.byType(CarbonToast), findsNothing);
   });
 
   testWidgets('an inactive strategy never checks', (tester) async {
@@ -212,7 +212,7 @@ void main() {
 
     expect(strategy.checks, 0);
     expect(h.container.read(updateAvailableProvider), isFalse);
-    expect(find.byType(AbToast), findsNothing);
+    expect(find.byType(CarbonToast), findsNothing);
   });
 
   testWidgets('a platform with no strategy is an inert pass-through', (
@@ -220,7 +220,7 @@ void main() {
   ) async {
     final h = await _pumpGate(tester, null);
     expect(h.container.read(updateAvailableProvider), isFalse);
-    expect(find.byType(AbToast), findsNothing);
+    expect(find.byType(CarbonToast), findsNothing);
   });
 
   testWidgets('a relaunch after an install accounts for the lost sessions', (
@@ -235,10 +235,9 @@ void main() {
       afterUpdate: '1.20677.100',
     );
 
-    final toast = tester.widget<AbToast>(find.byType(AbToast));
     expect(
-      toast.description,
-      'Replaced 1.20677.100. Open project sessions were stopped.',
+      find.text('Replaced 1.20677.100. Open project sessions were stopped.'),
+      findsOneWidget,
     );
 
     await tester.pump(const Duration(seconds: 9)); // expire the toast timer
@@ -255,8 +254,7 @@ void main() {
       afterUpdate: '1.20677.100',
     );
 
-    final toast = tester.widget<AbToast>(find.byType(AbToast));
-    expect(toast.description, 'Replaced 1.20677.100.');
+    expect(find.text('Replaced 1.20677.100.'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 9));
   });
@@ -288,7 +286,7 @@ void main() {
 
   testWidgets('an ordinary launch announces nothing', (tester) async {
     await _pumpGate(tester, _FakeStrategy(UpdateCheckOutcome.none));
-    expect(find.byType(AbToast), findsNothing);
+    expect(find.byType(CarbonToast), findsNothing);
   });
 
   testWidgets('a resume inside the throttle window re-checks nothing', (
@@ -306,7 +304,7 @@ void main() {
     await tester.pump();
 
     expect(strategy.checks, 1);
-    expect(find.byType(AbToast), findsOneWidget);
+    expect(find.byType(CarbonToast), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 11)); // expire the toast timer
   });
@@ -319,7 +317,7 @@ void main() {
     await tester.pump(const Duration(seconds: 11)); // expire the toast timer
 
     await tester.pumpWidget(
-      const MaterialApp(builder: abToastHostBuilder, home: SizedBox.shrink()),
+      const MaterialApp(builder: appToastHostBuilder, home: SizedBox.shrink()),
     );
     resume(tester);
     await tester.pump();
@@ -335,7 +333,7 @@ void main() {
       );
       expect(h.install.starts, 1);
       expect(h.install.confirmArgs, [false]);
-      expect(find.byType(AbToast), findsNothing);
+      expect(find.byType(CarbonToast), findsNothing);
     },
   );
 
@@ -355,7 +353,7 @@ void main() {
       await tester.pump();
       expect(h.install.starts, 0);
       expect(strategy.installs, 0);
-      expect(find.byType(AbToast), findsNothing);
+      expect(find.byType(CarbonToast), findsNothing);
       checker.releaseDialog();
     },
   );

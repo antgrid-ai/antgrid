@@ -77,7 +77,7 @@ void main() {
       ),
     ],
     child: MaterialApp(
-      builder: abToastHostBuilder,
+      builder: appToastHostBuilder,
       home: Scaffold(body: child),
     ),
   );

@@ -4,7 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
 import '../design/widgets/ab_menu.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../design/widgets/pulsing_opacity.dart';
 import '../launcher/host_control_client.dart';
 import '../providers/auth.dart';
@@ -37,7 +37,7 @@ class RemoteAccessControl extends ConsumerWidget {
       next,
     ) {
       if (next is AsyncError && prev is! AsyncError) {
-        showAbToast(context, 'Could not update remote access. Try again.');
+        showAppToast(context, 'Could not update remote access. Try again.', kind: ToastKind.error);
       }
     });
 

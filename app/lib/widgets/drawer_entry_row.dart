@@ -10,7 +10,7 @@ import '../connection/peer_connection.dart' show ConnectionBlockedException;
 import '../connection/supervisor_state.dart';
 import '../demo/demo_identity.dart'
     show isDemoEntryId, kDemoBaseName, kDemoDisplayName;
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/agent_work_status.dart';
 import '../models/drawer_entry.dart';
 import '../models/memory.dart';
@@ -996,7 +996,7 @@ Future<bool> selectRemoteAgent(
     return true;
   } catch (e) {
     if (context.mounted) {
-      showAbToast(context, connectFailureMessage(e));
+      showAppToast(context, connectFailureMessage(e), kind: ToastKind.error);
     }
     return false;
   }
@@ -1035,14 +1035,14 @@ Future<bool> ensureRemoteOnline(
     if (await ref.read(agentTransportForProvider(registrationId).future) ==
         null) {
       if (context.mounted) {
-        showAbToast(context, 'That machine is no longer reachable.');
+        showAppToast(context, 'That machine is no longer reachable.', kind: ToastKind.error);
       }
       return false;
     }
     return true;
   } catch (e) {
     if (context.mounted) {
-      showAbToast(context, connectFailureMessage(e));
+      showAppToast(context, connectFailureMessage(e), kind: ToastKind.error);
     }
     return false;
   }
@@ -1106,7 +1106,13 @@ Future<bool> activateDrawerEntryById(
         !ref.read(focusedAgentBlockedProvider) &&
         ref.read(agentReachabilityProvider) == AgentReachability.connecting) {
       if (context.mounted) {
-        showAbToast(context, _stillWaitingMessage(ref));
+        showAppToast(
+          context,
+          _stillWaitingMessage(ref),
+          kind: ref.read(checkoutReadinessProvider) == CheckoutReadiness.stalled
+              ? ToastKind.error
+              : ToastKind.info,
+        );
       }
       return false;
     }
@@ -1165,7 +1171,7 @@ Future<bool> activateDrawerEntryById(
       } catch (ex) {
         ref.read(selectedTargetProvider.notifier).set(priorTarget);
         if (context.mounted) {
-          showAbToast(context, connectFailureMessage(ex));
+          showAppToast(context, connectFailureMessage(ex), kind: ToastKind.error);
         }
         ok = false;
       }
@@ -1234,7 +1240,7 @@ Future<bool> _openColdRemoteProject(
   } catch (e) {
     ref.read(selectedTargetProvider.notifier).set(priorTarget);
     if (context.mounted) {
-      showAbToast(context, connectFailureMessage(e));
+      showAppToast(context, connectFailureMessage(e), kind: ToastKind.error);
     }
     return false;
   }
@@ -1344,9 +1350,10 @@ class _NewSessionButtonState extends ConsumerState<_NewSessionButton> {
       enterNewSession(container, retarget: true);
     } catch (e) {
       if (mounted) {
-        showAbToast(
+        showAppToast(
           context,
           "Couldn't start a new session. ${caughtErrorCopy(e, 'Try again.')}",
+          kind: ToastKind.error,
         );
       }
     }
@@ -1464,7 +1471,7 @@ class _ConfigErrorMark extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
-      onTap: () => showAbToast(context, msg),
+      onTap: () => showAppToast(context, msg, kind: ToastKind.error),
       child: glyph,
     );
   }

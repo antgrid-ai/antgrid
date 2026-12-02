@@ -79,7 +79,7 @@ void main() {
       data: MediaQuery.of(
         context,
       ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: abToastHostBuilder(context, child),
+      child: appToastHostBuilder(context, child),
     ),
     home: Scaffold(body: home),
   );

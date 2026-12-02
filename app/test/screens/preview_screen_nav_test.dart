@@ -110,7 +110,7 @@ void main() {
     return UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: Scaffold(
           body: showPreview ? const PreviewScreen() : const SizedBox.shrink(),
         ),

@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../config/storage_scope.dart';
-import '../../design/widgets/ab_toast.dart';
+import '../../design/app_toast.dart';
 import '../../models/ab_config.dart';
 import '../../models/file_tree_models.dart';
 import '../../project/project_session.dart';
@@ -202,8 +202,8 @@ Future<void> _applyStarterSetup(
   ProviderContainer container,
   String entryId,
 ) async {
-  void say(String message) {
-    if (context.mounted) showAbToast(context, message);
+  void say(String message, {ToastKind kind = ToastKind.error}) {
+    if (context.mounted) showAppToast(context, message, kind: kind);
   }
 
   final session = await warmServiceFor<ProjectSession>(
@@ -260,7 +260,10 @@ Future<void> _applyStarterSetup(
     await container
         .read(worktreeSetupNudgeSeenProvider.notifier)
         .markSeen(entryId);
-    say('This project already declares worktree setup steps.');
+    say(
+      'This project already declares worktree setup steps.',
+      kind: ToastKind.info,
+    );
     return;
   }
 
@@ -306,6 +309,7 @@ Future<void> _applyStarterSetup(
         : 'Added $steps setup ${steps == 1 ? 'step' : 'steps'} to '
               'antgrid.yaml. Commit it on your base branch — an isolated '
               'checkout only sees committed config.',
+    kind: ToastKind.success,
   );
 }
 

@@ -4,7 +4,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/terminal_models.dart';
 import '../project/checkout_readiness.dart';
 import '../project/project_session_registry.dart';
@@ -260,9 +260,10 @@ class _StoppedSessionEmptyStateState
         fields: {'sessionId': sessionId, 'entryId': entryId},
       );
       if (mounted) {
-        showAbToast(
+        showAppToast(
           context,
           "Couldn't reach this project. Reopen it and try again.",
+          kind: ToastKind.error,
         );
       }
       return;
@@ -274,7 +275,7 @@ class _StoppedSessionEmptyStateState
       // session's isolated checkout is gone. That is a different sentence from
       // the timeout below, which invites a retry: retrying a refusal just earns
       // the same refusal.
-      if (mounted) reportStartRefusal(AbToaster.maybeOf(context), error);
+      if (mounted) reportStartRefusal(AppToaster.maybeOf(context), error);
     } on TimeoutException catch (_) {
       // The button the user just pressed is still on screen and the session is
       // still stopped, so a silent swallow reads as a dropped tap. A dropped
@@ -282,14 +283,15 @@ class _StoppedSessionEmptyStateState
       // PTY anyway, in which case `session:updated` replaces this empty state
       // on its own — so the copy invites a retry without claiming either way.
       if (mounted) {
-        showAbToast(
+        showAppToast(
           context,
           "The agent didn't answer. If the session doesn't come up in a moment, "
           'try again.',
+          kind: ToastKind.error,
         );
       }
     } on SessionDownException catch (e) {
-      if (mounted) showAbToast(context, e.toString());
+      if (mounted) showAppToast(context, e.toString(), kind: ToastKind.error);
     }
   }
 
@@ -393,9 +395,10 @@ class _ProvisioningSessionStateState
         // below: a press that produces no wire traffic and no message is
         // indistinguishable from a dropped tap.
         if (mounted) {
-          showAbToast(
+          showAppToast(
             context,
             '${sessionSetupFailureCopy(verb)} — this project is reconnecting.',
+            kind: ToastKind.error,
           );
         }
         return;
@@ -414,9 +417,10 @@ class _ProvisioningSessionStateState
       if (container.read(activeSessionIdProvider) != widget.sessionId) return;
       // Nothing else on screen changes when a setup verb is refused, so a log
       // line alone would make a refusal indistinguishable from a dropped press.
-      showAbToast(
+      showAppToast(
         context,
         '${sessionSetupFailureCopy(verb)} — ${result.error}',
+        kind: ToastKind.error,
       );
     } finally {
       // The success path usually never reaches the setState: releasing the

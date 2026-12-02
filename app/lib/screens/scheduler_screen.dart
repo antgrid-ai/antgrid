@@ -191,6 +191,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     final confirmed =
         await showCarbonModal<bool>(
           scoped,
+          presentation: const CarbonModalPresentation.centered(),
           builder: (dialog) => CarbonModal.confirmation(
             title: 'Delete schedule',
             body: Text(
