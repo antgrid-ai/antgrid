@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -117,6 +118,13 @@ class _SessionSearchFieldState extends ConsumerState<SessionSearchField> {
     _focusNode.unfocus();
   }
 
+  /// The field's on-screen rect, which the popup's barrier leaves uncovered.
+  Rect? _fieldRect() {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || !box.hasSize) return null;
+    return box.localToGlobal(Offset.zero) & box.size;
+  }
+
   /// Popup geometry measured off the field itself, rather than fixed.
   ///
   /// Width tracks the field so the panel is exactly as wide as the box that
@@ -185,6 +193,7 @@ class _SessionSearchFieldState extends ConsumerState<SessionSearchField> {
             link: _link,
             width: bounds.width,
             maxHeight: bounds.maxHeight,
+            fieldRect: _fieldRect,
             onDismiss: _dismiss,
           ),
         );
@@ -224,12 +233,14 @@ class _SearchPopupLayer extends StatelessWidget {
     required this.link,
     required this.width,
     required this.maxHeight,
+    required this.fieldRect,
     required this.onDismiss,
   });
 
   final LayerLink link;
   final double width;
   final double maxHeight;
+  final Rect? Function() fieldRect;
   final VoidCallback onDismiss;
 
   @override
@@ -238,11 +249,17 @@ class _SearchPopupLayer extends StatelessWidget {
       child: Stack(
         children: [
           // Below the panel in paint order, so a click INSIDE the popup never
-          // reaches it, and opaque so a click anywhere else does.
+          // reaches it, and opaque so a click anywhere else does. The field
+          // is the one hole: the popup is open whenever it has focus, so
+          // covering it would turn every click that places the caret,
+          // selects text or hits the clear button into a dismissal.
           Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onDismiss,
+            child: _BarrierHole(
+              hole: fieldRect,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onDismiss,
+              ),
             ),
           ),
           CompositedTransformFollower(
@@ -267,6 +284,36 @@ class _SearchPopupLayer extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Misses every hit inside [hole] (global coordinates), so it falls through
+/// the overlay to the route beneath instead of reaching [child].
+class _BarrierHole extends SingleChildRenderObjectWidget {
+  const _BarrierHole({required this.hole, super.child});
+
+  final Rect? Function() hole;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderBarrierHole(hole);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderBarrierHole renderObject,
+  ) => renderObject.hole = hole;
+}
+
+class _RenderBarrierHole extends RenderProxyBox {
+  _RenderBarrierHole(this.hole);
+
+  Rect? Function() hole;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    if (hole()?.contains(localToGlobal(position)) ?? false) return false;
+    return super.hitTest(result, position: position);
   }
 }
 

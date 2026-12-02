@@ -26,6 +26,11 @@ Widget _host(FakeWindowChrome fake, {bool maximized = false}) {
   );
 }
 
+class _FailingWindowChrome extends FakeWindowChrome {
+  @override
+  Future<void> minimize() async => throw StateError('no window');
+}
+
 // A Carbon tooltip is not a Material one, so `byTooltip` cannot find it.
 Finder _control(String message) => find.byWidgetPredicate(
   (w) => w is CarbonTooltip && w.message == message,
@@ -112,6 +117,21 @@ void main() {
       await tester.pump();
 
       expect(fake.calls, ['minimize', 'toggleMaximize', 'close']);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  // The tap discards the platform call's future, so a rejection would land as
+  // an unhandled error, which fails this test.
+  testWidgets('a failing window action does not escape the tap', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(_host(_FailingWindowChrome()));
+      await tester.tap(_control('Minimize'));
+      await tester.pump();
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

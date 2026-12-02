@@ -10,6 +10,7 @@ import '../design/widgets/ab_brand_mark.dart';
 import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
 import '../providers/providers.dart';
+import '../util/detached.dart';
 import '../window/window_capabilities.dart';
 import '../window/window_chrome.dart';
 import 'agent_panel.dart';
@@ -111,7 +112,8 @@ class _TopResizeStrip extends ConsumerWidget {
     return GestureDetector(
       key: WindowTitleBar.topResizeKey,
       behavior: HitTestBehavior.translucent,
-      onPanStart: (_) => chrome.startResizingTop(),
+      onPanStart: (_) =>
+          detached('WindowTitleBar', 'start resizing', chrome.startResizingTop),
       child: const SizedBox(height: 4),
     );
   }
@@ -121,6 +123,8 @@ class _DragRegion extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final chrome = ref.watch(windowChromeProvider);
+    void popUpWindowMenu() =>
+        detached('WindowTitleBar', 'window menu', chrome.popUpWindowMenu);
     // No pan-end cleanup: once startDragging() hands the mouse loop to the OS,
     // Flutter never receives the pan-end event, so nothing may depend on it.
     // (The suspected macOS background-drag compounding is handled at init if it
@@ -128,9 +132,11 @@ class _DragRegion extends ConsumerWidget {
     return GestureDetector(
       key: WindowTitleBar.dragRegionKey,
       behavior: HitTestBehavior.translucent,
-      onDoubleTap: chrome.toggleMaximize,
-      onPanStart: (_) => chrome.startDragging(),
-      onSecondaryTap: paintsWindowControls ? chrome.popUpWindowMenu : null,
+      onDoubleTap: () =>
+          detached('WindowTitleBar', 'toggle maximize', chrome.toggleMaximize),
+      onPanStart: (_) =>
+          detached('WindowTitleBar', 'start dragging', chrome.startDragging),
+      onSecondaryTap: paintsWindowControls ? popUpWindowMenu : null,
       // Touch/stylus only. A mouse long-press must stay a no-op: the arena
       // hands victory to a long press at 500ms, and a pan only claims it once
       // the drag slop is crossed — so press-hold-then-drag, an ordinary way to
@@ -141,7 +147,7 @@ class _DragRegion extends ConsumerWidget {
           PointerDeviceKind.touch,
           PointerDeviceKind.stylus,
         },
-        onLongPress: paintsWindowControls ? chrome.popUpWindowMenu : null,
+        onLongPress: paintsWindowControls ? popUpWindowMenu : null,
         child: const SizedBox.expand(),
       ),
     );

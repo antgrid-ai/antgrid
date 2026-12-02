@@ -206,6 +206,24 @@ void main() {
     expect(find.byKey(SessionSearchField.popupKey), findsNothing);
   });
 
+  // The popup is open whenever the field has focus, so a click that places the
+  // caret or hits the clear button must reach the field, not the barrier.
+  testWidgets('clicking back into the field keeps the popup open', (
+    tester,
+  ) async {
+    await pump(tester, rows: [_row('Refactor the relay')]);
+    await focusField(tester);
+
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    expect(find.byKey(SessionSearchField.popupKey), findsOneWidget);
+
+    // Everywhere else is still the barrier.
+    await tester.tapAt(const Offset(20, 700));
+    await tester.pumpAndSettle();
+    expect(find.byKey(SessionSearchField.popupKey), findsNothing);
+  });
+
   // The barrier only catches clicks: a shortcut, deep link or notification
   // moved the app under the open popup and left it covering the new screen.
   testWidgets('a navigation that is not a click closes the popup', (

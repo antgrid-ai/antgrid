@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
+import '../util/detached.dart';
 import '../window/window_capabilities.dart';
 import '../window/window_chrome.dart';
 
@@ -61,19 +62,31 @@ class CarbonWindowControls extends ConsumerWidget {
               _CaptionButton(
                 glyph: CaptionGlyph.minimize,
                 tooltip: 'Minimize',
-                onTap: chrome.minimize,
+                onTap: () => detached(
+                  'WindowControls',
+                  'minimize',
+                  chrome.minimize,
+                ),
                 height: height,
               ),
               _CaptionButton(
                 glyph: maximized ? CaptionGlyph.restore : CaptionGlyph.maximize,
                 tooltip: maximized ? 'Restore' : 'Maximize',
-                onTap: chrome.toggleMaximize,
+                onTap: () => detached(
+                  'WindowControls',
+                  'toggle maximize',
+                  chrome.toggleMaximize,
+                ),
                 height: height,
               ),
               _CaptionButton(
                 glyph: CaptionGlyph.close,
                 tooltip: 'Close',
-                onTap: chrome.close,
+                onTap: () => detached(
+                  'WindowControls',
+                  'close',
+                  chrome.close,
+                ),
                 height: height,
                 destructive: true,
               ),
