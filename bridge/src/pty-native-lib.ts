@@ -1,7 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { resolveAbDir } from "./antgrid-dir";
 import { atomicWriteFile } from "./discovery";
+import { logger } from "./logger";
+
+const log = logger.child({ component: "pty-native-lib" });
 
 // bun-pty `dlopen`s its native library at import time. In a `--compile` binary
 // that library is an embedded `$bunfs` path, and Bun can only load it by
@@ -20,8 +23,103 @@ const compiled = process.env.ANTGRID_BRIDGE_COMPILED === "1";
 
 let bunPty: BunPty | undefined;
 
+// The console host the OS ships re-renders the screen and gives a Tamil virama
+// a cell of its own, which corrupts cursor-positioned TUIs. Microsoft's
+// redistributable ConPTY (conpty.dll + OpenConsole.exe) passes bytes through.
+// portable-pty (inside bun-pty's rust_pty.dll) LoadLibrary's "conpty.dll" by
+// bare name and otherwise falls back to kernel32's built-in one, so loading
+// ours by absolute path first makes that bare-name lookup hit our module.
+const CONPTY_DLL = "conpty.dll";
+const CONPTY_HOST = "OpenConsole.exe";
+const CONPTY_ARCH_DIR = "win32-x64";
+const CONPTY_ENV = "ANTGRID_CONPTY";
+
+export interface ConptyDirInputs {
+  platform: NodeJS.Platform;
+  arch?: string;
+  /** Directory of the running executable (`dirname(process.execPath)`). */
+  execDir: string;
+  compiled: boolean;
+  /** Directory of this module, used only for non-compiled runs. */
+  moduleDir: string;
+  exists: (path: string) => boolean;
+  env: Record<string, string | undefined>;
+}
+
+export type ConptyDirChoice =
+  | { kind: "dir"; dir: string; origin: "beside-executable" | "dev-checkout" }
+  | { kind: "builtin"; reason: "not-windows" | "unsupported-arch" | "env-override" | "not-found" };
+
+/**
+ * Where the redistributable ConPTY lives, if anywhere. Both files must be
+ * present: conpty.dll looks for OpenConsole.exe in its own directory and, when
+ * it is missing, silently falls back to the inbox console host.
+ */
+export function resolveConptyDir(i: ConptyDirInputs): ConptyDirChoice {
+  if (i.platform !== "win32") return { kind: "builtin", reason: "not-windows" };
+  if (i.arch !== undefined && i.arch !== "x64") return { kind: "builtin", reason: "unsupported-arch" };
+  if (i.env[CONPTY_ENV] === "builtin") return { kind: "builtin", reason: "env-override" };
+  const holdsBoth = (dir: string) => i.exists(join(dir, CONPTY_DLL)) && i.exists(join(dir, CONPTY_HOST));
+  if (holdsBoth(i.execDir)) return { kind: "dir", dir: i.execDir, origin: "beside-executable" };
+  if (!i.compiled) {
+    // The bridge package root is one level above src/.
+    const dev = join(i.moduleDir, "..", ".native", "conpty", CONPTY_ARCH_DIR);
+    if (holdsBoth(dev)) return { kind: "dir", dir: dev, origin: "dev-checkout" };
+  }
+  return { kind: "builtin", reason: "not-found" };
+}
+
+// Never closed: unloading conpty.dll under a live PTY would crash the process.
+let conptyHandle: unknown;
+let conptyPreloaded = false;
+
+function preloadConpty(): void {
+  if (conptyPreloaded) return;
+  conptyPreloaded = true;
+  const choice = resolveConptyDir({
+    platform: process.platform,
+    arch: process.arch,
+    execDir: dirname(process.execPath),
+    compiled,
+    moduleDir: import.meta.dir,
+    exists: existsSync,
+    env: process.env,
+  });
+  if (choice.kind === "builtin") {
+    if (choice.reason === "env-override") log.info("ANTGRID_CONPTY=builtin: using the built-in console host");
+    else if (choice.reason === "unsupported-arch") {
+      log.warn(`no redistributable ConPTY is pinned for ${process.arch}; using the built-in console host`);
+    } else if (choice.reason === "not-found") {
+      log.warn(
+        "redistributable ConPTY not found; using the built-in console host, so Indic text in full-screen programs may be corrupted (development: run `npm run setup`)",
+      );
+    }
+    return;
+  }
+  const path = join(choice.dir, CONPTY_DLL);
+  try {
+    // Only the load matters; the symbol is declared because dlopen needs one.
+    const { dlopen, FFIType } = require("bun:ffi") as typeof import("bun:ffi");
+    conptyHandle = dlopen(path, {
+      CreatePseudoConsole: {
+        args: [FFIType.i32, FFIType.ptr, FFIType.ptr, FFIType.u32, FFIType.ptr],
+        returns: FFIType.i32,
+      },
+    });
+    log.info({ path, origin: choice.origin }, "using redistributable ConPTY");
+  } catch (err) {
+    log.warn({ path }, "redistributable ConPTY failed to load; using the built-in console host: %s", err);
+  }
+}
+
+/** Test seam: whether a handle to the preloaded conpty.dll is being held. */
+export function conptyPreloadHeld(): boolean {
+  return conptyHandle !== undefined;
+}
+
 export function loadBunPty(): BunPty {
   if (bunPty) return bunPty;
+  preloadConpty();
   const inherited = process.env[PTY_LIB_ENV];
   // bun-pty would use an existing inherited path itself, so leave that alone.
   const cached = compiled && !(inherited && existsSync(inherited)) ? materialisePtyLib() : null;

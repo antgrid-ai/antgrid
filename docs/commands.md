@@ -11,6 +11,9 @@ context until you need them.
 # only seeds dev@antgrid.local; real OAuth sign-ins need this.
 bun run scripts/dev-grant.ts <email>
 
+# Download the pinned Microsoft ConPTY (Windows x64) into a folder; `npm run setup` does this for dev.
+bun run scripts/fetch-conpty.ts --out <dir>
+
 cd web && bun run migrate        # prisma migrate deploy
 cd web && bun run generate:key   # Ed25519 signing seed
 ```
