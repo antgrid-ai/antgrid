@@ -330,6 +330,9 @@ class _CarbonTooltipState extends State<CarbonTooltip> {
     _longPressTimer?.cancel();
     _pressOrigin = event.position;
     _tapCandidate = widget.showOnTap;
+    // A mouse already gets the tooltip on hover, so a held mouse button is a
+    // slow click and must still activate the child.
+    if (event.kind == PointerDeviceKind.mouse) return;
     final pointer = event.pointer;
     _longPressTimer = Timer(kLongPressTimeout, () {
       if (!mounted) return;

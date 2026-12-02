@@ -265,6 +265,24 @@ void main() {
     });
   });
 
+  group('mouse', () {
+    testWidgets('a held click still activates the child', (tester) async {
+      var taps = 0;
+      await pumpCarbon(
+        tester,
+        Center(child: _tooltip(onPressed: () => taps++)),
+      );
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(_anchor)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 200));
+      await gesture.up();
+      await tester.pump(const Duration(seconds: 1));
+      expect(taps, 1);
+    });
+  });
+
   group('showOnTap', () {
     testWidgets('a tap shows it at once and still activates the child', (
       tester,
