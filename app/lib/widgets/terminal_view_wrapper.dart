@@ -13,7 +13,6 @@ import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
 import '../design/ab_carbon.dart';
 import '../design/ab_icons.dart';
-import '../design/ab_status_tone.dart';
 import '../design/ab_tokens.dart';
 import '../design/ab_colors.dart';
 import '../design/ansi_palette.dart';
@@ -1935,7 +1934,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   /// mobile focus resume — training the user to ignore it.
   ({
     String? label,
-    AbStatusTone tone,
     bool inFlight,
     int? startedAtMs,
     bool retry,
@@ -1944,7 +1942,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   _chromeFor(TerminalHydration hydration) => switch (hydration.stage) {
     TerminalAttachStage.unavailable => (
       label: 'Terminal no longer available',
-      tone: AbStatusTone.neutral,
       inFlight: false,
       startedAtMs: null,
       retry: false,
@@ -1956,7 +1953,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     // unchanged for every legacy failure.
     TerminalAttachStage.failed => (
       label: hydration.message ?? "couldn't load this terminal",
-      tone: AbStatusTone.danger,
       inFlight: false,
       startedAtMs: null,
       retry: true,
@@ -1964,7 +1960,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     ),
     TerminalAttachStage.cold || TerminalAttachStage.awaitingScreen => (
       label: 'attaching to terminal',
-      tone: AbStatusTone.neutral,
       inFlight: true,
       startedAtMs: hydration.requestedAtMs,
       retry: false,
@@ -1972,7 +1967,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     ),
     TerminalAttachStage.refreshing || TerminalAttachStage.painted => (
       label: null,
-      tone: AbStatusTone.neutral,
       inFlight: false,
       startedAtMs: null,
       retry: false,
@@ -1983,7 +1977,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     // is nothing left to retry: the run is over, not stuck).
     TerminalAttachStage.ended => (
       label: hydration.message ?? 'this session has ended',
-      tone: AbStatusTone.neutral,
       inFlight: false,
       startedAtMs: null,
       retry: false,
@@ -2000,7 +1993,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     if (inputPaused) {
       return const TerminalHydrationStrip(
         label: 'reconnecting — input paused',
-        tone: AbStatusTone.warning,
         inFlight: true,
       );
     }
@@ -2010,7 +2002,6 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     if (label == null) return const SizedBox.shrink();
     return TerminalHydrationStrip(
       label: label,
-      tone: chrome.tone,
       inFlight: chrome.inFlight,
       startedAtMs: chrome.startedAtMs,
       onRetry: chrome.retry
@@ -2940,27 +2931,23 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
 }
 
 /// The fixed row under a terminal another device is sizing: says so, and holds
-/// the one action that changes it. The pane is letterboxed to the other
-/// device's grid, so on a roomy surface the strip also says why it looks that
-/// way; a phone-width pane keeps just the title.
+/// the one action that changes it.
 ///
-/// Its height is the button's and nothing else's: the row is subtracted from
-/// the grid, so a height that varied with width, text or the busy label would
-/// resize the PTY for what is only chrome.
+/// Its height must not vary with width, text or the busy label: the row is
+/// subtracted from the grid, so any change would resize the PTY for what is
+/// only chrome. Both lines are therefore always laid out, one line each, and
+/// ellipsize on a narrow pane rather than drop out.
 class _TakeControlStrip extends StatelessWidget {
   const _TakeControlStrip({required this.busy, required this.onTap});
 
   final bool busy;
   final VoidCallback? onTap;
 
-  static const double _roomyWidth = 480;
-
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final roomy = constraints.maxWidth >= _roomyWidth;
         return DecoratedBox(
           decoration: BoxDecoration(
             color: t.colors.layer01,
@@ -2976,16 +2963,27 @@ class _TakeControlStrip extends StatelessWidget {
                 CarbonIcon(CarbonIcons.mobile, color: t.colors.iconSecondary),
                 const SizedBox(width: CarbonSpacing.spacing03),
                 Expanded(
-                  child: Text(
-                    roomy
-                        ? 'Sized by another device. Take control to resize it '
-                              'to this window.'
-                        : 'Sized by another device',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.helper.copyWith(
-                      color: t.colors.textSecondary,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Sized by another device',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.heading.copyWith(
+                          color: t.colors.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        'Take control to fit this screen',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.helper.copyWith(
+                          color: t.colors.textSecondary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: CarbonSpacing.spacing03),

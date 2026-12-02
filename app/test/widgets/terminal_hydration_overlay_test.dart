@@ -171,13 +171,6 @@ void main() {
         findsOneWidget,
         reason: 'a wait in flight shows its bar, stage $stage',
       );
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is CarbonStatusIcon && w.kind == CarbonStatusKind.warning,
-        ),
-        findsNothing,
-        reason: 'attaching is routine, not a warning, stage $stage',
-      );
       // No Retry at this stage: the deadline hasn't fired yet.
       expect(find.text('Retry'), findsNothing, reason: 'stage $stage');
     }
@@ -327,12 +320,6 @@ void main() {
 
     expect(find.text('this session has ended'), findsOneWidget);
     expect(find.byType(CarbonProgressBar), findsNothing);
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is CarbonStatusIcon && w.kind == CarbonStatusKind.warning,
-      ),
-      findsNothing,
-    );
   });
 
   testWidgets("inputPaused wins over the stage's own copy", (tester) async {

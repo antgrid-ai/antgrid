@@ -418,6 +418,7 @@ void main() {
     _expectCarbon(tester, {
       'take control': _carbonButtonNamed('Take control'),
       'strip copy': find.text('Sized by another device'),
+      'strip helper': find.text('Take control to fit this screen'),
     }, scopes: 1);
     _expectFillBehind(
       find.text('Sized by another device'),

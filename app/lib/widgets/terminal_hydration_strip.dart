@@ -1,17 +1,17 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../design/ab_status_tone.dart';
 import 'terminal_elapsed.dart';
 
 /// Names what a terminal pane is doing while it cannot yet show a trustworthy
 /// screen: attaching, refreshing, input paused, ended, or failed with a way to
 /// retry.
 ///
-/// Pure presentation that owns no gestures — the caller derives [label] and
-/// [tone] from `TerminalAttachStage`/`inputPaused` and owns every callback. The
-/// host floats it over the top of the pane, so showing or clearing it never
-/// changes the terminal's size and must not send a resize to the guest's grid.
+/// Pure presentation that owns no gestures — the caller derives [label],
+/// [inFlight] and [onRetry] from `TerminalAttachStage`/`inputPaused` and owns
+/// every callback. The host floats it over the top of the pane, so showing or
+/// clearing it never changes the terminal's size and must not send a resize to
+/// the guest's grid.
 ///
 /// Three shapes, by what the user can do about the state: a failure that
 /// offers [onRetry] is an error notification; a state with nothing pending
@@ -21,19 +21,12 @@ class TerminalHydrationStrip extends StatelessWidget {
   const TerminalHydrationStrip({
     super.key,
     required this.label,
-    required this.tone,
     required this.inFlight,
     this.startedAtMs,
     this.onRetry,
   });
 
   final String label;
-
-  /// A warning leads with the warning glyph, because it says keystrokes are not
-  /// being delivered. Whether a measure is drawn is [inFlight]'s call alone,
-  /// because routine progress is neutral and still shows one. The kind of a
-  /// failure follows [onRetry].
-  final AbStatusTone tone;
 
   /// Whether something is still pending: draws the progress bar. False for a
   /// lifecycle fact (the run ended, the terminal is gone) that has nothing to
@@ -85,10 +78,6 @@ class TerminalHydrationStrip extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    if (tone == AbStatusTone.warning) ...[
-                      const CarbonStatusIcon(CarbonStatusKind.warning),
-                      const SizedBox(width: CarbonSpacing.spacing03),
-                    ],
                     Expanded(
                       child: Text(
                         label,
