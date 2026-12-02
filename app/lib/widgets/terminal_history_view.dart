@@ -436,7 +436,10 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     final target = _targetRow;
     if (target == null || _renderedRows.isEmpty) return;
     if (target < _renderedRows.first.rowId) {
-      if (!widget.model.loading) {
+      // A standing failure is the banner's to retry: a seek clears it, so an
+      // automatic one here would erase the banner on the next frame and, for a
+      // retryable failure, re-request on every model change.
+      if (!widget.model.loading && widget.model.failure == null) {
         widget.model.seek(target + 1);
         widget.onLoadMore();
       }
@@ -606,12 +609,14 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     });
     if (widget.model.rows.isEmpty &&
         widget.model.canLoadMore &&
+        widget.model.failure == null &&
         _targetRow != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
             _targetRow != null &&
             widget.model.rows.isEmpty &&
-            widget.model.canLoadMore) {
+            widget.model.canLoadMore &&
+            widget.model.failure == null) {
           seekRow(_targetRow!);
         }
       });

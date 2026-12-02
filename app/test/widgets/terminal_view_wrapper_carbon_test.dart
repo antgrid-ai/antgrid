@@ -429,19 +429,18 @@ void main() {
   });
 
   // The reader opens from the live view's own scroll-past-top callback, which
-  // is exactly what a user pushing at the top fires. Its failure banner is
-  // covered in terminal_history_view_test, where no screen rows re-seek over
-  // it.
-  _carbonTest('scrollback reader with its empty state, Copy and Jump to live', (
-    tester,
-    brightness,
-  ) async {
+  // is exactly what a user pushing at the top fires.
+  _carbonTest('scrollback reader with failure notification, empty state, Copy '
+      'and Jump to live', (tester, brightness) async {
     final h = await _makeService(addTearDown);
     final tab = _tab();
     _archive(tab);
     await _pumpPane(tester, brightness, tab, h.service);
 
     _liveView(tester).onScrollPastTop!();
+    await tester.pump();
+    await tester.pump();
+    tab.history.noteRequestFailed('The agent did not answer.');
     await tester.pump();
     tester
         .widget<TerminalHistoryView>(find.byType(TerminalHistoryView))
@@ -452,14 +451,21 @@ void main() {
       'reader': find.byType(TerminalHistoryView),
       'scrollbar': find.byType(TerminalHistoryScrollbar),
       'empty state': find.byType(CarbonEmptyState),
+      'failure notification': find.byType(CarbonNotification),
       'Copy': _carbonButtonNamed('Copy'),
       'Jump to live': _carbonButtonNamed('Jump to live'),
     });
-    // The Jump to live button belongs to the wrapper's own scope, not the
-    // reader's nested one.
+    final colors = CarbonThemeData.forBrightness(brightness).colors;
+    _expectFillWithin(
+      find.byType(CarbonNotification),
+      colors.notificationBackgroundWarning,
+      'failure notification',
+    );
+    // The notification sits in the reader's own scope; the Jump to live button
+    // belongs to the wrapper's.
     _expectFillWithin(
       _carbonButtonNamed('Jump to live'),
-      CarbonThemeData.forBrightness(brightness).colors.buttonSecondary,
+      colors.buttonSecondary,
       'Jump to live',
     );
     await _unmount(tester);

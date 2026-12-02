@@ -1452,6 +1452,62 @@ void main() {
       expect(find.byType(TerminalHistoryView), findsOneWidget);
     });
 
+    // The reader opens on the live screen's rows with a target older than
+    // them, so its own automatic re-seek toward that target used to fire on
+    // every model change, failures included, and a seek clears the failure:
+    // the banner lasted one frame. Retry is the user's to press.
+    for (final refused in [false, true]) {
+      testWidgets(
+        'a ${refused ? 'refused run' : 'failed first page'} keeps its banner '
+        'up in the open reader',
+        (tester) async {
+          final h = await _makeService(addTearDown);
+          final tab = _tab(id: 't1');
+          _archive(tab);
+
+          await tester.pumpWidget(
+            _wrap(
+              _pane(tab, h.service),
+              terminalState: Stream.value(_stateWith()),
+            ),
+          );
+          await tester.pump();
+          _liveView(tester).onScrollPastTop!();
+          await tester.pump();
+          await tester.pump();
+          expect(find.byType(TerminalHistoryView), findsOneWidget);
+
+          const message = 'The agent did not answer.';
+          if (refused) {
+            tab.history.noteHistoryUnavailable(message);
+          } else {
+            tab.history.noteRequestFailed(message);
+          }
+          for (var i = 0; i < 4; i++) {
+            await tester.pump();
+          }
+
+          expect(tab.history.failure, message);
+          expect(
+            find.descendant(
+              of: find.byType(CarbonNotification),
+              matching: find.textContaining(message, findRichText: true),
+            ),
+            findsOneWidget,
+          );
+          if (refused) {
+            expect(
+              find.textContaining(
+                'Scrollback is unavailable for this run',
+                findRichText: true,
+              ),
+              findsOneWidget,
+            );
+          }
+        },
+      );
+    }
+
     testWidgets('nothing archived means nothing to open', (tester) async {
       final h = await _makeService(addTearDown);
       final tab = _tab(id: 't1');
