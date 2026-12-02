@@ -1,11 +1,12 @@
 import 'dart:async';
 import 'dart:ui';
 
+import 'package:carbon_flutter/carbon_flutter.dart' show CarbonTheme;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
-import '../design/ab_colors.dart';
+import '../design/ab_carbon.dart';
 import '../project/limits.dart';
 import '../project/mobile_lifecycle.dart';
 import '../project/project_session_registry.dart';
@@ -32,8 +33,8 @@ import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
 import '../util/ab_log.dart';
 import '../util/detached.dart';
-import '../design/widgets/ab_window_controls.dart';
 import '../widgets/agent_notification_surfacer.dart';
+import '../widgets/carbon_window_controls.dart';
 import '../widgets/operational_error_toaster.dart';
 import '../widgets/window_title_bar.dart';
 import '../window/window_capabilities.dart';
@@ -263,7 +264,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     // kCompactBreakpoint) and reach nav/search their own way — but it must
     // still get the bar itself wherever we own the window chrome, for the
     // reason stated at the top of this comment: the OS bar is hidden
-    // process-wide and `AbWindowControls` and the drag region live nowhere
+    // process-wide and `CarbonWindowControls` and the drag region live nowhere
     // else, so returning the bare route would leave a window that cannot be
     // moved or closed. 640x400 is the enforced minimum size
     // (`initDesktopWindowChrome`), well inside this band, so it is reachable
@@ -277,21 +278,26 @@ class _AppShellState extends ConsumerState<AppShell> {
     // Non-touch desktop platform from here down — system insets are always
     // zero here (no OS status bar or cutout to clear on Windows/macOS/Linux),
     // so nothing below needs to consume any.
-    return ColoredBox(
-      // The inset strips fall outside the bar's own Container, so without this
-      // the bare route background shows through them.
-      color: context.antgrid.bgDeepest,
-      child: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            WindowTitleBar(
-              child: narrow
-                  ? const Row(children: [Spacer(), AbWindowControls()])
-                  : const WindowTitleBarContents(),
+    return AbCarbonScope(
+      child: Builder(
+        builder: (context) => ColoredBox(
+          // The inset strips fall outside the bar's own Container, so without
+          // this the bare route background shows through them. Must stay the
+          // bar's own fill (`WindowTitleBar`) or a seam shows.
+          color: CarbonTheme.of(context).colors.background,
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                WindowTitleBar(
+                  child: narrow
+                      ? const Row(children: [Spacer(), CarbonWindowControls()])
+                      : const WindowTitleBarContents(),
+                ),
+                Expanded(child: routed),
+              ],
             ),
-            Expanded(child: routed),
-          ],
+          ),
         ),
       ),
     );

@@ -1,8 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/widgets/ab_status_dot.dart';
 import 'package:antgrid/models/agent_work_status.dart';
-import 'package:antgrid/widgets/agent_work_status_dot.dart';
 import 'package:antgrid/widgets/agent_work_status_indicator.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -25,14 +23,28 @@ void main() {
     expect(kinds.values.toSet(), hasLength(AgentWorkStatus.values.length));
   });
 
-  test('the hollow dot is the Ab spec hollow dot', () {
+  // A ring is what keeps the idle state apart from the live ones without
+  // leaning on its grey.
+  test('only done is a hollow dot', () {
     for (final s in AgentWorkStatus.values) {
       expect(
         agentWorkStatusDotHollow(s),
-        agentWorkStatusDotSpec(s).style == AbDotStyle.hollow,
+        s == AgentWorkStatus.done,
         reason: s.name,
       );
     }
+  });
+
+  test('only a call to action needs the user', () {
+    expect({
+      for (final s in AgentWorkStatus.values) s: agentWorkStatusNeedsUser(s),
+    }, {
+      AgentWorkStatus.working: false,
+      AgentWorkStatus.attention: true,
+      AgentWorkStatus.error: true,
+      AgentWorkStatus.unread: true,
+      AgentWorkStatus.done: false,
+    });
   });
 
   for (final brightness in Brightness.values) {

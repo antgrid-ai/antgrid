@@ -1,22 +1,19 @@
 import 'dart:math' as math;
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
 import '../design/widgets/ab_brand_mark.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_window_controls.dart';
 import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
 import '../providers/providers.dart';
 import '../window/window_capabilities.dart';
 import '../window/window_chrome.dart';
 import 'agent_panel.dart';
+import 'carbon_window_controls.dart';
 import 'session_search_field.dart';
 
 /// The app-drawn window title bar.
@@ -51,8 +48,8 @@ class WindowTitleBar extends ConsumerWidget {
       // Both wrappers exist because this bar mounts above every route, outside
       // any Material and any Scaffold. Out here the ambient DefaultTextStyle is
       // WidgetsApp's red-on-yellow error style, and `Text.style` merges with
-      // it, so its double underline would survive even the fully-specified
-      // AbTokens styles. And a TextField — the session search in the middle —
+      // it, so its double underline would survive even a fully-specified
+      // style. And a TextField — the session search in the middle —
       // asserts outright on a missing Material ancestor. Transparency, so the
       // Material contributes no paint of its own.
       child: Material(
@@ -64,35 +61,45 @@ class WindowTitleBar extends ConsumerWidget {
       ),
     );
 
-    return Container(
-      height: titleBarHeight,
-      decoration: BoxDecoration(
-        color: context.antgrid.bgDeepest,
-        border: Border(bottom: BorderSide(color: context.antgrid.borderSubtle)),
+    // One scope for everything the bar mounts: the bar sits above every route,
+    // outside any other Carbon scope.
+    return AbCarbonScope(
+      child: Builder(
+        builder: (context) {
+          final colors = CarbonTheme.of(context).colors;
+          return Container(
+            height: titleBarHeight,
+            decoration: BoxDecoration(
+              color: colors.background,
+              border: Border(bottom: BorderSide(color: colors.borderSubtle00)),
+            ),
+            child: appOwnsWindowChrome
+                ? Stack(
+                    children: [
+                      // Beneath the content so buttons keep their taps; the
+                      // bar's empty middle is the drag target.
+                      Positioned.fill(child: _DragRegion()),
+                      Positioned.fill(child: content),
+                      if (paintsWindowControls)
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          // window_manager's WM_NCCALCSIZE insets the client
+                          // rect by 8px on left/right/bottom but leaves the top
+                          // flush, so the top edge has no native resize band
+                          // and would drag instead.
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.resizeUpDown,
+                            child: _TopResizeStrip(),
+                          ),
+                        ),
+                    ],
+                  )
+                : content,
+          );
+        },
       ),
-      child: appOwnsWindowChrome
-          ? Stack(
-              children: [
-                // Beneath the content so buttons keep their taps; the bar's
-                // empty middle is the drag target.
-                Positioned.fill(child: _DragRegion()),
-                Positioned.fill(child: content),
-                if (paintsWindowControls)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    // window_manager's WM_NCCALCSIZE insets the client rect by
-                    // 8px on left/right/bottom but leaves the top flush, so the
-                    // top edge has no native resize band and would drag instead.
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.resizeUpDown,
-                      child: _TopResizeStrip(),
-                    ),
-                  ),
-              ],
-            )
-          : content,
     );
   }
 }
@@ -143,15 +150,55 @@ class _DragRegion extends ConsumerWidget {
 
 /// Footprint of one icon-button slot in the bar's leading cluster.
 ///
-/// [AbIconButton] scales its box with the ambient text scaler, and on a touch
-/// platform [AbTapTarget] floors it at [AbTokens.tapTargetMin] — the bar can
-/// still mount on a large tablet in landscape (see `app_shell.dart`). Both the
-/// placeholder that holds an unpublished slot open and
-/// [WindowTitleBarContents._searchGutter]'s reserve measure it from here, so
-/// neither can disagree with what the buttons actually occupy.
+/// The square a default-size [CarbonButton.iconOnly] occupies: 32 at compact
+/// density, the touch target at touch density (the same `max` the button
+/// applies to its own height). Both the placeholder that holds an unpublished
+/// slot open and [WindowTitleBarContents._searchGutter]'s reserve measure it
+/// from here, so neither can disagree with what the buttons actually occupy.
+/// Needs the bar's [AbCarbonScope] above it.
 @visibleForTesting
-double iconSlotExtent(BuildContext context) =>
-    AbIconButton.footprintWidth(context);
+double iconSlotExtent(BuildContext context) {
+  final theme = CarbonTheme.of(context);
+  return math.max(theme.controlHeight, theme.minTarget);
+}
+
+/// Gap between the back/forward buttons and the search box.
+const double _searchGap = CarbonSpacing.spacing02 + CarbonSpacing.spacing01;
+
+/// One ghost icon button of the bar, with its tooltip opening below it.
+///
+/// A null [tooltip] is the disabled slot that has no action to describe, so the
+/// below-placed action tooltip is off. [label] stands in as the name, and
+/// [CarbonButton.iconOnly]'s own name tooltip still shows it on hover, as it
+/// does for every disabled Carbon icon button.
+class _BarButton extends StatelessWidget {
+  const _BarButton({
+    required this.icon,
+    required this.label,
+    this.tooltip,
+    required this.onPressed,
+  });
+
+  final CarbonIcons icon;
+  final String label;
+  final String? tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return CarbonTooltip(
+      message: tooltip ?? label,
+      enabled: tooltip != null,
+      preferAbove: false,
+      excludeFromSemantics: true,
+      child: CarbonButton.iconOnly(
+        icon: CarbonIcon(icon),
+        semanticLabel: tooltip ?? label,
+        onPressed: onPressed,
+      ),
+    );
+  }
+}
 
 /// Empty stand-in occupying exactly one [iconSlotExtent], for a pane toggle no
 /// route has published. A box that doesn't track the button's real footprint
@@ -209,15 +256,15 @@ class _WindowTitleBarContentsState
   double? _measuredTrailingWidth;
 
   double _analyticalReservedRight() =>
-      paintsWindowControls ? AbTokens.captionButtonWidth * 3 : 0.0;
+      paintsWindowControls ? kCaptionButtonWidth * 3 : 0.0;
 
   /// The trailing cluster less its chips: what is the same on every route.
   /// Keep in lockstep with [_titleBarRow]'s trailing children after the chip
   /// slot.
   double _fixedTrailingWidth(BuildContext context) =>
-      AbTokens.space8 +
+      CarbonSpacing.spacing03 +
       iconSlotExtent(context) + // context-panel slot
-      AbTokens.space8 +
+      CarbonSpacing.spacing03 +
       _analyticalReservedRight();
 
   /// Re-measures the trailing cluster after every build in which it might
@@ -276,14 +323,14 @@ class _WindowTitleBarContentsState
         // way. [_searchGutter] reserves this cluster's full width, not just
         // the box's, so it never overlaps the sidebar toggle.
         final searchFloor = math.min(
-          AbTokens.sessionSearchPopupMinWidth,
+          kSessionSearchPopupMinWidth,
           region,
         );
         final searchWidth = math.min(
-          math.max(region - button * 2 - AbTokens.space6, searchFloor),
-          AbTokens.sessionSearchWidth,
+          math.max(region - button * 2 - _searchGap, searchFloor),
+          kSessionSearchWidth,
         );
-        final clusterWidth = button * 2 + AbTokens.space6 + searchWidth;
+        final clusterWidth = button * 2 + _searchGap + searchWidth;
         // Anchored on the bar less only the FIXED part of the trailing cluster,
         // so the chips' text-dependent width — which differs between routes
         // ("Remote" while the policy loads, "Remote off", a host name) — can't
@@ -328,10 +375,11 @@ class _WindowTitleBarContentsState
                         final hasActive = ref
                             .read(backHandlerRegistryProvider)
                             .hasActive;
-                        return AbIconButton(
-                          icon: AbIcons.chevronLeft,
+                        return _BarButton(
+                          icon: CarbonIcons.chevronLeft,
+                          label: 'Back',
                           tooltip: 'Back',
-                          onTap: nav.canBack || hasActive
+                          onPressed: nav.canBack || hasActive
                               ? () => resolveBackIntent(
                                   ref.container,
                                   allowExit: false,
@@ -340,14 +388,16 @@ class _WindowTitleBarContentsState
                         );
                       },
                     ),
-                    AbIconButton(
-                      icon: AbIcons.chevronRight,
+                    _BarButton(
+                      icon: CarbonIcons.chevronRight,
+                      label: 'Forward',
                       tooltip: 'Forward',
-                      onTap: nav.canForward ? navNotifier.forward : null,
+                      onPressed: nav.canForward ? navNotifier.forward : null,
                     ),
-                    const SizedBox(width: AbTokens.space6),
+                    const SizedBox(width: _searchGap),
                     SizedBox(
                       width: searchWidth,
+                      height: iconSlotExtent(context),
                       child: const KeyedSubtree(
                         key: WindowTitleBarContents.searchSlotKey,
                         child: SessionSearchField(),
@@ -357,11 +407,16 @@ class _WindowTitleBarContentsState
                 ),
               ),
             ),
-            _titleBarRow(
-              ref: ref,
-              sidebar: sidebar,
-              panel: panel,
-              trailingKey: _trailingKey,
+            // Filled, not sized by its children: on macOS the caption block
+            // draws nothing, so the row would shrink to the buttons' 32px and
+            // ride the top of the bar instead of centring like the cluster.
+            Positioned.fill(
+              child: _titleBarRow(
+                ref: ref,
+                sidebar: sidebar,
+                panel: panel,
+                trailingKey: _trailingKey,
+              ),
             ),
           ],
         );
@@ -375,26 +430,26 @@ class _WindowTitleBarContentsState
   /// One width for both sides because the cluster is centred: reserving
   /// asymmetrically would shift it off the centre the whole arrangement is
   /// built on. The leading cluster is the wider of the two and its every term
-  /// is known without measuring ([iconSlotExtent] covers the text scaler and
-  /// the touch floor) — keep in lockstep with [_titleBarRow]'s children up to
+  /// is known without measuring ([iconSlotExtent] covers density and the
+  /// touch floor) — keep in lockstep with [_titleBarRow]'s children up to
   /// its elastic middle; the side of the region facing the trailing row holds
   /// only the context-panel slot.
   ///
   /// Yields to the cluster once the free middle falls below its own floor: at
-  /// that window width (or that text scale) no arrangement both clears the
+  /// that window width no arrangement both clears the
   /// clusters and leaves a legible box, and the row sits above the cluster for
   /// exactly that case.
   static double _searchGutter(BuildContext context, double centerWidth) {
     final button = iconSlotExtent(context);
     final leading =
-        AbTokens.space8 +
+        CarbonSpacing.spacing03 +
         AbBrandMark.iconHeight +
-        AbTokens.space12 +
+        CarbonSpacing.spacing04 +
         button; // sidebar slot
     final clusterFloor =
         button * 2 + // back + forward
-        AbTokens.space6 +
-        AbTokens.sessionSearchPopupMinWidth;
+        _searchGap +
+        kSessionSearchPopupMinWidth;
     return math.max(0.0, math.min(leading, (centerWidth - clusterFloor) / 2));
   }
 
@@ -406,9 +461,9 @@ class _WindowTitleBarContentsState
   }) {
     return Row(
       children: [
-        const SizedBox(width: AbTokens.space8),
+        const SizedBox(width: CarbonSpacing.spacing03),
         const AbBrandMark.icon(),
-        const SizedBox(width: AbTokens.space12),
+        const SizedBox(width: CarbonSpacing.spacing04),
         // Not beside the panel control at the far right: this governs the
         // leftmost zone on screen, and the two pane toggles sitting at the two
         // edges is what makes each one read as belonging to the pane it opens.
@@ -427,15 +482,16 @@ class _WindowTitleBarContentsState
           key: WindowTitleBarContents.sidebarSlotKey,
           child: sidebar == null
               ? const _PaneSlotPlaceholder()
-              : AbIconButton(
+              : _BarButton(
                   // Pane-visibility convention, shared with the panel control
                   // below: the glyph depicts the CURRENT state, not the result
                   // of clicking it.
                   icon: sidebar.hidden
-                      ? AbIcons.layoutSidebarLeftOff
-                      : AbIcons.layoutSidebarLeft,
+                      ? CarbonIcons.openPanelLeft
+                      : CarbonIcons.openPanelFilledLeft,
+                  label: sidebar.hidden ? 'Show projects' : 'Hide projects',
                   tooltip: sidebar.hidden ? 'Show projects' : 'Hide projects',
-                  onTap: sidebar.toggle,
+                  onPressed: sidebar.toggle,
                 ),
         ),
         // No breadcrumb here, by design: the session's name belongs above the
@@ -468,48 +524,46 @@ class _WindowTitleBarContentsState
             // relocating any of them up here.
             KeyedSubtree(
               key: WindowTitleBarContents.chipSlotKey,
-              child: AbCarbonScope(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: titleBarProjectActions(ref),
-                ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: titleBarProjectActions(ref),
               ),
             ),
-            const SizedBox(width: AbTokens.space8),
+            const SizedBox(width: CarbonSpacing.spacing03),
             // Always shown, unlike the cluster above: hidden is the DEFAULT
             // panel mode on tablets and phone landscape, and dropping this
             // control at narrow widths would strand exactly those users with
             // no way to bring the context panel back.
             //
             // Slot always renders the SAME button, even on routes with no
-            // context panel to toggle (New Session/settings) — `onTap:
-            // panel?.toggle` falls into AbIconButton's own disabled styling
-            // (opacity 0.4, no hover/focus) rather than the button
-            // disappearing, which both keeps the bar's right-hand chrome from
+            // context panel to toggle (New Session/settings) — a null
+            // `onPressed` falls into the button's own disabled styling rather
+            // than the button disappearing, which both keeps the bar's right-hand chrome from
             // shifting the centred search field sideways when navigating to
             // and from those routes AND keeps the control visible so it reads
             // as "unavailable here", not missing.
             KeyedSubtree(
               key: WindowTitleBarContents.contextPanelSlotKey,
-              child: AbIconButton(
+              child: _BarButton(
                 icon: (panel?.hidden ?? true)
-                    ? AbIcons.layoutSidebarRightOff
-                    : AbIcons.layoutSidebarRight,
+                    ? CarbonIcons.openPanelRight
+                    : CarbonIcons.openPanelFilledRight,
+                label: 'Context panel',
                 // Same emphasis in both live states: while hidden this button
                 // is the ONLY way back (there is no collapsed strip), so
                 // dimming it would make the sole recovery affordance the
-                // faintest thing in the bar. Omit the tooltip while disabled
+                // faintest thing in the bar. No action tooltip while disabled
                 // — there's no action for it to describe.
                 tooltip: panel == null
                     ? null
                     : (panel.hidden
                           ? 'Show context panel'
                           : 'Hide context panel'),
-                onTap: panel?.toggle,
+                onPressed: panel?.toggle,
               ),
             ),
-            const SizedBox(width: AbTokens.space8),
-            const AbWindowControls(),
+            const SizedBox(width: CarbonSpacing.spacing03),
+            const CarbonWindowControls(),
           ],
         ),
       ],

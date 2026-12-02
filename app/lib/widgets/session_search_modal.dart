@@ -1,14 +1,8 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/material.dart' show Dialog, Navigator, showDialog;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_search_field.dart';
-import '../design/widgets/ab_separator.dart';
+import '../design/ab_carbon.dart';
 import '../providers/session_search.dart';
 import 'session_search_results.dart';
 
@@ -28,8 +22,6 @@ class SessionSearchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // The modal it opens stays Ab: it is shared with the workspace's Ctrl/Cmd-K
-    // entry, and its rows must match the desktop title-bar popup's.
     return CarbonButton.iconOnly(
       icon: const CarbonIcon(CarbonIcons.search),
       semanticLabel: 'Search sessions',
@@ -43,15 +35,31 @@ class SessionSearchButton extends StatelessWidget {
 /// A dialog route rather than an overlay, so the Android back button and the
 /// system back gesture close it for free — an overlay would swallow neither and
 /// would let back walk out of the whole route underneath instead.
+///
+/// The widgets-level dialog route, not Material's `showDialog`: the modal
+/// paints its own Carbon surface, and the Material dialog would put a card
+/// shape and theme under it.
+///
+/// The query is cleared however the route closes (close button, a taken row,
+/// back, Escape, a barrier tap). The modal is a transient surface: unlike the
+/// desktop field, which stays on screen holding its query, there is nothing
+/// left to show a stale one, so reopening starts fresh.
 Future<void> showSessionSearch(BuildContext context) {
-  return showDialog<void>(
+  final container = ProviderScope.containerOf(context, listen: false);
+  return showGeneralDialog<void>(
     context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Dismiss',
     // The modal draws its own safe-area padding: the results list must run to
     // the bottom edge under the gesture bar, not stop short of it.
-    useSafeArea: false,
-    builder: (_) => const _SessionSearchModal(),
+    pageBuilder: (_, _, _) => const _SessionSearchModal(),
+  ).whenComplete(
+    () => container.read(sessionSearchQueryProvider.notifier).set(''),
   );
 }
+
+@visibleForTesting
+const sessionSearchModalKey = Key('session-search-modal');
 
 class _SessionSearchModal extends ConsumerStatefulWidget {
   const _SessionSearchModal();
@@ -81,62 +89,69 @@ class _SessionSearchModalState extends ConsumerState<_SessionSearchModal> {
   void _set(String query) =>
       ref.read(sessionSearchQueryProvider.notifier).set(query);
 
-  /// Clears the query on the way out. The modal is a transient surface — unlike
-  /// the desktop field, which stays on screen holding its query, there is
-  /// nothing left to show a stale one, so reopening starts fresh.
-  void _close() {
-    _set('');
-    Navigator.of(context).pop();
-  }
+  void _close() => Navigator.of(context).pop();
 
   @override
   Widget build(BuildContext context) {
-    final t = context.antgrid;
-    return Dialog.fullscreen(
-      backgroundColor: t.bgDeepest,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(AbTokens.space12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: AbSearchField(
-                      controller: _controller,
-                      hint: 'Search sessions…',
-                      // The modal exists only to be typed into, so it opens
-                      // with the keyboard already up.
-                      autofocus: true,
-                      height: AbTokens.rowHeightLg,
-                      // No debounce: filtering is a local pass over the session
-                      // cache, so a keystroke costs a rebuild, not a round trip.
-                      debounce: null,
-                      onChanged: _set,
-                      onClear: () => _set(''),
+    return AbCarbonScope(
+      child: Builder(
+        builder: (context) {
+          final t = CarbonTheme.of(context);
+          return ColoredBox(
+            key: sessionSearchModalKey,
+            color: t.colors.background,
+            child: SizedBox.expand(
+              child: SafeArea(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+                      child: Row(
+                        spacing: CarbonSpacing.spacing03,
+                        children: [
+                          Expanded(
+                            child: CarbonSearch(
+                              controller: _controller,
+                              placeholder: 'Search sessions…',
+                              size: CarbonFieldSize.large,
+                              // The modal exists only to be typed into, so it
+                              // opens with the keyboard already up.
+                              autofocus: true,
+                              // Not debounced: filtering is a local pass over
+                              // the session cache, so a keystroke costs a
+                              // rebuild, not a round trip.
+                              onChanged: _set,
+                              onCleared: () => _set(''),
+                            ),
+                          ),
+                          CarbonButton.iconOnly(
+                            icon: const CarbonIcon(CarbonIcons.close),
+                            semanticLabel: 'Close search',
+                            onPressed: _close,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: AbTokens.space8),
-                  AbIconButton(
-                    icon: AbIcons.close,
-                    tooltip: 'Close search',
-                    onTap: _close,
-                  ),
-                ],
+                    SizedBox(
+                      height: CarbonBorders.hairline,
+                      child: ColoredBox(
+                        color: t.borderSubtle(CarbonLayer.of(context)),
+                      ),
+                    ),
+                    Expanded(
+                      child: SessionSearchResults(
+                        // Straight to the session, then out of the way — the
+                        // modal has nothing to say once a row is taken.
+                        onOpened: _close,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            const AbSeparator.horizontal(),
-            Expanded(
-              child: SessionSearchResults(
-                // Straight to the session, then out of the way — the modal has
-                // nothing to say once a row is taken.
-                onOpened: _close,
-                surfaceColor: t.bgDeepest,
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

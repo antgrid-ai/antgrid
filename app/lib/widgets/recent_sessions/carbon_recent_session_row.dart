@@ -30,6 +30,7 @@ class CarbonRecentSessionRow extends ConsumerWidget {
     required this.row,
     this.groupedBy,
     this.onDeleted,
+    this.onOpened,
   });
 
   final RecentSessionRow row;
@@ -39,6 +40,11 @@ class CarbonRecentSessionRow extends ConsumerWidget {
   final RecentGroupBy? groupedBy;
 
   final VoidCallback? onDeleted;
+
+  /// Fired as the row is taken, so a host that floats over the session (the
+  /// search popup and modal) can dismiss itself instead of staying open on top
+  /// of what was just opened.
+  final VoidCallback? onOpened;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -109,7 +115,12 @@ class CarbonRecentSessionRow extends ConsumerWidget {
       // opening it would attach the workspace to a checkout that is going
       // away.
       disabled: deleting,
-      onPressed: () => openRecentSessionFromRow(context, ref.container, row),
+      onPressed: () => openRecentSessionFromRow(
+        context,
+        ref.container,
+        row,
+        onOpened: onOpened,
+      ),
       // A touch user holding a badge to read its tooltip must not also
       // open the session on release.
       cancelOnLongPress: true,

@@ -1,30 +1,30 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_inline_banner.dart';
+import '../design/ab_carbon.dart';
 import '../launcher/host_controller.dart';
 import '../providers/control_plane.dart' show hostControllerProvider;
 import '../providers/host_status.dart';
 import '../util/ab_log.dart';
+import '../util/detached.dart';
 import '../utils/platform_utils.dart';
 
-/// Inline notice for the LOCAL bridge host dying under us. Renders nothing
+/// Full-bleed notice for the LOCAL bridge host dying under us. Renders nothing
 /// while the host is healthy (or intentionally stopped), so the healthy path
 /// costs no layout.
 ///
 /// Without this the desktop user has no signal at all: recovery is lazy (the
 /// next `ensureHost`), so a crashed bridge looks like an app that has simply
 /// stopped responding.
-class AbHostBanner extends ConsumerStatefulWidget {
-  const AbHostBanner({super.key});
+class HostBanner extends ConsumerStatefulWidget {
+  const HostBanner({super.key});
 
   @override
-  ConsumerState<AbHostBanner> createState() => _AbHostBannerState();
+  ConsumerState<HostBanner> createState() => _HostBannerState();
 }
 
-class _AbHostBannerState extends ConsumerState<AbHostBanner> {
+class _HostBannerState extends ConsumerState<HostBanner> {
   bool _retrying = false;
 
   Future<void> _retry() async {
@@ -34,11 +34,7 @@ class _AbHostBannerState extends ConsumerState<AbHostBanner> {
     } catch (e) {
       // The failed status the controller publishes carries the reason; nothing
       // to add here.
-      AbLog.warn(
-        'AbHostBanner',
-        'manual retry failed',
-        fields: {'error': '$e'},
-      );
+      AbLog.warn('HostBanner', 'manual retry failed', fields: {'error': '$e'});
     } finally {
       if (mounted) setState(() => _retrying = false);
     }
@@ -60,24 +56,33 @@ class _AbHostBannerState extends ConsumerState<AbHostBanner> {
     if (!visible) return const SizedBox.shrink();
 
     final failed = phase == HostPhase.failed && !_retrying;
-    final colors = context.antgrid;
-    final text = _retrying
+    final title = _retrying
         ? 'Restarting the local bridge…'
         : failed
         ? (status?.detail ?? 'The local bridge stopped.')
         : 'Local bridge stopped — restarting'
               '${(status?.attempt ?? 0) > 0 ? ' (attempt ${status!.attempt})' : ''}…';
+    final kind = failed
+        ? CarbonNotificationKind.error
+        : CarbonNotificationKind.warning;
 
-    return AbInlineBanner(
-      text: text,
-      color: failed ? colors.error : colors.warning,
-      trailing: (failed || _retrying)
-          ? AbButton(
-              label: _retrying ? 'Restarting…' : 'Restart bridge',
-              compact: true,
-              onTap: _retrying ? null : _retry,
-            )
-          : null,
+    return AbCarbonScope(
+      child: CarbonNotification(
+        // A kind change remounts the card so the failure is announced even
+        // when it follows the warning; the card only announces on first build
+        // or a switch from a polite kind.
+        key: ValueKey(kind),
+        kind: kind,
+        title: title,
+        action: (failed || _retrying)
+            ? CarbonNotificationAction(
+                label: _retrying ? 'Restarting…' : 'Restart bridge',
+                onPressed: _retrying
+                    ? null
+                    : () => detached('HostBanner', 'retry', _retry),
+              )
+            : null,
+      ),
     );
   }
 }

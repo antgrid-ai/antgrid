@@ -301,22 +301,6 @@ abstract final class AbTokens {
   /// the drawer reads the same size wherever it shows.
   static const drawerPaneWidth = 304.0;
 
-  /// Ceiling for the centred session-search field AND the result popup hung
-  /// under it. The field shrinks below this on a narrow window; the cap stops a
-  /// wide one turning a search box into the widest thing in the title bar. The
-  /// popup measures its own width off the field, so this bounds them together.
-  static const sessionSearchWidth = 560.0;
-
-  /// Height at which the search popup stops growing and starts scrolling.
-  static const sessionSearchPopupMaxHeight = 420.0;
-
-  /// Floors for a popup measured off its field. The panel takes the field's
-  /// width and whatever height is free beneath it, so a squeezed title bar or a
-  /// raised keyboard would otherwise shrink it to a sliver; below these it
-  /// overhangs instead, which at least keeps rows reachable.
-  static const sessionSearchPopupMinWidth = 280.0;
-  static const sessionSearchPopupMinHeight = 160.0;
-
   // Standard row heights — all toolbars/headers must use one of these.
   static const rowHeightXs =
       28.0; // compact filter fields (floor: 24px clear btn)
@@ -336,28 +320,6 @@ abstract final class AbTokens {
   // Larger glyph for touch affordances (e.g. the mobile terminal
   // quick-actions bar), where a 14px glyph reads small in a tall touch row.
   static const iconButtonGlyphXl = 26.0; // keyboard-key-sized (the IME toggle)
-
-  // Windows caption buttons (minimize/maximize/close). They mimic the OS
-  // control block, so they ignore the icon-button sizing above: 46px wide,
-  // full bar height, square, and butted together with no gap — the metrics
-  // WinUI and VS Code both use.
-  static const captionButtonWidth = 46.0;
-
-  /// Edge of the square the caption glyph is drawn into. Not comparable to
-  /// [iconButtonGlyph]: these glyphs are painted edge to edge, where an icon
-  /// from the set spends about a third of its box on internal padding. Matched
-  /// against a real Windows caption block, not chosen from the scale.
-  static const captionButtonGlyph = 10.0;
-
-  /// Close-button hover fill. Deliberately NOT a theme color: every Windows
-  /// app shows the same red here, so following the palette would break the
-  /// one caption affordance users recognise without reading it.
-  static const captionCloseHover = Color(0xFFC42B1C);
-  static const captionClosePressed = Color(0xFF9B2117);
-
-  /// Glyph on the filled close button — white in every theme, because the
-  /// fill behind it is fixed.
-  static const captionCloseForeground = Color(0xFFFFFFFF);
 
   /// Sign in with Apple's logo and title. Not theme colors: Apple's design
   /// guidelines, which App Review enforces, allow only pure black or white.

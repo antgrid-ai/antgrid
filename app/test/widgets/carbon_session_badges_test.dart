@@ -7,9 +7,7 @@ import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/open_checkout.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/widgets/carbon_session_badges.dart';
-import 'package:antgrid/widgets/session_deleting_badge.dart';
-import 'package:antgrid/widgets/session_isolation_badge.dart';
-import 'package:antgrid/widgets/session_shared_workspace_badge.dart';
+import 'package:antgrid/widgets/session_badge_rules.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -106,7 +104,7 @@ void main() {
     expect(find.text('YOLO'), findsOneWidget);
   });
 
-  testWidgets('shared workspace and deleting share the Ab copy', (
+  testWidgets('shared workspace and deleting carry the shared copy', (
     tester,
   ) async {
     await _pump(
@@ -131,7 +129,213 @@ void main() {
     expect(abWidgetsInScope(tester), isEmpty);
   });
 
+  _isolationRules();
+  _sharedWorkspaceRules();
   _handlerAndMemoryBadges();
+}
+
+SessionSetup _setup(String state) =>
+    SessionSetup(state: state, stepIndex: 1, stepCount: 4, startedAt: 1);
+
+String _badgeTip(WidgetTester tester) =>
+    tester.widget<CarbonTooltip>(find.byType(CarbonTooltip)).message;
+
+const _readyTip =
+    'Isolated session — its own workspace, separate from your main tree.';
+const _unavailableTip = "This isolated session's workspace is unavailable.";
+
+void _isolationRules() {
+  testWidgets('isolation: the copy names no mechanism', (tester) async {
+    await _pump(
+      tester,
+      CarbonSessionIsolationBadge(
+        session: _s(checkoutKind: 'managed-worktree'),
+      ),
+    );
+    // The badge stands for isolation, not for the backend delivering it, so its
+    // copy must survive a second backend landing beside worktrees.
+    expect(_badgeTip(tester), _readyTip);
+    expect(_badgeTip(tester), isNot(contains('worktree')));
+  });
+
+  // Isolation is derived by exclusion from `main`, so a kind this build has
+  // never been taught still wears the marker.
+  testWidgets('isolation: a checkout kind this build does not know is badged', (
+    tester,
+  ) async {
+    for (final kind in ['external-worktree', 'dev-container']) {
+      await _pump(
+        tester,
+        CarbonSessionIsolationBadge(session: _s(checkoutKind: kind)),
+      );
+      expect(find.byType(CarbonIcon), findsOneWidget, reason: kind);
+    }
+  });
+
+  testWidgets('isolation: an unrecognised state claims the least it can', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      CarbonSessionIsolationBadge(
+        session: _s(checkoutKind: 'managed-worktree', checkoutState: 'pulling'),
+      ),
+    );
+    expect(_badgeTip(tester), 'Isolated session.');
+  });
+
+  testWidgets('isolation: a checkout the bridge cannot reach says so', (
+    tester,
+  ) async {
+    for (final state in ['missing', 'failed']) {
+      await _pump(
+        tester,
+        CarbonSessionIsolationBadge(
+          session: _s(checkoutKind: 'managed-worktree', checkoutState: state),
+        ),
+      );
+      expect(_badgeTip(tester), _unavailableTip, reason: state);
+    }
+  });
+
+  testWidgets('isolation: a run in flight shows the in-progress glyph', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      CarbonSessionIsolationBadge(
+        session: _s(checkoutKind: 'managed-worktree'),
+        setup: _setup('running'),
+      ),
+    );
+    expect(
+      tester.widget<CarbonIcon>(find.byType(CarbonIcon)).icon,
+      CarbonIcons.inProgress,
+    );
+    expect(
+      _badgeTip(tester),
+      "Preparing this session's workspace…",
+    );
+  });
+
+  // Setup only ever runs against a checkout the bridge calls ready, so an
+  // unreachable workspace is both the more urgent claim and the more certain
+  // one.
+  testWidgets('isolation: an unavailable workspace outranks a run in flight', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      CarbonSessionIsolationBadge(
+        session: _s(checkoutKind: 'managed-worktree', checkoutState: 'missing'),
+        setup: _setup('running'),
+      ),
+    );
+    expect(find.byType(CarbonStatusIcon), findsOneWidget);
+    expect(_badgeTip(tester), _unavailableTip);
+  });
+
+  // A run the bridge has finished, or one this build cannot name, must not be
+  // read as still going; a caller with no account of the run passes none.
+  testWidgets('isolation: only a running setup counts as preparing', (
+    tester,
+  ) async {
+    final setups = <SessionSetup?>[
+      for (final state in ['done', 'failed', 'skipped', 'interrupted', 'restoring'])
+        _setup(state),
+      null,
+    ];
+    for (final setup in setups) {
+      await _pump(
+        tester,
+        CarbonSessionIsolationBadge(
+          session: _s(checkoutKind: 'managed-worktree'),
+          setup: setup,
+        ),
+      );
+      expect(
+        tester.widget<CarbonIcon>(find.byType(CarbonIcon)).icon,
+        CarbonIcons.fork,
+        reason: setup?.state ?? 'no setup',
+      );
+      expect(_badgeTip(tester), _readyTip);
+    }
+  });
+
+  testWidgets('isolation: a shared session shows nothing, whatever it reports', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      CarbonSessionIsolationBadge(session: _s(), setup: _setup('running')),
+    );
+    expect(find.byType(CarbonIcon), findsNothing);
+    expect(find.byType(CarbonTooltip), findsNothing);
+  });
+
+  test('isolation spoken name follows the same rules', () {
+    expect(sessionIsolationSpoken(_s(), null), isNull);
+    final isolated = _s(checkoutKind: 'managed-worktree');
+    expect(sessionIsolationSpoken(isolated, null), 'isolated');
+    expect(
+      sessionIsolationSpoken(isolated, _setup('running')),
+      'isolated, preparing its workspace',
+    );
+    expect(
+      sessionIsolationSpoken(
+        _s(checkoutKind: 'managed-worktree', checkoutState: 'failed'),
+        _setup('running'),
+      ),
+      'isolated, workspace unavailable',
+    );
+  });
+}
+
+void _sharedWorkspaceRules() {
+  testWidgets('shared workspace: the count is in the tooltip, not the row', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      CarbonSessionSharedWorkspaceBadge(session: _s(shared: true, members: 3)),
+    );
+    // A number that moves as sessions come and go is motion beside a name the
+    // user is scanning.
+    expect(find.textContaining('3'), findsNothing);
+    expect(
+      _badgeTip(tester),
+      'Shared workspace — 2 other sessions work in this directory. Every one '
+      'of them edits the same files and commits to the same branch, at the '
+      'same time.',
+    );
+  });
+
+  testWidgets('shared workspace: one other session is singular', (tester) async {
+    await _pump(
+      tester,
+      CarbonSessionSharedWorkspaceBadge(session: _s(shared: true, members: 2)),
+    );
+    expect(
+      _badgeTip(tester),
+      startsWith('Shared workspace — 1 other session works in this directory.'),
+    );
+  });
+
+  // An older bridge sets the flag and omits the count, which the model defaults
+  // to 1: say the weaker true thing rather than "0 other sessions".
+  testWidgets('shared workspace: no count still explains itself', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      CarbonSessionSharedWorkspaceBadge(session: _s(shared: true)),
+    );
+    expect(
+      _badgeTip(tester),
+      'Shared workspace — other sessions work in this directory, editing the '
+      'same files and committing to the same branch.',
+    );
+  });
 }
 
 List<String> _tooltipMessages(WidgetTester tester) => tester

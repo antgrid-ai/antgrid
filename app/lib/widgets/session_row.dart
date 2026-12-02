@@ -38,7 +38,7 @@ import 'drawer/drawer_metrics.dart' show kDrawerPanelWidth;
 import 'drawer_entry_row.dart' show activateDrawerEntryById, ensureRemoteOnline;
 import 'session_delete_flow.dart';
 import 'session_fork_dialog.dart';
-import 'session_isolation_badge.dart' show sessionIsIsolated;
+import 'session_badge_rules.dart' show sessionIsIsolated;
 import 'session_start_refusal.dart';
 
 /// Diameter of the status dot on a touch surface; a pointer surface takes the

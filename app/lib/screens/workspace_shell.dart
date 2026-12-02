@@ -17,7 +17,6 @@ import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
 import '../design/ab_tokens.dart';
 import '../design/ab_colors.dart';
-import '../design/widgets/ab_button.dart';
 import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
 import '../models/preferences_models.dart';
@@ -60,8 +59,8 @@ import '../design/widgets/pulsing_opacity.dart';
 import '../widgets/resizable_pane.dart';
 import '../widgets/terminal_elapsed.dart';
 import '../widgets/workspace_tab_bar.dart';
-import '../widgets/ab_banner.dart';
-import '../widgets/ab_host_banner.dart';
+import '../widgets/host_banner.dart';
+import '../widgets/relay_error_banner.dart' as banner_widget;
 import '../widgets/workspace_panel.dart';
 import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
@@ -895,7 +894,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       // only invalidates providers.
       return Column(
         children: [
-          const AbHostBanner(),
+          const HostBanner(),
           Expanded(
             child: _buildBlockingErrorScreen(blockingError, activeProjectId),
           ),
@@ -1125,8 +1124,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       child: SafeArea(
         child: Column(
           children: [
-            const AbBanner(),
-            const AbHostBanner(),
+            const banner_widget.RelayErrorBanner(),
+            const HostBanner(),
             Expanded(
               child: isMobile
                   ? _buildMobile(surfaceChild)
@@ -2222,9 +2221,8 @@ class _HorizontalFlingDetectorState extends State<_HorizontalFlingDetector> {
 
 /// Boot-log style status panel rendered while the workspace is coming up.
 /// Each phase is one line with a leading glyph (`▸` running, `✓` done, `×`
-/// failed); the running phase pulses in the accent. When `agent link` flips to
-/// failed, an inline retry control replaces the
-/// indeterminate spinner UX of the previous implementation.
+/// failed); the running phase pulses in the accent. When `loading terminal`
+/// flips to failed, an inline retry card appears beneath the log.
 class _WorkspaceBootStatus extends ConsumerStatefulWidget {
   const _WorkspaceBootStatus();
 
@@ -2444,167 +2442,165 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
     }
 
     final hasFailed = phases.any((p) => p.status == _PhaseStatus.failed);
+    final machineName = ref.watch(focusedMachineNameProvider);
 
-    return Focus(
-      autofocus: true,
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.escape) {
-          _cancel();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Container(
-        color: context.antgrid.bgDeepest,
-        alignment: Alignment.center,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Padding(
-            padding: const EdgeInsets.all(AbTokens.space16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Terminal-style header: dim prompt + path
-                Row(
-                  children: [
-                    Text(
-                      '\$',
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXs,
-                        color: context.antgrid.accent,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: AbTokens.space6),
-                    Text(
-                      'antgrid ',
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXs,
-                        color: context.antgrid.textSecondary,
-                      ),
-                    ),
-                    Text(
-                      agentLabel,
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXs,
-                        color: context.antgrid.textPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    // Total wait, distinct from each phase's own `· Ns`
-                    // ([_activeSince] resets on every phase change, so it can
-                    // only ever show the CURRENT phase's time) — stamped once,
-                    // at activation, so this counts the whole wait the user
-                    // has actually sat through.
-                    if (waitStartedAtMs != null) ...[
-                      const Spacer(),
-                      TerminalElapsed(
-                        startedAtMs: waitStartedAtMs,
-                        color: context.antgrid.textMuted,
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: AbTokens.space12),
-
-                // Boot log pane
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: context.antgrid.bgDeep,
-                    border: Border.all(color: context.antgrid.borderDefault),
-                  ),
+    return _EscToCancel(
+      onCancel: _cancel,
+      child: AbCarbonScope(
+        child: Builder(
+          builder: (scoped) {
+            final t = CarbonTheme.of(scoped);
+            final mono = t.typography.code;
+            return ColoredBox(
+              color: t.colors.background,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AbTokens.space12,
-                      vertical: AbTokens.space10,
-                    ),
+                    padding: const EdgeInsets.all(CarbonSpacing.spacing05),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (var i = 0; i < phases.length; i++) ...[
-                          if (i > 0) const SizedBox(height: AbTokens.space6),
-                          _PhaseRow(phase: phases[i]),
+                        // Terminal-style header: dim prompt + path
+                        Row(
+                          children: [
+                            Text(
+                              '\$',
+                              style: mono.copyWith(
+                                color: t.colors.interactive,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: CarbonSpacing.spacing02),
+                            Text(
+                              'antgrid ',
+                              style: mono.copyWith(
+                                color: t.colors.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              agentLabel,
+                              style: mono.copyWith(
+                                color: t.colors.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            // Total wait, distinct from each phase's own `· Ns`
+                            // ([_activeSince] resets on every phase change, so
+                            // it can only ever show the CURRENT phase's time) —
+                            // stamped once, at activation, so this counts the
+                            // whole wait the user has actually sat through.
+                            if (waitStartedAtMs != null) ...[
+                              const Spacer(),
+                              TerminalElapsed(
+                                startedAtMs: waitStartedAtMs,
+                                style: t.typography.helper.copyWith(
+                                  color: t.colors.textHelper,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: CarbonSpacing.spacing04),
+
+                        // Boot log pane
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: t.colors.layer01,
+                            border: Border.all(color: t.colors.borderSubtle01),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(
+                              CarbonSpacing.spacing04,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (var i = 0; i < phases.length; i++) ...[
+                                  if (i > 0)
+                                    const SizedBox(
+                                      height: CarbonSpacing.spacing02,
+                                    ),
+                                  _PhaseRow(phase: phases[i]),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        if (hasFailed) ...[
+                          const SizedBox(height: CarbonSpacing.spacing04),
+                          _AgentLinkFailureFooter(
+                            retrying: _retrying,
+                            machineName: machineName,
+                            onRetry: () => detached(
+                              'workspace_boot',
+                              'retry agent connection',
+                              _retry,
+                            ),
+                          ),
                         ],
+
+                        // Always offer an escape hatch so the user is never
+                        // stuck on this screen — placed below the pane (and
+                        // below the failure card when one is present) so it
+                        // doesn't compete with the primary action (retry).
+                        const SizedBox(height: CarbonSpacing.spacing04),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _CancelLink(onTap: _cancel),
+                        ),
                       ],
                     ),
                   ),
                 ),
-
-                if (hasFailed) ...[
-                  const SizedBox(height: AbTokens.space12),
-                  _AgentLinkFailureFooter(retrying: _retrying, onRetry: _retry),
-                ],
-
-                // Always offer an escape hatch so the user is never stuck on
-                // this screen — placed below the pane (and below the failure
-                // footer when one is present) so it doesn't compete with the
-                // primary action (retry).
-                const SizedBox(height: AbTokens.space12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: _CancelLink(onTap: _cancel),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
   }
 }
 
-/// Subtle text-style "back" affordance — bracketed prompt-style to feel
-/// continuous with the boot log above rather than introducing a CTA button
-/// that competes with retry visually.
-class _CancelLink extends StatefulWidget {
+/// Esc backs out of either boot screen, the keyboard twin of [_CancelLink].
+class _EscToCancel extends StatelessWidget {
+  const _EscToCancel({required this.onCancel, required this.child});
+
+  final VoidCallback onCancel;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          onCancel();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: child,
+    );
+  }
+}
+
+/// Ghost button rather than a CTA: it must stay quieter than Retry above it.
+class _CancelLink extends StatelessWidget {
   final VoidCallback onTap;
   const _CancelLink({required this.onTap});
 
   @override
-  State<_CancelLink> createState() => _CancelLinkState();
-}
-
-class _CancelLinkState extends State<_CancelLink> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final color = _hovered
-        ? context.antgrid.textSecondary
-        : context.antgrid.textMuted;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: AbTokens.space2),
-          child: Text.rich(
-            TextSpan(
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: color,
-              ),
-              children: [
-                const TextSpan(text: '['),
-                TextSpan(
-                  text: 'esc',
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const TextSpan(text: '] cancel — back to projects'),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return CarbonButton(
+      label: 'Cancel, back to projects',
+      kind: CarbonButtonKind.ghost,
+      size: CarbonButtonSize.small,
+      onPressed: onTap,
     );
   }
 }
@@ -2622,32 +2618,31 @@ class _PhaseStyle {
   );
 }
 
-Map<_PhaseStatus, _PhaseStyle> _phaseStyles(BuildContext context) {
-  final palette = context.antgrid;
+Map<_PhaseStatus, _PhaseStyle> _phaseStyles(CarbonColors c) {
   return <_PhaseStatus, _PhaseStyle>{
     _PhaseStatus.pending: _PhaseStyle(
       '·',
-      palette.iconMuted,
-      palette.textMuted,
-      palette.textMuted,
+      c.textHelper,
+      c.textHelper,
+      c.textHelper,
     ),
     _PhaseStatus.running: _PhaseStyle(
       '▸',
-      palette.accent,
-      palette.textPrimary,
-      palette.textSecondary,
+      c.interactive,
+      c.textPrimary,
+      c.textSecondary,
     ),
     _PhaseStatus.done: _PhaseStyle(
       '✓',
-      palette.success,
-      palette.textSecondary,
-      palette.textMuted,
+      c.supportSuccess,
+      c.textSecondary,
+      c.textHelper,
     ),
     _PhaseStatus.failed: _PhaseStyle(
       '×',
-      palette.error,
-      palette.textPrimary,
-      palette.error,
+      c.supportError,
+      c.textPrimary,
+      c.textError,
     ),
   };
 }
@@ -2658,18 +2653,16 @@ class _PhaseRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = _phaseStyles(context)[phase.status]!;
+    final t = CarbonTheme.of(context);
+    final mono = t.typography.code;
+    final s = _phaseStyles(t.colors)[phase.status]!;
 
     Widget glyphWidget = SizedBox(
-      width: 14,
+      width: CarbonSpacing.spacing05,
       child: Text(
         s.glyph,
         textAlign: TextAlign.center,
-        style: AbTokens.sansStyle(
-          fontSize: AbTokens.fontSm,
-          color: s.glyphColor,
-          fontWeight: FontWeight.w600,
-        ),
+        style: mono.copyWith(color: s.glyphColor, fontWeight: FontWeight.w600),
       ),
     );
     if (phase.status == _PhaseStatus.running) {
@@ -2680,11 +2673,10 @@ class _PhaseRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         glyphWidget,
-        const SizedBox(width: AbTokens.space8),
+        const SizedBox(width: CarbonSpacing.spacing03),
         Text(
           phase.label,
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontXs,
+          style: mono.copyWith(
             color: s.labelColor,
             fontWeight: phase.status == _PhaseStatus.running
                 ? FontWeight.w600
@@ -2692,15 +2684,12 @@ class _PhaseRow extends StatelessWidget {
           ),
         ),
         if (phase.detail.isNotEmpty) ...[
-          const SizedBox(width: AbTokens.space8),
+          const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: Text(
               phase.detail,
               overflow: TextOverflow.ellipsis,
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: s.detailColor,
-              ),
+              style: mono.copyWith(color: s.detailColor),
             ),
           ),
         ] else
@@ -2713,57 +2702,27 @@ class _PhaseRow extends StatelessWidget {
 class _AgentLinkFailureFooter extends StatelessWidget {
   final bool retrying;
   final VoidCallback onRetry;
+
+  /// Null when the app has no name for the machine.
+  final String? machineName;
   const _AgentLinkFailureFooter({
     required this.retrying,
     required this.onRetry,
+    required this.machineName,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Decorative leading bar to suggest a "stderr"-style annotation
-        Row(
-          children: [
-            Container(width: 2, height: 14, color: context.antgrid.error),
-            const SizedBox(width: AbTokens.space8),
-            Expanded(
-              child: Text(
-                'agent process not registered with the relay',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: context.antgrid.textPrimary,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AbTokens.space6),
-        Padding(
-          padding: const EdgeInsets.only(left: AbTokens.space10),
-          child: Text(
-            'start the agent on the host machine, then retry.',
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontXs,
-              color: context.antgrid.textMuted,
-              height: 1.4,
-            ),
-          ),
-        ),
-        const SizedBox(height: AbTokens.space12),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: AbButton(
-            label: retrying ? 'retrying…' : 'retry',
-            color: retrying
-                ? context.antgrid.textMuted
-                : context.antgrid.accent,
-            onTap: retrying ? null : onRetry,
-            compact: true,
-          ),
-        ),
-      ],
+    return CarbonNotification(
+      kind: CarbonNotificationKind.error,
+      title: 'The session stalled while loading',
+      subtitle:
+          'Check that Antgrid is running on '
+          '${machineName ?? 'the host machine'}, then retry.',
+      action: CarbonNotificationAction(
+        label: retrying ? 'Retrying…' : 'Retry',
+        onPressed: retrying ? null : onRetry,
+      ),
     );
   }
 }
@@ -3122,48 +3081,53 @@ class _LocalBootStatusState extends ConsumerState<_LocalBootStatus> {
   Widget build(BuildContext context) {
     final secs = DateTime.now().difference(_since).inSeconds;
     final detail = secs >= 1 ? ' · ${secs}s' : '';
-    return Container(
-      color: context.antgrid.bgDeepest,
-      alignment: Alignment.center,
-      child: Padding(
-        padding: const EdgeInsets.all(AbTokens.space16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '▸ ',
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: context.antgrid.accent,
-                    fontWeight: FontWeight.w600,
+    return _EscToCancel(
+      onCancel: _cancel,
+      child: AbCarbonScope(
+        child: Builder(
+          builder: (scoped) {
+            final t = CarbonTheme.of(scoped);
+            final mono = t.typography.code;
+            return ColoredBox(
+              color: t.colors.background,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '▸ ',
+                            style: mono.copyWith(
+                              color: t.colors.interactive,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            'starting agent',
+                            style: mono.copyWith(color: t.colors.textPrimary),
+                          ),
+                          Text(
+                            detail,
+                            style: mono.copyWith(color: t.colors.textHelper),
+                          ),
+                        ],
+                      ),
+                      // A local bridge that never says hello strands here just as
+                      // hard as a remote one on the phased screen — the same
+                      // escape hatch, so no boot surface is ever a dead end.
+                      const SizedBox(height: CarbonSpacing.spacing04),
+                      _CancelLink(onTap: _cancel),
+                    ],
                   ),
                 ),
-                Text(
-                  'starting agent',
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: context.antgrid.textPrimary,
-                  ),
-                ),
-                Text(
-                  detail,
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: context.antgrid.textMuted,
-                  ),
-                ),
-              ],
-            ),
-            // A local bridge that never says hello strands here just as hard
-            // as a remote one on the phased screen — the same escape hatch,
-            // so no boot surface is ever a dead end.
-            const SizedBox(height: AbTokens.space12),
-            _CancelLink(onTap: _cancel),
-          ],
+              ),
+            );
+          },
         ),
       ),
     );

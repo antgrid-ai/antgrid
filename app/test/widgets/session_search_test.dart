@@ -11,6 +11,8 @@ import 'package:antgrid/providers/session_search.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/widgets/session_search_field.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,13 +21,16 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 
+// Used now, so the row's time label reads "just now": an epoch timestamp
+// prints a decades-long "N years ago", which the test font (about twice Plex's width)
+// cannot fit beside a name in the 280 px popup floor.
 RecentSessionRow _row(String name, {String project = 'antgrid'}) =>
     RecentSessionRow(
       session: SessionEntry(
         id: 'id-$name',
         name: name,
         createdAt: 0,
-        lastUsedAt: 0,
+        lastUsedAt: DateTime.now().millisecondsSinceEpoch,
         archived: false,
         running: false,
       ),
@@ -124,6 +129,35 @@ void main() {
     await focusField(tester);
 
     expect(tester.getSize(find.byKey(SessionSearchField.popupKey)).width, 280);
+  });
+
+  // The title bar's row is 32 tall and nothing taller fits; the platform is
+  // pinned to a pointer one because touch density sizes a Carbon field to 44.
+  testWidgets('the field is a 32 tall Carbon search', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      await pump(tester, rows: [_row('Refactor the relay')]);
+      expect(find.byType(CarbonSearch), findsOneWidget);
+      expect(tester.getSize(find.byType(CarbonSearch)).height, 32);
+      expect(find.text('Search sessions…'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  // Without this the popup would stay open over the session it just opened.
+  testWidgets('taking a result closes the popup', (tester) async {
+    await pump(
+      tester,
+      rows: [_row('Refactor the relay'), _row('Ship the installer')],
+    );
+    await focusField(tester);
+    expect(find.byKey(SessionSearchField.popupKey), findsOneWidget);
+
+    await tester.tap(find.text('Ship the installer'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(SessionSearchField.popupKey), findsNothing);
   });
 
   testWidgets('typing narrows the popup to matching sessions', (tester) async {

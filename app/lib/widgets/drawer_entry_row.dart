@@ -50,13 +50,13 @@ import '../providers/sessions.dart';
 import '../providers/supervisor_status.dart';
 import '../services/control_plane_client.dart' show AdvertisedProject;
 import 'ab_status_helpers.dart';
-import 'agent_work_status_dot.dart' show agentWorkStatusNeedsUser;
+import 'agent_work_status_indicator.dart' show agentWorkStatusNeedsUser;
 import 'carbon_confirm.dart' show showCarbonConfirm;
 import 'carbon_status_dot.dart';
 import 'drawer/drawer_metrics.dart';
 import 'projects_drawer.dart' show closeDrawerIfOverlay;
 import 'recent_sessions/recent_sessions_summary.dart' show workStatusLabel;
-import 'session_isolation_badge.dart' show sessionIsIsolated;
+import 'session_badge_rules.dart' show sessionIsIsolated;
 import 'yielding_pair.dart';
 
 /// A status dot is 8px on a pointer and 10px on touch, where the whole row

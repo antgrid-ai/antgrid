@@ -484,7 +484,14 @@ void main() {
 
       // The strip's pane controls are Carbon tooltips, which byTooltip cannot
       // see; look for their names inside the bar instead.
-      for (final label in ['Expand', 'Restore', 'Collapse panel', 'Hide panel']) {
+      for (final label in [
+        'Expand',
+        'Restore',
+        'Collapse panel',
+        'Hide panel',
+        'Hide projects',
+        'Show projects',
+      ]) {
         expect(find.byTooltip(label), findsNothing);
         expect(
           find.descendant(
@@ -494,8 +501,6 @@ void main() {
           findsNothing,
         );
       }
-      expect(find.byTooltip('Hide projects'), findsNothing);
-      expect(find.byTooltip('Show projects'), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

@@ -46,10 +46,11 @@ const _unset = Object();
 /// Pass [transport] to drive the wire from the test (inspect `sent`, `emit`
 /// replies), [terminalStates] to drive CheckoutReadiness through a specific
 /// attach-status sequence, [fileTreeStates] to feed the Files and Git tabs,
+/// [preferences] to hold back or script the project's layout prefs,
 /// and [target] for a [SessionTarget] other than the
 /// default local project (e.g. a remote one, to exercise the ladder, or
 /// `null` for the "route mounted, nothing focused yet" window with
-/// `withProject: true`) — all four must come through these parameters rather
+/// `withProject: true`) — all of these must come through these parameters rather
 /// than [extraOverrides]: Riverpod 3 asserts on ANY provider overridden twice
 /// in one container, not only a family one.
 ///
@@ -61,6 +62,7 @@ Future<ProviderContainer> pumpWorkspaceShell(
   AgentTransport Function(String projectId)? transport,
   Stream<TerminalState>? terminalStates,
   Stream<FileTreeState>? fileTreeStates,
+  Stream<ProjectPreferences>? preferences,
   Object? target = _unset,
   List<Override> extraOverrides = const [],
 }) async {
@@ -125,7 +127,7 @@ Future<ProviderContainer> pumpWorkspaceShell(
           (ref) => Stream.value(const CommandState()),
         ),
         projectPreferencesProvider.overrideWith(
-          (ref) => Stream.value(const ProjectPreferences()),
+          (ref) => preferences ?? Stream.value(const ProjectPreferences()),
         ),
         // A real relay/local transport would need a live socket, and the shell
         // routes to its blocking-error screen if the transport fails.

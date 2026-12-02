@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/widgets/ab_window_controls.dart';
 import '../window/window_capabilities.dart';
+import 'carbon_window_controls.dart';
 import 'window_title_bar.dart';
 
 /// Neutral splash shown while sign-in state is unknown (cold start before
@@ -69,7 +69,7 @@ class AuthSplash extends StatelessWidget {
       body: Column(
         children: [
           const WindowTitleBar(
-            child: Row(children: [Spacer(), AbWindowControls()]),
+            child: Row(children: [Spacer(), CarbonWindowControls()]),
           ),
           Expanded(child: splash),
         ],

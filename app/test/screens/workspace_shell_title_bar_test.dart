@@ -1,4 +1,4 @@
-import 'package:antgrid/widgets/ab_banner.dart';
+import 'package:antgrid/widgets/relay_error_banner.dart';
 import 'package:antgrid/widgets/window_title_bar.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/workspace_shell_harness.dart';
 
 void main() {
-  testWidgets('the title bar sits above AbBanner', (tester) async {
+  testWidgets('the title bar sits above RelayErrorBanner', (tester) async {
     try {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       tester.view.physicalSize = const Size(1400, 900);
@@ -17,7 +17,7 @@ void main() {
       await pumpWorkspaceShell(tester);
 
       final barY = tester.getTopLeft(find.byType(WindowTitleBar)).dy;
-      final bannerY = tester.getTopLeft(find.byType(AbBanner)).dy;
+      final bannerY = tester.getTopLeft(find.byType(RelayErrorBanner)).dy;
       // AppKit positions the traffic lights in window coordinates, so nothing
       // may occupy vertical space above the bar or they strand over it.
       expect(barY, lessThan(bannerY));
@@ -79,7 +79,7 @@ void main() {
         // Below the status bar, not under it — WorkspaceShell's own SafeArea
         // is what consumes the top inset here; a regression would leave this
         // flush at 0.0 (under the status bar) instead.
-        expect(tester.getTopLeft(find.byType(AbBanner)).dy, 24.0);
+        expect(tester.getTopLeft(find.byType(RelayErrorBanner)).dy, 24.0);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }

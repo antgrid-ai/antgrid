@@ -9,16 +9,12 @@ import '../providers/open_checkout.dart';
 import '../providers/providers.dart';
 import '../providers/session_setup.dart'
     show SessionSetupPhase, sessionSetupPhase;
-import 'session_deleting_badge.dart' show kSessionDeletingTip;
-import 'session_isolation_badge.dart'
-    show SessionCheckoutHealth, sessionCheckoutHealth, sessionIsIsolated, sessionIsolationTip;
-import 'session_shared_workspace_badge.dart' show sharedWorkspaceTip;
+import 'session_badge_rules.dart';
 
-// Carbon renderings of the markers the drawer, title bar and agent bar draw in
-// the Ab design system. Each one owns its leading gap and renders nothing when
-// it does not apply, so a row mounts them unconditionally. Where an Ab twin
-// exists its gating and tooltip copy are shared, so the two cannot describe one
-// session differently.
+// The markers the drawer, title bar and agent bar draw beside a session name.
+// Each one owns its leading gap and renders nothing when it does not apply, so
+// a row mounts them unconditionally. Gating and tooltip copy come from
+// session_badge_rules.dart.
 
 const _gap = EdgeInsetsDirectional.only(start: CarbonSpacing.spacing03);
 

@@ -1,5 +1,7 @@
-import 'package:antgrid/design/widgets/ab_window_controls.dart';
+import 'package:antgrid/widgets/carbon_window_controls.dart';
+import 'package:antgrid/window/window_capabilities.dart';
 import 'package:antgrid/window/window_chrome.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,9 +15,21 @@ Widget _host(FakeWindowChrome fake, {bool maximized = false}) {
         () => FixedWindowMaximized(maximized),
       ),
     ],
-    child: const MaterialApp(home: Scaffold(body: AbWindowControls())),
+    child: MaterialApp(
+      home: Scaffold(
+        body: Align(
+          alignment: Alignment.topRight,
+          child: SizedBox(height: titleBarHeight, child: CarbonWindowControls()),
+        ),
+      ),
+    ),
   );
 }
+
+// A Carbon tooltip is not a Material one, so `byTooltip` cannot find it.
+Finder _control(String message) => find.byWidgetPredicate(
+  (w) => w is CarbonTooltip && w.message == message,
+);
 
 void main() {
   testWidgets('renders nothing on macOS — traffic lights are native', (
@@ -24,10 +38,8 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     try {
       await tester.pumpWidget(_host(FakeWindowChrome()));
-      // Tooltip finder, not byType(IconButton): AbIconButton is not a Material
-      // IconButton, so a byType check would pass vacuously on every platform.
-      expect(find.byTooltip('Close'), findsNothing);
-      expect(tester.getSize(find.byType(AbWindowControls)), Size.zero);
+      expect(_control('Close'), findsNothing);
+      expect(tester.getSize(find.byType(CarbonWindowControls)).width, 0);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -39,7 +51,8 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     try {
       await tester.pumpWidget(_host(FakeWindowChrome()));
-      expect(tester.getSize(find.byType(AbWindowControls)), Size.zero);
+      expect(_control('Close'), findsNothing);
+      expect(tester.getSize(find.byType(CarbonWindowControls)).width, 0);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -49,9 +62,26 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       await tester.pumpWidget(_host(FakeWindowChrome()));
-      expect(find.byTooltip('Minimize'), findsOneWidget);
-      expect(find.byTooltip('Maximize'), findsOneWidget);
-      expect(find.byTooltip('Close'), findsOneWidget);
+      expect(_control('Minimize'), findsOneWidget);
+      expect(_control('Maximize'), findsOneWidget);
+      expect(_control('Close'), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('each caption button is 46 wide and the full bar height', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(_host(FakeWindowChrome()));
+      for (final name in ['Minimize', 'Maximize', 'Close']) {
+        final size = tester.getSize(_control(name));
+        expect(size.width, 46.0, reason: name);
+        expect(size.height, titleBarHeight, reason: name);
+      }
+      expect(tester.getSize(find.byType(CarbonWindowControls)).width, 46.0 * 3);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -63,8 +93,8 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       await tester.pumpWidget(_host(FakeWindowChrome(), maximized: true));
-      expect(find.byTooltip('Restore'), findsOneWidget);
-      expect(find.byTooltip('Maximize'), findsNothing);
+      expect(_control('Restore'), findsOneWidget);
+      expect(_control('Maximize'), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -76,9 +106,9 @@ void main() {
       final fake = FakeWindowChrome();
       await tester.pumpWidget(_host(fake));
 
-      await tester.tap(find.byTooltip('Minimize'));
-      await tester.tap(find.byTooltip('Maximize'));
-      await tester.tap(find.byTooltip('Close'));
+      await tester.tap(_control('Minimize'));
+      await tester.tap(_control('Maximize'));
+      await tester.tap(_control('Close'));
       await tester.pump();
 
       expect(fake.calls, ['minimize', 'toggleMaximize', 'close']);

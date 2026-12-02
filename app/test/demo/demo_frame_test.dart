@@ -7,11 +7,12 @@
 // missing Overlay reached a real window instead of a red test.
 import 'dart:async';
 
-import 'package:antgrid/design/widgets/ab_window_controls.dart';
 import 'package:antgrid/navigation/root_navigator.dart';
 import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/screens/sign_in_screen.dart';
+import 'package:antgrid/widgets/carbon_window_controls.dart';
 import 'package:antgrid/widgets/demo_frame.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,8 +56,34 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byType(ErrorWidget), findsNothing);
         expect(find.byType(DemoFrame), findsOneWidget);
-        expect(find.byType(AbWindowControls), findsOneWidget);
+        expect(find.byType(CarbonWindowControls), findsOneWidget);
       });
+    });
+  });
+
+  group('the sample strip', () {
+    testWidgets('is an info notification whose action leaves the demo', (
+      tester,
+    ) async {
+      final container = await pumpDemoApp(tester, enterDemo: true);
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final notification = tester.widget<CarbonNotification>(
+        find.byType(CarbonNotification),
+      );
+      expect(notification.kind, CarbonNotificationKind.info);
+      expect(notification.onClose, isNull);
+      expect(
+        find.textContaining(
+          'Sample project. Connect your computer to work on your own code.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Exit sample'));
+      await tester.pump();
+      expect(container.read(demoModeProvider), isFalse);
     });
   });
 

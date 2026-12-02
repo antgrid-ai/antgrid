@@ -1,9 +1,7 @@
 import 'dart:async';
 
 import 'package:antgrid/constants/breakpoints.dart';
-import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/widgets/ab_brand_mark.dart';
-import 'package:antgrid/design/widgets/ab_icon_button.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -41,6 +39,19 @@ class _PendingPolicyNotifier extends RemoteAccessPolicyNotifier {
   @override
   Future<RemoteAccessPolicy> build() => _answer;
 }
+
+// A Carbon tooltip is not a Material one, so `byTooltip` cannot find it; the
+// button carries the same text as its semantic label.
+Finder _barButton(String label) => find.byWidgetPredicate(
+  (w) => w is CarbonButton && w.semanticLabel == label,
+);
+
+CarbonIcons _glyphOf(WidgetTester tester, String label) =>
+    (tester.widget<CarbonButton>(_barButton(label)).icon! as CarbonIcon).icon;
+
+// Default-size icon-only button at compact density, which is what a desktop
+// mount gets.
+const _slotExtent = 32.0;
 
 void main() {
   late TestStoreOverrides stores;
@@ -144,20 +155,35 @@ void main() {
     try {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       await pumpAt(tester, 1400);
-      // onTap == null is the design system's disabled contract — asserting
+      // onPressed == null is the design system's disabled contract — asserting
       // only that the buttons exist would pass even if they were live.
-      AbIconButton buttonFor(String tooltip) => tester.widget<AbIconButton>(
-        find.ancestor(
-          of: find.byTooltip(tooltip),
-          matching: find.byType(AbIconButton),
-        ),
-      );
-      expect(buttonFor('Back').onTap, isNull);
-      expect(buttonFor('Forward').onTap, isNull);
+      CarbonButton buttonFor(String label) =>
+          tester.widget<CarbonButton>(_barButton(label));
+      expect(buttonFor('Back').onPressed, isNull);
+      expect(buttonFor('Forward').onPressed, isNull);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
   });
+
+  // macOS draws no caption block, the one child tall enough to stretch the row
+  // on Windows; a row sized by its children rides the top of the bar there.
+  for (final platform in [TargetPlatform.windows, TargetPlatform.macOS]) {
+    testWidgets('the pane toggle sits level with Back on ${platform.name}', (
+      tester,
+    ) async {
+      try {
+        debugDefaultTargetPlatformOverride = platform;
+        await pumpAt(tester, 1400);
+        expect(
+          tester.getCenter(_barButton('Context panel')).dy,
+          tester.getCenter(_barButton('Back')).dy,
+        );
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
 
   // There used to be a separate, narrower icon-only tier (kTitleBarTierIconOnly
   // = 700px) that hid the chip below it. That tier is gone now that
@@ -273,10 +299,7 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       await pumpAt(tester, kMediumBreakpoint);
       final forward = tester.getRect(
-        find.ancestor(
-          of: find.byTooltip('Forward'),
-          matching: find.byType(AbIconButton),
-        ),
+        _barButton('Forward'),
       );
       final field = tester.getRect(
         find.byKey(WindowTitleBarContents.searchSlotKey),
@@ -342,10 +365,7 @@ void main() {
       Rect chip() =>
           tester.getRect(find.byKey(const Key('remote-access-chip')));
       Rect back() => tester.getRect(
-        find.ancestor(
-          of: find.byTooltip('Back'),
-          matching: find.byType(AbIconButton),
-        ),
+        _barButton('Back'),
       );
       Rect field() =>
           tester.getRect(find.byKey(WindowTitleBarContents.searchSlotKey));
@@ -431,13 +451,13 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(WindowTitleBarContents.sidebarSlotKey),
-          matching: find.byType(AbIconButton),
+          matching: find.byType(CarbonButton),
         ),
         findsNothing,
       );
       expect(
         tester.getSize(find.byKey(WindowTitleBarContents.sidebarSlotKey)).width,
-        AbTokens.iconButtonBox,
+        _slotExtent,
       );
     } finally {
       debugDefaultTargetPlatformOverride = null;
@@ -452,13 +472,14 @@ void main() {
       var toggled = 0;
       await pumpSidebar(tester, hidden: false, toggle: () => toggled++);
 
-      expect(find.byTooltip('Hide projects'), findsOneWidget);
+      expect(_barButton('Hide projects'), findsOneWidget);
+      expect(_glyphOf(tester, 'Hide projects'), CarbonIcons.openPanelFilledLeft);
       // The other half of the reserved-slot pin: a published control occupies
       // exactly what the placeholder holds open, so the row's geometry — and
       // the search box centred on it — is the same on both kinds of route.
       expect(
         tester.getSize(find.byKey(WindowTitleBarContents.sidebarSlotKey)).width,
-        AbTokens.iconButtonBox,
+        _slotExtent,
       );
       await tester.tap(find.byKey(WindowTitleBarContents.sidebarSlotKey));
       await tester.pump();
@@ -475,7 +496,8 @@ void main() {
     try {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       await pumpSidebar(tester, hidden: true, toggle: () {});
-      expect(find.byTooltip('Show projects'), findsOneWidget);
+      expect(_barButton('Show projects'), findsOneWidget);
+      expect(_glyphOf(tester, 'Show projects'), CarbonIcons.openPanelLeft);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -503,18 +525,18 @@ void main() {
       try {
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
         await pumpAt(tester, 1400);
-        final button = tester.widget<AbIconButton>(
+        final button = tester.widget<CarbonButton>(
           find.descendant(
             of: find.byKey(WindowTitleBarContents.contextPanelSlotKey),
-            matching: find.byType(AbIconButton),
+            matching: find.byType(CarbonButton),
           ),
         );
-        expect(button.onTap, isNull);
+        expect(button.onPressed, isNull);
         expect(
           tester
               .getSize(find.byKey(WindowTitleBarContents.contextPanelSlotKey))
               .width,
-          AbTokens.iconButtonBox,
+          _slotExtent,
         );
       } finally {
         debugDefaultTargetPlatformOverride = null;
@@ -545,7 +567,8 @@ void main() {
           find.byKey(WindowTitleBarContents.contextPanelSlotKey),
           findsOneWidget,
         );
-        expect(find.byTooltip('Show context panel'), findsOneWidget);
+        expect(_barButton('Show context panel'), findsOneWidget);
+        expect(_glyphOf(tester, 'Show context panel'), CarbonIcons.openPanelRight);
         await tester.tap(
           find.byKey(WindowTitleBarContents.contextPanelSlotKey),
         );
@@ -575,18 +598,19 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(WindowTitleBarContents.contextPanelSlotKey),
-          matching: find.byType(AbIconButton),
+          matching: find.byType(CarbonButton),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: find.byKey(WindowTitleBarContents.contextPanelSlotKey),
-          matching: find.byTooltip('Hide context panel'),
+          matching: _barButton('Hide context panel'),
         ),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Hide context panel'));
+      expect(_glyphOf(tester, 'Hide context panel'), CarbonIcons.openPanelFilledRight);
+      await tester.tap(_barButton('Hide context panel'));
       await tester.pump();
       expect(toggled, 1);
     } finally {

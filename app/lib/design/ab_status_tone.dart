@@ -20,8 +20,9 @@ import 'ab_colors.dart';
 ///
 /// Everything an agent does that is NOT rest keeps the generic semantics, so it
 /// speaks the same language as the rest of the UI: [info] for live/working (the
-/// accent, pulsing), [warning] for "needs you", [danger] for a failure. See
-/// `agentWorkStatusDotSpec`, which is the canonical mapping.
+/// accent, pulsing), [warning] for "needs you", [danger] for a failure. Agent
+/// work status itself no longer maps through these tones: it renders as a
+/// Carbon indicator (`agentWorkStatusIndicatorKind`).
 ///
 /// That leaves [agentThinking]/[agentRunning]/[agentAttention] used only by
 /// `AbAgentTab`, which is not currently mounted anywhere (the design gallery
