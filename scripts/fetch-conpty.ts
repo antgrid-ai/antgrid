@@ -1,44 +1,42 @@
 /**
  * Fetches Microsoft's ConPTY (conpty.dll + OpenConsole.exe) from the pinned
- * NuGet package.
+ * NuGet package. Why the bridge needs it: `bridge/src/pty-native-lib.ts`.
  *
- *   bun run scripts/fetch-conpty.ts --out <dir> [--arch win32-x64]
+ *   bun run scripts/fetch-conpty.ts               # the development copy the bridge reads from source
+ *   bun run scripts/fetch-conpty.ts --out <dir>   # packaging: beside antgrid-bridge.exe
  *
- * Why: the console host built into Windows keeps its own copy of the screen,
- * gives some combining marks (e.g. the Tamil virama) a cell of their own, and
- * re-emits that copy, so cursor-positioned programs lose characters. The
- * redistributable ConPTY passes the program's bytes through. Pure download +
- * extract so CI on any OS can stage the files. Every byte is checked against
- * conpty-pin.json.
+ * Every byte is checked against conpty-pin.json before anything is written.
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { inflateRawSync } from "node:zlib";
+import { atomicWriteFile } from "../packages/antgrid-agents/src/atomic-file";
 
 // The root workspace declares no zod; borrow the bridge's, as check-iroh-packaging.ts does.
 const { z } = createRequire(new URL("../bridge/package.json", import.meta.url))("zod") as typeof import("zod");
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PIN_PATH = resolve(import.meta.dirname, "conpty/conpty-pin.json");
-const SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
+const CACHE_DIR = resolve(ROOT, ".tmp/conpty-cache");
+/** Where a bridge run from source looks (`resolveConptyDir`'s dev-checkout origin). */
+export const DEV_CONPTY_DIR = resolve(ROOT, "bridge/.native/conpty/win32-x64");
 
+const SHA256 = z.string().regex(/^[0-9a-f]{64}$/);
 const FileSchema = z.object({ entry: z.string().min(1), sha256: SHA256 });
 export const PinSchema = z.object({
   package: z.string().min(1),
   version: z.string().min(1),
   url: z.url(),
   sha256: SHA256,
-  arches: z.record(
-    z.string().min(1),
-    z.object({ "conpty.dll": FileSchema, "OpenConsole.exe": FileSchema }),
-  ),
+  files: z.object({ "conpty.dll": FileSchema, "OpenConsole.exe": FileSchema }),
 });
 export type ConptyPin = z.infer<typeof PinSchema>;
 
-export function loadPin(path = PIN_PATH): ConptyPin {
-  return PinSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+export function loadPin(): ConptyPin {
+  return PinSchema.parse(JSON.parse(readFileSync(PIN_PATH, "utf8")));
 }
 
 export function sha256Hex(data: Uint8Array): string {
@@ -94,7 +92,6 @@ function fileHashIs(path: string, sha256: string): boolean {
 
 export interface FetchOptions {
   pin: ConptyPin;
-  arch: string;
   outDir: string;
   cacheDir?: string;
   download?: (url: string) => Promise<Uint8Array>;
@@ -107,18 +104,13 @@ async function defaultDownload(url: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer());
 }
 
-/** Returns "up-to-date" when nothing needed writing, else "fetched". */
 export async function fetchConpty(opts: FetchOptions): Promise<"up-to-date" | "fetched"> {
-  const { pin, arch, outDir } = opts;
+  const { pin, outDir } = opts;
   const log = opts.log ?? (() => {});
-  const files = Object.hasOwn(pin.arches, arch) ? pin.arches[arch] : undefined;
-  if (!files) {
-    throw new Error(`no ConPTY pin for arch "${arch}" (known: ${Object.keys(pin.arches).join(", ")})`);
-  }
   const names = ["conpty.dll", "OpenConsole.exe"] as const;
 
-  if (names.every((n) => fileHashIs(resolve(outDir, n), files[n].sha256))) {
-    log(`ConPTY ${pin.version} (${arch}) already up to date in ${outDir}`);
+  if (names.every((n) => fileHashIs(resolve(outDir, n), pin.files[n].sha256))) {
+    log(`ConPTY ${pin.version} already up to date in ${outDir}`);
     return "up-to-date";
   }
 
@@ -147,60 +139,55 @@ export async function fetchConpty(opts: FetchOptions): Promise<"up-to-date" | "f
   // Verify everything before writing anything so a bad package never leaves a half-populated dir.
   const pkg = nupkg;
   const extracted = names.map((n) => {
-    const data = readZipEntry(pkg, files[n].entry);
+    const data = readZipEntry(pkg, pin.files[n].entry);
     const actual = sha256Hex(data);
-    if (actual !== files[n].sha256) {
-      throw new Error(`${n} sha256 mismatch: expected ${files[n].sha256}, got ${actual}`);
+    if (actual !== pin.files[n].sha256) {
+      throw new Error(`${n} sha256 mismatch: expected ${pin.files[n].sha256}, got ${actual}`);
     }
     return [n, data] as const;
   });
 
-  mkdirSync(outDir, { recursive: true });
   for (const [n, data] of extracted) {
     const dest = resolve(outDir, n);
-    const tmp = `${dest}.${process.pid}.part`;
-    writeFileSync(tmp, data);
     try {
-      renameSync(tmp, dest);
+      atomicWriteFile(dest, data);
     } catch (err) {
       // A running bridge holds conpty.dll loaded and its terminals hold OpenConsole.exe open.
       throw new Error(`cannot replace ${dest} (${err instanceof Error ? err.message : String(err)}); stop running Antgrid bridges and retry`);
     }
   }
-  log(`ConPTY ${pin.version} (${arch}) written to ${outDir}`);
+  log(`ConPTY ${pin.version} written to ${outDir}`);
   return "fetched";
 }
 
-function parseArgs(argv: string[]): { out: string; arch: string } {
-  let out: string | undefined;
-  let arch = "win32-x64";
-  const usage = "usage: fetch-conpty.ts --out <dir> [--arch win32-x64]";
-  const value = (i: number) => {
-    const v = argv[i];
-    if (v === undefined || v.startsWith("--")) throw new Error(usage);
-    return v;
-  };
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--out") out = value(++i);
-    else if (argv[i] === "--arch") arch = value(++i);
-    else throw new Error(`unknown argument: ${argv[i]}`);
-  }
-  if (!out) throw new Error(usage);
-  return { out: resolve(out), arch };
+/** The committed pin and the checkout's download cache, for every real caller. */
+export function stageConpty(outDir: string, log: (line: string) => void = (l) => console.log(l)) {
+  return fetchConpty({ pin: loadPin(), outDir, cacheDir: CACHE_DIR, log });
 }
 
 if (import.meta.main) {
+  const fail = (err: unknown) => `fetch-conpty: ${err instanceof Error ? err.message : String(err)}`;
+  let out: string | undefined;
   try {
-    const { out, arch } = parseArgs(process.argv.slice(2));
-    await fetchConpty({
-      pin: loadPin(),
-      arch,
-      outDir: out,
-      cacheDir: resolve(ROOT, ".tmp/conpty-cache"),
-      log: (l) => console.log(l),
-    });
+    ({ out } = parseArgs({ options: { out: { type: "string" } } }).values);
   } catch (err) {
-    console.error(`fetch-conpty: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(`${fail(err)}\nusage: fetch-conpty.ts [--out <dir>]`);
     process.exit(1);
+  }
+  if (out !== undefined) {
+    // Packaging: a build without these files ships a bridge that corrupts Indic text.
+    try {
+      await stageConpty(resolve(out));
+    } catch (err) {
+      console.error(fail(err));
+      process.exit(1);
+    }
+  } else if (process.platform === "win32") {
+    // Development: optional, since the bridge falls back to the built-in host with a warning.
+    try {
+      await stageConpty(DEV_CONPTY_DIR);
+    } catch (err) {
+      console.warn(`${fail(err)}; terminals will use the built-in console host until this is rerun`);
+    }
   }
 }

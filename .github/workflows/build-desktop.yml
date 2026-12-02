@@ -788,6 +788,11 @@ jobs:
           New-Item -ItemType Directory -Force bridge/dist | Out-Null
           bun build bridge/src/index.ts packages/antgrid-agents/src/agents/handoff/db-serialize-worker.ts --compile --target bun-windows-x64 --outfile bridge/dist/antgrid-bridge.exe --windows-title 'antgrid' --windows-description 'antgrid bridge' --windows-publisher 'Radha AI Products' --windows-copyright 'Copyright (C) 2026 Radha AI Products. All rights reserved.' --windows-version '${{ needs.version.outputs.msix }}' --windows-icon app/windows/runner/resources/app_icon.ico --define 'process.env.LICENSE_API_URL="${{ env.LICENSE_API_URL }}"' --define 'process.env.SENTRY_DSN="${{ secrets.SENTRY_DSN_BRIDGE }}"' --define 'process.env.ANTGRID_BRIDGE_COMPILED="1"'
 
+      # Staged beside the exe before the smoke tests so they run the layout that ships.
+      - name: Add pinned Microsoft ConPTY beside the bridge
+        shell: pwsh
+        run: bun run scripts/fetch-conpty.ts --out bridge/dist
+
       - name: Smoke test compiled bridge hook
         shell: pwsh
         run: bun run bridge/scripts/smoke-hook-binary.ts bridge/dist/antgrid-bridge.exe
@@ -818,13 +823,8 @@ jobs:
         if: ${{ steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
-          Copy-Item bridge/dist/antgrid-bridge.exe `
-            "app/build/windows/x64/runner/$env:DEST/antgrid-bridge.exe"
-
-      - name: Add pinned Microsoft ConPTY beside the bridge
-        if: ${{ steps.build.outcome == 'success' }}
-        shell: pwsh
-        run: bun run scripts/fetch-conpty.ts --out "app/build/windows/x64/runner/$env:DEST"
+          Copy-Item bridge/dist/antgrid-bridge.exe, bridge/dist/conpty.dll, bridge/dist/OpenConsole.exe `
+            "app/build/windows/x64/runner/$env:DEST/"
 
       - name: Package direct Windows ZIP
         if: ${{ env.BUILD_MODE == 'release' && steps.build.outcome == 'success' }}

@@ -1,15 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
-import { PinSchema, fetchConpty, loadPin, readZipEntry, type ConptyPin } from "./fetch-conpty";
+import { PinSchema, fetchConpty, loadPin, readZipEntry, sha256Hex as sha, type ConptyPin } from "./fetch-conpty";
 
 const tempRoot = mkdtempSync(join(tmpdir(), "antgrid-conpty-test-"));
 afterAll(() => rmSync(tempRoot, { recursive: true, force: true }));
-
-const sha = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
 
 function crc32(data: Uint8Array): number {
   let c = ~0;
@@ -73,14 +70,9 @@ function pinFor(zipBytes: Buffer, overrides: Partial<{ dll: string; exe: string 
     version: "1.0.0",
     url: "https://example.invalid/pkg.nupkg",
     sha256: sha(zipBytes),
-    arches: {
-      "win32-x64": {
-        "conpty.dll": { entry: "runtimes/win-x64/native/conpty.dll", sha256: overrides.dll ?? sha(dll) },
-        "OpenConsole.exe": {
-          entry: "build/native/runtimes/x64/OpenConsole.exe",
-          sha256: overrides.exe ?? sha(exe),
-        },
-      },
+    files: {
+      "conpty.dll": { entry: "runtimes/win-x64/native/conpty.dll", sha256: overrides.dll ?? sha(dll) },
+      "OpenConsole.exe": { entry: "build/native/runtimes/x64/OpenConsole.exe", sha256: overrides.exe ?? sha(exe) },
     },
   };
 }
@@ -100,10 +92,10 @@ test("fetches, verifies and writes both files, then reports up to date", async (
   let downloads = 0;
   const download = async () => (downloads++, new Uint8Array(zip));
   const pin = pinFor(zip);
-  expect(await fetchConpty({ pin, arch: "win32-x64", outDir: out, download })).toBe("fetched");
+  expect(await fetchConpty({ pin, outDir: out, download })).toBe("fetched");
   expect(readFileSync(join(out, "conpty.dll")).equals(dll)).toBe(true);
   expect(readFileSync(join(out, "OpenConsole.exe")).equals(exe)).toBe(true);
-  expect(await fetchConpty({ pin, arch: "win32-x64", outDir: out, download })).toBe("up-to-date");
+  expect(await fetchConpty({ pin, outDir: out, download })).toBe("up-to-date");
   expect(downloads).toBe(1);
 });
 
@@ -111,14 +103,14 @@ test("reuses a cache whose hash matches and ignores a corrupt one", async () => 
   const cache = freshDir();
   const pin = pinFor(zip);
   const download = async () => new Uint8Array(zip);
-  await fetchConpty({ pin, arch: "win32-x64", outDir: freshDir(), cacheDir: cache, download });
+  await fetchConpty({ pin, outDir: freshDir(), cacheDir: cache, download });
   expect(existsSync(join(cache, "1.0.0.nupkg"))).toBe(true);
   const noNetwork = async (): Promise<Uint8Array> => {
     throw new Error("network used");
   };
-  await fetchConpty({ pin, arch: "win32-x64", outDir: freshDir(), cacheDir: cache, download: noNetwork });
+  await fetchConpty({ pin, outDir: freshDir(), cacheDir: cache, download: noNetwork });
   writeFileSync(join(cache, "1.0.0.nupkg"), "corrupt");
-  await fetchConpty({ pin, arch: "win32-x64", outDir: freshDir(), cacheDir: cache, download });
+  await fetchConpty({ pin, outDir: freshDir(), cacheDir: cache, download });
   expect(sha(readFileSync(join(cache, "1.0.0.nupkg")))).toBe(pin.sha256);
 });
 
@@ -126,7 +118,7 @@ test("rejects a nupkg hash mismatch and writes nothing", async () => {
   const out = freshDir();
   const pin = { ...pinFor(zip), sha256: "0".repeat(64) };
   await expect(
-    fetchConpty({ pin, arch: "win32-x64", outDir: out, download: async () => new Uint8Array(zip) }),
+    fetchConpty({ pin, outDir: out, download: async () => new Uint8Array(zip) }),
   ).rejects.toThrow(/nupkg sha256 mismatch/);
   expect(existsSync(out)).toBe(false);
 });
@@ -135,7 +127,7 @@ test("rejects an extracted file hash mismatch and writes nothing", async () => {
   const out = freshDir();
   const pin = pinFor(zip, { exe: "1".repeat(64) });
   await expect(
-    fetchConpty({ pin, arch: "win32-x64", outDir: out, download: async () => new Uint8Array(zip) }),
+    fetchConpty({ pin, outDir: out, download: async () => new Uint8Array(zip) }),
   ).rejects.toThrow(/OpenConsole.exe sha256 mismatch/);
   expect(existsSync(join(out, "conpty.dll"))).toBe(false);
 });
@@ -144,22 +136,15 @@ test("replaces a file with the wrong hash", async () => {
   const out = freshDir();
   const pin = pinFor(zip);
   const download = async () => new Uint8Array(zip);
-  await fetchConpty({ pin, arch: "win32-x64", outDir: out, download });
+  await fetchConpty({ pin, outDir: out, download });
   writeFileSync(join(out, "conpty.dll"), "tampered");
-  expect(await fetchConpty({ pin, arch: "win32-x64", outDir: out, download })).toBe("fetched");
+  expect(await fetchConpty({ pin, outDir: out, download })).toBe("fetched");
   expect(readFileSync(join(out, "conpty.dll")).equals(dll)).toBe(true);
-});
-
-test("rejects an unknown arch", async () => {
-  await expect(
-    fetchConpty({ pin: pinFor(zip), arch: "win32-arm64", outDir: freshDir() }),
-  ).rejects.toThrow(/no ConPTY pin for arch/);
 });
 
 test("the committed pin validates and malformed pins are rejected", () => {
   const pin = loadPin();
-  expect(Object.keys(pin.arches)).toEqual(["win32-x64"]);
   expect(PinSchema.safeParse({ ...pin, sha256: "xyz" }).success).toBe(false);
   expect(PinSchema.safeParse({ ...pin, url: "not a url" }).success).toBe(false);
-  expect(PinSchema.safeParse({ ...pin, arches: { "win32-x64": {} } }).success).toBe(false);
+  expect(PinSchema.safeParse({ ...pin, files: { "conpty.dll": pin.files["conpty.dll"] } }).success).toBe(false);
 });

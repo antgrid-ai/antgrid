@@ -36,7 +36,7 @@ const CONPTY_ENV = "ANTGRID_CONPTY";
 
 export interface ConptyDirInputs {
   platform: NodeJS.Platform;
-  arch?: string;
+  arch: string;
   /** Directory of the running executable (`dirname(process.execPath)`). */
   execDir: string;
   compiled: boolean;
@@ -57,12 +57,11 @@ export type ConptyDirChoice =
  */
 export function resolveConptyDir(i: ConptyDirInputs): ConptyDirChoice {
   if (i.platform !== "win32") return { kind: "builtin", reason: "not-windows" };
-  if (i.arch !== undefined && i.arch !== "x64") return { kind: "builtin", reason: "unsupported-arch" };
+  if (i.arch !== "x64") return { kind: "builtin", reason: "unsupported-arch" };
   if (i.env[CONPTY_ENV] === "builtin") return { kind: "builtin", reason: "env-override" };
   const holdsBoth = (dir: string) => i.exists(join(dir, CONPTY_DLL)) && i.exists(join(dir, CONPTY_HOST));
   if (holdsBoth(i.execDir)) return { kind: "dir", dir: i.execDir, origin: "beside-executable" };
   if (!i.compiled) {
-    // The bridge package root is one level above src/.
     const dev = join(i.moduleDir, "..", ".native", "conpty", CONPTY_ARCH_DIR);
     if (holdsBoth(dev)) return { kind: "dir", dir: dev, origin: "dev-checkout" };
   }
@@ -73,10 +72,9 @@ export function resolveConptyDir(i: ConptyDirInputs): ConptyDirChoice {
 let conptyHandle: unknown;
 let conptyPreloaded = false;
 
-function preloadConpty(): void {
-  if (conptyPreloaded) return;
-  conptyPreloaded = true;
-  const choice = resolveConptyDir({
+/** What this process will load, from its real executable, files and environment. */
+export function conptyChoice(): ConptyDirChoice {
+  return resolveConptyDir({
     platform: process.platform,
     arch: process.arch,
     execDir: dirname(process.execPath),
@@ -85,6 +83,12 @@ function preloadConpty(): void {
     exists: existsSync,
     env: process.env,
   });
+}
+
+function preloadConpty(): void {
+  if (conptyPreloaded) return;
+  conptyPreloaded = true;
+  const choice = conptyChoice();
   if (choice.kind === "builtin") {
     if (choice.reason === "env-override") log.info("ANTGRID_CONPTY=builtin: using the built-in console host");
     else if (choice.reason === "unsupported-arch") {

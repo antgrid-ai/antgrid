@@ -9,6 +9,8 @@ worktree:
         run: bun install
       - name: Generate Prisma client
         run: bun run --filter antgrid-web prisma:generate
+      - name: Fetch Windows ConPTY
+        run: bun run scripts/fetch-conpty.ts
       - name: Install Flutter packages
         run: flutter pub get
         workingDir: app

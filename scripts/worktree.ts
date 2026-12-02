@@ -185,6 +185,9 @@ function provision(worktreePath: string, mainRoot: string, opts: Opts): void {
   // `bun install` reports no changes, which leaves the client missing.
   run("bun", ["run", "--filter", "antgrid-web", "prisma:generate"], worktreePath, "prisma generate (web client)");
 
+  // --- 3c. Windows ConPTY for the bridge's terminals (gitignored; a no-op elsewhere) ---
+  run("bun", ["run", "scripts/fetch-conpty.ts"], worktreePath, "fetch ConPTY");
+
   // --- 4. Migrate the shared local Postgres (idempotent) ---
   if (opts.db) {
     run("bun", ["run", "--filter", "antgrid-web", "migrate"], worktreePath, "prisma migrate deploy");

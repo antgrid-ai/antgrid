@@ -102,12 +102,12 @@ what is here is identity plus the contracts that span more than one of them.
 
 ## Windows ConPTY
 
-`pty-native-lib.ts` preloads Microsoft's redistributable `conpty.dll` (with
-`OpenConsole.exe` beside it) before bun-pty loads, because the inbox console
-host corrupts Indic text in full-screen programs. Dev runs read it from the
-gitignored `bridge/.native/conpty/win32-x64/`, fetched by `npm run setup` from
-the pin in `scripts/conpty/conpty-pin.json`; a bridge without it works but logs
-a warning. `ANTGRID_CONPTY=builtin` skips the preload.
+`pty-native-lib.ts` loads Microsoft's `conpty.dll` + `OpenConsole.exe` (why: the
+comment there). Nothing in this suite supplies them: `scripts/fetch-conpty.ts`
+fills the gitignored `bridge/.native/` from `scripts/conpty/conpty-pin.json`
+during setup and worktree provisioning, and desktop CI stages them beside the
+compiled exe. A checkout without them falls back to the inbox host with a
+warning, and the passthrough test skips.
 
 ## Stopping an agent
 
