@@ -49,8 +49,9 @@ Icons (append names to `ICONS` in the script to bundle more; the bundled set
 includes `user`, `login` and `download` for account and update affordances,
 `attachment`, `paste` and `mobile` for clipboard and device cues,
 `keyboard`, `returnKey` (`return`) and `image` for key and attachment
-affordances, `cellTower` (`cell-tower`) for a machine reachable remotely and `workspace` for the
-workspace views):
+affordances, `cellTower` (`cell-tower`) for a machine reachable remotely, `workspace` for the
+workspace views, and the `openPanel…` left/right pairs (outline and filled) for
+pane toggles):
 
 ```bash
 npm pack @carbon/icons@<version> && tar xzf carbon-icons-<version>.tgz

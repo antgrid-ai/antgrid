@@ -138,6 +138,10 @@ const ICONS = [
   ['keyboard', 'keyboard', false],
   ['returnKey', 'return', false],
   ['image', 'image', false],
+  ['openPanelLeft', 'open-panel--left', false],
+  ['openPanelFilledLeft', 'open-panel--filled--left', false],
+  ['openPanelRight', 'open-panel--right', false],
+  ['openPanelFilledRight', 'open-panel--filled--right', false],
 ];
 
 const attr = (el, name) => {

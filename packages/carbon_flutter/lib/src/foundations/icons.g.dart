@@ -245,6 +245,14 @@ enum CarbonIcons {
   returnKey,
   /// Carbon `image`.
   image,
+  /// Carbon `open-panel--left`.
+  openPanelLeft,
+  /// Carbon `open-panel--filled--left`.
+  openPanelFilledLeft,
+  /// Carbon `open-panel--right`.
+  openPanelRight,
+  /// Carbon `open-panel--filled--right`.
+  openPanelFilledRight,
   ;
 
   /// Whether the glyph points along the reading direction and so mirrors
@@ -628,5 +636,17 @@ const Map<CarbonIcons, _CarbonGlyph> _glyphs = <CarbonIcons, _CarbonGlyph>{
   ),
   CarbonIcons.image: _CarbonGlyph(
     <_CarbonIconPath>[_CarbonIconPath('M19,14a3,3,0,1,0-3-3A3,3,0,0,0,19,14Zm0-4a1,1,0,1,1-1,1A1,1,0,0,1,19,10Z'), _CarbonIconPath('M26,4H6A2,2,0,0,0,4,6V26a2,2,0,0,0,2,2H26a2,2,0,0,0,2-2V6A2,2,0,0,0,26,4Zm0,22H6V20l5-5,5.59,5.59a2,2,0,0,0,2.82,0L21,19l5,5Zm0-4.83-3.59-3.59a2,2,0,0,0-2.82,0L18,19.17l-5.59-5.59a2,2,0,0,0-2.82,0L6,17.17V6H26Z')],
+  ),
+  CarbonIcons.openPanelLeft: _CarbonGlyph(
+    <_CarbonIconPath>[_CarbonIconPath('M28,4H4A2,2,0,0,0,2,6V26a2,2,0,0,0,2,2H28a2,2,0,0,0,2-2V6A2,2,0,0,0,28,4ZM4,6h6V26H4ZM28,26H12V6H28Z')],
+  ),
+  CarbonIcons.openPanelFilledLeft: _CarbonGlyph(
+    <_CarbonIconPath>[_CarbonIconPath('M28,4H4A2,2,0,0,0,2,6V26a2,2,0,0,0,2,2H28a2,2,0,0,0,2-2V6A2,2,0,0,0,28,4Zm0,22H12V6H28Z')],
+  ),
+  CarbonIcons.openPanelRight: _CarbonGlyph(
+    <_CarbonIconPath>[_CarbonIconPath('M28,4H4A2,2,0,0,0,2,6V26a2,2,0,0,0,2,2H28a2,2,0,0,0,2-2V6A2,2,0,0,0,28,4ZM4,6H20V26H4ZM28,26H22V6h6Z')],
+  ),
+  CarbonIcons.openPanelFilledRight: _CarbonGlyph(
+    <_CarbonIconPath>[_CarbonIconPath('M28,4H4A2,2,0,0,0,2,6V26a2,2,0,0,0,2,2H28a2,2,0,0,0,2-2V6A2,2,0,0,0,28,4ZM4,6H20V26H4Z')],
   ),
 };
