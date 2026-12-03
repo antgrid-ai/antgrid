@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -224,6 +226,46 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Discard drawing?'), findsOneWidget);
       expect(reported.closed, isFalse);
+    });
+
+    testWidgets('a committed note is stored in the Carbon sans semibold face', (
+      tester,
+    ) async {
+      await _pumpOverlay(tester);
+
+      await tester.ensureVisible(find.bySemanticsLabel('Note'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Note'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(_canvas));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'broken here');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final painter = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((p) => p.painter)
+          .whereType<CustomPainter>()
+          .firstWhere((p) => p.runtimeType.toString() == '_MarksPainter');
+      final marks = (painter as dynamic).marks as List<PreviewDrawMark>;
+      final style = marks.single.noteStyle!;
+      // Package fonts resolve as packages/carbon_flutter/<family>.
+      expect(style.fontFamily, endsWith(CarbonTypography.sansFamily));
+      expect(style.fontWeight, FontWeight.w600);
+      expect(
+        style.fontSize,
+        CarbonTheme.of(
+          tester.element(
+            find
+                .descendant(
+                  of: find.byType(AbCarbonScope),
+                  matching: find.byType(CustomPaint),
+                )
+                .first,
+          ),
+        ).typography.headingLarge.fontSize,
+      );
     });
 
     testWidgets('an empty note is dropped rather than left as a mark', (

@@ -4,7 +4,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/ab_tokens.dart';
 import '../models/workspace_view.dart';
 import '../providers/visible_surface.dart';
 
@@ -47,8 +46,8 @@ String workspaceViewSemanticLabel(WorkspaceView view, int count) =>
 /// agent bar can read it from outside its own scope.
 double get workspaceStripHeight =>
     (AbCarbonScope.platformDensity == CarbonDensity.touch
-        ? AbTokens.tapTargetMin
-        : 40.0) +
+        ? AbCarbonScope.touchTarget
+        : CarbonSizes.md) +
     CarbonBorders.hairline;
 
 /// Horizontal tab strip mounted at the top of the workspace panel. Height is
@@ -83,7 +82,7 @@ class WorkspaceTabBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final views = ref.watch(visibleWorkspaceViewsProvider);
-    // Read here, outside the scope: the Ab-side token behind it is host layout.
+    // Read here, outside the scope: the strip height is host layout.
     final stripHeight = workspaceStripHeight;
     return AbCarbonScope(
       child: Builder(

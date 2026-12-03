@@ -9,7 +9,6 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:collection/collection.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/ab_tokens.dart' show AbTokens;
 import '../models/agent_event.dart';
 import '../models/workspace_view.dart';
 import '../providers/providers.dart';
@@ -40,6 +39,9 @@ import 'transcript/selection/transcript_selection_menu.dart';
 import 'transcript/transcript_composer.dart';
 import 'transcript/transcript_row_memo.dart';
 import 'transcript/transcript_rows.dart';
+
+// A readable measure for chat prose; wider and lines outrun the eye.
+const double _kTranscriptMaxWidth = 680.0;
 
 /// Structured-agent transcript, rendered as a flat list of [TranscriptRow]s
 /// derived from [AgentSessionState] (see [deriveRows]). Sends prompts back
@@ -423,7 +425,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       child: Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(
-          maxWidth: AbTokens.transcriptMaxWidth,
+          maxWidth: _kTranscriptMaxWidth,
         ),
         child: NotificationListener<SizeChangedLayoutNotification>(
           onNotification: _onComposerResized,

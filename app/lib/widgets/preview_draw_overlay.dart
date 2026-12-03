@@ -10,7 +10,6 @@ import 'package:flutter/services.dart'
 import 'package:flutter/widgets.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/ab_tokens.dart';
 import 'carbon_confirm.dart';
 
 /// What a tap or drag on the preview lays down.
@@ -26,6 +25,7 @@ class PreviewDrawMark {
     required this.color,
     List<Offset>? points,
     this.text = '',
+    this.noteStyle,
   }) : points = points ?? <Offset>[];
 
   final PreviewDrawTool tool;
@@ -36,6 +36,11 @@ class PreviewDrawMark {
   final List<Offset> points;
 
   String text;
+
+  /// Note only: the Carbon type style the card was composed in, stored on the
+  /// mark so [compositePreviewMarks] flattens the same face the user saw
+  /// without needing a theme.
+  final TextStyle? noteStyle;
 }
 
 /// Stroke weight for every mark, in overlay-logical pixels. One weight, not a
@@ -43,15 +48,21 @@ class PreviewDrawMark {
 /// controls buys nothing an agent can read out of the result.
 const double kPreviewDrawStrokeWidth = 3.0;
 
-/// Type size for a note mark. Large enough to survive being scaled into a
+/// The face for a note mark: Carbon's large heading at semibold, whose size
+/// (16 compact, 20 touch) is large enough to survive being scaled into a
 /// full-resolution screenshot and read back by whoever opens the PNG.
-double get kPreviewDrawNoteFontSize => AbTokens.fontLg;
+TextStyle previewDrawNoteStyle(CarbonThemeData theme) =>
+    theme.typography.headingLarge.copyWith(fontWeight: FontWeight.w600);
+
+final TextStyle _kFallbackNoteStyle = previewDrawNoteStyle(
+  CarbonThemeData.forBrightness(Brightness.dark),
+);
 
 /// A note wraps rather than running edge to edge, so it reads as a card and
 /// not a banner across the screenshot.
 const double kPreviewDrawNoteMaxWidth = 240.0;
 
-const double kPreviewDrawNotePadding = AbTokens.space6;
+const double kPreviewDrawNotePadding = CarbonSpacing.spacing03;
 
 /// Paints [marks] onto [canvas], scaling from overlay-logical coordinates to
 /// whatever space the canvas is in. Shared by the on-screen painter (scale 1)
@@ -107,13 +118,13 @@ void paintPreviewMarks(
         // that's what reads as "an annotation left here" rather than as a
         // caption baked into the screenshot itself.
         if (mark.text.isEmpty) break;
+        final base = mark.noteStyle ?? _kFallbackNoteStyle;
         final painter = TextPainter(
           text: TextSpan(
             text: mark.text,
-            style: AbTokens.sansStyle(
-              fontSize: kPreviewDrawNoteFontSize * scale,
+            style: base.copyWith(
+              fontSize: base.fontSize! * scale,
               color: mark.color,
-              fontWeight: FontWeight.w600,
             ),
           ),
           textDirection: TextDirection.ltr,
@@ -125,14 +136,12 @@ void paintPreviewMarks(
           painter.width + pad * 2,
           painter.height + pad * 2,
         );
-        final cardRadius = Radius.circular(AbTokens.radius5 * scale);
-        final card = RRect.fromRectAndRadius(cardRect, cardRadius);
-        canvas.drawRRect(
-          card,
+        canvas.drawRect(
+          cardRect,
           Paint()..color = mark.color.withValues(alpha: 0.16),
         );
-        canvas.drawRRect(
-          card,
+        canvas.drawRect(
+          cardRect,
           Paint()
             ..color = mark.color
             ..style = PaintingStyle.stroke
@@ -389,6 +398,9 @@ class PreviewDrawOverlayState extends State<PreviewDrawOverlay> {
               tool: PreviewDrawTool.note,
               color: color,
               points: [details.localPosition],
+              noteStyle: previewDrawNoteStyle(
+                CarbonTheme.of(_scopedKey.currentContext!),
+              ),
             ),
           );
           _editing = _marks.length - 1;

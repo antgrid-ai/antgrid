@@ -709,6 +709,24 @@ void main() {
       variant: const TargetPlatformVariant({TargetPlatform.windows}),
     );
 
+    testWidgets('the transcript column renders 680 wide on a wide desktop', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.reset);
+
+      await _pumpWithService(tester, stateWithCaps);
+      final column = find
+          .byWidgetPredicate(
+            (w) => w is ConstrainedBox && w.constraints.maxWidth == 680,
+          )
+          .first;
+      expect(tester.getSize(column).width, 680);
+
+      await _disposeTree(tester);
+    }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
     testWidgets('typing /re filters the suggestion panel', (tester) async {
       await _pumpWithService(tester, stateWithCaps);
       await _typeIntoComposer(tester, '/re');

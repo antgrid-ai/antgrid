@@ -2,7 +2,6 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../design/ab_carbon.dart';
-import '../../design/ab_tokens.dart';
 
 /// The Handler surface's single gutter, shared by every row and every
 /// hand-rolled block on it.
@@ -48,7 +47,7 @@ double handlerEscalationCollapsedHeight(BuildContext context) =>
     CarbonThemeData.forBrightness(
       Brightness.light,
       density: AbCarbonScope.platformDensity,
-      touchTarget: AbTokens.tapTargetMin,
+      touchTarget: AbCarbonScope.touchTarget,
     ).minTarget +
     handlerEscalationStripPadding * 2;
 

@@ -2,7 +2,6 @@
 // property the widget could lose without any visible change in the app: that
 // the count comes from its own ticker, and that it refuses a clock it cannot
 // trust.
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/widgets/terminal_elapsed.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +11,7 @@ Future<void> _pump(WidgetTester tester, int startedAtMs) => tester.pumpWidget(
     textDirection: TextDirection.ltr,
     child: TerminalElapsed(
       startedAtMs: startedAtMs,
-      color: kDefaultPalette.textMuted,
+      style: const TextStyle(fontSize: 12),
     ),
   ),
 );
@@ -55,7 +54,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a supplied style replaces the default one outright', (
+  testWidgets('the supplied style is the one painted', (
     tester,
   ) async {
     const style = TextStyle(fontSize: 21, letterSpacing: 3);

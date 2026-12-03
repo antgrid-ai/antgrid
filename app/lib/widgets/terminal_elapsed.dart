@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../design/ab_tokens.dart';
 import 'transcript/format.dart';
 
 /// How long the terminal's outstanding wait has been going, ticking once a
@@ -20,21 +19,14 @@ class TerminalElapsed extends StatefulWidget {
   const TerminalElapsed({
     super.key,
     required this.startedAtMs,
-    this.color,
-    this.style,
-  }) : assert(
-         color != null || style != null,
-         'Pass a color for the default style, or a full style.',
-       );
+    required this.style,
+  });
 
   final int startedAtMs;
 
-  /// Tint for the default Ab style; ignored when [style] is given.
-  final Color? color;
-
-  /// Replaces the default Ab style outright, so a Carbon surface can supply
-  /// its own without this leaf reading a theme it may not be under.
-  final TextStyle? style;
+  /// Supplied by the caller so this leaf never reads a theme it may not be
+  /// under.
+  final TextStyle style;
 
   @override
   State<TerminalElapsed> createState() => _TerminalElapsedState();
@@ -97,9 +89,7 @@ class _TerminalElapsedState extends State<TerminalElapsed> {
       // "Working for 2m 35s" — two live readouts of the same seconds must not
       // disagree about how to spell them.
       formatDuration(_elapsed),
-      style:
-          widget.style ??
-          AbTokens.sansStyle(fontSize: AbTokens.fontXxs, color: widget.color!),
+      style: widget.style,
     );
   }
 }
