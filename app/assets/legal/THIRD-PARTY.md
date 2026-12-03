@@ -299,6 +299,21 @@ puts them in the shipped bridge binary.
 | Licence | MIT |
 | Copyright holder | Copyright (c) 2025 Dilip Thapa |
 
+### Microsoft ConPTY (`conpty.dll`, `OpenConsole.exe`)
+
+The Windows x64 build ships Microsoft's ConPTY next to `antgrid-bridge.exe`, as
+unmodified binaries taken from the NuGet package `Microsoft.Windows.Console.ConPTY`
+(`scripts/conpty/conpty-pin.json` pins the version and hashes). They are shipped
+because the console host built into Windows mis-measures some scripts and
+rewrites terminal output, which corrupts Indic text in full-screen programs.
+No Windows arm64 build exists.
+
+| Field | Value |
+|---|---|
+| Package | `Microsoft.Windows.Console.ConPTY` 1.25.261109001 |
+| Licence | MIT |
+| Copyright holder | Copyright (c) Microsoft Corporation |
+
 ### Rust crates inside `portable_pty`
 
 `portable_pty` ships `libportable_pty_rs`, which is linked into desktop and mobile

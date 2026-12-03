@@ -133,3 +133,6 @@ docs/superpowers/specs/
 
 # Contact sheets from `npm run gen:icons -- --preview`.
 .icon-preview/
+
+# Native binaries staged by scripts/fetch-conpty.ts
+bridge/.native/
