@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:antgrid/constants/breakpoints.dart';
-import 'package:antgrid/design/widgets/ab_brand_mark.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -13,6 +12,7 @@ import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import '../helpers/fake_agent_transport.dart';
+import 'package:antgrid/widgets/brand_mark.dart';
 import 'package:antgrid/widgets/session_overflow_menu.dart';
 import 'package:antgrid/widgets/session_breadcrumb.dart';
 import 'package:antgrid/widgets/window_title_bar.dart';
@@ -24,6 +24,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 
@@ -143,7 +144,15 @@ void main() {
     try {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       await pumpAt(tester, 1400);
-      expect(find.byType(AbBrandMark), findsOneWidget);
+      expect(find.byType(BrandMark), findsOneWidget);
+      expect(
+        abWidgetsInScope(
+          tester,
+          scope: find.byType(WindowTitleBar),
+          allow: {'AbAgentMark', 'AbCarbonScope'},
+        ),
+        isEmpty,
+      );
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -265,7 +274,15 @@ void main() {
       await pumpAt(tester, 1400, projectId: null);
       expect(find.byType(SessionOverflowButton), findsNothing);
       expect(find.byKey(WindowTitleBarContents.searchSlotKey), findsOneWidget);
-      expect(find.byType(AbBrandMark), findsOneWidget);
+      expect(find.byType(BrandMark), findsOneWidget);
+      expect(
+        abWidgetsInScope(
+          tester,
+          scope: find.byType(WindowTitleBar),
+          allow: {'AbAgentMark', 'AbCarbonScope'},
+        ),
+        isEmpty,
+      );
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -509,7 +526,7 @@ void main() {
     try {
       debugDefaultTargetPlatformOverride = TargetPlatform.windows;
       await pumpAt(tester, kMediumBreakpoint);
-      expect(find.byType(AbBrandMark), findsOneWidget);
+      expect(find.byType(BrandMark), findsOneWidget);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

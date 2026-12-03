@@ -1,9 +1,9 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../design/ab_carbon.dart';
 import '../window/window_capabilities.dart';
+import 'brand_mark.dart';
 import 'carbon_window_controls.dart';
 import 'window_title_bar.dart';
 
@@ -40,15 +40,7 @@ class AuthSplash extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Two-tone artwork, so a light ground gets its own file
-                    // rather than a tint.
-                    SvgPicture.asset(
-                      t.brightness == Brightness.light
-                          ? 'assets/logo/antgrid-lockup-light.svg'
-                          : 'assets/logo/antgrid-lockup.svg',
-                      height: _lockupHeight,
-                      semanticsLabel: 'Antgrid',
-                    ),
+                    const BrandMark.lockup(height: _lockupHeight),
                     const SizedBox(height: CarbonSpacing.spacing05),
                     const CarbonLoading(size: CarbonLoadingSize.small),
                   ],

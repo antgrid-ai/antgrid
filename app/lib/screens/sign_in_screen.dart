@@ -24,6 +24,7 @@ import '../services/auth_service.dart';
 import '../storage/last_auth_method_store.dart';
 import '../util/detached.dart';
 import '../utils/platform_utils.dart';
+import '../widgets/brand_mark.dart';
 
 /// Declared here rather than under `providers/` so `storage/` stays free of
 /// Riverpod: this screen is the only consumer, and tests override it to
@@ -906,7 +907,6 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
           final columnWidth = t.isTouch
               ? _touchColumnWidth
               : _compactColumnWidth;
-          final lightBrand = t.brightness == Brightness.light;
           // The Scaffold keeps the keyboard inset handling.
           return Scaffold(
             backgroundColor: t.colors.background,
@@ -939,15 +939,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen>
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              // Two-tone artwork, so a light ground gets its
-                              // own file rather than a tint.
-                              SvgPicture.asset(
-                                lightBrand
-                                    ? 'assets/logo/antgrid-lockup-light.svg'
-                                    : 'assets/logo/antgrid-lockup.svg',
-                                height: _lockupHeight,
-                                semanticsLabel: 'Antgrid',
-                              ),
+                              const BrandMark.lockup(height: _lockupHeight),
                               const SizedBox(height: CarbonSpacing.spacing04),
                               switch (_phase) {
                                 _Phase.pending => _pendingBody(scoped),

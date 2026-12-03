@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/widgets/ab_brand_mark.dart';
 import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
 import '../providers/providers.dart';
@@ -14,6 +13,7 @@ import '../util/detached.dart';
 import '../window/window_capabilities.dart';
 import '../window/window_chrome.dart';
 import 'agent_panel.dart';
+import 'brand_mark.dart';
 import 'carbon_window_controls.dart';
 import 'session_search_field.dart';
 
@@ -449,7 +449,7 @@ class _WindowTitleBarContentsState
     final button = iconSlotExtent(context);
     final leading =
         CarbonSpacing.spacing03 +
-        AbBrandMark.iconHeight +
+        BrandMark.iconHeight +
         CarbonSpacing.spacing04 +
         button; // sidebar slot
     final clusterFloor =
@@ -468,7 +468,7 @@ class _WindowTitleBarContentsState
     return Row(
       children: [
         const SizedBox(width: CarbonSpacing.spacing03),
-        const AbBrandMark.icon(),
+        const BrandMark.icon(),
         const SizedBox(width: CarbonSpacing.spacing04),
         // Not beside the panel control at the far right: this governs the
         // leftmost zone on screen, and the two pane toggles sitting at the two
