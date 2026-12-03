@@ -3,6 +3,31 @@ import { OpencodeStartupError, startOpencodeServer, type OpencodeServerOptions }
 import type { OpencodeClientLike, OpencodePromptOpts } from "./chat-backend";
 import { normalizeMessage, OpencodeV2Events } from "./v2-events";
 
+// A location's plugins settle in about a second after it boots; this waits up
+// to five, OpenCode's own bound for the same wait.
+const REGISTRY_POLLS = 200;
+const REGISTRY_POLL_MS = 25;
+
+/**
+ * Resolves once a location has loaded its registries.
+ *
+ * A location loads them after it boots, and the list routes answer before that
+ * with nothing or with part of the catalog: no agents (from 2.2.7) or commands
+ * (since 2.0), and from 2.4 no configured providers' models, no default model
+ * and no plugin commands until its plugins settle. OpenCode's own `models` and
+ * `debug agents` wait for a non-empty plugin list (built-in plugins are always
+ * listed), so that is the sign all of them have loaded. Bounded: a slow load
+ * resolves anyway, and the caller reads whatever has loaded by then.
+ */
+export async function locationRegistriesLoaded(
+  client: ReturnType<typeof OpenCode.make>, location: { directory: string }, request?: { signal?: AbortSignal },
+): Promise<void> {
+  for (let attempt = 0; attempt < REGISTRY_POLLS; attempt++) {
+    if ((await client.plugin.list({ location }, request)).data.length) return;
+    await Bun.sleep(REGISTRY_POLL_MS);
+  }
+}
+
 export interface SpawnedOpencode {
   client: OpencodeClientLike;
 }
@@ -41,6 +66,12 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
     const model: ModelRef = { ...current, ...(selection.variant ? { variant: selection.variant } : {}) };
     await client.session.switchModel({ sessionID, model }, request);
   };
+  // A failed readiness poll skips the wait, never the list, and the next list
+  // polls again.
+  let registries: Promise<void> | undefined;
+  const registriesLoaded = () => registries ??= locationRegistriesLoaded(client, location, request).catch(() => {
+    registries = undefined;
+  });
 
   const like: OpencodeClientLike = {
     createSession: async ({ title, parentID }) => {
@@ -69,9 +100,16 @@ export function connectOpencode(server: Awaited<ReturnType<typeof startOpencodeS
       await select(sessionID, selection);
       await client.session.prompt({ sessionID, text }, request);
     },
-    listCommands: async () => (await client.command.list({ location }, request)).data,
-    listAgents: async () => (await client.agent.list({ location }, request)).data.map((agent) => ({ ...agent, name: agent.id })),
+    listCommands: async () => {
+      await registriesLoaded();
+      return (await client.command.list({ location }, request)).data;
+    },
+    listAgents: async () => {
+      await registriesLoaded();
+      return (await client.agent.list({ location }, request)).data.map((agent) => ({ ...agent, name: agent.id }));
+    },
     listProviders: async () => {
+      await registriesLoaded();
       const [providers, models] = await Promise.all([
         client.provider.list({ location }, request), client.model.list({ location }, request),
       ]);

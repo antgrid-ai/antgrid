@@ -8,6 +8,8 @@ import 'package:antgrid/services/keychain_device_store.dart';
 import 'package:antgrid/services/license_token_minter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import '../helpers/test_peer_runtime.dart';
 
@@ -58,12 +60,22 @@ void main() {
     );
   });
 
-  test('the runtime reuses and rejects tokens through the minter', () async {
-    final minter = LicenseTokenMinter(
+  test('the runtime mints through the current minter, not the one it was '
+      'built with, and rejects through the issuer', () async {
+    LicenseTokenMinter minterIssuing(String token) => LicenseTokenMinter(
       licenseApiUrl: 'http://localhost:8787',
       clientId: 'client',
       clientSecret: 'secret',
+      httpClient: MockClient(
+        (_) async => http.Response(
+          jsonEncode({'access_token': token, 'expires_in': 3600}),
+          200,
+        ),
+      ),
     );
+    // A resume replaces the minter provider's value; the runtime survives it.
+    final minters = [minterIssuing('before'), minterIssuing('after')];
+    var builds = 0;
     PeerRuntimeRequest? request;
     final owner = AppPeerRuntimeOwner(
       create: (value) {
@@ -81,14 +93,22 @@ void main() {
         connectionDeviceRecordProvider.overrideWith(
           (_) async => _record(endpointSeed: 1),
         ),
-        connectionTokenMinterProvider.overrideWith((_) async => minter),
+        connectionTokenMinterProvider.overrideWith(
+          (_) async => minters[builds++],
+        ),
         peerRuntimeOwnerProvider.overrideWithValue(owner),
       ],
     );
     addTearDown(container.dispose);
     await container.read(peerRuntimeProvider.future);
-    expect(request?.mintToken, equals(minter.token));
-    expect(request?.rejectToken, equals(minter.discard));
+    expect(await request!.mintToken(), 'before');
+
+    container.invalidate(connectionTokenMinterProvider);
+    expect(await request!.mintToken(), 'after');
+
+    request!.rejectToken('after');
+    expect(minters[1].getToken(), isNull);
+    expect(minters[0].getToken(), 'before');
   });
 
   test(

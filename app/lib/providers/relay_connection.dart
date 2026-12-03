@@ -508,6 +508,11 @@ class MachineConnectionManager {
   MachineConnection? peek(String machineDeviceId) =>
       _connections[baseDeviceUuid(machineDeviceId)];
 
+  /// Whether any machine's native ladder currently reads [Connected].
+  bool get anyConnected => _connections.values.any(
+    (conn) => conn.supervisor?.status is Connected,
+  );
+
   void blockNewWork() {
     _newWorkBlocked = true;
   }

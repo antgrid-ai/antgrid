@@ -8,9 +8,9 @@ import 'picker_sources.dart';
 
 /// Environment picker for the New Session composer: shows the picker's visible
 /// source (Local or a machine) and opens a grouped source menu on tap.
-/// Selection writes [selectedSourceIdProvider] — the same provider the old
-/// rail tabs wrote, so control-plane keep-alive (controlPlaneAliveTargetsProvider)
-/// and target validation keep working unchanged.
+/// Selection goes through [selectNewSessionSource], which writes
+/// [selectedSourceIdProvider] (so control-plane keep-alive and target
+/// validation keep working) and keeps each source's drafted project.
 class EnvironmentChip extends ConsumerWidget {
   const EnvironmentChip({super.key, this.enabled = true});
 
@@ -24,6 +24,9 @@ class EnvironmentChip extends ConsumerWidget {
     final source = ref.watch(visiblePickerSourceProvider);
     final sources = ref.watch(pickerSourcesProvider);
     final isLocal = source?.isLocal ?? true;
+    // Captured before the menu opens: agent setup can replace the composer
+    // while it is up, and a pick must still land.
+    final container = ref.container;
     return ContextPicker(
       icon: isLocal ? CarbonIcons.screen : CarbonIcons.serverDns,
       label: source?.label ?? 'Local',
@@ -32,7 +35,10 @@ class EnvironmentChip extends ConsumerWidget {
       entries: environmentEntries(
         sources,
         source?.id,
-        (id) => ref.read(selectedSourceIdProvider.notifier).set(id),
+        (id) {
+          final picked = sources.where((s) => s.id == id).firstOrNull;
+          if (picked != null) selectNewSessionSource(container, picked);
+        },
       ),
     );
   }

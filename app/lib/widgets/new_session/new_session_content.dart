@@ -13,6 +13,7 @@ import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
 import '../../providers/projects.dart';
 import '../../providers/recent_sessions.dart';
+import '../docked_column.dart';
 import '../open_folder_button.dart';
 import '../recent_sessions/recent_sessions_summary.dart';
 import '../recent_sessions/recent_sessions_tab.dart';
@@ -150,29 +151,32 @@ class NewSessionContent extends ConsumerWidget {
                                           0
                                   ? CarbonSpacing.spacing05
                                   : 0.0;
-                              return Column(
-                            children: [
-                              // The desktop setup checklist moved to the
-                              // sidebar (`FirstRunSetupSection` in
-                              // projects_drawer.dart); mobile's fills
-                              // RecentSessionsTab's empty slot below. Neither
-                              // is mounted here any more.
-                              Padding(
-                                padding: nudgeInset,
-                                child: const RemoteAccessNudgeBanner(),
-                              ),
-                              // Self-gating too: it renders only while the
-                              // composer's isolation toggle is on for a target
-                              // that can actually make worktrees.
-                              Padding(
-                                padding: nudgeInset,
-                                child: const WorktreeSetupNudge(),
-                              ),
-                              // Recents fill the canvas. RefreshIndicator keeps
-                              // the old pull-to-refresh contract (inventory +
-                              // viewed machine advert).
-                              Expanded(
-                                child: RefreshIndicator(
+                              return DockedColumn(
+                                header: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    // The desktop setup checklist lives in the
+                                    // sidebar (`FirstRunSetupSection` in
+                                    // projects_drawer.dart); mobile's fills
+                                    // RecentSessionsTab's empty slot below.
+                                    Padding(
+                                      padding: nudgeInset,
+                                      child: const RemoteAccessNudgeBanner(),
+                                    ),
+                                    // Self-gating too: it renders only while
+                                    // the composer's isolation toggle is on for
+                                    // a target that can actually make
+                                    // worktrees.
+                                    Padding(
+                                      padding: nudgeInset,
+                                      child: const WorktreeSetupNudge(),
+                                    ),
+                                  ],
+                                ),
+                                // Recents fill the canvas. RefreshIndicator
+                                // keeps the old pull-to-refresh contract
+                                // (inventory + viewed machine advert).
+                                body: RefreshIndicator(
                                   onRefresh: () => _refresh(ref),
                                   color: t.colors.interactive,
                                   backgroundColor: t.layer(1),
@@ -184,29 +188,35 @@ class NewSessionContent extends ConsumerWidget {
                                     showSummary: !showTopBar,
                                   ),
                                 ),
-                              ),
-                              // Narrow: no bottom inset, SafeArea already
-                              // clears the gesture bar. Wide: lines up with
-                              // the recent list's inset.
-                              Padding(
-                                padding: wide
-                                    ? EdgeInsets.fromLTRB(
-                                        CarbonSpacing.spacing06,
-                                        CarbonSpacing.spacing05,
-                                        CarbonSpacing.spacing06,
-                                        bottomInset,
-                                      )
-                                    : const EdgeInsets.fromLTRB(
-                                        CarbonSpacing.spacing05,
-                                        CarbonSpacing.spacing05,
-                                        CarbonSpacing.spacing05,
-                                        0,
-                                      ),
-                                child: NewSessionComposer(
-                                  onOpenFolder: () => _addProject(context, ref),
+                                // Agent setup takes the composer's place and
+                                // grows when custom entry or troubleshooting
+                                // opens, so the dock must scroll once the
+                                // keyboard takes the room.
+                                dock: SingleChildScrollView(
+                                  // Narrow: no bottom inset, SafeArea already
+                                  // clears the gesture bar. Wide: lines up
+                                  // with the recent list's inset.
+                                  child: Padding(
+                                    padding: wide
+                                        ? EdgeInsets.fromLTRB(
+                                            CarbonSpacing.spacing06,
+                                            CarbonSpacing.spacing05,
+                                            CarbonSpacing.spacing06,
+                                            bottomInset,
+                                          )
+                                        : const EdgeInsets.fromLTRB(
+                                            CarbonSpacing.spacing05,
+                                            CarbonSpacing.spacing05,
+                                            CarbonSpacing.spacing05,
+                                            0,
+                                          ),
+                                    child: NewSessionComposer(
+                                      onOpenFolder: () =>
+                                          _addProject(context, ref),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ],
+                                pinned: const [],
                               );
                             },
                           ),

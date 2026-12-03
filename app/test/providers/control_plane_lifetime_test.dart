@@ -443,6 +443,48 @@ void main() {
     );
 
     test(
+      'a client left with no session under it does not end the gesture: the '
+      'stalled ladder is restarted',
+      () async {
+        final manager = MachineConnectionManager(crypto: CryptoService());
+        addTearDown(manager.disposeAll);
+        final conn = manager.connectionFor('M')
+          ..ensureStarted(
+            mechanisms: PeerConnectionMechanisms(
+              peerRuntime: FixedPeerConnector.stub(),
+              machineDeviceId: 'M',
+              resolveCoords: () async => null,
+            ),
+          );
+        final stalledLadder = conn.supervisor;
+        final transport = FakeAgentTransport()
+          ..setEstablished(false)
+          ..requestHandler = (method, params) =>
+              throw RpcException('TIMEOUT', 'no session');
+
+        final c = ProviderContainer(
+          overrides: [
+            ...stores.overrides,
+            relayConnectionManagerProvider.overrideWithValue(manager),
+            accountAgentsProvider.overrideWith((_) async => const []),
+            agentTransportForProvider('M').overrideWith((_) async => transport),
+          ],
+        );
+        addTearDown(c.dispose);
+        addTearDown(transport.dispose);
+        await c.read(controlPlaneClientForProvider('M').future);
+
+        await refreshMachineInventoryAndControlPlanes(
+          RefreshRef.ofContainer(c),
+          ['M'],
+        );
+
+        expect(manager.peek('M'), same(conn));
+        expect(conn.supervisor, isNot(same(stalledLadder)));
+      },
+    );
+
+    test(
       'clears a stale advert when the peer is unreachable, keeps the connection',
       () async {
         // Regression: "was online → close desktop → refresh → still online".

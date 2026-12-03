@@ -13,6 +13,7 @@ import '../../design/app_toast.dart';
 import '../../launcher/host_control_client.dart' show HostControlException;
 import '../../models/agent_descriptor.dart';
 import '../../providers/agent_catalog.dart';
+import '../../providers/agent_setup.dart';
 import '../../providers/new_session_action.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
@@ -25,6 +26,7 @@ import '../ab_status_helpers.dart'
 import '../carbon_confirm.dart';
 import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
+import 'new_session_agent_setup.dart';
 import 'branch_menu.dart';
 import 'branch_remote_advisory.dart';
 import 'context_picker.dart';
@@ -33,10 +35,7 @@ import 'picker_sources.dart';
 import 'project_menu.dart';
 
 typedef StartNewSessionCallback =
-    Future<void> Function(
-      ProviderContainer ref, {
-      bool allowActiveSessions,
-    });
+    Future<void> Function(ProviderContainer ref, {bool allowActiveSessions});
 
 /// Whether the Start/Send affordance is enabled. Single source of truth for
 /// both the reactive `canSend` (built from watched values in `build`) and the
@@ -49,9 +48,11 @@ bool newSessionCanStart({
   required String customCmd,
   bool isolated = false,
   bool isolationReady = false,
+  bool agentMissing = false,
 }) =>
     !starting &&
     hasValidTarget &&
+    !agentMissing &&
     (!isCustom || customCmd.trim().isNotEmpty) &&
     (!isolated || isolationReady);
 
@@ -171,6 +172,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
   late final TextEditingController _prompt;
   late final FocusNode _promptFocus;
   bool _promptFocused = false;
+  bool _restorePromptFocus = false;
 
   @override
   void initState() {
@@ -302,6 +304,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     customCmd: ref.read(newSessionCustomCmdProvider),
     isolated: ref.read(newSessionIsolatedProvider),
     isolationReady: ref.read(newSessionIsolationReadyProvider),
+    agentMissing: ref.read(newSessionNeedsAgentSetupProvider),
   );
 
   /// The reason [_reportAbort] last consumed. The abort reason is consume-once
@@ -512,7 +515,24 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     // tool so the default is actually runnable. Custom and user-touched
     // picks are left alone ([firstInstalledAgent] keeps them).
     ref.listen(newSessionDetectedToolsProvider, (_, _) {
-      _snapToInstalledAgent();
+      // Detection also arrives before a project exists. Defer the selection
+      // until capability providers have finished the current notification.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _snapToInstalledAgent();
+      });
+    });
+    ref.listen(newSessionNeedsAgentSetupProvider, (previous, next) {
+      if (next) {
+        _restorePromptFocus = _promptFocus.hasFocus;
+        _promptFocus.unfocus();
+      } else if (previous == true && _restorePromptFocus) {
+        _restorePromptFocus = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !ref.read(newSessionNeedsAgentSetupProvider)) {
+            _promptFocus.requestFocus();
+          }
+        });
+      }
     });
     // Keep the controller in sync with external writes to the prompt
     // provider (e.g. resetNewSessionForm clearing it on exit). Guarded on
@@ -563,6 +583,8 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     // flag would unlock the form while the start it was guarding ran on.
     final progress = ref.watch(newSessionStartProgressProvider);
     final starting = progress != null;
+    final agentMissing = ref.watch(newSessionNeedsAgentSetupProvider);
+    if (agentMissing) return const NewSessionAgentSetup();
     // Reactive form of `_canStart`, built from the values already watched
     // above so the button reacts to every one of them; both go through
     // [newSessionCanStart] so the watch and read paths stay in lockstep.
@@ -573,6 +595,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       customCmd: customCmd,
       isolated: isolated,
       isolationReady: isolationReady,
+      agentMissing: agentMissing,
     );
 
     final t = CarbonTheme.of(context);
@@ -727,8 +750,10 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
               minLines: 3,
               maxLines: _promptMaxLines,
               placeholder: isCustom
-                  ? 'Starts a terminal session — set the command in '
-                        'Session settings'
+                  ? customCmd.trim().isEmpty
+                        ? 'Starts a terminal session — set the command in '
+                              'Session settings'
+                        : 'Starts a terminal session with your custom command'
                   : 'Describe a task or ask a question (optional)',
               prefix: CarbonPromptMarker(
                 focused: _promptFocused,
@@ -1152,6 +1177,9 @@ class _ModeSelector extends ConsumerWidget {
     // App Review rejected the iOS build under 2.2 for pre-release wording, so
     // the App Store build carries no alpha marker; other platforms keep it.
     final markChatAlpha = defaultTargetPlatform != TargetPlatform.iOS;
+    // Captured before the menu opens: agent setup can replace the composer
+    // while it is up, and a pick must still land.
+    final container = ref.container;
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1179,7 +1207,7 @@ class _ModeSelector extends ConsumerWidget {
                   ),
                 ],
                 onChanged: (picked) =>
-                    ref.read(newSessionModeProvider.notifier).set(picked),
+                    container.read(newSessionModeProvider.notifier).set(picked),
               ),
             ],
           ),
@@ -1222,6 +1250,8 @@ class _AgentSelector extends ConsumerWidget {
 
     final label = newSessionAgentLabel(agent, detected, catalog);
     final t = CarbonTheme.of(context);
+    // See [_ModeSelector]: the pick must land even if setup replaces this.
+    final container = ref.container;
     return ContextPicker(
       key: const Key('new-session-agent-selector'),
       label: label,
@@ -1250,8 +1280,8 @@ class _AgentSelector extends ConsumerWidget {
               ),
           ],
           onChanged: (picked) {
-            ref.read(newSessionAgentProvider.notifier).set(picked);
-            ref.read(newSessionAgentTouchedProvider.notifier).set(true);
+            container.read(newSessionAgentProvider.notifier).set(picked);
+            container.read(newSessionAgentTouchedProvider.notifier).set(true);
           },
         ),
       ],

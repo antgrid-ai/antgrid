@@ -183,6 +183,9 @@ export interface HostServerOptions {
   /** Test seam: override the pushHeartbeat() cadence. Defaults to
    *  {@link HEARTBEAT_REFRESH_INTERVAL_MS} (60s). */
   heartbeatIntervalMs?: number;
+  /** Test seam: the backoff between failed remote control plane starts.
+   *  Defaults to {@link REMOTE_START_RETRY_MS}. */
+  remoteStartRetryMs?: { baseMs: number; capMs: number };
   /** Invoked when a `host:shutdown` control verb arrives (the app is closing).
    *  The entrypoint wires this to its process-level graceful shutdown (which
    *  calls {@link HostServer.shutdown} then exits). Absent → the verb is a
@@ -249,6 +252,13 @@ export interface OpenResult {
 // admission replacing pair-request auto-approve; the interval choice stands).
 const HEARTBEAT_REFRESH_INTERVAL_MS = 60_000;
 const BUS_KEY_REGISTER_MIN_MS = 60_000;
+// A host spawned offline (or whose first mint otherwise failed) has no other
+// way back to remote reachability: every later caller of the remote start is
+// itself reached THROUGH the remote control plane.
+const REMOTE_START_RETRY_MS = { baseMs: 2_000, capMs: 60_000 };
+
+/** A missing endpoint enrollment needs a sign-in, which no retry can supply. */
+class RemoteEnrollmentRequiredError extends Error {}
 
 /**
  * Ceiling on a capture window armed over this plane.
@@ -934,6 +944,14 @@ export class HostServer {
   // Whether an `invalid_client` verdict may kill the process. Disarmed for the
   // duration of the boot-time control-plane start only — see start().
   private fatalRevokeArmed = true;
+  // A revoke verdict landed while disarmed: these credentials are dead for the
+  // life of this process, so retrying the remote start would only re-mint them.
+  private remoteStartRevoked = false;
+  private remoteStartTimer: ReturnType<typeof setTimeout> | null = null;
+  private remoteStartFailures = 0;
+  private remoteStartAttempt: Promise<void> | null = null;
+  private remoteStartInFlight: Promise<void> | null = null;
+  private stopping = false;
 
   constructor(private readonly opts: HostServerOptions) {
     this.releaseMemoryGate = setMemoryLaunchGate(() => this.memory.launchEnabled());
@@ -1047,35 +1065,71 @@ export class HostServer {
     // Open the always-on remote control plane only when the machine has remote
     // config (device auth + relay endpoints). Local-only hosts have no relay.
     // Best-effort: a control-plane open failure (e.g. the OAuth mint throwing in
-    // ensureRemoteRuntime) must NOT crash an otherwise-healthy host — the
-    // loopback plane is already up and local cores still work. The swallow is
-    // intentional; a genuine auth failure is surfaced by the first-project
-    // host.open (index.ts's try/catch → clean exit 1). ensureRemoteRuntime
-    // clears remoteRuntimePromise on failure, so that later open() can still
-    // retry the mint — we don't double-consume the failure here.
-    if (this.opts.remote) {
-      // Disarmed across this call because the swallow below CANNOT catch an
-      // `invalid_client` verdict: index.ts's onAuthRevoked calls process.exit,
-      // so the host would die here — after host.json and the ready marker have
-      // already gone out — and the app's supervisor would respawn it straight
-      // back into the same dead credential pair. A rotated-away OAuth client is
-      // the common way to reach this, so the loop would be permanent. The
-      // credentials are re-supplied by a respawn (local_host_warmup.dart), not
-      // by anything this process can do, so exiting buys nothing here; a revoke
-      // detected LATER, by token maintenance, stays fatal.
-      this.fatalRevokeArmed = false;
-      await this.startRemoteControlPlane().catch((err) =>
-        log.warn("host: remote control plane failed to start (will not retry): %s", err?.message ?? err),
-      );
-      this.fatalRevokeArmed = true;
-    }
+    // ensureRemoteRuntime while offline) must NOT crash an otherwise-healthy
+    // host — the loopback plane is already up and local cores still work — so
+    // it is retried in the background instead.
+    if (this.opts.remote) await this.attemptRemoteControlPlane();
     this.startScheduler();
     this.memory.warm();
     return { port: listener.port, token };
   }
 
+  /** One start of the remote control plane, rescheduled on failure.
+   *
+   *  Disarmed across the attempt because the catch below CANNOT catch an
+   *  `invalid_client` verdict: index.ts's onAuthRevoked calls process.exit, so
+   *  the host would die here — after host.json and the ready marker have
+   *  already gone out — and the app's supervisor would respawn it straight back
+   *  into the same dead credential pair. A rotated-away OAuth client is the
+   *  common way to reach this, so the loop would be permanent. The credentials
+   *  are re-supplied by a respawn (local_host_warmup.dart), not by anything
+   *  this process can do, so exiting buys nothing here; a revoke detected
+   *  LATER, by token maintenance of a runtime that came up, stays fatal. */
+  private attemptRemoteControlPlane(): Promise<void> {
+    if (this.remoteStartAttempt) return this.remoteStartAttempt;
+    const attempt = (async () => {
+      this.fatalRevokeArmed = false;
+      try {
+        await this.startRemoteControlPlane();
+        this.remoteStartFailures = 0;
+      } catch (err) {
+        this.scheduleRemoteStartRetry(err);
+      } finally {
+        this.fatalRevokeArmed = true;
+      }
+    })();
+    this.remoteStartAttempt = attempt.finally(() => { this.remoteStartAttempt = null; });
+    return this.remoteStartAttempt;
+  }
+
+  private scheduleRemoteStartRetry(err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    if (this.stopping || this.controlPlaneRelay) return;
+    if (this.remoteStartRevoked || err instanceof RemoteEnrollmentRequiredError) {
+      log.warn("host: remote control plane failed to start (not retrying until respawned): %s", message);
+      return;
+    }
+    const { baseMs, capMs } = this.opts.remoteStartRetryMs ?? REMOTE_START_RETRY_MS;
+    const delayMs = Math.min(capMs, baseMs * 2 ** Math.min(this.remoteStartFailures, 16));
+    this.remoteStartFailures++;
+    log.warn("host: remote control plane failed to start, retrying in %dms: %s", delayMs, message);
+    if (this.remoteStartTimer) clearTimeout(this.remoteStartTimer);
+    this.remoteStartTimer = setTimeout(() => {
+      this.remoteStartTimer = null;
+      void this.attemptRemoteControlPlane();
+    }, delayMs);
+    this.remoteStartTimer.unref?.();
+  }
+
   notePeerResume(): void {
     try { this.scheduler?.resume(); } catch { this.schedulerError = "Scheduler storage is unavailable"; }
+    // The app regaining focus is the likeliest moment the network is back, so
+    // a pending remote start retry runs now rather than out its backoff.
+    if (this.remoteStartTimer) {
+      clearTimeout(this.remoteStartTimer);
+      this.remoteStartTimer = null;
+      void this.attemptRemoteControlPlane();
+    }
     if (this.controlPlaneRelay) {
       void this.controlPlaneRelay.noteResume().catch((error) =>
         log.warn("host: peer authorization refresh after resume failed: %s", String(error)));
@@ -1086,16 +1140,29 @@ export class HostServer {
    *  bare deviceUuid for central authentication and native enrollment. It owns
    *  native payload sessions and project/preview streams. Its machine-level
    *  bus advertises the project catalog and dispatches mobile-access-gated verbs. */
-  private async startRemoteControlPlane(): Promise<void> {
+  private startRemoteControlPlane(): Promise<void> {
+    if (this.controlPlaneRelay) return Promise.resolve();
+    // Shared so a background retry and a project open never build two clients.
+    return this.remoteStartInFlight ??= this.openRemoteControlPlane().finally(() => {
+      this.remoteStartInFlight = null;
+    });
+  }
+
+  private async openRemoteControlPlane(): Promise<void> {
     const r = this.requireRemoteConfig();
+    // Minted before the enrollment check: the runtime alone carries the tier
+    // claim and heartbeat, which a host without a native enrollment still needs.
     await this.ensureRemoteRuntime();
+    // Nothing below awaits, so this one check keeps a start that outlived
+    // shutdown from opening a client nobody will close.
+    if (this.stopping) throw new Error("host is shutting down");
+    if (!r.auth.userId || !r.auth.endpointSecret) {
+      throw new RemoteEnrollmentRequiredError("Remote transport requires a secure endpoint enrollment; sign in again");
+    }
     const rt = this.remoteRuntime!;
     const bus = new MessageBus();
     const abDir = resolveAbDir();
 
-    if (!r.auth.userId || !r.auth.endpointSecret) {
-      throw new Error("Remote transport requires a secure endpoint enrollment; sign in again");
-    }
     const buildClient = this.opts.remoteHostFactory ??
       ((options: NativeHostOptions) => new NativeHostConnection(options));
     const identity = { ...r.identity, deviceId: r.auth.deviceUuid };
@@ -1339,14 +1406,14 @@ export class HostServer {
    *  ride the sibling `agents` descriptor (buildAgentCatalog), because an app
    *  predating it would read a widened `tools[]` as "all of these are installed"
    *  and offer agents this machine cannot run. */
-  async buildToolsAdvertisement(opts: DetectOptions = {}) {
+  async buildToolsAdvertisement(opts: DetectOptions & { refresh?: boolean } = {}) {
     return (await detectAvailableTools(opts)).map((t) => ({ ...t, chatCapable: isChatCapableTool(t.tool) }));
   }
 
-  private async sendToolsAdvertisement(bus: MessageBus): Promise<void> {
+  private async sendToolsAdvertisement(bus: MessageBus, refresh = false): Promise<void> {
     bus.publish(
       createMessage("agent:tools", {
-        tools: await this.buildToolsAdvertisement(),
+        tools: await this.buildToolsAdvertisement({ refresh }),
         agents: buildAgentCatalog(),
       }),
       "control",
@@ -1798,7 +1865,7 @@ export class HostServer {
       // payload is still a cheap no-op.
       if (msg.method === "state.snapshot" && snapshotAsksFor(msg.params, ["agent:projects", "agent:tools"])) {
         this.sendProjectsAdvertisement(bus);
-        void this.sendToolsAdvertisement(bus)
+        void this.sendToolsAdvertisement(bus, true)
           .then(() => dispatchRpc(bus, msg))
           .then((res) => this.answerAsker(res, channel, bus, peerId))
           .catch((err) => log.warn("state.snapshot discovery failed: %s", err));
@@ -2578,7 +2645,7 @@ export class HostServer {
           // Same builders as the remote `agent:tools` advert: the loopback and
           // relay pickers must describe a tool identically, and a second copy
           // of the entry shape is how they drift.
-          tools: await this.buildToolsAdvertisement(),
+          tools: await this.buildToolsAdvertisement({ refresh: true }),
           agents: buildAgentCatalog(),
         };
       case "project:open": {
@@ -3117,8 +3184,12 @@ export class HostServer {
     const cfg: HostRemoteConfig = {
       ...r,
       onAuthRevoked: () => {
-        if (this.fatalRevokeArmed) r.onAuthRevoked();
-        else log.warn("host: credentials rejected at boot; serving loopback only until respawned");
+        if (this.fatalRevokeArmed) {
+          r.onAuthRevoked();
+          return;
+        }
+        this.remoteStartRevoked = true;
+        log.warn("host: credentials rejected at boot; serving loopback only until respawned");
       },
     };
     const build = this.opts.remoteRuntimeFactory ?? buildRemoteRuntime;
@@ -3130,6 +3201,8 @@ export class HostServer {
     const onMinted = () => this.controlPlaneRelay?.redialWithFreshToken();
     const promise = (async () => {
       this.remoteRuntime = await build(cfg, onMinted);
+      // shutdown() already stopped whatever runtime existed when it ran.
+      if (this.stopping) this.remoteRuntime.maint.stop();
       return this.remoteRuntime;
     })();
     // Hold the in-flight promise so concurrent callers share it; clear it on
@@ -3382,6 +3455,11 @@ export class HostServer {
   }
 
   async shutdown(reason?: string): Promise<void> {
+    this.stopping = true;
+    if (this.remoteStartTimer) {
+      clearTimeout(this.remoteStartTimer);
+      this.remoteStartTimer = null;
+    }
     await this.scheduler?.close();
     this.scheduler = null;
     for (const unsubscribe of this.schedulerObservers.values()) unsubscribe();
