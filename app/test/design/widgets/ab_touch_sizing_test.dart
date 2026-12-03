@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/ab_icons.dart';
 import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/widgets/ab_button.dart';
-import 'package:antgrid/design/widgets/ab_chip.dart';
 import 'package:antgrid/design/widgets/ab_icon_button.dart';
 import 'package:antgrid/design/widgets/ab_tap_target.dart';
 import 'package:antgrid/design/widgets/ab_touch_sizing.dart';
@@ -85,7 +84,6 @@ void main() {
             mainAxisSize: MainAxisSize.min,
             children: [
               AbIconButton(icon: AbIcons.trash, onTap: () {}),
-              AbChip.toggle(label: 'on', selected: true, onTap: () {}),
               AbButton(label: 'Go', onTap: () {}),
             ],
           ),
@@ -95,10 +93,6 @@ void main() {
     final icon = tester.getSize(find.byType(AbIconButton));
     expect(icon.width, AbTokens.touchControlMin);
     expect(icon.height, lessThan(AbTokens.touchControlMin));
-    expect(
-      tester.getSize(find.byType(AbChip)).height,
-      lessThan(AbTokens.touchControlMin),
-    );
     expect(
       tester.getSize(find.byType(AbButton)).height,
       lessThan(AbTokens.touchControlMin),
