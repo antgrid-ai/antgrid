@@ -275,18 +275,6 @@ abstract final class AbTokens {
   static const double appleLargeTitleLine = 41.0;
 
   // ── Sizes ──
-  /// Max content width for the agent transcript (body + composer). ~66ch at
-  /// [fontMd] — the readability sweet spot; wider degrades line-scanning. On
-  /// narrower panels the centering constraint is a no-op. Code/diff cards opt
-  /// out by scrolling internally rather than widening this measure.
-  static const transcriptMaxWidth = 680.0;
-
-  /// Max measure for a rendered markdown document in the file viewer. Wider
-  /// than [transcriptMaxWidth] because document body is [fontBody] where the
-  /// transcript's is [fontMd] — the same ~70ch, one step up the scale. Code
-  /// fences and tables opt out by scrolling internally.
-  static const documentMaxWidth = 720.0;
-
   /// Width of the heading-outline rail beside a markdown document. Sized to
   /// hold a nested `h3` label at [fontXs] without ellipsizing every entry.
   static const documentOutlineWidth = 208.0;
@@ -294,12 +282,6 @@ abstract final class AbTokens {
   static const sidebarWidth = 48.0;
   static const commandTrayHeight = 44.0;
   static const collapsedStripWidth = 36.0;
-
-  /// Width of a slide-in projects pane, matching the width a `Scaffold.drawer`
-  /// gives the same content. Shared by every hand-rolled docked pane that
-  /// stands in for one (`workspace_shell.dart`, `new_session_screen.dart`) so
-  /// the drawer reads the same size wherever it shows.
-  static const drawerPaneWidth = 304.0;
 
   // Standard row heights — all toolbars/headers must use one of these.
   static const rowHeightXs =
@@ -346,15 +328,6 @@ abstract final class AbTokens {
   static const menuHoverClose = Duration(milliseconds: 250);
   static const motionDefault = Duration(milliseconds: 160);
   static const motionSettle = Duration(milliseconds: 320);
-
-  /// A docked side pane sliding in or out. Longer than [motionDefault]: the
-  /// travel is a whole pane width, not a state change in place.
-  ///
-  /// Shared rather than per-call so a pane's own [AnimatedSlide] and the
-  /// [AnimatedPadding] reserving space for it beside the agent cannot fall out
-  /// of step — they animate different properties of the same movement, and
-  /// they only read as one movement while both run on this.
-  static const motionPane = Duration(milliseconds: 220);
 
   // ── Helpers ──
   /// Logical weight offset applied to helper-built text styles. Set once per

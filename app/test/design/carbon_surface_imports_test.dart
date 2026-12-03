@@ -24,7 +24,34 @@ const _migrated = <String>[
   'lib/widgets/memory/memory_detail_pane.dart',
   'lib/widgets/pdf_viewer.dart',
   'lib/widgets/command_output_overlay.dart',
+  'lib/widgets/settings/legal_notices_sheet.dart',
+  'lib/widgets/workspace_panel.dart',
+  'lib/widgets/resizable_pane.dart',
+  'lib/widgets/drawer/drawer_metrics.dart',
+  'lib/screens/new_session_screen.dart',
+  'lib/screens/workspace_shell.dart',
+  'lib/widgets/terminal_list_view.dart',
+  'lib/widgets/terminal_history_view.dart',
+  'lib/widgets/terminal_view_wrapper.dart',
 ];
+
+// Design files a migrated surface may still import, by file. The terminal grid
+// keeps JetBrains Mono and the opt-in preset palette; the pulse is
+// palette-free motion.
+const _allowed = <String, Set<String>>{
+  'lib/screens/workspace_shell.dart': {'widgets/pulsing_opacity.dart'},
+  'lib/widgets/terminal_list_view.dart': {'ansi_palette.dart'},
+  'lib/widgets/terminal_history_view.dart': {
+    'ansi_palette.dart',
+    'ab_tokens.dart',
+  },
+  'lib/widgets/terminal_view_wrapper.dart': {
+    'ansi_palette.dart',
+    'ab_tokens.dart',
+    'ab_colors.dart',
+    'theme_presets.dart',
+  },
+};
 
 // Anything under design/ except the Carbon bridge, the agent mark and the
 // Carbon toast host, so a new Ab design file is caught without listing it.
@@ -37,9 +64,11 @@ void main() {
     test('$path imports no Ab design file', () {
       final file = File(path);
       expect(file.existsSync(), isTrue, reason: '$path is missing');
+      final allowed = _allowed[path] ?? const <String>{};
       final hits = _forbidden
           .allMatches(file.readAsStringSync())
-          .map((m) => m.group(0))
+          .map((m) => m.group(0)!)
+          .where((hit) => !allowed.any((a) => hit.contains('design/$a')))
           .toList();
       expect(
         hits,
