@@ -19,7 +19,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
-import '../design/ab_colors.dart';
 import '../design/ab_carbon.dart';
 import '../design/ab_tokens.dart';
 import '../design/ansi_palette.dart';
@@ -246,6 +245,7 @@ class TerminalHistoryView extends StatefulWidget {
     required this.fontWeight,
     required this.boldFontWeight,
     required this.minimumContrastRatio,
+    required this.colors,
     this.onOpenHyperlink,
     this.onHyperlinkHover,
     this.isQuietHyperlink,
@@ -286,6 +286,10 @@ class TerminalHistoryView extends StatefulWidget {
   final FontWeight fontWeight;
   final FontWeight boldFontWeight;
   final double minimumContrastRatio;
+
+  /// The live pane's resolved colours, handed in whole: a reader that resolved
+  /// its own would flip or leave a strip against the pane it covers.
+  final TerminalColors colors;
 
   final Future<void> Function(String uri)? onOpenHyperlink;
   final ValueChanged<String?>? onHyperlinkHover;
@@ -957,7 +961,6 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.antgrid;
     final model = widget.model;
     final failure = model.failure;
 
@@ -982,7 +985,7 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
         }
       },
       child: ColoredBox(
-        color: colors.bgDeepest,
+        color: widget.colors.background,
         child: Focus(
           focusNode: _focusNode,
           onKeyEvent: _onKey,
@@ -1099,7 +1102,7 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
   }
 
   Widget _buildTerminal(BuildContext context) {
-    final colors = context.antgrid;
+    final colors = widget.colors;
     return GhosttyTerminalView(
       key: _viewKey,
       controller: _controller,
@@ -1143,20 +1146,20 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
       boldFontWeight: widget.boldFontWeight,
       cellAlignment: Alignment.center,
       cursorColor: const Color(0x00000000),
-      backgroundColor: colors.bgDeepest,
+      backgroundColor: colors.background,
       renderer: GhosttyTerminalRendererMode.renderState,
-      foregroundColor: ansiForegroundFor(colors.bgDeepest),
-      palette: ansiPaletteFor(colors.bgDeepest),
-      selectionColor: colors.accent.withValues(alpha: 0.3),
-      hyperlinkColor: colors.accent,
+      foregroundColor: colors.foreground,
+      palette: colors.palette,
+      selectionColor: colors.selection,
+      hyperlinkColor: colors.hyperlink,
       onOpenHyperlink: widget.onOpenHyperlink,
       onHyperlinkHover: widget.onHyperlinkHover,
       isQuietHyperlink: widget.isQuietHyperlink,
       showHeader: false,
       showFocusRing: false,
       showVerticalScrollbar: false,
-      scrollbarThickness: AbTokens.space6,
-      scrollbarThumbColor: colors.borderStrong,
+      scrollbarThickness: CarbonSpacing.spacing02 + CarbonSpacing.spacing01,
+      scrollbarThumbColor: colors.scrollbarThumb,
       scrollbarTrackColor: const Color(0x00000000),
       minimumContrastRatio: widget.minimumContrastRatio,
     );

@@ -237,6 +237,10 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
               children: [
                 _FieldGroup(
                   label: 'Theme preset',
+                  helper:
+                      'Default and Light keep the terminal on the app theme. '
+                      'Antgrid, Slate, Onyx, Midnight and Custom give it their '
+                      'own colors.',
                   child: Wrap(
                     spacing: CarbonSpacing.spacing03,
                     runSpacing: CarbonSpacing.spacing03,

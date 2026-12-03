@@ -156,6 +156,20 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('the preset group says which presets colour the terminal', (
+    tester,
+  ) async {
+    await _withSettings(tester, (container) async {
+      expect(
+        find.text(
+          'Default and Light keep the terminal on the app theme. '
+          'Antgrid, Slate, Onyx, Midnight and Custom give it their own colors.',
+        ),
+        findsOneWidget,
+      );
+    });
+  });
+
   testWidgets('a preset tile applies its preset', (tester) async {
     await _withSettings(tester, (container) async {
       await _tap(tester, find.text('Slate'));

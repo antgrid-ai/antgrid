@@ -184,8 +184,9 @@ Future<FakeAgentTransport> pumpPaneWith(
   return transport;
 }
 
-/// The pane paints Carbon's background, not the terminal's: a pane that is
-/// not the live terminal must not read as one.
+/// The pane paints Carbon's background. On the default path that is also the
+/// live terminal's ground, so what these states must not show is the chrome
+/// palette's own deepest fill, which only the opt-in terminal presets paint.
 void _expectCarbonBackdrop(WidgetTester tester, Finder inner) {
   final background = CarbonTheme.of(tester.element(inner)).colors.background;
   final colors = tester

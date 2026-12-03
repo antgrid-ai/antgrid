@@ -24,6 +24,7 @@ import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/terminal_cell_metrics.dart';
 import 'package:antgrid/widgets/terminal_view_wrapper.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,7 +40,7 @@ const _otherClientId = 'some-other-device';
 
 /// The view's default horizontal padding, pinned against the package by
 /// `terminal_cell_metrics_contract_test.dart`.
-const double _hPad = AbTokens.space8 * 2;
+const double _hPad = CarbonSpacing.spacing03 * 2;
 
 Future<TerminalService> _makeService(
   void Function(Future<void> Function()) registerTearDown,

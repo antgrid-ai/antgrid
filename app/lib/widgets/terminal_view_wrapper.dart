@@ -16,6 +16,7 @@ import '../design/ab_tokens.dart';
 import '../design/ab_colors.dart';
 import '../design/ansi_palette.dart';
 import '../design/app_toast.dart';
+import '../design/theme_presets.dart';
 import '../models/terminal_models.dart';
 import '../models/ab_message.dart';
 import '../project/project_session.dart';
@@ -130,6 +131,27 @@ final Map<LogicalKeyboardKey, GhosttyKey> _numpadKeys =
 // to make it readable. The vendored Ghostty package's own default (misleadingly
 // named `xterm`, actually Tokyo Night) has pastel red/yellow/blue that read as
 // washed-out, and `campbellPalette` there is untuned — hence this override.
+
+/// The chrome palette of the preset that colours the terminal itself, or null
+/// when the terminal takes the Carbon theme (the zinc and light presets).
+///
+/// Read where a provider is already watched and passed down as a plain value,
+/// so the widgets that resolve [TerminalColors] below the Carbon scope need no
+/// `ref` of their own. [context] must sit under the app theme.
+AbColors? watchTerminalOptInColors(WidgetRef ref, BuildContext context) {
+  final preset = ref.watch(
+    appSettingsServiceProvider.select(
+      (s) => renderedPreset(
+        s,
+        MediaQuery.maybePlatformBrightnessOf(context) ?? Brightness.dark,
+      ),
+    ),
+  );
+  return switch (preset) {
+    AbThemePreset.zinc || AbThemePreset.light => null,
+    _ => context.antgrid,
+  };
+}
 
 class TerminalViewWrapper extends ConsumerStatefulWidget {
   final TerminalTab tab;
@@ -2039,7 +2061,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   /// If the package's default padding changes, this drifts silently and the
   /// non-driver grid mismatches the driver again. Keep in lockstep with
   /// `GhosttyTerminalView`'s default `padding`.
-  static const double _hPad = AbTokens.space8 * 2;
+  static const double _hPad = CarbonSpacing.spacing03 * 2;
 
   Widget _buildTerminal(BuildContext context, {required bool dim}) {
     final agentTab = ref.watch(agentTerminalProvider);
@@ -2098,425 +2120,432 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
         _reportedCellMatching(terminalFontSize, terminalFontWeight, dpr) ??
         _measureCellCached(terminalFontSize, terminalFontWeight, dpr);
 
-    final terminalView = GhosttyTerminalView(
-      interactionPolicy: _shiftScroll || _presentation.selecting
-          ? GhosttyTerminalInteractionPolicy.selectionFirst
-          : GhosttyTerminalInteractionPolicy.auto,
-      key: _viewKey,
-      controller: _presentation.engine,
-      touchDragBehavior: _touchSelection
-          ? GhosttyTerminalTouchDragBehavior.selection
-          : GhosttyTerminalTouchDragBehavior.scroll,
-      showSelectionContextMenu: false,
-      autofocus: true,
-      focusNode: _liveFocusNode,
-      // Mobile: taps scroll/read; the IME comes only from the Keyboard
-      // quick-action. Desktop has no IME bridge, so `true` is a no-op there.
-      showKeyboardOnInteraction: _hasPhysicalKeyboard,
-      softKeyboardController: _softKeyboardController,
-      selectionController: _selectionController,
-      onCopySelection: _onEngineCopy,
-      fontSize: terminalFontSize,
-      // The bundled mono face, so the cell grid measures identically on every
-      // platform. Never hardcode a family here: an earlier 'Cascadia Mono'
-      // literal silently fell back on macOS — where it isn't installed — to a
-      // non-mono face, and the grid measured against the wrong advance.
-      fontFamily: AbTokens.fontMono,
-      fontFamilyFallback: AbTokens.fontMonoFallbacks,
-      // The low-DPI weight bump reaches chrome through monoStyle/sansStyle,
-      // but the view paints via its own TextPainters — so it has to be handed
-      // in explicitly or the terminal, the surface that matters most here,
-      // stays thin on exactly the displays the bump exists for.
-      fontWeight: terminalFontWeight,
-      boldFontWeight: terminalBoldFontWeight,
-      // Center the sub-cell remainder on all four sides so the
-      // leftover-padding strip doesn't accumulate asymmetrically
-      // (otherwise a TUI whose bg differs from chrome — e.g.
-      // opencode's #0a0a0a vs Antgrid's #09090B — shows a visible
-      // strip on the right/bottom only).
-      cellAlignment: Alignment.center,
-      cursorColor: context.antgrid.accent,
-      unfocusedCursorColor: context.antgrid.textMuted,
-      // Cached frames carry a guest cursor, but cannot yet accept typing.
-      showCursor: widget.terminalService.canSendInput(tab.terminalId),
-      backgroundColor: context.antgrid.bgDeepest,
-      // Palette + foreground picked for the preset's background (see
-      // ansi_palette.dart for the tuning). The view pushes them into the
-      // Ghostty engine so the native `renderState` path resolves ANSI/256
-      // colors against them, AND the formatter path (scrollback fallback)
-      // reads the same palette — keeping both paths in sync.
-      renderer: GhosttyTerminalRendererMode.renderState,
-      foregroundColor: ansiForegroundFor(context.antgrid.bgDeepest),
-      palette: ansiPaletteFor(context.antgrid.bgDeepest),
-      // Override Ghostty's hardcoded blues with Antgrid's accent so
-      // terminal selection/hyperlinks match the rest of the system.
-      selectionColor: context.antgrid.accent.withValues(alpha: 0.3),
-      hyperlinkColor: context.antgrid.accent,
-      onOpenHyperlink: _openHyperlink,
-      onHyperlinkHover: _onHyperlinkHover,
-      isQuietHyperlink: isDetectedTerminalLink,
-      showHeader: false,
-      showFocusRing: false,
-      // In frame mode the agent's VT is authoritative and the engine holds
-      // exactly ONE screen, so the track can never move and the wheel can
-      // never scroll it — a control that promises something the pane cannot
-      // do. The rows that left the screen are reached through
-      // [TerminalHistoryView] instead, which is what the gesture below opens.
-      showVerticalScrollbar: !_frameOwnsPane,
-      // Thin terminal-native scrollbar — thumb tracks
-      // `borderStrong` so it reads as a 1px accent line against
-      // the dark surface; track stays transparent to avoid a
-      // chunky gutter.
-      scrollbarThickness: 6,
-      scrollbarThumbColor: context.antgrid.borderStrong,
-      scrollbarTrackColor: const Color(0x00000000),
-      minimumContrastRatio: _minContrastRatio,
-      onCellMetricsChanged: (charWidth, linePixels) {
-        // Compare-then-setState: the grid width and `_maybeSendResize`'s
-        // cols/rows are derived from these during build, so a bare assignment
-        // would leave both computing on stale metrics with no corrective
-        // rebuild. Stamped with the inputs this report was measured for — the
-        // callback is captured per build, so they are the view's own.
-        if (!mounted) return;
-        final next = (
+    final optInColors = watchTerminalOptInColors(ref, context);
+    // Resolved below the scope, where CarbonTheme is the real one; this
+    // method's own context sits above it. Nothing inside may ref.watch.
+    return TerminalColorsBuilder(
+      optIn: optInColors,
+      builder: (_, colors) {
+        final terminalView = GhosttyTerminalView(
+          interactionPolicy: _shiftScroll || _presentation.selecting
+              ? GhosttyTerminalInteractionPolicy.selectionFirst
+              : GhosttyTerminalInteractionPolicy.auto,
+          key: _viewKey,
+          controller: _presentation.engine,
+          touchDragBehavior: _touchSelection
+              ? GhosttyTerminalTouchDragBehavior.selection
+              : GhosttyTerminalTouchDragBehavior.scroll,
+          showSelectionContextMenu: false,
+          autofocus: true,
+          focusNode: _liveFocusNode,
+          // Mobile: taps scroll/read; the IME comes only from the Keyboard
+          // quick-action. Desktop has no IME bridge, so `true` is a no-op there.
+          showKeyboardOnInteraction: _hasPhysicalKeyboard,
+          softKeyboardController: _softKeyboardController,
+          selectionController: _selectionController,
+          onCopySelection: _onEngineCopy,
           fontSize: terminalFontSize,
+          // The bundled mono face, so the cell grid measures identically on every
+          // platform. Never hardcode a family here: an earlier 'Cascadia Mono'
+          // literal silently fell back on macOS — where it isn't installed — to a
+          // non-mono face, and the grid measured against the wrong advance.
+          fontFamily: AbTokens.fontMono,
+          fontFamilyFallback: AbTokens.fontMonoFallbacks,
+          // The low-DPI weight bump reaches chrome through monoStyle/sansStyle,
+          // but the view paints via its own TextPainters — so it has to be handed
+          // in explicitly or the terminal, the surface that matters most here,
+          // stays thin on exactly the displays the bump exists for.
           fontWeight: terminalFontWeight,
-          devicePixelRatio: dpr,
-          charWidth: charWidth,
-          linePixels: linePixels,
+          boldFontWeight: terminalBoldFontWeight,
+          // Center the sub-cell remainder on all four sides so the
+          // leftover-padding strip doesn't accumulate asymmetrically
+          // (otherwise a TUI whose bg differs from the terminal ground — e.g.
+          // opencode's #0a0a0a — shows a visible strip on the right/bottom only).
+          cellAlignment: Alignment.center,
+          cursorColor: colors.cursor,
+          unfocusedCursorColor: colors.unfocusedCursor,
+          // Cached frames carry a guest cursor, but cannot yet accept typing.
+          showCursor: widget.terminalService.canSendInput(tab.terminalId),
+          backgroundColor: colors.background,
+          // Palette + foreground picked for the resolved background (see
+          // ansi_palette.dart for the tuning). The view pushes them into the
+          // Ghostty engine so the native `renderState` path resolves ANSI/256
+          // colors against them, AND the formatter path (scrollback fallback)
+          // reads the same palette — keeping both paths in sync.
+          renderer: GhosttyTerminalRendererMode.renderState,
+          foregroundColor: colors.foreground,
+          palette: colors.palette,
+          // Override Ghostty's hardcoded blues so selection and hyperlinks match
+          // the rest of the system.
+          selectionColor: colors.selection,
+          hyperlinkColor: colors.hyperlink,
+          onOpenHyperlink: _openHyperlink,
+          onHyperlinkHover: _onHyperlinkHover,
+          isQuietHyperlink: isDetectedTerminalLink,
+          showHeader: false,
+          showFocusRing: false,
+          // In frame mode the agent's VT is authoritative and the engine holds
+          // exactly ONE screen, so the track can never move and the wheel can
+          // never scroll it — a control that promises something the pane cannot
+          // do. The rows that left the screen are reached through
+          // [TerminalHistoryView] instead, which is what the gesture below opens.
+          showVerticalScrollbar: !_frameOwnsPane,
+          // Thin terminal-native scrollbar; track stays transparent to avoid a
+          // chunky gutter.
+          scrollbarThickness: CarbonSpacing.spacing02 + CarbonSpacing.spacing01,
+          scrollbarThumbColor: colors.scrollbarThumb,
+          scrollbarTrackColor: const Color(0x00000000),
+          minimumContrastRatio: _minContrastRatio,
+          onCellMetricsChanged: (charWidth, linePixels) {
+            // Compare-then-setState: the grid width and `_maybeSendResize`'s
+            // cols/rows are derived from these during build, so a bare assignment
+            // would leave both computing on stale metrics with no corrective
+            // rebuild. Stamped with the inputs this report was measured for — the
+            // callback is captured per build, so they are the view's own.
+            if (!mounted) return;
+            final next = (
+              fontSize: terminalFontSize,
+              fontWeight: terminalFontWeight,
+              devicePixelRatio: dpr,
+              charWidth: charWidth,
+              linePixels: linePixels,
+            );
+            if (_reportedCell == next) return;
+            setState(() => _reportedCell = next);
+          },
+          onSelectionContentChanged: (content) {
+            final anchors = content?.selection;
+            if (anchors == null) {
+              // The view holds nothing, so nothing it offers next can be a
+              // re-offer: disarm. Otherwise the frame's own clear would leave the
+              // refusal armed for good, and a user deliberately re-selecting the
+              // same region -- to copy what the frame actually wrote there --
+              // would be refused a selection they genuinely made.
+              if (_selectedText == null &&
+                  _selectedAnchors == null &&
+                  _invalidatedAnchors == null) {
+                return;
+              }
+              setState(() {
+                _selectedText = null;
+                _selectedAnchors = null;
+                _invalidatedAnchors = null;
+              });
+              return;
+            }
+            // A re-offer of the anchors a frame invalidated, resolved against
+            // glyphs the user never selected -- see [_invalidatedAnchors].
+            if (anchors == _invalidatedAnchors) return;
+            final text = content?.text;
+            if (text == _selectedText && anchors == _selectedAnchors) return;
+            _selectionGeneration++;
+            setState(() {
+              _selectedText = text;
+              _selectedAnchors = anchors;
+              _invalidatedAnchors = null;
+            });
+          },
+          // A scroll clamped at the top means the user wanted more transcript than
+          // this engine holds. In frame mode that is never the end of the
+          // transcript, only the end of the one screen frame mode leaves resident
+          // — so the gesture keeps going into the archive. [_openHistory] is what
+          // holds the frame-mode and has-an-archive conditions, and is idempotent
+          // because this fires once per clamped step while the user keeps pushing.
+          onScrollPastTop: _openHistory,
+          scrollPhysics: terminalScrollPhysics,
+          onZoomUpdate: _onZoomUpdate,
+          onZoomEnd: _onZoomEnd,
         );
-        if (_reportedCell == next) return;
-        setState(() => _reportedCell = next);
-      },
-      onSelectionContentChanged: (content) {
-        final anchors = content?.selection;
-        if (anchors == null) {
-          // The view holds nothing, so nothing it offers next can be a
-          // re-offer: disarm. Otherwise the frame's own clear would leave the
-          // refusal armed for good, and a user deliberately re-selecting the
-          // same region -- to copy what the frame actually wrote there --
-          // would be refused a selection they genuinely made.
-          if (_selectedText == null &&
-              _selectedAnchors == null &&
-              _invalidatedAnchors == null) {
-            return;
-          }
-          setState(() {
-            _selectedText = null;
-            _selectedAnchors = null;
-            _invalidatedAnchors = null;
-          });
-          return;
-        }
-        // A re-offer of the anchors a frame invalidated, resolved against
-        // glyphs the user never selected -- see [_invalidatedAnchors].
-        if (anchors == _invalidatedAnchors) return;
-        final text = content?.text;
-        if (text == _selectedText && anchors == _selectedAnchors) return;
-        _selectionGeneration++;
-        setState(() {
-          _selectedText = text;
-          _selectedAnchors = anchors;
-          _invalidatedAnchors = null;
-        });
-      },
-      // A scroll clamped at the top means the user wanted more transcript than
-      // this engine holds. In frame mode that is never the end of the
-      // transcript, only the end of the one screen frame mode leaves resident
-      // — so the gesture keeps going into the archive. [_openHistory] is what
-      // holds the frame-mode and has-an-archive conditions, and is idempotent
-      // because this fires once per clamped step while the user keeps pushing.
-      onScrollPastTop: _openHistory,
-      scrollPhysics: terminalScrollPhysics,
-      onZoomUpdate: _onZoomUpdate,
-      onZoomEnd: _onZoomEnd,
-    );
 
-    // ColoredBox underlay paints `bgDeepest` across the full widget bounds.
-    // Ghostty v0.1.3 has a first-paint quirk where its own backgroundColor
-    // only covers the computed content rect, leaving the surrounding widget
-    // area unpainted until a resize forces a full repaint. The underlay
-    // hides this.
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: _onSelectionPointerDown,
-      onPointerUp: _onSelectionPointerUp,
-      onPointerSignal: (event) {
-        if (!_historyOpen &&
-            event is PointerScrollEvent &&
-            event.scrollDelta.dy < 0 &&
-            HardwareKeyboard.instance.isShiftPressed) {
-          GestureBinding.instance.pointerSignalResolver.register(
-            event,
-            (_) => _openHistory(),
-          );
-        }
-      },
-      child: TerminalDropTarget(
-        accepting: true,
-        attach: _dropAttach,
-        onError: (m) {
-          if (mounted) showAppToast(context, m, kind: ToastKind.error);
-        },
-        child: ColoredBox(
-          color: context.antgrid.bgDeepest,
-          child: FocusScope(
-            node: _focusScope,
-            child: Stack(
-              children: [
-                // Wraps the terminal, not the whole subtree: this is the
-                // Stack's only non-positioned child, so it shares the Stack's
-                // origin — which is the space the preview's anchor is read in.
-                // Non-opaque so it joins the hit path above the view's own
-                // MouseRegion without taking anything from it.
-                MouseRegion(
-                  opaque: false,
-                  onHover: _onHoverPosition,
-                  // The view's own exit report cannot be relied on alone: a
-                  // MouseRegion unmounted while hovered never fires onExit, and
-                  // the branches below swap widget types under the pointer
-                  // (grid-freeze vs letterbox), so a card can
-                  // outlive the terminal that reported it. This is the one
-                  // handler that survives those swaps.
-                  onExit: (_) {
-                    _pendingHoverUri = null;
-                    _hoveredLink.value = null;
-                  },
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      _maybeSendResize(
-                        tab.terminalId,
-                        constraints,
-                        amDriver,
-                        tab.driverClientId,
-                        sizeEpoch: tab.sizeEpoch,
-                        charWidth: cell.charWidth,
-                        lineHeightPx: cell.linePixels,
-                      );
-
-                      // Both viewers paint the frame's grid. Driver arbitration
-                      // still derives PTY resize requests from the local viewport.
-                      final authWidth = gridExtentFor(
-                        cells: _presentation.cols,
-                        metric: cell.charWidth,
-                        padding: _hPad,
-                      );
-                      final authHeight = gridExtentFor(
-                        cells: _presentation.rows,
-                        metric: cell.linePixels,
-                        padding: _hPad,
-                      );
-                      // `scaleDown` rather than a scroll view on the overflowing
-                      // axis: `GhosttyTerminalView` owns a ScrollController and
-                      // vertical drag handlers for its own scrollback, so a
-                      // vertical scroll view wrapped around it loses every drag to
-                      // the inner scrollable and the rows it exists to reveal
-                      // become unreachable. Scaling keeps the whole driver screen
-                      // visible with no gesture to arbitrate, and never enlarges —
-                      // so the fits case is a plain centred letterbox on both axes.
-                      final authoritativeView = FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.center,
-                        child: SizedBox(
-                          width: authWidth,
-                          height: authHeight,
-                          // A phone viewing a desktop-driven terminal is the
-                          // non-driver arm by default — exactly the surface
-                          // this de-emphasis targets, so it cannot be skipped
-                          // here even though the driver arm above covers it too.
-                          child: dim
-                              ? Opacity(
-                                  opacity: _staleFrameOpacity,
-                                  child: terminalView,
-                                )
-                              : terminalView,
-                        ),
-                      );
-                      if (amDriver) {
-                        return _TerminalGridFreeze(
-                          onMoving: _onRenderSizeMoving,
-                          onSettled: _onRenderSizeSettled,
-                          child: authoritativeView,
-                        );
-                      }
-                      if (_historyOpen ||
-                          tab.sessionState != TerminalSessionState.running) {
-                        return authoritativeView;
-                      }
-                      // Its own strip under the grid rather than an overlay:
-                      // floated over the pane it covered the output it exists
-                      // to let the user read. Laid out inside this builder, so
-                      // the takeover grid above is still measured against the
-                      // full pane — the size this device claims is the size it
-                      // will have once the strip is gone.
-                      return Column(
-                        children: [
-                          Expanded(child: authoritativeView),
-                          _TakeControlStrip(
-                            busy: _takeoverTimer != null,
-                            onTap:
-                                _takeoverTimer == null &&
-                                    widget
-                                        .terminalService
-                                        .session
-                                        .transport
-                                        .isEstablished &&
-                                    myClientId != null
-                                ? _takeControl
-                                : null,
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                // One toolbar for every live-pane selection, mouse or touch:
-                // a touch user has no Ctrl+C or any-key exit, and a mouse user
-                // gets the same named actions. The explicit touch Select text
-                // is a frozen mode that shows it before anything is selected
-                // ([_onSelectionPointerUp]).
-                if (!_historyOpen &&
-                    (_hasSelection ||
-                        (_presentation.selecting && _touchSelection)))
-                  _SelectionToolbar(
-                    link: _sendToAgentLink,
-                    clearsRail:
-                        _hasArchivedRows && widget.tab.history.boundary != null,
-                    canCopy: _hasSelection,
-                    canSend: showSendButton,
-                    onCopy: _copySelectionAndClear,
-                    onSend: () => detached(
-                      'TerminalView',
-                      'send to agent failed',
-                      _onSendToAgent,
-                    ),
-                    onReturn: _returnToLive,
-                  ),
-                if (_historyOpen)
-                  Positioned.fill(
-                    // OVER the live pane, never instead of it: the engine, its
-                    // focus, its selection and its grid bookkeeping all stay
-                    // mounted, so closing returns the pane exactly as it was
-                    // left — the same unmount hazard [_viewKey] exists for,
-                    // reached through a different route.
-                    child: MouseRegion(
-                      // Stated rather than left to the default, because the
-                      // reader depends on it: the pane's own hover region and
-                      // the live view's link-hover region both sit directly
-                      // below this one, and a transparent region here would
-                      // report a pointer moving over the READER to both —
-                      // repointing the destination card at a link in a pane
-                      // the user cannot see. Presses are not this flag's
-                      // business at all; the reader's own opaque root is what
-                      // keeps those off the terminal's gesture recognizers.
-                      opaque: true,
-                      // The reader's links report through the SAME
-                      // [_onHyperlinkHover], and the card they anchor is laid
-                      // out in the Stack's own space — which a
-                      // `Positioned.fill` shares, so a position sampled here
-                      // means what one sampled over the live pane means.
-                      // Without it a link hovered in the reader would repoint
-                      // a card still anchored where the live pane last saw
-                      // one.
+        // ColoredBox underlay paints the terminal background across the full widget bounds.
+        // Ghostty v0.1.3 has a first-paint quirk where its own backgroundColor
+        // only covers the computed content rect, leaving the surrounding widget
+        // area unpainted until a resize forces a full repaint. The underlay
+        // hides this.
+        return Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _onSelectionPointerDown,
+          onPointerUp: _onSelectionPointerUp,
+          onPointerSignal: (event) {
+            if (!_historyOpen &&
+                event is PointerScrollEvent &&
+                event.scrollDelta.dy < 0 &&
+                HardwareKeyboard.instance.isShiftPressed) {
+              GestureBinding.instance.pointerSignalResolver.register(
+                event,
+                (_) => _openHistory(),
+              );
+            }
+          },
+          child: TerminalDropTarget(
+            accepting: true,
+            attach: _dropAttach,
+            onError: (m) {
+              if (mounted) showAppToast(context, m, kind: ToastKind.error);
+            },
+            child: ColoredBox(
+              color: colors.background,
+              child: FocusScope(
+                node: _focusScope,
+                child: Stack(
+                  children: [
+                    // Wraps the terminal, not the whole subtree: this is the
+                    // Stack's only non-positioned child, so it shares the Stack's
+                    // origin — which is the space the preview's anchor is read in.
+                    // Non-opaque so it joins the hit path above the view's own
+                    // MouseRegion without taking anything from it.
+                    MouseRegion(
+                      opaque: false,
                       onHover: _onHoverPosition,
+                      // The view's own exit report cannot be relied on alone: a
+                      // MouseRegion unmounted while hovered never fires onExit, and
+                      // the branches below swap widget types under the pointer
+                      // (grid-freeze vs letterbox), so a card can
+                      // outlive the terminal that reported it. This is the one
+                      // handler that survives those swaps.
                       onExit: (_) {
                         _pendingHoverUri = null;
                         _hoveredLink.value = null;
                       },
-                      child: FocusScope(
-                        node: _readerScope,
-                        onKeyEvent: (_, event) => _handleReaderKey(event),
-                        child: _readerLetterbox(
-                          amDriver: amDriver,
-                          cell: cell,
-                          child: TerminalHistoryView(
-                            key: _historyKey,
-                            initialRowId: _historyRow.value,
-                            screenRows: _historyScreen,
-                            historyEndRow: _historyEndRow,
-                            onInput: _typeIntoTerminal,
-                            softKeyboardController: !_hasPhysicalKeyboard
-                                ? _historySoftKeyboardController
-                                : null,
-                            // Position reports arrive on every scroll step and
-                            // only the scrollbar reads them.
-                            onPosition: (row) {
-                              if (mounted && _historyOpen) {
-                                _historyRow.value = row;
-                              }
-                            },
-                            model: tab.history,
-                            onLoadMore: () => widget.terminalService
-                                .requestTerminalHistoryPage(tab.terminalId),
-                            onClose: _closeHistory,
-                            onSelectionChanged: (has) =>
-                                _readerHasSelection.value = has,
-                            // The live pane's own measured type, not a
-                            // re-derived copy, so zoom and the UI Size setting
-                            // land on both surfaces identically.
-                            fontSize: terminalFontSize,
-                            fontWeight: terminalFontWeight,
-                            boldFontWeight: terminalBoldFontWeight,
-                            minimumContrastRatio: _minContrastRatio,
-                            onOpenHyperlink: _openHyperlink,
-                            onHyperlinkHover: _onHyperlinkHover,
-                            isQuietHyperlink: isDetectedTerminalLink,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          _maybeSendResize(
+                            tab.terminalId,
+                            constraints,
+                            amDriver,
+                            tab.driverClientId,
+                            sizeEpoch: tab.sizeEpoch,
+                            charWidth: cell.charWidth,
+                            lineHeightPx: cell.linePixels,
+                          );
+
+                          // Both viewers paint the frame's grid. Driver arbitration
+                          // still derives PTY resize requests from the local viewport.
+                          final authWidth = gridExtentFor(
+                            cells: _presentation.cols,
+                            metric: cell.charWidth,
+                            padding: _hPad,
+                          );
+                          final authHeight = gridExtentFor(
+                            cells: _presentation.rows,
+                            metric: cell.linePixels,
+                            padding: _hPad,
+                          );
+                          // `scaleDown` rather than a scroll view on the overflowing
+                          // axis: `GhosttyTerminalView` owns a ScrollController and
+                          // vertical drag handlers for its own scrollback, so a
+                          // vertical scroll view wrapped around it loses every drag to
+                          // the inner scrollable and the rows it exists to reveal
+                          // become unreachable. Scaling keeps the whole driver screen
+                          // visible with no gesture to arbitrate, and never enlarges —
+                          // so the fits case is a plain centred letterbox on both axes.
+                          final authoritativeView = FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.center,
+                            child: SizedBox(
+                              width: authWidth,
+                              height: authHeight,
+                              // A phone viewing a desktop-driven terminal is the
+                              // non-driver arm by default — exactly the surface
+                              // this de-emphasis targets, so it cannot be skipped
+                              // here even though the driver arm above covers it too.
+                              child: dim
+                                  ? Opacity(
+                                      opacity: _staleFrameOpacity,
+                                      child: terminalView,
+                                    )
+                                  : terminalView,
+                            ),
+                          );
+                          if (amDriver) {
+                            return _TerminalGridFreeze(
+                              onMoving: _onRenderSizeMoving,
+                              onSettled: _onRenderSizeSettled,
+                              child: authoritativeView,
+                            );
+                          }
+                          if (_historyOpen ||
+                              tab.sessionState != TerminalSessionState.running) {
+                            return authoritativeView;
+                          }
+                          // Its own strip under the grid rather than an overlay:
+                          // floated over the pane it covered the output it exists
+                          // to let the user read. Laid out inside this builder, so
+                          // the takeover grid above is still measured against the
+                          // full pane — the size this device claims is the size it
+                          // will have once the strip is gone.
+                          return Column(
+                            children: [
+                              Expanded(child: authoritativeView),
+                              _TakeControlStrip(
+                                busy: _takeoverTimer != null,
+                                onTap:
+                                    _takeoverTimer == null &&
+                                        widget
+                                            .terminalService
+                                            .session
+                                            .transport
+                                            .isEstablished &&
+                                        myClientId != null
+                                    ? _takeControl
+                                    : null,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                    // One toolbar for every live-pane selection, mouse or touch:
+                    // a touch user has no Ctrl+C or any-key exit, and a mouse user
+                    // gets the same named actions. The explicit touch Select text
+                    // is a frozen mode that shows it before anything is selected
+                    // ([_onSelectionPointerUp]).
+                    if (!_historyOpen &&
+                        (_hasSelection ||
+                            (_presentation.selecting && _touchSelection)))
+                      _SelectionToolbar(
+                        link: _sendToAgentLink,
+                        clearsRail:
+                            _hasArchivedRows && widget.tab.history.boundary != null,
+                        canCopy: _hasSelection,
+                        canSend: showSendButton,
+                        onCopy: _copySelectionAndClear,
+                        onSend: () => detached(
+                          'TerminalView',
+                          'send to agent failed',
+                          _onSendToAgent,
+                        ),
+                        onReturn: _returnToLive,
+                      ),
+                    if (_historyOpen)
+                      Positioned.fill(
+                        // OVER the live pane, never instead of it: the engine, its
+                        // focus, its selection and its grid bookkeeping all stay
+                        // mounted, so closing returns the pane exactly as it was
+                        // left — the same unmount hazard [_viewKey] exists for,
+                        // reached through a different route.
+                        child: MouseRegion(
+                          // Stated rather than left to the default, because the
+                          // reader depends on it: the pane's own hover region and
+                          // the live view's link-hover region both sit directly
+                          // below this one, and a transparent region here would
+                          // report a pointer moving over the READER to both —
+                          // repointing the destination card at a link in a pane
+                          // the user cannot see. Presses are not this flag's
+                          // business at all; the reader's own opaque root is what
+                          // keeps those off the terminal's gesture recognizers.
+                          opaque: true,
+                          // The reader's links report through the SAME
+                          // [_onHyperlinkHover], and the card they anchor is laid
+                          // out in the Stack's own space — which a
+                          // `Positioned.fill` shares, so a position sampled here
+                          // means what one sampled over the live pane means.
+                          // Without it a link hovered in the reader would repoint
+                          // a card still anchored where the live pane last saw
+                          // one.
+                          onHover: _onHoverPosition,
+                          onExit: (_) {
+                            _pendingHoverUri = null;
+                            _hoveredLink.value = null;
+                          },
+                          child: FocusScope(
+                            node: _readerScope,
+                            onKeyEvent: (_, event) => _handleReaderKey(event),
+                            child: _readerLetterbox(
+                              ground: colors.background,
+                              amDriver: amDriver,
+                              cell: cell,
+                              child: TerminalHistoryView(
+                                key: _historyKey,
+                                initialRowId: _historyRow.value,
+                                screenRows: _historyScreen,
+                                historyEndRow: _historyEndRow,
+                                onInput: _typeIntoTerminal,
+                                softKeyboardController: !_hasPhysicalKeyboard
+                                    ? _historySoftKeyboardController
+                                    : null,
+                                // Position reports arrive on every scroll step and
+                                // only the scrollbar reads them.
+                                onPosition: (row) {
+                                  if (mounted && _historyOpen) {
+                                    _historyRow.value = row;
+                                  }
+                                },
+                                model: tab.history,
+                                onLoadMore: () => widget.terminalService
+                                    .requestTerminalHistoryPage(tab.terminalId),
+                                onClose: _closeHistory,
+                                onSelectionChanged: (has) =>
+                                    _readerHasSelection.value = has,
+                                // The live pane's own measured type, not a
+                                // re-derived copy, so zoom and the UI Size setting
+                                // land on both surfaces identically.
+                                fontSize: terminalFontSize,
+                                fontWeight: terminalFontWeight,
+                                boldFontWeight: terminalBoldFontWeight,
+                                minimumContrastRatio: _minContrastRatio,
+                                colors: colors,
+                                onOpenHyperlink: _openHyperlink,
+                                onHyperlinkHover: _onHyperlinkHover,
+                                isQuietHyperlink: isDetectedTerminalLink,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                if (_hasArchivedRows && widget.tab.history.boundary != null)
-                  _HistoryRail(
-                    // Keyed so it survives the reader appearing before it in
-                    // this list: a thumb drag that opens the reader must keep
-                    // delivering its remaining updates to the same gesture.
-                    key: const ValueKey<String>('history-rail'),
-                    child: ValueListenableBuilder<int>(
-                      valueListenable: widget.tab.replaceEpoch,
-                      builder: (context, _, child) {
-                        final boundary = widget.tab.history.boundary!;
-                        final end = _historyOpen
-                            ? (_historyEndRow ?? boundary.nextRowId)
-                            : boundary.nextRowId;
-                        return ValueListenableBuilder<int?>(
-                          valueListenable: _historyRow,
-                          builder: (context, historyRow, _) =>
-                              TerminalHistoryScrollbar(
-                                firstRow: boundary.firstRowId,
-                                liveRow: end,
-                                position: _historyOpen
-                                    ? (historyRow ?? end)
-                                    : end,
-                                viewportRows: widget.tab.rows,
-                                onSeek: _seekHistory,
+                    if (_hasArchivedRows && widget.tab.history.boundary != null)
+                      _HistoryRail(
+                        // Keyed so it survives the reader appearing before it in
+                        // this list: a thumb drag that opens the reader must keep
+                        // delivering its remaining updates to the same gesture.
+                        key: const ValueKey<String>('history-rail'),
+                        child: ValueListenableBuilder<int>(
+                          valueListenable: widget.tab.replaceEpoch,
+                          builder: (context, _, child) {
+                            final boundary = widget.tab.history.boundary!;
+                            final end = _historyOpen
+                                ? (_historyEndRow ?? boundary.nextRowId)
+                                : boundary.nextRowId;
+                            return ValueListenableBuilder<int?>(
+                              valueListenable: _historyRow,
+                              builder: (context, historyRow, _) =>
+                                  TerminalHistoryScrollbar(
+                                    firstRow: boundary.firstRowId,
+                                    liveRow: end,
+                                    position: _historyOpen
+                                        ? (historyRow ?? end)
+                                        : end,
+                                    viewportRows: widget.tab.rows,
+                                    onSeek: _seekHistory,
+                                  ),
+                            );
+                          },
+                        ),
+                      ),
+                    if (_historyOpen)
+                      _ReaderCluster(
+                        hasSelection: _readerHasSelection,
+                        onCopy: () => _historyKey.currentState?.copySelection(),
+                        onJump: _closeHistory,
+                      ),
+                    Positioned.fill(
+                      child: ValueListenableBuilder<({String uri, Offset at})?>(
+                        valueListenable: _hoveredLink,
+                        builder: (context, link, _) => link == null
+                            ? const SizedBox.shrink()
+                            : TerminalHyperlinkPreview(
+                                uri: link.uri,
+                                anchor: link.at,
                               ),
-                        );
-                      },
+                      ),
                     ),
-                  ),
-                if (_historyOpen)
-                  _ReaderCluster(
-                    hasSelection: _readerHasSelection,
-                    onCopy: () => _historyKey.currentState?.copySelection(),
-                    onJump: _closeHistory,
-                  ),
-                Positioned.fill(
-                  child: ValueListenableBuilder<({String uri, Offset at})?>(
-                    valueListenable: _hoveredLink,
-                    builder: (context, link, _) => link == null
-                        ? const SizedBox.shrink()
-                        : TerminalHyperlinkPreview(
-                            uri: link.uri,
-                            anchor: link.at,
-                          ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -2528,6 +2557,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   /// under it. Held at the driver's grid, the reader's rows are the rows the
   /// driver saw.
   Widget _readerLetterbox({
+    required Color ground,
     required bool amDriver,
     required ({double charWidth, double linePixels}) cell,
     required Widget child,
@@ -2538,12 +2568,12 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       // must never size the PTY. The ColoredBox paints and absorbs presses on
       // the strip a widening drag leaves uncovered.
       return ColoredBox(
-        color: context.antgrid.bgDeepest,
+        color: ground,
         child: _TerminalGridFreeze(pinHeight: false, child: child),
       );
     }
     return ColoredBox(
-      color: context.antgrid.bgDeepest,
+      color: ground,
       child: FittedBox(
         fit: BoxFit.scaleDown,
         alignment: Alignment.center,

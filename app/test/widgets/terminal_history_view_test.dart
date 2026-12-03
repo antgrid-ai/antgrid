@@ -16,6 +16,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:antgrid/design/ansi_palette.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_history_model.dart';
@@ -154,6 +155,10 @@ class _SpyHistoryModel extends TerminalHistoryModel {
   }
 }
 
+final _colors = TerminalColors.carbon(
+  CarbonThemeData.forBrightness(Brightness.dark),
+);
+
 Widget _wrap(Widget child, {double width = 320, double height = 240}) =>
     MaterialApp(
       theme: ThemeData.dark().copyWith(
@@ -185,6 +190,7 @@ TerminalHistoryView _view({
   fontWeight: FontWeight.w400,
   boldFontWeight: FontWeight.w700,
   minimumContrastRatio: 1.0,
+  colors: _colors,
 );
 
 /// A model holding one answered page, which is what the reader is normally
@@ -530,6 +536,7 @@ void main() {
             fontWeight: FontWeight.w400,
             boldFontWeight: FontWeight.w700,
             minimumContrastRatio: 1,
+            colors: _colors,
           ),
           width: width,
         );
@@ -594,6 +601,7 @@ void main() {
               fontWeight: FontWeight.w400,
               boldFontWeight: FontWeight.w700,
               minimumContrastRatio: 1,
+              colors: _colors,
             ),
           ),
         );
@@ -637,6 +645,7 @@ void main() {
               fontWeight: FontWeight.w400,
               boldFontWeight: FontWeight.w700,
               minimumContrastRatio: 1,
+              colors: _colors,
             ),
           ),
         );
@@ -970,6 +979,46 @@ void main() {
       },
     );
 
+    testWidgets('paints the colours it is handed, not a palette of its own', (
+      tester,
+    ) async {
+      if (_skipWithoutNative()) return;
+      final handed = TerminalColors.preset(kPresets[AbThemePreset.midnight]!);
+
+      await tester.pumpWidget(
+        _wrap(
+          TerminalHistoryView(
+            model: _loadedModel(count: 20),
+            onLoadMore: () {},
+            onClose: () {},
+            fontSize: 13,
+            fontWeight: FontWeight.w400,
+            boldFontWeight: FontWeight.w700,
+            minimumContrastRatio: 1.0,
+            colors: handed,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final view = _mountedTerminal(tester);
+      expect(view.backgroundColor, handed.background);
+      expect(view.foregroundColor, handed.foreground);
+      expect(view.palette, same(handed.palette));
+      expect(view.selectionColor, handed.selection);
+      expect(view.hyperlinkColor, handed.hyperlink);
+      expect(view.scrollbarThumbColor, handed.scrollbarThumb);
+      expect(
+        find.descendant(
+          of: find.byType(TerminalHistoryView),
+          matching: find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == handed.background,
+          ),
+        ),
+        findsWidgets,
+      );
+    });
+
     testWidgets('forwards the quiet-link predicate to its engine view', (
       tester,
     ) async {
@@ -986,6 +1035,7 @@ void main() {
             fontWeight: FontWeight.w400,
             boldFontWeight: FontWeight.w700,
             minimumContrastRatio: 1.0,
+            colors: _colors,
             isQuietHyperlink: predicate,
           ),
         ),
@@ -1024,6 +1074,7 @@ void main() {
             fontWeight: FontWeight.w400,
             boldFontWeight: FontWeight.w700,
             minimumContrastRatio: 1.0,
+            colors: _colors,
             onHyperlinkHover: hovered.add,
             onOpenHyperlink: (u) async => opened.add(u),
             isQuietHyperlink: isDetectedTerminalLink,

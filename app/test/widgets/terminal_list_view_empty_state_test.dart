@@ -8,6 +8,7 @@ import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/providers.dart';
+import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/terminal_list_view.dart';
@@ -41,12 +42,16 @@ Future<ProjectSession> _pumpEmptyList(
   // timeout. The synchronous part — marking controllers closed, cancelling the
   // pending flush — is all that has to happen before the next test.
   addTearDown(() => unawaited(session.close()));
+  final prefs = await openAppSettingsPrefs();
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         selectedRegistrationIdProvider.overrideWithValue('test'),
         projectSessionProvider('test').overrideWith((ref) => session),
+        appSettingsServiceProvider.overrideWith(
+          () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+        ),
         terminalStateProvider.overrideWith(
           (ref) => Stream.value(TerminalState(attach: attach)),
         ),

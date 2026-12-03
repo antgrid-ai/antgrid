@@ -5,7 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
-import '../design/ab_colors.dart';
+import '../design/ansi_palette.dart';
 import '../models/agent_work_status.dart';
 import '../models/terminal_models.dart';
 import '../providers/ad_hoc_terminals.dart';
@@ -191,69 +191,69 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
     final emptyStateOffersNew =
         active == null && attach != CheckoutAttachStatus.attaching;
 
-    // The pane carries its own scope, so this host paints its backdrop and each
-    // Carbon piece paints its own. The slots keep fixed positions so the pane
-    // below is never re-parented by the toolbar coming and going.
-    return ColoredBox(
-      color: context.antgrid.bgDeepest,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AbCarbonScope(
-            child: _TabStrip(
-              tabs: tabs,
-              activeId: active?.terminalId,
-              onSelect: (id) {
-                _select(service, id);
-                _focusTerminal();
-              },
-              onKill: (id) {
-                _kill(service, tabs, id, shown: id == active?.terminalId);
-                _focusTerminal();
-              },
-              showNew: !emptyStateOffersNew,
-              onNew: atLimit ? null : () => _createTerminal(service, tabs),
-            ),
-          ),
-          active == null
-              ? const SizedBox.shrink()
-              : AbCarbonScope(
-                  child: _ActiveToolbar(
-                    // Empty from an older bridge, which does not report it.
-                    path: checkoutPath ?? '',
-                    onClear: () {
-                      service.clearTerminal(active.terminalId);
-                      _focusTerminal();
-                    },
-                    onRestart: () {
-                      service.restartTerminal(active.terminalId);
-                      _focusTerminal();
-                    },
-                    onKill: () {
-                      _kill(service, tabs, active.terminalId, shown: true);
-                      _focusTerminal();
-                    },
-                  ),
-                ),
-          Expanded(
-            child: active != null
-                ? Focus(
-                    focusNode: _terminalHost,
-                    child: TerminalViewWrapper(
-                      // Switching tabs mounts the next terminal's own view
-                      // rather than retargeting this one's state at it.
-                      key: ValueKey(active.terminalId),
-                      tab: active,
-                      terminalService: service,
+    // One scope covers the host fill and every Carbon piece, so the backdrop
+    // is the same terminal ground the pane paints and a preset that colours the
+    // terminal shows no seam around it. The slots keep fixed positions so the
+    // pane below is never re-parented by the toolbar coming and going.
+    return AbCarbonScope(
+      child: TerminalColorsBuilder(
+        optIn: watchTerminalOptInColors(ref, context),
+        builder: (_, colors) => ColoredBox(
+          color: colors.background,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _TabStrip(
+                tabs: tabs,
+                activeId: active?.terminalId,
+                onSelect: (id) {
+                  _select(service, id);
+                  _focusTerminal();
+                },
+                onKill: (id) {
+                  _kill(service, tabs, id, shown: id == active?.terminalId);
+                  _focusTerminal();
+                },
+                showNew: !emptyStateOffersNew,
+                onNew: atLimit ? null : () => _createTerminal(service, tabs),
+              ),
+              active == null
+                  ? const SizedBox.shrink()
+                  : _ActiveToolbar(
+                      // Empty from an older bridge, which does not report it.
+                      path: checkoutPath ?? '',
+                      onClear: () {
+                        service.clearTerminal(active.terminalId);
+                        _focusTerminal();
+                      },
+                      onRestart: () {
+                        service.restartTerminal(active.terminalId);
+                        _focusTerminal();
+                      },
+                      onKill: () {
+                        _kill(service, tabs, active.terminalId, shown: true);
+                        _focusTerminal();
+                      },
                     ),
-                  )
-                : AbCarbonScope(
-                    child: _Surface(
-                      child: _buildEmptyOrAttaching(service, tabs, attach),
-                    ),
-                  ),
+              Expanded(
+                child: active != null
+                    ? Focus(
+                        focusNode: _terminalHost,
+                        child: TerminalViewWrapper(
+                          // Switching tabs mounts the next terminal's own view
+                          // rather than retargeting this one's state at it.
+                          key: ValueKey(active.terminalId),
+                          tab: active,
+                          terminalService: service,
+                        ),
+                      )
+                    : _Surface(
+                        child: _buildEmptyOrAttaching(service, tabs, attach),
+                      ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

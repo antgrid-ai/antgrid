@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ansi_palette.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session_registry.dart';
@@ -21,6 +22,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide testWidgets;
 import 'package:flutter_test/flutter_test.dart' as ft show testWidgets;
+import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
 import '../helpers/carbon_guard.dart';
 import '../helpers/fake_agent_transport.dart';
@@ -191,8 +193,30 @@ void main() {
           findsOneWidget,
           reason: 'the wrapper owns exactly one AbCarbonScope',
         );
-        expect(find.byType(AbCarbonScope), findsNWidgets(3));
-        _expectCleanScopes(tester, count: 2);
+        expect(find.byType(AbCarbonScope), findsNWidgets(2));
+        _expectCleanScopes(tester, count: 1);
+
+        // The host backdrop is the ground the terminal itself paints, read
+        // through the tab's own scope rather than the White fallback.
+        final ground = CarbonThemeData.forBrightness(brightness).colors.background;
+        final host = find
+            .descendant(
+              of: find.byType(TerminalColorsBuilder),
+              matching: find.byType(ColoredBox),
+            )
+            .first;
+        expect(tester.widget<ColoredBox>(host).color, ground);
+        expect(
+          tester
+              .widget<GhosttyTerminalView>(find.byType(GhosttyTerminalView).first)
+              .backgroundColor,
+          ground,
+        );
+        expect(
+          tester.getSize(host),
+          tester.getSize(find.byType(TerminalListView)),
+          reason: 'the fill covers the whole tab',
+        );
       });
 
       testWidgets('empty: no Ab widget ($name)', (tester) async {
@@ -204,7 +228,20 @@ void main() {
         );
 
         expect(find.text('No terminals running'), findsOneWidget);
-        _expectCleanScopes(tester);
+        _expectCleanScopes(tester, count: 1);
+        expect(
+          tester
+              .widget<ColoredBox>(
+                find
+                    .descendant(
+                      of: find.byType(TerminalColorsBuilder),
+                      matching: find.byType(ColoredBox),
+                    )
+                    .first,
+              )
+              .color,
+          CarbonThemeData.forBrightness(brightness).colors.background,
+        );
       });
 
       testWidgets('attaching: no Ab widget ($name)', (tester) async {

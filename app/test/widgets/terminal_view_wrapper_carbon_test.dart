@@ -9,8 +9,14 @@
 // prove nothing. All pumps are native-free except the scrollback status tag,
 // which needs rows and so a real engine; that one is skipped visibly.
 //
+// The terminal grid is Carbon's too: the zinc and light presets paint Carbon
+// tokens (and the ANSI table of the same brightness), while the presets that
+// colour the terminal themselves keep their own ground under Carbon chrome.
+//
 // Never pumpAndSettle: the attaching strip owns a 1s periodic timer.
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/design/ansi_palette.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -27,6 +33,7 @@ import 'package:antgrid/widgets/carbon_pane_surface.dart';
 import 'package:antgrid/widgets/composer/carbon_composer_frame.dart';
 import 'package:antgrid/widgets/terminal_attachment_uploader.dart';
 import 'package:antgrid/widgets/terminal_compose_box.dart';
+import 'package:antgrid/widgets/terminal_drop_target.dart';
 import 'package:antgrid/widgets/terminal_history_scrollbar.dart';
 import 'package:antgrid/widgets/terminal_history_view.dart';
 import 'package:antgrid/widgets/terminal_hydration_strip.dart';
@@ -133,7 +140,15 @@ Future<void> _pumpPane(
   TerminalTab? agentTab,
   TerminalAttachBoard? board,
   Key? key,
+  AbThemePreset? preset,
 }) async {
+  // The palette must match the brightness, or a light run renders the dark
+  // zinc chrome and ground under ThemeData.light().
+  final palette = preset != null
+      ? kPresets[preset]!
+      : brightness == Brightness.dark
+      ? kDefaultPalette
+      : kPresets[AbThemePreset.light]!;
   await tester.pumpWidget(
     ProviderScope(
       key: key,
@@ -141,18 +156,26 @@ Future<void> _pumpPane(
         clientIdProvider.overrideWith((ref) => Future.value(_me)),
         agentTerminalProvider.overrideWith((ref) => agentTab),
         appSettingsServiceProvider.overrideWith(
-          () => AppSettingsService(_prefs, AppSettings.fromPrefs(_prefs)),
+          () => AppSettingsService(
+            _prefs,
+            preset == null
+                ? AppSettings.fromPrefs(_prefs)
+                : AppSettings.fromPrefs(
+                    _prefs,
+                  ).copyWith(preset: preset, followSystemBrightness: false),
+          ),
         ),
         terminalStateProvider.overrideWith((ref) => Stream.value(state)),
         if (board != null) terminalAttachBoardProvider.overrideWithValue(board),
       ],
       child: MaterialApp(
         builder: appToastHostBuilder,
-        theme:
-            (brightness == Brightness.dark
-                    ? ThemeData.dark()
-                    : ThemeData.light())
-                .copyWith(extensions: <ThemeExtension<dynamic>>[kDefaultPalette]),
+        theme: preset != null
+            ? buildAbTheme(palette)
+            : (brightness == Brightness.dark
+                      ? ThemeData.dark()
+                      : ThemeData.light())
+                  .copyWith(extensions: <ThemeExtension<dynamic>>[palette]),
         home: Scaffold(
           body: Center(
             child: SizedBox(
@@ -203,15 +226,27 @@ void _expectFillWithin(Finder part, Color color, String what) => expect(
   reason: '$what paints the theme token',
 );
 
-/// A fill painted BEHIND [part], by one of its ancestors.
-void _expectFillBehind(Finder part, Color color, String what) => expect(
-  find.ancestor(
-    of: part,
-    matching: find.byWidgetPredicate((w) => _paints(w, color)),
-  ),
-  findsWidgets,
-  reason: '$what paints the theme token',
-);
+/// The wrapper's own ground, painted under the whole pane. Carbon's background
+/// is also the terminal ground on the default path, so a part's backdrop
+/// check must not be satisfied by it.
+bool _isHostFill(Widget w) => w is ColoredBox && w.child is FocusScope;
+
+/// A fill painted BEHIND [part], by one of its ancestors below the terminal
+/// ground: walking stops at the host fill, which would otherwise match any
+/// token Carbon's background shares with it.
+void _expectFillBehind(Finder part, Color color, String what) {
+  var found = false;
+  part.evaluate().first.visitAncestorElements((e) {
+    final w = e.widget;
+    if (_isHostFill(w) || w is TerminalDropTarget) return false;
+    if (_paints(w, color)) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  expect(found, isTrue, reason: '$what paints the theme token');
+}
 
 /// The shared contract: [parts] are on screen, and nothing under the wrapper is
 /// an Ab widget, a Material or a Tooltip.
@@ -537,6 +572,123 @@ void main() {
     // The reader's own engine is opened by _openScratchEngine ->
     // GhosttyVt.newTerminal, which has no native-free route.
     skip: !native,
+  );
+
+  _carbonTest('the live view, its underlay and its cursor paint Carbon tokens', (
+    tester,
+    brightness,
+  ) async {
+    final h = await _makeService(addTearDown);
+    final tab = _tab();
+    await _pumpPane(tester, brightness, tab, h.service);
+
+    final carbon = CarbonThemeData.forBrightness(brightness).colors;
+    final view = _liveView(tester);
+    expect(view.backgroundColor, carbon.background);
+    expect(view.cursorColor, carbon.textPrimary);
+    expect(view.unfocusedCursorColor, carbon.textSecondary);
+    expect(carbon.highlight.a, 1.0, reason: 'the selection fill is opaque');
+    expect(view.selectionColor, carbon.highlight);
+    expect(view.hyperlinkColor, carbon.linkPrimary);
+    expect(view.scrollbarThumbColor, carbon.borderStrong01);
+    expect(view.palette, same(ansiPaletteFor(carbon.background)));
+    expect(view.foregroundColor, ansiForegroundFor(carbon.background));
+    expect(
+      view.palette,
+      same(
+        brightness == Brightness.light ? kAnsiPaletteLight : kAnsiPaletteDark,
+      ),
+    );
+
+    final underlay = find.byWidgetPredicate(_isHostFill);
+    expect(underlay, findsOneWidget);
+    expect(tester.widget<ColoredBox>(underlay).color, carbon.background);
+    // Painted, not merely configured: the fill covers the whole pane.
+    expect(tester.getSize(underlay), tester.getSize(find.byType(TerminalDropTarget)));
+    await _unmount(tester);
+  });
+
+  _carbonTest("the scrollback reader paints the live pane's own colours", (
+    tester,
+    brightness,
+  ) async {
+    final h = await _makeService(addTearDown);
+    final tab = _tab();
+    _archive(tab);
+    await _pumpPane(tester, brightness, tab, h.service);
+
+    _liveView(tester).onScrollPastTop!();
+    await tester.pump();
+    await tester.pump();
+
+    final carbon = CarbonThemeData.forBrightness(brightness).colors;
+    final live = _liveView(tester);
+    final reader = tester.widget<TerminalHistoryView>(
+      find.byType(TerminalHistoryView),
+    );
+    expect(reader.colors.background, live.backgroundColor);
+    expect(reader.colors.foreground, live.foregroundColor);
+    expect(reader.colors.palette, same(live.palette));
+    expect(reader.colors.selection, live.selectionColor);
+    expect(reader.colors.hyperlink, live.hyperlinkColor);
+    expect(reader.colors.scrollbarThumb, live.scrollbarThumbColor);
+    expect(reader.colors.background, carbon.background);
+    // Every fill between the reader and the host fill, which is the one that
+    // paints behind the letterbox: a strip beside the reader's own ground would
+    // show as a differing colour here.
+    final behind = <Color>[];
+    tester.element(find.byType(TerminalHistoryView)).visitAncestorElements((e) {
+      final w = e.widget;
+      if (w is ColoredBox) behind.add(w.color);
+      return !_isHostFill(w);
+    });
+    expect(behind.length, greaterThanOrEqualTo(2));
+    expect(behind.toSet(), {carbon.background});
+    await _unmount(tester);
+  });
+
+  testWidgets(
+    'a preset that colours the terminal keeps its ground under Carbon chrome',
+    (tester) async {
+      debugHasPhysicalKeyboardOverride = true;
+      addTearDown(() => debugHasPhysicalKeyboardOverride = null);
+      final h = await _makeService(addTearDown);
+      final tab = _tab();
+      final midnight = kPresets[AbThemePreset.midnight]!;
+      await _pumpPane(
+        tester,
+        Brightness.dark,
+        tab,
+        h.service,
+        preset: AbThemePreset.midnight,
+      );
+
+      expect(midnight.bgDeepest, const Color(0xFF0A0E27));
+      final view = _liveView(tester);
+      expect(view.backgroundColor, const Color(0xFF0A0E27));
+      expect(view.cursorColor, midnight.accent);
+      expect(view.unfocusedCursorColor, midnight.textMuted);
+      expect(view.selectionColor, midnight.accent.withValues(alpha: 0.3));
+      expect(view.hyperlinkColor, midnight.accent);
+      expect(view.scrollbarThumbColor, midnight.borderStrong);
+      expect(view.palette, same(ansiPaletteFor(midnight.bgDeepest)));
+      expect(
+        tester.widget<ColoredBox>(find.byWidgetPredicate(_isHostFill)).color,
+        const Color(0xFF0A0E27),
+      );
+
+      // The chrome is still Gray 100: only the grid took the preset's ground.
+      final carbon = CarbonTheme.of(
+        tester.element(find.byType(TerminalColorsBuilder)),
+      );
+      expect(carbon.brightness, Brightness.dark);
+      expect(
+        carbon.colors.background,
+        CarbonThemeData.forBrightness(Brightness.dark).colors.background,
+      );
+      expect(carbon.colors.background, isNot(view.backgroundColor));
+      await _unmount(tester);
+    },
   );
 
   _carbonTest('stopped before painting: Terminal stopped', (
