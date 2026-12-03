@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/carbon_guard.dart';
+
 /// Opens a [CarbonMenu] holding only the Help submenu, the way the account
 /// footer does.
 class _HelpHost extends ConsumerStatefulWidget {
@@ -146,6 +148,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Help'), findsNothing);
     expect(find.byType(LegalNoticesSheet), findsOneWidget);
+    expect(find.byType(CarbonModal), findsOneWidget);
+    expect(
+      abWidgetsInScope(tester, scope: find.byType(LegalNoticesSheet)),
+      isEmpty,
+    );
     expect(
       find.textContaining('Mozilla Public License Version 2.0'),
       findsOneWidget,
