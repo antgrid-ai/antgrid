@@ -45,5 +45,6 @@ export 'src/foundations/typography.dart';
 export 'src/primitives/field.dart';
 export 'src/primitives/focus_ring.dart';
 export 'src/primitives/interaction.dart';
+export 'src/primitives/bare_input_decoration.dart' show CarbonSelectionScope;
 export 'src/primitives/option.dart';
 export 'src/primitives/popup.dart' hide recordOutsideDismiss;

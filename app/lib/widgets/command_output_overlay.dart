@@ -14,6 +14,7 @@ import '../providers/sessions.dart';
 import '../services/command_service.dart';
 import '../util/detached.dart';
 import 'carbon_code_style.dart';
+import 'carbon_selection_menu.dart';
 import 'carbon_send_to_agent_button.dart';
 import 'handler/handler_layout.dart';
 import 'send_capture_to_agent.dart';
@@ -454,6 +455,8 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
                 controller: _scrollController,
                 padding: const EdgeInsets.all(CarbonSpacing.spacing04),
                 child: SelectionArea(
+                  contextMenuBuilder: (_, state) =>
+                      CarbonSelectionMenu.region(host: context, state: state),
                   onSelectionChanged: _onSelectionChanged,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

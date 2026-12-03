@@ -3,6 +3,7 @@ import 'package:antgrid/widgets/carbon_code_style.dart';
 import 'package:antgrid/widgets/carbon_diff_stat.dart';
 import 'package:antgrid/widgets/diff_viewer.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -65,6 +66,20 @@ Future<void> _pump(
     ),
   );
   await tester.pumpAndSettle();
+}
+
+Future<void> _mouseTap(WidgetTester tester, Offset at, {int buttons = kPrimaryButton}) async {
+  final gesture = await tester.startGesture(
+    at,
+    kind: PointerDeviceKind.mouse,
+    buttons: buttons,
+  );
+  await gesture.up();
+}
+
+Future<void> _settleMenu(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 void main() {
@@ -198,6 +213,68 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets('selection takes Carbon colours', (tester) async {
+    await _pump(tester);
+
+    expect(selectionStyleViolations(tester), isEmpty);
+  });
+
+  testWidgets('a touch long-press shows the Carbon menu with Send to agent', (
+    tester,
+  ) async {
+    await _pump(tester);
+
+    await tester.longPress(find.textContaining("print('new')"));
+    await _settleMenu(tester);
+
+    expect(platformSelectionToolbars(), isEmpty);
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Send to agent'), findsOneWidget);
+    expect(find.text('Send to Agent'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a desktop secondary click on a selection shows the Carbon '
+      'menu', (tester) async {
+    await _pump(tester);
+    final line = find.textContaining("print('new')");
+    // A right click inside a selection keeps it; one outside would collapse
+    // it and leave nothing to copy.
+    final drag = await tester.startGesture(
+      tester.getTopLeft(line) + const Offset(2, 4),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await drag.moveTo(tester.getTopLeft(line) + const Offset(60, 4));
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    // The line's box runs past its glyphs, so click near the start to land
+    // on selected text.
+    await _mouseTap(
+      tester,
+      tester.getTopLeft(line) + const Offset(20, 4),
+      buttons: kSecondaryMouseButton,
+    );
+    await _settleMenu(tester);
+
+    expect(platformSelectionToolbars(), isEmpty);
+    expect(find.text('Copy'), findsOneWidget);
+    expect(find.text('Send to agent'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('Send to agent runs the comment flow', (tester) async {
+    await _pump(tester);
+
+    await tester.longPress(find.textContaining("print('new')"));
+    await _settleMenu(tester);
+    await tester.tap(find.text('Send to agent'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Add a comment (optional)'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }
 
 Finder _iconButton(String label) => find.byWidgetPredicate(

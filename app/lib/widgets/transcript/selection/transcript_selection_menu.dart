@@ -1,20 +1,12 @@
-import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../carbon_selection_menu.dart';
 import 'transcript_clipboard.dart';
 
 /// The copy menu a transcript selection shows in place of the platform
-/// selection toolbar, built by `SelectionArea.contextMenuBuilder`.
-///
-/// This widget stands in the toolbar slot and draws nothing; the Carbon menu
-/// itself opens in [host]'s overlay, because the toolbar sits under a
-/// CompositedTransformFollower that an anchored popup cannot measure against.
-/// The menu still lives exactly as long as the toolbar: it closes when the
-/// toolbar hides (a selection handle drag hides it and shows it again after),
-/// so dragging a handle to widen the selection works as it does with the
-/// platform toolbar. It never takes focus, because SelectableRegion clears its
-/// selection, handles included, the moment focus leaves it.
-class TranscriptSelectionMenu extends StatefulWidget {
+/// selection toolbar, built by `SelectionArea.contextMenuBuilder`: the shared
+/// [CarbonSelectionMenu] with the transcript's three copy formats.
+class TranscriptSelectionMenu extends StatelessWidget {
   const TranscriptSelectionMenu({
     super.key,
     required this.host,
@@ -35,70 +27,23 @@ class TranscriptSelectionMenu extends StatefulWidget {
   final VoidCallback onDismissed;
 
   @override
-  State<TranscriptSelectionMenu> createState() =>
-      _TranscriptSelectionMenuState();
-}
-
-class _TranscriptSelectionMenuState extends State<TranscriptSelectionMenu> {
-  CarbonMenuAtHandle? _handle;
-  bool _activated = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // The host's overlay is mid-build while the toolbar mounts.
-    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
-  }
-
-  void _open() {
-    final host = widget.host;
-    if (!mounted || !host.mounted) return;
-    final handle = showCarbonMenuAt(
-      host,
-      _position(CarbonTheme.of(host)),
-      [
-        CarbonMenuItem(label: 'Copy', onPressed: () => _copy(CopyKind.rich)),
-        CarbonMenuItem(
-          label: 'Copy as Plain Text',
-          onPressed: () => _copy(CopyKind.plain),
-        ),
-        CarbonMenuItem(
-          label: 'Copy as Markdown',
-          onPressed: () => _copy(CopyKind.markdown),
-        ),
-      ],
-      autofocus: false,
-    );
-    _handle = handle;
-    handle.closed.then((_) {
-      if (mounted && !_activated) widget.onDismissed();
-    });
-  }
-
-  void _copy(CopyKind kind) {
-    _activated = true;
-    widget.onCopy(kind);
-  }
-
-  // Above the selection, where the platform toolbar goes, so the menu covers
-  // neither the selected text nor the handles that hang below it; below the
-  // selection end, past the handles, when there is no room above.
-  Offset _position(CarbonThemeData theme) {
-    const items = 3;
-    final menuHeight = items * theme.minTarget + CarbonSpacing.spacing03;
-    final top = widget.anchors.primaryAnchor;
-    final above = top.dy - menuHeight - CarbonSpacing.spacing03;
-    if (above >= CarbonSpacing.spacing03) return Offset(top.dx, above);
-    final bottom = widget.anchors.secondaryAnchor ?? top;
-    return Offset(bottom.dx, bottom.dy + theme.minTarget);
-  }
-
-  @override
-  void dispose() {
-    _handle?.close();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.shrink();
+  Widget build(BuildContext context) => CarbonSelectionMenu(
+    host: host,
+    anchors: anchors,
+    onDismissed: onDismissed,
+    items: [
+      ContextMenuButtonItem(
+        label: 'Copy',
+        onPressed: () => onCopy(CopyKind.rich),
+      ),
+      ContextMenuButtonItem(
+        label: 'Copy as Plain Text',
+        onPressed: () => onCopy(CopyKind.plain),
+      ),
+      ContextMenuButtonItem(
+        label: 'Copy as Markdown',
+        onPressed: () => onCopy(CopyKind.markdown),
+      ),
+    ],
+  );
 }

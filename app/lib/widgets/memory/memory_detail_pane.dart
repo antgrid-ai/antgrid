@@ -9,6 +9,7 @@ import '../../models/memory.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/memory.dart';
 import '../../util/detached.dart';
+import '../carbon_selection_menu.dart';
 import 'memory_edit_form.dart';
 import 'memory_empty_state.dart';
 import 'memory_error.dart';
@@ -339,11 +340,9 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
                     const SizedBox(width: CarbonSpacing.spacing03),
                   ],
                   Expanded(
-                    child: SelectableText(
+                    child: _selectable(
                       path,
-                      style: t.typography.code.copyWith(
-                        color: t.colors.textPrimary,
-                      ),
+                      t.typography.code.copyWith(color: t.colors.textPrimary),
                     ),
                   ),
                 ],
@@ -445,30 +444,40 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (record.title case final title?) ...[
-          SelectableText(
+          _selectable(
             title,
-            style: (earlier ? t.typography.heading : t.typography.headingLarge)
+            (earlier ? t.typography.heading : t.typography.headingLarge)
                 .copyWith(color: t.colors.textPrimary),
           ),
           const SizedBox(height: CarbonSpacing.spacing03),
         ],
         if (record.description case final description?) ...[
-          SelectableText(
+          _selectable(
             description,
-            style: (earlier ? t.typography.helper : t.typography.body)
-                .copyWith(color: secondary),
+            (earlier ? t.typography.helper : t.typography.body).copyWith(
+              color: secondary,
+            ),
           ),
           const SizedBox(height: CarbonSpacing.spacing03),
         ],
-        SelectableText(
+        _selectable(
           record.content,
-          style: (earlier ? t.typography.helper : t.typography.body).copyWith(
+          (earlier ? t.typography.helper : t.typography.body).copyWith(
             color: earlier ? secondary : t.colors.textPrimary,
           ),
         ),
       ],
     );
   }
+
+  // The toolbar builds in the root overlay, above this pane's Carbon scope, so
+  // the menu is handed this State's scoped context instead of finding its own.
+  Widget _selectable(String text, TextStyle style) => SelectableText(
+    text,
+    style: style,
+    contextMenuBuilder: (_, state) =>
+        CarbonSelectionMenu.editable(host: context, state: state),
+  );
 
   Widget _tech(String label, String value) {
     final t = CarbonTheme.of(context);
@@ -485,9 +494,9 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
             ),
           ),
           Expanded(
-            child: SelectableText(
+            child: _selectable(
               value,
-              style: t.typography.code.copyWith(color: t.colors.textPrimary),
+              t.typography.code.copyWith(color: t.colors.textPrimary),
             ),
           ),
         ],

@@ -124,6 +124,9 @@ void main() {
               density: density,
             );
             expect(abWidgetsInScope(tester), isEmpty);
+            if (entry.key.startsWith('markdown')) {
+              expect(selectionStyleViolations(tester), isEmpty);
+            }
           },
         );
       }

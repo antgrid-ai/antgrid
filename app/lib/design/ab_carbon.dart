@@ -76,6 +76,16 @@ class AbCarbonScope extends StatelessWidget {
       density: density ?? platformDensity,
       touchTarget: touchTarget,
     ).copyWith(touchTypography: _touchTypography),
-    child: child,
+    // CupertinoTheme inside CarbonSelectionScope also installs its own
+    // IconTheme, which would reset the icon size and colour CarbonTheme set;
+    // re-apply CarbonTheme's so icons below keep Carbon's.
+    child: Builder(
+      builder: (themed) {
+        final icons = IconTheme.of(themed);
+        return CarbonSelectionScope(
+          child: IconTheme(data: icons, child: child),
+        );
+      },
+    ),
   );
 }

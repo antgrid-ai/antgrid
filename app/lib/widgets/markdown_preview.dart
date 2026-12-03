@@ -1,4 +1,5 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart' show SelectionArea;
 import 'package:flutter/widgets.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 
@@ -8,6 +9,7 @@ import '../util/detached.dart';
 import '../util/external_url.dart';
 import '../util/markdown_link_target.dart';
 import 'markdown_document_config.dart';
+import 'carbon_selection_menu.dart';
 import 'markdown_outline.dart';
 import 'preview_with_source_toggle.dart';
 import 'viewer_support.dart';
@@ -176,7 +178,19 @@ class _MarkdownPreviewState extends State<MarkdownPreview> {
               // The document fills the pane, as VS Code's markdown preview
               // does: no reading-width cap, whose leftover space only ever
               // landed on the right and left half a maximised viewer empty.
-              Expanded(child: _document(context)),
+              //
+              // The selection area lives here rather than in MarkdownWidget,
+              // whose own has no context menu hook, and outside the cached
+              // document so the cache never holds on to a stale host context.
+              Expanded(
+                child: SelectionArea(
+                  contextMenuBuilder: (_, state) => CarbonSelectionMenu.region(
+                    host: context,
+                    state: state,
+                  ),
+                  child: _document(context),
+                ),
+              ),
               if (showOutline && wide)
                 DecoratedBox(
                   decoration: BoxDecoration(
@@ -223,6 +237,7 @@ class _MarkdownPreviewState extends State<MarkdownPreview> {
     return _cachedDocument = MarkdownWidget(
       data: data,
       tocController: _toc,
+      selectable: false,
       markdownGenerator: markdownDocumentGenerator,
       padding: const EdgeInsets.symmetric(
         horizontal: CarbonSpacing.spacing06,

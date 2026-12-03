@@ -1,4 +1,5 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,8 @@ import 'package:antgrid/widgets/markdown_document_config.dart' show joinSoftBrea
 import 'package:antgrid/widgets/markdown_preview.dart';
 import 'package:antgrid/widgets/file_content_viewer.dart';
 import 'package:antgrid/widgets/viewer_support.dart';
+
+import '../helpers/carbon_guard.dart';
 
 Widget _scope(BuildContext context, Widget? child) =>
     AbCarbonScope(child: child!);
@@ -207,11 +210,39 @@ void main() {
     expect(find.byType(MarkdownOutline), findsOneWidget);
   });
 
+  testWidgets('a long-press selects in the one app SelectionArea and opens '
+      'the Carbon menu', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      await tester.pumpWidget(
+        host(
+          const FileContent(
+            path: 'readme.md',
+            content: '# Hello Antgrid\n\nalpha beta gamma',
+            size: 30,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(SelectionArea), findsOneWidget);
+
+      await tester.longPress(find.text('alpha beta gamma'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(platformSelectionToolbars(), isEmpty);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(selectionStyleViolations(tester), isEmpty);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('scrolls from the gutter beside the capped measure', (
     tester,
   ) async {
     // The measure is capped by padding, so the ListView still spans the pane:
-    // boxing it at AbTokens.documentMaxWidth instead leaves every wheel turn
+    // boxing the list at the reading width instead leaves every wheel turn
     // and drag right of the text landing on no Scrollable at all.
     widen(tester);
     await tester.pumpWidget(

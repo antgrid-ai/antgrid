@@ -1,8 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/material.dart'
-    show AdaptiveTextSelectionToolbar, SelectionArea;
+import 'package:flutter/material.dart' show SelectionArea;
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter/widgets.dart';
 
@@ -10,6 +9,7 @@ import '../util/detached.dart';
 import 'carbon_code_style.dart';
 import 'carbon_diff_stat.dart';
 import 'carbon_empty_state.dart';
+import 'carbon_selection_menu.dart';
 import 'git_status_color.dart';
 import 'send_to_agent_comment.dart';
 import 'wheel_scroll.dart';
@@ -220,7 +220,7 @@ class _DiffViewerState extends State<DiffViewer> {
   /// The last non-empty selection, tracked from [SelectionArea.onSelectionChanged]
   /// — `SelectableRegionState` exposes no public getter for the live content,
   /// only the anchors/button-items the toolbar itself needs, so this is the
-  /// only way [_buildContextMenu]'s "Send to Agent" button can read what was
+  /// only way [_buildContextMenu]'s "Send to agent" button can read what was
   /// actually selected.
   SelectedContent? _lastSelection;
 
@@ -440,7 +440,7 @@ class _DiffViewerState extends State<DiffViewer> {
         // SelectionArea makes every line's code text (never the gutter/marker
         // columns — see [_buildGutter]/[_buildMarker]) selectable and
         // copyable, the same as a real editor. [_buildContextMenu] is what
-        // turns that into "Send to Agent": Flutter anchors the toolbar it
+        // turns that into "Send to agent": Flutter anchors the toolbar it
         // returns to the selection itself (the platform's own copy/paste
         // popup mechanism), so the action appears wherever the user actually
         // selected rather than at a fixed button elsewhere in the panel.
@@ -693,35 +693,34 @@ class _DiffViewerState extends State<DiffViewer> {
     );
   }
 
-  /// Adds "Send to Agent" to the platform's own selection toolbar rather than
-  /// floating a separate button: [selectableRegionState.contextMenuAnchors]
-  /// is the same anchor Copy/Select All render from, so the action shows up
-  /// exactly where the user made the selection instead of a fixed spot
-  /// elsewhere in the panel — and disappears with the rest of the toolbar
-  /// once they tap elsewhere, the same as any other selection action.
+  /// Adds "Send to agent" to the selection menu rather than floating a
+  /// separate button: the menu opens from the same anchors Copy/Select all
+  /// use, so the action shows up exactly where the user made the selection
+  /// instead of a fixed spot elsewhere in the panel — and disappears with the
+  /// rest of the menu once they tap elsewhere, the same as any other selection
+  /// action.
   Widget _buildContextMenu(
     BuildContext context,
     SelectableRegionState selectableRegionState,
   ) {
-    final buttonItems = <ContextMenuButtonItem>[
-      ...selectableRegionState.contextMenuButtonItems,
-      ContextMenuButtonItem(
-        label: 'Send to Agent',
-        onPressed: () {
-          final text = _lastSelection?.plainText;
-          selectableRegionState.hideToolbar();
-          if (text == null || text.trim().isEmpty) return;
-          detached(
-            'DiffViewer',
-            'send selection to agent',
-            () => _sendSelectionToAgent(text),
-          );
-        },
-      ),
-    ];
-    return AdaptiveTextSelectionToolbar.buttonItems(
-      anchors: selectableRegionState.contextMenuAnchors,
-      buttonItems: buttonItems,
+    return CarbonSelectionMenu.region(
+      host: this.context,
+      state: selectableRegionState,
+      extraItems: [
+        ContextMenuButtonItem(
+          label: 'Send to agent',
+          onPressed: () {
+            final text = _lastSelection?.plainText;
+            selectableRegionState.hideToolbar();
+            if (text == null || text.trim().isEmpty) return;
+            detached(
+              'DiffViewer',
+              'send selection to agent',
+              () => _sendSelectionToAgent(text),
+            );
+          },
+        ),
+      ],
     );
   }
 

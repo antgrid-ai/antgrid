@@ -10,6 +10,8 @@ import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/widgets/carbon_code_style.dart';
 import 'package:antgrid/widgets/command_output_overlay.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -306,6 +308,45 @@ void main() {
       expect(abWidgetsInScope(tester), isEmpty);
     });
   }
+
+  testWidgets('output selection keeps Carbon colours and one SelectionArea', (
+    tester,
+  ) async {
+    final controller = await _pumpOverlay(tester);
+    await _show(tester, controller, _state(CommandStatus.running, 'output'));
+
+    expect(find.byType(SelectionArea, skipOffstage: false), findsOneWidget);
+    expect(selectionStyleViolations(tester), isEmpty);
+  });
+
+  testWidgets('a secondary click opens the Carbon menu, not the platform '
+      'toolbar', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      final controller = await _pumpOverlay(tester);
+      await _show(
+        tester,
+        controller,
+        _state(CommandStatus.running, 'hello world'),
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.text('hello world', skipOffstage: false)),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Nothing is selected, so the platform's own rule offers no Copy.
+      expect(platformSelectionToolbars(), isEmpty);
+      expect(find.text('Select all'), findsOneWidget);
+      expect(find.byType(SelectionArea, skipOffstage: false), findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   test('sending trimmed output tells the agent it was trimmed', () {
     final trimmed = _lines(40, blockChars: 32, maxChars: 128);

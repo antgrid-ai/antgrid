@@ -176,7 +176,7 @@ class _RichComposerState extends State<RichComposer> {
           data: TextSelectionThemeData(
             cursorColor: c.textPrimary,
             selectionColor: c.highlight,
-            selectionHandleColor: c.interactive,
+            selectionHandleColor: c.textPrimary,
           ),
           child: FleatherTheme(
             data: buildComposerTheme(context),

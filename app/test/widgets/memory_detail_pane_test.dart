@@ -5,11 +5,13 @@ import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/widgets/memory/memory_detail_pane.dart';
 import 'package:antgrid/widgets/memory/memory_record_details.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/toast_host.dart';
 
@@ -179,6 +181,28 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('selecting the content opens the Carbon menu, not the platform '
+      'toolbar', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    try {
+      await pumpPane(tester);
+      final content = find.text(
+        'Delete app/build/windows after a failed CMake configure.',
+      );
+
+      await tester.longPress(content);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(platformSelectionToolbars(), isEmpty);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(selectionStyleViolations(tester), isEmpty);
+      expect(content, findsOneWidget);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   testWidgets('tags show kind, scope and lifecycle', (tester) async {
     await pumpPane(tester);

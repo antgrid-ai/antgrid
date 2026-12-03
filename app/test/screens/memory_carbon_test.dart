@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/carbon_guard.dart';
 import '../helpers/toast_host.dart';
 
 const _machine = MemoryTarget.machine();
@@ -133,6 +134,7 @@ void main() {
       expect(find.text('Content of m1'), findsWidgets);
       expect(find.byType(AbCarbonScope), findsOneWidget);
       expect(_abWidgetsInScope(tester), isEmpty);
+      expect(selectionStyleViolations(tester), isEmpty);
     });
   }
 

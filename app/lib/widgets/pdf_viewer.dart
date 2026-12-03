@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart'
+    show TextSelectionThemeData, Theme;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfrx/pdfrx.dart';
@@ -10,6 +12,7 @@ import '../providers/ui_attention_providers.dart';
 import '../providers/value_controller.dart';
 import '../util/detached.dart';
 import '../util/external_url.dart';
+import 'carbon_selection_menu.dart';
 import 'pdf_scrollbar.dart';
 import 'viewer_header.dart';
 import 'viewer_support.dart';
@@ -51,9 +54,58 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
         linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _onLinkTap),
         viewerOverlayBuilder: _overlay,
         errorBannerBuilder: _errorBanner,
+        buildContextMenu: _buildContextMenu,
       );
     }
     return _params!;
+  }
+
+  // The same two actions pdfrx's own menu offers, drawn as a Carbon menu in
+  // this viewer's scope rather than in the root overlay's Material one.
+  Widget? _buildContextMenu(
+    BuildContext context,
+    PdfViewerContextMenuBuilderParams params,
+  ) {
+    final selection = params.textSelectionDelegate;
+    final items = [
+      if (params.isTextSelectionEnabled &&
+          selection.isCopyAllowed &&
+          selection.hasSelectedText)
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.copy,
+          onPressed: () {
+            detached('FilePdfViewer', 'copy selection', () async {
+              await selection.copyTextSelection();
+            });
+            params.dismissContextMenu();
+          },
+        ),
+      if (params.isTextSelectionEnabled && !selection.isSelectingAllText)
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.selectAll,
+          onPressed: () {
+            detached('FilePdfViewer', 'select all text', () async {
+              await selection.selectAllText();
+            });
+          },
+        ),
+    ];
+    if (items.isEmpty) return null;
+    // pdfrx gives the anchors in the viewer's local coordinates; the menu
+    // opens in the root overlay, which wants global ones.
+    final box = context.findRenderObject() as RenderBox?;
+    Offset toGlobal(Offset local) =>
+        box != null && box.attached ? box.localToGlobal(local) : local;
+    final anchorB = params.anchorB;
+    return CarbonSelectionMenu(
+      host: this.context,
+      anchors: TextSelectionToolbarAnchors(
+        primaryAnchor: toGlobal(params.anchorA),
+        secondaryAnchor: anchorB == null ? null : toGlobal(anchorB),
+      ),
+      items: items,
+      onDismissed: params.dismissContextMenu,
+    );
   }
 
   @override
@@ -136,7 +188,8 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
 
   @override
   Widget build(BuildContext context) {
-    final background = CarbonTheme.of(context).colors.background;
+    final colors = CarbonTheme.of(context).colors;
+    final background = colors.background;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -150,11 +203,24 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
                   ? const ViewerErrorNotice(
                       message: "Couldn't render this PDF",
                     )
-                  : PdfViewer.data(
-                      bytes,
-                      sourceName: widget.content.path,
-                      controller: _controller,
-                      params: _paramsFor(background),
+                  // pdfrx paints its selection over the page bitmap and reads
+                  // this theme first, so Carbon's opaque highlight would erase
+                  // the text it selects. The page is white paper in both
+                  // themes, so the wash is the interactive blue, translucent.
+                  : Theme(
+                      data: Theme.of(context).copyWith(
+                        textSelectionTheme: TextSelectionThemeData(
+                          selectionColor: colors.interactive.withValues(
+                            alpha: 0.3,
+                          ),
+                        ),
+                      ),
+                      child: PdfViewer.data(
+                        bytes,
+                        sourceName: widget.content.path,
+                        controller: _controller,
+                        params: _paramsFor(background),
+                      ),
                     ),
             ),
           ),
