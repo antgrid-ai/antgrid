@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show SelectionArea;
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart' show AssetBundle, rootBundle;
 import 'package:flutter/widgets.dart';
 
@@ -182,17 +183,36 @@ class _NoticeAccordion extends StatelessWidget {
     final style = theme.typography.code.copyWith(
       color: theme.colors.textPrimary,
     );
-    return CarbonAccordion(
-      size: CarbonAccordionSize.large,
-      children: [
-        for (var i = 0; i < notices.length; i++)
-          CarbonAccordionItem(
-            key: ValueKey<String>(notices[i].title),
-            initiallyOpen: i == 0,
-            title: Text(notices[i].title),
-            child: Text(notices[i].text, style: style),
-          ),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Carbon leaves the last quarter of accordion content empty. The
+        // notices are hard-wrapped near 72 columns, so in that column nearly
+        // every line spills a short tail onto a line of its own. The text
+        // spans the item instead, keeping Carbon's start inset at both ends
+        // and running over the end padding, inside the item's own clip.
+        final textWidth = math.max(
+          0.0,
+          constraints.maxWidth - 2 * CarbonSpacing.spacing05,
+        );
+        return CarbonAccordion(
+          size: CarbonAccordionSize.large,
+          children: [
+            for (var i = 0; i < notices.length; i++)
+              CarbonAccordionItem(
+                key: ValueKey<String>(notices[i].title),
+                initiallyOpen: i == 0,
+                title: Text(notices[i].title),
+                child: OverflowBox(
+                  alignment: AlignmentDirectional.topStart,
+                  fit: OverflowBoxFit.deferToChild,
+                  minWidth: textWidth,
+                  maxWidth: textWidth,
+                  child: Text(notices[i].text, style: style),
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

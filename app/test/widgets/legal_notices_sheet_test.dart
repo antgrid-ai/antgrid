@@ -5,6 +5,7 @@ import 'package:antgrid/widgets/settings/legal_notices_sheet.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/carbon_guard.dart';
@@ -151,6 +152,73 @@ void main() {
     final iconSize = CarbonTheme.of(tester.element(chevron)).iconSize;
     expect(tester.getSize(chevron), Size.square(iconSize));
   });
+
+  testWidgets('notice text spans the item with a 16px inset at both ends', (
+    tester,
+  ) async {
+    await _pumpHost(tester, load: _loadNotices);
+
+    final item = tester.getRect(find.byType(CarbonAccordionItem).first);
+    final paragraph = find.text(_mplText);
+    final box = tester.renderObject<RenderBox>(paragraph);
+    expect(box.constraints.maxWidth, item.width - 2 * CarbonSpacing.spacing05);
+    expect(
+      tester.getTopLeft(paragraph).dx,
+      item.left + CarbonSpacing.spacing05,
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('text past the accordion\'s own content column still selects '
+      'and copies', (tester) async {
+    // No break opportunity, so the first line fills the whole text width.
+    final longLine = '0123456789' * 40;
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await _pumpHost(
+      tester,
+      load: () async => [LegalNotice(title: 'Long', text: longLine)],
+    );
+
+    final item = tester.getRect(find.byType(CarbonAccordionItem).first);
+    final y = tester.getTopLeft(find.text(longLine)).dy + 4;
+    // Both ends sit beyond 75% of the item, where Carbon's own column ends.
+    final drag = await tester.startGesture(
+      Offset(item.left + item.width * 0.92, y),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump();
+    await drag.moveTo(Offset(item.left + item.width * 0.8, y));
+    await tester.pump();
+    await drag.up();
+    await tester.pump();
+    final click = await tester.startGesture(
+      Offset(item.left + item.width * 0.86, y),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await click.up();
+    await _settle(tester);
+    await tester.tap(find.text('Copy'));
+    await tester.pump();
+
+    expect(copied, isNotNull);
+    expect(copied, isNotEmpty);
+    expect(longLine, contains(copied!));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
   testWidgets('the loader runs once across a MediaQuery change', (
     tester,
