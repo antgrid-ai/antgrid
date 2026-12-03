@@ -19,6 +19,7 @@ import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/screens/app_shell.dart';
 import 'package:antgrid/screens/workspace_shell.dart';
+import 'package:antgrid/widgets/agent_panel.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/projects_drawer.dart';
 import 'package:antgrid/widgets/resizable_pane.dart';
@@ -322,26 +323,46 @@ void main() {
       await pumpMidnightApp(tester, tabletEnv);
       await _pickView(tester, 'Git');
 
-      // The agent pane stays mounted at zero width in this state (see
-      // WorkspaceShell._buildTabletTouch), so its strip reports an overflow
-      // nobody can see.
-      final reportError = FlutterError.onError;
-      FlutterError.onError = (details) {
-        final text = details.toDiagnosticsNode().toStringDeep();
-        if (!(text.contains('overflowed') && text.contains('agent_panel.dart'))) {
-          reportError?.call(details);
-        }
-      };
-      try {
-        tester
-            .widget<WorkspacePanel>(find.byType(WorkspacePanel))
-            .onToggleExpand!();
-        await _settle(tester);
+      tester.widget<WorkspacePanel>(find.byType(WorkspacePanel)).onToggleExpand!();
+      await _settle(tester);
 
-        expect(paneDecoration(tester).border, isNull);
-      } finally {
-        FlutterError.onError = reportError;
+      expect(paneDecoration(tester).border, isNull);
+    });
+
+    testShell('an expanded pane covers the agent without squeezing its bar', (
+      tester,
+    ) async {
+      await pumpMidnightApp(tester, tabletEnv);
+      await _pickView(tester, 'Git');
+      final besidePane = tester.getSize(find.byType(AgentBar)).width;
+      final agent = tester.element(find.byType(AgentPanel));
+
+      tester.widget<WorkspacePanel>(find.byType(WorkspacePanel)).onToggleExpand!();
+      await _settle(tester);
+
+      // Any overflow in the squeezed bar would already have failed the test.
+      expect(tester.getSize(find.byType(AgentBar)).width, besidePane);
+      expect(tester.element(find.byType(AgentPanel)), same(agent));
+    });
+
+    testShell('a closing sidebar never pushes the agent bar off a narrow '
+        'tablet', (tester) async {
+      const narrow = ShellEnv('narrow tablet', Size(820, 1180), TargetPlatform.android);
+      await pumpMidnightApp(tester, narrow);
+      await _settle(tester);
+      expect(tester.getTopLeft(find.byType(ProjectsDrawer)).dx, 0);
+
+      // A leftward fling on the sidebar's half closes it.
+      await tester.flingFrom(const Offset(150, 600), const Offset(-250, 0), 1200);
+      for (var frame = 0; frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(
+          tester.getRect(find.byType(AgentBar)).right,
+          lessThanOrEqualTo(narrow.size.width),
+          reason: 'frame $frame',
+        );
       }
+      expect(tester.getTopLeft(find.byType(AgentBar)).dx, 0);
     });
   });
 

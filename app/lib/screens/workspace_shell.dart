@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart'
@@ -1634,6 +1635,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // desktop's own behaviour in that mode.
     _tabletContextPaneAvailable = surfaceChild == null;
     final showContextPane = _tabletContextPaneVisible;
+    final agentFloor = _tabletAgentFloorWidth(context);
+    // Built once, outside the LayoutBuilder below: the same instance on every
+    // animation frame lets the element skip rebuilding the agent's subtree.
+    final agent = surfaceChild ?? _agentPanel();
     return BackHandler(
       priority: BackPriority.drawer,
       onBack: _closeTabletDrawers,
@@ -1699,8 +1704,24 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                   // the whole screen). Nothing here has to think about
                   // [WorkspaceMenuButton]'s popup: the rail is already down for
                   // as long as any view is on screen, whatever width this pane
-                  // is squeezed to — see [_syncMenuToContextPane].
-                  child: surfaceChild ?? _agentPanel(),
+                  // is squeezed to — see [_syncMenuToContextPane]. Below
+                  // [_tabletAgentFloorWidth] it keeps that width and is
+                  // clipped to its slot rather than squeezed; the wrappers
+                  // stay in place at every width for the same tree-shape
+                  // reason.
+                  child: ClipRect(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = math.max(constraints.maxWidth, agentFloor);
+                        return OverflowBox(
+                          alignment: Alignment.topLeft,
+                          minWidth: width,
+                          maxWidth: width,
+                          child: agent,
+                        );
+                      },
+                    ),
+                  ),
                 ),
                 Positioned(
                   top: 0,
@@ -1898,6 +1919,19 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     return width / 4;
   }
 
+  /// The narrowest the touch tablet's agent pane is ever laid out: its slot
+  /// beside the open sidebar and the unexpanded context pane, the least it
+  /// gets while visible. An expanded pane squeezes the slot to nothing, and
+  /// [AgentBar]'s fixed-size controls overflow below their own width; holding
+  /// the layout here instead leaves the agent intact under the pane that
+  /// covers it. The sidebar counts whether or not it is open: the flag flips
+  /// at the start of its slide, and a floor following it would outgrow the
+  /// slot mid-slide and clip a visible agent.
+  double _tabletAgentFloorWidth(BuildContext context) {
+    final width = _tabletAvailableWidth(context);
+    return math.max(0.0, width - kDrawerTouchPaneWidth - width / 4);
+  }
+
   /// The Stack's actual width in [_buildTabletTouch] — screen width minus the
   /// SIDES the ancestor [SafeArea] (`build()`, above this route) pads away,
   /// notably a landscape phone's camera cutout. [MediaQuery.sizeOf] alone is
@@ -1928,9 +1962,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// already shut before this shell mounted, both stay shut.
   ///
   /// A squeezed pane — [_tabletContextPanelExpanded] over an open
-  /// [_tabletEndDrawerOpen], leaving the agent pane (and with it the button's
-  /// [CompositedTransformTarget] in its [AgentBar]) at zero width for the
-  /// right-anchored popup to hang off — is one shape of an already-OPEN pane,
+  /// [_tabletEndDrawerOpen], clipping the agent pane (and with it the button's
+  /// [CompositedTransformTarget] in its [AgentBar]) out of sight under the
+  /// pane, with nothing visible for the right-anchored popup to hang off — is
+  /// one shape of an already-OPEN pane,
   /// so the auto-hide has normally taken the rail down long before the squeeze
   /// arrives. The gap is a rail the user reopened by hand OVER an open pane:
   /// the pane never changes state, so nothing here fires to take it down again.
