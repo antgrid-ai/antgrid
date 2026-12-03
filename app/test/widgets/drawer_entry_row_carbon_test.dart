@@ -108,7 +108,11 @@ void main() {
   List<Override> machineOverrides(
     SupervisorStatus status, {
     bool conflict = false,
+    bool? peerOnline,
   }) => [
+    machinePeerOnlineProvider(
+      _machineUuid,
+    ).overrideWith((_) => Stream.value(peerOnline)),
     projectStatusProvider(
       _machineUuid,
     ).overrideWith((_) => Stream.value(const ProjectStatus.empty())),
@@ -142,20 +146,36 @@ void main() {
     });
 
     final cases =
-        <({String name, SupervisorStatus status, DrawerLiveness live})>[
+        <
+          ({
+            String name,
+            SupervisorStatus status,
+            bool? peerOnline,
+            DrawerLiveness live,
+          })
+        >[
           (
             name: 'online',
             status: const Connected(),
+            peerOnline: true,
             live: DrawerLiveness.connected,
           ),
           (
             name: 'connecting',
             status: const Climbing(ConnRung.coords),
+            peerOnline: true,
             live: DrawerLiveness.connecting,
+          ),
+          (
+            name: 'still dialling a machine the relay says is gone',
+            status: const Climbing(ConnRung.coords),
+            peerOnline: false,
+            live: DrawerLiveness.offline,
           ),
           (
             name: 'blocked',
             status: const Blocked(BlockReason.handshakeFailing),
+            peerOnline: false,
             live: DrawerLiveness.failed,
           ),
         ];
@@ -166,7 +186,7 @@ void main() {
         await pump(
           tester,
           MachineDrawerHeaderRow(_machine()),
-          overrides: machineOverrides(c.status),
+          overrides: machineOverrides(c.status, peerOnline: c.peerOnline),
         );
         expect(find.text(_machineName), findsOneWidget);
         expect(abWidgetsInScope(tester), isEmpty);

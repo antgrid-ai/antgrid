@@ -29,6 +29,7 @@ import '../providers/new_session_action.dart';
 import '../providers/new_session_picker.dart';
 import '../providers/providers.dart';
 import '../providers/sessions.dart';
+import '../providers/supervisor_status.dart';
 import '../services/control_plane_client.dart';
 import '../util/ab_log.dart';
 import '../util/detached.dart';
@@ -688,6 +689,12 @@ class _MachineProjects extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final stateAsync = ref.watch(controlPlaneStateProvider(machineUuid));
+    // The plane loads for as long as the dial climbs, up to 90 s against a
+    // machine the relay already says is gone.
+    if (stateAsync.isLoading &&
+        ref.watch(machineKnownOfflineProvider(machineUuid))) {
+      return _machineHint(context, 'Machine offline');
+    }
     // Everything here stands in for the machine's PROJECT rows, which sit at
     // the panel's own inset like a local project — not at session depth.
     return stateAsync.when(

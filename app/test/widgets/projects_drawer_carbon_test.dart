@@ -146,7 +146,11 @@ void main() {
     await stores.recentAgentsStore.upsert(_machine());
   }
 
-  List<Override> populated() => [
+  List<Override> populated({
+    SupervisorStatus status = const Connected(),
+    bool? peerOnline = true,
+    Stream<ControlPlaneState>? plane,
+  }) => [
     ...stores.overrides,
     currentUserProvider.overrideWith((_) async => null),
     accountAgentsProvider.overrideWith((_) async => <InventoryAgent>[]),
@@ -159,9 +163,14 @@ void main() {
     ),
     supervisorStatusProvider(
       _machineUuid,
-    ).overrideWith((_) => Stream.value(const Connected())),
+    ).overrideWith((_) => Stream.value(status)),
+    machinePeerOnlineProvider(
+      _machineUuid,
+    ).overrideWith((_) => Stream.value(peerOnline)),
     controlPlaneStateProvider(_machineUuid).overrideWith(
-      (_) => Stream.value(
+      (_) =>
+          plane ??
+          Stream.value(
         const ControlPlaneState(
           projects: [
             AdvertisedProject(
@@ -191,6 +200,27 @@ void main() {
     await tester.tap(find.text(_machineName));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a machine the relay says is gone reads offline while its dial '
+      'still climbs', (tester) async {
+    _useTallView(tester);
+    await seed();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: populated(
+          status: const Climbing(ConnRung.coords),
+          peerOnline: false,
+          plane: const Stream<ControlPlaneState>.empty(),
+        ),
+        child: const MaterialApp(home: Scaffold(body: ProjectsDrawer())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_machineName));
+    await tester.pumpAndSettle();
+    expect(find.text('Machine offline'), findsOneWidget);
+    expect(find.text('Loading projects…'), findsNothing);
+  });
 
   for (final platform in [TargetPlatform.windows, TargetPlatform.iOS]) {
     testWidgets('${platform.name}: one Carbon scope and no Ab widget inside '

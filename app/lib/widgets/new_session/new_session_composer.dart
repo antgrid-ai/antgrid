@@ -304,7 +304,9 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     customCmd: ref.read(newSessionCustomCmdProvider),
     isolated: ref.read(newSessionIsolatedProvider),
     isolationReady: ref.read(newSessionIsolationReadyProvider),
-    agentMissing: ref.read(newSessionNeedsAgentSetupProvider),
+    agentMissing:
+        ref.read(newSessionNeedsAgentSetupProvider) ||
+        ref.read(newSessionRemoteWaitingProvider),
   );
 
   /// The reason [_reportAbort] last consumed. The abort reason is consume-once
@@ -585,6 +587,9 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     final starting = progress != null;
     final agentMissing = ref.watch(newSessionNeedsAgentSetupProvider);
     if (agentMissing) return const NewSessionAgentSetup();
+    // A remote machine that has not reported its agents has nothing to start
+    // yet; the status above the composer says why.
+    final remoteWaiting = ref.watch(newSessionRemoteWaitingProvider);
     // Reactive form of `_canStart`, built from the values already watched
     // above so the button reacts to every one of them; both go through
     // [newSessionCanStart] so the watch and read paths stay in lockstep.
@@ -595,7 +600,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       customCmd: customCmd,
       isolated: isolated,
       isolationReady: isolationReady,
-      agentMissing: agentMissing,
+      agentMissing: agentMissing || remoteWaiting,
     );
 
     final t = CarbonTheme.of(context);

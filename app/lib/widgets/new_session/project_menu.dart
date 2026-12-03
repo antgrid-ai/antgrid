@@ -6,6 +6,7 @@ import '../../providers/control_plane.dart';
 import '../../providers/demo_mode.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/now_ticker.dart';
+import '../../providers/supervisor_status.dart';
 import '../../util/relative_time.dart';
 import '../ab_status_helpers.dart' show emptyAdvertHint;
 import 'context_picker.dart';
@@ -142,7 +143,13 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
         label: source.label,
         children: [
           if (cp.isLoading && rows.isEmpty)
-            const CarbonMenuItem(label: 'Connecting…')
+            CarbonMenuItem(
+              // Loading lasts as long as the dial climbs, up to 90 s against a
+              // machine the relay already says is gone.
+              label: ref.watch(machineKnownOfflineProvider(uuid))
+                  ? 'Machine offline'
+                  : 'Connecting…',
+            )
           // Error BEFORE the advert's tri-state: Riverpod retains the previous
           // value alongside an error, and a stale advert must not claim the
           // switch is off (or the catalog empty) for a machine that is

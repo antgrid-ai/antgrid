@@ -19,6 +19,7 @@ import '../recent_sessions/recent_sessions_summary.dart';
 import '../recent_sessions/recent_sessions_tab.dart';
 import '../session_search_modal.dart';
 import 'new_session_composer.dart';
+import 'new_session_remote_status.dart';
 import 'picker_sources.dart';
 import 'remote_access_nudge_banner.dart';
 import 'worktree_setup_nudge.dart';
@@ -210,9 +211,17 @@ class NewSessionContent extends ConsumerWidget {
                                             CarbonSpacing.spacing05,
                                             0,
                                           ),
-                                    child: NewSessionComposer(
-                                      onOpenFolder: () =>
-                                          _addProject(context, ref),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        const NewSessionRemoteStatus(),
+                                        NewSessionComposer(
+                                          onOpenFolder: () =>
+                                              _addProject(context, ref),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),

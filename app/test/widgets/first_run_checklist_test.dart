@@ -232,6 +232,7 @@ void main() {
       ),
       findsOneWidget,
     );
+    expect(abWidgetsInScope(tester), isEmpty);
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -272,6 +273,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('No coding agent found'), findsNothing);
+      expect(abWidgetsInScope(tester), isEmpty);
       await tester.tap(find.text('Retry'));
       await tester.pump();
       await tester.pump();

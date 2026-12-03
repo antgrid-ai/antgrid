@@ -9,7 +9,6 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/widgets/ab_button.dart';
 import 'package:antgrid/widgets/docked_column.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/design/widgets/ab_agent_mark.dart';
@@ -229,7 +228,9 @@ Future<Completer<Map<String, String?>?>> _mountPending(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  // Bounded pumps: the checking spinner never settles.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
   return detection;
 }
 
@@ -418,8 +419,10 @@ void main() {
       await tester.enterText(command, '   ');
       expect(
         tester
-            .widget<AbButton>(find.widgetWithText(AbButton, 'Use this command'))
-            .onTap,
+            .widget<CarbonButton>(
+              find.widgetWithText(CarbonButton, 'Use this command'),
+            )
+            .onPressed,
         isNull,
       );
       await tester.enterText(command, '/opt/agents/my-agent');
@@ -470,7 +473,9 @@ void main() {
         const AsyncData({}),
       ]) {
         container.read(_toolsDriver.notifier).set(state);
-        await tester.pumpAndSettle();
+        // Bounded pumps: the checking spinner never settles.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
         expect(_promptField, findsNothing);
         expect(container.read(newSessionPromptProvider), 'Keep my draft');
         expect(container.read(selectedTargetProjectProvider), _project);

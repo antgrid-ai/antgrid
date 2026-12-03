@@ -41,3 +41,35 @@ final centralControlConflictProvider = StreamProvider.autoDispose
       }
       yield* conn.centralConflictStream;
     });
+
+/// Whether the relay sees [bareDeviceUuid]'s machine (see
+/// [MachineConnection.peerOnlineStream]); null when nothing has been dialed for
+/// it or our own central socket is not admitted. `peek` only, never dials.
+final machinePeerOnlineProvider = StreamProvider.autoDispose
+    .family<bool?, String>((ref, bareDeviceUuid) async* {
+      ref.watch(relayConnectionChangesProvider);
+      final conn = ref
+          .read(relayConnectionManagerProvider)
+          .peek(bareDeviceUuid);
+      if (conn == null) {
+        yield null;
+        return;
+      }
+      yield* conn.peerOnlineStream;
+    });
+
+/// The relay reports [bareDeviceUuid]'s machine gone while no native session
+/// is up. The native dial never settles against an unreachable machine (it
+/// climbs until awaitSession's 90 s timeout and then keeps climbing), so this
+/// is every surface's earlier answer to "is it offline". A machine that has
+/// only just gone to sleep stays false until the relay's liveness check drops
+/// it.
+final machineKnownOfflineProvider = Provider.autoDispose.family<bool, String>((
+  ref,
+  bareDeviceUuid,
+) {
+  if (ref.watch(supervisorStatusProvider(bareDeviceUuid)).value is Connected) {
+    return false;
+  }
+  return ref.watch(machinePeerOnlineProvider(bareDeviceUuid)).value == false;
+});

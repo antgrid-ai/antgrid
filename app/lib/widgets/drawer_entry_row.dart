@@ -1389,6 +1389,11 @@ class _MachineOnlineMark extends ConsumerWidget {
     }
     final status = ref.watch(supervisorStatusProvider(machineUuid)).value;
     if (status == null) return _livenessCell(context);
+    // A ladder climbing toward a machine the relay says is gone would pulse
+    // "connecting" for as long as the machine stays away.
+    final absent =
+        status is Climbing &&
+        ref.watch(machineKnownOfflineProvider(machineUuid));
     final t = CarbonTheme.of(context);
     // Stated as a switch over the sealed type, so a fifth [SupervisorStatus]
     // has to opt in here rather than inherit a look nothing chose. Only a
@@ -1397,6 +1402,7 @@ class _MachineOnlineMark extends ConsumerWidget {
     // unblock input clears it.
     final liveness = switch (status) {
       Connected() => DrawerLiveness.connected,
+      Climbing() when absent => DrawerLiveness.offline,
       Climbing() => DrawerLiveness.connecting,
       Blocked() => DrawerLiveness.failed,
       Released() => DrawerLiveness.offline,
@@ -1404,7 +1410,7 @@ class _MachineOnlineMark extends ConsumerWidget {
     // Colour is this mark's only visual channel, and it is the drawer's sole
     // report that a machine is unreachable, so the ladder's own label carries
     // it to anyone who cannot use hue.
-    final (_, label) = connectionDisplayInfo(status);
+    final label = absent ? 'Offline' : connectionDisplayInfo(status).$2;
     return _livenessCell(
       context,
       child: CarbonLivenessDot(

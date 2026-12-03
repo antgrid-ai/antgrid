@@ -4,10 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:antgrid/connection/supervisor_state.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/providers/control_plane.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
+import 'package:antgrid/providers/supervisor_status.dart';
 import 'package:antgrid/services/control_plane_client.dart';
 import 'package:antgrid/widgets/ab_status_helpers.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
@@ -164,6 +166,41 @@ void main() {
     await tester.pump();
 
     expect(find.text('Connecting…'), findsOneWidget);
+  });
+
+  testWidgets('remote menu says offline while a gone machine is still dialled', (
+    tester,
+  ) async {
+    final controller = StreamController<ControlPlaneState>();
+    addTearDown(controller.close);
+
+    await tester.pumpWidget(
+      _host(
+        sources: const [_remoteSource],
+        extraOverrides: [
+          controlPlaneStateProvider(
+            'u1',
+          ).overrideWith((ref) => controller.stream),
+          supervisorStatusProvider(
+            'u1',
+          ).overrideWith((_) => Stream.value(const Climbing(ConnRung.coords))),
+          machinePeerOnlineProvider(
+            'u1',
+          ).overrideWith((_) => Stream.value(false)),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(ProjectChip));
+    // A third frame: the offline verdict derives from two streams, which
+    // only start once the open menu watches it.
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Machine offline'), findsOneWidget);
+    expect(find.text('Connecting…'), findsNothing);
   });
 
   testWidgets(
