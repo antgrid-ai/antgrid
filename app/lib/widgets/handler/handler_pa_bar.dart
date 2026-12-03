@@ -34,7 +34,7 @@ final handlerBacklogOpenerProvider =
 /// `Item 2/4: Running integration tests`.
 ///
 /// Deliberately the detail half alone. The state itself is
-/// [handlerSessionStatusWord]'s, which is the vocabulary every other Handler
+/// [handlerSessionStatusTone]'s, which is the vocabulary every other Handler
 /// surface reports a session with — a bar that phrased its own would be the
 /// second wording of one state, and one state described two ways reads as two
 /// sessions. Null where the state word is the whole answer, which is a park

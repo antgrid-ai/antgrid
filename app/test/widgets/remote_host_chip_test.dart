@@ -1,7 +1,6 @@
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/widgets/remote_host_chip.dart';
 import 'package:antgrid/design/widgets/ab_icon.dart';
-import 'package:antgrid/design/widgets/ab_tooltip.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -132,7 +131,6 @@ void main() {
     expect(tag.label, 'box');
     expect(tag.onPressed, isNull);
     expect(find.byType(AbIcon), findsNothing);
-    expect(find.byType(AbTooltip), findsNothing);
   });
 
   testWidgets('an empty name degrades to "Remote host"', (tester) async {

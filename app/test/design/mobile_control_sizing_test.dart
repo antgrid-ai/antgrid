@@ -9,9 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_segmented.dart';
 import 'package:antgrid/design/widgets/ab_text_field.dart';
-import 'package:antgrid/design/widgets/ab_search_field.dart';
 import 'package:antgrid/models/command_models.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/agent_transport.dart';
@@ -155,14 +153,7 @@ void main() {
           ),
           child: const SizedBox(
             width: 280,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AbTextField(key: Key('plain')),
-                SizedBox(height: 8),
-                AbSearchField(key: Key('search')),
-              ],
-            ),
+            child: AbTextField(key: Key('plain')),
           ),
         ),
       );
@@ -174,7 +165,7 @@ void main() {
       _phone(tester, width: 320);
       for (final scale in [1.0, 1.5, 2.0]) {
         await pumpFields(tester, scale);
-        for (final key in const [Key('plain'), Key('search')]) {
+        for (final key in const [Key('plain')]) {
           final box = tester.getSize(find.byKey(key));
           expect(
             box.height,
@@ -205,47 +196,6 @@ void main() {
     testWidgets('desktop: defaults are unchanged', (tester) async {
       await pumpFields(tester, 1.0);
       expect(tester.getSize(find.byKey(const Key('plain'))).height, 32);
-      expect(
-        tester.getSize(find.byKey(const Key('search'))).height,
-        AbTokens.rowHeightMd,
-      );
-    }, variant: _windows);
-  });
-
-  group('segmented cells', () {
-    Future<void> pumpSeg(WidgetTester tester) => pumpAntgrid(
-      tester,
-      MediaQuery(
-        data: MediaQueryData(size: tester.view.physicalSize),
-        child: AbSegmented<int>(
-          segments: const [
-            AbSegment(value: 1, label: 'Schedules'),
-            AbSegment(value: 2, label: 'Runs'),
-          ],
-          selected: 1,
-          onSelect: (_) {},
-        ),
-      ),
-    );
-
-    Size cell(WidgetTester tester) => tester.getSize(
-      find
-          .ancestor(
-            of: find.text('SCHEDULES'),
-            matching: find.byType(GestureDetector),
-          )
-          .first,
-    );
-
-    testWidgets('phone: each cell is at least 44 tall', (tester) async {
-      _phone(tester);
-      await pumpSeg(tester);
-      expect(cell(tester).height, greaterThanOrEqualTo(AbTokens.tapTargetMin));
-    }, variant: _android);
-
-    testWidgets('desktop: cells stay compact', (tester) async {
-      await pumpSeg(tester);
-      expect(cell(tester).height, lessThan(AbTokens.rowHeightMd));
     }, variant: _windows);
   });
 

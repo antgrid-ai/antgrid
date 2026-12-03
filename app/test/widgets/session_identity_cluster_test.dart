@@ -5,9 +5,6 @@
 import 'package:antgrid/demo/demo_identity.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_branch_pill.dart';
-import 'package:antgrid/design/widgets/ab_breadcrumb.dart';
-import 'package:antgrid/design/widgets/ab_tooltip.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -161,7 +158,6 @@ void main() {
 
       // Neither segment navigates, so nothing may be styled as a link.
       expect(find.byType(CarbonBreadcrumb), findsNothing);
-      expect(find.byType(AbBreadcrumb), findsNothing);
       for (final f in [project, session]) {
         expect(tester.widget<Text>(f).style!.decoration, isNot(TextDecoration.underline));
       }
@@ -226,7 +222,6 @@ void main() {
       await _settle(tester);
 
       expect(find.byType(CarbonTag), findsNothing);
-      expect(find.byType(AbBranchPill), findsNothing);
     });
 
     testWidgets('a long session name takes all the room a short project '
@@ -335,7 +330,6 @@ void main() {
 
       expect(label(tester), 'main ↓2 ↑1');
       expect(find.text('main ↓2 ↑1'), findsOneWidget);
-      expect(find.byType(AbBranchPill), findsNothing);
     });
 
     testWidgets('shows an arrow only for a non-zero count', (tester) async {
@@ -504,7 +498,6 @@ void main() {
         find.ancestor(of: mark, matching: find.byType(CarbonTooltip)),
         findsOneWidget,
       );
-      expect(find.byType(AbTooltip), findsNothing);
       expect(find.byType(CarbonWorkStatusDot), findsOneWidget);
 
       // The dot hangs off the mark's corner rather than sitting beside it.

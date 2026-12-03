@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:antgrid/design/widgets/ab_state_chip.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/services/devices_api.dart';
 import 'package:antgrid/design/ab_carbon.dart';
@@ -208,7 +207,6 @@ void main() {
   ) async {
     await _pump(tester, () async => _fakeClient(<String, int>{}));
 
-    expect(find.byType(AbStateChip), findsNothing);
     expect(tag(tester).label, 'Remote off');
     expect(tag(tester).color, CarbonTagColor.gray);
     expect(tag(tester).onPressed, isNotNull);

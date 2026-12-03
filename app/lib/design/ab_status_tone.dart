@@ -8,9 +8,8 @@ import 'ab_colors.dart';
 ///
 /// Two families live here. [neutral]/[info]/[success]/[warning]/[danger]/
 /// [unread]/[muted]/[disabled] are generic UI semantics (bright, and they shift per theme
-/// preset). [agentIdle]/[agentThinking]/[agentRunning]/[agentAttention] describe
-/// what an agent is *doing* and resolve to the warm theme-invariant `status*`
-/// palette.
+/// preset). [agentIdle] is an agent at rest and resolves to the warm
+/// theme-invariant `statusIdle`.
 ///
 /// The rule is narrow, and it is about REST, not about the whole family: an
 /// agent at rest — idle, stopped, finished — takes [agentIdle], never [success]
@@ -23,11 +22,6 @@ import 'ab_colors.dart';
 /// accent, pulsing), [warning] for "needs you", [danger] for a failure. Agent
 /// work status itself no longer maps through these tones: it renders as a
 /// Carbon indicator (`agentWorkStatusIndicatorKind`).
-///
-/// That leaves [agentThinking]/[agentRunning]/[agentAttention] used only by
-/// `AbAgentTab`, which is not currently mounted anywhere (the design gallery
-/// that once previewed it is gone). Prefer the generic tones for new agent
-/// surfaces; reach for these three only if the tab ships.
 enum AbStatusTone {
   neutral,
   info,
@@ -41,9 +35,6 @@ enum AbStatusTone {
   muted,
   disabled,
   agentIdle,
-  agentThinking,
-  agentRunning,
-  agentAttention,
 }
 
 extension AbStatusToneColor on AbStatusTone {
@@ -57,15 +48,12 @@ extension AbStatusToneColor on AbStatusTone {
       AbStatusTone.danger => palette.error,
       AbStatusTone.unread => palette.unread,
       AbStatusTone.muted => palette.textMuted,
-      // Every current consumer is a dot/glyph (AbStatusDot or a leading
+      // Every current consumer is a dot or glyph (a status dot or a leading
       // icon), never body text — iconMuted's 3:1 floor is the right bar, not
       // textDisabled's WCAG-exempt one. If a future consumer renders this
       // tone as readable text, it needs textMuted explicitly, not this tone.
       AbStatusTone.disabled => palette.iconMuted,
       AbStatusTone.agentIdle => palette.statusIdle,
-      AbStatusTone.agentThinking => palette.statusThinking,
-      AbStatusTone.agentRunning => palette.statusRunning,
-      AbStatusTone.agentAttention => palette.statusAttention,
     };
   }
 }

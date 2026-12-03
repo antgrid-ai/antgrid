@@ -2,7 +2,6 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../billing/pricing_visibility.dart';
-import '../../design/ab_colors.dart';
 import '../../models/handler_state.dart';
 
 /// The Handler surface's shared status vocabulary — the words and colours every
@@ -46,20 +45,6 @@ CarbonTagColor handlerToneTagColor(HandlerTone tone) => switch (tone) {
   HandlerTone.warning => CarbonTagColor.warmGray,
   HandlerTone.error => CarbonTagColor.red,
 };
-
-Color _abToneColor(AbColors p, HandlerTone tone) => switch (tone) {
-  HandlerTone.quiet => p.textMuted,
-  HandlerTone.secondary => p.textSecondary,
-  HandlerTone.accent => p.accent,
-  HandlerTone.success => p.success,
-  HandlerTone.warning => p.warning,
-  HandlerTone.error => p.error,
-};
-
-/// Palette for one backlog item's status word, on a surface still painted by
-/// the Antgrid palette.
-Color handlerItemStatusColor(AbColors p, String status) =>
-    _abToneColor(p, handlerItemTone(status));
 
 /// The status an item carries until something happens to it, which on a fresh
 /// backlog is every row at once.
@@ -248,13 +233,6 @@ HandlerTone handlerRunStateTone(
   HandlerRunState.parked => HandlerTone.warning,
 };
 
-/// [handlerRunStateTone] on a surface still painted by the Antgrid palette.
-Color handlerRunStateColor(
-  AbColors p,
-  HandlerRunState state, {
-  bool asksOnly = false,
-}) => _abToneColor(p, handlerRunStateTone(state, asksOnly: asksOnly));
-
 /// The word one armed session is reported with on a surface that stays on
 /// screen, and the tone it is spoken in.
 ///
@@ -301,16 +279,6 @@ Color handlerRunStateColor(
       tone: HandlerTone.warning,
     ),
   };
-}
-
-/// [handlerSessionStatusTone] on a surface still painted by the Antgrid
-/// palette.
-({String label, Color tone}) handlerSessionStatusWord(
-  AbColors p,
-  HandlerSessionState session,
-) {
-  final word = handlerSessionStatusTone(session);
-  return (label: word.label, tone: _abToneColor(p, word.tone));
 }
 
 /// What a park is BLAMED on, in the words every surface that names one uses.

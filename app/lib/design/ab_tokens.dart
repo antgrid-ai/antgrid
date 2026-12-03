@@ -132,7 +132,7 @@ abstract final class AbTokens {
   static const drawerSessionIndent = drawerGutter + drawerIndentStep;
 
   /// Leading slot + gap for a SESSION row, tighter than [drawerLeadingSlot] +
-  /// [AbListRow.leadingGap].
+  /// the [space8] leading gap.
   ///
   /// A session's leading is a [dotSizeSm] status dot, not a glyph: the wider
   /// slot spends 20px of a 288px panel on six pixels of dot, and every pixel
