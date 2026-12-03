@@ -64,7 +64,7 @@ final _projectsButton = find.byWidgetPredicate(
 );
 
 const double _kScreenWidth = 1600;
-// Mirrors AbTokens.drawerPaneWidth and WorkspaceShellState's
+// Mirrors kDrawerTouchPaneWidth and WorkspaceShellState's
 // `_tabletContextPanelWidth` formula at this screen width — kept local
 // rather than importing, since the point is to pin the exact pane edges a
 // swipe has to land on to be "on the pane", the same way a user's finger
@@ -111,7 +111,7 @@ Future<ProviderContainer> _withTabletShell(
 
 /// Bounded pumps rather than `pumpAndSettle`: the shell always has something
 /// animating, so settling never terminates. Long enough to clear
-/// AbTokens.motionPane (220ms).
+/// the pane motion (CarbonMotion.moderate02, 240ms).
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
     await tester.pump(const Duration(milliseconds: 100));

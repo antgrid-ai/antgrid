@@ -1,11 +1,11 @@
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
-import '../design/ab_colors.dart';
-import '../design/ab_tokens.dart';
+import '../design/ab_carbon.dart';
 import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
 import '../providers/providers.dart';
@@ -13,6 +13,7 @@ import '../providers/ui_attention_providers.dart';
 import '../providers/visible_surface.dart';
 import '../services/app_settings_service.dart';
 import '../utils/platform_utils.dart';
+import '../widgets/drawer/drawer_metrics.dart';
 import '../widgets/new_session/new_session_content.dart';
 import '../widgets/projects_drawer.dart';
 import 'app_settings_screen.dart';
@@ -168,8 +169,23 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
     );
   }
 
+  // One unconditional scope at the root: a breakpoint-conditional wrapper would
+  // re-parent everything below it on a resize.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => AbCarbonScope(
+    child: Builder(
+      builder: (carbon) => ColoredBox(
+        color: CarbonTheme.of(carbon).colors.background,
+        child: _buildFrame(carbon),
+      ),
+    ),
+  );
+
+  /// [carbon] must sit below the [AbCarbonScope]; this State's own context sits
+  /// above it and would read Carbon White.
+  Widget _buildFrame(BuildContext carbon) {
+    final t = CarbonTheme.of(carbon);
+    final paneMotion = CarbonMotion.resolve(carbon, CarbonMotion.moderate02);
     final width = MediaQuery.sizeOf(context).width;
     final isMobile = width < kCompactBreakpoint;
     final surface = ref.watch(workbenchSurfaceProvider);
@@ -189,14 +205,16 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
         onBack: _closeDrawer,
         child: Scaffold(
           key: _scaffoldKey,
-          backgroundColor: context.antgrid.bgDeepest,
+          backgroundColor: t.colors.background,
+          drawerScrimColor: t.colors.overlay,
           // The fling below is the way in, and it works from anywhere; an edge
           // strip on top of it would only hand the OS back gesture something to
           // collide with.
           drawerEdgeDragWidth: 0,
           drawer: Drawer(
-            backgroundColor: context.antgrid.bgDeep,
-            width: 304,
+            backgroundColor: t.colors.background,
+            shape: const RoundedRectangleBorder(),
+            width: kDrawerTouchPaneWidth,
             child: SafeArea(child: const ProjectsDrawer()),
           ),
           body: SafeArea(
@@ -232,11 +250,11 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
         priority: BackPriority.drawer,
         onBack: _closeDrawer,
         child: Scaffold(
-          backgroundColor: context.antgrid.bgDeepest,
+          backgroundColor: t.colors.background,
           body: SafeArea(
             // RenderStack's own `clipBehavior` only clips when its LAYOUT-time
             // overflow check trips, and a closed sidebar's Positioned box
-            // (`left: 0, width: drawerPaneWidth`, fully inside the Stack)
+            // (`left: 0, width: kDrawerTouchPaneWidth`, fully inside the Stack)
             // never overflows at layout time — it only leaves those bounds via
             // the AnimatedSlide's paint-time FractionalTranslation, which
             // RenderStack's overflow check can't see. So Stack's "hardEdge"
@@ -265,10 +283,10 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
                       }
                     },
                     child: AnimatedPadding(
-                      duration: AbTokens.motionPane,
-                      curve: Curves.easeOut,
+                      duration: paneMotion,
+                      curve: CarbonMotion.standard,
                       padding: EdgeInsets.only(
-                        left: _tabletSidebarOpen ? AbTokens.drawerPaneWidth : 0,
+                        left: _tabletSidebarOpen ? kDrawerTouchPaneWidth : 0,
                       ),
                       child:
                           surfaceChild ??
@@ -279,10 +297,10 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
                     top: 0,
                     bottom: 0,
                     left: 0,
-                    width: AbTokens.drawerPaneWidth,
+                    width: kDrawerTouchPaneWidth,
                     child: AnimatedSlide(
-                      duration: AbTokens.motionPane,
-                      curve: Curves.easeOut,
+                      duration: paneMotion,
+                      curve: CarbonMotion.standard,
                       offset: _tabletSidebarOpen
                           ? Offset.zero
                           : const Offset(-1, 0),
@@ -295,7 +313,7 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
                           }
                         },
                         child: ColoredBox(
-                          color: context.antgrid.bgDeep,
+                          color: t.colors.background,
                           child: const ProjectsDrawer(),
                         ),
                       ),
@@ -339,7 +357,7 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
     // desktop window has none anyway, so this is a no-op in practice and just
     // matches the mobile branch's own belt-and-suspenders SafeArea.
     return Scaffold(
-      backgroundColor: context.antgrid.bgDeepest,
+      backgroundColor: t.colors.background,
       body: SafeArea(
         child: Row(
           children: [

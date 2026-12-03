@@ -15,8 +15,6 @@ import '../connection/supervisor_state.dart'
     show BlockReason, Blocked, SupervisorStatus;
 import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
-import '../design/ab_tokens.dart';
-import '../design/ab_colors.dart';
 import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
 import '../models/preferences_models.dart';
@@ -49,6 +47,8 @@ import '../widgets/ab_status_helpers.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/agent_panel.dart';
 import '../widgets/carbon_confirm.dart';
+import '../widgets/carbon_selection_menu.dart';
+import '../widgets/drawer/drawer_metrics.dart';
 import '../widgets/log_files_button.dart';
 import '../widgets/mobile_bottom_nav.dart';
 import '../widgets/pane_swipe_exclusion.dart';
@@ -1097,7 +1097,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // Back/forward inputs (Alt+←, ⌘[, mouse side buttons) live in AppBackScope
     // so they behave identically on the New Session route, which this shell
     // isn't mounted under. Only the workspace-specific bindings stay here.
-    return CallbackShortcuts(
+    final shell = CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
             _focusSessionSearch,
@@ -1127,11 +1127,25 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             const banner_widget.RelayErrorBanner(),
             const HostBanner(),
             Expanded(
-              child: isMobile
-                  ? _buildMobile(surfaceChild)
-                  : _buildDesktop(surfaceChild),
+              // Below the scope: this State's own context would read Carbon
+              // White.
+              child: Builder(
+                builder: (carbon) => isMobile
+                    ? _buildMobile(surfaceChild, carbon)
+                    : _buildDesktop(surfaceChild, carbon),
+              ),
             ),
           ],
+        ),
+      ),
+    );
+    // Unconditional: a breakpoint-conditional wrapper would re-parent the
+    // GlobalKey'd panels below it on a resize.
+    return AbCarbonScope(
+      child: Builder(
+        builder: (carbon) => ColoredBox(
+          color: CarbonTheme.of(carbon).colors.background,
+          child: shell,
         ),
       ),
     );
@@ -1200,7 +1214,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     );
   }
 
-  Widget _buildMobile(Widget? surfaceChild) {
+  Widget _buildMobile(Widget? surfaceChild, BuildContext carbon) {
+    final t = CarbonTheme.of(carbon);
     // Seed the surface-visibility state from the current page after the first
     // frame — onPageChanged only fires on subsequent swipes.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1221,14 +1236,16 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       onBack: _closeMobileDrawer,
       child: Scaffold(
         key: _mobileScaffoldKey,
-        backgroundColor: context.antgrid.bgDeepest,
+        backgroundColor: t.colors.background,
+        drawerScrimColor: t.colors.overlay,
         // The page overscroll below is the way in, and it works from anywhere;
         // an edge strip on top of it would only hand the OS back gesture
         // something to collide with.
         drawerEdgeDragWidth: 0,
         drawer: Drawer(
-          backgroundColor: context.antgrid.bgDeep,
-          width: 304,
+          backgroundColor: t.colors.background,
+          shape: const RoundedRectangleBorder(),
+          width: kDrawerTouchPaneWidth,
           child: SafeArea(
             // A rightward fling with the drawer already open is the end of the
             // chain — nothing left to unwind.
@@ -1552,8 +1569,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
 
   // ── Desktop / Tablet ─────────────────────────────────────────────────
 
-  Widget _buildDesktop(Widget? surfaceChild) {
-    if (isMobilePlatform) return _buildTabletTouch(surfaceChild);
+  Widget _buildDesktop(Widget? surfaceChild, BuildContext carbon) {
+    if (isMobilePlatform) return _buildTabletTouch(surfaceChild, carbon);
     // The setting is shared with the New Session route (see
     // `new_session_screen.dart`, which publishes its own sidebarControlProvider
     // the same way), so hiding the drawer here also hides it there and vice
@@ -1605,7 +1622,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// animated off-screen via [AnimatedSlide] rather than removed. The
   /// sidebar itself ([ProjectsDrawer]) carries no such disposable state, but
   /// gets the same treatment for the shared lockstep animation.
-  Widget _buildTabletTouch(Widget? surfaceChild) {
+  Widget _buildTabletTouch(Widget? surfaceChild, BuildContext carbon) {
+    final t = CarbonTheme.of(carbon);
+    final paneMotion = CarbonMotion.resolve(carbon, CarbonMotion.moderate02);
     // A workbench surface (settings/devices) takes the whole route, exactly as
     // it does on the mouse desktop, where [_buildDesktop] swaps it in for
     // `_buildPanels()` outright. The panes here are Stack children painted
@@ -1619,7 +1638,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       priority: BackPriority.drawer,
       onBack: _closeTabletDrawers,
       child: Scaffold(
-        backgroundColor: context.antgrid.bgDeepest,
+        backgroundColor: t.colors.background,
         body: Listener(
           // ONE detector for all four fling actions (open/close each pane),
           // rather than nesting a separate [_HorizontalFlingDetector] per pane
@@ -1642,7 +1661,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           onPointerCancel: (_) => _tabletFlingTracker = null,
           // RenderStack's own `clipBehavior` only actually clips when its
           // LAYOUT-time overflow check trips — and a closed pane's
-          // [Positioned] box (declared `left: 0, width: drawerPaneWidth`,
+          // [Positioned] box (declared `left: 0, width: kDrawerTouchPaneWidth`,
           // fully inside the Stack's bounds) never overflows at layout time;
           // it only leaves those bounds via the [AnimatedSlide]'d
           // FractionalTranslation applied at PAINT time, which
@@ -1662,10 +1681,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                 // animating this side is safe where animating either panel's
                 // width would not be.
                 AnimatedPadding(
-                  duration: AbTokens.motionPane,
-                  curve: Curves.easeOut,
+                  duration: paneMotion,
+                  curve: CarbonMotion.standard,
                   padding: EdgeInsets.only(
-                    left: _tabletDrawerOpen ? AbTokens.drawerPaneWidth : 0,
+                    left: _tabletDrawerOpen ? kDrawerTouchPaneWidth : 0,
                     right: showContextPane
                         ? _tabletContextPanelWidth(context)
                         : 0,
@@ -1687,15 +1706,15 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                   top: 0,
                   bottom: 0,
                   left: 0,
-                  width: AbTokens.drawerPaneWidth,
+                  width: kDrawerTouchPaneWidth,
                   child: AnimatedSlide(
-                    duration: AbTokens.motionPane,
-                    curve: Curves.easeOut,
+                    duration: paneMotion,
+                    curve: CarbonMotion.standard,
                     offset: _tabletDrawerOpen
                         ? Offset.zero
                         : const Offset(-1, 0),
                     child: ColoredBox(
-                      color: context.antgrid.bgDeep,
+                      color: t.colors.background,
                       child: SafeArea(child: const ProjectsDrawer()),
                     ),
                   ),
@@ -1707,13 +1726,27 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                     right: 0,
                     width: _tabletContextPanelWidth(context),
                     child: AnimatedSlide(
-                      duration: AbTokens.motionPane,
-                      curve: Curves.easeOut,
+                      duration: paneMotion,
+                      curve: CarbonMotion.standard,
                       offset: showContextPane
                           ? Offset.zero
                           : const Offset(1, 0),
-                      child: ColoredBox(
-                        color: context.antgrid.bgDeep,
+                      // Foreground: the panel's own opaque surface would
+                      // cover a background border. Omitted when expanded
+                      // beside an open sidebar, where it would double up with
+                      // the side nav's end border.
+                      child: DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: BoxDecoration(
+                          border:
+                              _tabletContextPanelExpanded && _tabletDrawerOpen
+                              ? null
+                              : Border(
+                                  left: BorderSide(
+                                    color: t.colors.borderSubtle00,
+                                  ),
+                                ),
+                        ),
                         child: WorkspacePanel(
                           key: _contextPanelKey,
                           selectedView: _selectedView,
@@ -1769,7 +1802,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // window to the pane the user is not touching. See [_tabletFlingLeftward].
     final localX = event.localPosition.dx;
     final width = _tabletAvailableWidth(context);
-    final agentLeft = _tabletDrawerOpen ? AbTokens.drawerPaneWidth : 0.0;
+    final agentLeft = _tabletDrawerOpen ? kDrawerTouchPaneWidth : 0.0;
     final contextVisible = _tabletContextPaneVisible;
     final agentRight = contextVisible
         ? width - _tabletContextPanelWidth(context)
@@ -1860,7 +1893,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   double _tabletContextPanelWidth(BuildContext context) {
     final width = _tabletAvailableWidth(context);
     if (_tabletContextPanelExpanded) {
-      return _tabletDrawerOpen ? width - AbTokens.drawerPaneWidth : width;
+      return _tabletDrawerOpen ? width - kDrawerTouchPaneWidth : width;
     }
     return width / 4;
   }
@@ -2997,6 +3030,11 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
                         child: Padding(
                           padding: const EdgeInsets.all(CarbonSpacing.spacing04),
                           child: SelectionArea(
+                            contextMenuBuilder: (_, state) =>
+                                CarbonSelectionMenu.region(
+                                  host: scoped,
+                                  state: state,
+                                ),
                             child: Text(
                               error.toString(),
                               style: t.typography.code.copyWith(

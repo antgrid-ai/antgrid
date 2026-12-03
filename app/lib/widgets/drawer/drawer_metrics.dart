@@ -21,3 +21,7 @@ double drawerNestStep(CarbonThemeData t) => t.iconSize + CarbonSpacing.spacing03
 /// The docked drawer's width on desktop. The pane the shell hosts it in is
 /// wider and owned there.
 const double kDrawerPanelWidth = 288;
+
+/// The docked or swiped-in drawer's width on a phone or tablet. Touch rows use
+/// 44pt cells and 17pt type, so they need more width for the same characters.
+const double kDrawerTouchPaneWidth = 304;

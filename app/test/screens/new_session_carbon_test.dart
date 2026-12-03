@@ -7,9 +7,13 @@ import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
+import 'package:antgrid/screens/new_session_screen.dart';
+import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/widgets/drawer/drawer_metrics.dart';
 import 'package:antgrid/widgets/new_session/new_session_composer.dart';
 import 'package:antgrid/widgets/new_session/new_session_content.dart';
 import 'package:antgrid/widgets/new_session/remote_access_nudge_banner.dart';
+import 'package:antgrid/widgets/projects_drawer.dart';
 import 'package:antgrid/widgets/recent_sessions/recent_sessions_tab.dart';
 import 'package:antgrid/widgets/recent_sessions/recent_sessions_summary.dart';
 import 'package:antgrid/widgets/session_search_modal.dart';
@@ -23,6 +27,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
+import 'workspace_shell_carbon_test.dart'
+    show phoneEnv, pumpMidnightApp, tabletEnv, desktopEnv;
 
 RecentSessionRow _row(String name) => RecentSessionRow(
   session: SessionEntry(
@@ -326,6 +332,56 @@ void main() {
       CarbonSpacing.spacing05,
     );
     expect(tester.view.physicalSize.height, composer.bottom);
+  });
+
+  group('screen frame under Midnight', () {
+    final scaffold = find
+        .descendant(
+          of: find.byType(NewSessionScreen),
+          matching: find.byType(Scaffold),
+        )
+        .first;
+    final dark = CarbonThemeData.forBrightness(Brightness.dark).colors;
+
+    for (final env in [phoneEnv, tabletEnv, desktopEnv]) {
+      testScreen('${env.name}: the Scaffold paints the Carbon background', (
+        tester,
+      ) async {
+        await pumpMidnightApp(tester, env, withProject: false);
+
+        expect(find.byType(NewSessionScreen), findsOneWidget);
+        final color = tester.widget<Scaffold>(scaffold).backgroundColor;
+        expect(color, dark.background);
+        expect(color, isNot(kPresets[AbThemePreset.midnight]!.bgDeepest));
+      });
+    }
+
+    testScreen('the phone drawer is square, grounded and scrimmed by overlay', (
+      tester,
+    ) async {
+      await pumpMidnightApp(tester, phoneEnv, withProject: false);
+
+      expect(tester.widget<Scaffold>(scaffold).drawerScrimColor, dark.overlay);
+
+      tester.state<ScaffoldState>(scaffold).openDrawer();
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      final drawer = tester.widget<Drawer>(find.byType(Drawer));
+      expect(drawer.backgroundColor, dark.background);
+      expect(drawer.shape, const RoundedRectangleBorder());
+      expect(tester.getSize(find.byType(Drawer)).width, kDrawerTouchPaneWidth);
+    });
+
+    testScreen('the tablet sidebar is the touch width', (tester) async {
+      await pumpMidnightApp(tester, tabletEnv, withProject: false);
+
+      expect(
+        tester.getSize(find.byType(ProjectsDrawer)).width,
+        kDrawerTouchPaneWidth,
+      );
+    });
   });
 
   testScreen('Esc on the canvas leaves New Session', (tester) async {

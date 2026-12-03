@@ -11,6 +11,8 @@
 // the agent bar's WorkspaceMenuButton is open in exactly the state you restore
 // the panel from. See `workspace_panel_reparent_test.dart` for the reparent
 // itself.
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -135,6 +137,38 @@ void main() {
     width.value = 1200;
     await tester.pump();
     expect(tester.getSize(find.byKey(_leftKey)).width, 598);
+  });
+
+  // The default MaterialApp theme is light, so the line resolves to Carbon White.
+  testWidgets('the line is subtle at rest and strong on hover', (tester) async {
+    await pumpPane(tester, ratio: 0.5);
+    final colors = CarbonThemeData.forBrightness(Brightness.light).colors;
+    final hit = find.byWidgetPredicate(
+      (w) => w is MouseRegion && w.cursor == SystemMouseCursors.resizeColumn,
+    );
+    Color line() => (tester
+                .widget<DecoratedBox>(
+                  find.descendant(
+                    of: find.descendant(
+                      of: hit,
+                      matching: find.byType(AnimatedContainer),
+                    ),
+                    matching: find.byType(DecoratedBox),
+                  ),
+                )
+                .decoration
+            as BoxDecoration)
+        .color!;
+
+    expect(line(), colors.borderSubtle00);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    addTearDown(mouse.removePointer);
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(hit));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(line(), colors.borderStrong01);
   });
 
   // The invariant in this file's header: no layout-time inflation of the panes.
