@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../screens/terminal_screen.dart';
 import '../screens/preview_screen.dart';
@@ -22,12 +22,6 @@ extension LayoutPanelItemUI on LayoutPanelItem {
     LayoutPanelItem.terminals => 'Terminals',
     LayoutPanelItem.previews => 'Preview',
     LayoutPanelItem.files => 'Files',
-  };
-
-  IconData get icon => switch (this) {
-    LayoutPanelItem.terminals => Icons.terminal,
-    LayoutPanelItem.previews => Icons.preview_outlined,
-    LayoutPanelItem.files => Icons.folder_outlined,
   };
 
   Widget buildPanel() => switch (this) {

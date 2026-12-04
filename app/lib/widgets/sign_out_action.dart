@@ -1,8 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/widgets/ab_confirm_dialog.dart';
-import '../design/widgets/ab_toast.dart';
+import 'carbon_confirm.dart';
+import '../design/app_toast.dart';
 import '../providers/sign_out.dart';
 import '../services/sign_out_service.dart';
 import '../util/ab_log.dart';
@@ -15,16 +15,16 @@ import '../util/ab_log.dart';
 /// cancelled or if the teardown could not finish.
 Future<bool> confirmAndHardSignOut(BuildContext context, WidgetRef ref) async {
   final container = ref.container;
-  final toaster = AbToaster.maybeOf(context);
-  final ok = await AbConfirmDialog.show(
-    context: context,
+  final toaster = AppToaster.maybeOf(context);
+  final ok = await showCarbonConfirm(
+    context,
     title: 'Sign out and remove this device?',
     body:
         'This signs you out AND removes this device from your account. '
         'Your phones lose access to this machine until you sign in again — '
         'there is nothing to set up a second time.',
     confirmLabel: 'Sign out',
-    destructive: true,
+    danger: true,
   );
   if (!ok) return false;
   return hardSignOutFromUi(container, toaster);
@@ -41,7 +41,7 @@ Future<bool> confirmAndHardSignOut(BuildContext context, WidgetRef ref) async {
 /// affordance that started this may be gone by the time it fails.
 Future<bool> hardSignOutFromUi(
   ProviderContainer container,
-  AbToaster? toaster,
+  AppToaster? toaster,
 ) async {
   try {
     await performHardSignOut(container);
@@ -54,6 +54,7 @@ Future<bool> hardSignOutFromUi(
     );
     toaster?.showMessage(
       "Couldn't finish signing out. Restart Antgrid and try again.",
+      kind: ToastKind.error,
     );
     return false;
   }

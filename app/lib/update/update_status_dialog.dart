@@ -1,12 +1,9 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_dialog_surface.dart';
-import '../design/widgets/ab_progress_rule.dart';
 import '../util/detached.dart';
+import '../widgets/carbon_confirm.dart';
 import 'update_check_controller.dart';
 import 'update_check_result.dart';
 import 'update_install_controller.dart';
@@ -22,8 +19,8 @@ Future<void> showUpdateStatusDialog(
   bool? install;
   try {
     detached('UpdateCheck', 'manual check', controller.checkManually);
-    install = await AbDialogSurface.show<bool>(
-      context: context,
+    install = await showCarbonConfirmModal<bool>(
+      context,
       builder: (_) => UncontrolledProviderScope(
         container: container,
         child: const UpdateStatusDialog(),
@@ -77,72 +74,69 @@ class UpdateStatusDialog extends ConsumerWidget {
                   'Try again when the update service is reachable.',
                 _ => UpdateCheckResult.unsupported.message!,
               };
-    return AbDialogSurface(
-      title: 'Check for updates',
-      child: Column(
+    final t = CarbonTheme.of(context);
+    final actionable =
+        !state.checking &&
+        !busy &&
+        (result?.actionable == true ||
+            result?.status == UpdateCheckStatus.failed);
+    return CarbonModal(
+      size: CarbonModalSize.xs,
+      label: 'Check for updates',
+      title: title,
+      body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // The modal title is not a live region, so the message carries the
+          // announcement of each state change.
           Semantics(
             liveRegion: true,
             child: Text(
-              title,
-              style: AbTokens.sansStyle(fontSize: AbTokens.fontBody),
-            ),
-          ),
-          const SizedBox(height: AbTokens.space8),
-          Text(
-            message,
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontSm,
-              color: context.antgrid.textSecondary,
+              message,
+              style: t.typography.body.copyWith(color: t.colors.textPrimary),
             ),
           ),
           if (!state.checking && result?.version != null) ...[
-            const SizedBox(height: AbTokens.space8),
+            const SizedBox(height: CarbonSpacing.spacing03),
             Text(
               'Version ${result!.version}',
-              style: AbTokens.monoStyle(
-                fontSize: AbTokens.fontSm,
-                color: context.antgrid.textSecondary,
-              ),
+              style: t.typography.code.copyWith(color: t.colors.textSecondary),
             ),
           ],
           if (state.checking || busy) ...[
-            const SizedBox(height: AbTokens.space16),
-            const AbProgressRule(fraction: null),
-          ],
-          if (!state.checking &&
-              !busy &&
-              (result?.actionable == true ||
-                  result?.status == UpdateCheckStatus.failed)) ...[
-            const SizedBox(height: AbTokens.space16),
-            Align(
-              alignment: Alignment.centerRight,
-              child: AbButton(
-                label: result!.status == UpdateCheckStatus.failed
-                    ? 'Retry'
-                    : strategy!.actionLabel(result),
-                variant: AbButtonVariant.primary,
-                onTap: () {
-                  if (result.status == UpdateCheckStatus.failed) {
-                    final controller = ref.read(
-                      updateCheckControllerProvider.notifier,
-                    );
-                    detached(
-                      'UpdateCheck',
-                      'retry manual check',
-                      controller.checkManually,
-                    );
-                  } else {
-                    Navigator.of(context).pop(true);
-                  }
-                },
-              ),
+            const SizedBox(height: CarbonSpacing.spacing05),
+            const CarbonProgressBar(
+              value: null,
+              size: CarbonProgressBarSize.small,
+              hideLabel: true,
+              label: 'Checking for updates',
             ),
           ],
         ],
       ),
+      actions: [
+        if (actionable)
+          CarbonModalAction(
+            label: result!.status == UpdateCheckStatus.failed
+                ? 'Retry'
+                : strategy!.actionLabel(result),
+            onPressed: () {
+              if (result.status == UpdateCheckStatus.failed) {
+                final controller = ref.read(
+                  updateCheckControllerProvider.notifier,
+                );
+                detached(
+                  'UpdateCheck',
+                  'retry manual check',
+                  controller.checkManually,
+                );
+              } else {
+                Navigator.of(context).pop(true);
+              }
+            },
+          ),
+      ],
     );
   }
 }

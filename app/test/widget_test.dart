@@ -165,7 +165,11 @@ void main() {
       await tester.pumpWidget(
         buildApp(width: 800, signedIn: true, revoked: true, settledUser: true),
       );
-      await tester.pumpAndSettle();
+      // Bounded pumps: the shell's agent check never resolves here, and its
+      // spinner never settles.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
 
       expect(find.byType(SignInScreen), findsNothing);
       expect(find.byType(AppShell), findsOneWidget);

@@ -1,4 +1,3 @@
-import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/transcript_row_memo.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
@@ -22,7 +21,7 @@ void main() {
       builds = 0;
     });
 
-    test('rebuilds when the item, index, variant or weight offset moves', () {
+    test('rebuilds when the item, index or variant moves', () {
       final item = _item('a');
       MessageRowData row(AgentItem i) => MessageRowData(i, isUser: false);
       memo.widgetFor(row(item), 0, 0, build);
@@ -38,10 +37,6 @@ void main() {
       memo.widgetFor(row(next), 1, 1, build);
       expect(builds, 4);
 
-      AbTokens.activeWeightOffset = 1;
-      addTearDown(() => AbTokens.activeWeightOffset = 0);
-      memo.widgetFor(row(next), 1, 1, build);
-      expect(builds, 5);
     });
 
     test('retainOnly drops rows that left the list', () {

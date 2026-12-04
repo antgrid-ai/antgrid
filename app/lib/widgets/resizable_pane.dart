@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 
-import '../design/ab_colors.dart';
+import '../design/ab_carbon.dart';
 
 /// A two-pane layout with a draggable divider between [left] and [right].
 /// On drag, the split ratio updates smoothly. Double-tap the handle to
@@ -218,13 +219,30 @@ class _DragHandleState extends State<_DragHandle> {
         onDoubleTap: widget.onDoubleTap,
         child: SizedBox(
           width: widget.width,
-          child: Center(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              width: isActive ? 2 : 1,
-              color: isActive
-                  ? context.antgrid.borderStrong
-                  : context.antgrid.borderDefault,
+          child: AbCarbonScope(
+            child: Builder(
+              builder: (scoped) {
+                final colors = CarbonTheme.of(scoped).colors;
+                // The background keeps the gutter beside the 1px line the pane
+                // colour rather than the Scaffold's.
+                return ColoredBox(
+                  color: colors.background,
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: CarbonMotion.resolve(
+                        scoped,
+                        CarbonMotion.moderate01,
+                      ),
+                      width: isActive ? 2 : 1,
+                      color: widget.isDragging
+                          ? colors.borderInteractive
+                          : _isHovered
+                          ? colors.borderStrong01
+                          : colors.borderSubtle00,
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         ),

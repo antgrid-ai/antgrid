@@ -1,14 +1,13 @@
 import 'dart:convert';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../design/ab_icons.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/file_tree_models.dart';
 import '../util/ab_log.dart';
 import '../util/detached.dart';
@@ -38,11 +37,12 @@ Uint8List? _bytesOrExplain(BuildContext context, FileContent content) {
   final bytes = fileContentBytes(content);
   if (bytes != null) return bytes;
   final name = viewerBasename(content.path);
-  showAbToast(
+  showAppToast(
     context,
     content.encoding == 'base64' || content.content == null
         ? "Couldn't read $name to save it"
         : "Couldn't save $name exactly — it isn't UTF-8 text",
+    kind: ToastKind.error,
   );
   return null;
 }
@@ -96,7 +96,9 @@ Future<void> downloadFileBytes(
         'mimeType': mimeType ?? 'application/octet-stream',
         'bytes': bytes,
       });
-      if (saved == true && context.mounted) showAbToast(context, 'Saved $name');
+      if (saved == true && context.mounted) {
+        showAppToast(context, 'Saved $name', kind: ToastKind.success);
+      }
       return;
     }
     final location = await getSaveLocation(suggestedName: name);
@@ -106,10 +108,14 @@ Future<void> downloadFileBytes(
       name: name,
       mimeType: mimeType,
     ).saveTo(location.path);
-    if (context.mounted) showAbToast(context, 'Saved $name');
+    if (context.mounted) {
+      showAppToast(context, 'Saved $name', kind: ToastKind.success);
+    }
   } catch (e) {
     AbLog.warn('FileDownload', 'save failed', fields: {'error': '$e'});
-    if (context.mounted) showAbToast(context, "Couldn't save $name");
+    if (context.mounted) {
+      showAppToast(context, "Couldn't save $name", kind: ToastKind.error);
+    }
   }
 }
 
@@ -151,7 +157,9 @@ Future<void> _shareBytes(
     );
   } catch (e) {
     AbLog.warn('FileDownload', 'share failed', fields: {'error': '$e'});
-    if (context.mounted) showAbToast(context, "Couldn't share $name");
+    if (context.mounted) {
+      showAppToast(context, "Couldn't share $name", kind: ToastKind.error);
+    }
   }
 }
 
@@ -166,11 +174,11 @@ class FileDownloadButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (content.content == null) return const SizedBox.shrink();
-    final download = AbIconButton(
+    final download = ViewerIconButton(
       key: const Key('file-download'),
-      icon: AbIcons.download,
-      tooltip: 'Download',
-      onTap: () => detached(
+      icon: CarbonIcons.download,
+      label: 'Download',
+      onPressed: () => detached(
         'FileDownload',
         'download',
         () => downloadFileContent(context, content),
@@ -179,12 +187,13 @@ class FileDownloadButton extends StatelessWidget {
     if (!_isNative(TargetPlatform.android)) return download;
     return Row(
       mainAxisSize: MainAxisSize.min,
+      spacing: CarbonSpacing.spacing02,
       children: [
-        AbIconButton(
+        ViewerIconButton(
           key: const Key('file-share'),
-          icon: AbIcons.share,
-          tooltip: 'Share',
-          onTap: () => detached(
+          icon: CarbonIcons.share,
+          label: 'Share',
+          onPressed: () => detached(
             'FileDownload',
             'share',
             () => shareFileContent(context, content),

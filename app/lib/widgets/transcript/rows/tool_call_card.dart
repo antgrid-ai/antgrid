@@ -1,19 +1,15 @@
 import 'dart:convert';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_icons.dart';
-import '../../../design/ab_tokens.dart';
-import '../../../design/widgets/ab_icon.dart';
-import '../../../design/widgets/ab_icon_button.dart';
-import '../../../design/widgets/ab_list_row.dart';
 import '../../../models/agent_event.dart';
+import '../../carbon_diff_stat.dart';
 import '../diff_view.dart';
 import '../selection/block_source.dart';
 import '../selection/transcript_selection_scope.dart';
-import '../status_glyph.dart';
+import '../transcript_carbon_kit.dart';
 import '../transcript_rows.dart';
 
 const _kTerminalTailLines = 40;
@@ -68,55 +64,34 @@ class _ToolCallCardState extends State<ToolCallCard> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
+    final colors = CarbonTheme.of(context).colors;
     final item = widget.data.item;
     final hasBody = _hasBody(item);
     final failed = item.error != null || item.status == 'error';
     final showBody = (widget.expanded && hasBody) || item.error != null;
+    final status = failed ? 'error' : (item.status ?? '');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AbListRow(
-          density: AbRowDensity.sm,
-          onTap: hasBody ? widget.onToggle : null,
-          leading: AbIcon(
-            _kindIcon(item.toolKind),
-            size: AbTokens.fontMd,
-            color: c.textMuted,
-          ),
+        TranscriptDisclosureRow(
+          expanded: hasBody ? showBody : null,
+          onTap: hasBody && item.error == null ? widget.onToggle : null,
+          leading: CarbonIcon(_kindIcon(item.toolKind)),
           title: Text(
             item.title ?? item.toolKind ?? 'tool',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontSm,
-              color: failed ? c.error : c.textSecondary,
-            ),
+            style: transcriptDataStyle(
+              context,
+            ).copyWith(color: failed ? colors.textError : null),
           ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (widget.isBackground) ...[
-                Text(
-                  'bg',
-                  style: AbTokens.monoStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: c.accent,
-                  ),
-                ),
-                const SizedBox(width: AbTokens.space4),
-              ],
-              if (hasBody)
-                AbIcon(
-                  widget.expanded ? AbIcons.chevronDown : AbIcons.chevronRight,
-                  size: AbTokens.fontSm,
-                  color: c.textMuted,
-                ),
-              const SizedBox(width: AbTokens.space4),
-              statusGlyph(item.status, c),
-            ],
-          ),
+          trailing: [
+            if (widget.isBackground)
+              const CarbonTag(label: 'Background', size: CarbonTagSize.small),
+            if (TranscriptStatusIcon.wordOf(status) != null)
+              TranscriptStatusIcon(status),
+          ],
         ),
         if (showBody) _body(context, item),
       ],
@@ -129,7 +104,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
       item.rawOutput != null;
 
   Widget _body(BuildContext context, AgentItem item) {
-    final c = context.antgrid;
+    final theme = CarbonTheme.of(context);
     final children = <Widget>[];
 
     // The service replaces ToolContent objects per delta, so cache entries keyed
@@ -156,10 +131,9 @@ class _ToolCallCardState extends State<ToolCallCard> {
           () => plainTextSource(message),
           Text(
             message,
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.error,
-            ),
+            style: transcriptDataStyle(
+              context,
+            ).copyWith(color: theme.colors.textError),
           ),
         ),
       );
@@ -173,7 +147,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
           children.add(
             wrap(
               () => codeSource(_terminalTail(block).visible),
-              _terminal(block, c),
+              _terminal(context, block),
             ),
           );
         case 'diff':
@@ -182,7 +156,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
               () => diffSource(
                 _diffCache.putIfAbsent(block, () => diffLinesFor(block)),
               ),
-              _diff(block, c),
+              _diff(context, block),
             ),
           );
         case 'text':
@@ -190,13 +164,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
           children.add(
             wrap(
               () => codeSource(txt),
-              Text(
-                txt,
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: c.textSecondary,
-                ),
-              ),
+              Text(txt, style: transcriptDataStyle(context)),
             ),
           );
       }
@@ -208,7 +176,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
             _jsonVisible('input', item.rawInput!),
             language: 'json',
           ),
-          _json('input', item.rawInput!, c),
+          _json(context, 'input', item.rawInput!),
         ),
       );
     }
@@ -219,30 +187,26 @@ class _ToolCallCardState extends State<ToolCallCard> {
             _jsonVisible('output', item.rawOutput!),
             language: 'json',
           ),
-          _json('output', item.rawOutput!, c),
+          _json(context, 'output', item.rawOutput!),
         ),
       );
     }
 
-    return Container(
-      margin: const EdgeInsets.only(
-        left: AbTokens.space16,
-        right: AbTokens.space8,
-        bottom: AbTokens.space4,
+    // Starts at the title's left edge: row padding, the kind icon and its gap.
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(
+        start: CarbonSpacing.spacing03 * 2 + TranscriptDisclosureRow.iconSlot,
       ),
-      padding: const EdgeInsets.all(AbTokens.space8),
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: c.borderDefault, width: 2)),
-        color: c.bgElevated,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(height: AbTokens.space6),
-            children[i],
+      child: TranscriptBand(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var i = 0; i < children.length; i++) ...[
+              if (i > 0) const SizedBox(height: CarbonSpacing.spacing03),
+              children[i],
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -267,40 +231,37 @@ class _ToolCallCardState extends State<ToolCallCard> {
     );
   }
 
-  Widget _terminal(ToolContent block, AbColors c) {
+  Widget _showAllLink(String label, VoidCallback onPressed) =>
+      SelectionContainer.disabled(
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: CarbonLink(
+            label: label,
+            size: CarbonLinkSize.small,
+            onPressed: onPressed,
+          ),
+        ),
+      );
+
+  Widget _terminal(BuildContext context, ToolContent block) {
     final tail = _terminalTail(block);
-    final truncated = tail.truncated;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (truncated)
-          SelectionContainer.disabled(
-            child: GestureDetector(
-              onTap: () => setState(() => _showAllOutput = true),
-              child: Text(
-                'Show all (${tail.lineCount} lines)',
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: c.accent,
-                ),
-              ),
-            ),
+        if (tail.truncated)
+          _showAllLink(
+            'Show all (${tail.lineCount} lines)',
+            () => setState(() => _showAllOutput = true),
           ),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: Text(
-            tail.visible,
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.textSecondary,
-            ),
-          ),
+          child: Text(tail.visible, style: transcriptDataStyle(context)),
         ),
       ],
     );
   }
 
-  Widget _diff(ToolContent block, AbColors c) {
+  Widget _diff(BuildContext context, ToolContent block) {
     final lines = _diffCache.putIfAbsent(block, () => diffLinesFor(block));
     var adds = 0, dels = 0;
     for (final l in lines) {
@@ -312,48 +273,45 @@ class _ToolCallCardState extends State<ToolCallCard> {
       children: [
         SelectionContainer.disabled(
           child: Row(
+            spacing: CarbonSpacing.spacing03,
             children: [
-              if (block.path != null) Expanded(child: _diffPathLabel(block.path!, c)),
-              Text(
-                '+$adds ',
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: c.success,
-                ),
-              ),
-              Text(
-                '−$dels',
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: c.error,
-                ),
-              ),
+              if (block.path != null)
+                Expanded(child: _diffPathLabel(context, block.path!))
+              else
+                const Spacer(),
+              CarbonDiffStat(additions: adds, deletions: dels),
             ],
           ),
         ),
-        const SizedBox(height: AbTokens.space4),
+        const SizedBox(height: CarbonSpacing.spacing02),
         DiffView(lines: lines),
       ],
     );
   }
 
-  // Same affordance as the "Show all" toggles below (accent color, click
-  // cursor) — falls back to plain muted text when nothing above wired
-  // [ToolCallCard.onOpenPath] (no context panel on this surface).
-  Widget _diffPathLabel(String path, AbColors c) {
+  // Plain secondary text when nothing above wired [ToolCallCard.onOpenPath]
+  // (no context panel on this surface): a link that goes nowhere would only
+  // promise an action.
+  Widget _diffPathLabel(BuildContext context, String path) {
     final onOpenPath = widget.onOpenPath;
-    final text = Text(
-      path,
-      overflow: TextOverflow.ellipsis,
-      style: AbTokens.monoStyle(
-        fontSize: AbTokens.fontXs,
-        color: onOpenPath == null ? c.textMuted : c.accent,
+    if (onOpenPath == null) {
+      final theme = CarbonTheme.of(context);
+      return Text(
+        path,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.typography.helper.copyWith(
+          color: theme.colors.textSecondary,
+        ),
+      );
+    }
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: CarbonLink(
+        label: path,
+        size: CarbonLinkSize.small,
+        onPressed: () => onOpenPath(path),
       ),
-    );
-    if (onOpenPath == null) return text;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(onTap: () => onOpenPath(path), child: text),
     );
   }
 
@@ -382,7 +340,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
     return clipped ? pretty.substring(0, _kRawJsonClip) : pretty;
   }
 
-  Widget _json(String label, Object value, AbColors c) {
+  Widget _json(BuildContext context, String label, Object value) {
     final pretty = _prettyJson(label, value);
     final visible = _clipJson(label, pretty);
     final clipped = visible.length < pretty.length;
@@ -392,55 +350,36 @@ class _ToolCallCardState extends State<ToolCallCard> {
         SelectionContainer.disabled(
           child: Row(
             children: [
-              Text(
-                label,
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: c.textMuted,
-                ),
-              ),
+              Text(label, style: transcriptHelperStyle(context)),
               const Spacer(),
-              AbIconButton(
-                icon: AbIcons.copy,
-                tone: AbIconButtonTone.muted,
-                tooltip: 'Copy',
-                onTap: () => Clipboard.setData(ClipboardData(text: pretty)),
+              CarbonButton.iconOnly(
+                icon: const CarbonIcon(CarbonIcons.copy),
+                semanticLabel: 'Copy',
+                kind: CarbonButtonKind.ghost,
+                size: CarbonButtonSize.small,
+                onPressed: () => Clipboard.setData(ClipboardData(text: pretty)),
               ),
             ],
           ),
         ),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: Text(
-            visible,
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.textSecondary,
-            ),
-          ),
+          child: Text(visible, style: transcriptDataStyle(context)),
         ),
         if (clipped)
-          SelectionContainer.disabled(
-            child: GestureDetector(
-              onTap: () => setState(() => _expandedJson.add(label)),
-              child: Text(
-                'Show all (${pretty.length} chars)',
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: c.accent,
-                ),
-              ),
-            ),
+          _showAllLink(
+            'Show all (${pretty.length} chars)',
+            () => setState(() => _expandedJson.add(label)),
           ),
       ],
     );
   }
 
-  String _kindIcon(String? toolKind) => switch (toolKind) {
-    'edit' => AbIcons.files,
-    'read' => AbIcons.files,
-    'mcp' => AbIcons.server,
-    'search' => AbIcons.search,
-    _ => AbIcons.terminal,
+  CarbonIcons _kindIcon(String? toolKind) => switch (toolKind) {
+    'edit' => CarbonIcons.document,
+    'read' => CarbonIcons.document,
+    'mcp' => CarbonIcons.serverDns,
+    'search' => CarbonIcons.search,
+    _ => CarbonIcons.terminal,
   };
 }

@@ -1,11 +1,13 @@
 import 'dart:convert';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/widgets/pulsing_opacity.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/rows/reasoning_block.dart';
 import 'package:antgrid/widgets/transcript/selection/transcript_selection_scope.dart';
+import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
 
 AgentItem _item({String itemId = 'r1', String? text}) =>
@@ -23,13 +25,15 @@ Future<void> _pump(
       home: Scaffold(
         body: TranscriptSelectionScope(
           controller: TranscriptSelectionController(),
-          child: SelectionArea(
-            child: SingleChildScrollView(
-              child: ReasoningBlock(
-                data: ReasoningRowData(item, isStreaming: isStreaming),
-                rowIndex: 0,
-                expanded: expanded,
-                onToggle: onToggle ?? () {},
+          child: AbCarbonScope(
+            child: SelectionArea(
+              child: SingleChildScrollView(
+                child: ReasoningBlock(
+                  data: ReasoningRowData(item, isStreaming: isStreaming),
+                  rowIndex: 0,
+                  expanded: expanded,
+                  onToggle: onToggle ?? () {},
+                ),
               ),
             ),
           ),
@@ -41,7 +45,7 @@ Future<void> _pump(
 
 void main() {
   group('streaming', () {
-    testWidgets('shows Thinking… header with PulsingOpacity', (tester) async {
+    testWidgets('shows Thinking… header with a spinner', (tester) async {
       await _pump(
         tester,
         item: _item(text: 'considering options'),
@@ -50,7 +54,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('Thinking…'), findsOneWidget);
-      expect(find.byType(PulsingOpacity), findsOneWidget);
+      expect(find.byType(CarbonSpinner), findsOneWidget);
     });
 
     testWidgets('only shows the tail preview of a long multi-line text', (
@@ -77,6 +81,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('Thought'), findsOneWidget);
+      expect(find.byType(TranscriptDisclosureRow), findsOneWidget);
       expect(find.text('full reasoning text here'), findsNothing);
     });
   });
@@ -93,18 +98,20 @@ void main() {
           home: Scaffold(
             body: TranscriptSelectionScope(
               controller: TranscriptSelectionController(),
-              child: SelectionArea(
-                child: StatefulBuilder(
-                  builder: (context, setState) {
-                    return SingleChildScrollView(
-                      child: ReasoningBlock(
-                        data: ReasoningRowData(item, isStreaming: false),
-                        rowIndex: 0,
-                        expanded: expanded,
-                        onToggle: () => setState(() => expanded = true),
-                      ),
-                    );
-                  },
+              child: AbCarbonScope(
+                child: SelectionArea(
+                  child: StatefulBuilder(
+                    builder: (context, setState) {
+                      return SingleChildScrollView(
+                        child: ReasoningBlock(
+                          data: ReasoningRowData(item, isStreaming: false),
+                          rowIndex: 0,
+                          expanded: expanded,
+                          onToggle: () => setState(() => expanded = true),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

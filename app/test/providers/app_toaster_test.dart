@@ -1,5 +1,4 @@
-import 'package:antgrid/design/ab_icons.dart';
-import 'package:antgrid/design/widgets/ab_toast.dart';
+import 'package:antgrid/design/app_toast.dart';
 import 'package:antgrid/navigation/nav_console.dart';
 import 'package:antgrid/providers/app_toaster.dart';
 import 'package:flutter/material.dart';
@@ -21,7 +20,7 @@ void main() {
     expect(() => toaster.addListener(() {}), throwsFlutterError);
     expect(() => toaster.showMessage('Reply landed'), returnsNormally);
     expect(
-      () => toaster.show(const AbToast(icon: AbIcons.info, title: 'Late')),
+      () => toaster.show(const AppToast(title: 'Late')),
       returnsNormally,
     );
     expect(toaster.clear, returnsNormally);

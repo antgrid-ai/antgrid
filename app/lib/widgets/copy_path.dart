@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 
 /// Copies [text] to the clipboard and says so in a toast: [copied] on success,
 /// [failed] when the clipboard refuses the write.
@@ -19,10 +19,12 @@ Future<void> copyTextWithToast(
   try {
     await Clipboard.setData(ClipboardData(text: text));
   } catch (_) {
-    if (context.mounted) showAbToast(context, failed);
+    if (context.mounted) showAppToast(context, failed, kind: ToastKind.error);
     return;
   }
-  if (context.mounted) showAbToast(context, copied);
+  if (context.mounted) {
+    showAppToast(context, copied, kind: ToastKind.success);
+  }
 }
 
 Future<void> copyPathWithToast(BuildContext context, String path) =>

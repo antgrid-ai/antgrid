@@ -10,12 +10,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // Riverpod 3 keeps `Override` out of the main barrel.
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:re_editor/re_editor.dart';
 
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/file_tree_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
@@ -26,9 +28,9 @@ import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/command_output_overlay.dart';
+import 'package:antgrid/widgets/carbon_send_to_agent_button.dart';
 import 'package:antgrid/widgets/file_content_viewer.dart';
 import 'package:antgrid/widgets/send_capture_to_agent.dart';
-import 'package:antgrid/widgets/send_to_agent_button.dart';
 
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/toast_host.dart';
@@ -87,7 +89,7 @@ Future<({BuildContext context, ProviderContainer container})> _pump(
         ...extraOverrides,
       ],
       child: MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: Scaffold(
           body: Consumer(
             builder: (context, ref, _) {
@@ -162,8 +164,9 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text('Send to Agent'), findsOneWidget);
-      await tester.tap(find.text('Send to Agent'));
+      const sendKey = ValueKey<String>('command-output-send');
+      expect(find.byKey(sendKey), findsOneWidget);
+      await tester.tap(find.byKey(sendKey));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
@@ -184,6 +187,90 @@ void main() {
 
       await _quiesce(tester);
     });
+
+    testWidgets('the floating send button hands over the selection, not the '
+        'whole output', (tester) async {
+      final s = await _buildSession();
+      addTearDown(() => unawaited(s.session.close()));
+
+      await _pump(tester, s, const Stack(children: [CommandOutputOverlay()]));
+
+      s.transport.emit('agent:status', _agentStatus());
+      await tester.pump();
+
+      s.session.commandService.runCommand('build');
+      await tester.pump();
+      s.transport.emit('command:output', {
+        'projectId': s.session.wireProjectId,
+        'commandName': 'build',
+        'data': 'boom',
+      });
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+
+      // SelectionArea exposes no range to drive from a test, so the callback
+      // it would fire is invoked with the text a drag would have selected.
+      tester
+          .widget<SelectionArea>(find.byType(SelectionArea))
+          .onSelectionChanged!(const SelectedContent(plainText: 'oo'));
+      await tester.pump();
+
+      await tester.tap(find.byType(CarbonSendToAgentButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // The output pane still shows 'boom' once; a popover previewing the
+      // full output would make it twice.
+      expect(find.text('oo'), findsOneWidget);
+      expect(find.text('boom', skipOffstage: false), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey<String>('send-to-agent-cancel')));
+      await tester.pump();
+      await _quiesce(tester);
+    });
+
+    testWidgets('a selection does not outlive the pane it was made in', (
+      tester,
+    ) async {
+      final s = await _buildSession();
+      addTearDown(() => unawaited(s.session.close()));
+
+      await _pump(tester, s, const Stack(children: [CommandOutputOverlay()]));
+
+      s.transport.emit('agent:status', _agentStatus());
+      await tester.pump();
+
+      s.session.commandService.runCommand('build');
+      await tester.pump();
+      s.transport.emit('command:output', {
+        'projectId': s.session.wireProjectId,
+        'commandName': 'build',
+        'data': 'boom',
+      });
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump();
+
+      tester
+          .widget<SelectionArea>(find.byType(SelectionArea))
+          .onSelectionChanged!(const SelectedContent(plainText: 'oo'));
+      await tester.pump();
+      expect(find.byType(CarbonSendToAgentButton), findsOneWidget);
+
+      // Collapsing unmounts the pane without the region reporting a cleared
+      // selection; expanding again must not bring the old text back.
+      await tester.tap(find.text('Running: build'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SelectionArea), findsNothing);
+      await tester.tap(find.text('Running: build'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.byType(SelectionArea), findsOneWidget);
+      expect(find.byType(CarbonSendToAgentButton), findsNothing);
+
+      await _quiesce(tester);
+    });
   });
 
   group('FileContentViewer', () {
@@ -198,11 +285,13 @@ void main() {
       await _pump(
         tester,
         s,
-        FileContentViewer(
-          fileContent: FileContent(
-            path: 'notes.txt', // unrecognized extension: editor is ready
-            content: content, // immediately, no highlight-isolate wait
-            size: content.length,
+        AbCarbonScope(
+          child: FileContentViewer(
+            fileContent: FileContent(
+              path: 'notes.txt', // unrecognized extension: editor is ready
+              content: content, // immediately, no highlight-isolate wait
+              size: content.length,
+            ),
           ),
         ),
       );
@@ -225,8 +314,8 @@ void main() {
       // button shares a Stack with the editor, so a synthetic tap also reaches
       // the editor's tap handler and collapses the very selection the handler
       // is about to read.
-      final button = tester.widget<SendToAgentButton>(
-        find.byType(SendToAgentButton),
+      final button = tester.widget<CarbonSendToAgentButton>(
+        find.byType(CarbonSendToAgentButton),
       );
       button.onPressed();
       await tester.pump();

@@ -9,10 +9,13 @@ import 'dart:async';
 
 import 'package:antgrid/connection/supervisor_state.dart';
 import 'package:antgrid/models/session_target.dart';
+import 'package:antgrid/models/preferences_models.dart';
 import 'package:antgrid/models/terminal_models.dart';
+import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/supervisor_status.dart';
 import 'package:antgrid/widgets/agent_panel.dart';
 import 'package:antgrid/widgets/workspace_panel.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -72,6 +75,7 @@ Future<void> _withBootShell(
   body, {
   SessionTarget? target,
   bool overrideTarget = false,
+  Stream<ProjectPreferences>? preferences,
   List<Override> extraOverrides = const [],
 }) async {
   final terminal = StreamController<TerminalState>.broadcast();
@@ -89,12 +93,14 @@ Future<void> _withBootShell(
         ? await pumpWorkspaceShell(
             tester,
             terminalStates: terminal.stream,
+            preferences: preferences,
             target: target,
             extraOverrides: extraOverrides,
           )
         : await pumpWorkspaceShell(
             tester,
             terminalStates: terminal.stream,
+            preferences: preferences,
             extraOverrides: extraOverrides,
           );
     await _settle(tester);
@@ -114,7 +120,7 @@ void main() {
     // against the fake transport's own session-resolve time.
     await _withBootShell(tester, (container, terminal) async {
       expect(find.text('starting agent'), findsOneWidget);
-      expect(find.textContaining('cancel — back to projects'), findsOneWidget);
+      expect(find.text('Cancel, back to projects'), findsOneWidget);
       expect(find.byType(AgentPanel), findsNothing);
       expect(find.text('opening session'), findsNothing);
     });
@@ -265,4 +271,78 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'a stalled checkout before prefs apply shows the retry card, and Retry '
+    'runs once and disables itself while pending',
+    (tester) async {
+      // Prefs that never arrive keep the boot screen up past `stalled`, which
+      // is otherwise the readiness that hands off to the workspace.
+      final prefs = StreamController<ProjectPreferences>();
+      addTearDown(prefs.close);
+      final gate = Completer<void>();
+      final fake = _FakeMachineConnection(gate);
+      await _withBootShell(
+        tester,
+        (container, terminal) async {
+          terminal.add(
+            const TerminalState(attach: CheckoutAttachStatus.failed),
+          );
+          await _settle(tester);
+
+          // Title and subtitle render as one rich text.
+          expect(
+            find.textContaining(
+              'The session stalled while loading Check that Antgrid is running '
+              'on build-server, then retry.',
+            ),
+            findsOneWidget,
+          );
+          expect(_phaseGlyph(tester, 'loading terminal'), '×');
+          expect(find.byType(AgentPanel), findsNothing);
+
+          await tester.tap(find.text('Retry'));
+          await tester.pump();
+          expect(fake.retries, 1);
+          expect(find.text('Retrying…'), findsOneWidget);
+          expect(find.text('Retry'), findsNothing);
+
+          // Disabled at the widget, not only by _retry's re-entry guard.
+          expect(
+            tester
+                .widget<CarbonNotification>(find.byType(CarbonNotification))
+                .action
+                ?.onPressed,
+            isNull,
+          );
+
+          gate.complete();
+          await _settle(tester);
+          expect(find.text('Retry'), findsOneWidget);
+        },
+        target: _remoteTarget,
+        preferences: prefs.stream,
+        extraOverrides: [
+          supervisorStatusProvider(
+            testAgentDeviceId,
+          ).overrideWith((ref) => Stream.value(const Connected())),
+          machineConnectionProvider.overrideWith(() => fake),
+          focusedMachineNameProvider.overrideWithValue('build-server'),
+        ],
+      );
+    },
+  );
+}
+
+class _FakeMachineConnection extends MachineConnectionNotifier {
+  _FakeMachineConnection(this._gate);
+
+  final Completer<void> _gate;
+  int retries = 0;
+
+  @override
+  Future<void> retryAgentConnection() {
+    retries++;
+    return _gate.future;
+  }
 }

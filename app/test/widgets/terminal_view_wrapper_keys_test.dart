@@ -76,7 +76,7 @@ Widget _wrap(
     ),
   ],
   child: MaterialApp(
-    builder: abToastHostBuilder,
+    builder: appToastHostBuilder,
     theme: ThemeData.dark().copyWith(
       extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
     ),

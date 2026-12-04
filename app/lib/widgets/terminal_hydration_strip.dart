@@ -1,93 +1,118 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_status_tone.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_progress_rule.dart';
 import 'terminal_elapsed.dart';
 
 /// Names what a terminal pane is doing while it cannot yet show a trustworthy
-/// screen: attaching, refreshing, input paused, or failed with a way to retry.
+/// screen: attaching, refreshing, input paused, ended, or failed with a way to
+/// retry.
 ///
-/// Pure presentation — the caller derives [label] and [tone] from
-/// `TerminalAttachStage`/`inputPaused` and owns every callback. Mounted as a
-/// full-width sibling ABOVE the terminal grid, never as an overlay: a floating
-/// strip would sit over a TUI's own prompt line, and this pane's drag-select
-/// and wheel-scroll belong to the terminal engine beneath it, not to chrome
-/// layered on top.
+/// Pure presentation that owns no gestures — the caller derives [label],
+/// [inFlight] and [onRetry] from `TerminalAttachStage`/`inputPaused` and owns
+/// every callback. The host floats it over the top of the pane, so showing or
+/// clearing it never changes the terminal's size and must not send a resize to
+/// the guest's grid.
+///
+/// Three shapes, by what the user can do about the state: a failure that
+/// offers [onRetry] is an error notification; a state with nothing pending
+/// ([inFlight] false) is one quiet line; anything else is in flight and gets
+/// the strip with a measure under it. Needs a Carbon scope above it.
 class TerminalHydrationStrip extends StatelessWidget {
   const TerminalHydrationStrip({
     super.key,
     required this.label,
-    required this.tone,
+    required this.inFlight,
     this.startedAtMs,
     this.onRetry,
   });
 
   final String label;
-  final AbStatusTone tone;
+
+  /// Whether something is still pending: draws the progress bar. False for a
+  /// lifecycle fact (the run ended, the terminal is gone) that has nothing to
+  /// measure.
+  final bool inFlight;
 
   /// Drives a [TerminalElapsed] readout when set; omitted (no counter) when
   /// null, e.g. a failure with no in-flight pull left to time.
   final int? startedAtMs;
 
-  /// Renders a trailing Retry button when set.
+  /// Renders the failure notification with a Retry action when set.
   final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
-    final tint = tone.color(context);
+    final retry = onRetry;
+    // The notification announces itself, so it must not also sit in a live
+    // region of ours.
+    if (retry != null) {
+      return CarbonNotification(
+        kind: CarbonNotificationKind.error,
+        subtitle: label,
+        action: CarbonNotificationAction(label: 'Retry', onPressed: retry),
+      );
+    }
+    final t = CarbonTheme.of(context);
     return Semantics(
       label: label,
       liveRegion: true,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(
-          horizontal: AbTokens.space10,
-          vertical: AbTokens.space6,
-        ),
+      child: DecoratedBox(
         decoration: BoxDecoration(
-          color: p.bgElevated,
-          border: Border.all(color: tint.withValues(alpha: 0.3)),
+          color: t.colors.layer01,
+          border: Border(
+            bottom: BorderSide(
+              color: t.borderSubtle(CarbonLayer.of(context)),
+            ),
+          ),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AbTokens.sansStyle(
-                      fontSize: AbTokens.fontXs,
-                      color: p.textSecondary,
+        child: SizedBox(
+          width: double.infinity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: CarbonSpacing.spacing05,
+                  vertical: CarbonSpacing.spacing03,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.typography.body.copyWith(
+                          color: inFlight
+                              ? t.colors.textPrimary
+                              : t.colors.textSecondary,
+                        ),
+                      ),
                     ),
+                    if (startedAtMs != null) ...[
+                      const SizedBox(width: CarbonSpacing.spacing03),
+                      TerminalElapsed(
+                        startedAtMs: startedAtMs!,
+                        style: t.typography.code.copyWith(
+                          color: t.colors.textHelper,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (inFlight)
+                ExcludeSemantics(
+                  child: CarbonProgressBar(
+                    size: CarbonProgressBarSize.small,
+                    animateIndeterminate: false,
+                    label: label,
+                    hideLabel: true,
                   ),
                 ),
-                if (startedAtMs != null) ...[
-                  const SizedBox(width: AbTokens.space8),
-                  TerminalElapsed(startedAtMs: startedAtMs!, color: tint),
-                ],
-                if (onRetry != null) ...[
-                  const SizedBox(width: AbTokens.space8),
-                  AbButton(label: 'Retry', compact: true, onTap: onRetry),
-                ],
-              ],
-            ),
-            // A strip offering a Retry is waiting on the USER, so it gets no
-            // indeterminate rule — an animated bar under "couldn't load this
-            // terminal" reads as work still in flight and contradicts both the
-            // copy and the button beside it.
-            if (onRetry == null) ...[
-              const SizedBox(height: AbTokens.space6),
-              const AbProgressRule(fraction: null),
             ],
-          ],
+          ),
         ),
       ),
     );

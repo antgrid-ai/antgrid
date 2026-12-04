@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart'
     show PointerDownEvent, PointerMoveEvent, PointerUpEvent, VelocityTracker;
 import 'package:flutter/material.dart';
@@ -13,11 +15,8 @@ import '../connection/peer_connection.dart' show ConnectionBlockedException;
 import '../connection/supervisor_state.dart'
     show BlockReason, Blocked, SupervisorStatus;
 import '../constants/breakpoints.dart';
-import '../design/ab_tokens.dart';
-import '../design/ab_colors.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_confirm_dialog.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/ab_carbon.dart';
+import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
@@ -48,6 +47,9 @@ import '../util/detached.dart';
 import '../widgets/ab_status_helpers.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/agent_panel.dart';
+import '../widgets/carbon_confirm.dart';
+import '../widgets/carbon_selection_menu.dart';
+import '../widgets/drawer/drawer_metrics.dart';
 import '../widgets/log_files_button.dart';
 import '../widgets/mobile_bottom_nav.dart';
 import '../widgets/pane_swipe_exclusion.dart';
@@ -58,8 +60,8 @@ import '../design/widgets/pulsing_opacity.dart';
 import '../widgets/resizable_pane.dart';
 import '../widgets/terminal_elapsed.dart';
 import '../widgets/workspace_tab_bar.dart';
-import '../widgets/ab_banner.dart';
-import '../widgets/ab_host_banner.dart';
+import '../widgets/host_banner.dart';
+import '../widgets/relay_error_banner.dart' as banner_widget;
 import '../widgets/workspace_panel.dart';
 import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
@@ -611,7 +613,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             await _startBestEffort(svc, desired.id, raiseRefusal: true);
           } on SessionOperationException catch (error) {
             if (mounted && isCurrent()) {
-              reportStartRefusal(AbToaster.maybeOf(context), error);
+              reportStartRefusal(AppToaster.maybeOf(context), error);
             }
             return;
           }
@@ -893,7 +895,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       // only invalidates providers.
       return Column(
         children: [
-          const AbHostBanner(),
+          const HostBanner(),
           Expanded(
             child: _buildBlockingErrorScreen(blockingError, activeProjectId),
           ),
@@ -1096,7 +1098,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // Back/forward inputs (Alt+←, ⌘[, mouse side buttons) live in AppBackScope
     // so they behave identically on the New Session route, which this shell
     // isn't mounted under. Only the workspace-specific bindings stay here.
-    return CallbackShortcuts(
+    final shell = CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
             _focusSessionSearch,
@@ -1123,14 +1125,28 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       child: SafeArea(
         child: Column(
           children: [
-            const AbBanner(),
-            const AbHostBanner(),
+            const banner_widget.RelayErrorBanner(),
+            const HostBanner(),
             Expanded(
-              child: isMobile
-                  ? _buildMobile(surfaceChild)
-                  : _buildDesktop(surfaceChild),
+              // Below the scope: this State's own context would read Carbon
+              // White.
+              child: Builder(
+                builder: (carbon) => isMobile
+                    ? _buildMobile(surfaceChild, carbon)
+                    : _buildDesktop(surfaceChild, carbon),
+              ),
             ),
           ],
+        ),
+      ),
+    );
+    // Unconditional: a breakpoint-conditional wrapper would re-parent the
+    // GlobalKey'd panels below it on a resize.
+    return AbCarbonScope(
+      child: Builder(
+        builder: (carbon) => ColoredBox(
+          color: CarbonTheme.of(carbon).colors.background,
+          child: shell,
         ),
       ),
     );
@@ -1199,7 +1215,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     );
   }
 
-  Widget _buildMobile(Widget? surfaceChild) {
+  Widget _buildMobile(Widget? surfaceChild, BuildContext carbon) {
+    final t = CarbonTheme.of(carbon);
     // Seed the surface-visibility state from the current page after the first
     // frame — onPageChanged only fires on subsequent swipes.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1220,14 +1237,16 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       onBack: _closeMobileDrawer,
       child: Scaffold(
         key: _mobileScaffoldKey,
-        backgroundColor: context.antgrid.bgDeepest,
+        backgroundColor: t.colors.background,
+        drawerScrimColor: t.colors.overlay,
         // The page overscroll below is the way in, and it works from anywhere;
         // an edge strip on top of it would only hand the OS back gesture
         // something to collide with.
         drawerEdgeDragWidth: 0,
         drawer: Drawer(
-          backgroundColor: context.antgrid.bgDeep,
-          width: 304,
+          backgroundColor: t.colors.background,
+          shape: const RoundedRectangleBorder(),
+          width: kDrawerTouchPaneWidth,
           child: SafeArea(
             // A rightward fling with the drawer already open is the end of the
             // chain — nothing left to unwind.
@@ -1283,6 +1302,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                           selected: _selectedView,
                           badges: _workspaceBadges(),
                           onSelected: _selectView,
+                          onAgent: switchToAgentPage,
                         ),
                       ],
                     ),
@@ -1375,12 +1395,12 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // the dialog is up, and the exit must still flush prefs.
     final container = ref.container;
     try {
-      final go = await AbConfirmDialog.show(
-        context: context,
+      final go = await showCarbonConfirm(
+        context,
         title: 'Close Antgrid?',
         body: 'Sessions keep running on your machine.',
         confirmLabel: 'Close',
-        destructive: true,
+        danger: true,
       );
       if (go) await exitApp(container);
     } finally {
@@ -1550,8 +1570,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
 
   // ── Desktop / Tablet ─────────────────────────────────────────────────
 
-  Widget _buildDesktop(Widget? surfaceChild) {
-    if (isMobilePlatform) return _buildTabletTouch(surfaceChild);
+  Widget _buildDesktop(Widget? surfaceChild, BuildContext carbon) {
+    if (isMobilePlatform) return _buildTabletTouch(surfaceChild, carbon);
     // The setting is shared with the New Session route (see
     // `new_session_screen.dart`, which publishes its own sidebarControlProvider
     // the same way), so hiding the drawer here also hides it there and vice
@@ -1603,7 +1623,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// animated off-screen via [AnimatedSlide] rather than removed. The
   /// sidebar itself ([ProjectsDrawer]) carries no such disposable state, but
   /// gets the same treatment for the shared lockstep animation.
-  Widget _buildTabletTouch(Widget? surfaceChild) {
+  Widget _buildTabletTouch(Widget? surfaceChild, BuildContext carbon) {
+    final t = CarbonTheme.of(carbon);
+    final paneMotion = CarbonMotion.resolve(carbon, CarbonMotion.moderate02);
     // A workbench surface (settings/devices) takes the whole route, exactly as
     // it does on the mouse desktop, where [_buildDesktop] swaps it in for
     // `_buildPanels()` outright. The panes here are Stack children painted
@@ -1613,11 +1635,15 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // desktop's own behaviour in that mode.
     _tabletContextPaneAvailable = surfaceChild == null;
     final showContextPane = _tabletContextPaneVisible;
+    final agentFloor = _tabletAgentFloorWidth(context);
+    // Built once, outside the LayoutBuilder below: the same instance on every
+    // animation frame lets the element skip rebuilding the agent's subtree.
+    final agent = surfaceChild ?? _agentPanel();
     return BackHandler(
       priority: BackPriority.drawer,
       onBack: _closeTabletDrawers,
       child: Scaffold(
-        backgroundColor: context.antgrid.bgDeepest,
+        backgroundColor: t.colors.background,
         body: Listener(
           // ONE detector for all four fling actions (open/close each pane),
           // rather than nesting a separate [_HorizontalFlingDetector] per pane
@@ -1640,7 +1666,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           onPointerCancel: (_) => _tabletFlingTracker = null,
           // RenderStack's own `clipBehavior` only actually clips when its
           // LAYOUT-time overflow check trips — and a closed pane's
-          // [Positioned] box (declared `left: 0, width: drawerPaneWidth`,
+          // [Positioned] box (declared `left: 0, width: kDrawerTouchPaneWidth`,
           // fully inside the Stack's bounds) never overflows at layout time;
           // it only leaves those bounds via the [AnimatedSlide]'d
           // FractionalTranslation applied at PAINT time, which
@@ -1660,10 +1686,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                 // animating this side is safe where animating either panel's
                 // width would not be.
                 AnimatedPadding(
-                  duration: AbTokens.motionPane,
-                  curve: Curves.easeOut,
+                  duration: paneMotion,
+                  curve: CarbonMotion.standard,
                   padding: EdgeInsets.only(
-                    left: _tabletDrawerOpen ? AbTokens.drawerPaneWidth : 0,
+                    left: _tabletDrawerOpen ? kDrawerTouchPaneWidth : 0,
                     right: showContextPane
                         ? _tabletContextPanelWidth(context)
                         : 0,
@@ -1678,22 +1704,38 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                   // the whole screen). Nothing here has to think about
                   // [WorkspaceMenuButton]'s popup: the rail is already down for
                   // as long as any view is on screen, whatever width this pane
-                  // is squeezed to — see [_syncMenuToContextPane].
-                  child: surfaceChild ?? _agentPanel(),
+                  // is squeezed to — see [_syncMenuToContextPane]. Below
+                  // [_tabletAgentFloorWidth] it keeps that width and is
+                  // clipped to its slot rather than squeezed; the wrappers
+                  // stay in place at every width for the same tree-shape
+                  // reason.
+                  child: ClipRect(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = math.max(constraints.maxWidth, agentFloor);
+                        return OverflowBox(
+                          alignment: Alignment.topLeft,
+                          minWidth: width,
+                          maxWidth: width,
+                          child: agent,
+                        );
+                      },
+                    ),
+                  ),
                 ),
                 Positioned(
                   top: 0,
                   bottom: 0,
                   left: 0,
-                  width: AbTokens.drawerPaneWidth,
+                  width: kDrawerTouchPaneWidth,
                   child: AnimatedSlide(
-                    duration: AbTokens.motionPane,
-                    curve: Curves.easeOut,
+                    duration: paneMotion,
+                    curve: CarbonMotion.standard,
                     offset: _tabletDrawerOpen
                         ? Offset.zero
                         : const Offset(-1, 0),
                     child: ColoredBox(
-                      color: context.antgrid.bgDeep,
+                      color: t.colors.background,
                       child: SafeArea(child: const ProjectsDrawer()),
                     ),
                   ),
@@ -1705,13 +1747,27 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
                     right: 0,
                     width: _tabletContextPanelWidth(context),
                     child: AnimatedSlide(
-                      duration: AbTokens.motionPane,
-                      curve: Curves.easeOut,
+                      duration: paneMotion,
+                      curve: CarbonMotion.standard,
                       offset: showContextPane
                           ? Offset.zero
                           : const Offset(1, 0),
-                      child: ColoredBox(
-                        color: context.antgrid.bgDeep,
+                      // Foreground: the panel's own opaque surface would
+                      // cover a background border. Omitted when expanded
+                      // beside an open sidebar, where it would double up with
+                      // the side nav's end border.
+                      child: DecoratedBox(
+                        position: DecorationPosition.foreground,
+                        decoration: BoxDecoration(
+                          border:
+                              _tabletContextPanelExpanded && _tabletDrawerOpen
+                              ? null
+                              : Border(
+                                  left: BorderSide(
+                                    color: t.colors.borderSubtle00,
+                                  ),
+                                ),
+                        ),
                         child: WorkspacePanel(
                           key: _contextPanelKey,
                           selectedView: _selectedView,
@@ -1767,7 +1823,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // window to the pane the user is not touching. See [_tabletFlingLeftward].
     final localX = event.localPosition.dx;
     final width = _tabletAvailableWidth(context);
-    final agentLeft = _tabletDrawerOpen ? AbTokens.drawerPaneWidth : 0.0;
+    final agentLeft = _tabletDrawerOpen ? kDrawerTouchPaneWidth : 0.0;
     final contextVisible = _tabletContextPaneVisible;
     final agentRight = contextVisible
         ? width - _tabletContextPanelWidth(context)
@@ -1832,8 +1888,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// Unconditional over anything that half contains: this dispatcher watches
   /// raw pointers (see [_buildTabletTouch]) so it fires even under a descendant
   /// that already won the arena. Nothing on the sidebar's half has a horizontal
-  /// drag of its own — the git rows' swipe tray, the workspace tab strip and
-  /// the code viewers all live in the context pane, whose half moves no pane at
+  /// drag of its own — the git rows' swipe tray and the code viewers both live
+  /// in the context pane, whose half moves no pane at
   /// all — so no arbitration is needed. Putting a swipeable widget beside the
   /// agent, or giving the context pane a fling again, brings that question
   /// back.
@@ -1858,9 +1914,22 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   double _tabletContextPanelWidth(BuildContext context) {
     final width = _tabletAvailableWidth(context);
     if (_tabletContextPanelExpanded) {
-      return _tabletDrawerOpen ? width - AbTokens.drawerPaneWidth : width;
+      return _tabletDrawerOpen ? width - kDrawerTouchPaneWidth : width;
     }
     return width / 4;
+  }
+
+  /// The narrowest the touch tablet's agent pane is ever laid out: its slot
+  /// beside the open sidebar and the unexpanded context pane, the least it
+  /// gets while visible. An expanded pane squeezes the slot to nothing, and
+  /// [AgentBar]'s fixed-size controls overflow below their own width; holding
+  /// the layout here instead leaves the agent intact under the pane that
+  /// covers it. The sidebar counts whether or not it is open: the flag flips
+  /// at the start of its slide, and a floor following it would outgrow the
+  /// slot mid-slide and clip a visible agent.
+  double _tabletAgentFloorWidth(BuildContext context) {
+    final width = _tabletAvailableWidth(context);
+    return math.max(0.0, width - kDrawerTouchPaneWidth - width / 4);
   }
 
   /// The Stack's actual width in [_buildTabletTouch] — screen width minus the
@@ -1893,9 +1962,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// already shut before this shell mounted, both stay shut.
   ///
   /// A squeezed pane — [_tabletContextPanelExpanded] over an open
-  /// [_tabletEndDrawerOpen], leaving the agent pane (and with it the button's
-  /// [CompositedTransformTarget] in its [AgentBar]) at zero width for the
-  /// right-anchored popup to hang off — is one shape of an already-OPEN pane,
+  /// [_tabletEndDrawerOpen], clipping the agent pane (and with it the button's
+  /// [CompositedTransformTarget] in its [AgentBar]) out of sight under the
+  /// pane, with nothing visible for the right-anchored popup to hang off — is
+  /// one shape of an already-OPEN pane,
   /// so the auto-hide has normally taken the rail down long before the squeeze
   /// arrives. The gap is a rail the user reopened by hand OVER an open pane:
   /// the pane never changes state, so nothing here fires to take it down again.
@@ -1971,25 +2041,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   }
 
   Widget? _workbenchSurfaceChild(WorkbenchSurface surface) {
-    void close() {
-      ref
-          .read(workbenchSurfaceProvider.notifier)
-          .set(WorkbenchSurface.workspace);
-      // Closing an overlay surface (settings/devices) is a navigation: record
-      // the return to workspace so back() reopens the overlay and nav.current
-      // stays in sync with the visible surface. Without this commit the first
-      // back press after closing is a no-op (the cursor still points at the
-      // overlay entry while the screen already shows workspace).
-      ref
-          .read(navControllerProvider.notifier)
-          .commit(
-            NavLocation(
-              target: ref.read(selectedTargetProvider),
-              surface: WorkbenchSurface.workspace,
-              sessionId: ref.read(activeSessionIdProvider),
-            ),
-          );
-    }
+    void close() => closeAppSettings(ref.container);
 
     return switch (surface) {
       WorkbenchSurface.scheduler || WorkbenchSurface.memory => null,
@@ -2237,9 +2289,8 @@ class _HorizontalFlingDetectorState extends State<_HorizontalFlingDetector> {
 
 /// Boot-log style status panel rendered while the workspace is coming up.
 /// Each phase is one line with a leading glyph (`▸` running, `✓` done, `×`
-/// failed); the running phase pulses in the accent. When `agent link` flips to
-/// failed, an inline retry control replaces the
-/// indeterminate spinner UX of the previous implementation.
+/// failed); the running phase pulses in the accent. When `loading terminal`
+/// flips to failed, an inline retry card appears beneath the log.
 class _WorkspaceBootStatus extends ConsumerStatefulWidget {
   const _WorkspaceBootStatus();
 
@@ -2459,167 +2510,165 @@ class _WorkspaceBootStatusState extends ConsumerState<_WorkspaceBootStatus> {
     }
 
     final hasFailed = phases.any((p) => p.status == _PhaseStatus.failed);
+    final machineName = ref.watch(focusedMachineNameProvider);
 
-    return Focus(
-      autofocus: true,
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            event.logicalKey == LogicalKeyboardKey.escape) {
-          _cancel();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Container(
-        color: context.antgrid.bgDeepest,
-        alignment: Alignment.center,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 460),
-          child: Padding(
-            padding: const EdgeInsets.all(AbTokens.space16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Terminal-style header: dim prompt + path
-                Row(
-                  children: [
-                    Text(
-                      '\$',
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXs,
-                        color: context.antgrid.accent,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: AbTokens.space6),
-                    Text(
-                      'antgrid ',
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXs,
-                        color: context.antgrid.textSecondary,
-                      ),
-                    ),
-                    Text(
-                      agentLabel,
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXs,
-                        color: context.antgrid.textPrimary,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    // Total wait, distinct from each phase's own `· Ns`
-                    // ([_activeSince] resets on every phase change, so it can
-                    // only ever show the CURRENT phase's time) — stamped once,
-                    // at activation, so this counts the whole wait the user
-                    // has actually sat through.
-                    if (waitStartedAtMs != null) ...[
-                      const Spacer(),
-                      TerminalElapsed(
-                        startedAtMs: waitStartedAtMs,
-                        color: context.antgrid.textMuted,
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: AbTokens.space12),
-
-                // Boot log pane
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: context.antgrid.bgDeep,
-                    border: Border.all(color: context.antgrid.borderDefault),
-                  ),
+    return _EscToCancel(
+      onCancel: _cancel,
+      child: AbCarbonScope(
+        child: Builder(
+          builder: (scoped) {
+            final t = CarbonTheme.of(scoped);
+            final mono = t.typography.code;
+            return ColoredBox(
+              color: t.colors.background,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AbTokens.space12,
-                      vertical: AbTokens.space10,
-                    ),
+                    padding: const EdgeInsets.all(CarbonSpacing.spacing05),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (var i = 0; i < phases.length; i++) ...[
-                          if (i > 0) const SizedBox(height: AbTokens.space6),
-                          _PhaseRow(phase: phases[i]),
+                        // Terminal-style header: dim prompt + path
+                        Row(
+                          children: [
+                            Text(
+                              '\$',
+                              style: mono.copyWith(
+                                color: t.colors.interactive,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: CarbonSpacing.spacing02),
+                            Text(
+                              'antgrid ',
+                              style: mono.copyWith(
+                                color: t.colors.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              agentLabel,
+                              style: mono.copyWith(
+                                color: t.colors.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            // Total wait, distinct from each phase's own `· Ns`
+                            // ([_activeSince] resets on every phase change, so
+                            // it can only ever show the CURRENT phase's time) —
+                            // stamped once, at activation, so this counts the
+                            // whole wait the user has actually sat through.
+                            if (waitStartedAtMs != null) ...[
+                              const Spacer(),
+                              TerminalElapsed(
+                                startedAtMs: waitStartedAtMs,
+                                style: t.typography.helper.copyWith(
+                                  color: t.colors.textHelper,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: CarbonSpacing.spacing04),
+
+                        // Boot log pane
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: t.colors.layer01,
+                            border: Border.all(color: t.colors.borderSubtle01),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(
+                              CarbonSpacing.spacing04,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                for (var i = 0; i < phases.length; i++) ...[
+                                  if (i > 0)
+                                    const SizedBox(
+                                      height: CarbonSpacing.spacing02,
+                                    ),
+                                  _PhaseRow(phase: phases[i]),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        if (hasFailed) ...[
+                          const SizedBox(height: CarbonSpacing.spacing04),
+                          _AgentLinkFailureFooter(
+                            retrying: _retrying,
+                            machineName: machineName,
+                            onRetry: () => detached(
+                              'workspace_boot',
+                              'retry agent connection',
+                              _retry,
+                            ),
+                          ),
                         ],
+
+                        // Always offer an escape hatch so the user is never
+                        // stuck on this screen — placed below the pane (and
+                        // below the failure card when one is present) so it
+                        // doesn't compete with the primary action (retry).
+                        const SizedBox(height: CarbonSpacing.spacing04),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _CancelLink(onTap: _cancel),
+                        ),
                       ],
                     ),
                   ),
                 ),
-
-                if (hasFailed) ...[
-                  const SizedBox(height: AbTokens.space12),
-                  _AgentLinkFailureFooter(retrying: _retrying, onRetry: _retry),
-                ],
-
-                // Always offer an escape hatch so the user is never stuck on
-                // this screen — placed below the pane (and below the failure
-                // footer when one is present) so it doesn't compete with the
-                // primary action (retry).
-                const SizedBox(height: AbTokens.space12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: _CancelLink(onTap: _cancel),
-                ),
-              ],
-            ),
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
   }
 }
 
-/// Subtle text-style "back" affordance — bracketed prompt-style to feel
-/// continuous with the boot log above rather than introducing a CTA button
-/// that competes with retry visually.
-class _CancelLink extends StatefulWidget {
+/// Esc backs out of either boot screen, the keyboard twin of [_CancelLink].
+class _EscToCancel extends StatelessWidget {
+  const _EscToCancel({required this.onCancel, required this.child});
+
+  final VoidCallback onCancel;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyDownEvent &&
+            event.logicalKey == LogicalKeyboardKey.escape) {
+          onCancel();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: child,
+    );
+  }
+}
+
+/// Ghost button rather than a CTA: it must stay quieter than Retry above it.
+class _CancelLink extends StatelessWidget {
   final VoidCallback onTap;
   const _CancelLink({required this.onTap});
 
   @override
-  State<_CancelLink> createState() => _CancelLinkState();
-}
-
-class _CancelLinkState extends State<_CancelLink> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
-    final color = _hovered
-        ? context.antgrid.textSecondary
-        : context.antgrid.textMuted;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        behavior: HitTestBehavior.opaque,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: AbTokens.space2),
-          child: Text.rich(
-            TextSpan(
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: color,
-              ),
-              children: [
-                const TextSpan(text: '['),
-                TextSpan(
-                  text: 'esc',
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const TextSpan(text: '] cancel — back to projects'),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return CarbonButton(
+      label: 'Cancel, back to projects',
+      kind: CarbonButtonKind.ghost,
+      size: CarbonButtonSize.small,
+      onPressed: onTap,
     );
   }
 }
@@ -2637,32 +2686,31 @@ class _PhaseStyle {
   );
 }
 
-Map<_PhaseStatus, _PhaseStyle> _phaseStyles(BuildContext context) {
-  final palette = context.antgrid;
+Map<_PhaseStatus, _PhaseStyle> _phaseStyles(CarbonColors c) {
   return <_PhaseStatus, _PhaseStyle>{
     _PhaseStatus.pending: _PhaseStyle(
       '·',
-      palette.iconMuted,
-      palette.textMuted,
-      palette.textMuted,
+      c.textHelper,
+      c.textHelper,
+      c.textHelper,
     ),
     _PhaseStatus.running: _PhaseStyle(
       '▸',
-      palette.accent,
-      palette.textPrimary,
-      palette.textSecondary,
+      c.interactive,
+      c.textPrimary,
+      c.textSecondary,
     ),
     _PhaseStatus.done: _PhaseStyle(
       '✓',
-      palette.success,
-      palette.textSecondary,
-      palette.textMuted,
+      c.supportSuccess,
+      c.textSecondary,
+      c.textHelper,
     ),
     _PhaseStatus.failed: _PhaseStyle(
       '×',
-      palette.error,
-      palette.textPrimary,
-      palette.error,
+      c.supportError,
+      c.textPrimary,
+      c.textError,
     ),
   };
 }
@@ -2673,18 +2721,16 @@ class _PhaseRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = _phaseStyles(context)[phase.status]!;
+    final t = CarbonTheme.of(context);
+    final mono = t.typography.code;
+    final s = _phaseStyles(t.colors)[phase.status]!;
 
     Widget glyphWidget = SizedBox(
-      width: 14,
+      width: CarbonSpacing.spacing05,
       child: Text(
         s.glyph,
         textAlign: TextAlign.center,
-        style: AbTokens.sansStyle(
-          fontSize: AbTokens.fontSm,
-          color: s.glyphColor,
-          fontWeight: FontWeight.w600,
-        ),
+        style: mono.copyWith(color: s.glyphColor, fontWeight: FontWeight.w600),
       ),
     );
     if (phase.status == _PhaseStatus.running) {
@@ -2695,11 +2741,10 @@ class _PhaseRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         glyphWidget,
-        const SizedBox(width: AbTokens.space8),
+        const SizedBox(width: CarbonSpacing.spacing03),
         Text(
           phase.label,
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontXs,
+          style: mono.copyWith(
             color: s.labelColor,
             fontWeight: phase.status == _PhaseStatus.running
                 ? FontWeight.w600
@@ -2707,15 +2752,12 @@ class _PhaseRow extends StatelessWidget {
           ),
         ),
         if (phase.detail.isNotEmpty) ...[
-          const SizedBox(width: AbTokens.space8),
+          const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: Text(
               phase.detail,
               overflow: TextOverflow.ellipsis,
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: s.detailColor,
-              ),
+              style: mono.copyWith(color: s.detailColor),
             ),
           ),
         ] else
@@ -2728,57 +2770,27 @@ class _PhaseRow extends StatelessWidget {
 class _AgentLinkFailureFooter extends StatelessWidget {
   final bool retrying;
   final VoidCallback onRetry;
+
+  /// Null when the app has no name for the machine.
+  final String? machineName;
   const _AgentLinkFailureFooter({
     required this.retrying,
     required this.onRetry,
+    required this.machineName,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // Decorative leading bar to suggest a "stderr"-style annotation
-        Row(
-          children: [
-            Container(width: 2, height: 14, color: context.antgrid.error),
-            const SizedBox(width: AbTokens.space8),
-            Expanded(
-              child: Text(
-                'agent process not registered with the relay',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: context.antgrid.textPrimary,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AbTokens.space6),
-        Padding(
-          padding: const EdgeInsets.only(left: AbTokens.space10),
-          child: Text(
-            'start the agent on the host machine, then retry.',
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontXs,
-              color: context.antgrid.textMuted,
-              height: 1.4,
-            ),
-          ),
-        ),
-        const SizedBox(height: AbTokens.space12),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: AbButton(
-            label: retrying ? 'retrying…' : 'retry',
-            color: retrying
-                ? context.antgrid.textMuted
-                : context.antgrid.accent,
-            onTap: retrying ? null : onRetry,
-            compact: true,
-          ),
-        ),
-      ],
+    return CarbonNotification(
+      kind: CarbonNotificationKind.error,
+      title: 'The session stalled while loading',
+      subtitle:
+          'Check that Antgrid is running on '
+          '${machineName ?? 'the host machine'}, then retry.',
+      action: CarbonNotificationAction(
+        label: retrying ? 'Retrying…' : 'Retry',
+        onPressed: retrying ? null : onRetry,
+      ),
     );
   }
 }
@@ -3018,75 +3030,90 @@ class _LocalLaunchErrorScreen extends StatelessWidget {
     );
   }
 
+  /// The diagnoses are written lowercase for the old chrome; Carbon text is
+  /// sentence case.
+  static String _sentence(String text) =>
+      text.isEmpty ? text : '${text[0].toUpperCase()}${text.substring(1)}';
+
   @override
   Widget build(BuildContext context) {
     final d = _diagnose();
-    return Container(
-      color: context.antgrid.bgDeepest,
-      alignment: Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: const EdgeInsets.all(AbTokens.space16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                d.headline,
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontMd,
-                  color: context.antgrid.error,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: AbTokens.space10),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: context.antgrid.bgDeep,
-                  border: Border.all(color: context.antgrid.borderDefault),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(AbTokens.space12),
-                  child: SelectableText(
-                    error.toString(),
-                    style: AbTokens.monoStyle(
-                      fontSize: AbTokens.fontXs,
-                      color: context.antgrid.textPrimary,
-                      height: 1.4,
-                    ),
+    return AbCarbonScope(
+      child: Builder(
+        builder: (scoped) {
+          final t = CarbonTheme.of(scoped);
+          return ColoredBox(
+            color: t.colors.background,
+            child: Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _sentence(d.headline),
+                        style: t.typography.heading.copyWith(
+                          color: t.colors.textError,
+                        ),
+                      ),
+                      const SizedBox(height: CarbonSpacing.spacing04),
+                      ColoredBox(
+                        color: t.colors.layer01,
+                        child: Padding(
+                          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+                          child: SelectionArea(
+                            contextMenuBuilder: (_, state) =>
+                                CarbonSelectionMenu.region(
+                                  host: scoped,
+                                  state: state,
+                                ),
+                            child: Text(
+                              error.toString(),
+                              style: t.typography.code.copyWith(
+                                color: t.colors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: CarbonSpacing.spacing04),
+                      Text(
+                        _sentence(d.tip),
+                        style: t.typography.helper.copyWith(
+                          color: t.colors.textHelper,
+                        ),
+                      ),
+                      const SizedBox(height: CarbonSpacing.spacing05),
+                      Wrap(
+                        spacing: CarbonSpacing.spacing03,
+                        runSpacing: CarbonSpacing.spacing03,
+                        children: [
+                          if (onRetry != null)
+                            CarbonButton(
+                              label: _sentence(d.retryLabel),
+                              size: CarbonButtonSize.small,
+                              onPressed: onRetry,
+                            ),
+                          if (projectId != null || isMobilePlatform)
+                            const LogFilesButton(compact: true),
+                          CarbonButton(
+                            label: 'Back',
+                            kind: CarbonButtonKind.secondary,
+                            size: CarbonButtonSize.small,
+                            onPressed: onBack,
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ),
-              const SizedBox(height: AbTokens.space10),
-              Text(
-                d.tip,
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontXs,
-                  color: context.antgrid.textMuted,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: AbTokens.space12),
-              Wrap(
-                spacing: AbTokens.space8,
-                runSpacing: AbTokens.space8,
-                children: [
-                  if (onRetry != null)
-                    AbButton(
-                      label: d.retryLabel,
-                      color: context.antgrid.accent,
-                      onTap: onRetry,
-                      compact: true,
-                    ),
-                  if (projectId != null || isMobilePlatform)
-                    const LogFilesButton(compact: true),
-                  AbButton(label: 'back', onTap: onBack, compact: true),
-                ],
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -3127,48 +3154,53 @@ class _LocalBootStatusState extends ConsumerState<_LocalBootStatus> {
   Widget build(BuildContext context) {
     final secs = DateTime.now().difference(_since).inSeconds;
     final detail = secs >= 1 ? ' · ${secs}s' : '';
-    return Container(
-      color: context.antgrid.bgDeepest,
-      alignment: Alignment.center,
-      child: Padding(
-        padding: const EdgeInsets.all(AbTokens.space16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '▸ ',
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: context.antgrid.accent,
-                    fontWeight: FontWeight.w600,
+    return _EscToCancel(
+      onCancel: _cancel,
+      child: AbCarbonScope(
+        child: Builder(
+          builder: (scoped) {
+            final t = CarbonTheme.of(scoped);
+            final mono = t.typography.code;
+            return ColoredBox(
+              color: t.colors.background,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '▸ ',
+                            style: mono.copyWith(
+                              color: t.colors.interactive,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            'starting agent',
+                            style: mono.copyWith(color: t.colors.textPrimary),
+                          ),
+                          Text(
+                            detail,
+                            style: mono.copyWith(color: t.colors.textHelper),
+                          ),
+                        ],
+                      ),
+                      // A local bridge that never says hello strands here just as
+                      // hard as a remote one on the phased screen — the same
+                      // escape hatch, so no boot surface is ever a dead end.
+                      const SizedBox(height: CarbonSpacing.spacing04),
+                      _CancelLink(onTap: _cancel),
+                    ],
                   ),
                 ),
-                Text(
-                  'starting agent',
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: context.antgrid.textPrimary,
-                  ),
-                ),
-                Text(
-                  detail,
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontXs,
-                    color: context.antgrid.textMuted,
-                  ),
-                ),
-              ],
-            ),
-            // A local bridge that never says hello strands here just as hard
-            // as a remote one on the phased screen — the same escape hatch,
-            // so no boot surface is ever a dead end.
-            const SizedBox(height: AbTokens.space12),
-            _CancelLink(onTap: _cancel),
-          ],
+              ),
+            );
+          },
         ),
       ),
     );

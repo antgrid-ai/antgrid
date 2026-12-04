@@ -12,26 +12,24 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
+import '../design/ab_carbon.dart';
 import '../design/ab_tokens.dart';
 import '../design/ansi_palette.dart';
-import '../design/widgets/ab_empty_state.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_inline_banner.dart';
-import '../design/widgets/ab_loading.dart';
 import '../models/ab_message.dart';
 import '../models/terminal_history_model.dart';
 import '../services/terminal_clipboard_coordinator.dart';
 import '../util/detached.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
+import 'carbon_empty_state.dart';
+import 'carbon_pane_surface.dart';
+import 'terminal_history_scrollbar.dart';
 import 'terminal_scroll_physics.dart';
 
 /// The SGR a cell with no attributes at all serializes to (`xterm-adapter.ts`
@@ -247,6 +245,7 @@ class TerminalHistoryView extends StatefulWidget {
     required this.fontWeight,
     required this.boldFontWeight,
     required this.minimumContrastRatio,
+    required this.colors,
     this.onOpenHyperlink,
     this.onHyperlinkHover,
     this.isQuietHyperlink,
@@ -256,6 +255,7 @@ class TerminalHistoryView extends StatefulWidget {
     this.onInput,
     this.historyEndRow,
     this.softKeyboardController,
+    this.onSelectionChanged,
   });
 
   final TerminalHistoryModel model;
@@ -272,6 +272,11 @@ class TerminalHistoryView extends StatefulWidget {
   final int? historyEndRow;
   final GhosttyTerminalSoftKeyboardController? softKeyboardController;
 
+  /// Reports whether the reader holds a non-empty selection, once per change.
+  /// The host owns the Copy control, so it needs the state without reaching
+  /// into this widget.
+  final ValueChanged<bool>? onSelectionChanged;
+
   /// The live pane's own measured type, passed in rather than re-derived, so
   /// zoom and the UI Size setting land on both surfaces identically. Every
   /// other visual (palette, contrast floor, cell alignment) is taken from the
@@ -281,6 +286,10 @@ class TerminalHistoryView extends StatefulWidget {
   final FontWeight fontWeight;
   final FontWeight boldFontWeight;
   final double minimumContrastRatio;
+
+  /// The live pane's resolved colours, handed in whole: a reader that resolved
+  /// its own would flip or leave a strip against the pane it covers.
+  final TerminalColors colors;
 
   final Future<void> Function(String uri)? onOpenHyperlink;
   final ValueChanged<String?>? onHyperlinkHover;
@@ -327,9 +336,14 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
   int? _prefetchedCursor;
   final _selectionController = GhosttyTerminalSelectionController();
   bool _hasSelection = false;
+  final ValueNotifier<bool> _hasSelectionNotifier = ValueNotifier(false);
   String? _selectedText;
   GhosttyTerminalSelection? _selectedAnchors;
   int _selectionGeneration = 0;
+
+  /// Whether the reader holds a non-empty selection. Changes only between
+  /// frames, so a listener may rebuild from it.
+  ValueListenable<bool> get hasSelection => _hasSelectionNotifier;
 
   bool copySelection() {
     final text = _selectedText;
@@ -345,7 +359,11 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     );
     if (!mounted || generation != _selectionGeneration) return;
     if (copied) _selectionController.clear();
-    showAbToast(context, copied ? 'Copied' : 'Copy failed. Try again.');
+    showAppToast(
+      context,
+      copied ? 'Copied' : 'Copy failed. Try again.',
+      kind: copied ? ToastKind.success : ToastKind.error,
+    );
   }
 
   int? _measuredCols;
@@ -426,7 +444,10 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     final target = _targetRow;
     if (target == null || _renderedRows.isEmpty) return;
     if (target < _renderedRows.first.rowId) {
-      if (!widget.model.loading) {
+      // A standing failure is the banner's to retry: a seek clears it, so an
+      // automatic one here would erase the banner on the next frame and, for a
+      // retryable failure, re-request on every model change.
+      if (!widget.model.loading && widget.model.failure == null) {
         widget.model.seek(target + 1);
         widget.onLoadMore();
       }
@@ -571,6 +592,7 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     _scrollController.dispose();
     // Releases the focus taken on mount; the host restores the live pane's.
     _focusNode.dispose();
+    _hasSelectionNotifier.dispose();
     super.dispose();
   }
 
@@ -595,12 +617,14 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     });
     if (widget.model.rows.isEmpty &&
         widget.model.canLoadMore &&
+        widget.model.failure == null &&
         _targetRow != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
             _targetRow != null &&
             widget.model.rows.isEmpty &&
-            widget.model.canLoadMore) {
+            widget.model.canLoadMore &&
+            widget.model.failure == null) {
           seekRow(_targetRow!);
         }
       });
@@ -932,19 +956,16 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
   /// `TerminalService.requestTerminalHistoryPage` checks before it sends
   /// anything, so any narrower gate leaves a live Retry whose tap the service
   /// drops on the floor.
-  String _retryTooltip(TerminalHistoryModel model) {
-    if (model.canLoadMore) return 'Retry';
-    if (model.loading) return 'Retrying…';
-    return 'Scrollback is unavailable for this run';
-  }
+  String _retryLabel(TerminalHistoryModel model) =>
+      !model.canLoadMore && model.loading ? 'Retrying…' : 'Retry';
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.antgrid;
     final model = widget.model;
     final failure = model.failure;
 
-    return Listener(
+    return AbCarbonScope(
+      child: Listener(
       onPointerSignal: (event) {
         final bar = _controller.viewportScrollbar;
         if (event is PointerScrollEvent &&
@@ -964,84 +985,91 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
         }
       },
       child: ColoredBox(
-        color: colors.bgDeepest,
+        color: widget.colors.background,
         child: Focus(
           focusNode: _focusNode,
           onKeyEvent: _onKey,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Positioned.fill(child: _buildBody(context)),
-              if (model.rows.isNotEmpty &&
-                  (model.loading ||
-                      model.gapped ||
-                      !model.recording ||
-                      model.atOldest))
-                Positioned(
-                  top: AbTokens.space8,
-                  right: AbTokens.space24,
-                  child: IgnorePointer(
-                    child: Text(
-                      // A gap outranks the three below it because they all
-                      // describe an EDGE of the archive -- where it starts,
-                      // whether it is still growing -- and a reader can see
-                      // those for itself in the rows it holds. A hole in the
-                      // middle is the one thing it cannot: the ids run
-                      // straight through it.
-                      model.loading
-                          ? 'Loading...'
-                          : model.gapped
-                          ? 'Output was dropped; this scrollback has a gap'
-                          : !model.recording
-                          ? 'History recording stopped'
-                          : (model.boundary!.firstRowId > 0
-                                ? 'Earlier output expired'
-                                : 'Oldest output'),
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontXxs,
-                        color: colors.textMuted,
+          // The reader owns its scope, so the rail width is read below it.
+          child: Builder(
+            builder: (context) {
+              final rail = terminalHistoryRailWidth(CarbonTheme.of(context));
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  Positioned.fill(child: _buildBody(context)),
+                  if (model.rows.isNotEmpty &&
+                      (model.loading ||
+                          model.gapped ||
+                          !model.recording ||
+                          model.atOldest))
+                    Positioned(
+                      top: CarbonSpacing.spacing03,
+                      right: rail + CarbonSpacing.spacing03,
+                      child: IgnorePointer(child: _cornerTag(model)),
+                    ),
+                  if (failure != null)
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: rail,
+                      // The banner overlays the engine rather than sharing a column
+                      // with it, so a state change that alters its height cannot
+                      // resize the terminal grid. Retry stays mounted and disabled
+                      // for the same reason: the row keeps its height.
+                      child: CarbonNotification(
+                        // Warning asks the reader to act on something. A run whose
+                        // archive has settled shut offers nothing to act on; a
+                        // retry already in flight is still an open failure.
+                        kind: model.canLoadMore || model.loading
+                            ? CarbonNotificationKind.warning
+                            : CarbonNotificationKind.info,
+                        title: model.canLoadMore || model.loading
+                            ? null
+                            : 'Scrollback is unavailable for this run',
+                        subtitle: failure,
+                        action: CarbonNotificationAction(
+                          label: _retryLabel(model),
+                          onPressed: model.canLoadMore ? widget.onLoadMore : null,
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              if (failure != null)
-                Positioned(
-                  top: 0,
-                  left: 0,
-                  right: AbTokens.space24,
-                  child: AbInlineBanner(
-                    text: failure,
-                    // Warning yellow asks the reader to act on something. A run
-                    // whose archive has settled shut offers nothing to act on; a
-                    // retry already in flight is still an open failure.
-                    color: model.canLoadMore || model.loading
-                        ? colors.warning
-                        : colors.textMuted,
-                    // Disabled in place rather than dropped from the row: the pane
-                    // under this banner is sized by what is left over, so
-                    // withdrawing the affordance by removing the widget would
-                    // resize the reader's engine.
-                    trailing: AbIconButton(
-                      icon: AbIcons.refresh,
-                      tooltip: _retryTooltip(model),
-                      onTap: model.canLoadMore ? widget.onLoadMore : null,
-                    ),
-                  ),
-                ),
-              if (_hasSelection)
-                Positioned(
-                  bottom: AbTokens.space8,
-                  right: AbTokens.space24,
-                  child: AbButton(
-                    label: 'Copy',
-                    compact: true,
-                    onTap: copySelection,
-                  ),
-                ),
-            ],
+                ],
+              );
+            },
           ),
         ),
       ),
+    ),
+    );
+  }
+
+  /// One status for the archive's edge. A gap outranks the three below it
+  /// because they all describe an EDGE of the archive -- where it starts,
+  /// whether it is still growing -- and a reader can see those for itself in
+  /// the rows it holds. A hole in the middle is the one thing it cannot: the
+  /// ids run straight through it.
+  Widget _cornerTag(TerminalHistoryModel model) {
+    final (label, spoken) = model.loading
+        ? ('Loading…', null)
+        : model.gapped
+        ? (
+            'Scrollback has a gap',
+            'Output was dropped; this scrollback has a gap',
+          )
+        : !model.recording
+        ? ('History recording stopped', null)
+        : (
+            model.boundary!.firstRowId > 0
+                ? 'Earlier output expired'
+                : 'Oldest output',
+            null,
+          );
+    final tag = CarbonTag(label: label, size: CarbonTagSize.small);
+    if (spoken == null) return tag;
+    return Semantics(
+      label: spoken,
+      container: true,
+      child: ExcludeSemantics(child: tag),
     );
   }
 
@@ -1050,13 +1078,15 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
     if (model.rows.isEmpty) {
       final Widget status;
       if (model.loading) {
-        status = const Center(child: AbLoading(message: 'Loading scrollback'));
+        status = const CarbonPaneWait(message: 'Loading scrollback');
       } else {
-        status = AbEmptyState(
-          icon: AbIcons.terminal,
-          title: model.recording
-              ? 'Nothing has scrolled off yet'
-              : 'Scrollback was not recorded for this run',
+        status = CarbonPaneSurface(
+          child: CarbonEmptyState(
+            icon: CarbonIcons.terminal,
+            heading: model.recording
+                ? 'Nothing has scrolled off yet'
+                : 'Scrollback was not recorded for this run',
+          ),
         );
       }
       if (widget.onInput == null) return status;
@@ -1072,7 +1102,7 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
   }
 
   Widget _buildTerminal(BuildContext context) {
-    final colors = context.antgrid;
+    final colors = widget.colors;
     return GhosttyTerminalView(
       key: _viewKey,
       controller: _controller,
@@ -1091,6 +1121,8 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
         if (hadSelection != _hasSelection) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
+            _hasSelectionNotifier.value = _hasSelection;
+            widget.onSelectionChanged?.call(_hasSelection);
             setState(() {
               if (!_hasSelection) _syncEngine();
             });
@@ -1114,20 +1146,20 @@ class TerminalHistoryViewState extends State<TerminalHistoryView> {
       boldFontWeight: widget.boldFontWeight,
       cellAlignment: Alignment.center,
       cursorColor: const Color(0x00000000),
-      backgroundColor: colors.bgDeepest,
+      backgroundColor: colors.background,
       renderer: GhosttyTerminalRendererMode.renderState,
-      foregroundColor: ansiForegroundFor(colors.bgDeepest),
-      palette: ansiPaletteFor(colors.bgDeepest),
-      selectionColor: colors.accent.withValues(alpha: 0.3),
-      hyperlinkColor: colors.accent,
+      foregroundColor: colors.foreground,
+      palette: colors.palette,
+      selectionColor: colors.selection,
+      hyperlinkColor: colors.hyperlink,
       onOpenHyperlink: widget.onOpenHyperlink,
       onHyperlinkHover: widget.onHyperlinkHover,
       isQuietHyperlink: widget.isQuietHyperlink,
       showHeader: false,
       showFocusRing: false,
       showVerticalScrollbar: false,
-      scrollbarThickness: AbTokens.space6,
-      scrollbarThumbColor: colors.borderStrong,
+      scrollbarThickness: CarbonSpacing.spacing02 + CarbonSpacing.spacing01,
+      scrollbarThumbColor: colors.scrollbarThumb,
       scrollbarTrackColor: const Color(0x00000000),
       minimumContrastRatio: widget.minimumContrastRatio,
     );

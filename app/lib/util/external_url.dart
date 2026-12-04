@@ -4,7 +4,7 @@ import 'dart:io' show InternetAddress;
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../models/file_tree_models.dart' show FileResolvePathResultMessage;
 import '../models/workspace_view.dart';
 import '../services/file_service.dart';
@@ -18,7 +18,7 @@ import 'terminal_links.dart';
 /// Longest URL echoed back to the user or written to `app.log`.
 ///
 /// A terminal hyperlink's URI is written by whatever program is running, so it
-/// is unbounded program-chosen text. `showAbToast`'s line cap stops a long
+/// is unbounded program-chosen text. `showAppToast`'s line cap stops a long
 /// one being PAINTED but not laid out, and the log line would carry all of it
 /// to disk on every failure.
 const int _maxShownUrlChars = 120;
@@ -53,7 +53,11 @@ Future<void> openExternalUrl(BuildContext context, String url) async {
     }
   }
   if (!ok && context.mounted) {
-    showAbToast(context, 'Could not open browser. Visit ${_elide(url)}.');
+    showAppToast(
+      context,
+      'Could not open browser. Visit ${_elide(url)}.',
+      kind: ToastKind.error,
+    );
   }
 }
 
@@ -114,9 +118,10 @@ Future<void> openTerminalHyperlink(
       // — but that is the fork's invariant, not ours, and a deferred tap (a
       // double-tap timer, a post-frame hop) would land here on a dead element.
       if (context.mounted) {
-        showAbToast(
+        showAppToast(
           context,
           'Only http and https links open from the terminal.',
+          kind: ToastKind.error,
         );
       }
       return;
@@ -136,7 +141,7 @@ Future<void> openTerminalHyperlink(
     // Log-only on purpose: every failure the user can actually provoke —
     // a refused scheme, an unparseable URL, a launcher that says no — already
     // answers with a toast above. Reaching here means something unforeseen
-    // threw, and a `showAbToast` in this block could throw again with no
+    // threw, and a `showAppToast` in this block could throw again with no
     // catch left to hold it.
     AbLog.error(
       'TerminalView',
@@ -274,7 +279,13 @@ Future<void> openContentLink(
   if (terminalId != null && uri.startsWith(kPrintedPathLinkScheme)) {
     final link = parsePrintedPathLink(uri);
     if (link == null) {
-      if (context.mounted) showAbToast(context, 'Could not open that link.');
+      if (context.mounted) {
+        showAppToast(
+          context,
+          'Could not open that link.',
+          kind: ToastKind.error,
+        );
+      }
       return;
     }
     await _openPrintedPathLink(
@@ -391,7 +402,11 @@ Future<void> _resolveAndShow(
     final service = fileService();
     if (service == null) {
       if (context.mounted) {
-        showAbToast(context, "Can't open that path right now.");
+        showAppToast(
+          context,
+          "Can't open that path right now.",
+          kind: ToastKind.error,
+        );
       }
       return;
     }
@@ -403,11 +418,15 @@ Future<void> _resolveAndShow(
     }
     await _showResolvedPath(context, service, result, line, revealView);
   } on TimeoutException {
-    if (context.mounted) showAbToast(context, _unreachableMessage);
+    if (context.mounted) {
+      showAppToast(context, _unreachableMessage, kind: ToastKind.error);
+    }
   } on SessionDownException {
     // The terminal keeps its last frame while the session is down, so detected
     // links stay clickable exactly when this fires.
-    if (context.mounted) showAbToast(context, _unreachableMessage);
+    if (context.mounted) {
+      showAppToast(context, _unreachableMessage, kind: ToastKind.error);
+    }
   } catch (error, stack) {
     AbLog.error(
       'ContentLink',
@@ -448,7 +467,9 @@ Future<void> _openFileLink(
     return;
   }
   if (path == null) {
-    if (context.mounted) showAbToast(context, 'Could not open that link.');
+    if (context.mounted) {
+      showAppToast(context, 'Could not open that link.', kind: ToastKind.error);
+    }
     return;
   }
   final filePath = path;
@@ -495,7 +516,11 @@ Future<void> _showResolvedPath(
   final relPath = result.relPath;
   if (relPath != null) {
     if (result.exists == false && !result.timedOut) {
-      showAbToast(context, 'That path no longer exists.');
+      showAppToast(
+        context,
+        'That path no longer exists.',
+        kind: ToastKind.error,
+      );
       return;
     }
     revealView(WorkspaceView.files);
@@ -517,14 +542,22 @@ Future<void> _showResolvedPath(
     return;
   }
   if (result.timedOut) {
-    showAbToast(context, "Couldn't check that path in time. Try again.");
+    showAppToast(
+      context,
+      "Couldn't check that path in time. Try again.",
+      kind: ToastKind.error,
+    );
     return;
   }
   if (result.exists == false) {
-    showAbToast(context, "Couldn't find that path.");
+    showAppToast(context, "Couldn't find that path.", kind: ToastKind.error);
     return;
   }
-  showAbToast(context, 'That path is outside this workspace.');
+  showAppToast(
+    context,
+    'That path is outside this workspace.',
+    kind: ToastKind.error,
+  );
 }
 
 /// The last path segment of [path], tolerating either separator convention.
@@ -564,7 +597,11 @@ Future<void> _openPreviewLink(
     revealView(WorkspaceView.preview);
   } catch (error, stack) {
     if (context.mounted) {
-      showAbToast(context, 'Could not open preview on port $port.');
+      showAppToast(
+        context,
+        'Could not open preview on port $port.',
+        kind: ToastKind.error,
+      );
     }
     AbLog.error(
       'ContentLink',

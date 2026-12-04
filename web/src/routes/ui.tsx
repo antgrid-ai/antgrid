@@ -1619,33 +1619,10 @@ export function uiRoutes(deps: {
     await provisionProductAccountForUser(deps.db, userId);
     const plans = await listActivePlans(deps.db);
     // TEMP-PROMO: no plan can be bought while in-app purchases aren't live, so
-    // the Pro card takes waitlist signups instead of running a checkout — grep
-    // "TEMP-PROMO" repo-wide for every related spot (backend grant logic in
-    // web/src/models/subscription.ts plus the static UI in web/src/ui/pricing.tsx).
-    //
-    // TO RESTORE ONCE PAYMENT INTEGRATION SHIPS: delete the `const plans =`
-    // line above and the `c.html(...)` call below, then uncomment the two
-    // blocks below (strip the leading "// ") — this re-adds the real
-    // current-plan lookup that ui/pricing.tsx's restored version expects.
-    //
-    // const [plans, sub] = await Promise.all([
-    //   listActivePlans(deps.db),
-    //   activeSubscriptionForUser(deps.db, userId),
-    // ]);
-    // let currentPlanSlug: PlanId | null = null;
-    // if (sub && sub.tier !== FREE_TIER) {
-    //   const plan = await deps.db.plan.findUnique({ where: { id: sub.planId } });
-    //   if (plan && isPlanId(plan.slug)) currentPlanSlug = plan.slug;
-    // }
-    return c.html(
-      <PricingPage user={layoutUser(c)} plans={plans} />
-      // <PricingPage
-      //   user={layoutUser(c)}
-      //   plans={plans}
-      //   env={deps.env}
-      //   currentPlanSlug={currentPlanSlug}
-      // />
-    );
+    // the Pro card takes waitlist signups instead of running a checkout and the
+    // page needs no current-plan lookup — grep "TEMP-PROMO" repo-wide for every
+    // related spot (backend grant logic in web/src/models/subscription.ts).
+    return c.html(<PricingPage user={layoutUser(c)} plans={plans} />);
   });
 
   type CheckoutContext = {

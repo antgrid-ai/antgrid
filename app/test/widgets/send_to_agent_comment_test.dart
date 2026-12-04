@@ -1,10 +1,12 @@
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/widgets/send_to_agent_comment.dart';
+
+import '../helpers/carbon_guard.dart';
 
 Future<Uint8List> _png(int width, int height) async {
   final recorder = ui.PictureRecorder();
@@ -64,7 +66,7 @@ Future<String? Function()> _open(
       home: Scaffold(
         body: anchorLink == null
             ? trigger
-            // Off in a corner, same as `SendToAgentButton`'s own fixed
+            // Off in a corner, same as `CarbonSendToAgentButton`'s own fixed
             // top-right spot, so the anchored test below has somewhere
             // unambiguous to check the popover actually moved to.
             : Align(
@@ -162,9 +164,98 @@ void main() {
     _desktopWindow(tester);
     final read = await _open(tester);
 
-    await tester.tap(find.byTooltip('Cancel'));
+    await tester.tap(find.byKey(const ValueKey<String>('send-to-agent-cancel')));
     await tester.pump();
 
     expect(read(), isNull);
+  });
+
+  testWidgets('Enter sends, Shift+Enter does not, Escape cancels', (
+    tester,
+  ) async {
+    _desktopWindow(tester);
+    final read = await _open(tester);
+    await tester.pump();
+
+    await tester.enterText(find.byType(TextField), 'note');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+    expect(read(), isNull);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(read(), startsWith('note'));
+  });
+
+  testWidgets('Escape cancels the popover', (tester) async {
+    _desktopWindow(tester);
+    final read = await _open(tester);
+    await tester.pump();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+
+    expect(find.byType(TextField), findsNothing);
+    expect(read(), isNull);
+  });
+
+  testWidgets('the popover draws no Ab widget in its Carbon scope', (
+    tester,
+  ) async {
+    _desktopWindow(tester);
+    await _open(tester);
+
+    expect(abWidgetsInScope(tester), isEmpty);
+  });
+
+  group('phone width', () {
+    void phoneWindow(WidgetTester tester) {
+      tester.view.physicalSize = const Size(390, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('opens the adaptive Carbon modal and sends from its footer', (
+      tester,
+    ) async {
+      phoneWindow(tester);
+      final read = await _open(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Send to agent'), findsOneWidget);
+      expect(
+        find.text('[from preview: http://localhost:3000/]'),
+        findsOneWidget,
+      );
+      expect(abWidgetsInScope(tester), isEmpty);
+
+      await tester.enterText(find.byType(TextField), 'on a phone');
+      await tester.pump();
+      await tester.tap(find.text('Send'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        read(),
+        'on a phone\n'
+        '[from preview: http://localhost:3000/]\n'
+        '<button id="submit">',
+      );
+    });
+
+    testWidgets('Cancel closes the modal with null', (tester) async {
+      phoneWindow(tester);
+      final read = await _open(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.byType(TextField), findsNothing);
+      expect(read(), isNull);
+    });
   });
 }

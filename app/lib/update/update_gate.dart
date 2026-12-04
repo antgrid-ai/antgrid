@@ -2,8 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../config/build_info.dart';
-import '../design/ab_icons.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../providers/update_available.dart';
 import '../util/detached.dart';
 import 'update_install_controller.dart';
@@ -35,7 +34,7 @@ final afterUpdateLaunchProvider = Provider<String?>((ref) => null);
 /// toast AND lights the row: the toast times out, and a missed one must not
 /// leave the downloaded update affordance-less until the next throttled
 /// check. Mounted as the MaterialApp's home rather than above it so it sits
-/// under the app's [AbToastHost]: [showAbToastOverlay] is a no-op outside one.
+/// under the app's [AppToastHost]: [showAppToastOverlay] is a no-op outside one.
 class UpdateGate extends ConsumerStatefulWidget {
   const UpdateGate({super.key, required this.child});
 
@@ -133,13 +132,12 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
   }
 
   void _showUpdateAvailablePrompt() {
-    showAbToastOverlay(
+    showAppToastOverlay(
       context,
       duration: const Duration(seconds: 10),
-      toast: AbToast(
-        icon: AbIcons.arrowDown,
+      toast: AppToast(
         title: 'Update available',
-        description: 'A new version is available to install.',
+        subtitle: 'A new version is available to install.',
         actionLabel: 'Update',
         onAction: () => _startInstall(),
       ),
@@ -147,13 +145,12 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
   }
 
   void _showRestartPrompt() {
-    showAbToastOverlay(
+    showAppToastOverlay(
       context,
       duration: const Duration(seconds: 30),
-      toast: AbToast(
-        icon: AbIcons.arrowDown,
+      toast: AppToast(
         title: 'Update ready',
-        description: 'A new version has been downloaded.',
+        subtitle: 'A new version has been downloaded.',
         actionLabel: 'Restart',
         onAction: () => _startInstall(),
       ),
@@ -187,15 +184,15 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
     // provider rather than `_strategy`, which is null in a build whose checks
     // are inactive — the announcement still fires there.
     final note = ref.read(updateStrategyProvider)?.updatedNote;
-    showAbToastOverlay(
+    showAppToastOverlay(
       context,
       duration: const Duration(seconds: 8),
-      toast: AbToast(
-        icon: AbIcons.check,
+      toast: AppToast(
+        kind: ToastKind.success,
         // Not "and reopened your sessions": nothing restores what the bridge
         // host was running.
         title: version == 'dev' ? 'Update installed' : 'Updated to $version',
-        description: note == null
+        subtitle: note == null
             ? 'Replaced $replaced.'
             : 'Replaced $replaced. $note',
       ),
