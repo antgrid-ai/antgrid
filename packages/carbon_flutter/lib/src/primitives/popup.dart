@@ -560,7 +560,13 @@ class _CarbonAnchoredPopupState extends State<CarbonAnchoredPopup> {
           canRequestFocus: false,
           skipTraversal: true,
           includeSemantics: false,
-          child: content,
+          // An OverlayPortal child inherits the anchor's inherited widgets, so
+          // an anchor inside a right-aligned table cell would otherwise
+          // right-align the popup's text too.
+          child: DefaultTextStyle.merge(
+            textAlign: TextAlign.start,
+            child: content,
+          ),
         ),
       ),
     );

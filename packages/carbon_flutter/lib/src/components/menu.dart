@@ -1122,12 +1122,17 @@ class _MenuRow extends StatelessWidget {
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: height),
               child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: CarbonSpacing.spacing05,
+                // Carbon puts 16 before and 8 after the check; 12 and 12 centre
+                // it between the menu edge and the label while the label stays
+                // where it was, so _labelTruncates needs no adjustment.
+                padding: EdgeInsetsDirectional.only(
+                  start: hasCheck
+                      ? CarbonSpacing.spacing04
+                      : CarbonSpacing.spacing05,
+                  end: CarbonSpacing.spacing05,
                   // The extra-small row has no room for vertical padding.
-                  vertical: height <= CarbonSizes.xs
-                      ? 0
-                      : CarbonSpacing.spacing02,
+                  top: height <= CarbonSizes.xs ? 0 : CarbonSpacing.spacing02,
+                  bottom: height <= CarbonSizes.xs ? 0 : CarbonSpacing.spacing02,
                 ),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -1138,7 +1143,7 @@ class _MenuRow extends StatelessWidget {
                             ? const CarbonIcon(CarbonIcons.checkmark)
                             : null,
                       ),
-                      const SizedBox(width: CarbonSpacing.spacing03),
+                      const SizedBox(width: CarbonSpacing.spacing04),
                     ],
                     if (hasIcon) ...<Widget>[
                       slot(flat.icon),

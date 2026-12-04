@@ -1,5 +1,6 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -530,6 +531,64 @@ void main() {
     expect(log, ['map true', 'mode b']);
     expect(find.text('Alpha'), findsOneWidget);
     handle.dispose();
+  });
+
+  testWidgets('the check mark is centred between the menu edge and the label', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      _Host(
+        closeOnToggle: false,
+        entries: <CarbonMenuEntry>[
+          CarbonMenuRadioGroup<String>(
+            label: 'Mode',
+            value: 'a',
+            options: const [
+              CarbonOption(value: 'a', label: 'Alpha'),
+              CarbonOption(value: 'b', label: 'Beta'),
+            ],
+            onChanged: (_) {},
+          ),
+        ],
+      ),
+    );
+    await _open(tester);
+    final row = tester.getRect(
+      find
+          .ancestor(
+            of: find.text('Alpha'),
+            matching: find.byType(CarbonInteraction),
+          )
+          .first,
+    );
+    final check = tester.getRect(
+      find.byWidgetPredicate(
+        (w) => w is CarbonIcon && w.icon == CarbonIcons.checkmark,
+      ),
+    );
+    final label = tester.getRect(find.text('Alpha'));
+    expect(check.left - row.left, 12);
+    expect(label.left - check.right, 12);
+    expect(label.left - row.left, 40);
+  });
+
+  testWidgets('a popup does not inherit its anchor\'s text alignment', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const DefaultTextStyle(
+        style: TextStyle(),
+        textAlign: TextAlign.end,
+        child: _Host(),
+      ),
+    );
+    await _open(tester);
+    expect(
+      tester.renderObject<RenderParagraph>(find.text('Copy')).textAlign,
+      TextAlign.start,
+    );
   });
 
   testWidgets('checkable items close the menu by default', (tester) async {
