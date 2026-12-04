@@ -9,6 +9,7 @@ import 'package:antgrid/screens/memory_screen.dart';
 import 'package:antgrid/widgets/memory/memory_list.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -229,6 +230,21 @@ void main() {
         moreOrLessEquals(baseline(find.text(value)), epsilon: 0.5),
         reason: label,
       );
+    }
+  });
+
+  testWidgets('toolbar pickers read as values, not links', (tester) async {
+    await _mount(
+      tester,
+      const Size(1280, 820),
+      const MemoryScreen(target: _machine),
+    );
+    final textPrimary = CarbonTheme.of(
+      tester.element(find.text('All projects')),
+    ).colors.textPrimary;
+    for (final value in ['All projects', 'All kinds']) {
+      final paragraph = tester.renderObject<RenderParagraph>(find.text(value));
+      expect(paragraph.text.style?.color, textPrimary, reason: value);
     }
   });
 

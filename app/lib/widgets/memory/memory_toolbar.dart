@@ -68,6 +68,8 @@ class MemoryToolbar extends StatelessWidget {
     child: CarbonMenuButton(
       label: current,
       kind: CarbonButtonKind.ghost,
+      // A picked value reads as a value, not as a link.
+      neutral: true,
       size: compact ? null : CarbonButtonSize.small,
       maxLines: 1,
       semanticLabel: field,
