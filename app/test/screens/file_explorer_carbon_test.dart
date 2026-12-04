@@ -241,4 +241,55 @@ void main() {
       expect(find.text(label), findsOneWidget);
     });
   }
+
+  /// Every hairline rule on screen, with its rendered size.
+  List<Size> rules(WidgetTester tester) => [
+    for (final element in find
+        .byWidgetPredicate(
+          (w) =>
+              w is SizedBox &&
+              w.child is ColoredBox &&
+              (w.width == CarbonBorders.hairline ||
+                  w.height == CarbonBorders.hairline),
+        )
+        .evaluate())
+      (element.renderObject! as RenderBox).size,
+  ];
+
+  void expectRulesSpan(WidgetTester tester, int count) {
+    final sizes = rules(tester);
+    expect(sizes, hasLength(count));
+    for (final size in sizes) {
+      expect(size.longestSide, greaterThan(CarbonBorders.hairline), reason: '$size');
+    }
+  }
+
+  testWidgets('the tree, its toolbar and the viewer are ruled apart', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      await _host(const AsyncData(FileTreeState(root: _tree))),
+    );
+    await tester.pump();
+
+    expectRulesSpan(tester, 2);
+  });
+
+  testWidgets('the search panel is ruled off from its results', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      await _host(
+        const AsyncData(FileTreeState(root: _tree)),
+        searchState: const SearchState(query: 'needle'),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(_button('Search in files'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+
+    expectRulesSpan(tester, 3);
+  });
 }

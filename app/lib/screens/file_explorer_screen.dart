@@ -541,6 +541,9 @@ class _FileExplorerBody extends ConsumerWidget {
         SizedBox(width: treeWidth, child: _buildTreePanel(context, ref)),
         SizedBox(
           width: CarbonBorders.hairline,
+          // A childless ColoredBox takes its smallest constraint, and a Row's
+          // cross axis is loose: unsized, the rule is zero tall.
+          height: double.infinity,
           child: ColoredBox(
             color: theme.borderStrong(CarbonLayer.of(context)),
           ),
@@ -599,6 +602,8 @@ class _Toolbar extends StatelessWidget {
         ),
         SizedBox(
           height: CarbonBorders.hairline,
+          // A Column's cross axis is loose, so an unsized rule is zero wide.
+          width: double.infinity,
           child: ColoredBox(color: theme.borderSubtle(CarbonLayer.of(context))),
         ),
       ],
@@ -890,6 +895,8 @@ class _SearchPanelState extends State<_SearchPanel> {
         ),
         SizedBox(
           height: CarbonBorders.hairline,
+          // A Column's cross axis is loose, so an unsized rule is zero wide.
+          width: double.infinity,
           child: ColoredBox(color: theme.borderSubtle(CarbonLayer.of(context))),
         ),
         Expanded(
