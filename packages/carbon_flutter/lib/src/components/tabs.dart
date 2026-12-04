@@ -454,7 +454,11 @@ class _CarbonTabsState<T> extends State<CarbonTabs<T>> {
                           const SizedBox(width: CarbonBorders.hairline),
                         ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: maxTab),
-                          child: _Tab(
+                          child: _PixelSnap(
+                            devicePixelRatio: MediaQuery.devicePixelRatioOf(
+                              context,
+                            ),
+                            child: _Tab(
                             option: widget.tabs[i],
                             selected: i == selected,
                             divider:
@@ -470,6 +474,7 @@ class _CarbonTabsState<T> extends State<CarbonTabs<T>> {
                             closeLabelBuilder: widget.closeLabelBuilder,
                             onFocusChange: (f) =>
                                 _handleTabFocus(widget.tabs[i].value, f),
+                            ),
                           ),
                         ),
                       ],
@@ -654,8 +659,7 @@ class _TabState extends State<_Tab> {
     );
   }
 
-  /// The tab's fill and rule, drawn once per region so the close target can
-  /// sit outside the tab's interaction while the strip still reads as one tab.
+  /// The tab's fill and rule.
   Widget _frame(
     CarbonThemeData theme,
     bool hovered,
@@ -745,29 +749,34 @@ class _TabState extends State<_Tab> {
           ? null
           : {CustomSemanticsAction(label: closeLabel): onClose},
       builder: (context, state, _) {
-        return ConstrainedBox(
-          constraints: BoxConstraints(minHeight: widget.height),
-          child: _frame(
-            theme,
-            hovered,
-            leadingRule: widget.divider && widget.contained,
-            CarbonFocusRing(
-              // Carbon outlines a tab on :active as well as :focus.
-              visible: state.focusVisible || state.pressed,
-              child: Padding(
-                padding: EdgeInsetsDirectional.only(
-                  start: CarbonSpacing.spacing05,
-                  end: widget.onClose != null ? 0 : CarbonSpacing.spacing05,
-                  top: CarbonSpacing.spacing03,
-                  bottom: CarbonSpacing.spacing03,
-                ),
-                child: Center(
-                  widthFactor: 1,
-                  child: _content(theme, textColor, iconColor),
-                ),
-              ),
+        final label = CarbonFocusRing(
+          // Carbon outlines a tab on :active as well as :focus.
+          visible: state.focusVisible || state.pressed,
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: CarbonSpacing.spacing05,
+              end: widget.onClose != null ? 0 : CarbonSpacing.spacing05,
+              top: CarbonSpacing.spacing03,
+              bottom: CarbonSpacing.spacing03,
+            ),
+            child: Center(
+              widthFactor: 1,
+              child: _content(theme, textColor, iconColor),
             ),
           ),
+        );
+        return ConstrainedBox(
+          constraints: BoxConstraints(minHeight: widget.height),
+          // A dismissible tab is framed around the label and close target
+          // together, in build below.
+          child: onClose != null
+              ? label
+              : _frame(
+                  theme,
+                  hovered,
+                  leadingRule: widget.divider && widget.contained,
+                  label,
+                ),
         );
       },
     );
@@ -793,38 +802,100 @@ class _TabState extends State<_Tab> {
     );
     final Widget close;
     if (!enabled) {
-      close = ExcludeSemantics(
-        child: _frame(
-          theme,
-          false,
-          glyph(colors.iconDisabled),
-          leadingRule: false,
-        ),
-      );
+      close = ExcludeSemantics(child: glyph(colors.iconDisabled));
     } else {
       close = ExcludeSemantics(
         child: ExcludeFocus(
-        child: CarbonInteraction(
-          onPressed: onClose,
-          onHoverChange: _setCloseHover,
-          builder: (context, closeState, _) {
-            final active = selected || hovered || closeState.pressed;
-            return _frame(
-              theme,
-              hovered,
-              glyph(active ? colors.iconPrimary : colors.iconSecondary),
-              leadingRule: false,
-            );
-          },
-        ),
+          child: CarbonInteraction(
+            onPressed: onClose,
+            onHoverChange: _setCloseHover,
+            builder: (context, closeState, _) {
+              final active = selected || hovered || closeState.pressed;
+              return glyph(active ? colors.iconPrimary : colors.iconSecondary);
+            },
+          ),
         ),
       );
     }
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[Flexible(child: tab), close],
+    // The fill is painted once behind both regions: two adjacent filled boxes
+    // leave an anti-aliased seam at their fractional shared edge that shows
+    // the strip's darker background as a thin line.
+    return _frame(
+      theme,
+      hovered,
+      leadingRule: widget.divider && widget.contained,
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[Flexible(child: tab), close],
+      ),
     );
+  }
+}
+
+/// Lays its child out, then widens it to a whole number of physical pixels so
+/// neighbouring tabs abut on a pixel boundary instead of blending across a
+/// fractional one.
+class _PixelSnap extends SingleChildRenderObjectWidget {
+  const _PixelSnap({required this.devicePixelRatio, super.child});
+
+  final double devicePixelRatio;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderPixelSnap(devicePixelRatio);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPixelSnap renderObject) {
+    renderObject.devicePixelRatio = devicePixelRatio;
+  }
+}
+
+class _RenderPixelSnap extends RenderProxyBox {
+  _RenderPixelSnap(this._devicePixelRatio);
+
+  double _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (_devicePixelRatio == value) return;
+    _devicePixelRatio = value;
+    markNeedsLayout();
+  }
+
+  double _snap(double width, double maxWidth) {
+    // Text widths carry float32 noise well above 1e-6, so a width that is
+    // already whole needs this much slack not to grow by a pixel.
+    final up = (width * _devicePixelRatio - 1e-3).ceilToDouble() /
+        _devicePixelRatio;
+    if (up <= maxWidth) return up;
+    return (maxWidth * _devicePixelRatio).floorToDouble() / _devicePixelRatio;
+  }
+
+  BoxConstraints _tight(BoxConstraints constraints, double width) =>
+      constraints.copyWith(minWidth: width, maxWidth: width);
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(constraints, parentUsesSize: true);
+    final width = _snap(child.size.width, constraints.maxWidth);
+    if (width != child.size.width && width.isFinite) {
+      child.layout(_tight(constraints, width), parentUsesSize: true);
+    }
+    size = child.size;
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) {
+    final child = this.child;
+    if (child == null) return constraints.smallest;
+    final dry = child.getDryLayout(constraints);
+    final width = _snap(dry.width, constraints.maxWidth);
+    if (width == dry.width || !width.isFinite) return dry;
+    return child.getDryLayout(_tight(constraints, width));
   }
 }
 

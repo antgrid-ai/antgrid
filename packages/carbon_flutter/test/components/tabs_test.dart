@@ -1027,6 +1027,45 @@ void _tabExtensionTests() {
       expect(selected, isEmpty);
     });
 
+    testWidgets(
+      'contained dismissible tabs paint one fill each, on whole device pixels',
+      (tester) async {
+        // Off the grid: the test font puts the first tab's edge at 197.6
+        // logical pixels, 296.4 physical at this ratio.
+        const dpr = 1.5;
+        tester.view.devicePixelRatio = dpr;
+        tester.view.physicalSize = const Size(800 * dpr, 600 * dpr);
+        addTearDown(tester.view.reset);
+        await pumpCarbon(
+          tester,
+          _CloseHost(
+            tabs: const [
+              CarbonOption(value: 'a', label: 'Terminal 1'),
+              CarbonOption(value: 'b', label: 'Terminal 2'),
+            ],
+            closed: <String>[],
+            variant: CarbonTabsVariant.contained,
+          ),
+        );
+        final fills = find.descendant(
+          of: find.byType(CarbonTabs<String>),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is DecoratedBox &&
+                w.decoration is BoxDecoration &&
+                (w.decoration as BoxDecoration).color != null,
+          ),
+        );
+        expect(fills, findsNWidgets(2));
+        for (var i = 0; i < 2; i++) {
+          final rect = tester.getRect(fills.at(i));
+          for (final x in [rect.left * dpr, rect.right * dpr]) {
+            expect(x, closeTo(x.roundToDouble(), 1e-3));
+          }
+        }
+      },
+    );
+
     testWidgets('a disabled tab shows an inert close glyph', (tester) async {
       final closed = <String>[];
       await pumpCarbon(tester, _CloseHost(tabs: _withDisabled, closed: closed));
