@@ -273,6 +273,19 @@ void main() {
     await tester.pump();
 
     expectRulesSpan(tester, 2);
+    // The subtle rule, as Git's and Memory's splits use: strong reads as a
+    // heavy line between two panes on the same fill.
+    final finder = find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w is SizedBox && w.width == CarbonBorders.hairline,
+      ),
+      matching: find.byType(ColoredBox),
+    );
+    final at = tester.element(finder);
+    expect(
+      tester.widget<ColoredBox>(finder).color,
+      CarbonTheme.of(at).borderSubtle(CarbonLayer.of(at)),
+    );
   });
 
   testWidgets('the search panel is ruled off from its results', (

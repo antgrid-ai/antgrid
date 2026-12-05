@@ -907,6 +907,9 @@ class _VerticalDivider extends StatelessWidget {
     final theme = CarbonTheme.of(context);
     return SizedBox(
       width: CarbonBorders.hairline,
+      // A childless ColoredBox takes its smallest constraint, and a Row's
+      // cross axis is loose: unsized, the rule is zero tall.
+      height: double.infinity,
       child: ColoredBox(color: theme.borderSubtle(CarbonLayer.of(context))),
     );
   }

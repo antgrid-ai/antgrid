@@ -11,6 +11,7 @@ import 'package:antgrid/widgets/carbon_diff_stat.dart';
 import 'package:antgrid/widgets/carbon_status_dot.dart';
 import 'package:antgrid/widgets/git_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -102,6 +103,24 @@ void main() {
       });
     }
   }
+
+  testWidgets('the change list is ruled off from the diff', (tester) async {
+    await pumpPanel(tester, files: files);
+
+    final rule = find.byWidgetPredicate(
+      (w) =>
+          w is SizedBox &&
+          w.width == CarbonBorders.hairline &&
+          w.child is ColoredBox,
+    );
+    expect(rule, findsOneWidget);
+    expect(
+      tester.getSize(rule).height,
+      greaterThan(CarbonBorders.hairline),
+    );
+
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('a clean tree builds no Ab widget', (tester) async {
     await pumpPanel(tester, files: const []);

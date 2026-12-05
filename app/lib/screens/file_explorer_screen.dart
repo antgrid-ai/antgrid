@@ -545,7 +545,7 @@ class _FileExplorerBody extends ConsumerWidget {
           // cross axis is loose: unsized, the rule is zero tall.
           height: double.infinity,
           child: ColoredBox(
-            color: theme.borderStrong(CarbonLayer.of(context)),
+            color: theme.borderSubtle(CarbonLayer.of(context)),
           ),
         ),
         Expanded(child: _buildContentArea(context)),

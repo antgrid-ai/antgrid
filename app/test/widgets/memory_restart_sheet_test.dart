@@ -170,6 +170,24 @@ void main() {
     expect(found, isEmpty);
   });
 
+  testWidgets('rules between rows span the list', (tester) async {
+    await open(tester, [_row('a'), _row('b'), _row('c')]);
+    final rules = find.byWidgetPredicate(
+      (w) =>
+          w is SizedBox &&
+          w.height == CarbonBorders.hairline &&
+          w.child is ColoredBox,
+    );
+    expect(rules, findsNWidgets(2));
+    final row = tester.getSize(find.byKey(const ValueKey('p1/a'))).width;
+    for (final element in rules.evaluate()) {
+      expect(
+        (element.renderObject! as RenderBox).size.width,
+        moreOrLessEquals(row, epsilon: 0.5),
+      );
+    }
+  });
+
   testWidgets('subtitles carry the project and a plain status label', (
     tester,
   ) async {

@@ -300,6 +300,9 @@ class _MemoryRestartSheetState extends ConsumerState<MemoryRestartSheet> {
                       if (i > 0)
                         SizedBox(
                           height: CarbonBorders.hairline,
+                          // A Column's cross axis is loose, so an unsized rule
+                          // is zero wide.
+                          width: double.infinity,
                           child: ColoredBox(color: rule),
                         ),
                       _row(s),
