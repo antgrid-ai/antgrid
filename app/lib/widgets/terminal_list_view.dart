@@ -204,6 +204,7 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _TabStrip(
+                ground: colors.background,
                 tabs: tabs,
                 activeId: active?.terminalId,
                 onSelect: (id) {
@@ -220,6 +221,7 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
               active == null
                   ? const SizedBox.shrink()
                   : _ActiveToolbar(
+                      ground: colors.background,
                       // Empty from an older bridge, which does not report it.
                       path: checkoutPath ?? '',
                       onClear: () {
@@ -317,41 +319,31 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
   }
 }
 
-/// A Carbon piece's own backdrop, with an optional rule under it.
+/// A Carbon piece's own backdrop.
 class _Surface extends StatelessWidget {
-  const _Surface({this.rule = false, required this.child});
+  const _Surface({required this.child});
 
-  final bool rule;
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: t.colors.background,
-        border: rule
-            ? Border(
-                bottom: BorderSide(
-                  color: t.borderSubtle(CarbonLayer.of(context)),
-                  width: CarbonBorders.hairline,
-                ),
-              )
-            : null,
-      ),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(color: CarbonTheme.of(context).colors.background),
+    child: child,
+  );
 }
 
 /// The terminals as contained, dismissible tabs. New stays pinned outside the
 /// tabs' own scrolling, so opening a terminal never means scrolling to find
 /// the button.
 ///
+/// The band is a layer surface and the selected tab is filled with [ground],
+/// so the open terminal, its toolbar and its tab read as one surface.
+///
 /// Activation is manual: every terminal a tab selects mounts its own keyed
 /// view, so arrowing across the strip must not mount each one on the way.
 class _TabStrip extends StatelessWidget {
   const _TabStrip({
+    required this.ground,
     required this.tabs,
     required this.activeId,
     required this.onSelect,
@@ -360,6 +352,8 @@ class _TabStrip extends StatelessWidget {
     required this.onNew,
   });
 
+  /// The terminal's own background, which follows the colour preset.
+  final Color ground;
   final List<TerminalTab> tabs;
   final String? activeId;
   final ValueChanged<String> onSelect;
@@ -372,7 +366,7 @@ class _TabStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // No tabs and the empty state offering New: a strip would be an empty
-    // ruled band above the pane. The slot stays so the pane is not re-parented.
+    // band above the pane. The slot stays so the pane is not re-parented.
     if (tabs.isEmpty && !showNew) return const SizedBox.shrink();
     final t = CarbonTheme.of(context);
     // The tabs' own height, held while attaching (no tabs yet, New shown) so
@@ -381,8 +375,7 @@ class _TabStrip extends StatelessWidget {
       t.isTouch ? t.touchTarget : CarbonSizes.md,
       t.minTarget,
     );
-    return _Surface(
-      rule: true,
+    return CarbonLayerSurface(
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: minHeight),
         child: Row(
@@ -392,6 +385,7 @@ class _TabStrip extends StatelessWidget {
                   ? const SizedBox.shrink()
                   : CarbonTabs<String>(
                       variant: CarbonTabsVariant.contained,
+                      joinedTo: ground,
                       activation: CarbonActivationMode.manual,
                       semanticLabel: 'Terminals',
                       value: activeId,
@@ -492,12 +486,14 @@ class _NewButton extends StatelessWidget {
 
 class _ActiveToolbar extends StatelessWidget {
   const _ActiveToolbar({
+    required this.ground,
     required this.path,
     required this.onClear,
     required this.onRestart,
     required this.onKill,
   });
 
+  final Color ground;
   final String path;
   final VoidCallback onClear;
   final VoidCallback onRestart;
@@ -506,8 +502,8 @@ class _ActiveToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
-    return _Surface(
-      rule: true,
+    return ColoredBox(
+      color: ground,
       child: LayoutBuilder(
         builder: (context, constraints) {
           // Three labelled buttons beside a path stop fitting in a narrow pane.

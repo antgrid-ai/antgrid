@@ -37,6 +37,7 @@ Future<FakeAgentTransport> _pump(
   Brightness brightness = Brightness.dark,
   double textScale = 1,
   TargetPlatform platform = TargetPlatform.windows,
+  AbThemePreset? preset,
 }) async {
   debugDefaultTargetPlatformOverride = platform;
   useInMemoryPrefs();
@@ -54,7 +55,14 @@ Future<FakeAgentTransport> _pump(
         clientIdProvider.overrideWith((ref) async => 'this-install'),
         agentTerminalProvider.overrideWith((ref) => null),
         appSettingsServiceProvider.overrideWith(
-          () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+          () => AppSettingsService(
+            prefs,
+            preset == null
+                ? AppSettings.fromPrefs(prefs)
+                : AppSettings.fromPrefs(
+                    prefs,
+                  ).copyWith(preset: preset, followSystemBrightness: false),
+          ),
         ),
         if (attach != null)
           terminalStateProvider.overrideWith(
@@ -65,7 +73,9 @@ Future<FakeAgentTransport> _pump(
         theme:
             (brightness == Brightness.dark ? ThemeData.dark() : ThemeData.light())
                 .copyWith(
-                  extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
+                  extensions: <ThemeExtension<dynamic>>[
+                    preset == null ? kDefaultPalette : kPresets[preset]!,
+                  ],
                 ),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
@@ -309,6 +319,118 @@ void main() {
     await tester.pump();
 
     expect(find.byKey(const ValueKey('terminal-2')), findsOneWidget);
+  });
+
+  // Midnight colours the terminal itself, so its ground differs from every
+  // Carbon token and a fill taken from the wrong source cannot pass by chance.
+  const midnightGround = Color(0xFF0A0E27);
+
+  Color? paintedBehind(Finder of) {
+    final box = find
+        .ancestor(
+          of: of,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is ColoredBox ||
+                (w is DecoratedBox && w.decoration is BoxDecoration),
+          ),
+        )
+        .first;
+    final w = box.evaluate().single.widget;
+    return w is ColoredBox
+        ? w.color
+        : ((w as DecoratedBox).decoration as BoxDecoration).color;
+  }
+
+  testWidgets('terminal strip band paints the Carbon layer01 colour', (
+    tester,
+  ) async {
+    await _pump(tester, preset: AbThemePreset.midnight);
+
+    final band = find
+        .descendant(
+          of: find.byType(CarbonLayerSurface),
+          matching: find.byType(DecoratedBox),
+        )
+        .first;
+    expect(
+      (tester.widget<DecoratedBox>(band).decoration as BoxDecoration).color,
+      CarbonThemeData.forBrightness(Brightness.dark).colors.layer01,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(CarbonLayerSurface),
+        matching: find.byType(CarbonTabs<String>),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('selected terminal tab is filled with the terminal ground', (
+    tester,
+  ) async {
+    await _pump(tester, preset: AbThemePreset.midnight);
+
+    final fills = find.descendant(
+      of: find.byType(CarbonTabs<String>),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            // Not the round status dots.
+            (w.decoration as BoxDecoration).shape == BoxShape.rectangle &&
+            (w.decoration as BoxDecoration).color != null,
+      ),
+    );
+    expect(fills, findsOneWidget);
+    expect(
+      (tester.widget<DecoratedBox>(fills).decoration as BoxDecoration).color,
+      midnightGround,
+    );
+    expect(
+      tester.getRect(fills).center.dx,
+      lessThan(tester.getCenter(find.text('Terminal 2')).dx),
+      reason: 'the filled tab is the first, selected one',
+    );
+  });
+
+  testWidgets('terminal toolbar row paints the terminal ground', (
+    tester,
+  ) async {
+    await _pump(tester, preset: AbThemePreset.midnight);
+
+    expect(find.text('/home/dev/demo-shop'), findsOneWidget);
+    expect(paintedBehind(find.text('/home/dev/demo-shop')), midnightGround);
+  });
+
+  testWidgets('no hairline rule separates strip, toolbar and terminal', (
+    tester,
+  ) async {
+    await _pump(tester, preset: AbThemePreset.midnight);
+
+    final ruled = find.descendant(
+      of: find.byType(TerminalListView),
+      matching: find.byWidgetPredicate((w) {
+        if (w is! DecoratedBox) return false;
+        final d = w.decoration;
+        if (d is! BoxDecoration || d.border == null) return false;
+        final inset = d.border!.dimensions.resolve(TextDirection.ltr);
+        return inset.horizontal > 0 || inset.vertical > 0;
+      }),
+    );
+    final fullWidth = [
+      for (final e in ruled.evaluate())
+        if (find
+                .ancestor(
+                  of: find.byWidget(e.widget),
+                  matching: find.byType(TerminalViewWrapper),
+                )
+                .evaluate()
+                .isEmpty &&
+            (e.renderObject! as RenderBox).size.width >= 400)
+          e.widget,
+    ];
+    expect(fullWidth, isEmpty);
   });
 
   testWidgets('failed pane at 2.0 text scale scrolls instead of overflowing', (
