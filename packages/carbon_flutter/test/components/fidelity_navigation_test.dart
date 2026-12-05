@@ -73,13 +73,13 @@ void main() {
       expect(alpha.bottom.color, _theme.colors.borderInteractive);
     });
 
-    testWidgets('line tabs sit 1px apart with no rule under the list', (
-      tester,
-    ) async {
+    testWidgets('line tabs abut with no rule under the list', (tester) async {
       await pumpCarbon(tester, _tabs());
+      // Carbon sets line tabs 1px apart; abutting them lets the bottom
+      // underline run unbroken.
       final gap =
           tester.getRect(_box('Beta')).left - tester.getRect(_box('Alpha')).right;
-      expect(gap, 1);
+      expect(gap, 0);
       final hairlines = find.descendant(
         of: find.byType(CarbonTabs<String>),
         matching: find.byWidgetPredicate((w) {

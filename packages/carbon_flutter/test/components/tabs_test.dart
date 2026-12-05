@@ -80,6 +80,7 @@ Finder _selectedSemantics(String label) => find.text(label);
 
 void main() {
   _tabExtensionTests();
+  _joinedAndLineTabTests();
   group('sizing and layout', () {
     testWidgets('height is 40 compact and 48 touch', (tester) async {
       final harness = await pumpCarbon(tester, const _Host(tabs: _abc));
@@ -898,6 +899,100 @@ class _CloseHostState extends State<_CloseHost> {
       ],
     );
   }
+}
+
+/// One frame per tab: the DecoratedBox each tab paints its fill and rules with.
+Finder _tabFrames() => find.descendant(
+  of: find.byType(CarbonTabs<String>),
+  matching: find.byWidgetPredicate(
+    (w) =>
+        w is DecoratedBox &&
+        w.decoration is BoxDecoration &&
+        (w.decoration as BoxDecoration).border != null,
+  ),
+);
+
+BoxDecoration _frameDecoration(WidgetTester tester, int i) =>
+    tester.widget<DecoratedBox>(_tabFrames().at(i)).decoration as BoxDecoration;
+
+void _joinedAndLineTabTests() {
+  const ground = Color(0xFF123456);
+  Widget joined({Color? joinedTo = ground}) => CarbonTabs<String>(
+    tabs: _abc,
+    value: 'a',
+    variant: CarbonTabsVariant.contained,
+    joinedTo: joinedTo,
+    onChanged: (_) {},
+  );
+
+  group('joined contained tabs', () {
+    testWidgets('the selected tab fills with joinedTo and has no indicator', (
+      tester,
+    ) async {
+      await pumpCarbon(tester, joined());
+      final selected = _frameDecoration(tester, 0);
+      expect(selected.color, ground);
+      final border = selected.border! as Border;
+      expect(border.top.width, 0);
+      expect(border.top.style, BorderStyle.none);
+    });
+
+    testWidgets('unselected tabs have no fill at rest and hover to the layer '
+        'hover colour', (tester) async {
+      // On a layer-01 band, as the terminal strip has: hover is the band's.
+      // Gray 100, where the two layers' hovers differ; White's are equal.
+      final theme = CarbonThemeData(scheme: CarbonThemeScheme.gray100);
+      await pumpCarbon(
+        tester,
+        CarbonLayerSurface(child: joined()),
+        theme: theme,
+      );
+      expect(_frameDecoration(tester, 1).color, isNull);
+      expect(_frameDecoration(tester, 2).color, isNull);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.text('Beta')));
+      await tester.pump();
+
+      expect(
+        _frameDecoration(tester, 1).color,
+        theme.layerHover(1),
+      );
+      expect(_frameDecoration(tester, 2).color, isNull);
+      expect(_frameDecoration(tester, 0).color, ground);
+    });
+
+    testWidgets('no divider hairlines sit between joined tabs', (tester) async {
+      await pumpCarbon(tester, joined());
+      for (var i = 0; i < 3; i++) {
+        final border = _frameDecoration(tester, i).border! as Border;
+        expect(border.left.width, 0, reason: 'tab $i left');
+        expect(border.right.width, 0, reason: 'tab $i right');
+      }
+
+      // The same list without joinedTo does draw a leading rule on Gamma.
+      await pumpCarbon(
+        tester,
+        joined(joinedTo: null),
+      );
+      final plain = _frameDecoration(tester, 2).border! as BorderDirectional;
+      expect(plain.start.width, greaterThan(0));
+    });
+
+    test('joinedTo is rejected on the line variant', () {
+      expect(
+        () => CarbonTabs<String>(
+          tabs: _abc,
+          value: 'a',
+          joinedTo: ground,
+          onChanged: (_) {},
+        ),
+        throwsAssertionError,
+      );
+    });
+  });
 }
 
 Finder _closeTarget() => find

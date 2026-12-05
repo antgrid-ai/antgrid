@@ -80,9 +80,22 @@ class CarbonTabs<T> extends StatefulWidget {
     this.closeLabelBuilder,
     this.onReselect,
     this.wheelScrollsSideways = false,
-  });
+    this.joinedTo,
+  }) : assert(
+         joinedTo == null || variant == CarbonTabsVariant.contained,
+         'joinedTo is only valid with CarbonTabsVariant.contained.',
+       );
 
   final List<CarbonOption<T>> tabs;
+
+  /// Fills the selected tab with this colour so it reads as part of the surface
+  /// below the strip, for tabs that sit on a terminal whose ground colour is
+  /// not a Carbon layer. Only valid with [CarbonTabsVariant.contained].
+  ///
+  /// A joined list draws no top rule or dividers. Unselected tabs paint no fill
+  /// at rest, so the host's own band shows through, and take the layer hover
+  /// colour while hovered.
+  final Color? joinedTo;
 
   /// Makes every enabled tab dismissible. Called with the tab's value when its
   /// close glyph is pressed or Delete is pressed on the focused tab; the host
@@ -450,8 +463,8 @@ class _CarbonTabsState<T> extends State<CarbonTabs<T>> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       for (var i = 0; i < widget.tabs.length; i++) ...<Widget>[
-                        if (i > 0 && !contained)
-                          const SizedBox(width: CarbonBorders.hairline),
+                        // Carbon puts a 1px gap between line tabs; abutting them
+                        // lets the bottom underline run unbroken.
                         ConstrainedBox(
                           constraints: BoxConstraints(maxWidth: maxTab),
                           child: _PixelSnap(
@@ -462,9 +475,13 @@ class _CarbonTabsState<T> extends State<CarbonTabs<T>> {
                             option: widget.tabs[i],
                             selected: i == selected,
                             divider:
-                                i > 0 && i != selected && i - 1 != selected,
+                                i > 0 &&
+                                i != selected &&
+                                i - 1 != selected &&
+                                widget.joinedTo == null,
                             focusNode: _nodes[widget.tabs[i].value]!,
                             contained: contained,
+                            joinedTo: widget.joinedTo,
                             level: level,
                             height: height,
                             onSelect: () => _activate(widget.tabs[i]),
@@ -553,6 +570,7 @@ class _Tab extends StatefulWidget {
     required this.divider,
     required this.focusNode,
     required this.contained,
+    required this.joinedTo,
     required this.level,
     required this.height,
     required this.onSelect,
@@ -570,6 +588,7 @@ class _Tab extends StatefulWidget {
   final bool divider;
   final FocusNode focusNode;
   final bool contained;
+  final Color? joinedTo;
   final int level;
   final double height;
   final VoidCallback onSelect;
@@ -673,7 +692,17 @@ class _TabState extends State<_Tab> {
     final Color? fill;
     final BoxBorder border;
     const transparent = Color(0x00000000);
-    if (widget.contained) {
+    final joinedTo = widget.joinedTo;
+    if (joinedTo != null) {
+      // An unselected joined tab is see-through, so its hover belongs to the
+      // band beneath it: the layer below this one.
+      fill = selected
+          ? joinedTo
+          : hovered
+          ? theme.layerHover(level - 1)
+          : null;
+      border = const Border();
+    } else if (widget.contained) {
       fill = selected
           ? theme.layer(level)
           : hovered
