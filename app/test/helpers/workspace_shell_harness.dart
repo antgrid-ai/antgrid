@@ -13,6 +13,7 @@ import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
+import 'package:antgrid/providers/focused_tools.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/screens/app_shell.dart';
@@ -82,6 +83,14 @@ Future<ProviderContainer> pumpWorkspaceShell(
         // overridden twice in one container.
         accountAgentsProvider.overrideWith((_) async => const []),
         localDeviceUuidProvider.overrideWith((_) async => 'test-local-device'),
+        // A local target asks the real HostController for the machine's tools,
+        // which reads this machine's host.json and, finding no bootstrap,
+        // holds a spawn on a 30s timer. Whether that disk read lands before
+        // the test ends depends on load, so a test could pass alone and fail
+        // in the suite on the pending timer.
+        focusedMachineToolsProvider.overrideWith(
+          (_) async => const FocusedTools(),
+        ),
         if (!followSelectedTarget)
           selectedRegistrationIdProvider.overrideWith(
             (ref) => withProject ? testAgentDeviceId : null,
