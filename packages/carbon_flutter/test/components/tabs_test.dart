@@ -981,6 +981,48 @@ void _joinedAndLineTabTests() {
       expect(plain.start.width, greaterThan(0));
     });
 
+    testWidgets('overflow buttons sit see-through on the band and take its '
+        'hover', (tester) async {
+      final theme = CarbonThemeData(scheme: CarbonThemeScheme.gray100);
+      await pumpCarbon(
+        tester,
+        CarbonLayerSurface(
+          child: CarbonTabs<String>(
+            tabs: [
+              for (var i = 0; i < 12; i++)
+                CarbonOption(value: 'tab$i', label: 'Tab number $i'),
+            ],
+            value: 'tab0',
+            variant: CarbonTabsVariant.contained,
+            joinedTo: ground,
+            onChanged: (_) {},
+          ),
+        ),
+        theme: theme,
+        size: const Size(400, 400),
+      );
+      await tester.pump();
+      await tester.pump();
+      final chevron = find.byWidgetPredicate(
+        (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronRight,
+      );
+      Iterable<Color> fills() => tester
+          .widgetList<ColoredBox>(
+            find.ancestor(of: chevron, matching: find.byType(ColoredBox)),
+          )
+          .map((b) => b.color);
+      // At rest the button shows the band, not a layer-accent block.
+      expect(fills(), isNot(contains(theme.colors.layerAccent02)));
+      expect(fills(), isNot(contains(theme.colors.layerAccent01)));
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(chevron));
+      await tester.pump();
+      expect(fills(), contains(theme.layerHover(1)));
+    });
+
     test('joinedTo is rejected on the line variant', () {
       expect(
         () => CarbonTabs<String>(
@@ -1160,6 +1202,44 @@ void _tabExtensionTests() {
         }
       },
     );
+
+    testWidgets('contained tabs stay on whole device pixels at a fractional '
+        'scroll offset', (tester) async {
+      const dpr = 1.5;
+      tester.view.devicePixelRatio = dpr;
+      tester.view.physicalSize = const Size(400 * dpr, 400 * dpr);
+      addTearDown(tester.view.reset);
+      await pumpCarbon(
+        tester,
+        _Host(
+          tabs: [
+            for (var i = 0; i < 12; i++)
+              CarbonOption(value: 'tab$i', label: 'Tab number $i'),
+          ],
+          initial: 'tab0',
+          variant: CarbonTabsVariant.contained,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      // 10.3 logical is 15.45 physical: every edge would fall mid-pixel.
+      tester
+          .state<ScrollableState>(
+            find.descendant(
+              of: find.byType(CarbonTabs<String>),
+              matching: find.byType(Scrollable),
+            ),
+          )
+          .position
+          .jumpTo(10.3);
+      await tester.pump();
+      for (var i = 1; i < 4; i++) {
+        final rect = tester.getRect(_tabFrames().at(i));
+        for (final x in [rect.left * dpr, rect.right * dpr]) {
+          expect(x, closeTo(x.roundToDouble(), 1e-3), reason: 'tab $i');
+        }
+      }
+    });
 
     testWidgets('a disabled tab shows an inert close glyph', (tester) async {
       final closed = <String>[];

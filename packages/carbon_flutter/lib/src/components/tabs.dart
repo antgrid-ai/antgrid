@@ -459,6 +459,8 @@ class _CarbonTabsState<T> extends State<CarbonTabs<T>> {
                   explicitChildNodes: true,
                   label: widget.semanticLabel,
                   child: IntrinsicHeight(
+                  child: _PixelAlign(
+                  devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
@@ -498,6 +500,7 @@ class _CarbonTabsState<T> extends State<CarbonTabs<T>> {
                     ],
                   ),
                   ),
+                  ),
                 ),
               ),
             ),
@@ -513,7 +516,16 @@ class _CarbonTabsState<T> extends State<CarbonTabs<T>> {
           label: back ? loc.scrollBackward : loc.scrollForward,
           excludeChildSemantics: true,
           builder: (context, state, _) {
-            final fill = state.pressed
+            // Joined tabs sit see-through on the band, so the buttons do too,
+            // and take the band's hover and press like an unselected tab.
+            final joined = widget.joinedTo != null;
+            final fill = joined
+                ? (state.pressed
+                      ? theme.layerActive(level - 1)
+                      : state.hovered
+                      ? theme.layerHover(level - 1)
+                      : null)
+                : state.pressed
                 ? (contained
                       ? _layerAccentActive(theme, level)
                       : theme.colors.backgroundActive)
@@ -925,6 +937,68 @@ class _RenderPixelSnap extends RenderProxyBox {
     final width = _snap(dry.width, constraints.maxWidth);
     if (width == dry.width || !width.isFinite) return dry;
     return child.getDryLayout(_tight(constraints, width));
+  }
+}
+
+/// Paints its child shifted by under half a device pixel so it lands on the
+/// pixel grid wherever the list is scrolled: snapped tab widths still blend
+/// at their shared edges when a fractional scroll offset moves every edge
+/// off the grid.
+class _PixelAlign extends SingleChildRenderObjectWidget {
+  const _PixelAlign({required this.devicePixelRatio, super.child});
+
+  final double devicePixelRatio;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderPixelAlign(devicePixelRatio);
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderPixelAlign renderObject) {
+    renderObject.devicePixelRatio = devicePixelRatio;
+  }
+}
+
+class _RenderPixelAlign extends RenderProxyBox {
+  _RenderPixelAlign(this._devicePixelRatio);
+
+  double _devicePixelRatio;
+  set devicePixelRatio(double value) {
+    if (_devicePixelRatio == value) return;
+    _devicePixelRatio = value;
+    markNeedsPaint();
+  }
+
+  Offset _shift = Offset.zero;
+
+  double _toGrid(double v) =>
+      (v * _devicePixelRatio).roundToDouble() / _devicePixelRatio - v;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) return;
+    // The paint offset is relative to the nearest layer, which may itself sit
+    // off the grid, so the shift is taken from the screen position.
+    final origin = MatrixUtils.transformPoint(getTransformTo(null), Offset.zero);
+    _shift = Offset(_toGrid(origin.dx), _toGrid(origin.dy));
+    context.paintChild(child, offset + _shift);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    return result.addWithPaintOffset(
+      offset: _shift,
+      position: position,
+      hitTest: (result, position) => child.hitTest(result, position: position),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.translateByDouble(_shift.dx, _shift.dy, 0, 1);
   }
 }
 
