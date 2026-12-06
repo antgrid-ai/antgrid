@@ -92,19 +92,17 @@ const _statusPath = '/api/auth/sign-in/cross-device/status';
 /// rejects the response.
 Future<http.Response> _magicLinkServer(http.Request req) async {
   if (req.url.path == _startPath) {
+    // One reading: the screen counts the cooldown as retryAt - serverTime in
+    // whole seconds, rounded up, so a microsecond between two reads makes it
+    // 46 and a tap at 45 finds no Resend button.
+    final now = DateTime.now().toUtc();
     return http.Response(
       jsonEncode({
         'id': 'row-1',
         'journeyId': 'journey-1',
-        'serverTime': DateTime.now().toUtc().toIso8601String(),
-        'expiresAt': DateTime.now()
-            .toUtc()
-            .add(kMagicLinkWindow)
-            .toIso8601String(),
-        'retryAt': DateTime.now()
-            .toUtc()
-            .add(const Duration(seconds: 45))
-            .toIso8601String(),
+        'serverTime': now.toIso8601String(),
+        'expiresAt': now.add(kMagicLinkWindow).toIso8601String(),
+        'retryAt': now.add(const Duration(seconds: 45)).toIso8601String(),
       }),
       200,
       headers: {
