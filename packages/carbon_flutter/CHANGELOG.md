@@ -117,6 +117,10 @@ gallery only; see "Verification status" in `doc/coverage.md`.
   still a button (deviation C15-action-link).
 - Link: `button` on `CarbonLink` announces a link-styled control that acts in
   place as a button.
+- Link: `expanded` on `CarbonLink` announces whether the content it shows or
+  hides is open.
+- Dropdown: `semanticLabel` is the accessible name when `label` is null
+  (Carbon `titleText` with `hideLabel`), as on the combo box.
 - Button: `flushStart` on a ghost `CarbonButton` shifts it back by its inline
   padding, so its label lines up with the text above it (deviation
   C01-flush-start).

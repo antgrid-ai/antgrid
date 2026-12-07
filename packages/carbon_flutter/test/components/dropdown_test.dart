@@ -122,6 +122,27 @@ class _HostState extends State<_Host> {
 
 void main() {
   group('CarbonDropdown', () {
+    testWidgets('semanticLabel names a field with no label', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpCarbon(
+        tester,
+        Align(
+          alignment: AlignmentDirectional.topStart,
+          child: SizedBox(
+            width: 300,
+            child: CarbonDropdown<String>(
+              options: _options,
+              value: 'a',
+              onChanged: (_) {},
+              semanticLabel: 'Schedule',
+            ),
+          ),
+        ),
+      );
+      expect(find.bySemanticsLabel(RegExp('^Schedule')), findsOneWidget);
+      handle.dispose();
+    });
+
     testWidgets('shows value, opens, commits and closes', (tester) async {
       final changes = <String>[];
       await pumpCarbon(

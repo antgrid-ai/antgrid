@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -166,6 +168,31 @@ void main() {
         hasFocusAction: true,
       ),
     );
+    handle.dispose();
+  });
+
+  testWidgets('expanded announces whether a disclosure is open', (tester) async {
+    final handle = tester.ensureSemantics();
+    for (final open in [false, true]) {
+      await pumpCarbon(
+        tester,
+        Align(
+          alignment: AlignmentDirectional.topStart,
+          child: CarbonLink(
+            label: 'Details',
+            button: true,
+            expanded: open,
+            onPressed: () {},
+          ),
+        ),
+        theme: light,
+      );
+      final flags = tester
+          .getSemantics(find.byType(CarbonInteraction))
+          .getSemanticsData()
+          .flagsCollection;
+      expect(flags.isExpanded, open ? Tristate.isTrue : Tristate.isFalse);
+    }
     handle.dispose();
   });
 

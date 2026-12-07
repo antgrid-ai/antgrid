@@ -43,7 +43,11 @@ class CarbonOptionPicker<T> extends StatefulWidget {
     this.emptyText,
     this.arrowUpOpens = true,
     this.hideOutlineWhenOpen = false,
+    this.semanticLabel,
   });
+
+  /// The field's announced name when [label] is null.
+  final String? semanticLabel;
 
   /// Whether the field drops its focus outline while the list is open and a
   /// value is committed, as Carbon's Dropdown does (dropdown.scss:108).
@@ -340,7 +344,7 @@ class _CarbonOptionPickerState<T> extends State<CarbonOptionPicker<T>> {
             : widget.readOnly
             ? () {}
             : _handlePressed,
-        label: probe.resolvedLabel(context),
+        label: probe.resolvedLabel(context) ?? widget.semanticLabel,
         value: text,
         hint: hint.isEmpty ? null : hint,
         expanded: interactive ? open : null,

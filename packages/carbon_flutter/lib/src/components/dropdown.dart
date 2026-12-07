@@ -50,12 +50,17 @@ class CarbonDropdown<T> extends StatelessWidget {
     this.emptyText,
     this.focusNode,
     this.autofocus = false,
+    this.semanticLabel,
   });
 
   final List<CarbonOption<T>> options;
   final T? value;
   final ValueChanged<T>? onChanged;
   final String? label;
+
+  /// The field's announced name when [label] is null (Carbon's `titleText`
+  /// with `hideLabel`).
+  final String? semanticLabel;
   final String? placeholder;
   final String? helperText;
   final String? errorText;
@@ -104,6 +109,7 @@ class CarbonDropdown<T> extends StatelessWidget {
     autofocus: autofocus,
     arrowUpOpens: false,
     hideOutlineWhenOpen: true,
+    semanticLabel: semanticLabel,
   );
 }
 

@@ -30,7 +30,8 @@ enum CarbonLinkSize {
 /// * Touch density gives the link a [CarbonThemeData.touchTarget]-tall hit
 ///   area; the text itself does not move.
 /// * [button] announces it as a button, for a link-styled control that acts
-///   in place rather than navigating.
+///   in place rather than navigating; with [expanded] it announces a
+///   disclosure's state.
 class CarbonLink extends StatelessWidget {
   const CarbonLink({
     super.key,
@@ -42,6 +43,7 @@ class CarbonLink extends StatelessWidget {
     this.semanticLabel,
     this.focusNode,
     this.button = false,
+    this.expanded,
   });
 
   final String label;
@@ -64,6 +66,10 @@ class CarbonLink extends StatelessWidget {
   /// Announces a button instead of a link: assistive technology tells users
   /// what activating it does, and a link promises navigation.
   final bool button;
+
+  /// Announces whether the content this link shows or hides is open; null
+  /// for a link that discloses nothing.
+  final bool? expanded;
 
   TextStyle _style(CarbonThemeData theme) {
     final type = theme.typography;
@@ -92,6 +98,7 @@ class CarbonLink extends StatelessWidget {
       focusNode: focusNode,
       button: button,
       link: !button,
+      expanded: expanded,
       label: semanticLabel ?? label,
       excludeChildSemantics: true,
       builder: (context, state, _) {
