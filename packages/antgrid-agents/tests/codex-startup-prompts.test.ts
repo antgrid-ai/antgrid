@@ -57,6 +57,33 @@ const HOOKS_REVIEW = `
 
   enter confirm · esc skip`;
 
+// Windows only, in a fresh Codex home, rendered at 140 and 44 columns by
+// codex-cli 0.167.1 (0.176.0-alpha.29 draws the same rows).
+const SANDBOX_SETUP = `
+  Set up the Codex agent sandbox to protect your files and control network access. Learn more
+  <https://developers.openai.com/codex/windows>
+
+› 1. Set up default sandbox (requires Administrator permissions)
+  2. Use non-admin sandbox (higher risk if prompt injected)
+  3. Quit
+
+  enter select · esc back`;
+
+const SANDBOX_SETUP_NARROW = `
+  Set up the Codex agent sandbox to
+  protect your files and control network
+  access. Learn more
+  <https://developers.openai.com/codex/win
+  dows>
+
+› 1. Set up default sandbox (requires
+     Administrator permissions)
+  2. Use non-admin sandbox (higher risk if
+     prompt injected)
+  3. Quit
+
+  enter select · esc back`;
+
 // The in-session notice is history, not a choice: holding submits behind it
 // would stall every session started while an update is pending.
 const UPDATE_NOTICE = `
@@ -76,6 +103,8 @@ describe("codex startup prompts", () => {
     ["update prompt", UPDATE],
     ["update prompt at a narrow width", UPDATE_NARROW],
     ["hooks review", HOOKS_REVIEW],
+    ["Windows sandbox setup", SANDBOX_SETUP],
+    ["Windows sandbox setup at a narrow width", SANDBOX_SETUP_NARROW],
   ])("holds submits behind the %s", (_name, screen) => {
     expect(showsStartupPrompt(screen)).toBe(true);
   });

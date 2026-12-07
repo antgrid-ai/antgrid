@@ -214,11 +214,15 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // the session too: the update screen ignores pastes and Enter runs the
     // highlighted "Update now", which replaces the CLI and exits it. The
     // update rows are the options, not the heading, because the in-session
-    // "Update available!" notice is not a choice.
+    // "Update available!" notice is not a choice. On Windows a fresh home
+    // also opens sandbox setup (0.167.1 to 0.176.0-alpha.29), where Enter
+    // picks the highlighted Administrator setup; its option rows stay whole on
+    // one line at 44 columns.
     startupPrompts: [
       "Trust this folder?", "Trust and continue",
       "Update now (runs", "Skip until next version",
       "Hooks need review",
+      "Set up default sandbox", "Use non-admin sandbox",
     ],
     // On Windows Codex gets no bracketed paste and takes fast input for a
     // paste burst, so an Enter within ~100-150 ms of the text is swallowed.
