@@ -105,6 +105,7 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
                     ? 'Cancel custom command'
                     : 'Advanced: Use a custom command',
                 kind: CarbonButtonKind.ghost,
+                flushStart: true,
                 expanded: _customExpanded,
                 onPressed: () =>
                     setState(() => _customExpanded = !_customExpanded),

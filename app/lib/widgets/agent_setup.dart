@@ -207,6 +207,7 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
               CarbonButton(
                 label: 'Use another computer',
                 kind: CarbonButtonKind.ghost,
+                flushStart: true,
                 size: size,
                 onPressed: () =>
                     detached('AgentSetup', 'choose computer', _chooseComputer),
@@ -214,6 +215,7 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
             CarbonButton(
               label: failed ? 'Troubleshoot' : 'Already installed?',
               kind: CarbonButtonKind.ghost,
+              flushStart: true,
               size: size,
               expanded: _troubleshooting,
               onPressed: () =>
@@ -238,6 +240,7 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
             CarbonButton(
               label: 'Open support',
               kind: CarbonButtonKind.ghost,
+              flushStart: true,
               size: size,
               icon: const CarbonIcon(CarbonIcons.launch),
               onPressed: () => detached(

@@ -224,28 +224,17 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      // Pulled out by the ghost button's own inset so the label lines up
-      // with the text above it, as a flush Carbon accordion does; the hover
-      // fill bleeds into the margin instead.
-      Builder(
-        builder: (context) => Transform.translate(
-          offset: Offset(
-            Directionality.of(context) == TextDirection.rtl
-                ? CarbonSpacing.spacing05
-                : -CarbonSpacing.spacing05,
-            0,
-          ),
-          child: CarbonButton(
-            label: label,
-            kind: CarbonButtonKind.ghost,
-            size: CarbonButtonSize.small,
-            icon: CarbonIcon(
-              open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-            ),
-            expanded: open,
-            onPressed: onToggle,
-          ),
+      // As a flush Carbon accordion lines its title up with the text.
+      CarbonButton(
+        label: label,
+        kind: CarbonButtonKind.ghost,
+        size: CarbonButtonSize.small,
+        flushStart: true,
+        icon: CarbonIcon(
+          open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
         ),
+        expanded: open,
+        onPressed: onToggle,
       ),
       if (open)
         Padding(

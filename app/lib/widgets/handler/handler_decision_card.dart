@@ -210,6 +210,7 @@ class _HandlerDecisionCardState extends State<HandlerDecisionCard> {
                   child: CarbonButton(
                     label: handlerCustomReplyLabel,
                     kind: CarbonButtonKind.ghost,
+                    flushStart: true,
                     size: CarbonButtonSize.small,
                     onPressed: widget.onCustomReply,
                   ),

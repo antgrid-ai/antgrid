@@ -236,8 +236,9 @@ class _MemoryListPaneState extends ConsumerState<MemoryListPane> {
       );
     }
     if (!last.requireValue.hasMore) return const SizedBox.shrink();
+    // Full width with no inset, so its label sits on the rows' text column.
     return Padding(
-      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+      padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing04),
       child: CarbonButton(
         label: 'Show more',
         kind: CarbonButtonKind.ghost,

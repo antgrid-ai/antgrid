@@ -300,4 +300,25 @@ void main() {
       }
     },
   );
+
+  testWidgets('its ghost actions line up with the text under them', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(const AgentSetupHelp(showComputerChoice: false), [
+        agentSetupMachineProvider.overrideWithValue((
+          uuid: 'work',
+          label: 'Work laptop',
+        )),
+        agentSetupToolsProvider.overrideWithValue(const AsyncData({})),
+      ]),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Already installed?'));
+    await tester.pump();
+    expect(
+      tester.getTopLeft(find.text('Already installed?')).dx,
+      tester.getTopLeft(find.textContaining('Make sure Work laptop')).dx,
+    );
+  });
 }

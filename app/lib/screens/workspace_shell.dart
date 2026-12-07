@@ -2667,6 +2667,7 @@ class _CancelLink extends StatelessWidget {
     return CarbonButton(
       label: 'Cancel, back to projects',
       kind: CarbonButtonKind.ghost,
+      flushStart: true,
       size: CarbonButtonSize.small,
       onPressed: onTap,
     );

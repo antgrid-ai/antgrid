@@ -278,17 +278,16 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
               ],
             ),
           ),
+          // Uninset: the button's own padding puts its label on the
+          // headline's 16 px column.
           if (showStart)
-            Padding(
-              padding: const EdgeInsets.only(left: CarbonSpacing.spacing03),
-              child: CarbonButton(
-                label: 'Start now',
-                kind: CarbonButtonKind.ghost,
-                size: CarbonButtonSize.small,
-                icon: const CarbonIcon(CarbonIcons.play),
-                busy: actingVerb == SessionSetupAction.skip,
-                onPressed: actingVerb == null ? onStart : null,
-              ),
+            CarbonButton(
+              label: 'Start now',
+              kind: CarbonButtonKind.ghost,
+              size: CarbonButtonSize.small,
+              icon: const CarbonIcon(CarbonIcons.play),
+              busy: actingVerb == SessionSetupAction.skip,
+              onPressed: actingVerb == null ? onStart : null,
             ),
           CarbonProgressBar(
             size: CarbonProgressBarSize.small,
@@ -323,6 +322,8 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
           label: expanded ? 'Hide setup log' : 'View setup log',
           kind: CarbonButtonKind.ghost,
           size: CarbonButtonSize.small,
+          // On the notification's icon column above it.
+          flushStart: true,
           icon: CarbonIcon(
             expanded ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
           ),

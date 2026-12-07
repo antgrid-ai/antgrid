@@ -407,6 +407,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
     required void Function(ScheduleRun) onTap,
     required CarbonButtonKind kind,
     Widget? icon,
+    bool flushStart = false,
   }) {
     return CarbonButton(
       key: key,
@@ -414,12 +415,18 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
       kind: kind,
       size: CarbonButtonSize.small,
       icon: icon,
+      flushStart: flushStart,
       semanticLabel: '$label for ${_name(r)}',
       onPressed: widget.enabled ? () => onTap(r) : null,
     );
   }
 
-  Widget _actions(ScheduleRun r, {bool details = false}) {
+  /// [flushStart] lines a lone Stop up with the phone card's other lines.
+  Widget _actions(
+    ScheduleRun r, {
+    bool details = false,
+    bool flushStart = false,
+  }) {
     return Wrap(
       alignment: WrapAlignment.end,
       spacing: CarbonSpacing.spacing03,
@@ -432,6 +439,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
             label: 'Stop',
             onTap: widget.onStop,
             kind: CarbonButtonKind.dangerGhost,
+            flushStart: flushStart,
           ),
         if (r.sessionId != null)
           _action(
@@ -455,7 +463,8 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
   /// everyday Open session is a link flush with them. Needs input keeps the
   /// primary button: it is the one state a person must act on.
   Widget _tileActions(ScheduleRun r) {
-    if (r.sessionId == null || r.status == 'needs-input') return _actions(r);
+    if (r.sessionId == null) return _actions(r, flushStart: true);
+    if (r.status == 'needs-input') return _actions(r);
     return Wrap(
       spacing: CarbonSpacing.spacing05,
       runSpacing: CarbonSpacing.spacing03,
@@ -480,12 +489,13 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
     );
   }
 
-  Widget _detailsToggle(ScheduleRun r) {
+  Widget _detailsToggle(ScheduleRun r, {bool flushStart = false}) {
     final open = _expanded.contains(r.id);
     return CarbonButton(
       label: 'Details',
       kind: CarbonButtonKind.ghost,
       size: CarbonButtonSize.small,
+      flushStart: flushStart,
       expanded: open,
       icon: CarbonIcon(open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown),
       onPressed: () => _toggle(r),
@@ -596,7 +606,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
                 ),
               ),
             if (hasActions) _tileActions(r),
-            if (_isCatchUp(r)) _detailsToggle(r),
+            if (_isCatchUp(r)) _detailsToggle(r, flushStart: true),
             if (_isCatchUp(r) && open) _details(t, r),
           ],
         ),
