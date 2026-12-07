@@ -72,7 +72,7 @@ void main() {
     expect(
       find.ancestor(
         of: find.text('Add setup steps'),
-        matching: find.byType(CarbonButton),
+        matching: find.byType(CarbonLink),
       ),
       findsOneWidget,
     );

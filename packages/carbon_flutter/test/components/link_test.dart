@@ -142,6 +142,33 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('button announces a button that acts in place, not a link', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await pumpCarbon(
+      tester,
+      Align(
+        alignment: AlignmentDirectional.topStart,
+        child: CarbonLink(label: 'Retry', button: true, onPressed: () {}),
+      ),
+      theme: light,
+    );
+    expect(
+      tester.getSemantics(find.byType(CarbonInteraction)),
+      matchesSemantics(
+        label: 'Retry',
+        isButton: true,
+        isFocusable: true,
+        hasEnabledState: true,
+        isEnabled: true,
+        hasTapAction: true,
+        hasFocusAction: true,
+      ),
+    );
+    handle.dispose();
+  });
+
   testWidgets('touch density gives a full-height target without moving the '
       'text', (tester) async {
     for (final target in [44.0, 48.0]) {

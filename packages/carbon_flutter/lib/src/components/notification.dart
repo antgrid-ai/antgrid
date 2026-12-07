@@ -9,6 +9,7 @@ import '../foundations/localizations.dart';
 import '../foundations/theme.dart';
 import '../foundations/tokens.dart';
 import 'button.dart';
+import 'link.dart';
 import 'status_icon.dart';
 
 /// The meaning of a notification, which picks its icon, accent and
@@ -28,7 +29,8 @@ class CarbonNotificationAction {
   /// Null renders the action disabled.
   final VoidCallback? onPressed;
 
-  /// Ghost (default) or tertiary.
+  /// Ghost (default) draws the action as a link, so its text lines up with
+  /// the message above it; tertiary draws a tertiary button.
   final CarbonButtonKind kind;
 }
 
@@ -306,20 +308,16 @@ class _NotificationCardState extends State<_NotificationCard> {
     if (high && colors == theme.scheme.colors) {
       controlTheme = theme.copyWith(scheme: _inverseScheme(theme.scheme));
     }
-    // The action button's hover and press fills are the notification's own
-    // tokens, not the ghost button's; on the inverse surface its text stays
-    // link-inverse because Carbon's colour rule outranks the ghost hover text.
-    final actionTheme = controlTheme.copyWith(
-      colors: controlTheme.colors.copyWith(
-        backgroundHover: high
-            ? colors.backgroundInverseHover
-            : colors.notificationActionHover,
-        backgroundActive: high
-            ? colors.backgroundInverseHover
-            : colors.notificationActionHover,
-        linkPrimaryHover: high ? colors.linkInverse : null,
-      ),
-    );
+    // On the inverse surface the link takes link-inverse: a custom palette
+    // keeps its own scheme above, whose link-primary is meant for the page.
+    final actionTheme = high
+        ? controlTheme.copyWith(
+            colors: controlTheme.colors.copyWith(
+              linkPrimary: colors.linkInverse,
+              linkPrimaryHover: colors.linkInverseHover,
+            ),
+          )
+        : controlTheme;
     // icon-inverse of the active theme, not the swapped scheme's icon-primary.
     final closeTheme = high
         ? controlTheme.copyWith(
@@ -477,18 +475,30 @@ class _NotificationCardState extends State<_NotificationCard> {
                         Padding(
                           padding: EdgeInsetsDirectional.only(
                             start: iconSize + CarbonSpacing.spacing05,
-                            top: CarbonSpacing.spacing03,
+                            // A button's own block padding already spaces
+                            // its label from the message; a link has none.
+                            top: action.kind == CarbonButtonKind.ghost
+                                ? CarbonSpacing.spacing04
+                                : CarbonSpacing.spacing03,
                           ),
                           child: Align(
                             alignment: AlignmentDirectional.centerStart,
                             child: CarbonTheme(
                               data: actionTheme,
-                              child: CarbonButton(
-                                label: action.label,
-                                kind: action.kind,
-                                size: CarbonButtonSize.small,
-                                onPressed: action.onPressed,
-                              ),
+                              // A ghost button's inline padding would sit its
+                              // label 16 px right of the message at rest.
+                              child: action.kind == CarbonButtonKind.ghost
+                                  ? CarbonLink(
+                                      label: action.label,
+                                      button: true,
+                                      onPressed: action.onPressed,
+                                    )
+                                  : CarbonButton(
+                                      label: action.label,
+                                      kind: action.kind,
+                                      size: CarbonButtonSize.small,
+                                      onPressed: action.onPressed,
+                                    ),
                             ),
                           ),
                         ),

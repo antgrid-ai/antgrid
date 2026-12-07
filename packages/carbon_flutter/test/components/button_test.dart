@@ -1342,4 +1342,49 @@ void main() {
       handle.dispose();
     });
   });
+
+  group('flushStart', () {
+    Widget column(VoidCallback onPressed) => Padding(
+      padding: const EdgeInsets.all(40),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('Message'),
+          CarbonButton(
+            key: _btn,
+            label: 'Retry',
+            kind: CarbonButtonKind.ghost,
+            flushStart: true,
+            onPressed: onPressed,
+          ),
+        ],
+      ),
+    );
+
+    testWidgets('the label lines up with the text above it, and the shifted '
+        'button still takes the tap', (tester) async {
+      var taps = 0;
+      await pumpCarbon(tester, _host(column(() => taps++)));
+      expect(
+        tester.getTopLeft(find.text('Retry')).dx,
+        tester.getTopLeft(find.text('Message')).dx,
+      );
+      await tester.tapAt(tester.getCenter(find.text('Retry')));
+      expect(taps, 1);
+    });
+
+    testWidgets('right to left it lines up with the text on the right', (
+      tester,
+    ) async {
+      await pumpCarbon(
+        tester,
+        _host(column(() {})),
+        dir: TextDirection.rtl,
+      );
+      expect(
+        tester.getTopRight(find.text('Retry')).dx,
+        tester.getTopRight(find.text('Message')).dx,
+      );
+    });
+  });
 }

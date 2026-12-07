@@ -172,7 +172,7 @@ Widget _wrap(Widget child, {double width = 320, double height = 240}) =>
 /// The banner's one action, whatever label it currently carries.
 Finder _retryButton() => find.descendant(
   of: find.byType(CarbonNotification),
-  matching: find.byType(CarbonButton),
+  matching: find.byType(CarbonLink),
 );
 
 CarbonNotificationKind _bannerKind(WidgetTester tester) =>
@@ -1831,7 +1831,7 @@ void main() {
         expect(notice.title, 'Scrollback is unavailable for this run');
         expect(notice.subtitle, 'Scrollback is disabled for this run.');
         final retry = _retryButton();
-        expect(tester.widget<CarbonButton>(retry).onPressed, isNull);
+        expect(tester.widget<CarbonLink>(retry).onPressed, isNull);
         expect(
           _bannerKind(tester),
           CarbonNotificationKind.info,
@@ -1868,10 +1868,10 @@ void main() {
       await tester.pump();
 
       final retry = _retryButton();
-      expect(tester.widget<CarbonButton>(retry).onPressed, isNull);
+      expect(tester.widget<CarbonLink>(retry).onPressed, isNull);
       expect(
         find.byWidgetPredicate(
-          (w) => w is CarbonButton && w.label == 'Retry' && w.onPressed != null,
+          (w) => w is CarbonLink && w.label == 'Retry' && w.onPressed != null,
         ),
         findsNothing,
         reason: 'no live Retry may remain once the archive has settled',
@@ -1919,7 +1919,7 @@ void main() {
         await tester.pump();
 
         final retry = _retryButton();
-        expect(tester.widget<CarbonButton>(retry).onPressed, isNull);
+        expect(tester.widget<CarbonLink>(retry).onPressed, isNull);
         expect(
           tester
               .widget<CarbonNotification>(find.byType(CarbonNotification))
@@ -1927,7 +1927,7 @@ void main() {
           isNull,
         );
         expect(find.textContaining('unavailable'), findsNothing);
-        expect(tester.widget<CarbonButton>(retry).label, 'Retrying…');
+        expect(tester.widget<CarbonLink>(retry).label, 'Retrying…');
         expect(find.text('Retrying…'), findsOneWidget);
         expect(
           _bannerKind(tester),

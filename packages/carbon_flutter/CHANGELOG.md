@@ -112,6 +112,14 @@ gallery only; see "Verification status" in `doc/coverage.md`.
   remains the accessible name.
 - Notification: `CarbonNotificationAction.onPressed` may be null, which
   disables the action.
+- Notification: the default ghost action is drawn as a `CarbonLink` announced
+  as a button, so its text lines up with the message; a tertiary action is
+  still a button (deviation C15-action-link).
+- Link: `button` on `CarbonLink` announces a link-styled control that acts in
+  place as a button.
+- Button: `flushStart` on a ghost `CarbonButton` shifts it back by its inline
+  padding, so its label lines up with the text above it (deviation
+  C01-flush-start).
 - Menu: `preferAbove` on `CarbonMenu`, `CarbonMenuButton`, `CarbonOverflowMenu`
   and `CarbonComboBox` opens the popup above the trigger when it fits (Carbon
   `menuAlignment` top, `direction: top`).
@@ -154,9 +162,8 @@ gallery only; see "Verification status" in `doc/coverage.md`.
 - Contained list rows hover and press on the content cell only, so hovering a
   trailing action leaves the content at rest, and the selection bar stays
   visible while a selected row is pressed.
-- Notification actions hover and press with `notification-action-hover`
-  (`background-inverse-hover` and `link-inverse` text in high contrast), and
-  the high-contrast close icon is `icon-inverse`.
+- Notification links take `link-inverse` and `link-inverse-hover` in high
+  contrast, and the high-contrast close icon is `icon-inverse`.
 - The modal close button hovers with `layer-hover`, and the modal body draws no
   host scrollbar.
 - A pressed tab takes focus and the focus outline at once; the disabled

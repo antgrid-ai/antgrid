@@ -930,7 +930,7 @@ void main() {
         )
         .focusNode!;
 
-    final openButton = find.widgetWithText(CarbonButton, 'Open');
+    final openButton = find.widgetWithText(CarbonLink, 'Open');
 
     testWidgets('F6 with no toast showing reaches the page, not the host', (
       tester,

@@ -213,7 +213,7 @@ void main() {
 
     expect(find.text("couldn't load this terminal"), findsOneWidget);
     expect(_dimmedTerminal, findsOneWidget);
-    final retry = find.widgetWithText(CarbonButton, 'Retry');
+    final retry = find.widgetWithText(CarbonLink, 'Retry');
     expect(retry, findsOneWidget);
 
     await tester.tap(retry);

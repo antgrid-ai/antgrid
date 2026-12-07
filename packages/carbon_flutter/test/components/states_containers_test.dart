@@ -346,46 +346,37 @@ void main() {
       action: CarbonNotificationAction(label: 'Undo', onPressed: () {}),
     );
 
-    Finder undo() => find.ancestor(
-      of: find.text('Undo'),
-      matching: find.byType(CarbonButton),
-    );
+    TextDecoration? underline(WidgetTester tester) =>
+        tester.widget<Text>(find.text('Undo')).style?.decoration;
 
     for (final scheme in _schemes) {
       final c = scheme.colors;
       testWidgets(
-        'low contrast action hovers and presses with '
-        'notification-action-hover on $scheme',
+        'low contrast action is a link: link-primary, hover underlines in '
+        'link-primary-hover on $scheme',
         (tester) async {
           await tester.pumpWidget(_app(note(high: false), scheme: scheme));
+          expect(_textColor(tester, find.text('Undo')), c.linkPrimary);
+          expect(underline(tester), isNull);
           final mouse = await _mouse(tester);
-          final at = tester.getCenter(find.text('Undo'));
-          await mouse.moveTo(at);
+          await mouse.moveTo(tester.getCenter(find.text('Undo')));
           await tester.pump();
-          expect(_fills(tester, undo()), contains(c.notificationActionHover));
-          await mouse.down(at);
-          await tester.pump();
-          expect(_fills(tester, undo()), contains(c.notificationActionHover));
-          await mouse.up();
+          expect(_textColor(tester, find.text('Undo')), c.linkPrimaryHover);
+          expect(underline(tester), TextDecoration.underline);
         },
       );
 
       testWidgets(
-        'high contrast action hovers and presses with '
-        'background-inverse-hover and keeps link-inverse on $scheme',
+        'high contrast action is link-inverse, link-inverse-hover on hover, '
+        'on $scheme',
         (tester) async {
           await tester.pumpWidget(_app(note(high: true), scheme: scheme));
+          expect(_textColor(tester, find.text('Undo')), c.linkInverse);
           final mouse = await _mouse(tester);
-          final at = tester.getCenter(find.text('Undo'));
-          await mouse.moveTo(at);
+          await mouse.moveTo(tester.getCenter(find.text('Undo')));
           await tester.pump();
-          expect(_fills(tester, undo()), contains(c.backgroundInverseHover));
-          expect(_textColor(tester, find.text('Undo')), c.linkInverse);
-          await mouse.down(at);
-          await tester.pump();
-          expect(_fills(tester, undo()), contains(c.backgroundInverseHover));
-          expect(_textColor(tester, find.text('Undo')), c.linkInverse);
-          await mouse.up();
+          expect(_textColor(tester, find.text('Undo')), c.linkInverseHover);
+          expect(underline(tester), TextDecoration.underline);
         },
       );
 

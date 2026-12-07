@@ -114,9 +114,16 @@ class CarbonButton extends StatelessWidget {
     this.neutral = false,
     this.focusableWhenDisabled = false,
     this.content = CarbonButtonContent.standard,
+    this.flushStart = false,
   }) : assert(
          !neutral || kind == CarbonButtonKind.ghost,
          'neutral applies only to ghost buttons',
+       ),
+       assert(
+         !flushStart ||
+             kind == CarbonButtonKind.ghost ||
+             kind == CarbonButtonKind.dangerGhost,
+         'flushStart applies only to ghost buttons',
        ),
        iconSize = null,
        selected = null,
@@ -160,6 +167,7 @@ class CarbonButton extends StatelessWidget {
        expand = false,
        minWidth = null,
        content = CarbonButtonContent.standard,
+       flushStart = false,
        _iconOnly = true;
 
   /// The visible text; null for an icon-only button.
@@ -254,6 +262,15 @@ class CarbonButton extends StatelessWidget {
   /// [CarbonButtonContent.centered] the icon sits before the label and
   /// [minWidth] only widens the button around the centred pair.
   final CarbonButtonContent content;
+
+  /// Shifts a ghost button back by its own inline padding, so that at rest
+  /// its label lines up with the text above or below it instead of sitting
+  /// 16 px in. The hover fill and focus ring then reach into the space
+  /// before the button, which must not be clipped. Only the paint moves:
+  /// the button keeps its layout box. Valid only with
+  /// [CarbonButtonKind.ghost] and [CarbonButtonKind.dangerGhost]; the
+  /// icon-only form does not take it.
+  final bool flushStart;
 
   final bool _iconOnly;
 
@@ -390,6 +407,12 @@ class CarbonButton extends StatelessWidget {
     // Sighted pointer and keyboard users get the name Carbon shows in a
     // tooltip for every icon-only button; the button already carries the name
     // as its label, so the tooltip stays out of semantics.
+    if (flushStart) {
+      final back = Directionality.of(context) == TextDirection.rtl
+          ? hPad
+          : -hPad;
+      return Transform.translate(offset: Offset(back, 0), child: button);
+    }
     return _iconOnly && name.isNotEmpty
         ? CarbonTooltip(
             message: name,

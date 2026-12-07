@@ -306,6 +306,29 @@ void main() {
         CarbonButtonKind.tertiary,
       );
     });
+
+    testWidgets('a ghost action is a link whose text lines up with the '
+        'message, announced as a button', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpCarbon(
+        tester,
+        _top(
+          CarbonNotification(
+            title: 'Failed',
+            announce: false,
+            action: CarbonNotificationAction(label: 'View run', onPressed: () {}),
+          ),
+        ),
+      );
+      expect(
+        tester.getTopLeft(find.text('View run')).dx,
+        tester.getTopLeft(find.text('Failed')).dx,
+      );
+      final node = tester.getSemantics(find.text('View run')).getSemanticsData();
+      expect(node.flagsCollection.isButton, isTrue);
+      expect(node.flagsCollection.isLink, isFalse);
+      handle.dispose();
+    });
   });
 
   group('announcements', () {
@@ -514,11 +537,12 @@ void main() {
         ),
         theme: CarbonThemeData(density: CarbonDensity.touch),
       );
-      for (final b in tester.widgetList<CarbonButton>(find.byType(CarbonButton))) {
-        expect(
-          tester.getSize(find.byWidget(b)).height,
-          greaterThanOrEqualTo(48),
-        );
+      for (final control in [
+        find.byType(CarbonButton),
+        find.byType(CarbonLink),
+      ]) {
+        expect(control, findsOneWidget);
+        expect(tester.getSize(control).height, greaterThanOrEqualTo(48));
       }
     });
 
@@ -830,9 +854,9 @@ void main() {
           ),
         ),
       );
-      final button = tester.widget<CarbonButton>(find.byType(CarbonButton));
-      expect(button.onPressed, isNull);
-      final node = tester.getSemantics(find.byType(CarbonButton));
+      final link = tester.widget<CarbonLink>(find.byType(CarbonLink));
+      expect(link.onPressed, isNull);
+      final node = tester.getSemantics(find.byType(CarbonLink));
       expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
       await tester.tap(find.text('Retry'), warnIfMissed: false);
       expect(tester.takeException(), isNull);

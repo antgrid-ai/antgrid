@@ -833,7 +833,7 @@ void main() {
         '$name label': find.text(label),
       }, scopes: 1);
       if (name == 'failed') {
-        expect(find.widgetWithText(CarbonButton, 'Retry'), findsOneWidget);
+        expect(find.widgetWithText(CarbonLink, 'Retry'), findsOneWidget);
         _expectFillWithin(
           find.byType(CarbonNotification),
           colors.notificationBackgroundError,
