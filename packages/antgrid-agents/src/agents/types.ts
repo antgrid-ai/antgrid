@@ -786,7 +786,8 @@ export interface AgentSpec {
    * 0.156.1: neither fires ANY hook on Esc/Ctrl+C, mid-tool or mid-generation,
    * so a keystroke alone cannot tell a real interrupt from an Esc that merely
    * closed a picker, a dialog or a task view — the transcript is the only
-   * place either CLI records which one happened.
+   * place either CLI records which one happened. Claude 2.1.337 added an
+   * Interrupt hook; this stays the fallback for older CLIs.
    *
    * Takes and returns nothing but the one already-parsed record: the bridge
    * owns seeking to a byte offset and splitting whole appended lines, so this

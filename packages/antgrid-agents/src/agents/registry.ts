@@ -94,7 +94,9 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // Measured against the installed 2.1.284 binary: none of the six
     // interrupt cases (mid-tool/mid-generation, crossed with single Esc,
     // double Esc, single Ctrl+C) fires any hook — the transcript's own
-    // interrupted-turn entry is the only trace this agent leaves.
+    // interrupted-turn entry is the only trace this agent leaves. 2.1.337
+    // reports them through its Interrupt hook (./claude-code/hooks.ts); this
+    // stays for older CLIs and for a server that turns that event off.
     transcriptInterrupt: isClaudeInterruptRecord,
     driver: createClaudeDriver,
     // Measured against the installed CLI on Windows. One Ctrl-C only arms the

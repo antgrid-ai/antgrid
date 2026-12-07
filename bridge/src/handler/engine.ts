@@ -2381,7 +2381,8 @@ export class HandlerEngine {
    *
    * No id means the whole set is gone — both wire fields are optional, and
    * work-status.ts's `closeRequest` reads an id-less retraction the same way.
-   * Only a driver's sweep ever spells it that way; the hook path always has one.
+   * A driver's sweep spells it that way, and so does Claude's Interrupt hook
+   * (`turn_interrupted`); one tool call's completion hook always has an id.
    */
   onPromptRetracted(terminalId: string, promptId?: string): void {
     // Before the session lookup, and never against `latest`: a prompt can still

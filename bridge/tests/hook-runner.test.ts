@@ -500,19 +500,17 @@ describe("Claude hooks", () => {
     }
   });
 
-  test("an interrupted question reports the same completion as an answered one", async () => {
-    // PostToolUseFailure fires INSTEAD of PostToolUse when the user escapes out
-    // of the dialog or denies the call, and Claude fires neither Stop nor
-    // StopFailure on an interrupt — so without this event the escalation stands
-    // with nothing able to retire it for the rest of the turn.
+  test("a failed question call reports the same completion as an answered one", async () => {
+    // PostToolUseFailure fires INSTEAD of PostToolUse when the call itself
+    // fails, so it is the only completion that question ever gets. An Esc at the
+    // dialog fires neither; the Interrupt hook below retires that one.
     const h = harness({
       agent: "claude",
       event: "question-answered",
       stdin: JSON.stringify({
         tool_name: "AskUserQuestion",
         tool_use_id: "toolu_9",
-        error: "The user doesn't want to take this action",
-        is_interrupt: true,
+        error: "Tool execution failed",
       }),
     });
     await h.run();
@@ -523,6 +521,37 @@ describe("Claude hooks", () => {
         body: {
           terminalId: "term-1", agent: "claude", event: "prompt_answered",
           promptId: "toolu_9", transcriptPath: "", sessionId: "",
+        },
+      },
+    ]);
+  });
+
+  test("an Interrupt ends the turn without a push", async () => {
+    // Shape observed from Claude 2.1.337 when Esc dismissed an AskUserQuestion:
+    // no PostToolUseFailure and no Stop came before it.
+    const h = harness({
+      agent: "claude",
+      event: "interrupt",
+      stdin: JSON.stringify({
+        session_id: "sess-1",
+        transcript_path: "/tmp/t.jsonl",
+        cwd: "/tmp/project",
+        prompt_id: "prompt-1",
+        permission_mode: "default",
+        hook_event_name: "Interrupt",
+        source: "user",
+        reason: "permission_denied",
+        via: "terminal",
+      }),
+    });
+    await h.run();
+    expect(h.posts).toEqual([
+      {
+        port: 43123,
+        path: "/handler-event",
+        body: {
+          terminalId: "term-1", agent: "claude", event: "turn_interrupted",
+          transcriptPath: "/tmp/t.jsonl", sessionId: "sess-1",
         },
       },
     ]);

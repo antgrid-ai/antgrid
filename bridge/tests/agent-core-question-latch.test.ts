@@ -81,6 +81,9 @@ interface Wired {
    *  because the callback IS the wiring under test; a fake slot has no
    *  `session:updated` to read it off. */
   replies: Array<[string, { submitted: boolean; typed: boolean }]>;
+  /** Every `onInterrupt` the core raised: ProjectCore's real one closes the
+   *  work turn and the call-to-action it was blocked on. */
+  interrupts: string[];
   /** The port a hook posts to. AgentCore exposes none, so this reads the api
    *  server's own discovery file — the fallback a hook without ANTGRID_API_PORT
    *  in its env already takes. */
@@ -89,11 +92,13 @@ interface Wired {
 
 async function wire(): Promise<Wired> {
   const replies: Wired["replies"] = [];
+  const interrupts: string[] = [];
   core = await buildAgentCore({
     folder: tempFolder(),
     mode: "local",
     identity: { deviceId: "agent-dev", deviceName: "agent-dev", createdAt: new Date().toISOString() },
     onUserReply: (sessionId, replyOpts) => replies.push([sessionId, replyOpts]),
+    onInterrupt: (sessionId) => interrupts.push(sessionId),
   });
   const bus = new MessageBus();
   const sent: AbMessage[] = [];
@@ -101,7 +106,7 @@ async function wire(): Promise<Wired> {
   core.attachTransport(bus);
   core.onHandshakeComplete();
   await waitFor(() => sent.some((m) => m.type === "agent:status"));
-  return { bus, sent, replies, port: Number(readFileSync(join(abDir, "api.port"), "utf8").trim()) };
+  return { bus, sent, replies, interrupts, port: Number(readFileSync(join(abDir, "api.port"), "utf8").trim()) };
 }
 
 async function post(port: number, path: string, body: unknown): Promise<Response> {
@@ -191,6 +196,7 @@ test("a turn boundary releases a latch no completion hook reported", async () =>
     ["t1", (slot) => post(port, "/handler-event", { terminalId: slot, agent: "claude", event: "turn_end" })],
     ["t2", (slot) => post(port, "/handler-event", { terminalId: slot, agent: "claude", event: "turn_failed" })],
     ["t3", (slot) => post(port, "/turn-start", { terminalId: slot })],
+    ["t4", (slot) => post(port, "/handler-event", { terminalId: slot, agent: "claude", event: "turn_interrupted" })],
   ];
   for (const [slot, release] of releases) {
     await post(port, "/handler-event", question(slot, "toolu_1"));
@@ -331,4 +337,22 @@ test("an id-less prompt_answered clears the block but retracts nothing", async (
   // was handled — no sleep needed to prove the retraction did NOT happen.
   expect(await waitFor(() => replies.length === 1)).toBe(true);
   expect(escalationsOf(sent, "t1")?.length).toBe(1);
+});
+
+test("turn_interrupted retires every prompt on the slot and closes the turn", async () => {
+  // Esc at a question fires no PostToolUse or PostToolUseFailure, and no Stop:
+  // Claude's Interrupt hook is the only report that the question is gone. Two
+  // questions are outstanding so an id-scoped retraction would leave one.
+  const { bus, sent, interrupts, port } = await wire();
+  await arm(bus, sent, "t1");
+
+  await post(port, "/handler-event", question("t1", "toolu_1"));
+  await post(port, "/handler-event", question("t1", "toolu_2"));
+  expect(await waitFor(() => escalationsOf(sent, "t1")?.length === 2)).toBe(true);
+
+  expect((await post(port, "/handler-event", {
+    terminalId: "t1", agent: "claude", event: "turn_interrupted",
+  })).status).toBe(200);
+  expect(await waitFor(() => escalationsOf(sent, "t1")?.length === 0)).toBe(true);
+  expect(interrupts).toEqual(["t1"]);
 });
