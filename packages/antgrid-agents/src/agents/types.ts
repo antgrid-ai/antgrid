@@ -833,6 +833,16 @@ export interface AgentSpec {
    */
   startupPrompts?: readonly string[];
   /**
+   * How long a submitted line's CR waits behind the line, per platform, where
+   * this agent needs longer than the bridge's default `SUBMIT_CR_GAP_MS`.
+   *
+   * An agent that guesses at pastes from input timing reads a line typed in one
+   * burst as a paste and swallows an Enter that follows it too closely, leaving
+   * the prompt unsent in the composer. A longer gap costs latency on every
+   * submit, so add an entry only from a measured run on that platform.
+   */
+  submitGapMs?: Readonly<Partial<Record<NodeJS.Platform, number>>>;
+  /**
    * Verified non-interactive invocations of this agent's CLI, keyed by how far
    * each one may reach (see {@link HeadlessReach}). One capability, several
    * consumers: naming a session (./headless.ts via ./title-generate.ts) and the

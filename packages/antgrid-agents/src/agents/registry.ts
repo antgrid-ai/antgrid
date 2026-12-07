@@ -220,6 +220,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       "Update now (runs", "Skip until next version",
       "Hooks need review",
     ],
+    // On Windows Codex gets no bracketed paste and takes fast input for a
+    // paste burst, so an Enter within ~100-150 ms of the text is swallowed.
+    // Measured on 0.167.1 to 0.176.0-alpha.29: 20 ms never submits, 200-300 ms
+    // always does.
+    submitGapMs: { win32: 250 },
     // codex offers no sandbox tighter than read-only, so there is no sealed
     // entry to write: `--sandbox read-only` is the floor.
     //

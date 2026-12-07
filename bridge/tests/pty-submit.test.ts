@@ -146,6 +146,21 @@ describe("PtySubmitQueue: the gap after the CR", () => {
   });
 });
 
+describe("PtySubmitQueue: an agent's own CR gap", () => {
+  // Codex on Windows reads a line typed in one burst as a paste and swallows an
+  // Enter that follows within ~150 ms; only the wait BEFORE the CR is about that.
+  it("replaces the default before the CR and nowhere else", async () => {
+    const writes: string[] = [];
+    const g = gate();
+    const q = new PtySubmitQueue({ write: (d) => writes.push(d), sleep: g.sleep, crGapMs: 250 });
+    q.submit("hello");
+    await g.drain();
+    q.submitPaste("a\nb");
+    await g.drain();
+    expect(g.asked).toEqual([250, SUBMIT_CR_GAP_MS, 250, SUBMIT_CR_GAP_MS]);
+  });
+});
+
 describe("padBareVerb: what is not a verb", () => {
   // `\S+` accepts every non-space run, so a path the user typed as a bare line
   // came back with a space appended to it.

@@ -390,6 +390,9 @@ export interface TerminalSessionOptions {
   /** This agent's measured refinement of the platform's soft ask, or absent for
    *  the platform default. See {@link GracefulExitAsk}. */
   gracefulAsk?: GracefulExitAsk;
+  /** How long a submit's CR waits behind its line, where this agent needs
+   *  longer than the default; already resolved for this platform. */
+  submitGapMs?: number;
 }
 
 const BATCH_INTERVAL_MS = 16;
@@ -602,6 +605,16 @@ export class TerminalSession {
     this.suppressOscTitle = this.desiredOscTitle && !opts.hookAliveProbeAgent;
     this._hookAliveProbeAgent = opts.hookAliveProbeAgent;
     this.ask = opts.gracefulAsk ?? {};
+    this.submitQueue = new PtySubmitQueue({
+      write: (data) => {
+        try {
+          this.pty?.write(data);
+        } catch {
+          // PTY may have already exited
+        }
+      },
+      crGapMs: opts.submitGapMs,
+    });
 
     this.shell = opts.shell ?? this.detectShell();
     this.name = opts.name ?? opts.command ?? this.shell;
@@ -889,16 +902,8 @@ export class TerminalSession {
 
   /** Serializes this session's writes. Built once: a per-write queue would
    *  order nothing. The writer reads `this.pty` at call time because the pty is
-   *  assigned at spawn, long after this field. */
-  private submitQueue = new PtySubmitQueue({
-    write: (data) => {
-      try {
-        this.pty?.write(data);
-      } catch {
-        // PTY may have already exited
-      }
-    },
-  });
+   *  assigned at spawn, long after the constructor. */
+  private readonly submitQueue: PtySubmitQueue;
 
   write(data: string): void {
     this.submitQueue.write(data);
