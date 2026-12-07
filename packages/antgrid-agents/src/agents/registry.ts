@@ -581,7 +581,9 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     fork: kimiFork,
     // Measured against 2.1.1 in a folder with project MCP config: "Trust this
     // folder" is highlighted, saved, and starts the project's MCP servers.
-    startupPrompts: ["Trust this folder?"],
+    // 2.9.0 moved trust to the git project and retitled the dialog "Trust
+    // this project?"; a worktree of a trusted repository no longer asks.
+    startupPrompts: ["Trust this folder?", "Trust this project?"],
   },
   // Textual TUI: notifications default ON, fails CLOSED on Textual focus
   // (DEC 1004-derived), so the default-blur drives it; the injected hook only
