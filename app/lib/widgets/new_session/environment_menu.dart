@@ -44,6 +44,34 @@ class EnvironmentChip extends ConsumerWidget {
   }
 }
 
+/// The same choice as [EnvironmentChip] as a labelled field, for agent setup,
+/// where it sits over left-aligned text that a borderless trigger's inset
+/// label would be out of line with.
+class EnvironmentDropdown extends ConsumerWidget {
+  const EnvironmentDropdown({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final source = ref.watch(visiblePickerSourceProvider);
+    final sources = ref.watch(pickerSourcesProvider);
+    final container = ref.container;
+    return CarbonDropdown<String>(
+      label: 'Environment',
+      value: source?.id,
+      options: [
+        for (final s in sources)
+          if (s.isLocal || s.machineUuid != null)
+            CarbonOption(value: s.id, label: s.label),
+      ],
+      emptyText: 'No machines on this account',
+      onChanged: (id) {
+        final picked = sources.where((s) => s.id == id).firstOrNull;
+        if (picked != null) selectNewSessionSource(container, picked);
+      },
+    );
+  }
+}
+
 /// A LOCAL group (when a Local source exists) and a MACHINES group with one
 /// row per remote machine.
 List<CarbonMenuEntry> environmentEntries(

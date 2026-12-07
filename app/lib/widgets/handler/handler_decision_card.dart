@@ -207,11 +207,9 @@ class _HandlerDecisionCardState extends State<HandlerDecisionCard> {
                 gap,
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: CarbonButton(
+                  child: CarbonLink(
                     label: handlerCustomReplyLabel,
-                    kind: CarbonButtonKind.ghost,
-                    flushStart: true,
-                    size: CarbonButtonSize.small,
+                    button: true,
                     onPressed: widget.onCustomReply,
                   ),
                 ),

@@ -136,13 +136,6 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
   });
 
   Widget _toolbar(CarbonThemeData t, List<ScheduleRun> all) {
-    final filterName = widget.scheduleId == null
-        ? 'All schedules'
-        : widget.schedules
-                  .where((s) => s.id == widget.scheduleId)
-                  .firstOrNull
-                  ?.name ??
-              'Schedule';
     final schedules = [...widget.schedules]
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     final zone = Text(
@@ -166,24 +159,19 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
               if (on) setState(() => _filter = f);
             },
           ),
-        CarbonMenuButton(
-          key: const ValueKey('scheduler-runs-schedule-filter'),
-          label: filterName,
-          kind: CarbonButtonKind.ghost,
-          size: CarbonButtonSize.small,
-          maxLines: 1,
-          semanticLabel: 'Filter by schedule',
-          entries: [
-            CarbonMenuRadioGroup<String>(
-              value: widget.scheduleId ?? '',
-              options: [
-                const CarbonOption(value: '', label: 'All schedules'),
-                for (final s in schedules)
-                  CarbonOption(value: s.id, label: s.name),
-              ],
-              onChanged: (v) => widget.onScheduleFilter(v.isEmpty ? null : v),
-            ),
-          ],
+        SizedBox(
+          width: CarbonSpacing.spacing06 * 8,
+          child: CarbonDropdown<String>(
+            key: const ValueKey('scheduler-runs-schedule-filter'),
+            semanticLabel: 'Filter by schedule',
+            value: widget.scheduleId ?? '',
+            options: [
+              const CarbonOption(value: '', label: 'All schedules'),
+              for (final s in schedules)
+                CarbonOption(value: s.id, label: s.name),
+            ],
+            onChanged: (v) => widget.onScheduleFilter(v.isEmpty ? null : v),
+          ),
         ),
       ],
     );
@@ -489,15 +477,28 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
     );
   }
 
-  Widget _detailsToggle(ScheduleRun r, {bool flushStart = false}) {
+  /// [link] for the phone card, where it sits under the card's lines; the
+  /// table keeps a button among its other actions.
+  Widget _detailsToggle(ScheduleRun r, {bool link = false}) {
     final open = _expanded.contains(r.id);
+    final icon = CarbonIcon(
+      open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
+    );
+    if (link) {
+      return CarbonLink(
+        label: 'Details',
+        button: true,
+        expanded: open,
+        icon: icon,
+        onPressed: () => _toggle(r),
+      );
+    }
     return CarbonButton(
       label: 'Details',
       kind: CarbonButtonKind.ghost,
       size: CarbonButtonSize.small,
-      flushStart: flushStart,
       expanded: open,
-      icon: CarbonIcon(open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown),
+      icon: icon,
       onPressed: () => _toggle(r),
     );
   }
@@ -606,7 +607,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
                 ),
               ),
             if (hasActions) _tileActions(r),
-            if (_isCatchUp(r)) _detailsToggle(r, flushStart: true),
+            if (_isCatchUp(r)) _detailsToggle(r, link: true),
             if (_isCatchUp(r) && open) _details(t, r),
           ],
         ),

@@ -82,7 +82,7 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
               ),
             ),
             gap,
-            const EnvironmentChip(),
+            const EnvironmentDropdown(),
             gap,
             if (noComputer)
               Text(
@@ -100,12 +100,11 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
                 compactButtons: false,
               ),
               const SizedBox(height: CarbonSpacing.spacing03),
-              CarbonButton(
+              CarbonLink(
                 label: _customExpanded
                     ? 'Cancel custom command'
                     : 'Advanced: Use a custom command',
-                kind: CarbonButtonKind.ghost,
-                flushStart: true,
+                button: true,
                 expanded: _customExpanded,
                 onPressed: () =>
                     setState(() => _customExpanded = !_customExpanded),

@@ -278,16 +278,19 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
               ],
             ),
           ),
-          // Uninset: the button's own padding puts its label on the
-          // headline's 16 px column.
           if (showStart)
-            CarbonButton(
-              label: 'Start now',
-              kind: CarbonButtonKind.ghost,
-              size: CarbonButtonSize.small,
-              icon: const CarbonIcon(CarbonIcons.play),
-              busy: actingVerb == SessionSetupAction.skip,
-              onPressed: actingVerb == null ? onStart : null,
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: CarbonSpacing.spacing05,
+                bottom: CarbonSpacing.spacing03,
+              ),
+              child: CarbonLink(
+                label: actingVerb == SessionSetupAction.skip
+                    ? 'Starting…'
+                    : 'Start now',
+                button: true,
+                onPressed: actingVerb == null ? onStart : null,
+              ),
             ),
           CarbonProgressBar(
             size: CarbonProgressBarSize.small,
@@ -314,16 +317,14 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
     child: Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: CarbonSpacing.spacing05,
-        vertical: CarbonSpacing.spacing02,
+        vertical: CarbonSpacing.spacing03,
       ),
       child: Align(
         alignment: AlignmentDirectional.centerStart,
-        child: CarbonButton(
+        // On the notification's icon column above it.
+        child: CarbonLink(
           label: expanded ? 'Hide setup log' : 'View setup log',
-          kind: CarbonButtonKind.ghost,
-          size: CarbonButtonSize.small,
-          // On the notification's icon column above it.
-          flushStart: true,
+          button: true,
           icon: CarbonIcon(
             expanded ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
           ),

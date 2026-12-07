@@ -2657,18 +2657,16 @@ class _EscToCancel extends StatelessWidget {
   }
 }
 
-/// Ghost button rather than a CTA: it must stay quieter than Retry above it.
+/// A link rather than a CTA: it must stay quieter than Retry above it.
 class _CancelLink extends StatelessWidget {
   final VoidCallback onTap;
   const _CancelLink({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return CarbonButton(
+    return CarbonLink(
       label: 'Cancel, back to projects',
-      kind: CarbonButtonKind.ghost,
-      flushStart: true,
-      size: CarbonButtonSize.small,
+      button: true,
       onPressed: onTap,
     );
   }

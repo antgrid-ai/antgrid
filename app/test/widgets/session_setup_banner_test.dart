@@ -133,13 +133,19 @@ Future<void> pumpBanner(
 Future<void> unmount(WidgetTester tester) =>
     tester.pumpWidget(const SizedBox.shrink());
 
-/// A Carbon button by its visible label or, for an icon-only one, its
-/// accessible name. Carbon tooltips are not Material `Tooltip`s, so
+/// A Carbon button or link by its visible label or, for an icon-only button,
+/// its accessible name. Carbon tooltips are not Material `Tooltip`s, so
 /// `find.byTooltip` cannot see them.
 Finder _button(String name) => find.byWidgetPredicate(
-  (w) => w is CarbonButton && (w.label ?? w.semanticLabel) == name,
-  description: 'CarbonButton "$name"',
+  (w) =>
+      (w is CarbonButton && (w.label ?? w.semanticLabel) == name) ||
+      (w is CarbonLink && w.label == name),
+  description: 'Carbon control "$name"',
 );
+
+/// Whether [name] is a link announced as a button.
+bool _isButtonLink(WidgetTester tester, String name) =>
+    tester.widget<CarbonLink>(_button(name)).button;
 
 Finder get _notification => find.byType(CarbonNotification);
 
@@ -247,8 +253,8 @@ void main() {
       await unmount(tester);
     });
 
-    // A chat session mounts no pane, so the strip carries a small release.
-    testWidgets('carries a ghost release for a queued chat session', (
+    // A chat session mounts no pane, so the strip carries a quiet release.
+    testWidgets('carries a link release for a queued chat session', (
       tester,
     ) async {
       await pumpBanner(
@@ -258,11 +264,7 @@ void main() {
       );
 
       expect(_button('Start now'), findsOneWidget);
-      expect(_kindOf(tester, 'Start now'), CarbonButtonKind.ghost);
-      expect(
-        tester.widget<CarbonButton>(_button('Start now')).size,
-        CarbonButtonSize.small,
-      );
+      expect(_isButtonLink(tester, 'Start now'), isTrue);
       await unmount(tester);
     });
 
@@ -574,14 +576,19 @@ void main() {
     });
 
     // The notification has no slot for a second control, so the disclosure is
-    // a ghost button directly beneath it, and the log box sits under that.
+    // a link directly beneath it, and the log box sits under that.
     testWidgets('the log toggle sits under the notification and opens the log', (
       tester,
     ) async {
       await pumpBanner(tester, _setup('failed', message: 'boom'));
 
       final toggle = _button('View setup log');
-      expect(_kindOf(tester, 'View setup log'), CarbonButtonKind.ghost);
+      expect(_isButtonLink(tester, 'View setup log'), isTrue);
+      expect(
+        tester.widget<CarbonLink>(toggle).expanded,
+        isFalse,
+        reason: 'announced as a closed disclosure',
+      );
       expect(find.text('Setup log not available yet'), findsNothing);
       expect(
         tester.getTopLeft(toggle).dy,
@@ -835,6 +842,7 @@ void main() {
       await tester.tap(find.text('Start now'));
       await tester.pump();
       await tester.pump();
+      expect(find.text('Starting…'), findsOneWidget);
 
       final sent = transport.sent.firstWhere(
         (m) => m['type'] == 'session:setup',

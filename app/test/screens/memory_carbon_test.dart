@@ -183,7 +183,7 @@ void main() {
       'more menu',
     );
     expectTarget(find.byType(CarbonSearch), 'search');
-    expectTarget(find.byType(CarbonMenuButton), 'project and kind pickers');
+    expectTarget(find.byType(CarbonDropdown<String>), 'project and kind pickers');
     expectTarget(
       find.byWidgetPredicate(
         (w) => w is CarbonTag && w.label == 'Earlier versions',

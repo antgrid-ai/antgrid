@@ -59,18 +59,27 @@ class MemoryToolbar extends StatelessWidget {
     required List<CarbonOption<String>> options,
     required String selected,
     required ValueChanged<String> onPicked,
-  }) => ConstrainedBox(
-    constraints: BoxConstraints(
-      // On a phone the pickers split the row; on desktop a long project
-      // name must not push the rest of the toolbar onto another line.
-      maxWidth: compact ? double.infinity : CarbonSpacing.spacing06 * 8,
+  }) => compact
+      // Stacked over the list's text on a phone, where a borderless trigger's
+      // inset label reads as out of line.
+      ? CarbonDropdown<String>(
+          label: field,
+          options: options,
+          value: selected,
+          onChanged: onPicked,
+        )
+      : ConstrainedBox(
+    constraints: const BoxConstraints(
+      // A long project name must not push the rest of the toolbar onto
+      // another line.
+      maxWidth: CarbonSpacing.spacing06 * 8,
     ),
     child: CarbonMenuButton(
       label: current,
       kind: CarbonButtonKind.ghost,
       // A picked value reads as a value, not as a link.
       neutral: true,
-      size: compact ? null : CarbonButtonSize.small,
+      size: CarbonButtonSize.small,
       maxLines: 1,
       semanticLabel: field,
       triggerSemanticLabel: '$field: $current, change',

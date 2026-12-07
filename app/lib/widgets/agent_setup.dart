@@ -200,23 +200,20 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
         ),
         gap,
         Wrap(
-          spacing: CarbonSpacing.spacing03,
+          spacing: CarbonSpacing.spacing05,
           runSpacing: CarbonSpacing.spacing03,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (!widget.inDialog && widget.showComputerChoice)
-              CarbonButton(
+              CarbonLink(
                 label: 'Use another computer',
-                kind: CarbonButtonKind.ghost,
-                flushStart: true,
-                size: size,
+                button: true,
                 onPressed: () =>
                     detached('AgentSetup', 'choose computer', _chooseComputer),
               ),
-            CarbonButton(
+            CarbonLink(
               label: failed ? 'Troubleshoot' : 'Already installed?',
-              kind: CarbonButtonKind.ghost,
-              flushStart: true,
-              size: size,
+              button: true,
               expanded: _troubleshooting,
               onPressed: () =>
                   setState(() => _troubleshooting = !_troubleshooting),
@@ -237,11 +234,8 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
           ),
           if (!installElsewhere) ...[
             gap,
-            CarbonButton(
+            CarbonLink(
               label: 'Open support',
-              kind: CarbonButtonKind.ghost,
-              flushStart: true,
-              size: size,
               icon: const CarbonIcon(CarbonIcons.launch),
               onPressed: () => detached(
                 'AgentSetup',

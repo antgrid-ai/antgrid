@@ -458,6 +458,11 @@ void main() {
           };
         };
       await mount(tester, fake);
+      expect(
+        tester.getTopLeft(find.text('Show more')).dx,
+        tester.getTopLeft(find.text('Content of m1').first).dx,
+        reason: 'Show more lines up with the text of the rows',
+      );
       await tester.tap(find.text('Show more'));
       await tester.pumpAndSettle();
       final offsets = fake.ops('list').map((c) => c['offset']).toList();

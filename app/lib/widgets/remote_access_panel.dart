@@ -213,12 +213,10 @@ class _AccessSection extends ConsumerWidget {
             // action, which cannot carry the key the retry is found by.
             if (async.hasError && !async.isLoading) ...[
               const SizedBox(height: CarbonSpacing.spacing03),
-              CarbonButton(
+              CarbonLink(
                 key: const Key('remote-access-retry'),
                 label: 'Retry',
-                kind: CarbonButtonKind.ghost,
-                size: CarbonButtonSize.small,
-                flushStart: true,
+                button: true,
                 onPressed: () => ref.invalidate(remoteAccessPolicyProvider),
               ),
             ],
@@ -524,11 +522,9 @@ class _DevicesSectionState extends ConsumerState<_DevicesSection> {
                     color: t.colors.textError,
                   ),
                 ),
-                CarbonButton(
+                CarbonLink(
                   label: 'Retry',
-                  kind: CarbonButtonKind.ghost,
-                  size: CarbonButtonSize.small,
-                  flushStart: true,
+                  button: true,
                   onPressed: () => ref.invalidate(remoteDevicesProvider),
                 ),
               ],

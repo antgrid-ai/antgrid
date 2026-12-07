@@ -236,14 +236,19 @@ class _MemoryListPaneState extends ConsumerState<MemoryListPane> {
       );
     }
     if (!last.requireValue.hasMore) return const SizedBox.shrink();
-    // Full width with no inset, so its label sits on the rows' text column.
+    // On the rows' 16 px text column.
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing04),
-      child: CarbonButton(
-        label: 'Show more',
-        kind: CarbonButtonKind.ghost,
-        expand: true,
-        onPressed: widget.onShowMore,
+      padding: const EdgeInsets.symmetric(
+        horizontal: CarbonSpacing.spacing05,
+        vertical: CarbonSpacing.spacing05,
+      ),
+      child: Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: CarbonLink(
+          label: 'Show more',
+          button: true,
+          onPressed: widget.onShowMore,
+        ),
       ),
     );
   }

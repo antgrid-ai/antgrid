@@ -290,7 +290,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Set up an agent to start coding'), findsOneWidget);
     expect(_promptField, findsNothing);
-    expect(find.byType(EnvironmentChip), findsOneWidget);
+    expect(find.byType(EnvironmentDropdown), findsOneWidget);
   });
 
   testWidgets(
@@ -348,7 +348,7 @@ void main() {
         tester.element(find.byType(NewSessionComposer)),
       );
       container.read(newSessionPromptProvider.notifier).set('Keep the draft');
-      await tester.tap(find.byType(EnvironmentChip));
+      await tester.tap(find.byType(EnvironmentDropdown));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Work laptop'));
       await tester.pumpAndSettle();
@@ -541,7 +541,7 @@ void main() {
     expect(_promptField, findsNothing);
     expect(find.byType(ProjectChip), findsNothing);
     expect(find.byKey(const Key('new-session-mode-chip')), findsNothing);
-    expect(find.byType(EnvironmentChip), findsOneWidget);
+    expect(find.byType(EnvironmentDropdown), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
     expect(submitted, 0);

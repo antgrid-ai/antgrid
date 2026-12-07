@@ -224,12 +224,9 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      // As a flush Carbon accordion lines its title up with the text.
-      CarbonButton(
+      CarbonLink(
         label: label,
-        kind: CarbonButtonKind.ghost,
-        size: CarbonButtonSize.small,
-        flushStart: true,
+        button: true,
         icon: CarbonIcon(
           open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
         ),
