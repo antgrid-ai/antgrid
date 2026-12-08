@@ -186,6 +186,21 @@ describe("scratchEnv", () => {
       else process.env.COPILOT_HOME = prior;
     }
   });
+
+  // Kilo 7.8 `run` resolves its project from $PWD ahead of the spawn cwd, so the
+  // folder a shell started the bridge in would replace the project's own.
+  test("the bridge's own PWD never reaches the spawn", async () => {
+    const prior = process.env.PWD;
+    process.env.PWD = "/where/the/bridge/was/started";
+    try {
+      const { spawn, seen } = envCapturingSpawn();
+      await run(spawn);
+      expect(seen[0]!.PWD).toBeUndefined();
+    } finally {
+      if (prior === undefined) delete process.env.PWD;
+      else process.env.PWD = prior;
+    }
+  });
 });
 
 // A naming-model probe informs a model call; it must never stall or fail one.

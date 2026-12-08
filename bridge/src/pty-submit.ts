@@ -103,8 +103,15 @@ export class PtySubmitQueue {
     private readonly deps: {
       write: (data: string) => void;
       sleep?: (ms: number) => Promise<void>;
+      /** The guest's own wait before the CR, where it needs more than
+       *  {@link SUBMIT_CR_GAP_MS}; see `AgentSpec.submitGapMs`. */
+      crGapMs?: number;
     },
   ) {}
+
+  private get crGapMs(): number {
+    return this.deps.crGapMs ?? SUBMIT_CR_GAP_MS;
+  }
 
   /** Raw pass-through. Stays synchronous while nothing is queued: the ordinary
    *  keystroke path must not grow a scheduling hop. */
@@ -122,7 +129,7 @@ export class PtySubmitQueue {
     this.chain(async () => {
       const sleep = this.deps.sleep ?? defaultSleep;
       this.deps.write(line);
-      await sleep(SUBMIT_CR_GAP_MS);
+      await sleep(this.crGapMs);
       this.deps.write("\r");
       // The gap AFTER the CR matters as much as the one before it: the guest
       // tokenizes a read as a whole in both directions, so whatever is written
@@ -149,7 +156,7 @@ export class PtySubmitQueue {
     this.chain(async () => {
       const sleep = this.deps.sleep ?? defaultSleep;
       this.deps.write(`${PASTE_START}${body}${PASTE_END}`);
-      await sleep(SUBMIT_CR_GAP_MS);
+      await sleep(this.crGapMs);
       this.deps.write("\r");
       await sleep(SUBMIT_CR_GAP_MS);
     });

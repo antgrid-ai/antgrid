@@ -187,6 +187,9 @@ export interface TerminalSpawnConfig {
    *  submits wait for the user to answer it. Absent everywhere but an agent
    *  session. */
   startupPrompts?: readonly string[];
+  /** This agent's `AgentSpec.submitGapMs` for this platform. Absent everywhere
+   *  but an agent session. */
+  submitGapMs?: number;
   /** Keep this terminal's scrollback replayable after the process exits.
    *  For a transcript whose whole value is what it said — a `worktree.setup`
    *  run, where the log of the step that failed is the only explanation the
@@ -468,6 +471,7 @@ export class TerminalManager {
       suppressOscTitle: config.suppressOscTitle,
       hookAliveProbeAgent: config.hookAliveProbeAgent,
       gracefulAsk: config.gracefulAsk,
+      submitGapMs: config.submitGapMs,
       onTitle: (title: string) => this.callbacks.onTerminalTitle?.(terminalId, title),
       onMessage: (msg: AbMessage) => {
         if (msg.type === "terminal:output") {

@@ -506,10 +506,11 @@ export interface BuildAgentCoreOptions {
   /** Fired once [sessionId]'s own transcript confirms a keystroke actually
    *  interrupted its turn (see `interrupt-confirm.ts` and
    *  {@link shouldArmInterruptConfirm}), so the owning ProjectCore can close the
-   *  turn the hook model has no other way to end. A hook-based session's only
-   *  turn-end signal is its own Stop/completion hook, which neither Claude nor
-   *  Codex has been OBSERVED to fire on a manual interrupt — without this the
-   *  working dot outlives one that genuinely aborted the turn. Bridge-internal
+   *  turn the hook model has no other way to end, and once a Claude CLI's own
+   *  Interrupt hook reports `turn_interrupted`. A Stop/completion hook never
+   *  fires on a manual interrupt, and only Claude 2.1.337+ reports one through a
+   *  hook — without this the working dot outlives a turn that genuinely
+   *  aborted. Bridge-internal
    *  — never surfaces to the app, and purely a work-status close: the
    *  keystroke itself already reached the CLI via the normal PTY write and is
    *  what actually interrupts it. A later real turn-end/notification for the
@@ -1825,7 +1826,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             opts.isTurnOpenFor?.(msg.terminalId) ?? false, transcriptPath,
           );
           if (predicate) {
-            interruptConfirmer.arm(msg.terminalId, transcriptPath!, predicate, () => opts.onInterrupt?.(msg.terminalId));
+            interruptConfirmer.arm(msg.terminalId, transcriptPath!, predicate, () => endInterruptedTurn(msg.terminalId));
           }
         }
         if (line === null) manager.write(id, msg.data);
@@ -3119,6 +3120,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  `interrupt-confirm.ts`. Per-core rather than module-scoped: unlike
    *  `hookAliveState` above, its deps are test-injected. */
   const interruptConfirmer = createInterruptConfirmer(opts.interruptConfirmDeps);
+
+  /** The agent's own word that [terminalId]'s turn was interrupted: Claude's
+   *  Interrupt hook (2.1.337+), or the transcript marker the confirmer above
+   *  finds. An escaped question or permission dialog reports no completion
+   *  hook on any Claude, so every prompt the turn had on screen ends here, not
+   *  just the work turn. Idempotent, which matters because a CLI with the
+   *  Interrupt hook also writes the marker. Not judged: whoever interrupted is
+   *  at the keyboard, the rule a cancelled chat turn follows. */
+  function endInterruptedTurn(terminalId: string): void {
+    opts.onInterrupt?.(terminalId);
+    openAgentPrompts.clear(terminalId);
+    handlerEngine.onPromptRetracted(terminalId);
+  }
 
   /** Slots with an ARMED Handler session, mirrored off the engine's own
    *  `handler:status` — a full replacement snapshot that every arm, disarm and
@@ -5174,13 +5188,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       } else if (body.event === "prompt_answered") {
         openAgentPrompts.close(body.terminalId, body.promptId);
         statusShadow?.observe(body.terminalId, { kind: "ask-answered" });
-      } else if (body.event === "turn_end" || body.event === "turn_failed") {
+      } else if (body.event === "turn_end" || body.event === "turn_failed" || body.event === "turn_interrupted") {
         // A prompt cannot outlive its turn, which is the same rule work-status's
-        // closeTurn already applies. This is the last resort, not the interrupt
-        // path: a question the user escaped out of reports its own failure hook,
-        // which arrives as `prompt_answered` and is closed by the branch above —
-        // Claude fires neither Stop nor StopFailure on a user interrupt, so
-        // nothing here would ever run for it.
+        // closeTurn already applies. A question the user escaped out of reports
+        // no completion hook at all; `turn_interrupted` here and the transcript
+        // check (endInterruptedTurn) are what clear one. Kept ahead of the
+        // chat guard for the reason above.
         openAgentPrompts.clear(body.terminalId);
         statusShadow?.observe(body.terminalId, { kind: "turn-end" });
       }
@@ -5198,14 +5211,20 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       sessions?.confirmHookRun(body.terminalId, body.runId);
       const scheduledState = body.event === "turn_end" ? "completed"
         : body.event === "turn_failed" ? "failed"
+        : body.event === "turn_interrupted" ? "interrupted"
         : body.event === "question" || body.event === "awaiting_input" || body.event === "limit_hit" ? "needs-input"
         : body.event === "prompt_answered" || body.event === "limit_cleared" ? "running" : undefined;
       if (scheduledState) sessions?.observeScheduledSession(body.terminalId, body.runId, scheduledState,
-        scheduledState === "failed" ? "Agent reported a turn failure" : undefined);
+        scheduledState === "failed" ? "Agent reported a turn failure"
+          : scheduledState === "interrupted" ? "Agent turn was cancelled" : undefined);
       // The work reduction's SECOND closer: codex fires this and its Stop hook
       // independently. `turn_end` alone, never `turn_failed` — that is claude
       // parking for the Handler, which withholds its notification on purpose.
       if (body.event === "turn_end") opts.onHookTurnEnd?.(body.terminalId);
+      if (body.event === "turn_interrupted") {
+        endInterruptedTurn(body.terminalId);
+        return;
+      }
       // A prompt that is over is not a pause to judge, and the engine's event
       // union carries no member for it: it retires the row the `question`
       // raised, by the id the agent gave that one tool call.

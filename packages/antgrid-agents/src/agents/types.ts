@@ -786,7 +786,8 @@ export interface AgentSpec {
    * 0.156.1: neither fires ANY hook on Esc/Ctrl+C, mid-tool or mid-generation,
    * so a keystroke alone cannot tell a real interrupt from an Esc that merely
    * closed a picker, a dialog or a task view — the transcript is the only
-   * place either CLI records which one happened.
+   * place either CLI records which one happened. Claude 2.1.337 added an
+   * Interrupt hook; this stays the fallback for older CLIs.
    *
    * Takes and returns nothing but the one already-parsed record: the bridge
    * owns seeking to a byte offset and splitting whole appended lines, so this
@@ -832,6 +833,16 @@ export interface AgentSpec {
    * than patterns because the registry freezes specs into plain data.
    */
   startupPrompts?: readonly string[];
+  /**
+   * How long a submitted line's CR waits behind the line, per platform, where
+   * this agent needs longer than the bridge's default `SUBMIT_CR_GAP_MS`.
+   *
+   * An agent that guesses at pastes from input timing reads a line typed in one
+   * burst as a paste and swallows an Enter that follows it too closely, leaving
+   * the prompt unsent in the composer. A longer gap costs latency on every
+   * submit, so add an entry only from a measured run on that platform.
+   */
+  submitGapMs?: Readonly<Partial<Record<NodeJS.Platform, number>>>;
   /**
    * Verified non-interactive invocations of this agent's CLI, keyed by how far
    * each one may reach (see {@link HeadlessReach}). One capability, several
