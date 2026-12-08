@@ -58,6 +58,36 @@ class _RevealedActionsHostState extends State<RevealedActionsHost> {
   }
 }
 
+/// Holds a row's pressed state for a fill that spans the row, actions
+/// included, while only part of the row is pressable. The pressable part
+/// reports through `CarbonInteraction.onPressedChange`.
+class RowPressHost extends StatefulWidget {
+  const RowPressHost({super.key, required this.builder});
+
+  final Widget Function(
+    BuildContext context,
+    bool pressed,
+    ValueChanged<bool> setPressed,
+  )
+  builder;
+
+  @override
+  State<RowPressHost> createState() => _RowPressHostState();
+}
+
+class _RowPressHostState extends State<RowPressHost> {
+  bool _pressed = false;
+
+  void _set(bool value) {
+    if (_pressed == value || !mounted) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _pressed, _set);
+}
+
 /// The actions laid out in a row. Hidden actions keep their size, state,
 /// semantics and focusability, so layout never shifts and keyboard users
 /// reach them before they show.

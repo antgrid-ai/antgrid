@@ -508,6 +508,92 @@ void main() {
     });
   });
 
+  group('row-wide hover and press', () {
+    const markKey = ValueKey('mark');
+    var taps = 0;
+
+    Future<CarbonThemeData> mount(WidgetTester tester) async {
+      taps = 0;
+      final theme = CarbonThemeData();
+      await pumpCarbon(
+        tester,
+        CarbonContainedList(
+          label: 'L',
+          children: [
+            CarbonContainedListRow(
+              title: 'Row',
+              onPressed: () => taps++,
+              actions: [_action('Delete', () {})],
+              trailing: const SizedBox.square(key: markKey, dimension: 16),
+            ),
+          ],
+        ),
+        theme: theme,
+      );
+      return theme;
+    }
+
+    Finder fillOf(Color color) => find.descendant(
+      of: find.byType(CarbonContainedListRow),
+      matching: find.byWidgetPredicate(
+        (w) => w is ColoredBox && w.color == color,
+      ),
+    );
+
+    double rowWidth(WidgetTester tester) =>
+        tester.getSize(find.byType(CarbonContainedListRow)).width;
+
+    // Taller than the divider hairline, which can share the active colour.
+    Iterable<Element> rowWide(WidgetTester tester, Finder f) =>
+        f.evaluate().where((e) {
+          final size = (e.renderObject! as RenderBox).size;
+          return size.width == rowWidth(tester) &&
+              size.height > CarbonBorders.hairline;
+        });
+
+    testWidgets('hovering the label or an action fills the whole row', (
+      tester,
+    ) async {
+      final theme = await mount(tester);
+      final level = CarbonLayer.of(tester.element(find.text('Row')));
+      final hover = fillOf(theme.layerHover(level));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: Offset.zero);
+      for (final target in [find.text('Row'), find.byType(CarbonButton)]) {
+        await mouse.moveTo(tester.getCenter(target));
+        await tester.pump();
+        expect(rowWide(tester, hover), hasLength(1), reason: '$target');
+      }
+    });
+
+    testWidgets('a press on the label or the marks fills the whole row and '
+        'activates it; a press on an action does not', (tester) async {
+      final theme = await mount(tester);
+      final level = CarbonLayer.of(tester.element(find.text('Row')));
+      final active = fillOf(theme.layerActive(level));
+
+      for (final target in [find.text('Row'), find.byKey(markKey)]) {
+        final gesture = await tester.startGesture(tester.getCenter(target));
+        await tester.pump();
+        expect(rowWide(tester, active), hasLength(1), reason: '$target');
+        await gesture.up();
+        await tester.pump();
+        expect(rowWide(tester, active), isEmpty, reason: '$target');
+      }
+      expect(taps, 2);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(CarbonButton)),
+      );
+      await tester.pump();
+      expect(rowWide(tester, active), isEmpty);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(taps, 2);
+    });
+  });
+
   group('status slots', () {
     testWidgets('loading replaces the rows with the localized default', (
       tester,

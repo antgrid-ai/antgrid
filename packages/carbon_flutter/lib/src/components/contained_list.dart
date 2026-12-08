@@ -494,8 +494,6 @@ class _CarbonContainedListRowState extends State<CarbonContainedListRow> {
     final secondary = widget.secondary;
     final hasContent = widget.content != null;
 
-    // Hover and press belong to the content cell alone, as in Carbon, where
-    // the actions are a separate grid cell; only the resting fill spans the row.
     final Color fill = selected
         ? theme.layerSelected(level)
         : _baseFill(theme, level, variant);
@@ -559,29 +557,22 @@ class _CarbonContainedListRowState extends State<CarbonContainedListRow> {
       ),
     );
 
-    Widget target;
-    if (clickable) {
-      target = CarbonInteraction(
-        onPressed: activate,
-        onLongPress: widget.onLongPress,
-        cancelOnLongPress: widget.cancelOnLongPress,
-        focusNode: widget.focusNode,
-        button: widget.onSelectedChanged == null,
-        label: secondary == null || hasContent
-            ? widget.title
-            : '${widget.title}\n$secondary',
-        selected: selectable ? selected : null,
-        excludeChildSemantics: true,
-        builder: (context, state, _) => CarbonFocusRing(
-          visible: state.focusVisible,
-          child: ColoredBox(
-            color: state.pressed
-                ? theme.layerActive(level)
-                : state.hovered
-                ? (selected
-                      ? theme.layerSelectedHover(level)
-                      : theme.layerHover(level))
-                : const Color(0x00000000),
+    Widget target(ValueChanged<bool> setPressed) {
+      if (clickable) {
+        return CarbonInteraction(
+          onPressed: activate,
+          onLongPress: widget.onLongPress,
+          cancelOnLongPress: widget.cancelOnLongPress,
+          focusNode: widget.focusNode,
+          onPressedChange: setPressed,
+          button: widget.onSelectedChanged == null,
+          label: secondary == null || hasContent
+              ? widget.title
+              : '${widget.title}\n$secondary',
+          selected: selectable ? selected : null,
+          excludeChildSemantics: true,
+          builder: (context, state, _) => CarbonFocusRing(
+            visible: state.focusVisible,
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: theme.minTarget),
               child: Align(
@@ -590,10 +581,9 @@ class _CarbonContainedListRowState extends State<CarbonContainedListRow> {
               ),
             ),
           ),
-        ),
-      );
-    } else {
-      target = MergeSemantics(
+        );
+      }
+      return MergeSemantics(
         child: Semantics(
           selected: selectable ? selected : null,
           // Content is free-form, so the title names the row instead of
@@ -611,9 +601,31 @@ class _CarbonContainedListRowState extends State<CarbonContainedListRow> {
       );
     }
 
+    // Marks are part of the row, so a tap on them is a tap on the row.
+    Widget trailingCell(Widget child, ValueChanged<bool> setPressed) =>
+        activate == null
+        ? child
+        : MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onTapDown: (_) => setPressed(true),
+              onTapUp: (_) => setPressed(false),
+              onTapCancel: () => setPressed(false),
+              onTap: activate,
+              child: child,
+            ),
+          );
+
     // The selection bar paints above the content so a pressed or hovered fill
     // never hides it.
-    Widget rowWith(bool showActions) => DecoratedBox(
+    Widget rowWith(
+      bool showActions,
+      bool hovered,
+      bool pressed,
+      ValueChanged<bool> setPressed,
+    ) => DecoratedBox(
       position: DecorationPosition.foreground,
       decoration: BoxDecoration(
         border: selected
@@ -627,49 +639,71 @@ class _CarbonContainedListRowState extends State<CarbonContainedListRow> {
       ),
       child: DecoratedBox(
         decoration: BoxDecoration(color: fill),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            Expanded(child: target),
-            if (widget.actions.isNotEmpty)
-              revealedActionsCell(
-                visible: showActions,
-                actions: widget.actions,
-              ),
-            if (widget.trailing case final trailing?)
-              Padding(
-                padding: EdgeInsetsDirectional.only(
-                  start: widget.actions.isEmpty ? 0 : CarbonSpacing.spacing03,
-                  end: CarbonSpacing.spacing05,
+        // Hover and press span the row, actions and marks included, so the
+        // row reads as one target; a press on an action stays that action's
+        // own.
+        child: ColoredBox(
+          color: pressed
+              ? theme.layerActive(level)
+              : hovered && activate != null
+              ? (selected
+                    ? theme.layerSelectedHover(level)
+                    : theme.layerHover(level))
+              : const Color(0x00000000),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(child: target(setPressed)),
+              if (widget.actions.isNotEmpty)
+                revealedActionsCell(
+                  visible: showActions,
+                  actions: widget.actions,
                 ),
-                child: ExcludeSemantics(child: trailing),
-              ),
-          ],
+              if (widget.trailing case final trailing?)
+                trailingCell(
+                  Padding(
+                    padding: EdgeInsetsDirectional.only(
+                      start: widget.actions.isEmpty
+                          ? 0
+                          : CarbonSpacing.spacing03,
+                      end: CarbonSpacing.spacing05,
+                    ),
+                    child: ExcludeSemantics(child: trailing),
+                  ),
+                  setPressed,
+                ),
+            ],
+          ),
         ),
       ),
     );
 
-    return RevealedActionsHost(
-      builder: (context, hovered, focusWithin) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          rowWith(
-            !widget.revealActionsOnHover ||
-                theme.isTouch ||
-                hovered ||
-                focusWithin,
-          ),
-          Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: inset ? CarbonSpacing.spacing05 : 0,
+    return RowPressHost(
+      builder: (context, pressed, setPressed) => RevealedActionsHost(
+        builder: (context, hovered, focusWithin) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            rowWith(
+              !widget.revealActionsOnHover ||
+                  theme.isTouch ||
+                  hovered ||
+                  focusWithin,
+              hovered,
+              pressed,
+              setPressed,
             ),
-            child: SizedBox(
-              height: CarbonBorders.hairline,
-              child: ColoredBox(color: theme.borderSubtle(level)),
+            Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: inset ? CarbonSpacing.spacing05 : 0,
+              ),
+              child: SizedBox(
+                height: CarbonBorders.hairline,
+                child: ColoredBox(color: theme.borderSubtle(level)),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

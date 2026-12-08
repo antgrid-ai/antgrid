@@ -264,30 +264,28 @@ void main() {
     );
 
     for (final scheme in _schemes) {
-      testWidgets('hovering the action leaves the content at rest on $scheme', (
-        tester,
-      ) async {
+      testWidgets('hovering the content or the action fills under the action '
+          'on $scheme', (tester) async {
         await tester.pumpWidget(_app(list(), scheme: scheme));
         final hover = scheme.colors.layerHover01;
         final row = find.byType(CarbonContainedListRow);
+        final act = tester.getRect(find.byKey(const Key('act')));
         final mouse = await _mouse(tester);
-        await mouse.moveTo(tester.getCenter(find.byKey(const Key('act'))));
-        await tester.pump();
-        expect(_fills(tester, row), isNot(contains(hover)));
-
-        await mouse.moveTo(tester.getCenter(find.text('Row one')));
-        await tester.pump();
-        expect(_fills(tester, row), contains(hover));
-        final filled = tester
-            .widgetList<ColoredBox>(
-              find.descendant(of: row, matching: find.byType(ColoredBox)),
-            )
-            .firstWhere((b) => b.color == hover);
-        final rect = tester.getRect(find.byWidget(filled));
-        expect(
-          rect.right,
-          lessThanOrEqualTo(tester.getRect(find.byKey(const Key('act'))).left),
-        );
+        for (final target in [
+          find.text('Row one'),
+          find.byKey(const Key('act')),
+        ]) {
+          await mouse.moveTo(tester.getCenter(target));
+          await tester.pump();
+          final filled = find
+              .descendant(of: row, matching: find.byType(ColoredBox))
+              .evaluate()
+              .where((e) => (e.widget as ColoredBox).color == hover);
+          expect(filled, isNotEmpty, reason: '$target');
+          final box = filled.first.renderObject! as RenderBox;
+          final rect = box.localToGlobal(Offset.zero) & box.size;
+          expect(rect.right, greaterThanOrEqualTo(act.right), reason: '$target');
+        }
       });
     }
 

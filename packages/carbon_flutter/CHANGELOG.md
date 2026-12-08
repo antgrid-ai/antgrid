@@ -218,6 +218,9 @@ gallery only; see "Verification status" in `doc/coverage.md`.
   glyph filled the 18 px pill and met its border.
 - A pressed side nav row fills its whole width, under its marks and actions
   as well as its label, as the hover and selected fills already did.
+- A hovered or pressed contained list row fills its whole width, under its
+  actions and marks too, where Carbon stops at the actions cell; a tap on the
+  marks activates the row.
 
 ### Gallery
 

@@ -755,38 +755,11 @@ class _SideNavRow extends StatelessWidget {
       );
     }
 
-    return _PressHost(
+    return RowPressHost(
       builder: (context, pressed, setPressed) => RevealedActionsHost(
         builder: (context, hovered, focusWithin) =>
             row(hovered, focusWithin, pressed, setPressed),
       ),
     );
   }
-}
-
-class _PressHost extends StatefulWidget {
-  const _PressHost({required this.builder});
-
-  final Widget Function(
-    BuildContext context,
-    bool pressed,
-    ValueChanged<bool> setPressed,
-  )
-  builder;
-
-  @override
-  State<_PressHost> createState() => _PressHostState();
-}
-
-class _PressHostState extends State<_PressHost> {
-  bool _pressed = false;
-
-  void _set(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) =>
-      widget.builder(context, _pressed, _set);
 }
