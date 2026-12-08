@@ -22,13 +22,16 @@ final _sources = <PickerSource>[
   ),
 ];
 
-Widget _host({List<PickerSource>? sources}) {
+Widget _host({
+  List<PickerSource>? sources,
+  Widget picker = const EnvironmentChip(),
+}) {
   return ProviderScope(
     overrides: [pickerSourcesProvider.overrideWithValue(sources ?? _sources)],
     child: MaterialApp(
       theme: buildAbTheme(),
-      home: const Scaffold(
-        body: Center(child: AbCarbonScope(child: EnvironmentChip())),
+      home: Scaffold(
+        body: Center(child: AbCarbonScope(child: picker)),
       ),
     ),
   );
@@ -120,5 +123,44 @@ void main() {
 
     expect(find.text('Machines'), findsOneWidget);
     expect(find.text('No machines on this account'), findsOneWidget);
+  });
+
+  group('EnvironmentDropdown', () {
+    const dropdown = SizedBox(width: 320, child: EnvironmentDropdown());
+
+    // Its flat list has no Machines heading, so with Local the only entry the
+    // reason has to be on the field itself, not behind a tap.
+    testWidgets('says there are no machines without being opened', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          picker: dropdown,
+          sources: const [
+            PickerSource(
+              id: 'local',
+              label: 'Local',
+              isLocal: true,
+              projects: [],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('No machines on this account'), findsOneWidget);
+    });
+
+    testWidgets('drops the hint once the account has a machine', (
+      tester,
+    ) async {
+      await tester.pumpWidget(_host(picker: dropdown));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No machines on this account'), findsNothing);
+      await tester.tap(find.byType(EnvironmentDropdown));
+      await tester.pumpAndSettle();
+      expect(find.text('Buildbox'), findsOneWidget);
+    });
   });
 }

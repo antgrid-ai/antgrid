@@ -46,7 +46,8 @@ class EnvironmentChip extends ConsumerWidget {
 
 /// The same choice as [EnvironmentChip] as a labelled field, for agent setup,
 /// where it sits over left-aligned text that a borderless trigger's inset
-/// label would be out of line with.
+/// label would be out of line with. A flat list has no Machines heading to
+/// say why only Local is offered, so the field's helper text says it.
 class EnvironmentDropdown extends ConsumerWidget {
   const EnvironmentDropdown({super.key});
 
@@ -55,15 +56,19 @@ class EnvironmentDropdown extends ConsumerWidget {
     final source = ref.watch(visiblePickerSourceProvider);
     final sources = ref.watch(pickerSourcesProvider);
     final container = ref.container;
+    const noMachines = 'No machines on this account';
     return CarbonDropdown<String>(
       label: 'Environment',
+      helperText: sources.any((s) => s.machineUuid != null)
+          ? null
+          : noMachines,
       value: source?.id,
       options: [
         for (final s in sources)
           if (s.isLocal || s.machineUuid != null)
             CarbonOption(value: s.id, label: s.label),
       ],
-      emptyText: 'No machines on this account',
+      emptyText: noMachines,
       onChanged: (id) {
         final picked = sources.where((s) => s.id == id).firstOrNull;
         if (picked != null) selectNewSessionSource(container, picked);
