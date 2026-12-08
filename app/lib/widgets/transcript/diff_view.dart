@@ -1,7 +1,6 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../design/ab_colors.dart';
-import '../../design/ab_tokens.dart';
 import '../../models/agent_event.dart';
 
 enum DiffOp { context, add, del }
@@ -93,14 +92,20 @@ List<DiffLine> diffLinesFor(ToolContent content) {
   return const [];
 }
 
+/// Same tint strength as the file diff viewer so an inline edit and the
+/// viewer it opens read as one colour language.
+const _tintAlpha = 0.15;
+
+/// Inline diff for a tool-call body. Only valid inside an `AbCarbonScope`.
 class DiffView extends StatelessWidget {
   final List<DiffLine> lines;
   const DiffView({super.key, required this.lines});
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
     if (lines.isEmpty) return const SizedBox.shrink();
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Column(
@@ -109,23 +114,36 @@ class DiffView extends StatelessWidget {
           for (final l in lines)
             Container(
               color: switch (l.op) {
-                DiffOp.add => c.success.withValues(alpha: 0.08),
-                DiffOp.del => c.error.withValues(alpha: 0.08),
+                DiffOp.add => colors.supportSuccess.withValues(
+                  alpha: _tintAlpha,
+                ),
+                DiffOp.del => colors.supportError.withValues(
+                  alpha: _tintAlpha,
+                ),
                 DiffOp.context => null,
               },
-              child: Text(
-                '${switch (l.op) {
-                  DiffOp.add => '+',
-                  DiffOp.del => '-',
-                  DiffOp.context => ' ',
-                }} ${l.text}',
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: switch (l.op) {
-                    DiffOp.add => c.success,
-                    DiffOp.del => c.error,
-                    DiffOp.context => c.textMuted,
-                  },
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: switch (l.op) {
+                        DiffOp.add => '+ ',
+                        DiffOp.del => '- ',
+                        DiffOp.context => '  ',
+                      },
+                      style: TextStyle(
+                        color: switch (l.op) {
+                          DiffOp.add => colors.supportSuccess,
+                          DiffOp.del => colors.supportError,
+                          DiffOp.context => colors.textSecondary,
+                        },
+                      ),
+                    ),
+                    TextSpan(text: l.text),
+                  ],
+                ),
+                style: theme.typography.code.copyWith(
+                  color: colors.textPrimary,
                 ),
               ),
             ),

@@ -36,6 +36,7 @@ class MachineConnection {
     RelayService? relayOverride,
     ConnectionBlockReporter? blockReporter,
     bool Function()? telemetryAllowed,
+    this.presenceSettle = const Duration(seconds: 2),
   }) : relay =
            relayOverride ??
            RelayService(
@@ -139,6 +140,66 @@ class MachineConnection {
     if (!_centralConflicts.isClosed) _centralConflicts.add(conflict);
   }
 
+  /// How long an admitted central socket waits for this machine's
+  /// `peer-online` before calling it absent. The relay announces every agent
+  /// already online straight after `welcome`, so silence past this is the
+  /// relay saying the machine is not there.
+  final Duration presenceSettle;
+
+  final StreamController<bool?> _peerOnlines =
+      StreamController<bool?>.broadcast();
+  bool? _peerOnline;
+  Timer? _presenceSettleTimer;
+
+  /// Whether the relay currently sees this machine: true online, false absent,
+  /// null while our own central socket is not admitted and so cannot know.
+  ///
+  /// A machine that quit or has been away for a while reads false within
+  /// [presenceSettle] of admission, long before the native dial gives up. One
+  /// that has only just gone to sleep still reads true until the relay's own
+  /// liveness check drops it.
+  Stream<bool?> get peerOnlineStream =>
+      seededStream(() => _peerOnline, _peerOnlines.stream);
+
+  void _publishPeerOnline(bool? online) {
+    if (online == _peerOnline) return;
+    _peerOnline = online;
+    if (!_peerOnlines.isClosed) _peerOnlines.add(online);
+  }
+
+  void _cancelPresenceSettle() {
+    _presenceSettleTimer?.cancel();
+    _presenceSettleTimer = null;
+  }
+
+  void _noteRelayState(RelayConnectionState state) {
+    if (state != RelayConnectionState.authenticated) {
+      _cancelPresenceSettle();
+      _publishPeerOnline(null);
+      return;
+    }
+    if (_peerOnline != null || _presenceSettleTimer != null) return;
+    _presenceSettleTimer = Timer(presenceSettle, () {
+      _presenceSettleTimer = null;
+      if (_peerOnline == null &&
+          relay.currentState.connectionState ==
+              RelayConnectionState.authenticated) {
+        _publishPeerOnline(false);
+      }
+    });
+  }
+
+  void _notePeerPresence(bool online) {
+    // A drop of our own socket also reports false, but that says nothing
+    // about the machine; the state change that follows it resets to unknown.
+    if (relay.currentState.connectionState !=
+        RelayConnectionState.authenticated) {
+      return;
+    }
+    _cancelPresenceSettle();
+    _publishPeerOnline(online);
+  }
+
   /// `LICENSE_REVOKED` ONLY. `LICENSE_INVALID` reaches the same supervisor
   /// block but is a token/deviceUuid/pk binding mismatch, which a coords or
   /// agent-pin bug produces just as easily as a real revocation — signing the
@@ -198,8 +259,12 @@ class MachineConnection {
     // Level-triggered inputs: each one only tells the supervisor that something
     // changed, never what to do about it.
     _subs.add(
-      relay.stateStream.listen((_) => centralSupervisor.noteStateChanged()),
+      relay.stateStream.listen((state) {
+        centralSupervisor.noteStateChanged();
+        _noteRelayState(state.connectionState);
+      }),
     );
+    _noteRelayState(relay.currentState.connectionState);
     _subs.add(
       relay.errorStream.listen((e) {
         _noteAuthCode(e.code);
@@ -213,6 +278,7 @@ class MachineConnection {
     _subs.add(
       relay.peerPresenceStream.listen((online) {
         supervisor.notePresence(online);
+        _notePeerPresence(online);
       }),
     );
     _subs.add(
@@ -305,6 +371,8 @@ class MachineConnection {
         Future<NativeStopResult>.value(NativeStopResult.stopped);
     await Future.wait([for (final sub in _subs) sub.cancel()]);
     _subs.clear();
+    _cancelPresenceSettle();
+    _publishPeerOnline(null);
     await central?.stop();
     return nativeStop;
   }
@@ -322,6 +390,7 @@ class MachineConnection {
       _publishStatus(const Released());
       relay.dispose();
       unawaited(_statuses.close());
+      unawaited(_peerOnlines.close());
       unawaited(_centralConflicts.close());
       unawaited(_sessionReplacements.close());
     }

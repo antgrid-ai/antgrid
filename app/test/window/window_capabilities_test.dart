@@ -1,5 +1,5 @@
-import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/window/window_capabilities.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -57,9 +57,13 @@ void main() {
   });
 
   test(
-    'titleBarHeight margins the search field by space6 on top and bottom',
+    'titleBarHeight margins the small search field by spacing02 on top and bottom',
     () {
-      expect(titleBarHeight, AbTokens.rowHeightXs + AbTokens.space6 * 2);
+      expect(titleBarHeight, 40.0);
+      expect(
+        titleBarHeight,
+        CarbonFieldSize.small.height + CarbonSpacing.spacing02 * 2,
+      );
     },
   );
 }

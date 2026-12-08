@@ -1,10 +1,8 @@
 import 'dart:async';
 
 import 'package:antgrid/config/build_info.dart';
-import 'package:antgrid/design/widgets/ab_confirm_dialog.dart';
 import 'package:antgrid/launcher/host_controller.dart';
 import 'package:antgrid/launcher/host_discovery.dart' show HostFile;
-import 'package:antgrid/design/widgets/ab_toast.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/control_plane.dart'
     show hostControllerProvider;
@@ -13,6 +11,7 @@ import 'package:antgrid/storage/update_handoff_store.dart';
 import 'package:antgrid/update/update_install_controller.dart';
 import 'package:antgrid/update/update_strategy.dart';
 import 'package:antgrid/update/update_check_result.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -174,7 +173,7 @@ Future<_Harness> _pump(
     UncontrolledProviderScope(
       container: container,
       child: MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: Scaffold(
           body: Builder(
             builder: (context) {
@@ -434,7 +433,7 @@ void main() {
     await h.start();
     await tester.pump();
 
-    expect(find.byType(AbConfirmDialog), findsNothing);
+    expect(find.byType(CarbonModal), findsNothing);
     expect(h.host.drains, 0);
     expect(h.log, ['install']);
     // Idle, not Done: the user can close the browser tab without downloading,
@@ -596,7 +595,7 @@ void main() {
 
     // The Windows mandatory tier: the user is not being asked, but the bridge
     // is still shut down before the MSIX is replaced over it.
-    expect(find.byType(AbConfirmDialog), findsNothing);
+    expect(find.byType(CarbonModal), findsNothing);
     expect(h.log, ['drain', 'install']);
     expect(h.state, const UpdateInstallDone());
   });
@@ -657,9 +656,9 @@ void main() {
       const UpdateInstallFailed(UpdateInstallResult.notInstalled),
     );
     // The toast has to own up to what the abandoned attempt already cost.
-    final toast = tester.widget<AbToast>(find.byType(AbToast));
+    final toast = tester.widget<CarbonToast>(find.byType(CarbonToast));
     expect(toast.title, 'Update not installed');
-    expect(toast.description, contains('Project sessions were stopped'));
+    expect(toast.subtitle, contains('Project sessions were stopped'));
 
     await tester.pump(const Duration(seconds: 9));
   });

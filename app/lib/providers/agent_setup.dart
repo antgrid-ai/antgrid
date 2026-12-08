@@ -5,6 +5,7 @@ import '../util/device_id.dart';
 import 'agent_catalog.dart';
 import 'agent_transport.dart';
 import 'control_plane.dart';
+import 'demo_mode.dart';
 import 'new_session_picker.dart';
 import 'ui_attention_providers.dart';
 
@@ -25,10 +26,42 @@ final agentSetupMachineProvider = Provider<AgentSetupMachine>((ref) {
       ? source?.machineUuid
       : machineUuidFromSourceId(ref.watch(selectedSourceIdProvider));
   if (uuid == null) return (uuid: null, label: 'this computer');
+  return (uuid: uuid, label: _machineLabel(ref, uuid));
+});
+
+String _machineLabel(Ref ref, String uuid) {
   for (final source in ref.watch(pickerSourcesProvider)) {
-    if (source.machineUuid == uuid) return (uuid: uuid, label: source.label);
+    if (source.machineUuid == uuid) return source.label;
   }
-  return (uuid: uuid, label: 'the selected computer');
+  return 'the selected computer';
+}
+
+/// The remote machine the New Session composer points at, or null for this
+/// computer, the demo, or no pick. Sourced the same way as
+/// [newSessionDetectedToolsProvider], so the two always describe one machine.
+final newSessionRemoteMachineProvider =
+    Provider.autoDispose<AgentSetupMachine?>((ref) {
+      final target = sessionTargetOf(ref.watch(selectedTargetProjectProvider));
+      final String? uuid;
+      if (target != null) {
+        uuid = target.isLocal || ref.watch(demoModeProvider)
+            ? null
+            : baseDeviceUuid(target.registrationId);
+      } else {
+        final source = ref.watch(visiblePickerSourceProvider);
+        uuid = source?.isLocal == true ? null : source?.machineUuid;
+      }
+      if (uuid == null) return null;
+      return (uuid: uuid, label: _machineLabel(ref, uuid));
+    });
+
+/// True while the composer's remote machine has not reported its agents:
+/// still connecting, unreachable, or connected without an advert. Nothing can
+/// start until it does; the status above the composer says which it is.
+final newSessionRemoteWaitingProvider = Provider.autoDispose<bool>((ref) {
+  final tools = ref.watch(newSessionDetectedToolsProvider);
+  if (!tools.hasError && tools.value != null) return false;
+  return ref.watch(newSessionRemoteMachineProvider) != null;
 });
 
 final agentSetupToolsProvider =
@@ -77,6 +110,10 @@ final newSessionNeedsAgentSetupProvider = Provider.autoDispose<bool>((ref) {
       ref.watch(newSessionCustomCmdProvider).trim().isNotEmpty) {
     return false;
   }
+  // A remote machine that has not answered says nothing about its agents, and
+  // on a phone that is every connect: the composer stays, with the remote
+  // status above it, rather than an install prompt for a connection problem.
+  if (ref.watch(newSessionRemoteWaitingProvider)) return false;
   final tools = ref.watch(newSessionDetectedToolsProvider);
   return tools.hasError || (tools.value?.isEmpty ?? true);
 });

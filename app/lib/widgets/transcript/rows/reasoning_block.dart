@@ -1,12 +1,9 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_icons.dart';
-import '../../../design/ab_tokens.dart';
-import '../../../design/widgets/ab_icon.dart';
-import '../../../design/widgets/pulsing_opacity.dart';
 import '../selection/block_source.dart';
 import '../selection/transcript_selection_scope.dart';
+import '../transcript_carbon_kit.dart';
 import '../transcript_rows.dart';
 
 class ReasoningBlock extends StatelessWidget {
@@ -24,91 +21,70 @@ class ReasoningBlock extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
     final text = data.item.text ?? '';
 
     if (data.isStreaming) {
       final preview = _lastTwoLines(text);
       return Padding(
         padding: const EdgeInsets.symmetric(
-          horizontal: AbTokens.space8,
-          vertical: AbTokens.space4,
+          horizontal: CarbonSpacing.spacing03,
+          vertical: CarbonSpacing.spacing02,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            PulsingOpacity(
-              child: Text(
-                'Thinking…',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: c.textMuted,
-                ),
-              ),
+            Row(
+              children: [
+                const CarbonSpinner(size: TranscriptDisclosureRow.iconSlot),
+                const SizedBox(width: CarbonSpacing.spacing03),
+                Text('Thinking…', style: transcriptHelperStyle(context)),
+              ],
             ),
             if (preview.isNotEmpty)
-              Text(
-                preview,
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: c.textMuted,
+              Padding(
+                // Spinner + gap: the preview starts under the label, as the
+                // settled body does under its title.
+                padding: const EdgeInsets.only(
+                  left:
+                      TranscriptDisclosureRow.iconSlot + CarbonSpacing.spacing03,
                 ),
+                child: Text(preview, style: transcriptHelperStyle(context)),
               ),
           ],
         ),
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AbTokens.space8,
-        vertical: AbTokens.space2,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onToggle,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AbIcon(
-                  expanded ? AbIcons.chevronDown : AbIcons.chevronRight,
-                  size: AbTokens.fontSm,
-                  color: c.textMuted,
-                ),
-                const SizedBox(width: AbTokens.space4),
-                Text(
-                  'Thought',
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontSm,
-                    color: c.textMuted,
-                  ),
-                ),
-              ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TranscriptDisclosureRow(
+          chevron: TranscriptChevronPlacement.leading,
+          expanded: expanded,
+          onTap: onToggle,
+          title: Text(
+            'Thought',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: transcriptHelperStyle(context),
+          ),
+        ),
+        if (expanded)
+          Padding(
+            // Row padding + chevron + gap: the body starts under the title.
+            padding: const EdgeInsets.only(
+              left:
+                  CarbonSpacing.spacing03 * 2 + TranscriptDisclosureRow.iconSlot,
+              right: CarbonSpacing.spacing03,
+              bottom: CarbonSpacing.spacing03,
+            ),
+            child: SelectableBlock(
+              order: rowIndex * 1000,
+              sourceBuilder: () => plainTextSource(text),
+              child: Text(text, style: transcriptHelperStyle(context)),
             ),
           ),
-          if (expanded)
-            Padding(
-              padding: const EdgeInsets.only(
-                left: AbTokens.space16,
-                top: AbTokens.space4,
-              ),
-              child: SelectableBlock(
-                order: rowIndex * 1000,
-                sourceBuilder: () => plainTextSource(text),
-                child: Text(
-                  text,
-                  style: AbTokens.sansStyle(
-                    fontSize: AbTokens.fontSm,
-                    color: c.textMuted,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
+      ],
     );
   }
 }

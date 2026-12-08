@@ -1,7 +1,7 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_tokens.dart';
+import '../transcript_carbon_kit.dart';
 import '../transcript_rows.dart';
 
 /// Chronological stub standing in for a pending permission/question, which
@@ -13,21 +13,27 @@ class PromptMarkerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
-    return GestureDetector(
+    return TranscriptDisclosureRow(
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AbTokens.space12,
-          vertical: AbTokens.space6,
-        ),
-        child: Text(
-          '⧖ waiting for ${data.isPermission ? 'approval' : 'an answer'}',
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontSm,
-            color: c.warning,
+      // The filled caution indicator carries a dark inner mark; the outline
+      // glyph in support yellow falls below 3:1 on the light themes.
+      leading: const SizedBox.square(
+        dimension: TranscriptDisclosureRow.iconSlot,
+        child: FittedBox(
+          child: CarbonIconIndicator(
+            kind: CarbonIconIndicatorKind.cautionMinor,
+            label: 'Needs input',
+            compact: true,
           ),
         ),
+      ),
+      title: Text(
+        data.isPermission
+            ? 'Waiting for your approval'
+            : 'Waiting for your answer',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: transcriptHelperStyle(context),
       ),
     );
   }

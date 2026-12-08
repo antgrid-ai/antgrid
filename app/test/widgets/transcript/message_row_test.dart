@@ -1,14 +1,18 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:visibility_detector/visibility_detector.dart';
-import 'package:antgrid/design/ab_tokens.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/transcript/markdown_body.dart';
 import 'package:antgrid/widgets/transcript/rows/message_row.dart';
 import 'package:antgrid/widgets/transcript/selection/transcript_selection_scope.dart';
+import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
+
+import '../../helpers/carbon_guard.dart';
 
 AgentItem _item({required String text, String role = 'assistant'}) =>
     AgentItem(itemId: 'i1', kind: 'message', role: role, text: text);
@@ -27,7 +31,7 @@ Future<void> _pump(WidgetTester tester, Widget child) {
         home: Scaffold(
           body: TranscriptSelectionScope(
             controller: TranscriptSelectionController(),
-            child: SelectionArea(child: child),
+            child: AbCarbonScope(child: SelectionArea(child: child)),
           ),
         ),
       ),
@@ -49,10 +53,11 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(TranscriptMarkdown), findsOneWidget);
+    expect(abWidgetsInScope(tester), isEmpty);
   });
 
   testWidgets(
-    'user message renders plain Text inside a left-accent-bordered Container',
+    'user message renders plain Text on a band with a grey left rule',
     (tester) async {
       final data = MessageRowData(
         _item(text: 'hi there', role: 'user'),
@@ -64,14 +69,24 @@ void main() {
       expect(find.byType(TranscriptMarkdown), findsNothing);
       expect(find.text('hi there'), findsOneWidget);
 
-      final containers = tester.widgetList<Container>(find.byType(Container));
-      final bordered = containers.where((c) {
-        final border = c.decoration is BoxDecoration
-            ? (c.decoration as BoxDecoration).border
-            : null;
-        return border is Border && border.left != BorderSide.none;
-      });
-      expect(bordered, isNotEmpty);
+      expect(find.byType(TranscriptBand), findsOneWidget);
+      final strong = CarbonTheme.of(
+        tester.element(find.byType(TranscriptBand)),
+      ).colors.borderStrong01;
+      final rules = tester
+          .widgetList<DecoratedBox>(
+            find.descendant(
+              of: find.byType(TranscriptBand),
+              matching: find.byType(DecoratedBox),
+            ),
+          )
+          .map((box) => box.decoration)
+          .whereType<BoxDecoration>()
+          .map((d) => d.border)
+          .whereType<BorderDirectional>();
+      expect(rules, hasLength(1));
+      expect(rules.single.start.color, strong);
+      expect(rules.single.start.width, 3);
     },
   );
 
@@ -144,7 +159,9 @@ void main() {
 
     final timestampCenter = tester.getCenter(find.text('5 mins ago'));
     final revertCenter = tester.getCenter(
-      find.byTooltip('Revert conversation'),
+      find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.semanticLabel == 'Revert conversation',
+      ),
     );
 
     expect((timestampCenter.dy - revertCenter.dy).abs(), lessThanOrEqualTo(1));
@@ -204,31 +221,35 @@ void main() {
     );
     await _pump(
       tester,
-      SizedBox(width: 180, child: MessageRow(data: data, rowIndex: 0)),
+      SizedBox(width: 190, child: MessageRow(data: data, rowIndex: 0)),
     );
     await tester.pumpAndSettle();
 
     expect(find.text('5 mins ago'), findsOneWidget);
+    const full = '1.5k in · 200 out · 1.7k tok · 8.2k cached';
     final usageText = tester.widget<Text>(
-      find.text('1.5k in · 200 out · 1.7k tok · 8.2k cached'),
+      find.byWidgetPredicate((w) => w is Text && w.semanticsLabel == full),
     );
     expect(usageText.maxLines, 1);
-    expect(usageText.softWrap, isFalse);
-    expect(usageText.overflow, TextOverflow.fade);
+    // Whole segments only, in their original order: a clipped number reads as
+    // a different one.
+    final shown = usageText.data!.split(' · ');
+    expect(shown.length, lessThan(4));
+    expect(full.split(' · ').where(shown.contains).toList(), shown);
     expect(tester.takeException(), isNull);
   });
 
   // A session-bus thread reuses these same rows rather than growing a screen of
   // its own. These pin the two things that
   // reuse has to get right, and that nothing in the panel's own test can see.
-  testWidgets('a rebuild reuses the markdown until the weight offset moves', (
+  testWidgets('a rebuild reuses the markdown until the text changes', (
     tester,
   ) async {
-    Future<TranscriptMarkdown> pumpRow() async {
+    Future<TranscriptMarkdown> pumpRow([String text = 'hi **bold**']) async {
       await _pump(
         tester,
         MessageRow(
-          data: MessageRowData(_item(text: 'hi **bold**'), isUser: false),
+          data: MessageRowData(_item(text: text), isUser: false),
           rowIndex: 0,
         ),
       );
@@ -239,8 +260,6 @@ void main() {
     final first = await pumpRow();
     expect(identical(await pumpRow(), first), isTrue);
 
-    AbTokens.activeWeightOffset = 1;
-    addTearDown(() => AbTokens.activeWeightOffset = 0);
-    expect(identical(await pumpRow(), first), isFalse);
+    expect(identical(await pumpRow('hi **bold** again'), first), isFalse);
   });
 }

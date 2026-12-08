@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-import '../design/ab_tokens.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 
 /// Whether the app draws its own title bar (the OS bar is hidden).
 ///
@@ -35,12 +35,8 @@ double get titleBarLeftInset {
   return defaultTargetPlatform == TargetPlatform.macOS ? 78.0 : 0.0;
 }
 
-/// Sized off the search field it centres, not the shared dense-row token: the
-/// field ([AbTokens.rowHeightXs], the floor its own clear button needs) gets a
-/// symmetric [AbTokens.space6] margin top and bottom — deliberately more than
-/// the bar's icon buttons sit at, because a 4px margin here read as no margin
-/// at all once the field's own border and fill were in the picture. VS Code's
-/// command box floats with visibly dark bar showing above and below it; this
-/// is what makes that margin actually read at a glance instead of only
-/// measuring correctly.
-double get titleBarHeight => AbTokens.rowHeightXs + AbTokens.space6 * 2;
+/// Sized off the search field it centres: a small Carbon field with a
+/// symmetric [CarbonSpacing.spacing02] margin top and bottom, so the bar shows
+/// visibly dark above and below the field instead of the field filling it.
+double get titleBarHeight =>
+    CarbonFieldSize.small.height + CarbonSpacing.spacing02 * 2;

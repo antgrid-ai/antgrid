@@ -11,9 +11,8 @@
 
 import 'dart:async';
 
-import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_button.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/providers/client_id.dart';
@@ -114,11 +113,11 @@ Widget _wrap(
 );
 
 /// A [GhosttyTerminalView] with an [Opacity] ancestor at exactly
-/// `AbTokens.opacityDisabled` — the de-emphasis applied to an unpainted engine.
+/// the wrapper's stale-frame opacity — the de-emphasis applied to an unpainted engine.
 Finder get _dimmedTerminal => find.ancestor(
   of: find.byType(GhosttyTerminalView),
   matching: find.byWidgetPredicate(
-    (w) => w is Opacity && w.opacity == AbTokens.opacityDisabled,
+    (w) => w is Opacity && w.opacity == 0.4,
   ),
 );
 
@@ -164,12 +163,20 @@ void main() {
         reason: 'stage $stage',
       );
       expect(_dimmedTerminal, findsOneWidget, reason: 'stage $stage');
+      expect(
+        find.descendant(
+          of: find.byType(TerminalHydrationStrip),
+          matching: find.byType(CarbonProgressBar),
+        ),
+        findsOneWidget,
+        reason: 'a wait in flight shows its bar, stage $stage',
+      );
       // No Retry at this stage: the deadline hasn't fired yet.
       expect(find.text('Retry'), findsNothing, reason: 'stage $stage');
     }
   });
 
-  testWidgets('failed renders a danger strip with a Retry that reaches '
+  testWidgets('failed renders an error notification with a Retry that reaches '
       'retryAttach', (tester) async {
     final h = await _makeService(addTearDown);
     final tab = _tab(id: 't1');
@@ -206,7 +213,7 @@ void main() {
 
     expect(find.text("couldn't load this terminal"), findsOneWidget);
     expect(_dimmedTerminal, findsOneWidget);
-    final retry = find.widgetWithText(AbButton, 'Retry');
+    final retry = find.widgetWithText(CarbonLink, 'Retry');
     expect(retry, findsOneWidget);
 
     await tester.tap(retry);
@@ -285,6 +292,34 @@ void main() {
 
     expect(find.byType(TerminalHydrationStrip), findsNothing);
     expect(_dimmedTerminal, findsNothing);
+  });
+
+  testWidgets('an ended session shows a neutral strip with no bar', (
+    tester,
+  ) async {
+    final h = await _makeService(addTearDown);
+    final tab = _tab(id: 't1');
+
+    await tester.pumpWidget(
+      _wrap(
+        SizedBox(
+          width: 300,
+          height: 400,
+          child: TerminalViewWrapper(tab: tab, terminalService: h.service),
+        ),
+        terminalState: Stream.value(
+          _stateWith(
+            hydration: {
+              't1': const TerminalHydration(stage: TerminalAttachStage.ended),
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('this session has ended'), findsOneWidget);
+    expect(find.byType(CarbonProgressBar), findsNothing);
   });
 
   testWidgets("inputPaused wins over the stage's own copy", (tester) async {

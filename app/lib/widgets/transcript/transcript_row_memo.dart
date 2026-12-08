@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 
-import '../../design/ab_tokens.dart';
 import 'transcript_rows.dart';
 
 /// Whether two rows would build identical widgets, so a widget built for [a]
@@ -48,12 +47,11 @@ bool sameRowInputs(TranscriptRow a, TranscriptRow b) {
 }
 
 class _Entry {
-  _Entry(this.row, this.rowIndex, this.variant, this.weightOffset, this.widget);
+  _Entry(this.row, this.rowIndex, this.variant, this.widget);
 
   final TranscriptRow row;
   final int rowIndex;
   final int variant;
-  final int weightOffset;
   final Widget widget;
 }
 
@@ -69,8 +67,7 @@ class _Entry {
 /// The builder may close over whatever the first build saw (callbacks resolve
 /// rows by id through the State), but anything that changes the built widget
 /// and is not in the row itself has to be part of the key: [variant] carries
-/// the caller's per-row flags, and the font-weight offset is a static no
-/// dependency tracks.
+/// the caller's per-row flags.
 class TranscriptRowWidgetMemo {
   final _entries = <String, _Entry>{};
 
@@ -83,17 +80,15 @@ class TranscriptRowWidgetMemo {
     int variant,
     Widget Function() build,
   ) {
-    final weightOffset = AbTokens.activeWeightOffset;
     final hit = _entries[row.rowKey];
     if (hit != null &&
         hit.rowIndex == rowIndex &&
         hit.variant == variant &&
-        hit.weightOffset == weightOffset &&
         sameRowInputs(hit.row, row)) {
       return hit.widget;
     }
     final widget = build();
-    _entries[row.rowKey] = _Entry(row, rowIndex, variant, weightOffset, widget);
+    _entries[row.rowKey] = _Entry(row, rowIndex, variant, widget);
     return widget;
   }
 

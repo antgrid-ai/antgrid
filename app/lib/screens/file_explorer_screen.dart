@@ -1,5 +1,8 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../analytics/events.dart';
@@ -20,26 +23,20 @@ import '../widgets/file_viewer_router.dart';
 import '../widgets/search_result_list.dart';
 import '../models/search_models.dart';
 import '../services/search_service.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/ab_colors.dart';
-import '../design/widgets/ab_chip.dart';
-import '../design/widgets/ab_empty_state.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_icon_button.dart';
-import '../design/widgets/ab_list_row.dart';
-import '../design/widgets/ab_loading.dart';
-import '../design/widgets/ab_search_field.dart';
-import '../design/widgets/ab_separator.dart';
-import '../design/widgets/ab_toolbar.dart';
+import '../design/ab_carbon.dart';
 import '../util/detached.dart';
 import '../util/external_url.dart';
+import '../widgets/carbon_empty_state.dart';
 import '../widgets/file_search_bar.dart';
+import '../widgets/git_change_list.dart' show CarbonPullToRefresh;
 import '../widgets/ab_status_helpers.dart' show caughtErrorCopy;
 
 /// The main file explorer screen with an inline search panel that can be
 /// toggled via a search icon. When search is inactive, shows the file tree.
 /// When active, search input + results replace the tree.
+///
+/// One [AbCarbonScope] at the root, for the tree, the search panel and the file
+/// viewers beside them, so the surface never changes theme as data arrives.
 class FileExplorerScreen extends ConsumerStatefulWidget {
   const FileExplorerScreen({super.key});
 
@@ -70,6 +67,7 @@ class _FileExplorerScreenState extends ConsumerState<FileExplorerScreen> {
   List<FileFindEntry> _filterResults = const [];
   bool _filterLoading = false;
   String? _filterError;
+  bool _filterTruncated = false;
   int _filterGen = 0;
 
   /// Stops this surface's spinner when the reply it was waiting for will
@@ -89,6 +87,7 @@ class _FileExplorerScreenState extends ConsumerState<FileExplorerScreen> {
       _filterQuery = query;
       _filterResults = const [];
       _filterError = null;
+      _filterTruncated = false;
       _filterLoading = active;
     });
     if (!active) return;
@@ -133,9 +132,16 @@ class _FileExplorerScreenState extends ConsumerState<FileExplorerScreen> {
         // A killed or timed-out listing also answers with zero entries —
         // without this it reads as "this file does not exist".
         _filterError = result.error;
+        // An aborted listing is also flagged truncated; the error already
+        // says more than the hint would.
+        _filterTruncated = result.truncated && result.error == null;
       });
     });
   }
+
+  /// A failed listing is never cached by the bridge, so re-asking with the
+  /// same query is a real retry, not a replay of the failure.
+  void _retryFilter() => _onFilterQueryChanged(_filterQuery);
 
   @override
   void initState() {
@@ -158,9 +164,13 @@ class _FileExplorerScreenState extends ConsumerState<FileExplorerScreen> {
     // so a lease taken first sends that request under the wrong flag and the
     // setting then re-lists the whole tree to correct it.
     final treeStateAsync = ref.watch(fileTreeStateProvider);
+    // watch, not the `ref.read` in [_onScreen]: the registered `active` flags
+    // below have to be recomputed when this tab goes on or off screen.
+    final onScreen =
+        ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.files;
     _treeInterest.update(
       fileService,
-      ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.files &&
+      onScreen &&
           ref.watch(appLifecycleStateProvider) == AppLifecycleState.resumed,
     );
     // Watched rather than listened to, because this is also the retry trigger:
@@ -175,40 +185,51 @@ class _FileExplorerScreenState extends ConsumerState<FileExplorerScreen> {
         _drainPendingFilePath();
       });
     }
+    final Widget content;
     if (fileService == null) {
-      return const AbLoading(message: 'loading files...');
+      content = const Center(child: CarbonLoading(size: CarbonLoadingSize.small, message: 'Loading files…'));
+    } else {
+      content = BackHandler(
+        priority: BackPriority.fileViewer,
+        active:
+            onScreen && treeStateAsync.value?.files.selectedFilePath != null,
+        onBack: _backFromViewer,
+        child: BackHandler(
+          priority: BackPriority.fileSearch,
+          active: onScreen && _searchOpen,
+          onBack: _backFromSearch,
+          child: treeStateAsync.when(
+            loading: () => const Center(child: CarbonLoading(size: CarbonLoadingSize.small, message: 'Loading files…')),
+            error: (error, _) => CarbonEmptyState(
+              error: true,
+              heading: "Couldn't load files",
+              body: caughtErrorCopy(error, 'Try again in a moment.'),
+            ),
+            data: (state) => _FileExplorerBody(
+              state: state,
+              fileService: fileService,
+              searchOpen: _searchOpen,
+              onToggleSearch: () => setState(() => _searchOpen = !_searchOpen),
+              onCloseSearch: () => setState(() => _searchOpen = false),
+              filterQuery: _filterQuery,
+              filterResults: _filterResults,
+              filterLoading: _filterLoading,
+              filterError: _filterError,
+              filterTruncated: _filterTruncated,
+              onFilterQueryChanged: _onFilterQueryChanged,
+              onRetryFilter: _retryFilter,
+            ),
+          ),
+        ),
+      );
     }
-    // watch, not the `ref.read` in [_onScreen]: the registered `active` flags
-    // below have to be recomputed when this tab goes on or off screen.
-    final onScreen =
-        ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.files;
-
-    return BackHandler(
-      priority: BackPriority.fileViewer,
-      active: onScreen && treeStateAsync.value?.files.selectedFilePath != null,
-      onBack: _backFromViewer,
-      child: BackHandler(
-        priority: BackPriority.fileSearch,
-        active: onScreen && _searchOpen,
-        onBack: _backFromSearch,
-        child: treeStateAsync.when(
-          loading: () => const AbLoading(message: 'loading files...'),
-          error: (error, _) => AbEmptyState.error(
-            title: "Couldn't load files",
-            subtitle: caughtErrorCopy(error, 'Try again in a moment.'),
-          ),
-          data: (state) => _FileExplorerBody(
-            state: state,
-            fileService: fileService,
-            searchOpen: _searchOpen,
-            onToggleSearch: () => setState(() => _searchOpen = !_searchOpen),
-            onCloseSearch: () => setState(() => _searchOpen = false),
-            filterQuery: _filterQuery,
-            filterResults: _filterResults,
-            filterLoading: _filterLoading,
-            filterError: _filterError,
-            onFilterQueryChanged: _onFilterQueryChanged,
-          ),
+    return AbCarbonScope(
+      child: Builder(
+        builder: (context) => ColoredBox(
+          color: CarbonTheme.of(context).colors.background,
+          // IndexedStack keeps this screen mounted while another workspace
+          // view is up, and a spinner would keep ticking unseen.
+          child: TickerMode(enabled: onScreen, child: content),
         ),
       ),
     );
@@ -299,7 +320,9 @@ class _FileExplorerBody extends ConsumerWidget {
   final List<FileFindEntry> filterResults;
   final bool filterLoading;
   final String? filterError;
+  final bool filterTruncated;
   final void Function(String?) onFilterQueryChanged;
+  final VoidCallback onRetryFilter;
 
   const _FileExplorerBody({
     required this.state,
@@ -311,7 +334,9 @@ class _FileExplorerBody extends ConsumerWidget {
     required this.filterResults,
     required this.filterLoading,
     required this.filterError,
+    required this.filterTruncated,
     required this.onFilterQueryChanged,
+    required this.onRetryFilter,
   });
 
   @override
@@ -321,7 +346,7 @@ class _FileExplorerBody extends ConsumerWidget {
         final showSideBySide = constraints.maxWidth >= kCompactBreakpoint;
 
         if (showSideBySide) {
-          return _buildSideBySideLayout(context, ref);
+          return _buildSideBySideLayout(context, ref, constraints.maxWidth);
         }
 
         // Compact: show viewer full-width when file selected
@@ -334,34 +359,31 @@ class _FileExplorerBody extends ConsumerWidget {
   }
 
   Widget _buildActionBar(BuildContext context) {
-    return AbToolbar.actions(
-      // The filter shares this row rather than taking one of its own beneath
-      // it: stacked, the two put a pair of magnifiers directly above each
-      // other, one filtering names and one searching contents. Dropped while
-      // the content-search panel is open — that panel carries its own field,
-      // and the tree this one filters is not on screen behind it.
-      center: searchOpen
-          ? null
-          : FileSearchBar(
-              currentQuery: filterQuery,
-              // Zero here on purpose: [FileService.find] debounces already,
-              // and stacking the two put the first request ~550ms after the
-              // last keystroke while the @-mention panel paid only 250ms for
-              // the same search.
-              debounce: Duration.zero,
-              onQueryChanged: onFilterQueryChanged,
-            ),
-      trailing: [
-        AbIconButton(
-          icon: AbIcons.refresh,
-          onTap: () => fileService.requestFullTree(),
-          tooltip: 'Refresh',
+    return _Toolbar(
+      children: [
+        // The filter shares this row rather than taking one of its own beneath
+        // it: stacked, the two put a pair of magnifiers directly above each
+        // other, one filtering names and one searching contents. Dropped while
+        // the content-search panel is open — that panel carries its own field,
+        // and the tree this one filters is not on screen behind it.
+        Expanded(
+          child: searchOpen
+              ? const SizedBox.shrink()
+              : FileSearchBar(
+                  currentQuery: filterQuery,
+                  onQueryChanged: onFilterQueryChanged,
+                ),
         ),
-        AbIconButton(
-          icon: AbIcons.search,
-          tone: searchOpen ? AbIconButtonTone.accent : AbIconButtonTone.normal,
-          onTap: onToggleSearch,
-          tooltip: 'Search in files',
+        _ToolbarButton(
+          icon: CarbonIcons.renew,
+          label: 'Refresh',
+          onPressed: () => fileService.requestFullTree(),
+        ),
+        _ToolbarButton(
+          icon: CarbonIcons.search,
+          label: 'Search in files',
+          selected: searchOpen,
+          onPressed: onToggleSearch,
         ),
       ],
     );
@@ -386,13 +408,14 @@ class _FileExplorerBody extends ConsumerWidget {
     // its own consumer, so Riverpod may rebuild it against a session the parent
     // hasn't yet re-gated on — and the façade throws once that session is gone.
     final searchService = serviceWhenReady(ref, searchServiceProvider);
-    if (searchService == null) return const AbLoading();
+    if (searchService == null) return const Center(child: CarbonLoading(size: CarbonLoadingSize.small));
 
     return stateAsync.when(
-      loading: () => const AbLoading(),
-      error: (error, _) => AbEmptyState.error(
-        title: 'Search failed',
-        subtitle: caughtErrorCopy(error, 'Try again in a moment.'),
+      loading: () => const Center(child: CarbonLoading(size: CarbonLoadingSize.small)),
+      error: (error, _) => CarbonEmptyState(
+        error: true,
+        heading: 'Search failed',
+        body: caughtErrorCopy(error, 'Try again in a moment.'),
       ),
       data: (searchState) => _SearchPanel(
         searchState: searchState,
@@ -416,6 +439,8 @@ class _FileExplorerBody extends ConsumerWidget {
             entries: filterResults,
             loading: filterLoading,
             error: filterError,
+            truncated: filterTruncated,
+            onRetry: onRetryFilter,
             onTapFile: (path) {
               fileService.selectFile(path);
               onFilterQueryChanged(null);
@@ -429,7 +454,7 @@ class _FileExplorerBody extends ConsumerWidget {
               onFilterQueryChanged(null);
             },
           )
-        : RefreshIndicator(
+        : CarbonPullToRefresh(
             onRefresh: () async {
               fileService.requestFullTree();
               await Future.delayed(const Duration(milliseconds: 500));
@@ -495,14 +520,34 @@ class _FileExplorerBody extends ConsumerWidget {
       );
     }
 
-    return const AbEmptyState.compact(title: 'Select a file to view');
+    return const CarbonEmptyState(
+      icon: CarbonIcons.document,
+      heading: 'Select a file to view',
+    );
   }
 
-  Widget _buildSideBySideLayout(BuildContext context, WidgetRef ref) {
+  Widget _buildSideBySideLayout(
+    BuildContext context,
+    WidgetRef ref,
+    double width,
+  ) {
+    final theme = CarbonTheme.of(context);
+    // A share of a wide pane rather than a fixed strip: every tree level
+    // indents, so a deep folder's name otherwise truncates to the same few
+    // characters as its siblings while the viewer beside it sits half empty.
+    final treeWidth = (width * _treeShare).clamp(_treeMinWidth, _treeMaxWidth);
     return Row(
       children: [
-        SizedBox(width: 280, child: _buildTreePanel(context, ref)),
-        const AbSeparator.vertical(weight: AbSeparatorWeight.strong),
+        SizedBox(width: treeWidth, child: _buildTreePanel(context, ref)),
+        SizedBox(
+          width: CarbonBorders.hairline,
+          // A childless ColoredBox takes its smallest constraint, and a Row's
+          // cross axis is loose: unsized, the rule is zero tall.
+          height: double.infinity,
+          child: ColoredBox(
+            color: theme.borderSubtle(CarbonLayer.of(context)),
+          ),
+        ),
         Expanded(child: _buildContentArea(context)),
       ],
     );
@@ -511,31 +556,100 @@ class _FileExplorerBody extends ConsumerWidget {
   Widget _buildViewerPage(BuildContext context) {
     return Column(
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AbTokens.space4,
-            vertical: AbTokens.space2,
-          ),
-          child: Row(
-            children: [
-              AbIconButton(
-                icon: AbIcons.back,
-                onTap: () => fileService.clearViewingFile(),
-                tooltip: 'Back to file tree',
+        _Toolbar(
+          children: [
+            // Arrow and title are one button: the title reads as the place
+            // the arrow goes, so it has to answer a click too.
+            Flexible(
+              child: CarbonButton(
+                label: 'File Explorer',
+                leading: const CarbonIcon(CarbonIcons.arrowLeft),
+                semanticLabel: 'Back to file tree',
+                kind: CarbonButtonKind.ghost,
+                neutral: true,
+                size: CarbonButtonSize.small,
+                maxLines: 1,
+                onPressed: () => fileService.clearViewingFile(),
               ),
-              const SizedBox(width: AbTokens.space4),
-              const Text(
-                'File Explorer',
-                style: TextStyle(
-                  fontSize: AbTokens.fontBody,
-                  color: Colors.grey,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
         Expanded(child: _buildContentArea(context)),
       ],
+    );
+  }
+}
+
+/// The action row above the tree: a layer-coloured strip with a hairline under
+/// it, whose controls sit one layer up.
+class _Toolbar extends StatelessWidget {
+  const _Toolbar({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        CarbonLayerSurface(
+          padding: const EdgeInsets.symmetric(
+            horizontal: CarbonSpacing.spacing03,
+            vertical: CarbonSpacing.spacing02,
+          ),
+          child: Row(spacing: CarbonSpacing.spacing02, children: children),
+        ),
+        SizedBox(
+          height: CarbonBorders.hairline,
+          // A Column's cross axis is loose, so an unsized rule is zero wide.
+          width: double.infinity,
+          child: ColoredBox(color: theme.borderSubtle(CarbonLayer.of(context))),
+        ),
+      ],
+    );
+  }
+}
+
+/// A ghost icon-only button with its name in a tooltip. [selected] makes it a
+/// toggle that shows its state; null is a plain action.
+class _ToolbarButton extends StatelessWidget {
+  const _ToolbarButton({
+    this.icon,
+    this.glyph,
+    required this.label,
+    this.selected,
+    required this.onPressed,
+  }) : assert(icon != null || glyph != null);
+
+  final CarbonIcons? icon;
+
+  /// Text standing in for an icon Carbon does not have.
+  final String? glyph;
+  final String label;
+  final bool? selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final glyph = this.glyph;
+    final icon = this.icon;
+    return CarbonButton.iconOnly(
+      icon: glyph != null
+          ? Builder(
+              builder: (context) => Text(
+                glyph,
+                style: CarbonTheme.of(context).typography.code.copyWith(
+                  color: IconTheme.of(context).color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            )
+          : CarbonIcon(icon!),
+      semanticLabel: label,
+      size: CarbonButtonSize.small,
+      selected: selected,
+      onPressed: onPressed,
     );
   }
 }
@@ -548,6 +662,11 @@ class _FileFilterResults extends StatelessWidget {
   final List<FileFindEntry> entries;
   final bool loading;
   final String? error;
+
+  /// The bridge stopped listing before it reached every path, so a file the
+  /// user is looking for may exist and still be missing here.
+  final bool truncated;
+  final VoidCallback onRetry;
   final void Function(String path) onTapFile;
   final void Function(String path) onTapDirectory;
 
@@ -555,9 +674,14 @@ class _FileFilterResults extends StatelessWidget {
     required this.entries,
     required this.loading,
     required this.error,
+    required this.truncated,
+    required this.onRetry,
     required this.onTapFile,
     required this.onTapDirectory,
   });
+
+  static const _truncatedCopy =
+      'Results truncated: the file listing stopped early, so some files were not searched.';
 
   @override
   Widget build(BuildContext context) {
@@ -566,49 +690,86 @@ class _FileFilterResults extends StatelessWidget {
       // list; rendering them alike had the user retrying a search that broke.
       final failure = error;
       if (failure != null && !loading) {
-        return AbEmptyState.error(title: 'Search failed: $failure');
+        return CarbonEmptyState(
+          error: true,
+          heading: 'Search failed: $failure',
+          action: CarbonButton(label: 'Retry', onPressed: onRetry),
+        );
       }
-      return AbEmptyState(
-        icon: AbIcons.search,
-        title: loading ? 'Searching…' : 'No matching files',
+      return CarbonEmptyState(
+        icon: loading ? null : CarbonIcons.search,
+        iconWidget: loading
+            ? const CarbonSpinner(size: CarbonSpacing.spacing07)
+            : null,
+        heading: loading ? 'Searching…' : 'No matching files',
+        body: !loading && truncated ? _truncatedCopy : null,
       );
     }
-    return ListView.builder(
+    final list = CarbonTreeView(
+      semanticLabel: 'Matching files',
       itemCount: entries.length,
       itemBuilder: (context, index) {
         final entry = entries[index];
-        return AbListRow(
-          density: AbRowDensity.sm,
-          onTap: entry.isDir
-              ? () => onTapDirectory(entry.path)
-              : () => onTapFile(entry.path),
-          leading: entry.isDir
-              ? AbIcon(
-                  AbIcons.folder,
-                  size: AbTokens.fontSm,
-                  color: context.antgrid.textMuted,
-                )
-              : const SizedBox(width: AbTokens.fontSm),
-          title: Text(
-            entry.path,
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontSm,
-              // Same token the tree dims an ignored row with — this list
-              // stands in for the tree while a query is active, so the two
-              // must agree about what a path is.
-              color: entry.ignored
-                  ? context.antgrid.textMuted
-                  : context.antgrid.textPrimary,
-            ),
-            overflow: TextOverflow.ellipsis,
-          ),
+        return CarbonTreeNodeData(
+          id: (entry.isDir, entry.path),
+          label: entry.path,
+          leading: entry.isDir ? const CarbonIcon(CarbonIcons.folder) : null,
+          content: _PathLabel(path: entry.path, ignored: entry.ignored),
         );
       },
+      onActivate: (id) {
+        if (id case (final bool isDir, final String path)) {
+          isDir ? onTapDirectory(path) : onTapFile(path);
+        }
+      },
+    );
+    if (!truncated) return list;
+    // Above the rows, not below: the list scrolls, and a hint at its foot is
+    // never seen by the user whose file is missing from the first screen.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const CarbonNotification(subtitle: _truncatedCopy),
+        Expanded(child: list),
+      ],
     );
   }
 }
 
-/// The search panel content, extracted to manage its own TextField controller.
+/// A path in the mono face, dimmed when git ignores it. Same dim the tree
+/// gives an ignored row — this list stands in for the tree while a query is
+/// active, so the two must agree about what a path is.
+class _PathLabel extends StatelessWidget {
+  const _PathLabel({required this.path, required this.ignored});
+
+  final String path;
+  final bool ignored;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final inherited = DefaultTextStyle.of(context).style;
+    return Text(
+      path,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
+      style: theme.typography.code.copyWith(
+        color: ignored ? theme.colors.textPlaceholder : inherited.color,
+      ),
+    );
+  }
+}
+
+String _counted(int n, String one, String many) => '$n ${n == 1 ? one : many}';
+
+/// The side-by-side tree's width: [_treeShare] of the explorer, never below
+/// the strip it used to be nor so wide the file beside it loses its room.
+const double _treeShare = 0.32;
+const double _treeMinWidth = 280;
+const double _treeMaxWidth = 440;
+
+/// The search panel content, extracted to manage its own text controller.
 class _SearchPanel extends StatefulWidget {
   final SearchState searchState;
   final SearchService searchService;
@@ -627,13 +788,20 @@ class _SearchPanel extends StatefulWidget {
 }
 
 class _SearchPanelState extends State<_SearchPanel> {
+  // Carbon's search never debounces, and a content search walks the whole
+  // checkout.
+  static const _searchDebounce = Duration(milliseconds: 400);
+
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
+  Timer? _debounce;
 
   @override
   void initState() {
     super.initState();
     _controller = TextEditingController(text: widget.searchState.query);
+    // Sits on the field's own focus node, so it answers before the search
+    // field's clear-first Escape does: one press closes the panel.
     _focusNode = FocusNode(
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
@@ -648,104 +816,102 @@ class _SearchPanelState extends State<_SearchPanel> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _focusNode.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   void _onQueryChanged(String value) {
-    widget.searchService.search(value);
+    _debounce?.cancel();
+    _debounce = Timer(_searchDebounce, () => widget.searchService.search(value));
   }
 
   @override
   Widget build(BuildContext context) {
     final state = widget.searchState;
     final searchService = widget.searchService;
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final theme = CarbonTheme.of(context);
+    final error = state.error;
 
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AbTokens.space8,
-            AbTokens.space6,
-            AbTokens.space8,
-            3,
-          ), // 3px non-ladder bottom for tighter feel
-          child: AbSearchField(
-            controller: _controller,
-            focusNode: _focusNode,
-            hint: 'Search in files...',
-            height: AbTokens.rowHeightXs,
-            autofocus: true,
-            debounce: const Duration(milliseconds: 400),
-            onChanged: _onQueryChanged,
-          ),
-        ),
-        // Options row
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AbTokens.space8,
-            vertical: 1,
-          ), // 1px row inset
-          child: Row(
+        CarbonLayerSurface(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing03),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: CarbonSpacing.spacing02,
             children: [
-              Tooltip(
-                message: 'Case Sensitive',
-                child: AbChip.toggle(
-                  label: 'Aa',
-                  selected: state.caseSensitive,
-                  onTap: searchService.toggleCaseSensitive,
-                ),
+              CarbonSearch(
+                controller: _controller,
+                focusNode: _focusNode,
+                placeholder: 'Search in files…',
+                semanticLabel: 'Search in files',
+                size: CarbonFieldSize.small,
+                autofocus: true,
+                busy: state.isSearching,
+                onChanged: _onQueryChanged,
               ),
-              // 3px: tighter than space4, deliberately compact between toggle chips.
-              const SizedBox(width: 3),
-              Tooltip(
-                message: 'Regex',
-                child: AbChip.toggle(
-                  label: '.*',
-                  selected: state.regex,
-                  onTap: searchService.toggleRegex,
-                ),
-              ),
-              // 3px: tighter than space4, deliberately compact between toggle chips.
-              const SizedBox(width: 3),
-              Tooltip(
-                message: 'Whole Word',
-                child: AbChip.toggle(
-                  label: 'W',
-                  selected: state.wholeWord,
-                  onTap: searchService.toggleWholeWord,
-                ),
-              ),
-              const Spacer(),
-              if (state.isSearching)
-                AbLoadingDot(size: 12, color: context.antgrid.accent)
-              else if (state.query.isNotEmpty)
-                Flexible(
-                  child: Text(
-                    state.error ??
-                        '${state.totalMatches} in ${state.totalFiles} files',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: state.error != null
-                          ? colorScheme.error
-                          : colorScheme.onSurfaceVariant,
-                      fontSize: AbTokens.fontXxs,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+              Row(
+                spacing: CarbonSpacing.spacing02,
+                children: [
+                  _ToolbarButton(
+                    icon: CarbonIcons.letterAa,
+                    label: 'Case sensitive',
+                    selected: state.caseSensitive,
+                    onPressed: searchService.toggleCaseSensitive,
                   ),
-                ),
+                  _ToolbarButton(
+                    glyph: '.*',
+                    label: 'Regex',
+                    selected: state.regex,
+                    onPressed: searchService.toggleRegex,
+                  ),
+                  _ToolbarButton(
+                    icon: CarbonIcons.stringText,
+                    label: 'Whole word',
+                    selected: state.wholeWord,
+                    onPressed: searchService.toggleWholeWord,
+                  ),
+                  const Spacer(),
+                  if (!state.isSearching && state.query.isNotEmpty)
+                    Flexible(
+                      child: CarbonTag(
+                        label:
+                            error ??
+                            '${_counted(state.totalMatches, 'match', 'matches')} '
+                                'in ${_counted(state.totalFiles, 'file', 'files')}',
+                        color: error != null
+                            ? CarbonTagColor.red
+                            : CarbonTagColor.gray,
+                        size: CarbonTagSize.small,
+                      ),
+                    ),
+                ],
+              ),
             ],
           ),
         ),
-        const AbSeparator.horizontal(),
+        SizedBox(
+          height: CarbonBorders.hairline,
+          // A Column's cross axis is loose, so an unsized rule is zero wide.
+          width: double.infinity,
+          child: ColoredBox(color: theme.borderSubtle(CarbonLayer.of(context))),
+        ),
         Expanded(
           child: state.query.isEmpty
-              ? const AbEmptyState.compact(title: 'Search across all files')
+              ? const CarbonEmptyState(
+                  icon: CarbonIcons.search,
+                  heading: 'Search across all files',
+                )
               : state.results.isEmpty && !state.isSearching
-              ? AbEmptyState.compact(title: 'No results for "${state.query}"')
+              ? CarbonEmptyState(
+                  icon: CarbonIcons.search,
+                  heading: 'No results for "${state.query}"',
+                )
               : SearchResultList(
+                  key: const PageStorageKey('search_results'),
                   results: state.results,
                   query: state.query,
                   isRegex: state.regex,

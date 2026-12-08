@@ -5,6 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+class _FailingWindowChrome extends FakeWindowChrome {
+  @override
+  Future<void> startResizingTop() async => throw StateError('no window');
+}
+
 Widget _host([FakeWindowChrome? fake]) => ProviderScope(
   overrides: [
     windowChromeProvider.overrideWithValue(fake ?? FakeWindowChrome()),
@@ -47,6 +52,23 @@ void main() {
       // The strip sits above the drag region in the same hit path, so a miss
       // here shows up as a window that moves when the user meant to resize.
       expect(fake.calls, ['startResizingTop']);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  // The gesture discards the platform call's future, so a rejection would land
+  // as an unhandled error, which fails this test.
+  testWidgets('a failing resize does not escape the gesture', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(_host(_FailingWindowChrome()));
+      await tester.timedDrag(
+        find.byKey(WindowTitleBar.topResizeKey),
+        const Offset(0, -20),
+        const Duration(milliseconds: 100),
+      );
+      await tester.pump();
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }

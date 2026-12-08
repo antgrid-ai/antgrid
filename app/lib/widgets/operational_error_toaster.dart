@@ -1,9 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../providers/agent_transport.dart';
 import '../providers/providers.dart';
 import '../providers/recent_sessions.dart';
@@ -48,13 +46,12 @@ class _OperationalErrorToasterState
     final project = id == ref.read(selectedRegistrationIdProvider)
         ? null
         : ref.read(projectDisplayNameProvider(id)) ?? projectNameFromId(id);
-    showAbToastOverlay(
+    showAppToastOverlay(
       context,
-      toast: AbToast(
-        icon: notice.failed ? AbIcons.error : AbIcons.info,
-        iconColor: notice.failed ? context.antgrid.error : null,
+      toast: AppToast(
+        kind: notice.failed ? ToastKind.error : ToastKind.success,
         title: notice.message,
-        description: project,
+        subtitle: project,
       ),
       // A refusal usually carries git's or a hook's own explanation, which
       // takes longer to read than "Committed abc123" takes to glance at.

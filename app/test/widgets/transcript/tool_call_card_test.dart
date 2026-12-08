@@ -1,13 +1,27 @@
 import 'dart:convert';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/ab_tokens.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/rows/tool_call_card.dart';
 import 'package:antgrid/widgets/transcript/selection/transcript_selection_scope.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
+
+import '../../helpers/carbon_guard.dart';
+
+final _copyButton = find.byWidgetPredicate(
+  (w) => w is CarbonButton && w.semanticLabel == 'Copy',
+);
+
+Finder _icon(CarbonIcons icon) =>
+    find.byWidgetPredicate((w) => w is CarbonIcon && w.icon == icon);
+
+Finder _indicator(CarbonIconIndicatorKind kind) => find.byWidgetPredicate(
+  (w) => w is CarbonIconIndicator && w.kind == kind,
+);
 
 AgentItem _item({
   String itemId = 't1',
@@ -40,18 +54,21 @@ Future<void> _pump(
 }) {
   return tester.pumpWidget(
     MaterialApp(
-      home: Scaffold(
-        body: TranscriptSelectionScope(
-          controller: TranscriptSelectionController(),
-          child: SelectionArea(
-            child: SingleChildScrollView(
-              child: ToolCallCard(
-                data: ToolCallRowData(item),
-                rowIndex: 0,
-                expanded: expanded,
-                isBackground: isBackground,
-                onToggle: onToggle ?? () {},
-                onOpenPath: onOpenPath,
+      theme: ThemeData.dark(),
+      home: AbCarbonScope(
+        child: Scaffold(
+          body: TranscriptSelectionScope(
+            controller: TranscriptSelectionController(),
+            child: SelectionArea(
+              child: SingleChildScrollView(
+                child: ToolCallCard(
+                  data: ToolCallRowData(item),
+                  rowIndex: 0,
+                  expanded: expanded,
+                  isBackground: isBackground,
+                  onToggle: onToggle ?? () {},
+                  onOpenPath: onOpenPath,
+                ),
               ),
             ),
           ),
@@ -62,14 +79,59 @@ Future<void> _pump(
 }
 
 void main() {
-  group('bg badge', () {
+  testWidgets('renders no Ab widget inside the Carbon scope', (tester) async {
+    await _pump(
+      tester,
+      item: _item(
+        status: 'completed',
+        toolKind: 'edit',
+        title: 'edit file.txt',
+        content: const [
+          ToolContent(
+            type: 'diff',
+            path: 'file.txt',
+            oldText: 'a',
+            newText: 'b',
+          ),
+          ToolContent(type: 'terminal', data: 'out'),
+        ],
+        rawInput: {'a': 1},
+      ),
+      expanded: true,
+    );
+    await tester.pumpAndSettle();
+
+    expect(abWidgetsInScope(tester), isEmpty);
+  });
+
+  group('kind icon', () {
+    for (final (kind, icon) in [
+      ('edit', CarbonIcons.document),
+      ('read', CarbonIcons.document),
+      ('mcp', CarbonIcons.serverDns),
+      ('search', CarbonIcons.search),
+      ('execute', CarbonIcons.terminal),
+    ]) {
+      testWidgets('$kind uses ${icon.name}', (tester) async {
+        await _pump(
+          tester,
+          item: _item(status: 'completed', toolKind: kind, title: 't'),
+        );
+        await tester.pumpAndSettle();
+        expect(_icon(icon), findsOneWidget);
+      });
+    }
+  });
+
+  group('Background tag', () {
     testWidgets('shows for an advertised background task', (tester) async {
       await _pump(
         tester,
         item: _item(status: 'running', title: 'bun dev'),
         isBackground: true,
       );
-      expect(find.text('bg'), findsOneWidget);
+      expect(find.text('Background'), findsOneWidget);
+      expect(find.text('bg'), findsNothing);
     });
 
     // The regression this guards: codex stamps a processId (the OS pid) on
@@ -83,60 +145,52 @@ void main() {
         item: _item(status: 'running', title: 'ls'),
         isBackground: false,
       );
-      expect(find.text('bg'), findsNothing);
+      expect(find.text('Background'), findsNothing);
     });
   });
 
   group('header status glyph', () {
-    testWidgets('running shows AbLoadingDot spinner', (tester) async {
+    testWidgets('running shows a spinner and no indicator', (tester) async {
       await _pump(
         tester,
         item: _item(status: 'running', title: 'Build'),
       );
       await tester.pump();
 
-      // AbLoadingDot is a StatefulWidget with an AnimationController; look it
-      // up by runtime type name since it isn't exported for direct import
-      // comparison here.
-      expect(
-        find.byWidgetPredicate(
-          (w) => w.runtimeType.toString() == 'AbLoadingDot',
-        ),
-        findsOneWidget,
-      );
+      expect(find.byType(CarbonSpinner), findsOneWidget);
+      expect(find.byType(CarbonIconIndicator), findsNothing);
     });
 
-    testWidgets('completed shows a check glyph', (tester) async {
+    testWidgets('completed shows the succeeded indicator', (tester) async {
       await _pump(
         tester,
         item: _item(status: 'completed', title: 'Build'),
       );
       await tester.pumpAndSettle();
 
-      expect(
-        find.byWidgetPredicate(
-          (w) => w.runtimeType.toString() == 'AbLoadingDot',
-        ),
-        findsNothing,
-      );
+      expect(find.byType(CarbonSpinner), findsNothing);
+      expect(_indicator(CarbonIconIndicatorKind.succeeded), findsOneWidget);
     });
 
-    testWidgets('error shows an error glyph', (tester) async {
+    testWidgets('error shows the failed indicator and an error-coloured title', (
+      tester,
+    ) async {
       await _pump(
         tester,
         item: _item(status: 'error', title: 'Build'),
       );
       await tester.pumpAndSettle();
 
+      expect(find.byType(CarbonSpinner), findsNothing);
+      expect(_indicator(CarbonIconIndicatorKind.failed), findsOneWidget);
+      final colors = CarbonTheme.of(tester.element(find.text('Build'))).colors;
       expect(
-        find.byWidgetPredicate(
-          (w) => w.runtimeType.toString() == 'AbLoadingDot',
-        ),
-        findsNothing,
+        tester.widget<Text>(find.text('Build')).style?.color,
+        colors.textError,
       );
     });
 
-    testWidgets('title renders in mono style', (tester) async {
+    testWidgets('title renders in the Carbon mono code role', (tester) async {
       await _pump(
         tester,
         item: _item(status: 'completed', title: 'Run tests'),
@@ -144,7 +198,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final textWidget = tester.widget<Text>(find.text('Run tests'));
-      expect(textWidget.style?.fontFamily, AbTokens.fontMono);
+      expect(
+        textWidget.style?.fontFamily,
+        endsWith(CarbonTypography.monoFamily),
+      );
     });
   });
 
@@ -165,17 +222,20 @@ void main() {
         StatefulBuilder(
           builder: (context, setState) {
             return MaterialApp(
-              home: Scaffold(
-                body: TranscriptSelectionScope(
-                  controller: TranscriptSelectionController(),
-                  child: SelectionArea(
-                    child: SingleChildScrollView(
-                      child: ToolCallCard(
-                        data: ToolCallRowData(item),
-                        rowIndex: 0,
-                        expanded: expanded,
-                        isBackground: false,
-                        onToggle: () => setState(() => expanded = true),
+              theme: ThemeData.dark(),
+              home: AbCarbonScope(
+                child: Scaffold(
+                  body: TranscriptSelectionScope(
+                    controller: TranscriptSelectionController(),
+                    child: SelectionArea(
+                      child: SingleChildScrollView(
+                        child: ToolCallCard(
+                          data: ToolCallRowData(item),
+                          rowIndex: 0,
+                          expanded: expanded,
+                          isBackground: false,
+                          onToggle: () => setState(() => expanded = true),
+                        ),
                       ),
                     ),
                   ),
@@ -338,7 +398,7 @@ void main() {
 
         final pretty = const JsonEncoder.withIndent('  ').convert({'a': 1});
         expect(find.textContaining(pretty), findsOneWidget);
-        expect(find.byTooltip('Copy'), findsNWidgets(2));
+        expect(_copyButton, findsNWidgets(2));
       },
     );
 
@@ -368,7 +428,7 @@ void main() {
       await _pump(tester, item: item, expanded: true);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('Copy'));
+      await tester.tap(_copyButton);
       await tester.pumpAndSettle();
 
       expect(copied, contains('"a": 1'));
@@ -419,6 +479,28 @@ void main() {
     });
   });
 
+  group('chevron', () {
+    testWidgets('a card with a body shows the chevron and toggles on tap', (
+      tester,
+    ) async {
+      var toggled = 0;
+      await _pump(
+        tester,
+        item: _item(
+          status: 'completed',
+          title: 'Run',
+          content: const [ToolContent(type: 'terminal', data: 'x')],
+        ),
+        onToggle: () => toggled++,
+      );
+      await tester.pumpAndSettle();
+
+      expect(_icon(CarbonIcons.chevronDown), findsOneWidget);
+      await tester.tap(find.text('Run'));
+      expect(toggled, 1);
+    });
+  });
+
   group('no body content', () {
     testWidgets('card with no content/rawInput/rawOutput has no chevron and '
         'is not tappable', (tester) async {
@@ -427,14 +509,7 @@ void main() {
       await _pump(tester, item: item, expanded: false);
       await tester.pumpAndSettle();
 
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w.runtimeType.toString() == 'AbIcon' &&
-              (w as dynamic).icon.toString().contains('chevron'),
-        ),
-        findsNothing,
-      );
+      expect(_icon(CarbonIcons.chevronDown), findsNothing);
 
       // Tapping should not throw and should not invoke onToggle.
       var toggled = false;

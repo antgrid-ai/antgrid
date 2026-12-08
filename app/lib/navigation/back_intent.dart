@@ -5,8 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_icons.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../providers/providers.dart';
 import '../utils/platform_utils.dart';
 import 'nav_controller.dart';
@@ -207,12 +206,11 @@ bool resolveBackIntent(
 
   ref.read(backExitGateProvider.notifier).arm(now);
   if (toastContext != null && toastContext.mounted) {
-    showAbToastOverlay(
+    showAppToastOverlay(
       toastContext,
-      toast: const AbToast(
-        icon: AbIcons.signOut,
+      toast: const AppToast(
         title: 'Press back again to exit',
-        description: 'Sessions keep running on your machine.',
+        subtitle: 'Sessions keep running on your machine.',
       ),
       duration: kBackExitWindow,
     );

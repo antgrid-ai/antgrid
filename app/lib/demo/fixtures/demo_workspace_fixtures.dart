@@ -23,9 +23,9 @@ const List<String> kDemoBranches = <String>[
 ];
 const String kDemoTerminalId = 'demo-terminal';
 
-/// The `dev` service's log terminal. `ServicesListView` opens a service's logs
-/// by looking its `id` up in the terminal tabs, so the service and the terminal
-/// have to be the same id or "View logs" resolves to nothing and bounces back.
+/// The `dev` service's log terminal. The demo transport keys the `service`
+/// terminal type and this terminal's seeded screen on the id, and it doubles as
+/// the `dev` service's id in the fixture.
 /// Typed `service`, which is what keeps it out of the ad-hoc Terminals list
 /// (`terminal_list_view.dart` filters on exactly that).
 const String kDemoServiceTerminalId = 'dev';

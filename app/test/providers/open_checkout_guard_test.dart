@@ -76,12 +76,14 @@ void main() {
           }),
         ],
         child: MaterialApp(
-          builder: abToastHostBuilder,
-          home: Scaffold(body: Builder(builder: (_) => const SizedBox())),
+          builder: appToastHostBuilder,
+          home: Scaffold(
+            body: Builder(builder: (_) => const SizedBox(key: _probe)),
+          ),
         ),
       ),
     );
-    final context = tester.element(find.byType(SizedBox));
+    final context = tester.element(find.byKey(_probe));
     return (context, ProviderScope.containerOf(context));
   }
 
@@ -146,3 +148,5 @@ void main() {
     expect(find.text('Could not reach the local host.'), findsOneWidget);
   });
 }
+
+const _probe = Key('probe');

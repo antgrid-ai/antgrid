@@ -1,14 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:super_clipboard/super_clipboard.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_icon.dart';
 import '../services/upload_service.dart';
 import '../util/detached.dart';
 import 'attachment_file.dart';
@@ -253,51 +250,56 @@ class _TerminalDropTargetState extends State<TerminalDropTarget> {
   }
 }
 
-/// The hover state: an accent wash over the terminal with a centered pill
+/// The hover state: an interactive wash over the terminal with a centered plate
 /// saying what the drop will do. [IgnorePointer] so it can never enter a hit
 /// test the native drag machinery is walking.
+///
+/// Reads the Carbon theme, so the terminal wrapper's `AbCarbonScope` must be
+/// above it.
 class _DropHoverOverlay extends StatelessWidget {
   const _DropHoverOverlay();
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
     return IgnorePointer(
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: p.accent.withValues(alpha: 0.08),
-          border: Border.all(color: p.accent),
+          color: colors.interactive.withValues(alpha: 0.08),
+          border: Border.all(color: colors.interactive),
         ),
         child: Center(
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: p.bgElevated,
-              borderRadius: AbTokens.borderRadius8,
-              border: Border.all(color: p.accent.withValues(alpha: 0.3)),
+              color: colors.background,
+              border: Border.all(color: theme.borderSubtle(0)),
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(
-                horizontal: AbTokens.space16,
-                vertical: AbTokens.space12,
+                horizontal: CarbonSpacing.spacing05,
+                vertical: CarbonSpacing.spacing04,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  AbIcon(AbIcons.upload, size: 24, color: p.accent),
-                  const SizedBox(height: AbTokens.space8),
+                  CarbonIcon(
+                    CarbonIcons.upload,
+                    size: 24,
+                    color: colors.iconSecondary,
+                  ),
+                  const SizedBox(height: CarbonSpacing.spacing03),
                   Text(
                     'Drop to attach',
-                    style: AbTokens.sansStyle(
-                      fontSize: AbTokens.fontSm,
-                      color: p.textPrimary,
+                    style: theme.typography.body.copyWith(
+                      color: colors.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: AbTokens.space4),
+                  const SizedBox(height: CarbonSpacing.spacing02),
                   Text(
                     "Uploaded to the agent's machine, then typed as a path",
-                    style: AbTokens.sansStyle(
-                      fontSize: AbTokens.fontXxs,
-                      color: p.textMuted,
+                    style: theme.typography.helper.copyWith(
+                      color: colors.textHelper,
                     ),
                   ),
                 ],

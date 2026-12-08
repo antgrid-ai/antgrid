@@ -3,6 +3,7 @@
 // prove row widgets wire up end-to-end, plus the empty-state fallback.
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -27,22 +28,38 @@ import 'package:antgrid/widgets/transcript/rows/tool_call_card.dart';
 import 'package:antgrid/widgets/transcript/rows/turn_fold_row.dart';
 import 'package:antgrid/widgets/transcript/rows/working_row.dart';
 import 'package:antgrid/widgets/transcript/slash_suggestions.dart';
-import 'package:antgrid/design/ab_tokens.dart';
-import 'package:antgrid/design/widgets/ab_composer_send_button.dart';
-import 'package:antgrid/design/widgets/ab_icon_button.dart';
-import 'package:antgrid/design/widgets/ab_loading.dart';
 import 'package:antgrid/services/file_service.dart';
 import 'package:antgrid/widgets/transcript/file_mention_suggestions.dart';
 import 'package:flutter/services.dart';
+import '../../helpers/carbon_guard.dart';
 import '../../helpers/prefs_test_mock.dart';
 import 'package:markdown_widget/markdown_widget.dart' show MarkdownBlock;
 import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/models/capability_catalog.dart';
 import 'package:antgrid/providers/capability_catalog.dart';
 import 'package:antgrid/services/capability_catalog_cache.dart';
 import 'package:antgrid/services/sessions_service.dart';
 
 const _sessionId = 'sess-1';
+
+/// Apple's 44pt minimum target, the height of every Carbon control at touch
+/// density.
+const _touchMin = 44.0;
+
+/// The composer's send key: a primary Carbon button, found by its semantic
+/// label because Carbon's tooltip is not a Material Tooltip.
+final _sendKey = find.byWidgetPredicate(
+  (w) =>
+      w is CarbonButton &&
+      w.semanticLabel == 'Send message' &&
+      w.kind == CarbonButtonKind.primary,
+);
+
+final _attachKey = find.byWidgetPredicate(
+  (w) => w is CarbonButton && w.semanticLabel == 'Attach file',
+);
 
 const _capsFixture = AgentCapabilities(
   sessionId: _sessionId,
@@ -257,7 +274,7 @@ void main() {
       expect(find.byType(MessageRow), findsNothing);
       expect(find.byType(ToolCallCard), findsNothing);
       // Composer is still present.
-      expect(find.byType(ComposerSendButton), findsOneWidget);
+      expect(_sendKey, findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -280,9 +297,9 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.byType(AbLoading), findsOneWidget);
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
-      expect(find.byType(ComposerSendButton), findsOneWidget);
+      expect(_sendKey, findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -294,9 +311,9 @@ void main() {
       await _pump(tester, const AgentSessionState(loading: true));
       await tester.pump();
 
-      expect(find.byType(AbLoading), findsOneWidget);
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
-      expect(find.byType(ComposerSendButton), findsOneWidget);
+      expect(_sendKey, findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -395,7 +412,11 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byTooltip('Revert conversation'));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.semanticLabel == 'Revert conversation',
+      ),
+    );
     await tester.pump();
 
     final msg = t.sent.lastWhere((m) => m['type'] == 'agent:session-action');
@@ -433,12 +454,108 @@ void main() {
     expect(panelField, findsOneWidget);
     expect(tester.widget<EditableText>(panelField).focusNode.hasFocus, isFalse);
 
-    await tester.tap(find.textContaining('waiting for'));
+    await tester.tap(find.textContaining('Waiting for your'));
     await tester.pump();
 
     expect(tester.widget<EditableText>(panelField).focusNode.hasFocus, isTrue);
 
     await _disposeTree(tester);
+  });
+
+  group('update notice', () {
+    const available = AgentUpdateAvailable(
+      tool: 'codex',
+      installed: '1.0.0',
+      latest: '1.2.0',
+    );
+
+    testWidgets('offers the update and sends agent:update once confirmed', (
+      tester,
+    ) async {
+      final t = await _pumpWithService(
+        tester,
+        const AgentSessionState(updateAvailable: available),
+      );
+
+      final notice = tester.widget<CarbonNotification>(
+        find.byType(CarbonNotification),
+      );
+      expect(notice.kind, CarbonNotificationKind.info);
+      expect(notice.title, 'codex 1.2.0 is available');
+      expect(notice.subtitle, 'You have 1.0.0.');
+
+      await tester.tap(find.text('Update'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CarbonModal), findsOneWidget);
+      expect(find.text('Later'), findsOneWidget);
+
+      await tester.tap(find.text('Update now'));
+      await tester.pumpAndSettle();
+
+      final msg = t.sent.lastWhere((m) => m['type'] == 'agent:update');
+      expect(msg['tool'], 'codex');
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a failed update with no known agent disables Retry', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const AgentSessionState(
+          updateResult: AgentUpdateResult(tool: '', ok: false),
+        ),
+      );
+      await tester.pump();
+
+      final notice = tester.widget<CarbonNotification>(
+        find.byType(CarbonNotification),
+      );
+      expect(notice.kind, CarbonNotificationKind.error);
+      expect(notice.action?.label, 'Retry');
+      expect(notice.action?.onPressed, isNull);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a finished update is a success notice with no Retry', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        const AgentSessionState(
+          updateResult: AgentUpdateResult(
+            tool: 'codex',
+            ok: true,
+            installed: '1.2.0',
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final notice = tester.widget<CarbonNotification>(
+        find.byType(CarbonNotification),
+      );
+      expect(notice.kind, CarbonNotificationKind.success);
+      expect(find.text('Retry'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('an in-flight update shows the inline loading description', (
+      tester,
+    ) async {
+      await _pump(tester, const AgentSessionState(updating: true));
+      await tester.pump();
+
+      final loading = tester.widget<CarbonInlineLoading>(
+        find.byType(CarbonInlineLoading),
+      );
+      expect(loading.description, 'Updating… pausing and restarting the session.');
+
+      await _disposeTree(tester);
+    });
   });
 
   group('jump to latest pill', () {
@@ -451,17 +568,17 @@ void main() {
       await _pump(tester, _tallState());
       await tester.pump();
 
-      expect(find.text('jump to latest'), findsNothing);
+      expect(find.text('Jump to latest'), findsNothing);
 
       await tester.drag(find.byType(ListView), const Offset(0, 300));
       await tester.pump();
 
-      expect(find.text('jump to latest'), findsOneWidget);
+      expect(find.text('Jump to latest'), findsOneWidget);
 
-      await tester.tap(find.text('jump to latest'));
+      await tester.tap(find.text('Jump to latest'));
       await tester.pumpAndSettle();
 
-      expect(find.text('jump to latest'), findsNothing);
+      expect(find.text('Jump to latest'), findsNothing);
       final listView = tester.widget<ListView>(find.byType(ListView));
       final controller = listView.controller!;
       expect(controller.offset, controller.position.maxScrollExtent);
@@ -485,10 +602,7 @@ void main() {
       );
       await _pumpWithService(tester, state);
 
-      final upload = find.ancestor(
-        of: find.byTooltip('Attach file'),
-        matching: find.byType(AbIconButton),
-      );
+      final upload = _attachKey;
       final meter = find.byType(ContextMeter);
       final selectors = find.byType(ComposerSelectors);
 
@@ -513,28 +627,32 @@ void main() {
         addTearDown(tester.view.reset);
 
         final t = await _pumpWithService(tester, stateWithCaps);
-        final send = find.byType(ComposerSendButton);
-        final attach = find.ancestor(
-          of: find.byTooltip('Attach file'),
-          matching: find.byType(AbIconButton),
-        );
+        final send = _sendKey;
+        final attach = _attachKey;
+        // The row holding both keys, not a Row nested inside either button.
         final controlRow = find
-            .ancestor(of: send, matching: find.byType(Row))
+            .ancestor(
+              of: send,
+              matching: find.ancestor(
+                of: attach,
+                matching: find.byType(Row),
+              ),
+            )
             .first;
 
         // Disabled with an empty draft: the footprint is already reserved, so
         // typing the first character cannot reflow the row.
         final idle = tester.getRect(send);
-        expect(idle.size, const Size.square(AbTokens.touchControlMin));
-        expect(tester.getSize(attach).height, AbTokens.touchControlMin);
+        expect(idle.size, const Size.square(_touchMin));
+        expect(tester.getSize(attach).height, _touchMin);
         expect(idle.center.dy, tester.getCenter(attach).dy);
         // The send key adds no height of its own to the row it sits in.
-        expect(tester.getSize(controlRow).height, AbTokens.touchControlMin);
+        expect(tester.getSize(controlRow).height, _touchMin);
 
         await _typeIntoComposer(tester, 'hi');
         expect(tester.getRect(send), idle);
 
-        // The margin around the visual key is part of the target.
+        // A tap near the key's corner still lands on the key.
         await tester.tapAt(idle.topLeft + const Offset(2, 2));
         await tester.pump();
         expect(t.sent.where((m) => m['type'] == 'agent:prompt'), isNotEmpty);
@@ -545,22 +663,69 @@ void main() {
     );
 
     testWidgets(
-      'on a tablet the send key stays its drawn size',
+      'on a tablet the send key is the 44pt touch target too',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(820, 1180);
         addTearDown(tester.view.reset);
 
         await _pumpWithService(tester, stateWithCaps);
-        expect(
-          tester.getSize(find.byType(ComposerSendButton)),
-          const Size.square(AbTokens.iconButtonBox),
-        );
+        expect(tester.getSize(_sendKey), const Size.square(_touchMin));
 
         await _disposeTree(tester);
       },
       variant: const TargetPlatformVariant({TargetPlatform.android}),
     );
+
+    testWidgets(
+      'on a desktop the send key is a compact 32px square and the Enter hint '
+      'is present',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1200, 800);
+        addTearDown(tester.view.reset);
+
+        await _pumpWithService(tester, stateWithCaps);
+        expect(tester.getSize(_sendKey), const Size.square(32));
+        final hintFade = find.ancestor(
+          of: find.text('Enter to send'),
+          matching: find.byType(AnimatedOpacity),
+        );
+        expect(tester.widget<AnimatedOpacity>(hintFade.first).opacity, 0);
+        // The hint answers to a focused, non-empty prompt, as New Session's.
+        tester
+            .widget<RichComposer>(find.byType(RichComposer))
+            .focusNode!
+            .requestFocus();
+        await tester.pump();
+        expect(tester.widget<AnimatedOpacity>(hintFade.first).opacity, 0);
+        await _typeIntoComposer(tester, 'hi');
+        await tester.pump(CarbonMotion.moderate01);
+        await tester.pump(CarbonMotion.moderate01);
+        expect(tester.widget<AnimatedOpacity>(hintFade.first).opacity, 1);
+
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    );
+
+    testWidgets('the transcript column renders 680 wide on a wide desktop', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.reset);
+
+      await _pumpWithService(tester, stateWithCaps);
+      final column = find
+          .byWidgetPredicate(
+            (w) => w is ConstrainedBox && w.constraints.maxWidth == 680,
+          )
+          .first;
+      expect(tester.getSize(column).width, 680);
+
+      await _disposeTree(tester);
+    }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
     testWidgets('typing /re filters the suggestion panel', (tester) async {
       await _pumpWithService(tester, stateWithCaps);
@@ -629,7 +794,7 @@ void main() {
     ) async {
       final t = await _pumpWithService(tester, stateWithCaps);
       await _typeIntoComposer(tester, '/review src/');
-      await tester.tap(find.byType(ComposerSendButton));
+      await tester.tap(_sendKey);
       await tester.pump();
       final prompt = t.sent.lastWhere((m) => m['type'] == 'agent:prompt');
       expect(prompt['commandId'], 'cmd:review');
@@ -649,7 +814,7 @@ void main() {
     ) async {
       final t = await _pumpWithService(tester, stateWithCaps);
       await _typeIntoComposer(tester, '/nonesuch hi');
-      await tester.tap(find.byType(ComposerSendButton));
+      await tester.tap(_sendKey);
       await tester.pump();
       final prompt = t.sent.lastWhere((m) => m['type'] == 'agent:prompt');
       expect(prompt.containsKey('commandId'), isFalse);
@@ -657,20 +822,24 @@ void main() {
       await _disposeTree(tester);
     });
 
-    testWidgets('model pill opens a menu and picking sends set-config', (
-      tester,
-    ) async {
-      final t = await _pumpWithService(tester, stateWithCaps);
-      expect(find.byType(ComposerSelectors), findsOneWidget);
-      await tester.tap(find.text('GPT-5.2'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('GPT-5.2 Mini'));
-      await tester.pumpAndSettle();
-      final msg = t.sent.lastWhere((m) => m['type'] == 'agent:set-config');
-      expect(msg['key'], 'model');
-      expect(msg['value'], 'gpt-5.2-mini');
-      await _disposeTree(tester);
-    });
+    // Desktop density: the model picker is its own named menu trigger. The
+    // phone's combined settings menu is covered by composer_selectors_test.
+    testWidgets(
+      'model picker opens a menu and picking sends set-config',
+      (tester) async {
+        final t = await _pumpWithService(tester, stateWithCaps);
+        expect(find.byType(ComposerSelectors), findsOneWidget);
+        await tester.tap(find.text('GPT-5.2'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('GPT-5.2 Mini'));
+        await tester.pumpAndSettle();
+        final msg = t.sent.lastWhere((m) => m['type'] == 'agent:set-config');
+        expect(msg['key'], 'model');
+        expect(msg['value'], 'gpt-5.2-mini');
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    );
   });
 
   group('file mentions', () {
@@ -997,12 +1166,8 @@ void main() {
             builder: (context, setState) {
               setTheme = setState;
               return MaterialApp(
-                builder: (context, child) => Theme(
-                  data: ThemeData(
-                    extensions: <ThemeExtension<dynamic>>[palette],
-                  ),
-                  child: child!,
-                ),
+                theme: buildAbTheme(palette),
+                themeAnimationDuration: Duration.zero,
                 home: const Scaffold(
                   body: AgentTranscriptView(sessionId: _sessionId),
                 ),
@@ -1014,7 +1179,13 @@ void main() {
       await tester.pump();
 
       final light = kPresets[AbThemePreset.light]!;
-      expect(palette.textPrimary, isNot(light.textPrimary));
+      final carbonDark = CarbonThemeData.forBrightness(Brightness.dark);
+      final carbonLight = CarbonThemeData.forBrightness(Brightness.light);
+      expect(carbonDark.colors.textPrimary, isNot(carbonLight.colors.textPrimary));
+      expect(
+        tester.widget<Text>(find.text('question')).style!.color,
+        carbonDark.colors.textPrimary,
+      );
 
       setTheme(() => palette = light);
       await tester.pump();
@@ -1022,7 +1193,7 @@ void main() {
 
       expect(
         tester.widget<Text>(find.text('question')).style!.color,
-        light.textPrimary,
+        carbonLight.colors.textPrimary,
       );
       expect(
         tester
@@ -1031,7 +1202,7 @@ void main() {
             .p
             .textStyle
             .color,
-        light.textPrimary,
+        carbonLight.colors.textPrimary,
       );
 
       await _disposeTree(tester);
@@ -1161,6 +1332,112 @@ void main() {
 
         await _disposeTree(tester);
       },
+    );
+  });
+
+  // The whole chat surface, every part open at once: nothing under the view
+  // may be an Ab widget, on either density.
+  group('Carbon surface', () {
+    final everything = AgentSessionState(
+      turns: [
+        ..._twoTurnState().turns.take(1),
+        AgentTurn(
+          turnId: 't2',
+          items: [
+            _item('u2', 'message', role: 'user', text: 'now this'),
+            _item('r2', 'reasoning', text: 'Thinking it through'),
+            _item('p2', 'plan'),
+            AgentItem(
+              itemId: 'c2',
+              kind: 'tool_call',
+              title: 'grep',
+              status: 'running',
+            ),
+            _item('m2', 'message', role: 'assistant', text: 'Some `code`'),
+          ],
+          startedAt: DateTime(2026, 1, 1, 0, 2, 0),
+        ),
+      ],
+      pendingPermissions: const [
+        AgentPermissionRequest(
+          sessionId: _sessionId,
+          permissionId: 'perm-1',
+          title: 'Run flutter test?',
+          options: [
+            PermissionOption(optionId: 'ok', label: 'Allow', kind: 'allow_once'),
+            PermissionOption(optionId: 'no', label: 'Reject', kind: 'reject'),
+          ],
+        ),
+      ],
+      pendingQuestions: const [
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'q-1',
+          kind: 'text',
+          prompt: 'Which branch?',
+        ),
+      ],
+      backgroundTasks: const AgentBackgroundTasks(
+        sessionId: _sessionId,
+        tasks: [
+          AgentBackgroundTask(
+            taskId: 'bg-1',
+            kind: 'shell',
+            title: 'npm run dev',
+            status: 'running',
+          ),
+        ],
+      ),
+      updateAvailable: const AgentUpdateAvailable(
+        tool: 'codex',
+        installed: '1.0.0',
+        latest: '1.2.0',
+      ),
+      capabilities: _capsFixture,
+      usage: const AgentUsage(
+        total: AgentTokenUsage(totalTokens: 6000),
+        contextWindow: 1000000,
+      ),
+    );
+
+    testWidgets(
+      'holds no Ab widget',
+      (tester) async {
+        final phone = defaultTargetPlatform == TargetPlatform.android;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = phone
+            ? const Size(390, 844)
+            : const Size(1280, 800);
+        addTearDown(tester.view.reset);
+
+        await _pumpWithService(tester, everything);
+        await _typeIntoComposer(tester, '/');
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.byType(SlashSuggestions), findsOneWidget);
+        // Every part is really on screen, or an empty result proves nothing.
+        expect(find.byType(PendingPromptPanel), findsOneWidget);
+        expect(find.byType(ContextMeter), findsOneWidget);
+        expect(find.byType(ComposerSelectors), findsOneWidget);
+        expect(find.textContaining('background task'), findsOneWidget);
+        expect(find.textContaining('1.2.0'), findsWidgets);
+        expect(find.byType(ToolCallCard), findsWidgets);
+
+        expect(
+          // From the view rather than its scope, so a part built outside the
+          // scope is caught too; the scope itself is the one Ab widget allowed.
+          abWidgetsInScope(
+            tester,
+            scope: find.byType(AgentTranscriptView),
+            allow: const {'AbCarbonScope', 'AbAgentMark'},
+          ),
+          isEmpty,
+        );
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.windows,
+        TargetPlatform.android,
+      }),
     );
   });
 }

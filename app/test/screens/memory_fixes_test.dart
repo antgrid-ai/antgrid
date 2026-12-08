@@ -235,7 +235,7 @@ void main() {
         ],
         child: MaterialApp(
           theme: buildAbTheme(),
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: const MemoryRecordDetails(target: _remote, id: 'memory-1'),
         ),
       ),

@@ -1,17 +1,12 @@
 import 'dart:async';
-import 'dart:typed_data';
 
-import 'package:flutter/material.dart' show Dialog, Navigator, showDialog;
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_progress_rule.dart';
 import '../services/upload_service.dart';
+import 'carbon_confirm.dart';
 import 'send_capture_to_agent.dart';
 import 'send_to_agent_comment.dart' show CaptureImagePreview;
 
@@ -44,22 +39,38 @@ Future<void> showAutoSendCapture({
   required String text,
   required Uint8List imageBytes,
   required String fileName,
+  @visibleForTesting AutoSendCaptureSender send = sendCaptureToAgent,
 }) {
-  return showDialog<void>(
-    context: context,
+  return showCarbonConfirmModal<void>(
+    context,
     // The send is already committed the moment this opens — a stray tap on
-    // the barrier must not silently drop it. Cancel is the only way out.
+    // the barrier must not silently drop it. Cancel is the only way out, and
+    // Escape and system back are routed to it by the dialog itself (the veto
+    // here keeps the route from popping without cancelling the upload).
     barrierDismissible: false,
+    canDismiss: () => false,
     builder: (_) => _AutoSendCaptureDialog(
       container: container,
       text: text,
       imageBytes: imageBytes,
       fileName: fileName,
+      send: send,
     ),
   );
 }
 
-const double _kDialogWidth = 480.0;
+/// The signature of [sendCaptureToAgent], so a test can stand in for the
+/// terminal upload, which needs a live project session.
+typedef AutoSendCaptureSender =
+    Future<bool> Function({
+      required BuildContext context,
+      required ProviderContainer container,
+      required String text,
+      Uint8List? imageBytes,
+      String? fileName,
+      void Function(int sent, int total)? onProgress,
+      UploadCancelToken? cancelToken,
+    });
 
 class _AutoSendCaptureDialog extends StatefulWidget {
   const _AutoSendCaptureDialog({
@@ -67,8 +78,10 @@ class _AutoSendCaptureDialog extends StatefulWidget {
     required this.text,
     required this.imageBytes,
     required this.fileName,
+    required this.send,
   });
 
+  final AutoSendCaptureSender send;
   final ProviderContainer container;
   final String text;
   final Uint8List imageBytes;
@@ -119,7 +132,7 @@ class _AutoSendCaptureDialogState extends State<_AutoSendCaptureDialog> {
     // right now" — a chat handoff returns false too, same as a failure or a
     // cancel, so it can't stand in for "this dialog's job is done" on its
     // own. [_isChat] is what makes those cases distinguishable.
-    final sent = await sendCaptureToAgent(
+    final sent = await widget.send(
       context: context,
       container: widget.container,
       text: widget.text,
@@ -142,7 +155,7 @@ class _AutoSendCaptureDialogState extends State<_AutoSendCaptureDialog> {
       return;
     }
     if (!_isChat && !sent) {
-      // A real failure, not a cancel — already reported by a snackbar from
+      // A real failure, not a cancel — already reported by a toast from
       // within sendCaptureToAgent, which states it better than a checkmark
       // this dialog has no room to contradict would.
       Navigator.of(context).pop();
@@ -189,64 +202,50 @@ class _AutoSendCaptureDialogState extends State<_AutoSendCaptureDialog> {
     final dismissLabel = _cancelling
         ? 'Cancelling…'
         : (canCancelUpload ? 'Cancel' : 'Close');
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: _kDialogWidth),
-        child: Padding(
-          padding: const EdgeInsets.all(AbTokens.space16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              CaptureImagePreview(bytes: widget.imageBytes),
-              const SizedBox(height: AbTokens.space12),
-              Row(
-                children: [
-                  AbIcon(
-                    _done ? AbIcons.check : AbIcons.upload,
-                    size: AbTokens.iconButtonGlyph,
-                    color: _done
-                        ? context.antgrid.success
-                        : context.antgrid.accent,
-                  ),
-                  const SizedBox(width: AbTokens.space6),
-                  Expanded(
-                    child: Text(
-                      _statusLabel(
-                        isChat: _isChat,
-                        started: _started,
-                        cancelling: _cancelling,
-                        done: _done,
-                        finishing: finishing,
-                        fraction: fraction,
-                      ),
-                      style: AbTokens.sansStyle(
-                        fontSize: AbTokens.fontSm,
-                        color: context.antgrid.textSecondary,
-                      ),
-                    ),
-                  ),
-                ],
+    return PopScope(
+      canPop: false,
+      // The route's veto turns Escape and back into a refused pop; this is
+      // where they become the same cancel the button runs. A programmatic pop
+      // arrives with didPop true and is left alone.
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _cancel();
+      },
+      child: CarbonModal(
+        title: 'Send to agent',
+        showCloseButton: false,
+        body: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CaptureImagePreview(bytes: widget.imageBytes),
+            const SizedBox(height: CarbonSpacing.spacing05),
+            CarbonProgressBar(
+              label: _statusLabel(
+                isChat: _isChat,
+                started: _started,
+                cancelling: _cancelling,
+                done: _done,
+                finishing: finishing,
+                fraction: fraction,
               ),
-              const SizedBox(height: AbTokens.space8),
-              AbProgressRule(
-                fraction: _done
-                    ? 1.0
-                    : (_cancelling || _isChat ? null : fraction),
-              ),
-              const SizedBox(height: AbTokens.space16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  AbButton(
-                    label: dismissLabel,
-                    onTap: _cancelling ? null : _cancel,
-                  ),
-                ],
-              ),
-            ],
-          ),
+              value: _done ? 1.0 : (_cancelling || _isChat ? null : fraction),
+              status: _done
+                  ? CarbonProgressBarStatus.finished
+                  : CarbonProgressBarStatus.active,
+              animateIndeterminate: true,
+            ),
+          ],
         ),
+        actions: [
+          // Secondary, never primary: the send is the default outcome and this
+          // button only ever stops or dismisses it.
+          CarbonModalAction(
+            kind: CarbonButtonKind.secondary,
+            label: dismissLabel,
+            busy: _cancelling,
+            onPressed: _cancel,
+          ),
+        ],
       ),
     );
   }

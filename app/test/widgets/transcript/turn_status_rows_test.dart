@@ -1,17 +1,18 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/ab_icons.dart';
-import 'package:antgrid/design/widgets/ab_icon.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/widgets/transcript/rows/turn_fold_row.dart';
+import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/rows/working_row.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
 
 Future<void> _pump(WidgetTester tester, Widget child) {
-  return tester.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+  return tester.pumpWidget(
+    MaterialApp(home: Scaffold(body: AbCarbonScope(child: child))),
+  );
 }
 
-Finder _findAbIcon(String glyph) =>
-    find.byWidgetPredicate((w) => w is AbIcon && w.icon == glyph);
 
 void main() {
   group('TurnFoldRow', () {
@@ -146,7 +147,13 @@ void main() {
         TurnFoldRow(data: data, expanded: false, onToggle: () {}),
       );
 
-      expect(_findAbIcon(AbIcons.error), findsOneWidget);
+      expect(find.byType(TranscriptStatusIcon), findsOneWidget);
+      expect(
+        tester
+            .widget<TranscriptStatusIcon>(find.byType(TranscriptStatusIcon))
+            .status,
+        'error',
+      );
     });
 
     testWidgets('does not show error glyph when hasError is false', (
@@ -164,7 +171,7 @@ void main() {
         TurnFoldRow(data: data, expanded: false, onToggle: () {}),
       );
 
-      expect(_findAbIcon(AbIcons.error), findsNothing);
+      expect(find.byType(TranscriptStatusIcon), findsNothing);
     });
 
     testWidgets('onToggle fires on tap', (tester) async {
@@ -208,6 +215,12 @@ void main() {
         );
 
         expect(find.textContaining('Working for'), findsOneWidget);
+
+        final stop = tester.widget<CarbonButton>(
+          find.widgetWithText(CarbonButton, 'Stop'),
+        );
+        expect(stop.kind, CarbonButtonKind.dangerGhost);
+        expect(stop.size, CarbonButtonSize.small);
 
         await tester.tap(find.text('Stop'));
         await tester.pump();

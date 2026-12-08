@@ -521,8 +521,8 @@ if (process.argv.includes("--preview")) {
   // Tiled and tileless marks: shipped for download, and used by the app shell.
   const tiledMark = tileSvg(TIER_FULL, { rx: TILE_RX, fill: 0.646 });
   put("app/assets/logo/antgrid-mark.svg", tiledMark);
-  // The app picks between the two by palette luminance (AbBrandMark): a custom
-  // background can be light, and paper-on-paper is invisible.
+  // The app picks between the two by its Carbon theme's brightness
+  // (BrandMark): the White theme is light, and paper-on-paper is invisible.
   put("app/assets/logo/antgrid-mark-transparent.svg", markSvg(TIER_FULL, PAPER));
   put("app/assets/logo/antgrid-mark-transparent-light.svg", markSvg(TIER_FULL, INK));
   put("app/assets/logo/antgrid-mark-small.svg", markSvg(TIER_TWO, PAPER, 48));

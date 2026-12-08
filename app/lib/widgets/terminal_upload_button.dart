@@ -1,13 +1,11 @@
 import 'dart:typed_data';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:file_selector/file_selector.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_icon_button.dart';
 import '../services/upload_service.dart';
+import '../util/detached.dart';
 
 class PickedUpload {
   final String name;
@@ -116,30 +114,24 @@ class _TerminalUploadButtonState extends State<TerminalUploadButton> {
 
   @override
   Widget build(BuildContext context) {
-    // Mirrors the keyboard icon button in terminal_view_wrapper.dart so the
-    // bar reads as one row of uniform controls. AbIconButton renders its
-    // disabled state itself (onTap null → 0.4 opacity) while busy.
+    // The shared upload strip is the one progress readout, so a busy key is
+    // disabled rather than animated.
     final busy = _picking || widget.busy;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: AbTokens.space2),
-      child: SizedBox(
-        height: AbTokens.rowHeightXl,
-        child: Center(
-          child: AbIconButton(
-            icon: AbIcons.attach,
-            tooltip: busy ? 'Uploading…' : 'Attach file',
-            onTap: busy ? null : _run,
-            boxSize: AbTokens.rowHeightXl,
-            glyphSize: AbTokens.iconButtonGlyphXl,
-          ),
-        ),
+    return ColoredBox(
+      color: CarbonTheme.of(context).colors.layer01,
+      child: CarbonButton.iconOnly(
+        icon: const CarbonIcon(CarbonIcons.attachment),
+        semanticLabel: 'Attach file',
+        onPressed: busy
+            ? null
+            : () => detached('TerminalUploadButton', 'attach file', _run),
       ),
     );
   }
 }
 
-/// The desktop attach affordance: a compact floating pill for the terminal's
-/// overlay stack.
+/// The desktop attach affordance: a floating button for the terminal's overlay
+/// stack.
 ///
 /// Desktop gets this instead of the quick-actions bar because the rest of that
 /// bar (zoom steps, control keys, the IME toggle) exists only for a device with
@@ -188,19 +180,18 @@ class _TerminalAttachOverlayButtonState
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
     final busy = _picking || widget.busy;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: p.bgElevated,
-        borderRadius: AbTokens.borderRadius5,
-        border: Border.all(color: p.accent.withValues(alpha: 0.3)),
-      ),
-      child: AbIconButton(
-        icon: AbIcons.attach,
-        tooltip: busy ? 'Uploading…' : 'Attach a file for the agent',
-        onTap: busy ? null : _run,
-        color: p.accent,
+    // A tertiary button has no fill of its own, and this one floats over
+    // terminal output.
+    return ColoredBox(
+      color: CarbonTheme.of(context).colors.background,
+      child: CarbonButton.iconOnly(
+        icon: const CarbonIcon(CarbonIcons.attachment),
+        semanticLabel: 'Attach a file for the agent',
+        kind: CarbonButtonKind.tertiary,
+        onPressed: busy
+            ? null
+            : () => detached('TerminalAttachOverlayButton', 'attach file', _run),
       ),
     );
   }

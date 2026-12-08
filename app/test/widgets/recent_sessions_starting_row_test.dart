@@ -1,9 +1,11 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
@@ -11,6 +13,8 @@ import 'package:antgrid/providers/new_session_start.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/widgets/recent_sessions/recent_sessions_tab.dart';
 import 'package:antgrid/widgets/recent_sessions/starting_session_row.dart';
+
+import '../helpers/carbon_guard.dart';
 
 /// The row renders nothing until a start is armed, and a zero-extent sliver
 /// child is skipped by the default finders — so the container has to be built
@@ -26,7 +30,7 @@ Widget _host(ProviderContainer container, Widget child) {
     container: container,
     child: MaterialApp(
       theme: buildAbTheme(),
-      home: Scaffold(body: child),
+      home: Scaffold(body: AbCarbonScope(child: child)),
     ),
   );
 }
@@ -83,20 +87,21 @@ void main() {
       expect(find.byKey(startingSessionRowKey), findsNothing);
 
       _begin(container);
-      // Never pumpAndSettle: the row's AbLoadingDot animates forever.
+      // Never pumpAndSettle: the row's spinner animates forever.
       await tester.pump();
 
       expect(find.byKey(startingSessionRowKey), findsOneWidget);
-      expect(find.text('STARTING'), findsOneWidget);
+      expect(find.text('Starting'), findsOneWidget);
+      expect(abWidgetsInScope(tester), isEmpty);
       expect(find.text('Fix the parser'), findsOneWidget);
       expect(find.text('mac-studio · antgrid'), findsOneWidget);
-      expect(_phaseText(tester), 'Waking mac-studio...');
+      expect(_phaseText(tester), 'Waking mac-studio…');
 
       container
           .read(newSessionStartProgressProvider.notifier)
           .advance(NewSessionStartPhase.preparing);
       await tester.pump();
-      expect(_phaseText(tester), 'Preparing workspace...');
+      expect(_phaseText(tester), 'Preparing workspace…');
 
       container.read(newSessionStartProgressProvider.notifier).end();
       await tester.pump();
@@ -113,7 +118,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('antgrid'), findsOneWidget);
-    expect(_phaseText(tester), 'Opening antgrid...');
+    expect(_phaseText(tester), 'Opening antgrid…');
   });
 
   testWidgets('is not tappable', (tester) async {
@@ -133,6 +138,13 @@ void main() {
       find.descendant(of: row, matching: find.byType(InkWell)),
       findsNothing,
     );
+    // Static means no onPressed: the Carbon row then builds no focus stop and
+    // announces itself as one non-button node.
+    final listRow = find.descendant(
+      of: row,
+      matching: find.byType(CarbonContainedListRow),
+    );
+    expect(tester.widget<CarbonContainedListRow>(listRow).onPressed, isNull);
 
     await tester.tap(row, warnIfMissed: false);
     await tester.pump();
@@ -163,7 +175,7 @@ void main() {
     await tester.pump();
 
     expect(find.byKey(startingSessionRowKey), findsOneWidget);
-    expect(_phaseText(tester), 'Creating session...');
+    expect(_phaseText(tester), 'Creating session…');
     expect(find.textContaining('No recent sessions'), findsOneWidget);
 
     debugDefaultTargetPlatformOverride = null;

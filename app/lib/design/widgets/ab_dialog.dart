@@ -34,8 +34,8 @@ Widget abDialogTitle(
           style: AbTokens.sansStyle(
             fontSize: AbTokens.fontBody,
             fontWeight: FontWeight.w600,
-            // AbListRow's own leading for wrapped chrome text, so a title and
-            // the rows under it break at the same rhythm.
+            // The leading wrapped chrome text uses elsewhere, so a long title
+            // breaks at the same rhythm as the text under it.
             height: wraps ? 1.2 : 1.0,
           ),
         ),

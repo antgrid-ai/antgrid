@@ -1,3 +1,4 @@
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show AgentTransport;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 
@@ -21,6 +22,7 @@ import 'provider_retry.dart';
 import 'relay_connection.dart';
 import 'ui_attention_providers.dart';
 import 'scheduler.dart' show schedulerTargetProvider;
+import 'supervisor_status.dart';
 
 /// The machine-level loopback host controller (singleton; spawns/attaches the
 /// host daemon and hands out a verified port+token via `ensureHost`).
@@ -60,9 +62,34 @@ final controlPlaneClientForProvider = FutureProvider.family<ControlPlaneClient?,
   ref,
   bareDeviceUuid,
 ) async {
-  final transport = await ref.watch(
-    agentTransportForProvider(bareDeviceUuid).future,
-  );
+  final AgentTransport? transport;
+  try {
+    transport = await ref.watch(
+      agentTransportForProvider(bareDeviceUuid).future,
+    );
+  } catch (_) {
+    if (!ref.mounted) rethrow;
+    // The failure stays cached (noProviderRetry) while the supervisor keeps
+    // dialling, and for a machine that never connected this launch nothing
+    // else rebuilds the chain once it does: every screen would go on calling
+    // a connected machine offline until a manual Retry.
+    // Only a climb that ends Connected counts. A machine already Connected
+    // when this failed would otherwise re-fire on every fresh subscription
+    // and redial a failure in a loop; a reloading status still carries its
+    // previous value, so loading is skipped too.
+    var sawNotConnected = false;
+    ref.listen(supervisorStatusProvider(bareDeviceUuid), (_, next) {
+      if (next.isLoading) return;
+      if (next.value is! Connected) {
+        sawNotConnected = true;
+        return;
+      }
+      if (!sawNotConnected) return;
+      ref.invalidate(agentTransportForProvider(bareDeviceUuid));
+      ref.invalidateSelf();
+    }, fireImmediately: true);
+    rethrow;
+  }
   if (transport == null) return null;
   // The payload may remain usable during a central outage. Only the supervisor's
   // effective peer state may invalidate the project's live adverts.

@@ -1,18 +1,18 @@
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart'
+    show TextSelectionThemeData, Theme;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfrx/pdfrx.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_icon_button.dart';
 import '../models/file_tree_models.dart';
 import '../providers/ui_attention_providers.dart';
 import '../providers/value_controller.dart';
 import '../util/detached.dart';
 import '../util/external_url.dart';
+import 'carbon_selection_menu.dart';
 import 'pdf_scrollbar.dart';
 import 'viewer_header.dart';
 import 'viewer_support.dart';
@@ -54,9 +54,58 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
         linkHandlerParams: PdfLinkHandlerParams(onLinkTap: _onLinkTap),
         viewerOverlayBuilder: _overlay,
         errorBannerBuilder: _errorBanner,
+        buildContextMenu: _buildContextMenu,
       );
     }
     return _params!;
+  }
+
+  // The same two actions pdfrx's own menu offers, drawn as a Carbon menu in
+  // this viewer's scope rather than in the root overlay's Material one.
+  Widget? _buildContextMenu(
+    BuildContext context,
+    PdfViewerContextMenuBuilderParams params,
+  ) {
+    final selection = params.textSelectionDelegate;
+    final items = [
+      if (params.isTextSelectionEnabled &&
+          selection.isCopyAllowed &&
+          selection.hasSelectedText)
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.copy,
+          onPressed: () {
+            detached('FilePdfViewer', 'copy selection', () async {
+              await selection.copyTextSelection();
+            });
+            params.dismissContextMenu();
+          },
+        ),
+      if (params.isTextSelectionEnabled && !selection.isSelectingAllText)
+        ContextMenuButtonItem(
+          type: ContextMenuButtonType.selectAll,
+          onPressed: () {
+            detached('FilePdfViewer', 'select all text', () async {
+              await selection.selectAllText();
+            });
+          },
+        ),
+    ];
+    if (items.isEmpty) return null;
+    // pdfrx gives the anchors in the viewer's local coordinates; the menu
+    // opens in the root overlay, which wants global ones.
+    final box = context.findRenderObject() as RenderBox?;
+    Offset toGlobal(Offset local) =>
+        box != null && box.attached ? box.localToGlobal(local) : local;
+    final anchorB = params.anchorB;
+    return CarbonSelectionMenu(
+      host: this.context,
+      anchors: TextSelectionToolbarAnchors(
+        primaryAnchor: toGlobal(params.anchorA),
+        secondaryAnchor: anchorB == null ? null : toGlobal(anchorB),
+      ),
+      items: items,
+      onDismissed: params.dismissContextMenu,
+    );
   }
 
   @override
@@ -99,8 +148,8 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
       PdfScrollbar(controller: _controller),
       PdfScrollbar(controller: _controller, axis: Axis.horizontal),
       Positioned(
-        right: AbTokens.space16,
-        bottom: AbTokens.space16,
+        right: CarbonSpacing.spacing05,
+        bottom: CarbonSpacing.spacing05,
         child: _ZoomControls(controller: _controller),
       ),
     ];
@@ -112,17 +161,7 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
     StackTrace? stackTrace,
     PdfDocumentRef documentRef,
   ) {
-    final c = context.antgrid;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AbTokens.space16),
-        child: Text(
-          'Could not open PDF: $error',
-          textAlign: TextAlign.center,
-          style: AbTokens.sansStyle(color: c.textMuted),
-        ),
-      ),
-    );
+    return ViewerErrorNotice(message: 'Could not open PDF: $error');
   }
 
   void _onLinkTap(PdfLink link) {
@@ -149,28 +188,39 @@ class _FilePdfViewerState extends State<FilePdfViewer> {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
+    final colors = CarbonTheme.of(context).colors;
+    final background = colors.background;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         buildViewerHeader(content: widget.content, onClose: widget.onClose),
         Expanded(
-          child: Container(
-            color: c.bgDeepest,
+          child: ColoredBox(
+            color: background,
             child: DecodedBytesBuilder(
               content: widget.content,
               builder: (context, bytes) => bytes == null
-                  ? Center(
-                      child: Text(
-                        "Couldn't render this PDF",
-                        style: AbTokens.sansStyle(color: c.textMuted),
-                      ),
+                  ? const ViewerErrorNotice(
+                      message: "Couldn't render this PDF",
                     )
-                  : PdfViewer.data(
-                      bytes,
-                      sourceName: widget.content.path,
-                      controller: _controller,
-                      params: _paramsFor(c.bgDeepest),
+                  // pdfrx paints its selection over the page bitmap and reads
+                  // this theme first, so Carbon's opaque highlight would erase
+                  // the text it selects. The page is white paper in both
+                  // themes, so the wash is the interactive blue, translucent.
+                  : Theme(
+                      data: Theme.of(context).copyWith(
+                        textSelectionTheme: TextSelectionThemeData(
+                          selectionColor: colors.interactive.withValues(
+                            alpha: 0.3,
+                          ),
+                        ),
+                      ),
+                      child: PdfViewer.data(
+                        bytes,
+                        sourceName: widget.content.path,
+                        controller: _controller,
+                        params: _paramsFor(background),
+                      ),
                     ),
             ),
           ),
@@ -187,30 +237,28 @@ class _ZoomControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
-    return Container(
-      padding: const EdgeInsets.all(AbTokens.space4),
+    final colors = CarbonTheme.of(context).colors;
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: c.bgSurface,
-        border: Border.all(color: c.borderDefault),
-        borderRadius: BorderRadius.circular(AbTokens.radius5),
+        color: colors.layer01,
+        border: Border.all(color: colors.borderSubtle01),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          AbIconButton(
-            icon: AbIcons.zoomOut,
-            tooltip: 'Zoom out',
-            onTap: () => detached(
+          ViewerIconButton(
+            icon: CarbonIcons.zoomOut,
+            label: 'Zoom out',
+            onPressed: () => detached(
               'FilePdfViewer',
               'zoom out',
               () => controller.zoomDown(),
             ),
           ),
-          AbIconButton(
-            icon: AbIcons.zoomIn,
-            tooltip: 'Zoom in',
-            onTap: () => detached(
+          ViewerIconButton(
+            icon: CarbonIcons.zoomIn,
+            label: 'Zoom in',
+            onPressed: () => detached(
               'FilePdfViewer',
               'zoom in',
               () => controller.zoomUp(),

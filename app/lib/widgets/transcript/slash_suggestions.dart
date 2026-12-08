@@ -1,7 +1,6 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../design/ab_colors.dart';
-import '../../design/ab_tokens.dart';
 import '../../models/agent_event.dart';
 import 'suggestion_panel.dart';
 
@@ -70,42 +69,59 @@ class SlashSuggestions extends StatelessWidget {
     AgentCapabilityCommand c,
     bool selected,
   ) {
-    final colors = context.antgrid;
-    return Row(
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
+    // textHelper falls below AA contrast on the selected row's fill.
+    final quiet = selected ? colors.textSecondary : colors.textHelper;
+    final command = Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          '/${c.name}',
-          style: AbTokens.monoStyle(
-            fontSize: AbTokens.fontSm,
-            color: selected ? colors.textPrimary : colors.textSecondary,
+        Flexible(
+          child: Text(
+            '/${c.name}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.typography.code.copyWith(
+              color: selected ? colors.textPrimary : colors.textSecondary,
+            ),
           ),
         ),
         if (c.argHint != null) ...[
-          const SizedBox(width: AbTokens.space4),
-          Text(
-            c.argHint!,
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontXs,
-              color: colors.textMuted,
+          const SizedBox(width: CarbonSpacing.spacing02),
+          Flexible(
+            child: Text(
+              c.argHint!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.typography.code.copyWith(color: quiet),
             ),
           ),
         ],
-        if (c.description != null) ...[
-          const SizedBox(width: AbTokens.space8),
+      ],
+    );
+    if (c.description == null) return Row(children: [Flexible(child: command)]);
+    // A capped command beside an Expanded description, not flex siblings: a
+    // loose Flexible leaves its unused share empty, which stranded each
+    // end-aligned description mid-row at a different x.
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.6),
+            child: command,
+          ),
+          const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: Text(
               c.description!,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.end,
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontXs,
-                color: colors.textMuted,
-              ),
+              style: theme.typography.helper.copyWith(color: quiet),
             ),
           ),
         ],
-      ],
+      ),
     );
   }
 }

@@ -1,8 +1,8 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_switch.dart';
-import 'package:antgrid/design/widgets/ab_toast.dart';
+import 'package:antgrid/design/app_toast.dart';
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/widgets/ab_status_helpers.dart';
 import 'package:antgrid/widgets/session_delete_flow.dart';
@@ -37,7 +37,7 @@ Future<BuildContext> _pumpHost(WidgetTester tester) async {
       theme: ThemeData.dark().copyWith(
         extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
       ),
-      builder: abToastHostBuilder,
+      builder: appToastHostBuilder,
       home: Scaffold(
         body: Builder(
           builder: (c) {
@@ -80,7 +80,7 @@ Future<void> _tap(WidgetTester tester, String label) async {
 
 /// Clears a reported refusal so its dismissal timer cannot outlive the test.
 Future<void> _dismissToast(WidgetTester tester) async {
-  clearAbToasts(tester.element(find.byType(Scaffold)));
+  clearAppToasts(tester.element(find.byType(Scaffold)));
   await tester.pumpAndSettle();
 }
 
@@ -182,7 +182,7 @@ void main() {
         // Keeping the branch preserves nothing here — the work at risk was
         // never committed — so offering to delete it would be a second
         // destructive choice with no upside to weigh it against.
-        expect(find.byType(AbSwitch), findsNothing);
+        expect(find.byType(CarbonCheckbox), findsNothing);
         await _tap(t, 'Force delete');
       },
     );
@@ -218,7 +218,7 @@ void main() {
           find.text('Also delete the branch and its commits'),
           findsOneWidget,
         );
-        await t.tap(find.byType(AbSwitch));
+        await t.tap(find.byType(CarbonCheckbox));
         await t.pumpAndSettle();
         await _tap(t, 'Force delete');
       },

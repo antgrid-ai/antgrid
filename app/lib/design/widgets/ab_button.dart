@@ -155,7 +155,7 @@ class _AbButtonState extends State<AbButton> {
     );
 
     // Touch sizing reserves the full target around a box of desktop
-    // proportions, as AbChip does; a box drawn at the target's size dwarfs
+    // proportions; a box drawn at the target's size dwarfs
     // its label.
     Widget sized(Widget child) => extent == 0
         ? child

@@ -1,18 +1,20 @@
 // Mobile's session search is a top-bar icon that opens a full-screen modal,
 // not the desktop's inline field with a hanging popup — the two surfaces differ
 // on purpose, so they are covered separately (see session_search_test.dart).
-import 'package:antgrid/design/ab_tokens.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_search_field.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/session_search.dart';
 import 'package:antgrid/widgets/session_search_modal.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 
@@ -64,9 +66,11 @@ void main() {
             extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
           ),
           home: const Scaffold(
-            body: Align(
-              alignment: Alignment.topRight,
-              child: SessionSearchButton(),
+            body: AbCarbonScope(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: SessionSearchButton(),
+              ),
             ),
           ),
         ),
@@ -78,10 +82,31 @@ void main() {
     );
   }
 
+  Finder closeButton() => find.byWidgetPredicate(
+    (w) => w is CarbonButton && w.semanticLabel == 'Close search',
+  );
+
   Future<void> openModal(WidgetTester tester) async {
     await tester.tap(find.byType(SessionSearchButton));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the button is a named Carbon icon button', (tester) async {
+    await pump(tester);
+    final button = tester.widget<CarbonButton>(find.byType(CarbonButton));
+    expect(button.semanticLabel, 'Search sessions');
+  });
+
+  testWidgets('the button is a 44pt target on a touch platform', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    await pump(tester);
+    final size = tester.getSize(find.byType(CarbonButton));
+    expect(size.width, greaterThanOrEqualTo(44));
+    expect(size.height, greaterThanOrEqualTo(44));
+    debugDefaultTargetPlatformOverride = null;
+  });
 
   testWidgets('the button shows nothing until it is tapped', (tester) async {
     await pump(tester, rows: [_row('Refactor the relay')]);
@@ -145,7 +170,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(sessionSearchQueryProvider), 'relay');
 
-    await tester.tap(find.byTooltip('Close search'));
+    await tester.tap(closeButton());
     await tester.pumpAndSettle();
 
     expect(find.byType(TextField), findsNothing);
@@ -158,13 +183,60 @@ void main() {
     await pump(tester, rows: [_row('Refactor the relay')]);
     await openModal(tester);
 
-    final dialog = tester.getSize(find.byType(Dialog));
-    expect(dialog.width, 390);
-    expect(dialog.height, 844);
-    // Touch-sized input, not the title bar's pointer-sized row.
-    expect(
-      tester.widget<AbSearchField>(find.byType(AbSearchField)).height,
-      AbTokens.rowHeightLg,
-    );
+    final modal = tester.getSize(find.byKey(sessionSearchModalKey));
+    expect(modal.width, 390);
+    expect(modal.height, 844);
+  });
+
+  testWidgets('the modal is Carbon and keeps a touch-sized field', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      await pump(tester, rows: [_row('Refactor the relay')]);
+      await openModal(tester);
+
+      expect(
+        abWidgetsInScope(tester, scope: find.byKey(sessionSearchModalKey)),
+        isEmpty,
+      );
+      expect(
+        tester.getSize(find.byType(CarbonSearch)).height,
+        greaterThanOrEqualTo(44),
+      );
+      final close = tester.getSize(closeButton());
+      expect(close.width, greaterThanOrEqualTo(44));
+      expect(close.height, greaterThanOrEqualTo(44));
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  // The route is what makes Android back close it, so the guard is that a
+  // pop, however it arrives, takes the modal down.
+  testWidgets('the route closes on a back pop', (tester) async {
+    await pump(tester, rows: [_row('Refactor the relay')]);
+    await openModal(tester);
+    expect(find.byKey(sessionSearchModalKey), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(sessionSearchModalKey), findsNothing);
+  });
+
+  testWidgets('taking a result closes the modal and clears the query', (
+    tester,
+  ) async {
+    await pump(tester, rows: [_row('Refactor the relay')]);
+    await openModal(tester);
+    await tester.enterText(find.byType(TextField), 'relay');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Refactor the relay'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(sessionSearchModalKey), findsNothing);
+    expect(container.read(sessionSearchQueryProvider), '');
   });
 }
