@@ -578,6 +578,7 @@ describe("materialized files", () => {
             { matcher: "", hooks: [{ ...hook("tool-failed"), async: true }] },
           ],
           UserPromptSubmit: [{ hooks: [hook("user-prompt")] }],
+          Interrupt: [{ hooks: [hook("interrupt")] }],
         },
       }),
     );

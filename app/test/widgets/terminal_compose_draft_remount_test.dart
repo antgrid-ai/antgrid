@@ -9,6 +9,7 @@ import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/services/terminal_service.dart';
 import 'package:antgrid/widgets/terminal_compose_box.dart';
 import 'package:antgrid/widgets/terminal_view_wrapper.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -61,7 +62,11 @@ Widget _host(SharedPreferencesWithCache prefs, Widget child) => ProviderScope(
 );
 
 Future<void> _typeDraft(WidgetTester tester, String text) async {
-  await tester.tap(find.byTooltip('Show keyboard'));
+  await tester.tap(
+    find.byWidgetPredicate(
+      (w) => w is CarbonInteraction && w.label == 'Show keyboard',
+    ),
+  );
   await tester.pump();
   await tester.enterText(
     find.descendant(

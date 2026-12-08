@@ -1,8 +1,9 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/widgets/ab_icon_button.dart';
 import 'package:antgrid/widgets/terminal_modifier_keys.dart';
 import 'package:antgrid/widgets/terminal_quick_actions_bar.dart';
 
@@ -25,26 +26,32 @@ Widget _harness({
         alignment: Alignment.bottomCenter,
         child: SizedBox(
           width: 412, // typical phone logical width
-          child: TerminalQuickActionsBar(
-            onPick: () async => null,
-            onPicked: (_) async {},
-            uploadBusy: false,
-            onUploadError: (_) {},
-            onSendInput: onSendInput ?? (_) {},
-            onZoomOut: onZoomOut ?? () {},
-            onZoomIn: onZoomIn ?? () {},
-            onZoomReset: onZoomReset ?? () {},
-            modifiers: modifiers,
-            onToggleModifier: modifiers.toggle,
-            composeOpen: composeOpen,
-            onToggleCompose: onToggleCompose ?? () {},
-            onDirectInput: onDirectInput ?? () {},
+          child: AbCarbonScope(
+            child: TerminalQuickActionsBar(
+              onPick: () async => null,
+              onPicked: (_) async {},
+              uploadBusy: false,
+              onUploadError: (_) {},
+              onSendInput: onSendInput ?? (_) {},
+              onZoomOut: onZoomOut ?? () {},
+              onZoomIn: onZoomIn ?? () {},
+              onZoomReset: onZoomReset ?? () {},
+              modifiers: modifiers,
+              onToggleModifier: modifiers.toggle,
+              composeOpen: composeOpen,
+              onToggleCompose: onToggleCompose ?? () {},
+              onDirectInput: onDirectInput ?? () {},
+            ),
           ),
         ),
       ),
     ),
   );
 }
+
+Finder _key(String label) => find.byWidgetPredicate(
+  (w) => w is CarbonInteraction && w.label == label,
+);
 
 void main() {
   testWidgets('renders pinned keyboard toggle + scrolling actions', (
@@ -54,14 +61,82 @@ void main() {
     await tester.pumpAndSettle();
 
     // Closed, the toggle shows the "raise" affordance (up-chevron). The upload
-    // button is the only AbIconButton, and there is no separate compose key.
-    expect(find.byTooltip('Show keyboard'), findsOneWidget);
-    expect(find.byTooltip('Compose multi-line input'), findsNothing);
-    expect(find.byType(AbIconButton), findsNWidgets(1));
+    // button is the only CarbonButton, and there is no separate compose key.
+    expect(find.bySemanticsLabel('Show keyboard'), findsOneWidget);
+    expect(find.bySemanticsLabel('Hide keyboard'), findsNothing);
+    expect(find.bySemanticsLabel('Compose multi-line input'), findsNothing);
+    expect(find.byType(CarbonButton), findsNWidgets(1));
     expect(find.text('Esc'), findsOneWidget);
     expect(find.text('Ctrl'), findsOneWidget);
     expect(find.text('Alt'), findsOneWidget);
     expect(find.text('Shift'), findsOneWidget);
+  });
+
+  testWidgets('keys are touch-target tall and as wide as their content', (
+    tester,
+  ) async {
+    await tester.pumpWidget(_harness());
+    await tester.pumpAndSettle();
+
+    // The default android test platform resolves touch density.
+    const target = 44.0;
+    expect(
+      tester.getSize(find.byType(TerminalQuickActionsBar)).height,
+      target + CarbonBorders.hairline,
+    );
+    for (final label in ['Enter', 'Up', 'Down', 'Left', 'Right']) {
+      final size = tester.getSize(_key(label));
+      expect(size.height, target, reason: label);
+      expect(size.width, target, reason: label);
+    }
+    final keyboard = tester.getSize(_key('Show keyboard'));
+    expect(keyboard, const Size(target, target));
+    for (final label in ['Esc', 'Tab', 'Ctrl', 'Alt', 'Shift']) {
+      final size = tester.getSize(_key(label));
+      expect(size.height, target, reason: label);
+      expect(size.width, greaterThanOrEqualTo(target), reason: label);
+    }
+    // Content-sized: the longest label is wider than the shortest.
+    expect(
+      tester.getSize(_key('Shift')).width,
+      greaterThan(tester.getSize(_key('Alt')).width),
+    );
+  });
+
+  testWidgets('arming a modifier does not change the bar height', (
+    tester,
+  ) async {
+    final latch = TerminalModifierLatch();
+    await tester.pumpWidget(_harness(latch: latch));
+    await tester.pumpAndSettle();
+    final rest = tester.getSize(find.byType(TerminalQuickActionsBar)).height;
+
+    await tester.tap(find.text('Ctrl'));
+    await tester.pump();
+    expect(latch.value.ctrl, isTrue);
+    expect(tester.getSize(find.byType(TerminalQuickActionsBar)).height, rest);
+  });
+
+  testWidgets('an armed modifier wears the interactive fill', (tester) async {
+    final latch = TerminalModifierLatch();
+    await tester.pumpWidget(_harness(latch: latch));
+    await tester.pumpAndSettle();
+    final colors = CarbonTheme.of(tester.element(find.text('Ctrl'))).colors;
+
+    Color? fillOf(String label) => tester
+        .widget<Container>(
+          find.descendant(
+            of: _key(label),
+            matching: find.byType(Container),
+          ),
+        )
+        .color;
+
+    expect(fillOf('Ctrl'), colors.layer01);
+    await tester.tap(find.text('Ctrl'));
+    await tester.pump();
+    expect(fillOf('Ctrl'), colors.interactive);
+    expect(fillOf('Alt'), colors.layer01);
   });
 
   testWidgets('has no dedicated Ctrl+C key', (tester) async {
@@ -85,12 +160,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.longPress(find.byTooltip('Show keyboard'));
+    await tester.longPress(_key('Show keyboard'));
     await tester.pumpAndSettle();
     expect(direct, 1);
     expect(toggles, 0);
 
-    await tester.tap(find.byTooltip('Show keyboard'));
+    await tester.tap(_key('Show keyboard'));
     await tester.pumpAndSettle();
     expect(direct, 1);
     expect(toggles, 1);
@@ -103,15 +178,16 @@ void main() {
     await tester.pumpWidget(_harness(onToggleCompose: () => toggles++));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Show keyboard'));
+    await tester.tap(_key('Show keyboard'));
     expect(toggles, 1);
 
     await tester.pumpWidget(
       _harness(composeOpen: true, onToggleCompose: () => toggles++),
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Hide keyboard'), findsOneWidget);
-    await tester.tap(find.byTooltip('Hide keyboard'));
+    expect(_key('Hide keyboard'), findsOneWidget);
+    expect(_key('Show keyboard'), findsNothing);
+    await tester.tap(_key('Hide keyboard'));
     expect(toggles, 2);
   });
 

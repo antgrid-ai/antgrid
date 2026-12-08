@@ -1,3 +1,4 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -109,8 +110,9 @@ void main() {
       find.byType(GhosttyTerminalView).first,
     );
     expect(liveView().showCursor, isFalse);
-    expect(liveView().cursorColor, kDefaultPalette.accent);
-    expect(liveView().unfocusedCursorColor, kDefaultPalette.textMuted);
+    final carbon = CarbonThemeData.forBrightness(Brightness.dark).colors;
+    expect(liveView().cursorColor, carbon.textPrimary);
+    expect(liveView().unfocusedCursorColor, carbon.textSecondary);
     final request = messages('subscribe').single;
     transport.emit('terminal:subscribed', {
       'terminalId': 'a',

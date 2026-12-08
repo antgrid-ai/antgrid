@@ -723,7 +723,7 @@ void main() {
       t.requestHandler = (method, params) => {'frames': <dynamic>[]};
       await svc.hydrateIfNeeded('p');
 
-      // Without the fix the transcript would spin on AbLoading forever.
+      // Without the fix the transcript would show its loading state forever.
       expect(svc.stateFor('p').loading, isFalse);
       expect(svc.stateFor('p').turns, isEmpty);
       expect(svc.stateFor('p').hydrationFailed, isFalse);

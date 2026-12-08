@@ -390,12 +390,6 @@ void main() {
           .widget<WorkspacePanel>(find.byType(WorkspacePanel))
           .onToggleExpand!();
       await settleShell(tester);
-      // Squeezing the agent pane to nothing leaves `AgentBar`'s row narrower
-      // than its own content, which the framework reports as an overflow. That
-      // is a property of the expanded tablet state itself — it is why
-      // `agentSurfaceVisibleProvider` calls the transcript off screen there —
-      // and not of the reveal this test is about.
-      expect(tester.takeException(), isA<FlutterError>());
       expect(container.read(agentSurfaceVisibleProvider), isFalse);
 
       container.read(pendingAgentPageProvider.notifier).set(_pendingAgentPage);

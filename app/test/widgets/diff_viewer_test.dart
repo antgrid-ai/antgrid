@@ -1,9 +1,9 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/widgets/ab_button.dart';
-import 'package:antgrid/design/widgets/ab_scrollbar.dart';
-import 'package:antgrid/widgets/code_syntax.dart';
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/widgets/carbon_code_style.dart';
 import 'package:antgrid/widgets/diff_viewer.dart';
 
 /// A hunk whose code lines are far wider than any pane the app renders in.
@@ -44,23 +44,27 @@ Widget _host({
   int deletions = 1,
   VoidCallback? onViewFile,
   TextScaler textScaler = TextScaler.noScaling,
+  bool closeAsBack = false,
 }) => MaterialApp(
   home: Scaffold(
     body: Center(
       child: MediaQuery(
         data: MediaQueryData(textScaler: textScaler),
-        child: SizedBox(
-          width: width,
-          height: height,
-          child: DiffViewer(
-            path: path,
-            gitStatus: 'M',
-            diff: diff ?? _diff,
-            additions: additions,
-            deletions: deletions,
-            onViewFile: onViewFile ?? () {},
-            onClose: () {},
-            onSendToAgent: (context, message) async {},
+        child: AbCarbonScope(
+          child: SizedBox(
+            width: width,
+            height: height,
+            child: DiffViewer(
+              path: path,
+              gitStatus: 'M',
+              diff: diff ?? _diff,
+              additions: additions,
+              deletions: deletions,
+              onViewFile: onViewFile ?? () {},
+              onClose: () {},
+              closeAsBack: closeAsBack,
+              onSendToAgent: (context, message) async {},
+            ),
           ),
         ),
       ),
@@ -89,6 +93,12 @@ Offset _inBodyOffScrollbar(WidgetTester tester) {
   return Offset(rect.left + 20, rect.bottom - 60);
 }
 
+/// The written "View file" button of the binary placeholder, as opposed to the
+/// header's link or its icon-only stand-in.
+final Finder _placeholderAction = find.byWidgetPredicate(
+  (w) => w is CarbonButton && w.label == 'View file',
+);
+
 Finder _codeText(String startsWith) => find.byWidgetPredicate(
   (w) => w is Text && (w.textSpan?.toPlainText() ?? '').startsWith(startsWith),
 );
@@ -112,9 +122,10 @@ void main() {
       final line = tester.widget<Text>(_codeText('  final String greeting'));
       expect(line.softWrap, isFalse);
       expect(line.maxLines, 1);
-      // The whole point of sharing kCodeFontSize: a file and its diff must not
-      // read at two different sizes.
-      expect(line.textSpan!.style!.fontSize, kCodeFontSize);
+      // The whole point of sharing the Carbon code style: a file and its diff
+      // must not read at two different sizes.
+      final style = CarbonCodeStyle.of(tester.element(find.byType(DiffViewer)));
+      expect(line.textSpan!.style!.fontSize, style.text.fontSize);
     });
 
     testWidgets('a long line scrolls sideways instead of being squeezed', (
@@ -211,15 +222,17 @@ void main() {
               controller: controller,
               children: [
                 const SizedBox.expand(),
-                DiffViewer(
-                  path: 'lib/a.dart',
-                  gitStatus: 'M',
-                  diff: _diff,
-                  additions: 1,
-                  deletions: 1,
-                  onViewFile: () {},
-                  onClose: () {},
-                  onSendToAgent: (context, message) async {},
+                AbCarbonScope(
+                  child: DiffViewer(
+                    path: 'lib/a.dart',
+                    gitStatus: 'M',
+                    diff: _diff,
+                    additions: 1,
+                    deletions: 1,
+                    onViewFile: () {},
+                    onClose: () {},
+                    onSendToAgent: (context, message) async {},
+                  ),
                 ),
               ],
             ),
@@ -283,19 +296,34 @@ void main() {
       expect(narrow, wide);
     });
 
-    testWidgets('numbers each row once, and shows both scrollbars', (
-      tester,
-    ) async {
+    testWidgets('numbers old and new lines in their own gutters, and shows '
+        'both scrollbars', (tester) async {
       await tester.pumpWidget(_host());
       await tester.pumpAndSettle();
 
       expect(find.text('@@ -1,3 +1,3 @@'), findsOneWidget);
-      // One gutter, not two: line 1 is the context line, and the removed and
-      // added lines both sit at 2 — the removed one by where it used to be.
-      expect(find.text('1'), findsOneWidget);
-      expect(find.text('2'), findsNWidgets(2));
+      // Line 1 is context, so it is numbered in both gutters. The removed and
+      // added lines are both line 2, each numbered only in its own gutter:
+      // the removed one's in the old column, the added one's in the new.
+      expect(find.text('1'), findsNWidgets(2));
+      final twos = tester
+          .widgetList(find.text('2'))
+          .map((w) => tester.getRect(find.byWidget(w)))
+          .toList();
+      expect(twos, hasLength(2));
+      final ones = tester
+          .widgetList(find.text('1'))
+          .map((w) => tester.getRect(find.byWidget(w)).left)
+          .toList()
+        ..sort();
+      final (oldColumn, newColumn) = (ones.first, ones.last);
+      expect(newColumn, greaterThan(oldColumn));
+      // Rows run top to bottom: the removal comes first, in the old column.
+      twos.sort((a, b) => a.top.compareTo(b.top));
+      expect(twos.first.left, oldColumn);
+      expect(twos.last.left, newColumn);
 
-      final bars = tester.widgetList<AbScrollbar>(find.byType(AbScrollbar));
+      final bars = tester.widgetList<RawScrollbar>(find.byType(RawScrollbar));
       expect(bars.length, 2);
       expect(
         bars.map((b) => b.controller).toSet().length,
@@ -304,10 +332,26 @@ void main() {
       );
     });
 
-    // The row tint is a 15%-alpha wash and the single gutter shows the line as
-    // it stands now either way, so without the marker an addition and a
-    // deletion differ by colour ALONE — nothing a red/green-blind eye or a
-    // washed-out screen can read.
+    // The row tint is a 15%-alpha wash, so without the marker an addition and
+    // a deletion differ by colour and gutter position alone — nothing a
+    // red/green-blind eye or a washed-out screen reads at a glance.
+    testWidgets('a host that replaces its list gets one way back, at the start', (
+      tester,
+    ) async {
+      Finder button(String label) => find.byWidgetPredicate(
+        (w) => w is CarbonButton && w.semanticLabel == label,
+      );
+      await tester.pumpWidget(_host(closeAsBack: true));
+      await tester.pumpAndSettle();
+
+      expect(button('Back to changed files'), findsOneWidget);
+      expect(button('Close diff'), findsNothing);
+      expect(
+        tester.getRect(button('Back to changed files')).left,
+        lessThan(tester.getRect(find.text('lib/a.dart')).left),
+      );
+    });
+
     testWidgets('marks added and removed rows with more than colour', (
       tester,
     ) async {
@@ -396,7 +440,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.widgetWithText(AbButton, 'View file'));
+      await tester.tap(_placeholderAction);
       await tester.pumpAndSettle();
 
       expect(viewed, 1);
@@ -417,7 +461,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(wide, greaterThan(find.text('View file').evaluate().length));
-      expect(find.widgetWithText(AbButton, 'View file'), findsOneWidget);
+      expect(_placeholderAction, findsOneWidget);
     });
   });
 }

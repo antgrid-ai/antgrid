@@ -1,6 +1,5 @@
-import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_loading.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/widgets/auth_splash.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -25,15 +24,15 @@ Widget _wrap({bool disableAnimations = false}) {
 }
 
 void main() {
-  testWidgets('renders wordmark and loading cursor after the fade', (
+  testWidgets('renders wordmark and spinner after the fade', (
     tester,
   ) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     await tester.pumpWidget(_wrap());
-    await tester.pump(AbTokens.motionSettle);
+    await tester.pump(CarbonMotion.moderate02);
 
     expect(find.byType(SvgPicture), findsOneWidget);
-    expect(find.byType(AbLoading), findsOneWidget);
+    expect(find.byType(CarbonLoading), findsOneWidget);
     expect(tester.takeException(), isNull);
     debugDefaultTargetPlatformOverride = null;
   });
@@ -46,7 +45,7 @@ void main() {
     await tester.pump();
 
     expect(find.byType(SvgPicture), findsOneWidget);
-    expect(find.byType(AbLoading), findsOneWidget);
+    expect(find.byType(CarbonLoading), findsOneWidget);
     expect(tester.takeException(), isNull);
     debugDefaultTargetPlatformOverride = null;
   });

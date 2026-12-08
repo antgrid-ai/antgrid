@@ -136,7 +136,7 @@ class _AbIconButtonState extends State<AbIconButton> {
     // 24px next to text the user asked to double, so the icon shrinks
     // relatively and — inside AbCompactTapTargets, where the box IS the
     // target height — the target stops growing with the row. A bounded host
-    // (AbToolbar's fixed row height) clamps the box on its own.
+    // (a fixed row height) clamps the box on its own.
     final scaler = MediaQuery.textScalerOf(context);
     final boxSize = AbIconButton.boxExtent(context, boxSize: widget.boxSize);
     final glyphSize = scaler.scale(

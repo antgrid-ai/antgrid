@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show RpcException;
 import 'package:antgrid/connection/supervisor_state.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/widgets/ab_button.dart';
 import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/providers/agent_setup.dart';
 import 'package:antgrid/providers/control_plane.dart';
@@ -13,11 +13,14 @@ import 'package:antgrid/providers/supervisor_status.dart';
 import 'package:antgrid/services/control_plane_client.dart';
 import 'package:antgrid/widgets/agent_setup.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/carbon_guard.dart';
 import '../helpers/fake_agent_transport.dart';
 
 const _codex = AgentDescriptor(
@@ -37,7 +40,7 @@ Widget _host(Widget child, List<Override> overrides) => ProviderScope(
   ],
   child: MaterialApp(
     theme: buildAbTheme(),
-    home: Scaffold(body: child),
+    home: Scaffold(body: AbCarbonScope(child: child)),
   ),
 );
 
@@ -118,7 +121,7 @@ void main() {
       expect(find.textContaining('finish signing in'), findsOneWidget);
       // The setup dialog must not recursively offer another setup dialog.
       expect(
-        find.widgetWithText(AbButton, 'Set up a coding agent').hitTestable(),
+        find.widgetWithText(CarbonButton, 'Set up a coding agent').hitTestable(),
         findsNothing,
       );
     },
@@ -170,18 +173,7 @@ void main() {
       ]),
     );
     await tester.pumpAndSettle();
-    final retry = find.byKey(const ValueKey('agent-setup-retry'));
-    final focusable = find.descendant(
-      of: retry,
-      matching: find.byType(FocusableActionDetector),
-    );
-    final focus = Focus.of(
-      tester.element(
-        find
-            .descendant(of: focusable, matching: find.byType(GestureDetector))
-            .first,
-      ),
-    );
+    final focus = Focus.of(tester.element(find.text('Check again')));
     focus.requestFocus();
     await tester.pump();
     await tester.tap(find.text('Check again'));
@@ -255,4 +247,78 @@ void main() {
       expect(container.read(selectedTargetProjectProvider), isNull);
     },
   );
+
+  testWidgets('has no Ab widget, the setup dialog included', (tester) async {
+    await tester.pumpWidget(
+      _host(const AgentSetupHelp(), [
+        localDetectedToolsProvider.overrideWith((_) async => {}),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      abWidgetsInScope(tester, scope: find.byType(AbCarbonScope).first),
+      isEmpty,
+    );
+    await tester.tap(find.text('Set up a coding agent'));
+    await tester.pumpAndSettle();
+    expect(
+      abWidgetsInScope(tester, scope: find.byType(AgentSetupDialog)),
+      isEmpty,
+    );
+  });
+
+  testWidgets(
+    'a phone looking at a remote machine offers no install guides',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        await tester.pumpWidget(
+          _host(const AgentSetupHelp(showComputerChoice: false), [
+            agentSetupMachineProvider.overrideWithValue((
+              uuid: 'work',
+              label: 'Work laptop',
+            )),
+            agentSetupToolsProvider.overrideWithValue(const AsyncData({})),
+          ]),
+        );
+        await tester.pump();
+        expect(
+          find.text(
+            'No coding agent found on Work laptop. Install one on that '
+            'computer, then check again.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Set up a coding agent'), findsNothing);
+        expect(find.text('Check again'), findsOneWidget);
+        await tester.tap(find.text('Already installed?'));
+        await tester.pump();
+        expect(find.textContaining('Make sure Work laptop is awake'), findsOneWidget);
+        expect(find.text('Open support'), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets('its ghost actions line up with the text under them', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(const AgentSetupHelp(showComputerChoice: false), [
+        agentSetupMachineProvider.overrideWithValue((
+          uuid: 'work',
+          label: 'Work laptop',
+        )),
+        agentSetupToolsProvider.overrideWithValue(const AsyncData({})),
+      ]),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Already installed?'));
+    await tester.pump();
+    expect(
+      tester.getTopLeft(find.text('Already installed?')).dx,
+      tester.getTopLeft(find.textContaining('Make sure Work laptop')).dx,
+    );
+  });
 }

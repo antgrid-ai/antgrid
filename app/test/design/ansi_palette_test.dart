@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -68,9 +69,11 @@ void main() {
   // Every preset except light. The terminal background is the preset's
   // bgDeepest (see terminal_view_wrapper.dart), so these are the backgrounds
   // kAnsiDark has to serve.
-  final darkBackgrounds = {
+  // Carbon Gray 100 is the default terminal ground, so it joins the solve set.
+  final darkBackgrounds = <Object, Color>{
     for (final e in kPresets.entries)
       if (e.key != AbThemePreset.light) e.key: e.value.bgDeepest,
+    'Carbon Gray 100': const Color(0xFF161616),
   };
 
   group('kAnsiDark', () {
@@ -139,20 +142,27 @@ void main() {
 
   group('kAnsiLight', () {
     final lightBg = kPresets[AbThemePreset.light]!.bgDeepest;
+    final lightBackgrounds = <Object, Color>{
+      AbThemePreset.light: lightBg,
+      'Carbon White': const Color(0xFFFFFFFF),
+    };
 
     // Roles invert on a light background: 7 and 15 are the background colors
     // there, exempt the way ANSI 0 is on dark.
-    test('every color but ANSI 7 and 15 clears 4.5:1 on the light preset', () {
-      for (var i = 0; i < kAnsiLight.length; i++) {
-        if (i == 7 || i == 15) continue;
-        final ratio = _contrast(kAnsiLight[i], lightBg);
-        expect(
-          ratio,
-          greaterThanOrEqualTo(4.5),
-          reason:
-              '${_name(i)}: ${_hex(kAnsiLight[i])} on ${_hex(lightBg)} is '
-              '${ratio.toStringAsFixed(2)}:1, below WCAG AA',
-        );
+    test('every color but ANSI 7 and 15 clears 4.5:1 on every light ground', () {
+      for (final entry in lightBackgrounds.entries) {
+        for (var i = 0; i < kAnsiLight.length; i++) {
+          if (i == 7 || i == 15) continue;
+          final ratio = _contrast(kAnsiLight[i], entry.value);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(4.5),
+            reason:
+                '${entry.key} ${_name(i)}: ${_hex(kAnsiLight[i])} on '
+                '${_hex(entry.value)} is ${ratio.toStringAsFixed(2)}:1, below '
+                'WCAG AA',
+          );
+        }
       }
     });
 
@@ -171,7 +181,9 @@ void main() {
     });
 
     test('default foreground is readable and is not ANSI 7', () {
-      expect(_contrast(kAnsiForegroundLight, lightBg), greaterThanOrEqualTo(7));
+      for (final bg in lightBackgrounds.values) {
+        expect(_contrast(kAnsiForegroundLight, bg), greaterThanOrEqualTo(7));
+      }
     });
   });
 
@@ -200,6 +212,32 @@ void main() {
               : fg == kAnsiForegroundDark,
           isTrue,
           reason: '${entry.key} paired a foreground from the other palette',
+        );
+      }
+    });
+
+    test('a mid-tone custom ground above middle gray takes the light table',
+        () {
+      // Past about 0.18 luminance light ink cannot reach the renderer's 4.5:1
+      // floor, so the tuned dark-ink table serves better than a floored one.
+      const bg = Color(0xFFB0B0B0);
+      expect(ansiPaletteFor(bg), same(kAnsiPaletteLight));
+      expect(ansiForegroundFor(bg), kAnsiForegroundLight);
+    });
+
+    test('the Carbon grounds resolve to the table of their own brightness', () {
+      for (final brightness in Brightness.values) {
+        final theme = CarbonThemeData.forBrightness(brightness);
+        final colors = TerminalColors.carbon(theme);
+        expect(colors.palette, same(ansiPaletteFor(theme.colors.background)));
+        expect(colors.foreground, ansiForegroundFor(theme.colors.background));
+        expect(
+          colors.palette,
+          same(
+            brightness == Brightness.light
+                ? kAnsiPaletteLight
+                : kAnsiPaletteDark,
+          ),
         );
       }
     });

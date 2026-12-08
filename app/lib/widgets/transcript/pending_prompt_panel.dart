@@ -1,12 +1,8 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../design/ab_tokens.dart';
-import '../../design/ab_colors.dart';
-import '../../design/widgets/ab_button.dart';
-import '../../design/widgets/ab_chip.dart';
-import '../../design/widgets/ab_tap_target.dart';
-import '../../design/widgets/ab_text_field.dart';
 import '../../models/agent_event.dart';
+import 'transcript_carbon_kit.dart';
 
 /// Orders permission options by kind so the "safe" action (allow once) always
 /// leads and the destructive one (reject) always trails, regardless of the
@@ -17,10 +13,16 @@ const Map<String, int> _kindOrder = {
   'reject': 2,
 };
 
+/// Below this width the buttons stack full width even on a mouse desktop, so a
+/// narrow docked agent pane never wraps a row of labels.
+const double _stackBelowWidth = 480;
+
 /// Always-visible panel pinned above the composer that surfaces the single
 /// oldest pending permission or question. Permissions/questions are
 /// transport-level asks, not transcript content, so they get their own fixed
 /// slot here instead of scrolling away as inline rows.
+///
+/// Only valid inside an `AbCarbonScope`.
 class PendingPromptPanel extends StatefulWidget {
   final List<AgentPermissionRequest> permissions;
   final List<AgentQuestion> questions;
@@ -83,107 +85,143 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     final prompts = <Object>[...widget.permissions, ...widget.questions];
     if (prompts.isEmpty) return const SizedBox.shrink();
 
-    final c = context.antgrid;
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
     final first = prompts.first;
 
-    return Container(
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: c.bgElevated,
-        border: Border(top: BorderSide(color: c.borderDefault)),
+        color: theme.layer(1),
+        border: Border(top: BorderSide(color: theme.borderSubtle(1))),
       ),
-      padding: const EdgeInsets.all(AbTokens.space8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                first is AgentPermissionRequest ? 'PERMISSION' : 'QUESTION',
-                style: AbTokens.monoStyle(
-                  fontSize: AbTokens.fontXxs,
-                  color: c.warning,
-                ),
-              ),
-              const Spacer(),
-              if (prompts.length > 1)
-                Text(
-                  '1 of ${prompts.length}',
-                  style: AbTokens.monoStyle(
-                    fontSize: AbTokens.fontXxs,
-                    color: c.textMuted,
+      child: Padding(
+        padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+        // The panel is layer 01, so the field and checkboxes inside it
+        // belong on layer 02.
+        child: CarbonLayer(
+          level: 2,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked =
+                  theme.isTouch || constraints.maxWidth < _stackBelowWidth;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          first is AgentPermissionRequest
+                              ? 'Permission'
+                              : 'Question',
+                          style: theme.typography.label.copyWith(
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (prompts.length > 1)
+                        Text(
+                          '1 of ${prompts.length}',
+                          style: transcriptHelperStyle(context),
+                        ),
+                    ],
                   ),
-                ),
-            ],
+                  const SizedBox(height: CarbonSpacing.spacing03),
+                  if (first is AgentPermissionRequest)
+                    _buildPermission(context, first, stacked),
+                  if (first is AgentQuestion)
+                    _buildQuestion(context, first, stacked),
+                ],
+              );
+            },
           ),
-          const SizedBox(height: AbTokens.space8),
-          if (first is AgentPermissionRequest) _buildPermission(context, first),
-          if (first is AgentQuestion) _buildQuestion(context, first),
-        ],
+        ),
       ),
     );
   }
 
+  /// Buttons in a row with [CarbonSpacing.spacing03] gaps, or one full-width
+  /// button per line when [stacked].
+  Widget _buttons(List<CarbonButton> buttons, bool stacked) {
+    if (stacked) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < buttons.length; i++) ...[
+            if (i > 0) const SizedBox(height: CarbonSpacing.spacing03),
+            buttons[i],
+          ],
+        ],
+      );
+    }
+    return Wrap(
+      spacing: CarbonSpacing.spacing03,
+      runSpacing: CarbonSpacing.spacing03,
+      children: buttons,
+    );
+  }
+
+  Widget _prompt(BuildContext context, String text) =>
+      Text(text, style: transcriptTitleStyle(context));
+
   Widget _buildPermission(
     BuildContext context,
     AgentPermissionRequest request,
+    bool stacked,
   ) {
-    final c = context.antgrid;
     final options = [...request.options]
       ..sort(
         (a, b) =>
             (_kindOrder[a.kind] ?? 99).compareTo(_kindOrder[b.kind] ?? 99),
       );
+    // Allow-once leads after sorting; with no affirmative option at all
+    // nothing is primary rather than promoting a reject.
+    final primaryIndex = options.indexWhere((o) => o.kind != 'reject');
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          request.title,
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontMd,
-            color: c.textPrimary,
-          ),
-        ),
+        _prompt(context, request.title),
         if (request.reason != null) ...[
-          const SizedBox(height: AbTokens.space4),
-          Text(
-            request.reason!,
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontSm,
-              color: c.textMuted,
-            ),
-          ),
+          const SizedBox(height: CarbonSpacing.spacing02),
+          Text(request.reason!, style: transcriptHelperStyle(context)),
         ],
-        const SizedBox(height: AbTokens.space8),
-        Wrap(
-          spacing: AbTokens.space8,
-          runSpacing: AbTapTarget.wrapRunSpacing(context, AbTokens.space8),
-          children: [
-            for (final option in options)
-              AbButton(
-                label: option.label,
-                variant: option.kind == 'allow_once'
-                    ? AbButtonVariant.primary
-                    : AbButtonVariant.normal,
-                color: option.kind == 'reject' ? c.error : null,
-                onTap: () => widget.onPermission(request, option.optionId),
-              ),
-          ],
-        ),
+        const SizedBox(height: CarbonSpacing.spacing05),
+        _buttons([
+          for (var i = 0; i < options.length; i++)
+            CarbonButton(
+              label: options[i].label,
+              kind: options[i].kind == 'reject'
+                  ? CarbonButtonKind.dangerTertiary
+                  : i == primaryIndex
+                  ? CarbonButtonKind.primary
+                  : CarbonButtonKind.tertiary,
+              expand: stacked,
+              onPressed: () =>
+                  widget.onPermission(request, options[i].optionId),
+            ),
+        ], stacked),
       ],
     );
   }
 
-  Widget _buildQuestion(BuildContext context, AgentQuestion question) {
+  Widget _buildQuestion(
+    BuildContext context,
+    AgentQuestion question,
+    bool stacked,
+  ) {
     return switch (question.kind) {
-      'single_select' => _buildSingleSelect(context, question),
-      'multi_select' => _buildMultiSelect(context, question),
-      _ => _buildTextQuestion(context, question),
+      'single_select' => _buildSingleSelect(context, question, stacked),
+      'multi_select' => _buildMultiSelect(context, question, stacked),
+      _ => _buildTextQuestion(context, question, stacked),
     };
   }
 
-  Widget _buildTextQuestion(BuildContext context, AgentQuestion question) {
-    final c = context.antgrid;
+  Widget _buildTextQuestion(
+    BuildContext context,
+    AgentQuestion question,
+    bool stacked,
+  ) {
     final controller = _textControllerFor(question.questionId);
     void submit() {
       final text = controller.text.trim();
@@ -191,99 +229,99 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
       widget.onQuestion(question, text);
     }
 
+    // Stacked and inline layouts parent the field differently; a stable key
+    // reparents it on a width change instead of remounting and dropping focus.
+    final field = CarbonTextInput(
+      key: GlobalObjectKey(controller),
+      controller: controller,
+      focusNode: widget.inputFocusNode,
+      variant: question.isSecret
+          ? CarbonTextInputVariant.password
+          : CarbonTextInputVariant.text,
+      semanticLabel: question.prompt,
+      onSubmitted: (_) => submit(),
+    );
+    final answer = CarbonButton(
+      label: 'Answer',
+      expand: stacked,
+      onPressed: submit,
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          question.prompt,
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontMd,
-            color: c.textPrimary,
+        _prompt(context, question.prompt),
+        const SizedBox(height: CarbonSpacing.spacing05),
+        if (stacked) ...[
+          field,
+          const SizedBox(height: CarbonSpacing.spacing03),
+          answer,
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: field),
+              const SizedBox(width: CarbonSpacing.spacing03),
+              answer,
+            ],
           ),
-        ),
-        const SizedBox(height: AbTokens.space8),
-        Row(
-          children: [
-            Expanded(
-              child: AbTextField(
-                controller: controller,
-                focusNode: widget.inputFocusNode,
-                obscureText: question.isSecret,
-                onSubmitted: (_) => submit(),
-              ),
+      ],
+    );
+  }
+
+  Widget _buildSingleSelect(
+    BuildContext context,
+    AgentQuestion question,
+    bool stacked,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _prompt(context, question.prompt),
+        const SizedBox(height: CarbonSpacing.spacing05),
+        _buttons([
+          for (var i = 0; i < question.options.length; i++)
+            CarbonButton(
+              label: question.options[i].label,
+              kind: CarbonButtonKind.tertiary,
+              expand: stacked,
+              onPressed: () =>
+                  widget.onQuestion(question, question.options[i].id),
             ),
-            const SizedBox(width: AbTokens.space4),
-            AbButton(label: 'Answer', onTap: submit),
-          ],
-        ),
+        ], stacked),
       ],
     );
   }
 
-  Widget _buildSingleSelect(BuildContext context, AgentQuestion question) {
-    final c = context.antgrid;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          question.prompt,
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontMd,
-            color: c.textPrimary,
-          ),
-        ),
-        const SizedBox(height: AbTokens.space8),
-        Wrap(
-          spacing: AbTokens.space8,
-          runSpacing: AbTapTarget.wrapRunSpacing(context, AbTokens.space8),
-          children: [
-            for (final option in question.options)
-              AbButton(
-                label: option.label,
-                onTap: () => widget.onQuestion(question, option.id),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMultiSelect(BuildContext context, AgentQuestion question) {
-    final c = context.antgrid;
+  Widget _buildMultiSelect(
+    BuildContext context,
+    AgentQuestion question,
+    bool stacked,
+  ) {
     final picks = _picksFor(question.questionId);
+    final submit = CarbonButton(
+      label: 'Submit',
+      expand: stacked,
+      onPressed: () => widget.onQuestion(question, picks.toList()),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          question.prompt,
-          style: AbTokens.sansStyle(
-            fontSize: AbTokens.fontMd,
-            color: c.textPrimary,
+        _prompt(context, question.prompt),
+        const SizedBox(height: CarbonSpacing.spacing03),
+        for (final option in question.options)
+          CarbonCheckbox(
+            labelText: option.label,
+            value: picks.contains(option.id),
+            onChanged: (_) => setState(() {
+              if (!picks.remove(option.id)) picks.add(option.id);
+            }),
           ),
-        ),
-        const SizedBox(height: AbTokens.space8),
-        Wrap(
-          spacing: AbTokens.space8,
-          runSpacing: AbTapTarget.wrapRunSpacing(context, AbTokens.space8),
-          children: [
-            for (final option in question.options)
-              AbChip.toggle(
-                label: option.label,
-                selected: picks.contains(option.id),
-                onTap: () => setState(() {
-                  if (!picks.remove(option.id)) picks.add(option.id);
-                }),
-              ),
-          ],
-        ),
-        const SizedBox(height: AbTokens.space8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: AbButton(
-            label: 'Submit',
-            onTap: () => widget.onQuestion(question, picks.toList()),
-          ),
-        ),
+        const SizedBox(height: CarbonSpacing.spacing05),
+        if (stacked)
+          submit
+        else
+          Align(alignment: AlignmentDirectional.centerEnd, child: submit),
       ],
     );
   }

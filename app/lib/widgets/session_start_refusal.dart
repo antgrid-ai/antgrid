@@ -1,4 +1,4 @@
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../services/sessions_service.dart';
 import 'ab_status_helpers.dart';
 
@@ -30,11 +30,12 @@ String sessionForkRefusalCopy(String? code, String? message) =>
     sessionRefusalCopy(code, message, 'Could not fork this session.');
 
 void reportStartRefusal(
-  AbToaster? toaster,
+  AppToaster? toaster,
   SessionOperationException error,
 ) => reportSessionNotice(
   toaster,
   sessionStartRefusalCopy(error.errorCode, error.message),
+  kind: ToastKind.error,
 );
 
 /// Reports [message] about a session on [toaster]. Takes the toaster rather
@@ -42,5 +43,12 @@ void reportStartRefusal(
 /// it before its first await: a session tap can dispose the row that fired it
 /// (mobile pops the drawer, a cross-project switch rebuilds it), and an answer
 /// the user asked for must not vanish with the widget.
-void reportSessionNotice(AbToaster? toaster, String message) =>
-    toaster?.showMessage(message, duration: const Duration(seconds: 8));
+void reportSessionNotice(
+  AppToaster? toaster,
+  String message, {
+  ToastKind kind = ToastKind.info,
+}) => toaster?.showMessage(
+  message,
+  kind: kind,
+  duration: const Duration(seconds: 8),
+);

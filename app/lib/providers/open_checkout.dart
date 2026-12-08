@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../demo/demo_identity.dart';
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart';
 import '../util/ab_log.dart';
 import '../util/external_open_target.dart';
@@ -94,7 +94,7 @@ Future<void> openCheckoutIn(
     opened = false;
   }
   if (!opened && context.mounted) {
-    showAbToast(context, 'Could not open ${target.appName}.');
+    showAppToast(context, 'Could not open ${target.appName}.', kind: ToastKind.error);
   }
 }
 
@@ -148,7 +148,7 @@ Future<String?> _resolveCheckoutPath(
     // re-mint in that window flips the answer. Silence here is what leaves a
     // stale clipboard the user believes they just replaced.
     if (context.mounted) {
-      showAbToast(context, 'That session is not on this machine.');
+      showAppToast(context, 'That session is not on this machine.', kind: ToastKind.error);
     }
     return null;
   }
@@ -162,14 +162,14 @@ Future<String?> _resolveCheckoutPath(
     if (error.code == 'TRANSPORT') {
       container.invalidate(hostControlClientProvider);
     }
-    if (context.mounted) showAbToast(context, _messageFor(error));
+    if (context.mounted) showAppToast(context, _messageFor(error), kind: ToastKind.error);
     return null;
   } catch (_) {
     // The client provider caches a failed `ensureHost`; without dropping it
     // every later open or copy re-reads that failure beside a healthy host.
     container.invalidate(hostControlClientProvider);
     if (context.mounted) {
-      showAbToast(context, 'Could not reach the local host.');
+      showAppToast(context, 'Could not reach the local host.', kind: ToastKind.error);
     }
     return null;
   }

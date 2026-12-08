@@ -1,14 +1,15 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:antgrid/design/widgets/ab_button.dart';
-import 'package:antgrid/design/widgets/ab_switch.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/models/device_stats.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/services/devices_api.dart';
 import 'package:antgrid/widgets/remote_access_panel.dart';
+
+import '../helpers/carbon_guard.dart';
 
 class _FakeNotifier extends RemoteDevicesNotifier {
   final List<String> unpaired = [];
@@ -283,8 +284,8 @@ void main() {
     final policy = _FakePolicyNotifier(true);
     await _pumpPanel(tester, devices: _FakeNotifier.new, policy: () => policy);
 
-    expect(find.text('REMOTE ACCESS'), findsOneWidget);
-    expect(tester.widget<AbSwitch>(_remoteSwitch).value, isTrue);
+    expect(find.text('Remote access'), findsOneWidget);
+    expect(tester.widget<CarbonToggle>(_remoteSwitch).value, isTrue);
 
     await tester.tap(_remoteSwitch);
     await tester.pump();
@@ -317,7 +318,7 @@ void main() {
     expect(_remoteSwitch, findsOneWidget);
     // There is no pairing ceremony — an account device admits itself, so the
     // empty roster has no action to offer.
-    expect(find.byType(AbButton), findsNothing);
+    expect(find.byType(CarbonButton), findsNothing);
   });
 
   testWidgets('agent reach turns off in one tap, with no confirm', (
@@ -331,7 +332,7 @@ void main() {
       reach: () => reach,
     );
 
-    expect(tester.widget<AbSwitch>(_reachSwitch).value, isTrue);
+    expect(tester.widget<CarbonToggle>(_reachSwitch).value, isTrue);
     await tester.tap(_reachSwitch);
     await tester.pumpAndSettle();
 
@@ -369,7 +370,7 @@ void main() {
 
     // Rendering "cannot say" as a refusal the user chose would invite a tap
     // writing a value nothing on that machine reads.
-    expect(tester.widget<AbSwitch>(_reachSwitch).onChanged, isNull);
+    expect(tester.widget<CarbonToggle>(_reachSwitch).onChanged, isNull);
     expect(find.textContaining("Couldn't read"), findsWidgets);
   });
 
@@ -405,14 +406,16 @@ void main() {
     );
 
     // Inert without a value, so Retry is the only way out short of a restart.
-    expect(tester.widget<AbSwitch>(_remoteSwitch).onChanged, isNull);
+    expect(tester.widget<CarbonToggle>(_remoteSwitch).onChanged, isNull);
+    // Unread is not off: the switch states no word it does not know.
+    expect(tester.widget<CarbonToggle>(_remoteSwitch).hideStateText, isTrue);
     await tester.tap(find.byKey(const Key('remote-access-retry')));
     await tester.pump();
     await tester.pump();
 
     expect(builds, 2);
     expect(find.byKey(const Key('remote-access-retry')), findsNothing);
-    expect(tester.widget<AbSwitch>(_remoteSwitch).onChanged, isNotNull);
+    expect(tester.widget<CarbonToggle>(_remoteSwitch).onChanged, isNotNull);
   });
 
   // The gate refuses a peer OPENING an exchange here; an answer inside one an
@@ -429,5 +432,24 @@ void main() {
     );
 
     expect(find.textContaining('the answers they get still land'), findsOne);
+  });
+
+  testWidgets('the panel renders no Ab widgets', (tester) async {
+    await _pumpPanel(
+      tester,
+      devices: _ReportingNotifier.new,
+      policy: () => _FakePolicyNotifier(true),
+    );
+
+    expect(abWidgetsInScope(tester), isEmpty);
+  });
+
+  testWidgets('the panel is in Carbon scope even with no scope above it', (
+    tester,
+  ) async {
+    await _pumpPanel(tester, devices: _FakeNotifier.new);
+
+    expect(find.text('Devices (1)'), findsOneWidget);
+    expect(find.text('Reachable by agents'), findsOneWidget);
   });
 }

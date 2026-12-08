@@ -1,9 +1,10 @@
 // Tests for PendingPromptPanel: the always-visible pinned panel that hosts
 // permission/question resolution (permissions/questions live in a fixed slot,
 // not as inline transcript rows).
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/widgets/ab_text_field.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/pending_prompt_panel.dart';
 
@@ -51,7 +52,22 @@ AgentQuestion _question({
   isSecret: isSecret,
 );
 
-Widget _wrap(Widget child) => MaterialApp(home: Scaffold(body: child));
+Widget _wrap(
+  Widget child, {
+  CarbonDensity density = CarbonDensity.compact,
+}) => MaterialApp(
+  home: Scaffold(
+    body: AbCarbonScope(density: density, child: child),
+  ),
+);
+
+Finder _button(String label) => find.byWidgetPredicate(
+  (w) => w is CarbonButton && w.label == label,
+  description: 'CarbonButton "$label"',
+);
+
+CarbonButton _buttonWidget(WidgetTester tester, String label) =>
+    tester.widget<CarbonButton>(_button(label));
 
 void main() {
   testWidgets('renders nothing when both lists are empty', (tester) async {
@@ -67,14 +83,19 @@ void main() {
     );
 
     expect(find.byType(PendingPromptPanel), findsOneWidget);
-    expect(find.byType(SizedBox), findsOneWidget);
-    final sizedBox = tester.widget<SizedBox>(find.byType(SizedBox));
-    expect(sizedBox.width, 0);
-    expect(sizedBox.height, 0);
+    expect(
+      find.descendant(
+        of: find.byType(PendingPromptPanel),
+        matching: find.byType(CarbonButton),
+      ),
+      findsNothing,
+    );
+    final box = tester.getSize(find.byType(PendingPromptPanel));
+    expect(box, Size.zero);
   });
 
   group('permission', () {
-    testWidgets('shows PERMISSION label, title, reason, and ordered buttons', (
+    testWidgets('shows Permission label, title, reason, and ordered buttons', (
       tester,
     ) async {
       final request = _permission();
@@ -89,7 +110,7 @@ void main() {
         ),
       );
 
-      expect(find.text('PERMISSION'), findsOneWidget);
+      expect(find.text('Permission'), findsOneWidget);
       expect(find.text('Run rm -rf?'), findsOneWidget);
       expect(find.text('Cleans build output'), findsOneWidget);
 
@@ -101,6 +122,65 @@ void main() {
       for (var i = 1; i < positions.length; i++) {
         expect(positions[i], greaterThan(positions[i - 1]));
       }
+    });
+
+    testWidgets('maps option kinds to Carbon button kinds', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [_permission()],
+            questions: const [],
+            onPermission: (req, opt) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      expect(_buttonWidget(tester, 'Allow once').kind, CarbonButtonKind.primary);
+      expect(
+        _buttonWidget(tester, 'Allow always').kind,
+        CarbonButtonKind.tertiary,
+      );
+      expect(
+        _buttonWidget(tester, 'Reject').kind,
+        CarbonButtonKind.dangerTertiary,
+      );
+    });
+
+    testWidgets('options arriving out of order are still sorted', (
+      tester,
+    ) async {
+      final request = _permission(
+        options: const [
+          PermissionOption(optionId: 'no', label: 'Reject', kind: 'reject'),
+          PermissionOption(
+            optionId: 'always',
+            label: 'Allow always',
+            kind: 'allow_always',
+          ),
+          PermissionOption(
+            optionId: 'once',
+            label: 'Allow once',
+            kind: 'allow_once',
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [request],
+            questions: const [],
+            onPermission: (req, opt) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      expect(
+        tester.getTopLeft(find.text('Allow once')).dx,
+        lessThan(tester.getTopLeft(find.text('Reject')).dx),
+      );
+      expect(_buttonWidget(tester, 'Allow once').kind, CarbonButtonKind.primary);
     });
 
     testWidgets('tapping a button fires onPermission with the optionId', (
@@ -150,10 +230,97 @@ void main() {
       expect(find.text('First'), findsOneWidget);
       expect(find.text('Second'), findsNothing);
     });
+
+    testWidgets('a single prompt shows no count', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [_permission()],
+            questions: const [],
+            onPermission: (req, opt) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      expect(find.textContaining(' of '), findsNothing);
+    });
+
+    testWidgets('count spans permissions and questions', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [_permission()],
+            questions: [_question()],
+            onPermission: (req, opt) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      expect(find.text('1 of 2'), findsOneWidget);
+      expect(find.text('Permission'), findsOneWidget);
+      expect(find.text('Question'), findsNothing);
+    });
+
+    testWidgets('desktop lays buttons in a row, touch stacks them full width', (
+      tester,
+    ) async {
+      Widget panel(CarbonDensity density) => _wrap(
+        PendingPromptPanel(
+          permissions: [_permission()],
+          questions: const [],
+          onPermission: (req, opt) {},
+          onQuestion: (req, opt) {},
+        ),
+        density: density,
+      );
+
+      await tester.pumpWidget(panel(CarbonDensity.compact));
+      expect(
+        tester.getTopLeft(_button('Allow once')).dy,
+        tester.getTopLeft(_button('Reject')).dy,
+      );
+
+      await tester.pumpWidget(panel(CarbonDensity.touch));
+      await tester.pump();
+      expect(
+        tester.getTopLeft(_button('Reject')).dy,
+        greaterThan(tester.getTopLeft(_button('Allow once')).dy),
+      );
+      expect(
+        tester.getSize(_button('Allow once')).width,
+        tester.getSize(find.byType(PendingPromptPanel)).width -
+            2 * CarbonSpacing.spacing05,
+      );
+    });
+
+    testWidgets('a narrow desktop pane also stacks the buttons', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          SizedBox(
+            width: 360,
+            child: PendingPromptPanel(
+              permissions: [_permission()],
+              questions: const [],
+              onPermission: (req, opt) {},
+              onQuestion: (req, opt) {},
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        tester.getTopLeft(_button('Reject')).dy,
+        greaterThan(tester.getTopLeft(_button('Allow once')).dy),
+      );
+    });
   });
 
   group('question', () {
-    testWidgets('text question with isSecret obscures the field', (
+    testWidgets('text question with isSecret uses the password field', (
       tester,
     ) async {
       final question = _question(kind: 'text', isSecret: true);
@@ -168,9 +335,65 @@ void main() {
         ),
       );
 
-      expect(find.text('QUESTION'), findsOneWidget);
-      final field = tester.widget<AbTextField>(find.byType(AbTextField));
-      expect(field.obscureText, isTrue);
+      expect(find.text('Question'), findsOneWidget);
+      final field = tester.widget<CarbonTextInput>(
+        find.byType(CarbonTextInput),
+      );
+      expect(field.variant, CarbonTextInputVariant.password);
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: find.byType(CarbonTextInput),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .obscureText,
+        isTrue,
+      );
+    });
+
+    testWidgets('text question submits trimmed text from Answer and Enter', (
+      tester,
+    ) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final question = _question();
+      final answers = <Object>[];
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: const [],
+            questions: [question],
+            inputFocusNode: focus,
+            onPermission: (req, opt) {},
+            onQuestion: (q, answer) => answers.add(answer),
+          ),
+        ),
+      );
+
+      expect(
+        tester.widget<CarbonTextInput>(find.byType(CarbonTextInput)).variant,
+        CarbonTextInputVariant.text,
+      );
+      expect(_buttonWidget(tester, 'Answer').kind, CarbonButtonKind.primary);
+
+      // Empty input is not an answer.
+      await tester.tap(_button('Answer'));
+      await tester.pump();
+      expect(answers, isEmpty);
+
+      await tester.enterText(find.byType(EditableText), '  Ada  ');
+      await tester.tap(_button('Answer'));
+      await tester.pump();
+      expect(answers, ['Ada']);
+
+      focus.requestFocus();
+      await tester.pump();
+      expect(focus.hasFocus, isTrue);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(answers, ['Ada', 'Ada']);
     });
 
     testWidgets('single_select fires onQuestion(q, optionId) on tap', (
@@ -198,6 +421,9 @@ void main() {
           ),
         ),
       );
+
+      expect(_buttonWidget(tester, 'Yes').kind, CarbonButtonKind.tertiary);
+      expect(_buttonWidget(tester, 'No').kind, CarbonButtonKind.tertiary);
 
       await tester.tap(find.text('Yes'));
       await tester.pump();
@@ -228,7 +454,7 @@ void main() {
 
         // Ask, pick Alpha.
         await tester.pumpWidget(panel([multi]));
-        await tester.tap(find.text('ALPHA'));
+        await tester.tap(find.text('Alpha'));
         await tester.pump();
 
         // Resolve (question leaves the pending list), then re-ask the same id.
@@ -246,7 +472,7 @@ void main() {
     );
 
     testWidgets(
-      'multi_select toggles chips then Submit fires onQuestion with a List<String>',
+      'multi_select toggles checkboxes then Submit fires onQuestion with a List<String>',
       (tester) async {
         final question = _question(
           kind: 'multi_select',
@@ -272,11 +498,20 @@ void main() {
           ),
         );
 
-        // AbChip.toggle renders its label uppercased (mono chrome).
-        await tester.tap(find.text('ALPHA'));
+        expect(find.byType(CarbonCheckbox), findsNWidgets(3));
+        expect(_buttonWidget(tester, 'Submit').kind, CarbonButtonKind.primary);
+
+        await tester.tap(find.text('Alpha'));
         await tester.pump();
-        await tester.tap(find.text('GAMMA'));
+        await tester.tap(find.text('Gamma'));
         await tester.pump();
+
+        final boxes = tester
+            .widgetList<CarbonCheckbox>(find.byType(CarbonCheckbox))
+            .map((c) => c.value)
+            .toList();
+        expect(boxes, [true, false, true]);
+
         await tester.tap(find.text('Submit'));
         await tester.pump();
 

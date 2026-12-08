@@ -1,72 +1,53 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_progress_rule.dart';
 import 'attach_progress.dart';
 
-/// The in-flight attach readout, shaped as a twin of `SendToAgentButton` so the
-/// terminal's floating overlays read as one family.
+/// The in-flight attach readout, shaped as a twin of `CarbonSendToAgentButton`
+/// so the terminal's floating overlays read as one family.
 ///
 /// [IgnorePointer] by construction: it floats over live terminal text, and a
 /// tap target there would compete with drag-selection for the same pixels.
+///
+/// Reads the Carbon theme, so it must sit under an `AbCarbonScope`.
 class TerminalUploadStrip extends StatelessWidget {
   const TerminalUploadStrip({super.key, required this.progress});
 
   final AttachProgress progress;
 
-  /// Wide enough for a typical file name at [AbTokens.fontXs] without letting
-  /// a long one push the strip across the terminal it overlays.
+  /// Wide enough for a typical file name without letting a long one push the
+  /// strip across the terminal it overlays.
   static const double _width = 176;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.antgrid;
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
     final done = progress.phase == AttachPhase.done;
-    final tint = done ? p.success : p.accent;
     return IgnorePointer(
       child: Container(
         width: _width,
         padding: const EdgeInsets.symmetric(
-          horizontal: AbTokens.space10,
-          vertical: AbTokens.space6,
+          horizontal: CarbonSpacing.spacing04,
+          vertical: CarbonSpacing.spacing03,
         ),
+        // A plain plate rather than a tinted one: it floats over code, and the
+        // phase is carried by the bar and its status glyph.
         decoration: BoxDecoration(
-          color: p.bgElevated,
-          borderRadius: AbTokens.borderRadius5,
-          border: Border.all(color: tint.withValues(alpha: 0.3)),
+          color: colors.background,
+          border: Border.all(color: theme.borderSubtle(0)),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                AbIcon(
-                  done ? AbIcons.check : AbIcons.upload,
-                  size: 12,
-                  color: tint,
-                ),
-                const SizedBox(width: AbTokens.space4),
-                Expanded(
-                  child: Text(
-                    progress.statusFirstLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    // Mono: the label names a file that becomes a path.
-                    style: AbTokens.monoStyle(
-                      fontSize: AbTokens.fontXs,
-                      color: p.textSecondary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AbTokens.space6),
-            AbProgressRule(fraction: done ? 1.0 : progress.fraction),
-          ],
+        // The unknown-length steps rest as a static band: a sweep on a readout
+        // that floats over the terminal would be a constant distraction for as
+        // long as the bridge takes to confirm.
+        child: CarbonProgressBar(
+          size: CarbonProgressBarSize.small,
+          label: progress.statusFirstLabel,
+          value: progress.fraction,
+          animateIndeterminate: false,
+          status: done
+              ? CarbonProgressBarStatus.finished
+              : CarbonProgressBarStatus.active,
         ),
       ),
     );

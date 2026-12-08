@@ -20,6 +20,7 @@ import { resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { ensureDartMcp } from "./ensure-dart-mcp";
+import { DEV_CONPTY_DIR, stageConpty } from "./fetch-conpty";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const LICENSE_ENV = resolve(ROOT, "web/.env");
@@ -225,6 +226,17 @@ async function main() {
   // --- Agent tooling: Dart MCP server ---
   console.log("\nRegistering the Dart MCP server for coding agents...");
   ensureDartMcp(ROOT);
+
+  // --- Windows: redistributable ConPTY for the bridge's terminals ---
+  if (process.platform === "win32") {
+    console.log("\nFetching ConPTY (conpty.dll + OpenConsole.exe) for bridge terminals...");
+    try {
+      await stageConpty(DEV_CONPTY_DIR, (l) => console.log(`  ${l}`));
+    } catch (err) {
+      // Optional: terminals still work on the built-in console host; only Indic text in full-screen programs degrades.
+      console.warn(`  ConPTY fetch failed (${err instanceof Error ? err.message : String(err)}); rerun setup to retry.`);
+    }
+  }
 
   console.log("\n=== Done ===\n");
   console.log("Run the stack:");

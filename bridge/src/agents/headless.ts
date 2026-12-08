@@ -472,7 +472,7 @@ function makeScratchHome(vars?: string[]):
  *
  * Bun.spawn's `env` REPLACES rather than merges, so this starts from the
  * bridge's own environment — the agent's auth lives there and PATH with it —
- * and edits two things out:
+ * and edits three things out:
  *
  *   - the inherited TLS/proxy overrides every other agent spawn in the tree
  *     strips, because one inherited from the bridge's launcher breaks the
@@ -486,9 +486,13 @@ function makeScratchHome(vars?: string[]):
  *     those resolve the port from `$ANTGRID_DIR/api.port` when the env is
  *     absent, so a call made inside a project that has them still fires one
  *     (`antgrid-agents/assets/hooks/on-stop`).
+ *   - PWD, the bridge's own launch folder whenever a shell started it. Kilo's
+ *     `run` takes its project from `$PWD` before the spawn cwd, so an inherited
+ *     one names the wrong project: its config and instructions load and the
+ *     model the naming probe resolved for this project is not the one used.
  */
 function headlessEnv(overrides?: Record<string, string>): Record<string, string> {
-  const { ANTGRID_TERMINAL_ID: _drop, ...inherited } = process.env;
+  const { ANTGRID_TERMINAL_ID: _drop, PWD: _pwd, ...inherited } = process.env;
   const env = stripInheritedCertOverrides(stripParentClaudeSession(inherited) as Record<string, string>);
   return overrides ? { ...env, ...overrides } : env;
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:antgrid/util/ab_log.dart';
 import 'package:antgrid/util/external_url.dart';
 import 'package:antgrid/widgets/terminal_hyperlink_sheet.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -155,7 +156,7 @@ void main() {
       late BuildContext captured;
       await tester.pumpWidget(
         MaterialApp(
-          builder: abToastHostBuilder,
+          builder: appToastHostBuilder,
           home: Scaffold(
             body: Builder(
               builder: (context) {
@@ -386,11 +387,24 @@ void main() {
   });
 
   group('showTerminalHyperlinkSheet', () {
-    Future<Future<bool>> open(WidgetTester tester, Uri target) async {
+    // Fixed pumps, not pumpAndSettle: the modal's transition is
+    // CarbonMotion.moderate02, well inside 600ms, and settling would wait on
+    // whatever else ticks.
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    Future<Future<bool>> open(
+      WidgetTester tester,
+      Uri target, {
+      Brightness brightness = Brightness.light,
+    }) async {
       late Future<bool> answer;
       await tester.pumpWidget(
         MaterialApp(
-          builder: abToastHostBuilder,
+          theme: ThemeData(brightness: brightness),
+          builder: appToastHostBuilder,
           home: Scaffold(
             body: Builder(
               builder: (context) => ElevatedButton(
@@ -403,7 +417,7 @@ void main() {
         ),
       );
       await tester.tap(find.text('go'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       return answer;
     }
 
@@ -415,6 +429,7 @@ void main() {
         Uri.parse('https://github.com@evil.example/antgrid/pull/13'),
       );
 
+      expect(find.text('Open link'), findsOneWidget);
       // The host alone, not merely present somewhere inside the URI: a
       // userinfo prefix is exactly what goes unread when it is not separated.
       expect(find.text('evil.example'), findsOneWidget);
@@ -424,7 +439,7 @@ void main() {
       );
 
       await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(await answer, isFalse);
     });
 
@@ -433,15 +448,59 @@ void main() {
 
       var answer = await open(tester, target);
       await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(await answer, isTrue);
 
-      // Dismissing the sheet must read as "no" -- a null from the route would
+      // Dismissing the modal must read as "no" -- a null from the route would
       // otherwise be one `!` away from launching what the user backed out of.
       answer = await open(tester, target);
       await tester.tapAt(const Offset(400, 20));
-      await tester.pumpAndSettle();
+      await settle(tester);
       expect(await answer, isFalse);
+    });
+
+    // The caller has no Carbon scope, so anything the route inherits from it
+    // would be a stray Antgrid widget or the fallback theme.
+    testWidgets('renders on Carbon alone, whoever opened it', (tester) async {
+      await open(tester, Uri.parse('https://example.com/a'));
+
+      final body = find.byKey(terminalHyperlinkConfirmBodyKey);
+      expect(body, findsOneWidget);
+      final stray = <String>[];
+      tester.element(body).visitAncestorElements((e) {
+        if (e.widget is Navigator) return false;
+        final name = e.widget.runtimeType.toString();
+        if (RegExp(r'^Ab[A-Z]').hasMatch(name) && name != 'AbCarbonScope') {
+          stray.add(name);
+        }
+        if (name == 'Tooltip' || name == 'Material') stray.add(name);
+        return true;
+      });
+      expect(stray, isEmpty);
+      expect(
+        find.descendant(
+          of: find.byType(CarbonModal),
+          matching: find.byType(Tooltip),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('is Gray 100 under a dark palette', (tester) async {
+      await open(
+        tester,
+        Uri.parse('https://example.com/a'),
+        brightness: Brightness.dark,
+      );
+
+      final theme = CarbonTheme.of(
+        tester.element(find.byKey(terminalHyperlinkConfirmBodyKey)),
+      );
+      final dark = CarbonThemeData.forBrightness(Brightness.dark);
+      final light = CarbonThemeData.forBrightness(Brightness.light);
+      expect(theme.brightness, Brightness.dark);
+      expect(theme.colors.background, dark.colors.background);
+      expect(theme.colors.background, isNot(light.colors.background));
     });
   });
 }

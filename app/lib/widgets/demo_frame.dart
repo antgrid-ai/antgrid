@@ -1,19 +1,14 @@
 import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter/material.dart' show Theme;
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
-import '../design/ab_colors.dart';
-import '../design/ab_icons.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_icon.dart';
-import '../design/widgets/ab_inline_banner.dart';
-import '../design/widgets/ab_window_controls.dart';
+import '../design/ab_carbon.dart';
 import '../providers/demo_mode.dart';
 import '../utils/platform_utils.dart';
 import '../window/window_capabilities.dart';
+import 'carbon_window_controls.dart';
 import 'window_title_bar.dart';
 
 /// Whether the strip may render at all.
@@ -79,7 +74,7 @@ class DemoFrame extends ConsumerWidget {
           if (showTitleBar)
             WindowTitleBar(
               child: narrow
-                  ? const Row(children: [Spacer(), AbWindowControls()])
+                  ? const Row(children: [Spacer(), CarbonWindowControls()])
                   : const WindowTitleBarContents(),
             ),
           if (showBanner) const SafeArea(bottom: false, child: _DemoBanner()),
@@ -107,23 +102,13 @@ class _DemoBanner extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final colors = context.antgrid;
-    return DefaultTextStyle(
-      // Above every route the ambient style is WidgetsApp's red-on-yellow error
-      // style, which `Text.style` merges with rather than replaces.
-      style: Theme.of(context).textTheme.bodyMedium ?? const TextStyle(),
-      child: AbInlineBanner(
-        text: 'Sample project. Connect your computer to work on your own code.',
-        color: colors.accent,
-        trailing: AbButton(
+    return AbCarbonScope(
+      child: CarbonNotification(
+        subtitle:
+            'Sample project. Connect your computer to work on your own code.',
+        action: CarbonNotificationAction(
           label: 'Exit sample',
-          compact: true,
-          leading: AbIcon(
-            AbIcons.close,
-            size: AbTokens.iconButtonGlyph,
-            color: colors.textSecondary,
-          ),
-          onTap: () => exitDemoMode(ref.container),
+          onPressed: () => exitDemoMode(ref.container),
         ),
       ),
     );

@@ -5,7 +5,6 @@
 // state and let the drain apply it.
 import 'dart:async';
 
-import 'package:antgrid/design/widgets/ab_toast.dart';
 import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/pending_nav.dart';
 import 'package:antgrid/models/session_target.dart';
@@ -15,6 +14,7 @@ import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/surfaced_notifications.dart';
 import 'package:antgrid/providers/visible_surface.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show Size;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -109,11 +109,10 @@ void main() {
         });
         addTearDown(sub.close);
 
-        final toast = tester.widget<AbToast>(find.byType(AbToast));
-        expect(toast.actionLabel, isNull);
-        expect(toast.onTap, isNotNull);
+        expect(find.byType(CarbonToast), findsOneWidget);
+        expect(find.text('Open'), findsOneWidget);
 
-        await tester.tap(find.byType(AbToast));
+        await tester.tap(find.text('Open'));
         await _settle(tester);
 
         expect(container.read(activeSessionIdProvider), _escalation.terminalId);
@@ -128,7 +127,7 @@ void main() {
         expect(container.read(pendingActiveSessionIdProvider), isNull);
 
         // The tap itself dismissed the toast — nothing left to outlive.
-        expect(find.byType(AbToast), findsNothing);
+        expect(find.byType(CarbonToast), findsNothing);
       },
     );
   });
@@ -158,14 +157,14 @@ void main() {
     await _withShell(tester, controller.stream, (container) async {
       controller.add((entryId: _entryId, message: _escalation));
       await _settle(tester);
-      await tester.tap(find.byType(AbToast));
+      await tester.tap(find.text('Open'));
       await _settle(tester);
       expect(container.read(activeSessionIdProvider), 'session-9');
       container.read(activeSessionIdProvider.notifier).set(null);
 
       controller.add((entryId: _entryId, message: second));
       await _settle(tester);
-      await tester.tap(find.byType(AbToast));
+      await tester.tap(find.text('Open'));
       await _settle(tester);
 
       expect(container.read(activeSessionIdProvider), 'session-9');
@@ -189,14 +188,13 @@ void main() {
     await _withShell(tester, Stream.value((entryId: '  ', message: blank)), (
       container,
     ) async {
-      final toast = tester.widget<AbToast>(find.byType(AbToast));
-      expect(toast.actionLabel, isNull);
-      expect(toast.onTap, isNull);
+      expect(find.byType(CarbonToast), findsOneWidget);
+      expect(find.text('Open'), findsNothing);
 
-      // The plain toast keeps `showAbToastOverlay`'s 4s default; only the
+      // The plain toast keeps `showAppToastOverlay`'s 4s default; only the
       // actionable one is held open long enough to be reached for.
       await tester.pump(const Duration(seconds: 5));
-      expect(find.byType(AbToast), findsNothing);
+      expect(find.byType(CarbonToast), findsNothing);
     });
   });
 
@@ -217,7 +215,7 @@ void main() {
       controller.add((entryId: _entryId, message: _escalation));
       await _settle(tester);
 
-      expect(find.byType(AbToast), findsNothing);
+      expect(find.byType(CarbonToast), findsNothing);
     });
   });
 }

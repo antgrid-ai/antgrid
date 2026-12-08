@@ -5,9 +5,7 @@ import 'package:antgrid/design/ab_icons.dart';
 import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/design/widgets/ab_icon_button.dart';
-import 'package:antgrid/design/widgets/ab_list_row.dart';
 import 'package:antgrid/design/widgets/ab_tap_target.dart';
-import 'package:antgrid/design/widgets/ab_toolbar.dart';
 
 import 'test_harness.dart';
 
@@ -121,46 +119,39 @@ void main() {
   });
 
   group('AbCompactTapTargets', () {
-    // A `sm` list row carrying trailing icon buttons — the drawer/session-row
-    // shape. Its height must come from its density, not from the buttons.
+    // Trailing icon buttons in a compact row: the row owns the height, so the
+    // buttons may widen for a thumb but must not raise it.
     Future<void> pumpRow(WidgetTester tester) => pumpAntgrid(
       tester,
-      SizedBox(
-        width: 300,
-        child: AbListRow(
-          title: const Text('project-name'),
-          trailing: Row(
+      Align(
+        child: AbCompactTapTargets(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               AbIconButton(icon: AbIcons.add, onTap: () {}),
               AbIconButton(icon: AbIcons.trash, onTap: () {}),
             ],
           ),
-          density: AbRowDensity.sm,
-          horizontalPadding: 0,
-          onTap: () {},
         ),
       ),
     );
 
-    testWidgets(
-      'mobile: trailing buttons keep the 44px width but do not raise the row',
-      (tester) async {
-        await pumpRow(tester);
-
-        final button = tester.getSize(find.byType(AbIconButton).first);
-        expect(button.width, greaterThanOrEqualTo(AbTokens.tapTargetMin));
-        expect(button.height, AbTokens.iconButtonBox);
-
-        // 24px content + 2 * space6 — the density's own height.
-        expect(tester.getSize(find.byType(AbListRow)).height, 36);
-      },
-      variant: _mobile,
-    );
-
-    testWidgets('desktop: row height unchanged by the scope', (tester) async {
+    testWidgets('mobile: trailing buttons keep the 44px width, not the height', (
+      tester,
+    ) async {
       await pumpRow(tester);
-      expect(tester.getSize(find.byType(AbListRow)).height, 36);
+
+      final button = tester.getSize(find.byType(AbIconButton).first);
+      expect(button.width, greaterThanOrEqualTo(AbTokens.tapTargetMin));
+      expect(button.height, AbTokens.iconButtonBox);
+    }, variant: _mobile);
+
+    testWidgets('desktop: buttons stay at the visual box', (tester) async {
+      await pumpRow(tester);
+      expect(
+        tester.getSize(find.byType(AbIconButton).first),
+        const Size.square(AbTokens.iconButtonBox),
+      );
     }, variant: _desktop);
   });
 
@@ -187,12 +178,10 @@ void main() {
         await pumpScaled(
           tester,
           scale,
-          AbListRow(
-            title: const Text('project-name'),
-            trailing: AbIconButton(icon: AbIcons.trash, onTap: () {}),
-            density: AbRowDensity.sm,
-            horizontalPadding: 0,
-            onTap: () {},
+          Align(
+            child: AbCompactTapTargets(
+              child: AbIconButton(icon: AbIcons.trash, onTap: () {}),
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -229,29 +218,5 @@ void main() {
       variant: _mobile,
     );
 
-    testWidgets(
-      'a narrow panel toolbar ellipsizes rather than overflowing at 2.0',
-      (tester) async {
-        await pumpScaled(
-          tester,
-          2.0,
-          AbToolbar.panel(
-            title: 'EXPLORER',
-            actions: [
-              for (final i in [
-                AbIcons.refresh,
-                AbIcons.search,
-                AbIcons.add,
-                AbIcons.close,
-              ])
-                AbIconButton(icon: i, onTap: () {}),
-            ],
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-      },
-      variant: _mobile,
-    );
   });
 }

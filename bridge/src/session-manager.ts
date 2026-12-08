@@ -2901,6 +2901,7 @@ export class SessionManager {
             : undefined,
           gracefulAsk: runtimeSpec?.gracefulExit,
           startupPrompts: runtimeSpec?.startupPrompts,
+          submitGapMs: runtimeSpec?.submitGapMs?.[process.platform],
         });
         const deliver = async () => {
           const terminal = {

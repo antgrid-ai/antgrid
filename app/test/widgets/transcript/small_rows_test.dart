@@ -1,18 +1,23 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/widgets/ab_icon.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/rows/compaction_divider.dart';
 import 'package:antgrid/widgets/transcript/rows/error_banner.dart';
 import 'package:antgrid/widgets/transcript/rows/prompt_marker_row.dart';
 import 'package:antgrid/widgets/transcript/rows/subtask_row.dart';
 import 'package:antgrid/widgets/transcript/rows/unknown_row.dart';
+import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
 import 'package:antgrid/widgets/agent_error_presentation.dart';
 
 Future<void> _pump(WidgetTester tester, Widget child) {
-  return tester.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+  return tester.pumpWidget(MaterialApp(home: Scaffold(body: AbCarbonScope(child: child))));
 }
+
+CarbonNotification _notification(WidgetTester tester) =>
+    tester.widget<CarbonNotification>(find.byType(CarbonNotification));
 
 void main() {
   group('ErrorBanner', () {
@@ -46,9 +51,10 @@ void main() {
       );
       await _pump(tester, ErrorBanner(data: data, onDismiss: () {}));
 
-      expect(find.text('CONNECTION INTERRUPTED'), findsOneWidget);
-      expect(find.text('OPENAI'), findsOneWidget);
-      expect(find.text('connection lost'), findsOneWidget);
+      final n = _notification(tester);
+      expect(n.kind, CarbonNotificationKind.error);
+      expect(n.title, 'Connection interrupted · OpenAI');
+      expect(n.subtitle, 'connection lost');
       expect(find.textContaining('try again'), findsNothing);
     });
 
@@ -66,7 +72,10 @@ void main() {
       );
       await _pump(tester, ErrorBanner(data: data, onDismiss: () {}));
 
-      expect(find.text('Try again in 30 seconds.'), findsOneWidget);
+      expect(
+        _notification(tester).subtitle,
+        'connection lost\nTry again in 30 seconds.',
+      );
       expect(find.textContaining('retryable'), findsNothing);
     });
 
@@ -83,10 +92,13 @@ void main() {
       );
       await _pump(tester, ErrorBanner(data: data, onDismiss: () {}));
 
-      expect(find.text('You can try again.'), findsOneWidget);
+      expect(
+        _notification(tester).subtitle,
+        'connection lost\nYou can try again.',
+      );
     });
 
-    testWidgets('an empty provider message does not add a detail row', (
+    testWidgets('an empty provider message leaves the subtitle off', (
       tester,
     ) async {
       final data = ErrorRowData(
@@ -99,11 +111,12 @@ void main() {
       );
       await _pump(tester, ErrorBanner(data: data, onDismiss: () {}));
 
-      expect(find.text('SIGN-IN REQUIRED'), findsOneWidget);
-      expect(find.text(''), findsNothing);
+      final n = _notification(tester);
+      expect(n.title, 'Sign-in required');
+      expect(n.subtitle, isNull);
     });
 
-    testWidgets('onDismiss fires when the close icon button is tapped', (
+    testWidgets('onDismiss fires when the close button is tapped', (
       tester,
     ) async {
       var dismissed = false;
@@ -120,7 +133,12 @@ void main() {
         ErrorBanner(data: data, onDismiss: () => dismissed = true),
       );
 
-      await tester.tap(find.byType(GestureDetector).first);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CarbonNotification),
+          matching: find.byType(CarbonButton),
+        ),
+      );
       await tester.pump();
 
       expect(dismissed, isTrue);
@@ -134,12 +152,12 @@ void main() {
       );
       await _pump(tester, CompactionDivider(data: data));
 
-      expect(find.text('context compacted'), findsOneWidget);
+      expect(find.text('Context compacted'), findsOneWidget);
     });
   });
 
   group('SubtaskRow', () {
-    testWidgets('shows agent name and a status glyph', (tester) async {
+    testWidgets('shows agent name and a status icon', (tester) async {
       final data = SubtaskRowData(
         const AgentItem(
           itemId: 'i1',
@@ -151,7 +169,20 @@ void main() {
       await _pump(tester, SubtaskRow(data: data));
 
       expect(find.text('reviewer'), findsOneWidget);
-      expect(find.byWidgetPredicate((w) => w is AbIcon), findsWidgets);
+      expect(
+        tester
+            .widget<TranscriptStatusIcon>(find.byType(TranscriptStatusIcon))
+            .status,
+        'completed',
+      );
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is CarbonIconIndicator &&
+              w.kind == CarbonIconIndicatorKind.succeeded,
+        ),
+        findsOneWidget,
+      );
     });
   });
 
@@ -160,7 +191,15 @@ void main() {
       const data = PromptMarkerRowData(id: 'p1', isPermission: true);
       await _pump(tester, const PromptMarkerRow(data: data));
 
-      expect(find.text('⧖ waiting for approval'), findsOneWidget);
+      expect(find.text('Waiting for your approval'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is CarbonIconIndicator &&
+              w.kind == CarbonIconIndicatorKind.cautionMinor,
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('shows waiting for an answer when not isPermission', (
@@ -169,7 +208,7 @@ void main() {
       const data = PromptMarkerRowData(id: 'q1', isPermission: false);
       await _pump(tester, const PromptMarkerRow(data: data));
 
-      expect(find.text('⧖ waiting for an answer'), findsOneWidget);
+      expect(find.text('Waiting for your answer'), findsOneWidget);
     });
   });
 

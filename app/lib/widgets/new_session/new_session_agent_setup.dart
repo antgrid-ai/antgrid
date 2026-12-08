@@ -1,11 +1,7 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../design/ab_colors.dart';
-import '../../design/ab_tokens.dart';
-import '../../design/widgets/ab_button.dart';
-import '../../design/widgets/ab_tap_target.dart';
-import '../../design/widgets/ab_text_field.dart';
 import '../../providers/agent_setup.dart';
 import '../../providers/new_session_picker.dart';
 import '../agent_setup.dart';
@@ -56,97 +52,91 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
         source?.machineUuid == null;
     final checking =
         tools.isLoading || (!tools.hasError && tools.value == null);
-    final p = context.antgrid;
+    final t = CarbonTheme.of(context);
+    const gap = SizedBox(height: CarbonSpacing.spacing04);
+    // The composer's own frame, so the canvas keeps one shape when the
+    // composer takes this panel's place.
     return Container(
       key: const Key('new-session-agent-setup'),
-      padding: const EdgeInsets.all(AbTokens.space16),
       decoration: BoxDecoration(
-        color: p.bgSurface,
-        border: Border.all(color: p.borderDefault),
-        borderRadius: AbTokens.borderRadius8,
+        color: t.layer(1),
+        border: Border.all(color: t.borderSubtle(1)),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            noComputer
-                ? 'Connect a computer to start coding'
-                : tools.hasError
-                ? 'Couldn’t check coding agents'
-                : checking
-                ? 'Checking coding agents'
-                : 'Set up an agent to start coding',
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontMd,
-              fontWeight: FontWeight.w600,
-              color: p.textPrimary,
-            ),
-          ),
-          const SizedBox(height: AbTokens.space12),
-          const EnvironmentChip(),
-          const SizedBox(height: AbTokens.space12),
-          if (noComputer)
+      padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+      child: CarbonLayer(
+        level: 2,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Text(
-              'Install Antgrid on your computer, sign in with the same account, '
-              'and turn on Remote. Then select it here.',
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontSm,
-                color: p.textSecondary,
+              noComputer
+                  ? 'Connect a computer to start coding'
+                  : tools.hasError
+                  ? 'Couldn’t check coding agents'
+                  : checking
+                  ? 'Checking coding agents'
+                  : 'Set up an agent to start coding',
+              style: t.typography.heading.copyWith(
+                color: t.colors.textPrimary,
               ),
-            )
-          else ...[
-            AgentSetupHelp(
-              key: ValueKey(machine.uuid),
-              tools: tools,
-              showComputerChoice: false,
-              compactButtons: false,
-              buttonPadding: const EdgeInsets.all(AbTokens.space8),
             ),
-            SizedBox(
-              height: AbTapTarget.wrapRunSpacing(context, AbTokens.space8),
-            ),
-            AbButton(
-              padding: const EdgeInsets.all(AbTokens.space8),
-              label: _customExpanded
-                  ? 'Cancel custom command'
-                  : 'Advanced: Use a custom command',
-              wrapLabel: true,
-              onTap: () => setState(() => _customExpanded = !_customExpanded),
-            ),
-            if (_customExpanded) ...[
-              const SizedBox(height: AbTokens.space12),
+            gap,
+            const EnvironmentDropdown(),
+            gap,
+            if (noComputer)
               Text(
-                'Enter the command for an agent installed on ${machine.label}.',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: p.textSecondary,
+                'Install Antgrid on your computer, sign in with the same account, '
+                'and turn on Remote. Then select it here.',
+                style: t.typography.body.copyWith(
+                  color: t.colors.textSecondary,
                 ),
+              )
+            else ...[
+              AgentSetupHelp(
+                key: ValueKey(machine.uuid),
+                tools: tools,
+                showComputerChoice: false,
+                compactButtons: false,
               ),
-              const SizedBox(height: AbTokens.space8),
-              Semantics(
-                label: 'Custom agent command',
-                child: AbTextField(
+              const SizedBox(height: CarbonSpacing.spacing03),
+              CarbonLink(
+                label: _customExpanded
+                    ? 'Cancel custom command'
+                    : 'Advanced: Use a custom command',
+                button: true,
+                expanded: _customExpanded,
+                onPressed: () =>
+                    setState(() => _customExpanded = !_customExpanded),
+              ),
+              if (_customExpanded) ...[
+                gap,
+                CarbonTextInput(
                   key: const Key('new-session-setup-command'),
                   controller: _command,
-                  hintText: 'Agent command or executable path',
+                  label: 'Custom agent command',
+                  placeholder: 'Agent command or executable path',
+                  helperText:
+                      'Enter the command for an agent installed on ${machine.label}.',
                   autofocus: true,
                   autocorrect: false,
                   enableSuggestions: false,
                   onChanged: (_) => setState(() {}),
                   onSubmitted: (_) => _confirmCommand(),
                 ),
-              ),
-              const SizedBox(height: AbTokens.space8),
-              AbButton(
-                label: 'Use this command',
-                padding: const EdgeInsets.all(AbTokens.space8),
-                variant: AbButtonVariant.primary,
-                onTap: _command.text.trim().isEmpty ? null : _confirmCommand,
-              ),
+                gap,
+                // Secondary, not primary: the panel's primary is setup.
+                CarbonButton(
+                  label: 'Use this command',
+                  kind: CarbonButtonKind.secondary,
+                  onPressed: _command.text.trim().isEmpty
+                      ? null
+                      : _confirmCommand,
+                ),
+              ],
             ],
           ],
-        ],
+        ),
       ),
     );
   }

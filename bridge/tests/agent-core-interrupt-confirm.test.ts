@@ -14,8 +14,8 @@
 // would spawn the actual claude/codex CLI. A persisted transcript path is the
 // realistic case anyway: it survives restarts and is exactly what a resumed
 // session already carries before its first turn of this run.
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildAgentCore, type AgentCore } from "../src/agent-core";
@@ -23,6 +23,7 @@ import { MessageBus } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
 import { computeProjectId } from "../src/project-id";
 import type { InterruptConfirmDeps } from "../src/interrupt-confirm";
+import { SessionManager } from "../src/session-manager";
 
 let abDir: string;
 let prevAbDir: string | undefined;
@@ -131,7 +132,7 @@ async function boot(fake: ReturnType<typeof fakeInterruptDeps>, folder: string) 
   core.attachTransport(bus);
   core.onHandshakeComplete();
   await waitFor(() => sent.some((m) => m.type === "agent:status"), "the first agent:status");
-  return { bus, interrupted };
+  return { bus, sent, interrupted };
 }
 
 function makeFolder(): string {
@@ -170,6 +171,56 @@ test("Esc on claude with a marker appended after the key closes the turn", async
   })}\n`);
   await fake.ticks[0]!();
   expect(interrupted).toContain(id);
+});
+
+test("Esc at a question on a CLI without the Interrupt hook retires the question too", async () => {
+  // Claude before 2.1.337 fires no hook when a question is escaped; the marker
+  // below is all it leaves (shapes as 2.1.332 writes them). Closing only the
+  // work turn left the Handler's card and the push latch up.
+  const fake = fakeInterruptDeps();
+  const folder = makeFolder();
+  const id = crypto.randomUUID();
+  fake.files.set("/t.jsonl", "");
+  seedSession(abDir, folder, { id, tool: "claude-code", agentTranscriptPath: "/t.jsonl" });
+  // A seeded session has no live run, so its hook posts would read as stale.
+  const accepts = spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
+  try {
+    const { bus, sent, interrupted } = await boot(fake, folder);
+    const port = Number(readFileSync(join(abDir, "api.port"), "utf8").trim());
+    const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${port}${path}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const escalations = () => sent.filter((m): m is Extract<AbMessage, { type: "handler:status" }> => m.type === "handler:status")
+      .at(-1)?.sessions.find((x) => x.terminalId === id)?.escalations;
+    const permission = (nth: number) => ({
+      type: "permission_request", terminalId: id, promptTool: "AskUserQuestion", message: `Permission needed ${nth}`,
+    });
+
+    bus.dispatchInbound(createMessage("handler:configure", {
+      projectId: core!.projectId, terminalId: id, armed: true,
+    }), "control", "loopback");
+    await waitFor(() => escalations() !== undefined, "the armed slot");
+    await post("/handler-event", {
+      terminalId: id, agent: "claude", event: "question", promptId: "toolu_1",
+      promptTool: "AskUserQuestion", detail: "Which env?",
+    });
+    await waitFor(() => escalations()?.length === 1, "the question's escalation");
+    expect(await (await post("/notify", permission(1))).json()).toEqual({ ok: true, suppressed: true });
+
+    keystroke(bus, id, "\x1b");
+    await waitForTicks(fake, 1);
+    fake.files.set("/t.jsonl", [
+      { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_1", is_error: true, content: "The user doesn't want to proceed with this tool use." }] } },
+      { type: "user", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] } },
+    ].map((r) => `${JSON.stringify(r)}\n`).join(""));
+    await fake.ticks[0]!();
+
+    expect(interrupted).toContain(id);
+    await waitFor(() => escalations()?.length === 0, "the escalation retired");
+    expect(await (await post("/notify", permission(2))).json()).not.toEqual({ ok: true, suppressed: true });
+  } finally {
+    accepts.mockRestore();
+  }
 });
 
 test("Esc with nothing appended (a picker/dialog Esc) leaves the turn open after the window", async () => {

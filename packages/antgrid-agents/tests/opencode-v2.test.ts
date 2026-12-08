@@ -259,6 +259,33 @@ test("V2 store reads streamed parts in native order and redacts provider interna
   } finally { db.close(); }
 });
 
+// Shell rows as OpenCode 2.4.3 and 2.4.5 write them for a truncated result: no
+// outputPath, only the marker in the text. The output and file are invented.
+test("handoff names the file a truncated V2 shell result was saved to", () => {
+  const root = mkdtempSync(join(tmpdir(), "opencode-v2-shell-"));
+  const db = new Database(":memory:");
+  try {
+    const saved = [join(root, "sh_end.out"), join(root, "sh_cut.out")];
+    for (const file of saved) writeFileSync(file, "full output");
+    db.exec("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, time_created INTEGER, title TEXT); CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT); CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INTEGER, data TEXT)");
+    db.run("INSERT INTO session_v2 VALUES ('root', NULL, 1, 'title')");
+    db.run("INSERT INTO session_message VALUES ('user', 'root', 'user', 1, ?)", [JSON.stringify({ time: { created: 1 }, text: "question" })]);
+    db.run("INSERT INTO session_message VALUES ('answer', 'root', 'assistant', 2, ?)", [JSON.stringify({ time: { created: 2 }, model, agent: "build", content: [] })]);
+    const shell = (ordinal: number, text: string, truncated = true) => db.run("INSERT INTO session_part VALUES ('root', 'answer', ?, ?)", [ordinal, JSON.stringify({
+      type: "tool", id: `call_${ordinal}`, name: "shell", executed: true, time: { created: 2 },
+      state: { status: "completed", input: { command: "cat big.txt" }, content: [{ type: "text", text }], metadata: { status: "completed", truncated, exit: 0 } },
+    })]);
+    shell(0, `line 1\r\nline 9\n\n[showing lines 4-9 of 9; full output saved to ${saved[0]}]`);
+    shell(1, `line 1\r\nline 3\n\n[lines 4-6 of 9 cut (2 KB); full output saved to ${saved[1]}]\n\nline 7\r\nline 9`);
+    shell(2, `full output saved to ${saved[0]}]`, false);
+    const serialized = serializeOpencodeSession(db, "root", { includeKiloBoard: false })!;
+    expect(serialized.references.map((reference) => reference.path)).toEqual(saved);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 // OpenCode 2.2.6-2.3.0 rows: a completed compaction names in metadata.keepID the
 // oldest message it kept verbatim, and OpenCode still sends the model the kept
 // turns from keepID up to the compaction, not only the summary and later turns.

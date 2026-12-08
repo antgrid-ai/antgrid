@@ -24,7 +24,7 @@ name: Deploy — iOS (TestFlight)
 #
 # Know what that trades away: this is the ONLY workflow anywhere in the repo
 # that builds iOS. `flutter build ipa`, the CocoaPods resolve, the Xcode
-# archive, the iOS 26 SDK assertion and check-ghostty-ios-abi.sh run here and
+# archive, the iOS SDK assertion and check-ghostty-ios-abi.sh run here and
 # nowhere else, so a Podfile, Info.plist, entitlements or ghostty-vt bindings
 # change that breaks the archive is never seen on development at all: the
 # nightly builds main, so the break surfaces on the first cron after the merge
@@ -105,10 +105,11 @@ jobs:
     # needs.gate.outputs.go empty, which satisfies `!= 'false'`, so gating the
     # gate alone would still deploy.
     if: ${{ vars.RELEASE_REPO == 'true' && !cancelled() && needs.gate.outputs.go != 'false' }}
-    # macos-26 defaults to Xcode 26 / iOS 26 SDK. App Store Connect now hard-
-    # rejects anything built with an older SDK (ITMS-90725), and macos-15 still
-    # defaults to Xcode 16.4 (iOS 18.5 SDK) — so the runner label is load-bearing.
-    runs-on: macos-26
+    # The runner label picks the Xcode, and so the iOS SDK App Store Connect
+    # checks (ITMS-90725): from April 2027 it rejects anything older than the
+    # iOS 27 SDK. macos-26 / macos-latest stop at Xcode 26.x; Xcode 27 ships
+    # only on its own image, `xcode-27`.
+    runs-on: xcode-27
     timeout-minutes: 45
     # A build of main is a release build — it is what reaches TestFlight and
     # App Review — so it carries production's SENTRY_DSN, whether the nightly
@@ -129,16 +130,20 @@ jobs:
           ref: ${{ github.event_name == 'schedule' && 'main' || github.ref_name }}
 
       # Fail loudly if the runner's default Xcode ever regresses below the
-      # SDK App Store requires, instead of silently shipping a rejected build.
-      - name: Verify iOS 26 SDK
+      # SDK this job targets (see runs-on), instead of silently shipping a
+      # build App Store Connect will reject.
+      - name: Verify iOS SDK
         run: |
           set -euo pipefail
           xcodebuild -version
+          # `|| true`: under pipefail a no-match grep would abort the step here,
+          # before the ::error below can say why.
           SDK=$(xcodebuild -showsdks \
-            | grep -oiE 'iphoneos[0-9]+' | grep -oE '[0-9]+' | sort -n | tail -1)
+            | grep -oiE 'iphoneos[0-9]+' | grep -oE '[0-9]+' | sort -n | tail -1 || true)
           echo "Newest iOS SDK: $SDK"
-          if [ "${SDK:-0}" -lt 26 ]; then
-            echo "::error::iOS SDK $SDK < 26 — App Store requires the iOS 26 SDK (ITMS-90725)."
+          MIN_SDK=27
+          if [ "${SDK:-0}" -lt "$MIN_SDK" ]; then
+            echo "::error::iOS SDK $SDK < $MIN_SDK — App Store requires the iOS $MIN_SDK SDK (ITMS-90725)."
             exit 1
           fi
 
@@ -198,8 +203,9 @@ jobs:
       # signing would need xcodebuild's -allowProvisioningUpdates + API-key auth,
       # which `flutter build ipa` does not expose. (The archive step signs from
       # the committed DEVELOPMENT_TEAM in Runner.xcodeproj against this profile.)
-      # method `app-store` still works on Xcode 16 (deprecation notice in favor of
-      # `app-store-connect`); keep it for broad compatibility.
+      # `app-store-connect`, not the `app-store` spelling Xcode 15.3 deprecated:
+      # the runner pins a current Xcode, so there is no older one to stay
+      # compatible with.
       - name: Set up code signing
         env:
           CERT_B64: ${{ secrets.IOS_DIST_CERT_BASE64 }}
@@ -246,7 +252,7 @@ jobs:
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
           <dict>
-            <key>method</key><string>app-store</string>
+            <key>method</key><string>app-store-connect</string>
             <key>teamID</key><string>VK5VFQQ4P6</string>
             <key>signingStyle</key><string>manual</string>
             <key>signingCertificate</key><string>Apple Distribution</string>

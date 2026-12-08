@@ -1,21 +1,27 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_dialog_surface.dart';
-import '../design/widgets/ab_tap_target.dart';
 import '../providers/agent_setup.dart';
+import '../providers/new_session_picker.dart';
 import '../providers/ui_attention_providers.dart';
 import '../util/detached.dart';
 import '../util/external_url.dart';
-import 'new_session/environment_menu.dart';
+import '../utils/platform_utils.dart';
+import 'carbon_confirm.dart';
+import 'new_session/picker_sources.dart';
 
 Future<void> showAgentSetup(BuildContext context, AgentSetupMachine machine) =>
-    AbDialogSurface.show<void>(
-      context: context,
+    showCarbonConfirmModal<void>(
+      context,
       builder: (_) => AgentSetupDialog(machine: machine),
+    );
+
+/// Running text for the setup surfaces: helper size in a compact sidebar,
+/// body size on touch, where small text is hard to read.
+TextStyle _setupText(CarbonThemeData t) =>
+    (t.isTouch ? t.typography.body : t.typography.helper).copyWith(
+      color: t.colors.textSecondary,
     );
 
 class AgentSetupHelp extends ConsumerStatefulWidget {
@@ -25,14 +31,12 @@ class AgentSetupHelp extends ConsumerStatefulWidget {
     this.inDialog = false,
     this.showComputerChoice = true,
     this.compactButtons = true,
-    this.buttonPadding,
   });
 
   final AsyncValue<Map<String, String?>?>? tools;
   final bool inDialog;
   final bool showComputerChoice;
   final bool compactButtons;
-  final EdgeInsetsGeometry? buttonPadding;
 
   @override
   ConsumerState<AgentSetupHelp> createState() => _AgentSetupHelpState();
@@ -64,38 +68,41 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
 
   Future<void> _chooseComputer() {
     final container = ref.container;
-    return AbDialogSurface.show<void>(
-      context: context,
-      builder: (_) => AbDialogSurface(
-        title: 'Choose a computer',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            EnvironmentPanel(
-              onSelected: (_) {
-                container
-                    .read(workbenchSurfaceProvider.notifier)
-                    .set(WorkbenchSurface.newSession);
-              },
-            ),
-            const SizedBox(height: AbTokens.space12),
-            Text(
-              'To add another computer, install Antgrid there, sign in with '
-              'the same account, and turn on Remote.',
-              style: AbTokens.sansStyle(
-                fontSize: AbTokens.fontSm,
-                color: context.antgrid.textSecondary,
+    return showCarbonConfirmModal<void>(
+      context,
+      builder: (modalContext) {
+        final t = CarbonTheme.of(modalContext);
+        return CarbonModal.informational(
+          title: 'Choose a computer',
+          body: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _ComputerList(
+                onSelected: (_) {
+                  container
+                      .read(workbenchSurfaceProvider.notifier)
+                      .set(WorkbenchSurface.newSession);
+                },
               ),
-            ),
-          ],
-        ),
-      ),
+              const SizedBox(height: CarbonSpacing.spacing05),
+              Text(
+                'To add another computer, install Antgrid there, sign in with '
+                'the same account, and turn on Remote.',
+                style: t.typography.body.copyWith(
+                  color: t.colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
     final machine = ref.watch(agentSetupMachineProvider);
     final AsyncValue<Map<String, String?>?> tools =
         widget.tools ?? ref.watch(agentSetupToolsProvider);
@@ -106,96 +113,115 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
     final failed = tools.hasError || _retryError != null;
     final found = !checking && !failed && (tools.value?.isNotEmpty ?? false);
     final names = tools.value?.entries.map((e) => e.value ?? e.key).join(', ');
-    final actionRowSpacing = AbTapTarget.wrapRunSpacing(
-      context,
-      AbTokens.space8,
-    );
+    // Nothing can be installed on another computer from a phone, so a phone
+    // looking at a remote machine gets no install guides or support page.
+    final installElsewhere = isMobilePlatform && machine.uuid != null;
     final status = checking
         ? 'Checking agents on ${machine.label}…'
         : failed
         ? 'Couldn’t check agents on ${machine.label}.'
         : found
         ? '$names detected on ${machine.label}.'
+        : installElsewhere
+        ? 'No coding agent found on ${machine.label}. Install one on that '
+              'computer, then check again.'
         : 'No coding agent found on ${machine.label}. Install one to start a session.';
+    final size = widget.compactButtons ? CarbonButtonSize.small : null;
+    const gap = SizedBox(height: CarbonSpacing.spacing03);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Semantics(
           liveRegion: true,
-          child: Text(
-            status,
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontXs,
-              color: context.antgrid.textSecondary,
-            ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (checking || failed || found) ...[
+                SizedBox.square(
+                  dimension: 16,
+                  child: checking
+                      ? const CarbonSpinner()
+                      : CarbonIcon(
+                          failed
+                              ? CarbonIcons.errorFilled
+                              : CarbonIcons.checkmarkFilled,
+                          size: 16,
+                          color: failed
+                              ? t.colors.supportError
+                              : t.colors.supportSuccess,
+                        ),
+                ),
+                const SizedBox(width: CarbonSpacing.spacing03),
+              ],
+              Flexible(child: Text(status, style: _setupText(t))),
+            ],
           ),
         ),
-        const SizedBox(height: AbTokens.space8),
+        gap,
         Wrap(
-          spacing: AbTokens.space8,
-          runSpacing: actionRowSpacing,
+          spacing: CarbonSpacing.spacing03,
+          runSpacing: CarbonSpacing.spacing03,
           children: [
-            if (!widget.inDialog && !checking && !failed && !found)
-              AbButton(
+            if (!widget.inDialog &&
+                !installElsewhere &&
+                !checking &&
+                !failed &&
+                !found)
+              CarbonButton(
                 label: 'Set up a coding agent',
-                padding: widget.buttonPadding,
-                variant: AbButtonVariant.primary,
-                compact: widget.compactButtons,
-                onTap: () => detached(
+                size: size,
+                onPressed: () => detached(
                   'AgentSetup',
                   'open setup',
                   () => showAgentSetup(context, machine),
                 ),
               ),
-            Semantics(
-              enabled: !checking,
-              child: AbButton(
-                key: const ValueKey('agent-setup-retry'),
-                padding: widget.buttonPadding,
-                label: checking
-                    ? 'Checking…'
-                    : failed
-                    ? 'Retry'
-                    : 'Check again',
-                compact: widget.compactButtons,
-                // Retain keyboard focus while a scan changes the status above.
-                onTap: () {
-                  if (!checking) {
-                    detached(
+            CarbonButton(
+              key: const ValueKey('agent-setup-retry'),
+              label: checking
+                  ? 'Checking…'
+                  : failed
+                  ? 'Retry'
+                  : 'Check again',
+              kind: CarbonButtonKind.tertiary,
+              size: size,
+              // Keeps keyboard focus while a scan changes the status above.
+              focusableWhenDisabled: true,
+              onPressed: checking
+                  ? null
+                  : () => detached(
                       'AgentSetup',
                       'retry detection',
                       () => _retry(machine),
-                    );
-                  }
-                },
-              ),
+                    ),
             ),
           ],
         ),
-        SizedBox(height: actionRowSpacing),
+        gap,
         Wrap(
-          spacing: AbTokens.space8,
-          runSpacing: actionRowSpacing,
+          spacing: CarbonSpacing.spacing05,
+          runSpacing: CarbonSpacing.spacing03,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (!widget.inDialog && widget.showComputerChoice)
-              AbButton(
+              CarbonLink(
                 label: 'Use another computer',
-                padding: widget.buttonPadding,
-                compact: widget.compactButtons,
-                onTap: () =>
+                button: true,
+                onPressed: () =>
                     detached('AgentSetup', 'choose computer', _chooseComputer),
               ),
-            AbButton(
+            CarbonLink(
               label: failed ? 'Troubleshoot' : 'Already installed?',
-              padding: widget.buttonPadding,
-              compact: widget.compactButtons,
-              onTap: () => setState(() => _troubleshooting = !_troubleshooting),
+              button: true,
+              expanded: _troubleshooting,
+              onPressed: () =>
+                  setState(() => _troubleshooting = !_troubleshooting),
             ),
           ],
         ),
         if (_troubleshooting) ...[
-          const SizedBox(height: AbTokens.space8),
+          gap,
           Text(
             machine.uuid == null
                 ? 'Open the agent in a new terminal on this computer and finish '
@@ -204,22 +230,20 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
                 : 'Make sure ${machine.label} is awake, Antgrid is running, and '
                       'Remote is on. Install and sign in to the agent on that computer, '
                       'then check again here.',
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontXs,
-              color: context.antgrid.textSecondary,
-            ),
+            style: _setupText(t),
           ),
-          const SizedBox(height: AbTokens.space8),
-          AbButton(
-            label: 'Open support',
-            padding: widget.buttonPadding,
-            compact: widget.compactButtons,
-            onTap: () => detached(
-              'AgentSetup',
-              'open support',
-              () => openExternalUrl(context, 'https://antgrid.ai/support'),
+          if (!installElsewhere) ...[
+            gap,
+            CarbonLink(
+              label: 'Open support',
+              icon: const CarbonIcon(CarbonIcons.launch),
+              onPressed: () => detached(
+                'AgentSetup',
+                'open support',
+                () => openExternalUrl(context, 'https://antgrid.ai/support'),
+              ),
             ),
-          ),
+          ],
         ],
       ],
     );
@@ -238,60 +262,104 @@ class AgentSetupDialog extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final text = t.typography.body.copyWith(color: t.colors.textSecondary);
     final catalog = ref.watch(agentSetupCatalogProvider);
     final guides = catalog.where((agent) {
       final uri = Uri.tryParse(agent.installUrl ?? '');
       return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
     }).toList();
-    return AbDialogSurface(
+    CarbonContainedListRow guide(String title, String url) =>
+        CarbonContainedListRow(
+          title: title,
+          trailing: CarbonIcon(
+            CarbonIcons.launch,
+            color: t.colors.linkPrimary,
+          ),
+          onPressed: () => detached(
+            'AgentSetup',
+            'open installation guide',
+            () => openUrl(context, url),
+          ),
+        );
+    return CarbonModal.informational(
       title: 'Set up a coding agent',
-      child: Column(
+      body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             'Install one agent on ${machine.label}. Choose a guide and follow '
             'the instructions for that computer’s operating system.',
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontSm,
-              color: context.antgrid.textSecondary,
-            ),
+            style: text,
           ),
-          const SizedBox(height: AbTokens.space12),
-          for (final agent in guides) ...[
-            AbButton(
-              label: '${agent.label} installation guide',
-              wrapLabel: true,
-              onTap: () => detached(
-                'AgentSetup',
-                'open installation guide',
-                () => openUrl(context, agent.installUrl!),
-              ),
-            ),
-            const SizedBox(height: AbTokens.space8),
-          ],
-          if (guides.isEmpty)
-            AbButton(
-              label: 'Open getting-started guide',
-              onTap: () => detached(
-                'AgentSetup',
-                'open getting started',
-                () => openUrl(context, 'https://antgrid.ai/get-started'),
-              ),
-            ),
-          const SizedBox(height: AbTokens.space12),
+          const SizedBox(height: CarbonSpacing.spacing05),
+          CarbonContainedList(
+            label: null,
+            children: [
+              for (final agent in guides)
+                guide('${agent.label} installation guide', agent.installUrl!),
+              if (guides.isEmpty)
+                guide(
+                  'Open getting-started guide',
+                  'https://antgrid.ai/get-started',
+                ),
+            ],
+          ),
+          const SizedBox(height: CarbonSpacing.spacing05),
           Text(
             'After installing, open the agent in a terminal and finish signing '
             'in, then check again here.',
-            style: AbTokens.sansStyle(
-              fontSize: AbTokens.fontSm,
-              color: context.antgrid.textSecondary,
-            ),
+            style: text,
           ),
-          const SizedBox(height: AbTokens.space12),
+          const SizedBox(height: CarbonSpacing.spacing05),
           AgentSetupHelp(key: ValueKey(machine.uuid), inDialog: true),
         ],
       ),
+    );
+  }
+}
+
+/// Every source the New Session picker offers — this computer, then each
+/// machine on the account — as rows to pick one from.
+class _ComputerList extends ConsumerWidget {
+  const _ComputerList({required this.onSelected});
+
+  final void Function(PickerSource) onSelected;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final sources = ref.watch(pickerSourcesProvider);
+    final visibleId = ref.watch(visiblePickerSourceProvider)?.id;
+    final rows = [
+      ...sources.where((s) => s.isLocal),
+      ...sources.where((s) => !s.isLocal && s.machineUuid != null),
+    ];
+    if (rows.isEmpty) {
+      return Text(
+        'No machines on this account',
+        style: t.typography.body.copyWith(color: t.colors.textSecondary),
+      );
+    }
+    return CarbonContainedList(
+      label: null,
+      children: [
+        for (final s in rows)
+          CarbonContainedListRow(
+            title: s.label,
+            leading: CarbonIcon(
+              s.isLocal ? CarbonIcons.screen : CarbonIcons.serverDns,
+              color: t.colors.iconSecondary,
+            ),
+            selected: s.id == visibleId,
+            onPressed: () {
+              selectNewSessionSource(ref.container, s);
+              onSelected(s);
+              Navigator.of(context).pop();
+            },
+          ),
+      ],
     );
   }
 }

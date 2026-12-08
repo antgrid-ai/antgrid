@@ -104,8 +104,8 @@ function contentStartsWith(content: unknown, prefix: string): boolean {
 
 /**
  * Whether one parsed transcript record marks Claude's turn as manually
- * interrupted — the only trace an interrupt leaves, since no installed build
- * fires a hook on Esc/Ctrl+C. Matches a user entry whose content carries the
+ * interrupted — the only trace an interrupt leaves on a CLI older than 2.1.337,
+ * which added the Interrupt hook. Matches a user entry whose content carries the
  * marker text (`[Request interrupted by user]`, and the `for tool use`
  * variant); an assistant entry or an ordinary user message is never a match.
  */

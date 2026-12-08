@@ -184,7 +184,7 @@ export async function ensureFreeSubscription(db: Tx, accountId: string): Promise
 
 /** TEMP-PROMO: provisioning-time default while in-app purchases aren't live —
  *  grep "TEMP-PROMO" repo-wide for every related spot (this grant + the
- *  disabled checkout UI in web/src/ui/pricing.tsx and
+ *  static beta pricing UI in web/src/ui/pricing.tsx and
  *  app/lib/screens/upgrade_screen.dart). Grants full pro access as a
  *  temporary, unpurchased promotion, so no user is blocked from remote
  *  sessions in the meantime. Distinct from ensureFreeSubscription, which is

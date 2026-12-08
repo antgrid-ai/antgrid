@@ -94,7 +94,9 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // Measured against the installed 2.1.284 binary: none of the six
     // interrupt cases (mid-tool/mid-generation, crossed with single Esc,
     // double Esc, single Ctrl+C) fires any hook — the transcript's own
-    // interrupted-turn entry is the only trace this agent leaves.
+    // interrupted-turn entry is the only trace this agent leaves. 2.1.337
+    // reports them through its Interrupt hook (./claude-code/hooks.ts); this
+    // stays for older CLIs and for a server that turns that event off.
     transcriptInterrupt: isClaudeInterruptRecord,
     driver: createClaudeDriver,
     // Measured against the installed CLI on Windows. One Ctrl-C only arms the
@@ -214,12 +216,21 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // the session too: the update screen ignores pastes and Enter runs the
     // highlighted "Update now", which replaces the CLI and exits it. The
     // update rows are the options, not the heading, because the in-session
-    // "Update available!" notice is not a choice.
+    // "Update available!" notice is not a choice. On Windows a fresh home
+    // also opens sandbox setup (0.167.1 to 0.176.0-alpha.29), where Enter
+    // picks the highlighted Administrator setup; its option rows stay whole on
+    // one line at 44 columns.
     startupPrompts: [
       "Trust this folder?", "Trust and continue",
       "Update now (runs", "Skip until next version",
       "Hooks need review",
+      "Set up default sandbox", "Use non-admin sandbox",
     ],
+    // On Windows Codex gets no bracketed paste and takes fast input for a
+    // paste burst, so an Enter within ~100-150 ms of the text is swallowed.
+    // Measured on 0.167.1 to 0.176.0-alpha.29: 20 ms never submits, 200-300 ms
+    // always does.
+    submitGapMs: { win32: 250 },
     // codex offers no sandbox tighter than read-only, so there is no sealed
     // entry to write: `--sandbox read-only` is the floor.
     //
@@ -581,7 +592,9 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     fork: kimiFork,
     // Measured against 2.1.1 in a folder with project MCP config: "Trust this
     // folder" is highlighted, saved, and starts the project's MCP servers.
-    startupPrompts: ["Trust this folder?"],
+    // 2.9.0 moved trust to the git project and retitled the dialog "Trust
+    // this project?"; a worktree of a trusted repository no longer asks.
+    startupPrompts: ["Trust this folder?", "Trust this project?"],
   },
   // Textual TUI: notifications default ON, fails CLOSED on Textual focus
   // (DEC 1004-derived), so the default-blur drives it; the injected hook only

@@ -1,0 +1,80 @@
+// Migrated Carbon surfaces draw only from carbon_flutter plus AbCarbonScope and
+// AbAgentMark. A stray Ab import compiles and renders, so nothing but a source
+// scan notices the surface drifting back.
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+const _migrated = <String>[
+  'lib/widgets/terminal_elapsed.dart',
+  'lib/widgets/preview_draw_overlay.dart',
+  'lib/widgets/workspace_tab_bar.dart',
+  'lib/widgets/handler/handler_layout.dart',
+  'lib/widgets/agent_transcript_view.dart',
+  'lib/window/window_capabilities.dart',
+  'lib/widgets/session_approval_badge.dart',
+  'lib/widgets/terminal_hydration_strip.dart',
+  'lib/widgets/brand_mark.dart',
+  'lib/widgets/window_title_bar.dart',
+  'lib/widgets/auth_splash.dart',
+  'lib/widgets/carbon_selection_menu.dart',
+  'lib/widgets/transcript/selection/transcript_selection_menu.dart',
+  'lib/widgets/diff_viewer.dart',
+  'lib/widgets/markdown_preview.dart',
+  'lib/widgets/memory/memory_detail_pane.dart',
+  'lib/widgets/pdf_viewer.dart',
+  'lib/widgets/command_output_overlay.dart',
+  'lib/widgets/settings/legal_notices_sheet.dart',
+  'lib/widgets/workspace_panel.dart',
+  'lib/widgets/resizable_pane.dart',
+  'lib/widgets/drawer/drawer_metrics.dart',
+  'lib/screens/new_session_screen.dart',
+  'lib/screens/workspace_shell.dart',
+  'lib/widgets/terminal_list_view.dart',
+  'lib/widgets/terminal_history_view.dart',
+  'lib/widgets/terminal_view_wrapper.dart',
+];
+
+// Design files a migrated surface may still import, by file. The terminal grid
+// keeps JetBrains Mono and the opt-in preset palette; the pulse is
+// palette-free motion.
+const _allowed = <String, Set<String>>{
+  'lib/screens/workspace_shell.dart': {'widgets/pulsing_opacity.dart'},
+  'lib/widgets/terminal_list_view.dart': {'ansi_palette.dart'},
+  'lib/widgets/terminal_history_view.dart': {
+    'ansi_palette.dart',
+    'ab_tokens.dart',
+  },
+  'lib/widgets/terminal_view_wrapper.dart': {
+    'ansi_palette.dart',
+    'ab_tokens.dart',
+    'ab_colors.dart',
+    'theme_presets.dart',
+  },
+};
+
+// Anything under design/ except the Carbon bridge, the agent mark and the
+// Carbon toast host, so a new Ab design file is caught without listing it.
+final _forbidden = RegExp(
+  r'''import\s+['"][^'"]*design/(?!(ab_carbon|app_toast|widgets/ab_agent_mark)\.dart['"])[^'"]+['"]''',
+);
+
+void main() {
+  for (final path in _migrated) {
+    test('$path imports no Ab design file', () {
+      final file = File(path);
+      expect(file.existsSync(), isTrue, reason: '$path is missing');
+      final allowed = _allowed[path] ?? const <String>{};
+      final hits = _forbidden
+          .allMatches(file.readAsStringSync())
+          .map((m) => m.group(0)!)
+          .where((hit) => !allowed.any((a) => hit.contains('design/$a')))
+          .toList();
+      expect(
+        hits,
+        isEmpty,
+        reason: '$path is a Carbon surface but has: ${hits.join('; ')}',
+      );
+    });
+  }
+}

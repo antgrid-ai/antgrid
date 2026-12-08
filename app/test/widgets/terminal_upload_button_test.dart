@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:antgrid/design/widgets/ab_icon_button.dart';
+import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/services/upload_service.dart';
 import 'package:antgrid/widgets/terminal_upload_button.dart';
 
@@ -17,17 +18,24 @@ void main() {
   }) {
     return MaterialApp(
       home: Scaffold(
-        body: TerminalUploadButton(
-          pick: pick,
-          onPicked: onPicked,
-          busy: busy,
-          onError: onError ?? (_) {},
+        body: AbCarbonScope(
+          child: TerminalUploadButton(
+            pick: pick,
+            onPicked: onPicked,
+            busy: busy,
+            onError: onError ?? (_) {},
+          ),
         ),
       ),
     );
   }
 
-  Finder uploadButton() => find.byType(AbIconButton);
+  Finder uploadButton() => find.byWidgetPredicate(
+    (w) => w is CarbonButton && w.semanticLabel == 'Attach file',
+  );
+
+  VoidCallback? onPressed(WidgetTester tester) =>
+      tester.widget<CarbonButton>(uploadButton()).onPressed;
 
   testWidgets('a picked file is handed to the attach pipeline', (tester) async {
     PickedUpload? handed;
@@ -66,14 +74,14 @@ void main() {
     );
     await tester.tap(uploadButton());
     await tester.pump();
-    // Busy renders as the design-system disabled state (onTap null).
-    expect(tester.widget<AbIconButton>(uploadButton()).onTap, isNull);
+    // Busy renders as the design-system disabled state (onPressed null).
+    expect(onPressed(tester), isNull);
     await tester.tap(uploadButton());
     await tester.pump();
     expect(picks, 1); // second tap ignored
     gate.complete();
     await tester.pumpAndSettle();
-    expect(tester.widget<AbIconButton>(uploadButton()).onTap, isNotNull);
+    expect(onPressed(tester), isNotNull);
   });
 
   testWidgets('a paste or drop already in flight disables the button', (
@@ -86,7 +94,7 @@ void main() {
         busy: true,
       ),
     );
-    expect(tester.widget<AbIconButton>(uploadButton()).onTap, isNull);
+    expect(onPressed(tester), isNull);
   });
 
   testWidgets('an oversize pick reports via onError and never attaches', (

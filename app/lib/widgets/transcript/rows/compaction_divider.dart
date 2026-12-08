@@ -1,8 +1,7 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../../design/ab_colors.dart';
-import '../../../design/ab_tokens.dart';
-import '../../../design/widgets/ab_separator.dart';
+import '../transcript_carbon_kit.dart';
 import '../transcript_rows.dart';
 
 /// Divider marking a context-compaction event.
@@ -12,21 +11,22 @@ class CompactionDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final c = context.antgrid;
+    final rule = Expanded(
+      child: SizedBox(
+        height: 1,
+        child: ColoredBox(color: CarbonTheme.of(context).colors.borderSubtle01),
+      ),
+    );
     return Row(
       children: [
-        const Expanded(child: AbSeparator.horizontal()),
+        rule,
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AbTokens.space8),
-          child: Text(
-            'context compacted',
-            style: AbTokens.monoStyle(
-              fontSize: AbTokens.fontXs,
-              color: c.textMuted,
-            ),
+          padding: const EdgeInsets.symmetric(
+            horizontal: CarbonSpacing.spacing03,
           ),
+          child: Text('Context compacted', style: transcriptHelperStyle(context)),
         ),
-        const Expanded(child: AbSeparator.horizontal()),
+        rule,
       ],
     );
   }

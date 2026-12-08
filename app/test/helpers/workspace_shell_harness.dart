@@ -13,6 +13,7 @@ import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
+import 'package:antgrid/providers/focused_tools.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/screens/app_shell.dart';
@@ -46,10 +47,11 @@ const _unset = Object();
 /// Pass [transport] to drive the wire from the test (inspect `sent`, `emit`
 /// replies), [terminalStates] to drive CheckoutReadiness through a specific
 /// attach-status sequence, [fileTreeStates] to feed the Files and Git tabs,
+/// [preferences] to hold back or script the project's layout prefs,
 /// and [target] for a [SessionTarget] other than the
 /// default local project (e.g. a remote one, to exercise the ladder, or
 /// `null` for the "route mounted, nothing focused yet" window with
-/// `withProject: true`) — all four must come through these parameters rather
+/// `withProject: true`) — all of these must come through these parameters rather
 /// than [extraOverrides]: Riverpod 3 asserts on ANY provider overridden twice
 /// in one container, not only a family one.
 ///
@@ -61,6 +63,7 @@ Future<ProviderContainer> pumpWorkspaceShell(
   AgentTransport Function(String projectId)? transport,
   Stream<TerminalState>? terminalStates,
   Stream<FileTreeState>? fileTreeStates,
+  Stream<ProjectPreferences>? preferences,
   Object? target = _unset,
   List<Override> extraOverrides = const [],
 }) async {
@@ -80,6 +83,14 @@ Future<ProviderContainer> pumpWorkspaceShell(
         // overridden twice in one container.
         accountAgentsProvider.overrideWith((_) async => const []),
         localDeviceUuidProvider.overrideWith((_) async => 'test-local-device'),
+        // A local target asks the real HostController for the machine's tools,
+        // which reads this machine's host.json and, finding no bootstrap,
+        // holds a spawn on a 30s timer. Whether that disk read lands before
+        // the test ends depends on load, so a test could pass alone and fail
+        // in the suite on the pending timer.
+        focusedMachineToolsProvider.overrideWith(
+          (_) async => const FocusedTools(),
+        ),
         if (!followSelectedTarget)
           selectedRegistrationIdProvider.overrideWith(
             (ref) => withProject ? testAgentDeviceId : null,
@@ -125,7 +136,7 @@ Future<ProviderContainer> pumpWorkspaceShell(
           (ref) => Stream.value(const CommandState()),
         ),
         projectPreferencesProvider.overrideWith(
-          (ref) => Stream.value(const ProjectPreferences()),
+          (ref) => preferences ?? Stream.value(const ProjectPreferences()),
         ),
         // A real relay/local transport would need a live socket, and the shell
         // routes to its blocking-error screen if the transport fails.
@@ -137,7 +148,7 @@ Future<ProviderContainer> pumpWorkspaceShell(
         // Last so a caller can replace any of the defaults above.
         ...extraOverrides,
       ],
-      child: const MaterialApp(builder: abToastHostBuilder, home: AppShell()),
+      child: const MaterialApp(builder: appToastHostBuilder, home: AppShell()),
     ),
   );
   await tester.pump();

@@ -78,9 +78,10 @@ literal colours — flutter_svg cannot resolve `currentColor`. Each cut ships
 twice, `-light` being the Ink twin for a light palette:
 `antgrid-wordmark{,-light}.svg`, `antgrid-lockup{,-light}.svg`,
 `antgrid-mark-transparent{,-light}.svg`, `antgrid-mark-small{,-light}.svg`.
-`AbBrandMark` picks the pair on `bgDeepest` luminance and the tier on the
-rendered height, so no caller has to know either rule. `AbThemePreset.light`
-ships, so paper-on-paper was a real defect, not a hypothetical one.
+`BrandMark` (`app/lib/widgets/brand_mark.dart`) picks the pair on the Carbon
+theme's brightness and the tier on the rendered height, so no caller has to
+know either rule. The app ships a light theme, so paper-on-paper was a real
+defect, not a hypothetical one.
 
 **Only `antgrid-mark-transparent.svg` may carry a `<style>` block.** The
 wordmark and lockup are *inlined* into markup here, where a generic `.ink`

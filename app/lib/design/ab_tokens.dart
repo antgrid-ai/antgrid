@@ -3,6 +3,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import '../utils/platform_utils.dart';
+
 /// Terminal-native design tokens for Antgrid.
 ///
 /// **Color constants below are deprecated** — they bake in the dark-Zinc
@@ -130,7 +132,7 @@ abstract final class AbTokens {
   static const drawerSessionIndent = drawerGutter + drawerIndentStep;
 
   /// Leading slot + gap for a SESSION row, tighter than [drawerLeadingSlot] +
-  /// [AbListRow.leadingGap].
+  /// the [space8] leading gap.
   ///
   /// A session's leading is a [dotSizeSm] status dot, not a glyph: the wider
   /// slot spends 20px of a 288px panel on six pixels of dot, and every pixel
@@ -223,64 +225,63 @@ abstract final class AbTokens {
   ];
 
   // ── Typography scale ──
-  // VS Code body baseline (14px). All `fontSize:` values in app/lib/**
-  // must reference one of these tokens; raw literals are CI-enforced
-  // (see scripts/check_font_tokens.sh). The constants below are the
-  // ONLY exception.
-  static const double fontXxs = 10.0;
-  static const double fontXs = 11.0;
-  static const double fontSm = 12.0;
-  static const double fontMd = 13.0;
-  static const double fontBody = 14.0;
-  static const double fontLg = 16.0;
-  static const double fontXl = 18.0;
-  static const double fontDisplaySm = 24.0;
-  static const double fontDisplayMd = 32.0;
-  static const double fontDisplayLg = 40.0;
+  // Desktop keeps the VS Code body baseline (14px); phones and tablets follow
+  // Apple's text styles, so every step resolves per platform at read time and
+  // none of these can sit in a const context. All `fontSize:` values in
+  // app/lib/** must reference one of these tokens; raw literals are
+  // CI-enforced (see scripts/check_font_tokens.sh). The numeric literals in
+  // this file are the ONLY exception.
+  static double get fontXxs => isMobilePlatform ? 11.0 : 10.0;
+  static double get fontXs => isMobilePlatform ? 12.0 : 11.0;
+  static double get fontSm => isMobilePlatform ? 13.0 : 12.0;
+  static double get fontMd => isMobilePlatform ? 15.0 : 13.0;
+  static double get fontBody => isMobilePlatform ? 17.0 : 14.0;
+  static double get fontLg => isMobilePlatform ? 20.0 : 16.0;
+  static double get fontXl => isMobilePlatform ? 22.0 : 18.0;
+  static double get fontDisplaySm => isMobilePlatform ? 28.0 : 24.0;
+  static double get fontDisplayMd => isMobilePlatform ? 34.0 : 32.0;
+  static double get fontDisplayLg => 40.0;
+
+  /// The terminal's base cell size before the user's zoom and UI Size setting.
+  /// Not on the Apple scale: it is the terminal's own setting, so it stays at the
+  /// desktop body size on every platform.
+  static const double terminalBaseFont = 14.0;
+
+  // ── Apple text styles (size / line height) ──
+  // Fixed, not platform-resolved: a Carbon surface forced to touch density on
+  // a desktop must still read in Apple's scale, which the `font*` getters
+  // above would not give it.
+  static const double appleCaption2 = 11.0;
+  static const double appleCaption2Line = 13.0;
+  static const double appleCaption1 = 12.0;
+  static const double appleCaption1Line = 16.0;
+  static const double appleFootnote = 13.0;
+  static const double appleFootnoteLine = 18.0;
+  static const double appleSubheadline = 15.0;
+  static const double appleSubheadlineLine = 20.0;
+  static const double appleCallout = 16.0;
+  static const double appleCalloutLine = 21.0;
+  static const double appleBody = 17.0;
+  static const double appleBodyLine = 22.0;
+  static const double appleHeadline = 17.0;
+  static const double appleHeadlineLine = 22.0;
+  static const double appleTitle3 = 20.0;
+  static const double appleTitle3Line = 25.0;
+  static const double appleTitle2 = 22.0;
+  static const double appleTitle2Line = 28.0;
+  static const double appleTitle1 = 28.0;
+  static const double appleTitle1Line = 34.0;
+  static const double appleLargeTitle = 34.0;
+  static const double appleLargeTitleLine = 41.0;
 
   // ── Sizes ──
-  /// Max content width for the agent transcript (body + composer). ~66ch at
-  /// [fontMd] — the readability sweet spot; wider degrades line-scanning. On
-  /// narrower panels the centering constraint is a no-op. Code/diff cards opt
-  /// out by scrolling internally rather than widening this measure.
-  static const transcriptMaxWidth = 680.0;
-
-  /// Max measure for a rendered markdown document in the file viewer. Wider
-  /// than [transcriptMaxWidth] because document body is [fontBody] where the
-  /// transcript's is [fontMd] — the same ~70ch, one step up the scale. Code
-  /// fences and tables opt out by scrolling internally.
-  static const documentMaxWidth = 720.0;
-
   /// Width of the heading-outline rail beside a markdown document. Sized to
   /// hold a nested `h3` label at [fontXs] without ellipsizing every entry.
   static const documentOutlineWidth = 208.0;
 
   static const sidebarWidth = 48.0;
   static const commandTrayHeight = 44.0;
-  static const bottomNavHeight = 56.0;
   static const collapsedStripWidth = 36.0;
-
-  /// Width of a slide-in projects pane, matching the width a `Scaffold.drawer`
-  /// gives the same content. Shared by every hand-rolled docked pane that
-  /// stands in for one (`workspace_shell.dart`, `new_session_screen.dart`) so
-  /// the drawer reads the same size wherever it shows.
-  static const drawerPaneWidth = 304.0;
-
-  /// Ceiling for the centred session-search field AND the result popup hung
-  /// under it. The field shrinks below this on a narrow window; the cap stops a
-  /// wide one turning a search box into the widest thing in the title bar. The
-  /// popup measures its own width off the field, so this bounds them together.
-  static const sessionSearchWidth = 560.0;
-
-  /// Height at which the search popup stops growing and starts scrolling.
-  static const sessionSearchPopupMaxHeight = 420.0;
-
-  /// Floors for a popup measured off its field. The panel takes the field's
-  /// width and whatever height is free beneath it, so a squeezed title bar or a
-  /// raised keyboard would otherwise shrink it to a sliver; below these it
-  /// overhangs instead, which at least keeps rows reachable.
-  static const sessionSearchPopupMinWidth = 280.0;
-  static const sessionSearchPopupMinHeight = 160.0;
 
   // Standard row heights — all toolbars/headers must use one of these.
   static const rowHeightXs =
@@ -295,13 +296,6 @@ abstract final class AbTokens {
   /// Deprecated: use [rowHeightMd]. Retained for migration only.
   static const statusHeaderHeight = rowHeightMd;
 
-  /// One cell of a swipe-action tray ([AbSwipeActions]). Wider than
-  /// [tapTargetMin] because the cell carries an icon AND its label — the label
-  /// is what keeps a revealed action nameable, and a swipe reveals the tray
-  /// from the trailing edge, so a wide cell is also the easier target coming
-  /// out of the drag.
-  static const swipeActionWidth = 84.0;
-
   // Icon button — one canonical visual box (chrome default).
   static const iconButtonBox = 24.0;
   static const iconButtonGlyph = 14.0;
@@ -309,38 +303,20 @@ abstract final class AbTokens {
   // quick-actions bar), where a 14px glyph reads small in a tall touch row.
   static const iconButtonGlyphXl = 26.0; // keyboard-key-sized (the IME toggle)
 
-  // Windows caption buttons (minimize/maximize/close). They mimic the OS
-  // control block, so they ignore the icon-button sizing above: 46px wide,
-  // full bar height, square, and butted together with no gap — the metrics
-  // WinUI and VS Code both use.
-  static const captionButtonWidth = 46.0;
-
-  /// Edge of the square the caption glyph is drawn into. Not comparable to
-  /// [iconButtonGlyph]: these glyphs are painted edge to edge, where an icon
-  /// from the set spends about a third of its box on internal padding. Matched
-  /// against a real Windows caption block, not chosen from the scale.
-  static const captionButtonGlyph = 10.0;
-
-  /// Close-button hover fill. Deliberately NOT a theme color: every Windows
-  /// app shows the same red here, so following the palette would break the
-  /// one caption affordance users recognise without reading it.
-  static const captionCloseHover = Color(0xFFC42B1C);
-  static const captionClosePressed = Color(0xFF9B2117);
-
-  /// Glyph on the filled close button — white in every theme, because the
-  /// fill behind it is fixed.
-  static const captionCloseForeground = Color(0xFFFFFFFF);
-
   /// Sign in with Apple's logo and title. Not theme colors: Apple's design
   /// guidelines, which App Review enforces, allow only pure black or white.
   static const appleSignInInkOnLight = Color(0xFF000000);
   static const appleSignInInkOnDark = Color(0xFFFFFFFF);
 
-  // Minimum interactive-target edge: 44 splits Apple HIG's 44pt and Android's
-  // 48dp guidance. Enforced on mobile only, via AbTapTarget — desktop pointers
-  // are precise and dense toolbars must stay compact.
+  // Minimum interactive-target edge: Apple HIG's 44pt, used on every touch
+  // platform. Enforced on mobile only, via AbTapTarget — desktop pointers are
+  // precise and dense toolbars must stay compact.
   static const tapTargetMin = 44.0;
-  static const touchControlMin = 48.0;
+
+  /// The touch-density control height. Equal to [tapTargetMin]; a separate name
+  /// because it answers "how tall is a control" where that answers "how big
+  /// must a target be", and the two are free to diverge.
+  static const touchControlMin = tapTargetMin;
 
   // Status dots.
   static const double dotSizeSm = 6.0;
@@ -352,15 +328,6 @@ abstract final class AbTokens {
   static const menuHoverClose = Duration(milliseconds: 250);
   static const motionDefault = Duration(milliseconds: 160);
   static const motionSettle = Duration(milliseconds: 320);
-
-  /// A docked side pane sliding in or out. Longer than [motionDefault]: the
-  /// travel is a whole pane width, not a state change in place.
-  ///
-  /// Shared rather than per-call so a pane's own [AnimatedSlide] and the
-  /// [AnimatedPadding] reserving space for it beside the agent cannot fall out
-  /// of step — they animate different properties of the same movement, and
-  /// they only read as one movement while both run on this.
-  static const motionPane = Duration(milliseconds: 220);
 
   // ── Helpers ──
   /// Logical weight offset applied to helper-built text styles. Set once per
@@ -386,7 +353,7 @@ abstract final class AbTokens {
 
   /// Text at or below this size is never bumped — heavier strokes merge at
   /// micro sizes. Default protects only fontXxs (10px).
-  static const double minBumpFontSize = fontXxs;
+  static double get minBumpFontSize => fontXxs;
 
   /// Fraction of a full 100-unit weight step applied when the low-DPI bump is
   /// active. 1.0 = full step (w400→w500); lower softens it.
@@ -439,21 +406,24 @@ abstract final class AbTokens {
   /// text legible under any theme preset. Pass an explicit `color` only
   /// when overriding (e.g. muted/secondary/accent tints).
   static TextStyle monoStyle({
-    double fontSize = fontBody,
+    double? fontSize,
     Color? color,
     FontWeight fontWeight = FontWeight.normal,
     double? letterSpacing,
     double? height,
-  }) => TextStyle(
-    fontFamily: fontMono,
-    fontFamilyFallback: fontMonoFallbacks,
-    fontSize: fontSize,
-    color: color,
-    fontWeight: _bump(fontWeight, fontSize),
-    fontVariations: _bumpVariations(fontWeight, fontSize),
-    letterSpacing: letterSpacing,
-    height: height,
-  );
+  }) {
+    final size = fontSize ?? fontBody;
+    return TextStyle(
+      fontFamily: fontMono,
+      fontFamilyFallback: fontMonoFallbacks,
+      fontSize: size,
+      color: color,
+      fontWeight: _bump(fontWeight, size),
+      fontVariations: _bumpVariations(fontWeight, size),
+      letterSpacing: letterSpacing,
+      height: height,
+    );
+  }
 
   /// Sans-family [TextStyle] helper — the Antgrid default for UI chrome
   /// (labels, headers, buttons, list-row titles, menus, breadcrumbs,
@@ -464,19 +434,22 @@ abstract final class AbTokens {
   /// `color` is nullable for the same reason as [monoStyle]: omit to
   /// inherit `colorScheme.onSurface` from the ambient [DefaultTextStyle].
   static TextStyle sansStyle({
-    double fontSize = fontBody,
+    double? fontSize,
     Color? color,
     FontWeight fontWeight = FontWeight.normal,
     double? letterSpacing,
     double? height,
-  }) => TextStyle(
-    fontFamily: fontSans,
-    fontFamilyFallback: fontSansFallbacks,
-    fontSize: fontSize,
-    color: color,
-    fontWeight: _bump(fontWeight, fontSize),
-    fontVariations: _bumpVariations(fontWeight, fontSize),
-    letterSpacing: letterSpacing,
-    height: height,
-  );
+  }) {
+    final size = fontSize ?? fontBody;
+    return TextStyle(
+      fontFamily: fontSans,
+      fontFamilyFallback: fontSansFallbacks,
+      fontSize: size,
+      color: color,
+      fontWeight: _bump(fontWeight, size),
+      fontVariations: _bumpVariations(fontWeight, size),
+      letterSpacing: letterSpacing,
+      height: height,
+    );
+  }
 }

@@ -1,7 +1,6 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../design/ab_colors.dart';
-import '../../design/ab_tokens.dart';
 import 'suggestion_panel.dart';
 
 /// A candidate for @-mention completion: a project-relative POSIX path plus
@@ -58,25 +57,42 @@ class FileMentionSuggestions extends StatelessWidget {
     if (entries.isEmpty) {
       final failure = error;
       if (failure != null && !loading) {
-        return _StatusRow(text: 'Search failed: $failure');
+        return _StatusRow(text: 'Search failed: $failure', isError: true);
       }
-      return _StatusRow(text: loading ? 'Searching…' : 'No matching files');
+      return loading
+          ? const _StatusRow(text: 'Searching…', loading: true)
+          : const _StatusRow(text: 'No matching files');
     }
     return SuggestionPanel<FileMention>(
       items: entries,
       selectedIndex: selectedIndex,
       onPick: onPick,
       rowBuilder: (context, e, selected) {
-        final colors = context.antgrid;
-        // The trailing '/' is the directory marker — no icons in v1.
-        return Text(
-          e.isDir ? '${e.path}/' : e.path,
+        final colors = CarbonTheme.of(context).colors;
+        final style = CarbonTheme.of(context).typography.code;
+        // The trailing '/' is the directory marker — no icons in v1. The
+        // directory prefix recedes so the name is what the eye lands on.
+        final full = e.isDir ? '${e.path}/' : e.path;
+        final nameStart =
+            full.lastIndexOf('/', e.isDir ? full.length - 2 : full.length) + 1;
+        return Text.rich(
+          TextSpan(
+            children: [
+              if (nameStart > 0)
+                TextSpan(
+                  text: full.substring(0, nameStart),
+                  style: style.copyWith(
+                    color: selected ? colors.textSecondary : colors.textHelper,
+                  ),
+                ),
+              TextSpan(
+                text: full.substring(nameStart),
+                style: style.copyWith(color: colors.textPrimary),
+              ),
+            ],
+          ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: AbTokens.monoStyle(
-            fontSize: AbTokens.fontSm,
-            color: selected ? colors.textPrimary : colors.textSecondary,
-          ),
         );
       },
     );
@@ -84,37 +100,65 @@ class FileMentionSuggestions extends StatelessWidget {
 }
 
 /// A single-line, non-interactive row matching [SuggestionPanel]'s chrome —
-/// used only for the loading/no-match states, which have no item to select
-/// or tap.
+/// used only for the loading/no-match/error states, which have no item to
+/// select or tap.
 class _StatusRow extends StatelessWidget {
-  const _StatusRow({required this.text});
+  const _StatusRow({
+    required this.text,
+    this.loading = false,
+    this.isError = false,
+  });
 
   final String text;
+  final bool loading;
+  final bool isError;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.antgrid;
-    return Container(
-      margin: const EdgeInsets.fromLTRB(
-        AbTokens.space8,
-        0,
-        AbTokens.space8,
-        AbTokens.space4,
-      ),
-      decoration: BoxDecoration(
-        color: colors.bgRaised,
-        border: Border.all(color: colors.borderSubtle),
-        borderRadius: AbTokens.borderRadius5,
-      ),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AbTokens.space8,
-        vertical: AbTokens.space4,
-      ),
-      child: Text(
-        text,
-        style: AbTokens.sansStyle(
-          fontSize: AbTokens.fontSm,
-          color: colors.textMuted,
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
+    return SuggestionSurface(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: suggestionRowExtent(context)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: CarbonSpacing.spacing04,
+          ),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: loading
+                ? CarbonInlineLoading(
+                    status: CarbonInlineLoadingStatus.active,
+                    description: text,
+                  )
+                : isError
+                ? Row(
+                    children: [
+                      CarbonIcon(
+                        CarbonIcons.errorFilled,
+                        size: theme.iconSize,
+                        color: colors.supportError,
+                      ),
+                      const SizedBox(width: CarbonSpacing.spacing03),
+                      Expanded(
+                        child: Text(
+                          text,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.typography.helper.copyWith(
+                            color: colors.textError,
+                          ),
+                        ),
+                      ),
+                    ],
+                  )
+                : Text(
+                    text,
+                    style: theme.typography.helper.copyWith(
+                      color: colors.textHelper,
+                    ),
+                  ),
+          ),
         ),
       ),
     );

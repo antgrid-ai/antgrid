@@ -115,7 +115,7 @@ Widget _wrap(Widget child, {Future<String>? clientId}) => ProviderScope(
     ),
   ],
   child: MaterialApp(
-    builder: abToastHostBuilder,
+    builder: appToastHostBuilder,
     theme: ThemeData.dark().copyWith(
       extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
     ),

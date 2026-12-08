@@ -1,7 +1,5 @@
 import 'package:url_launcher/url_launcher.dart';
 
-import '../design/ab_icons.dart';
-
 /// An external desktop application a checkout directory can be handed to.
 ///
 /// Every target is reached through a URL scheme, never a spawned process: the
@@ -11,32 +9,27 @@ enum ExternalOpenTarget {
   fileManager(
     label: 'Open folder',
     appName: 'the folder',
-    icon: AbIcons.folder,
     scheme: null,
   ),
   vscode(
     label: 'Open in VS Code',
     appName: 'VS Code',
-    icon: AbIcons.code,
     scheme: 'vscode',
   ),
   cursor(
     label: 'Open in Cursor',
     appName: 'Cursor',
-    icon: AbIcons.code,
     scheme: 'cursor',
   ),
   windsurf(
     label: 'Open in Windsurf',
     appName: 'Windsurf',
-    icon: AbIcons.code,
     scheme: 'windsurf',
   );
 
   const ExternalOpenTarget({
     required this.label,
     required this.appName,
-    required this.icon,
     required this.scheme,
   });
 
@@ -45,8 +38,6 @@ enum ExternalOpenTarget {
 
   /// The app's name as it reads mid-sentence, for failure messages.
   final String appName;
-
-  final String icon;
 
   /// URL scheme the editor registers with the OS, or null for the file manager
   /// (reached via `file:`).

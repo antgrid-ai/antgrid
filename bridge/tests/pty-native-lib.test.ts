@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripParentClaudeSession } from "antgrid-agents/terminal-platform";
-import { spawnPty } from "../src/pty-native-lib";
+import { resolveConptyDir, spawnPty, type ConptyDirInputs } from "../src/pty-native-lib";
 
 // What a bridge started from inside a Claude Code session inherits.
 const PARENT = { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: "parent-session", CLAUDE_CODE_MESSAGING_TOKEN: "parent-token" };
@@ -44,4 +44,49 @@ test("a PTY child sees only the env it was given, not keys stripped from it", as
   expect(child.PATH ?? child.Path).toBeDefined();
   // The bridge's own environment is untouched.
   for (const [key, value] of Object.entries(PARENT)) expect(process.env[key]).toBe(value);
+});
+
+const EXEC_DIR = join("C:", "app");
+const DEV_DIR = join("C:", "repo", "bridge", ".native", "conpty", "win32-x64");
+const both = (dir: string) => [join(dir, "conpty.dll"), join(dir, "OpenConsole.exe")];
+
+const base = (over: Partial<ConptyDirInputs> & { present?: string[] }): ConptyDirInputs => {
+  const present = new Set(over.present ?? []);
+  return {
+    platform: "win32",
+    arch: "x64",
+    execDir: EXEC_DIR,
+    compiled: false,
+    moduleDir: join("C:", "repo", "bridge", "src"),
+    exists: (p) => present.has(p),
+    env: {},
+    ...over,
+  };
+};
+
+test("conpty dir: beside the executable wins, compiled or not", () => {
+  for (const compiled of [true, false]) {
+    expect(resolveConptyDir(base({ compiled, present: both(EXEC_DIR) }))).toEqual({ kind: "dir", dir: EXEC_DIR, origin: "beside-executable" });
+  }
+});
+
+test("conpty dir: a lone dll beside the executable is not enough", () => {
+  expect(resolveConptyDir(base({ compiled: true, present: [join(EXEC_DIR, "conpty.dll")] }))).toEqual({ kind: "builtin", reason: "not-found" });
+});
+
+test("conpty dir: non-compiled runs fall back to the dev checkout", () => {
+  expect(resolveConptyDir(base({ present: both(DEV_DIR) }))).toEqual({ kind: "dir", dir: DEV_DIR, origin: "dev-checkout" });
+});
+
+test("conpty dir: a compiled run never looks in the dev checkout", () => {
+  expect(resolveConptyDir(base({ compiled: true, present: both(DEV_DIR) }))).toEqual({ kind: "builtin", reason: "not-found" });
+});
+
+test("conpty dir: ANTGRID_CONPTY=builtin skips even when the files exist", () => {
+  expect(resolveConptyDir(base({ env: { ANTGRID_CONPTY: "builtin" }, present: both(EXEC_DIR) }))).toEqual({ kind: "builtin", reason: "env-override" });
+});
+
+test("conpty dir: other platforms and architectures are untouched", () => {
+  expect(resolveConptyDir(base({ platform: "linux", present: both(EXEC_DIR) }))).toEqual({ kind: "builtin", reason: "not-windows" });
+  expect(resolveConptyDir(base({ arch: "arm64", present: both(EXEC_DIR) }))).toEqual({ kind: "builtin", reason: "unsupported-arch" });
 });

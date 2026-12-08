@@ -215,9 +215,11 @@ const HandlerEventSchema = z.object({
   runId: z.string().min(1).optional(),
   terminalId: z.string().min(1),
   agent: z.string().optional(),
+  // `turn_interrupted`: the turn ended without a Stop (Esc, Ctrl+C, a denied
+  // permission dialog), so every prompt it was showing is gone with it.
   event: z.enum([
     "turn_end", "awaiting_input", "question", "prompt_answered",
-    "limit_hit", "limit_cleared", "turn_failed",
+    "limit_hit", "limit_cleared", "turn_failed", "turn_interrupted",
   ]),
   transcriptPath: z.string().optional(),
   sessionId: z.string().optional(),

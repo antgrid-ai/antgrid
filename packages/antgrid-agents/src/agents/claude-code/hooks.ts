@@ -57,15 +57,13 @@ function materializeClaudePlugin(
       // same `tool_use_id` back, and on a PTY there is no resolve RPC — that id
       // returning is the only deterministic word that the question is over.
       //
-      // BOTH completions have to be registered, because they are alternatives:
-      // a question the user escapes out of or denies fires PostToolUseFailure
-      // INSTEAD of PostToolUse. One event serves them because nothing downstream
-      // wants to tell them apart — the row exists to say the agent is stopped,
-      // and it is equally gone either way. Without the failure twin the only
-      // thing left to retire it is a turn boundary, and Claude fires neither
-      // Stop nor StopFailure on a user interrupt: the session would rest at
-      // "needs you" and swallow every later block on that slot as a
-      // re-announcement of a prompt that is no longer on screen.
+      // Both completions are registered because they are alternatives: a call
+      // that fails reports PostToolUseFailure INSTEAD of PostToolUse. A question
+      // the user escapes out of reports NEITHER (measured on 2.1.332 and
+      // 2.1.337), and Claude fires no Stop or StopFailure on an interrupt either,
+      // so that case is retired by `Interrupt` below. Without it the session
+      // would rest at "needs you" and swallow every later block on that slot as
+      // a re-announcement of a prompt that is no longer on screen.
       //
       // None may take `async: true`. A synchronous PreToolUse completes before
       // the dialog is drawn, which is what puts the question on record ahead of
@@ -96,6 +94,12 @@ function materializeClaudePlugin(
       // task_complete) no longer reads as done/attention. See hook-runner's
       // "user-prompt" event → POST /turn-start.
       UserPromptSubmit: [{ hooks: [claudeHook(command, "user-prompt")] }],
+      // The turn ended without a Stop: Esc or Ctrl+C, a denied permission dialog
+      // (an escaped AskUserQuestion included), a rewind. Claude 2.1.337 added the
+      // event; an older CLI ignores the key and still runs every hook above.
+      // Never `async`: an async run could post after the next prompt's
+      // turn-start and close that turn instead.
+      Interrupt: [{ hooks: [claudeHook(command, "interrupt")] }],
     },
   };
   return materializeJson("Claude plugin", { [manifestPath]: manifest, [hooksPath]: hooks }) ? targetDir : null;
@@ -161,14 +165,14 @@ type ClaudePayload = z.infer<typeof ClaudePayloadSchema>;
 // of one.
 export const events = [
   "session-start", "stop", "stop-failure", "notification", "user-prompt",
-  "question", "question-answered", "tool-done", "tool-failed",
+  "question", "question-answered", "tool-done", "tool-failed", "interrupt",
 ] as const;
 
 // "stop-failure" is deliberately not an `end`: it posts a turn-end notify only
 // on the fatal classes, and claude never infers a turn start anyway.
 export const turnBoundaryEvents = {
   start: ["user-prompt"],
-  end: ["stop"],
+  end: ["stop", "interrupt"],
 } as const;
 
 export const posts = ["/session-title", "/turn-start", "/turn-activity", "/notify", "/handler-event", "/memory/bootstrap"] as const;
@@ -281,10 +285,9 @@ export async function toPosts(
     });
   }
   if (invocation.event === "tool-failed") {
-    // A failed tool call is still activity — no installed Claude build fires
-    // this (or any) hook on a manual Esc/Ctrl+C interrupt, so there is no
-    // signal here to split an ordinary failure from one. A real interrupt is
-    // confirmed against the transcript instead (see
+    // A failed tool call is still activity. An interrupt never reaches here:
+    // 2.1.337 reports it through "interrupt" below, and an older CLI reports it
+    // nowhere, so it is confirmed against the transcript instead (see
     // AgentSpec.transcriptInterrupt).
     posts.push({
       port,
@@ -390,11 +393,26 @@ export async function toPosts(
       },
     });
   }
+  if (invocation.event === "interrupt" && terminalId) {
+    // No /notify: whoever interrupted the turn is already present. Every
+    // source and reason means the same thing — the CLI's own schema calls them
+    // "what ended the turn" — so none is modelled.
+    posts.push({
+      port,
+      path: "/handler-event",
+      body: {
+        terminalId,
+        agent: "claude",
+        event: "turn_interrupted",
+        transcriptPath: input.transcript_path ?? "",
+        sessionId: input.session_id ?? "",
+      },
+    });
+  }
   if (invocation.event === "question-answered" && terminalId) {
     // No /notify: a question that is over is not an alert. This exists to retire
     // the escalation the PreToolUse raised, by the id Claude gave that one tool
-    // call — which both completion hooks report, so an answer and an interrupt
-    // arrive here identically.
+    // call, which both completion hooks report.
     posts.push({
       port,
       path: "/handler-event",

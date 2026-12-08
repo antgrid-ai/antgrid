@@ -7,7 +7,8 @@ import { open, type FileHandle } from "node:fs/promises";
  * declares (`transcriptInterruptFor`, `antgrid-agents/builtins`) — see
  * bridge/AGENTS.md's interrupt entry for why the key alone is ambiguous
  * (closes a picker, a dialog, a task view) and why the transcript is the only
- * signal left (neither Claude nor Codex fires any hook on a real interrupt).
+ * signal left (no Codex hook and no Claude hook before 2.1.337 reports a real
+ * interrupt).
  *
  * Deps are injected so a test can drive a confirmation window without a real
  * sleep and without a real file on disk.

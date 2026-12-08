@@ -8,6 +8,7 @@ import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/providers.dart';
+import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/terminal_list_view.dart';
@@ -41,12 +42,16 @@ Future<ProjectSession> _pumpEmptyList(
   // timeout. The synchronous part — marking controllers closed, cancelling the
   // pending flush — is all that has to happen before the next test.
   addTearDown(() => unawaited(session.close()));
+  final prefs = await openAppSettingsPrefs();
 
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         selectedRegistrationIdProvider.overrideWithValue('test'),
         projectSessionProvider('test').overrideWith((ref) => session),
+        appSettingsServiceProvider.overrideWith(
+          () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+        ),
         terminalStateProvider.overrideWith(
           (ref) => Stream.value(TerminalState(attach: attach)),
         ),
@@ -57,6 +62,25 @@ Future<ProjectSession> _pumpEmptyList(
   await tester.pump();
   await tester.pump();
   return session;
+}
+
+double _paneHeight(WidgetTester tester) =>
+    tester.getSize(find.byType(TerminalListView)).height;
+
+/// Height of the tallest backdrop inside the pane: the empty-state surface
+/// fills the pane only when no tab strip sits above it.
+double _paneSurfaceHeight(WidgetTester tester) {
+  var tallest = 0.0;
+  for (final box in find
+      .descendant(
+        of: find.byType(TerminalListView),
+        matching: find.byType(DecoratedBox),
+      )
+      .evaluate()) {
+    final h = (box.renderObject! as RenderBox).size.height;
+    if (h > tallest) tallest = h;
+  }
+  return tallest;
 }
 
 void main() {
@@ -70,7 +94,7 @@ void main() {
         CheckoutAttachStatus.attaching,
       );
 
-      expect(find.text('attaching terminals…'), findsOneWidget);
+      expect(find.text('Attaching terminals…'), findsOneWidget);
       expect(find.text('No terminals running'), findsNothing);
     });
 
@@ -87,7 +111,7 @@ void main() {
       expect(find.text('Retry'), findsOneWidget);
       // Opening a shell works whether or not the re-ask lands, so the failure
       // state keeps it beside Retry.
-      expect(find.text('New Terminal'), findsOneWidget);
+      expect(find.text('New terminal'), findsOneWidget);
       expect(find.text('No terminals running'), findsNothing);
 
       // The pane renders off the stubbed provider above, so the tap is
@@ -106,9 +130,28 @@ void main() {
       await _pumpEmptyList(tester, CheckoutAttachStatus.ready);
 
       expect(find.text('No terminals running'), findsOneWidget);
-      expect(find.text('New Terminal'), findsOneWidget);
-      expect(find.text('attaching terminals…'), findsNothing);
+      expect(find.text('New terminal'), findsOneWidget);
+      expect(find.text('Attaching terminals…'), findsNothing);
       expect(find.text("Couldn't load terminals"), findsNothing);
+    });
+
+    for (final attach in [
+      CheckoutAttachStatus.ready,
+      CheckoutAttachStatus.failed,
+    ]) {
+      testWidgets('leaves no empty tab band above the $attach state', (
+        tester,
+      ) async {
+        await _pumpEmptyList(tester, attach);
+        expect(_paneSurfaceHeight(tester), _paneHeight(tester));
+      });
+    }
+
+    testWidgets('keeps the tab strip with its New button while attaching', (
+      tester,
+    ) async {
+      await _pumpEmptyList(tester, CheckoutAttachStatus.attaching);
+      expect(_paneSurfaceHeight(tester), lessThan(_paneHeight(tester)));
     });
 
     testWidgets('renders the neutral empty state for a state nobody derived', (
@@ -123,7 +166,7 @@ void main() {
       );
 
       expect(find.text('No terminals running'), findsOneWidget);
-      expect(find.text('attaching terminals…'), findsNothing);
+      expect(find.text('Attaching terminals…'), findsNothing);
       expect(find.text("Couldn't load terminals"), findsNothing);
     });
   });

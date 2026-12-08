@@ -18,6 +18,11 @@
   binary that loses its rule still builds and installs, then raises a Windows
   Defender Firewall prompt on every update, because the rule Windows records
   from the prompt is keyed to the versioned install folder.
+
+  -RequiredFile asserts plain payload files at the package root. The bridge
+  loads Microsoft's conpty.dll and OpenConsole.exe from beside its own exe; if
+  they are dropped the build still passes and terminals silently fall back to the
+  built-in console host, which corrupts Indic text.
 #>
 [CmdletBinding()]
 param(
@@ -29,7 +34,10 @@ param(
   [string[]]$Executable,
 
   [ValidatePattern('^[A-Za-z0-9._-]+\.exe$')]
-  [string[]]$FirewallExecutable = @()
+  [string[]]$FirewallExecutable = @(),
+
+  [ValidatePattern('^[A-Za-z0-9._-]+$')]
+  [string[]]$RequiredFile = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -94,6 +102,16 @@ try {
 
   if ($FirewallExecutable.Count -gt 0) {
     Write-Host "Verified MSIX firewall rules: $($FirewallExecutable -join ', ')"
+  }
+
+  foreach ($name in $RequiredFile) {
+    if ($null -eq $archive.GetEntry($name)) {
+      throw "MSIX is missing required file '$name' at the package root: $resolvedPath"
+    }
+  }
+
+  if ($RequiredFile.Count -gt 0) {
+    Write-Host "Verified MSIX contains required files: $($RequiredFile -join ', ')"
   }
 }
 finally {

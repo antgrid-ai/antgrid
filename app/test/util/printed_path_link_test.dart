@@ -37,7 +37,7 @@ void main() {
     revealed = <WorkspaceView>[];
     await tester.pumpWidget(
       MaterialApp(
-        builder: abToastHostBuilder,
+        builder: appToastHostBuilder,
         home: Scaffold(
           body: Builder(
             builder: (c) {

@@ -4,11 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/ab_icons.dart';
 import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/widgets/ab_button.dart';
-import 'package:antgrid/design/widgets/ab_chip.dart';
 import 'package:antgrid/design/widgets/ab_icon_button.dart';
-import 'package:antgrid/design/widgets/ab_list_row.dart';
-import 'package:antgrid/design/widgets/ab_menu.dart';
-import 'package:antgrid/design/widgets/ab_toolbar.dart';
+import 'package:antgrid/design/widgets/ab_tap_target.dart';
 import 'package:antgrid/design/widgets/ab_touch_sizing.dart';
 
 import '../test_harness.dart';
@@ -81,15 +78,12 @@ void main() {
     _sizeView(tester, _phone);
     await pumpAntgrid(
       tester,
-      SizedBox(
-        width: 360,
-        child: AbListRow(
-          title: const Text('row'),
-          trailing: Row(
+      Align(
+        child: AbCompactTapTargets(
+          child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               AbIconButton(icon: AbIcons.trash, onTap: () {}),
-              AbChip.toggle(label: 'on', selected: true, onTap: () {}),
               AbButton(label: 'Go', onTap: () {}),
             ],
           ),
@@ -100,44 +94,8 @@ void main() {
     expect(icon.width, AbTokens.touchControlMin);
     expect(icon.height, lessThan(AbTokens.touchControlMin));
     expect(
-      tester.getSize(find.byType(AbChip)).height,
-      lessThan(AbTokens.touchControlMin),
-    );
-    expect(
       tester.getSize(find.byType(AbButton)).height,
       lessThan(AbTokens.touchControlMin),
-    );
-    expect(
-      tester.getSize(find.byType(AbListRow)).height,
-      lessThan(AbTokens.touchControlMin),
-    );
-  }, variant: _android);
-
-  testWidgets('a toolbar keeps its controls at desktop proportions', (
-    tester,
-  ) async {
-    _sizeView(tester, _phone);
-    late double extent;
-    await pumpAntgrid(
-      tester,
-      SizedBox(
-        width: 360,
-        child: AbToolbar.actions(
-          leading: [
-            Builder(
-              builder: (context) {
-                extent = AbTouchSizing.extentOf(context);
-                return AbButton(label: 'Run', onTap: () {});
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-    expect(extent, 0);
-    expect(
-      tester.getSize(find.byType(AbButton)).height,
-      lessThan(AbTokens.rowHeightSm),
     );
   }, variant: _android);
 
@@ -159,18 +117,4 @@ void main() {
     expect(declared, AbTokens.touchControlMin);
   }, variant: _android);
 
-  testWidgets('live menu rows match static menu rows', (tester) async {
-    _sizeView(tester, _phone);
-    await pumpAntgrid(
-      tester,
-      SizedBox(
-        width: 240,
-        child: AbLiveMenuRow(label: 'Arm Handler', onTap: () {}),
-      ),
-    );
-    expect(
-      tester.getSize(find.byType(AbLiveMenuRow)).height,
-      greaterThanOrEqualTo(AbTokens.touchControlMin),
-    );
-  }, variant: _android);
 }

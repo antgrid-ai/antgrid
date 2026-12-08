@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/widgets/ab_toast.dart';
+import '../design/app_toast.dart';
 import '../providers/composer_handoff.dart';
 import '../providers/providers.dart';
 import '../providers/session_mode.dart';
@@ -65,7 +65,11 @@ Future<bool> sendCaptureToAgent({
   );
   if (termSvc == null) {
     if (context.mounted) {
-      showAbToast(context, 'Not connected to the agent — could not send');
+      showAppToast(
+        context,
+        'Not connected to the agent — could not send',
+        kind: ToastKind.error,
+      );
     }
     return false;
   }
@@ -78,7 +82,11 @@ Future<bool> sendCaptureToAgent({
     );
     if (uploadSvc == null) {
       if (context.mounted) {
-        showAbToast(context, 'Not connected to the agent — could not send');
+        showAppToast(
+          context,
+          'Not connected to the agent — could not send',
+          kind: ToastKind.error,
+        );
       }
       return false;
     }
@@ -96,7 +104,11 @@ Future<bool> sendCaptureToAgent({
       // caller that owns cancelToken already knows and is closing its own UI.
       if (e is UploadException && e.code == 'CANCELLED') return false;
       if (context.mounted) {
-        showAbToast(context, uploadErrorText(e, fileName));
+        showAppToast(
+          context,
+          uploadErrorText(e, fileName),
+          kind: ToastKind.error,
+        );
       }
       return false;
     }
