@@ -552,7 +552,12 @@ class _SideNavRow extends StatelessWidget {
     final hasActions = actions.isNotEmpty;
     final hasTail = hasTrailing || hasActions;
 
-    Widget row(bool hovered, bool focusWithin) {
+    Widget row(
+      bool hovered,
+      bool focusWithin,
+      bool pressed,
+      ValueChanged<bool> setPressed,
+    ) {
       final hot = hovered && !disabled;
       final revealed =
           theme.isTouch || hovered || focusWithin || keepActionsRevealed;
@@ -586,6 +591,9 @@ class _SideNavRow extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 excludeFromSemantics: true,
+                onTapDown: (_) => setPressed(true),
+                onTapUp: (_) => setPressed(false),
+                onTapCancel: () => setPressed(false),
                 onTap: onPressed,
                 child: child,
               ),
@@ -647,17 +655,14 @@ class _SideNavRow extends StatelessWidget {
         focusNode: focusNode,
         onFocusChange: onFocusChange,
         onHoverChange: onHoverChange,
+        onPressedChange: setPressed,
         label: label,
         selected: semanticsSelected,
         expanded: expanded,
         excludeChildSemantics: true,
         builder: (context, state, _) => CarbonFocusRing(
           visible: state.focusVisible,
-          child: ColoredBox(
-            color: state.pressed
-                ? colors.backgroundActive
-                : const Color(0x00000000),
-            child: ConstrainedBox(
+          child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: minHeight),
               child: Padding(
                 padding: EdgeInsetsDirectional.only(
@@ -714,7 +719,6 @@ class _SideNavRow extends StatelessWidget {
               ),
             ),
           ),
-        ),
       );
 
       // The bar paints above the fill so a hovered or pressed row never
@@ -733,21 +737,56 @@ class _SideNavRow extends StatelessWidget {
         ),
         child: DecoratedBox(
           decoration: BoxDecoration(color: fill),
-          child: Row(
-            children: <Widget>[
-              Expanded(child: cell),
-              if (tail != null) ...<Widget>[
-                tail,
-                SizedBox(width: scope.endInset),
+          // Row-wide so a press reaches under the actions too, like the hover
+          // and selected fills; a press on an action stays that action's own.
+          child: ColoredBox(
+            color: pressed ? colors.backgroundActive : const Color(0x00000000),
+            child: Row(
+              children: <Widget>[
+                Expanded(child: cell),
+                if (tail != null) ...<Widget>[
+                  tail,
+                  SizedBox(width: scope.endInset),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       );
     }
 
-    return RevealedActionsHost(
-      builder: (context, hovered, focusWithin) => row(hovered, focusWithin),
+    return _PressHost(
+      builder: (context, pressed, setPressed) => RevealedActionsHost(
+        builder: (context, hovered, focusWithin) =>
+            row(hovered, focusWithin, pressed, setPressed),
+      ),
     );
   }
+}
+
+class _PressHost extends StatefulWidget {
+  const _PressHost({required this.builder});
+
+  final Widget Function(
+    BuildContext context,
+    bool pressed,
+    ValueChanged<bool> setPressed,
+  )
+  builder;
+
+  @override
+  State<_PressHost> createState() => _PressHostState();
+}
+
+class _PressHostState extends State<_PressHost> {
+  bool _pressed = false;
+
+  void _set(bool value) {
+    if (_pressed == value || !mounted) return;
+    setState(() => _pressed = value);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _pressed, _set);
 }

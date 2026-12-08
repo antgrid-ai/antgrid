@@ -46,6 +46,8 @@ gallery only; see "Verification status" in `doc/coverage.md`.
 - `CarbonAnchoredPopup.dismissedByPointer` tells a control whether the press
   it is about to act on only closed a popup, since an outside tap passes
   through to what lies under it.
+- `CarbonInteraction.onPressedChange` reports the pressed state, for a host
+  that paints the press beyond the control's own box.
 
 ### Components
 
@@ -214,6 +216,8 @@ gallery only; see "Verification status" in `doc/coverage.md`.
   button of a high-contrast tag focuses with `focus-inverse`.
 - A small tag no longer draws its custom icon, as in Carbon, where the 16 px
   glyph filled the 18 px pill and met its border.
+- A pressed side nav row fills its whole width, under its marks and actions
+  as well as its label, as the hover and selected fills already did.
 
 ### Gallery
 

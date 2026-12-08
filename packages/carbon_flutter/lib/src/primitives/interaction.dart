@@ -164,6 +164,7 @@ class CarbonInteraction extends StatefulWidget {
     this.mouseCursor,
     this.onFocusChange,
     this.onHoverChange,
+    this.onPressedChange,
     this.hitTestBehavior = HitTestBehavior.opaque,
     this.button = true,
     this.link = false,
@@ -232,6 +233,10 @@ class CarbonInteraction extends StatefulWidget {
 
   final ValueChanged<bool>? onFocusChange;
   final ValueChanged<bool>? onHoverChange;
+
+  /// For a host that paints the press beyond this control's own box, such as
+  /// a row whose actions sit beside the pressable part.
+  final ValueChanged<bool>? onPressedChange;
 
   final HitTestBehavior hitTestBehavior;
 
@@ -359,7 +364,12 @@ class _CarbonInteractionState extends State<CarbonInteraction> {
         _reportAfterFrame();
       }
     }
-    if (!widget.enabled) _pressed = false;
+    if (!widget.enabled && _pressed) {
+      _pressed = false;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_pressed) widget.onPressedChange?.call(false);
+      });
+    }
     if (_reportedHover != _hovered) _reportAfterFrame();
     if (widget.enabled != oldWidget.enabled) {
       for (final action
@@ -435,6 +445,7 @@ class _CarbonInteractionState extends State<CarbonInteraction> {
   void _setPressed(bool value) {
     if (_pressed == value || !mounted) return;
     setState(() => _pressed = value);
+    widget.onPressedChange?.call(value);
   }
 
   void _handleHover(bool value) {

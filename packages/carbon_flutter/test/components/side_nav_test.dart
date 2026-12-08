@@ -503,6 +503,53 @@ void main() {
       });
     }
 
+    testWidgets('a press fills the whole row, actions included, but a press on '
+        'an action does not', (tester) async {
+      final theme = _touch();
+      await pumpCarbon(
+        tester,
+        _panel([
+          CarbonSideNavLink(
+            label: 'Home',
+            onPressed: _noop,
+            trailing: const [_markWidget],
+            actions: [_delete(_noop)],
+          ),
+        ]),
+        theme: theme,
+      );
+      final active = find.descendant(
+        of: _link('Home'),
+        matching: find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == theme.colors.backgroundActive,
+        ),
+      );
+      final rowWidth = tester.getSize(_link('Home')).width;
+
+      for (final target in [find.text('Home'), find.byKey(_mark)]) {
+        final gesture = await tester.startGesture(tester.getCenter(target));
+        await tester.pump();
+        expect(active, findsOneWidget, reason: '$target');
+        expect(tester.getSize(active).width, rowWidth, reason: '$target');
+        await gesture.up();
+        await tester.pump();
+        expect(active, findsNothing, reason: '$target');
+      }
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(_deleteButton),
+      );
+      await tester.pump();
+      expect(
+        active.evaluate().where(
+          (e) => (e.renderObject! as RenderBox).size.width == rowWidth,
+        ),
+        isEmpty,
+      );
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('swap shows marks at rest and actions on hover, focus and touch', (
       tester,
     ) async {
