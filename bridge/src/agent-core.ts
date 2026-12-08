@@ -1826,7 +1826,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             opts.isTurnOpenFor?.(msg.terminalId) ?? false, transcriptPath,
           );
           if (predicate) {
-            interruptConfirmer.arm(msg.terminalId, transcriptPath!, predicate, () => opts.onInterrupt?.(msg.terminalId));
+            interruptConfirmer.arm(msg.terminalId, transcriptPath!, predicate, () => endInterruptedTurn(msg.terminalId));
           }
         }
         if (line === null) manager.write(id, msg.data);
@@ -3120,6 +3120,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  `interrupt-confirm.ts`. Per-core rather than module-scoped: unlike
    *  `hookAliveState` above, its deps are test-injected. */
   const interruptConfirmer = createInterruptConfirmer(opts.interruptConfirmDeps);
+
+  /** The agent's own word that [terminalId]'s turn was interrupted: Claude's
+   *  Interrupt hook (2.1.337+), or the transcript marker the confirmer above
+   *  finds. An escaped question or permission dialog reports no completion
+   *  hook on any Claude, so every prompt the turn had on screen ends here, not
+   *  just the work turn. Idempotent, which matters because a CLI with the
+   *  Interrupt hook also writes the marker. Not judged: whoever interrupted is
+   *  at the keyboard, the rule a cancelled chat turn follows. */
+  function endInterruptedTurn(terminalId: string): void {
+    opts.onInterrupt?.(terminalId);
+    openAgentPrompts.clear(terminalId);
+    handlerEngine.onPromptRetracted(terminalId);
+  }
 
   /** Slots with an ARMED Handler session, mirrored off the engine's own
    *  `handler:status` — a full replacement snapshot that every arm, disarm and
@@ -5177,8 +5190,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       } else if (body.event === "turn_end" || body.event === "turn_failed" || body.event === "turn_interrupted") {
         // A prompt cannot outlive its turn, which is the same rule work-status's
         // closeTurn already applies. A question the user escaped out of reports
-        // no completion hook at all, so `turn_interrupted` is the only thing
-        // that ever clears one.
+        // no completion hook at all; `turn_interrupted` here and the transcript
+        // check (endInterruptedTurn) are what clear one. Kept ahead of the
+        // chat guard for the reason above.
         openAgentPrompts.clear(body.terminalId);
         statusShadow?.observe(body.terminalId, { kind: "turn-end" });
       }
@@ -5206,14 +5220,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // independently. `turn_end` alone, never `turn_failed` — that is claude
       // parking for the Handler, which withholds its notification on purpose.
       if (body.event === "turn_end") opts.onHookTurnEnd?.(body.terminalId);
-      // The agent's own word for what the transcript check otherwise infers
-      // from a key, so it closes the turn the same way. Not judged: whoever
-      // interrupted is at the keyboard, the rule a cancelled chat turn follows.
-      // Id-less retraction, because an interrupt takes down every prompt the
-      // turn had on screen.
       if (body.event === "turn_interrupted") {
-        opts.onInterrupt?.(body.terminalId);
-        handlerEngine.onPromptRetracted(body.terminalId);
+        endInterruptedTurn(body.terminalId);
         return;
       }
       // A prompt that is over is not a pause to judge, and the engine's event
