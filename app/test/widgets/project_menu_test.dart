@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -98,7 +99,7 @@ void main() {
   });
 
   testWidgets(
-    'local menu: Open folder… row first, then projects; pick writes target',
+    'local menu: projects and an Open folder… row; pick writes target',
     (tester) async {
       await tester.pumpWidget(_host());
       await tester.pumpAndSettle();
@@ -120,6 +121,34 @@ void main() {
       expect(container.read(selectedTargetProjectProvider)?.id, 'p-my-repo');
       expect(find.text('my-repo'), findsOneWidget);
       expect(find.text('Select project…'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'local menu: names sit beside the tick column, Open folder… comes last, '
+    'and no heading repeats the source',
+    (tester) async {
+      await tester.pumpWidget(_host());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ProjectChip));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('my-repo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ProjectChip));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Local'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Open folder…')).dy,
+        greaterThan(tester.getTopLeft(find.text('other-repo')).dy),
+      );
+      final tick = find.byWidgetPredicate(
+        (w) => w is CarbonIcon && w.icon == CarbonIcons.checkmark,
+      );
+      final gap =
+          tester.getTopLeft(find.text('other-repo').last).dx -
+          tester.getTopRight(tick).dx;
+      expect(gap, CarbonSpacing.spacing04);
     },
   );
 

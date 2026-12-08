@@ -15,9 +15,9 @@ import 'picker_sources.dart';
 /// Project picker for the New Session composer.
 ///
 /// The menu lists the VISIBLE source's projects:
-///   - Local source: an "Open folder…" lead row (delegates to [onOpenFolder],
-///     which runs the OS picker + upsert + select — logic stays in
-///     NewSessionContent), then local folders.
+///   - Local source: local folders, then an "Open folder…" row (delegates to
+///     [onOpenFolder], which runs the OS picker + upsert + select — logic
+///     stays in NewSessionContent).
 ///   - Remote source: rows from the machine's live control-plane advert
 ///     (buildRemoteProjectRows over controlPlaneStateProvider(uuid)), with a
 ///     "Connecting…" row while the advert is loading.
@@ -100,30 +100,25 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
       return const [CarbonMenuItem(label: 'No sources available')];
     }
 
+    // No source heading: the Environment chip beside this one already names
+    // the source.
     if (source.isLocal) {
       return [
-        CarbonMenuGroup(
-          label: source.label,
-          children: [
-            // Hidden in the demo: this runs the OS folder picker and upserts
-            // what it finds into ProjectStore, which registers a REAL project —
-            // and mints a host device uuid to hold it — from inside a sample
-            // project that promises nothing is connected.
-            if (!ref.watch(demoModeProvider))
-              CarbonMenuItem(
-                label: 'Open folder…',
-                icon: const CarbonIcon(CarbonIcons.folderAdd),
-                onPressed: widget.onOpenFolder,
-              ),
-            if (source.projects.isEmpty)
-              const CarbonMenuItem(label: 'No local projects yet')
-            else
-              ...projectRows(
-                _byRecency(source.projects),
-                (p) => _lastActive(p, now),
-              ),
-          ],
-        ),
+        if (source.projects.isEmpty)
+          const CarbonMenuItem(label: 'No local projects yet')
+        else
+          ...projectRows(_byRecency(source.projects), (p) => _lastActive(p, now)),
+        // Hidden in the demo: this runs the OS folder picker and upserts what
+        // it finds into ProjectStore, which registers a REAL project — and
+        // mints a host device uuid to hold it — from inside a sample project
+        // that promises nothing is connected.
+        // Below the list and without an icon: Carbon's menu reserves an icon
+        // column on every row once any row has one, which pushed every project
+        // name a column further in under the tick column.
+        if (!ref.watch(demoModeProvider)) ...[
+          const CarbonMenuDivider(),
+          CarbonMenuItem(label: 'Open folder…', onPressed: widget.onOpenFolder),
+        ],
       ];
     }
 
@@ -139,32 +134,27 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
         ? const <PickerProject>[]
         : buildRemoteProjectRows(uuid, cp.value!.projects);
     return [
-      CarbonMenuGroup(
-        label: source.label,
-        children: [
-          if (cp.isLoading && rows.isEmpty)
-            CarbonMenuItem(
-              // Loading lasts as long as the dial climbs, up to 90 s against a
-              // machine the relay already says is gone.
-              label: ref.watch(machineKnownOfflineProvider(uuid))
-                  ? 'Machine offline'
-                  : 'Connecting…',
-            )
-          // Error BEFORE the advert's tri-state: Riverpod retains the previous
-          // value alongside an error, and a stale advert must not claim the
-          // switch is off (or the catalog empty) for a machine that is
-          // actually unreachable — same ordering as the drawer's error arm.
-          else if (cp.hasError)
-            const CarbonMenuItem(label: 'Machine offline')
-          // The advert said WHY it is empty (switch off / genuinely no
-          // projects / flag-less older bridge reads as offline) — shared copy
-          // with the projects drawer.
-          else if (rows.isEmpty)
-            CarbonMenuItem(label: emptyAdvertHint(cp.value?.remoteAccessEnabled))
-          else
-            ...projectRows(_byRecency(rows), (p) => _remoteStatus(p, now)),
-        ],
-      ),
+      if (cp.isLoading && rows.isEmpty)
+        CarbonMenuItem(
+          // Loading lasts as long as the dial climbs, up to 90 s against a
+          // machine the relay already says is gone.
+          label: ref.watch(machineKnownOfflineProvider(uuid))
+              ? 'Machine offline'
+              : 'Connecting…',
+        )
+      // Error BEFORE the advert's tri-state: Riverpod retains the previous
+      // value alongside an error, and a stale advert must not claim the
+      // switch is off (or the catalog empty) for a machine that is
+      // actually unreachable — same ordering as the drawer's error arm.
+      else if (cp.hasError)
+        const CarbonMenuItem(label: 'Machine offline')
+      // The advert said WHY it is empty (switch off / genuinely no
+      // projects / flag-less older bridge reads as offline) — shared copy
+      // with the projects drawer.
+      else if (rows.isEmpty)
+        CarbonMenuItem(label: emptyAdvertHint(cp.value?.remoteAccessEnabled))
+      else
+        ...projectRows(_byRecency(rows), (p) => _remoteStatus(p, now)),
     ];
   }
 }
