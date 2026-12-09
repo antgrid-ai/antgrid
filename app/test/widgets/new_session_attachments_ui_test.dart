@@ -1,4 +1,3 @@
-import 'dart:typed_data';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';

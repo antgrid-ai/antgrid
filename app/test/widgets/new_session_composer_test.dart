@@ -898,6 +898,39 @@ void main() {
     }
   });
 
+  for (final (width, labelled) in const [(2400.0, true), (700.0, false)]) {
+    testWidgets('Attach files is ${labelled ? 'labelled' : 'a glyph'} at '
+        '$width wide on desktop', (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await tester.pumpWidget(
+          _host(
+            overrides: _baseOverrides(
+              target: _project,
+              worktreeSupported: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final attach = find.byKey(const Key('new-session-attach-button'));
+        expect(attach, findsOneWidget);
+        expect(
+          find.descendant(of: attach, matching: find.text('Attach files')),
+          labelled ? findsOneWidget : findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        // Cleared in the body: the binding checks foundation debug variables
+        // before any tearDown runs.
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
   testWidgets('the branch advisory sits below the where line rule and above '
       'the prompt', (tester) async {
     await tester.pumpWidget(

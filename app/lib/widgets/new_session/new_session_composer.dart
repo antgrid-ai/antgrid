@@ -1015,15 +1015,38 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                         child: Row(
                           children: [
                             if (showAttach) ...[
-                              // Glyph-only at every width: a label would
-                              // squeeze the mode trigger and the phase line.
-                              CarbonButton.iconOnly(
-                                key: const Key('new-session-attach-button'),
-                                icon: const CarbonIcon(
-                                  CarbonIcons.attachment,
+                              // Shares the free room with the agent trigger
+                              // and keeps its label only while its half of
+                              // that room holds it, so it never squeezes the
+                              // mode trigger or the phase line.
+                              Flexible(
+                                child: LayoutBuilder(
+                                  builder: (context, room) =>
+                                      !isMobilePlatform &&
+                                          room.maxWidth >=
+                                              _attachLabelledWidth(context, t)
+                                      ? CarbonButton(
+                                          key: const Key(
+                                            'new-session-attach-button',
+                                          ),
+                                          label: 'Attach files',
+                                          kind: CarbonButtonKind.ghost,
+                                          leading: const CarbonIcon(
+                                            CarbonIcons.attachment,
+                                          ),
+                                          onPressed: _pickFiles,
+                                        )
+                                      : CarbonButton.iconOnly(
+                                          key: const Key(
+                                            'new-session-attach-button',
+                                          ),
+                                          icon: const CarbonIcon(
+                                            CarbonIcons.attachment,
+                                          ),
+                                          semanticLabel: 'Attach files',
+                                          onPressed: _pickFiles,
+                                        ),
                                 ),
-                                semanticLabel: 'Attach files',
-                                onPressed: starting ? null : _pickFiles,
                               ),
                               gap,
                             ],
@@ -1286,6 +1309,16 @@ class _SlotFade extends StatelessWidget {
 }
 
 const String _isolationWord = 'Own worktree';
+
+/// What the labelled Attach button needs: glyph, gap, label and its padding,
+/// with slack so a font that measures a little wide drops to the glyph rather
+/// than clipping the label.
+double _attachLabelledWidth(BuildContext context, CarbonThemeData t) =>
+    t.iconSize +
+    CarbonSpacing.spacing03 +
+    _textWidth(context, 'Attach files', t.typography.control) +
+    CarbonSpacing.spacing05 * 2 +
+    CarbonSpacing.spacing05;
 
 double _textWidth(BuildContext context, String text, TextStyle style) {
   final painter = TextPainter(
