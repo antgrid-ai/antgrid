@@ -267,7 +267,7 @@ Future<List<PendingFile>> readDroppedPendingFiles(PerformDropEvent event) async 
   ];
   return [
     for (final file in await Future.wait(started))
-      if (file != null) file,
+      ?file,
   ];
 }
 

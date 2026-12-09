@@ -139,7 +139,7 @@ void main() {
     expect(find.text('Waiting for your answer.'), findsOneWidget);
   });
 
-  for (final scale in const [1.0, 1.3])
+  for (final scale in const [1.0, 1.3]) {
   testWidgets('detail clamps to two lines and cards stay one height at '
       'text scale $scale', (tester) async {
     // The test font is wider than the real one, so the action row needs room
@@ -176,6 +176,7 @@ void main() {
       tester.getSize(cards.at(1)).height,
     );
   });
+  }
 
   testWidgets('footer sets the machine in a second, mono style', (
     tester,

@@ -97,7 +97,7 @@ class _SidebarSessionListState extends ConsumerState<SidebarSessionList> {
       final rows = [
         if (group == SessionDateGroup.today && !freshPlaced) ...fresh,
         for (final k in keys)
-          if (byKey[k] case final r?) r,
+          ?byKey[k],
       ];
       if (group == SessionDateGroup.today) freshPlaced = true;
       if (rows.isNotEmpty) out.add(SessionDateBucket(group: group, rows: rows));

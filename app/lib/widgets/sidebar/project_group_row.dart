@@ -220,7 +220,7 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
       trailing: trailing,
       actions: [
         if (offersRemove)
-          DrawerRemoveButton(entry: localEntry!, onLatch: _setLatched),
+          DrawerRemoveButton(entry: localEntry, onLatch: _setLatched),
       ],
       keepActionsRevealed: _latched,
       children: const <Widget>[],

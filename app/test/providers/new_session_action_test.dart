@@ -925,7 +925,7 @@ void main() {
 class _Harness {
   _Harness(this.container, this.service, this.phases, this.uploads);
 
-  /// "<file>@<checkoutId>" per upload, in call order.
+  /// `<file>@<checkoutId>` per upload, in call order.
   final List<String> uploads;
   final ProviderContainer container;
   final _StubSessionsService service;

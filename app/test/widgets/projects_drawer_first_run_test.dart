@@ -15,7 +15,6 @@ import 'package:antgrid/providers/drawer_entries.dart';
 import 'package:antgrid/providers/first_run.dart';
 import 'package:antgrid/services/account_agents_api.dart';
 import 'package:antgrid/widgets/account_footer.dart';
-import 'package:antgrid/widgets/drawer_entry_row.dart';
 import 'package:antgrid/widgets/first_run_checklist.dart';
 import 'package:antgrid/widgets/projects_drawer.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_section_header.dart';

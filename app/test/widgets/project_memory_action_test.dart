@@ -1,7 +1,6 @@
 // The drawer's entries to Memory: a revealed lightbulb on local and
 // advertised-remote project rows plus a Memory nav row, which the sample
 // project keeps for its own memories.
-import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,19 +9,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/connection/supervisor_state.dart';
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/demo/demo_identity.dart'
-    show kDemoBaseName, kDemoProjectId;
 import 'package:antgrid/launcher/host_controller.dart';
 import 'package:antgrid/models/ab_project.dart';
 import 'package:antgrid/models/memory.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/project/project_status.dart';
-import 'package:antgrid/widgets/drawer_entry_row.dart';
-import 'package:antgrid/widgets/memory/memory_project_button.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/account_machines.dart';
 import 'package:antgrid/providers/auth.dart';
-import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/providers/host_status.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/supervisor_status.dart';
@@ -33,7 +27,6 @@ import 'package:antgrid/services/control_plane_client.dart';
 import 'package:antgrid/storage/recent_agents_store.dart';
 import 'package:antgrid/widgets/projects_drawer.dart';
 
-import '../helpers/hover.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 

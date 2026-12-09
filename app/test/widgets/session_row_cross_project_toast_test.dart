@@ -9,7 +9,6 @@ import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/drawer_entries.dart';
 import 'package:antgrid/providers/providers.dart';
-import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/storage/recent_agents_store.dart';
 import 'package:antgrid/widgets/session_row.dart';
 import 'package:flutter/material.dart';
