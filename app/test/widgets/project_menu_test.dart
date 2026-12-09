@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/models/agent_work_status.dart';
 import 'package:antgrid/models/project_catalog.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
