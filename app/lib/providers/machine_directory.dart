@@ -234,14 +234,14 @@ List<MachineInfo> scopeCandidates(List<MachineInfo> machines, {bool? mobile}) {
 }
 
 /// What the scope button says over [candidates] (see [scopeCandidates]), e.g.
-/// "All machines" / "MacBook Pro" / "3 of 5 machines".
+/// "All online machines" / "MacBook Pro" / "3 of 5 machines".
 String machineScopeLabel(List<MachineInfo> candidates, MachineScope scope) {
   final inScope = [
     for (final m in candidates)
       if (scope.includes(m.id, online: m.online)) m,
   ];
   if (inScope.isEmpty) return 'No machines';
-  if (inScope.length == candidates.length) return 'All machines';
+  if (inScope.length == candidates.length) return 'All online machines';
   if (inScope.length == 1) return inScope.single.name;
   return '${inScope.length} of ${candidates.length} machines';
 }

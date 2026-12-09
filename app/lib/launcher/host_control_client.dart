@@ -12,6 +12,7 @@ import '../models/agent_descriptor.dart';
 import '../models/branch_remote_status.dart';
 import '../models/device_stats.dart';
 import '../models/git_branch.dart';
+import '../models/session_attention.dart';
 import '../models/session_entry.dart';
 
 /// Loopback data-plane connect info from a `project:open` response.
@@ -98,6 +99,14 @@ class ProjectSummary {
   /// rollup. Null for a cold core (or an older host); `{}` when nothing runs.
   final Map<String, AgentWorkStatus>? sessionStatuses;
 
+  /// What each session in attention or error is waiting on, keyed like
+  /// [sessionStatuses]. Null for a cold core or an older host.
+  final Map<String, SessionAttention>? sessionAttention;
+
+  /// ISO instant of the project's last session-identity change or user-driven
+  /// session activity. Null on an older host.
+  final String? lastActiveAt;
+
   /// Normalized origin, the key that matches this repo across machines. Read
   /// only when [gitRemoteProbed]: null then means "no remote", while an
   /// unprobed project (or an older host) has not answered at all.
@@ -110,6 +119,8 @@ class ProjectSummary {
     required this.mode,
     this.workStatus,
     this.sessionStatuses,
+    this.sessionAttention,
+    this.lastActiveAt,
     this.gitRemote,
     this.gitRemoteProbed = false,
   });
@@ -483,6 +494,8 @@ class HostControlClient {
             mode: mode,
             workStatus: e['workStatus'] as String?,
             sessionStatuses: parseSessionStatuses(e['sessionStatuses']),
+            sessionAttention: parseSessionAttention(e['sessionAttention']),
+            lastActiveAt: e['lastActiveAt'] as String?,
             gitRemote: e['gitRemote'] as String?,
             gitRemoteProbed: e.containsKey('gitRemote'),
           );

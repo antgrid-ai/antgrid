@@ -313,7 +313,7 @@ List<ProjectView> buildProjectViews({
 
     final rows = [
       for (final m in members) ...?sessionsByEntry[m.entryId],
-    ]..sort((a, b) => b.session.lastUsedAt.compareTo(a.session.lastUsedAt));
+    ]..sort((a, b) => b.session.recency.compareTo(a.session.recency));
     var live = 0;
     var needs = 0;
     for (final r in rows) {
@@ -338,7 +338,7 @@ List<ProjectView> buildProjectViews({
         liveCount: live,
         needsYouCount: needs,
       ),
-      lastUsed: rows.isEmpty ? 0 : rows.first.session.lastUsedAt,
+      lastUsed: rows.isEmpty ? 0 : rows.first.session.recency,
     ));
   }
   views.sort((a, b) {
@@ -395,7 +395,7 @@ List<NeedsYouItem> buildNeedsYou({
   items.sort((a, b) {
     final byKind = rank(a.status).compareTo(rank(b.status));
     if (byKind != 0) return byKind;
-    return b.row.session.lastUsedAt.compareTo(a.row.session.lastUsedAt);
+    return b.row.session.recency.compareTo(a.row.session.recency);
   });
   return List.unmodifiable(items);
 }

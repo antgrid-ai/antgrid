@@ -23,6 +23,7 @@ import '../providers/providers.dart';
 import '../providers/session_delete_pending.dart';
 import '../providers/session_workspace_state.dart';
 import '../providers/session_setup.dart';
+import '../providers/session_start_hold.dart';
 import '../providers/sessions.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/control_plane_client.dart';
@@ -61,6 +62,8 @@ const String _startNoAnswerMessage =
 const String _forkNoAnswerMessage =
     'The fork may still be in progress. Check the session list.';
 
+const String _startHeldMessage = 'Still copying files for this session.';
+
 const String _forkInFlightMessage =
     'A fork of this session is still being prepared.';
 
@@ -81,7 +84,26 @@ final Set<String> _forksInFlight = <String>{};
 class SessionRow extends ConsumerStatefulWidget {
   final String entryId;
   final SessionEntry session;
-  const SessionRow({super.key, required this.entryId, required this.session});
+
+  /// Non-null selects the two-line row: the name over its project, for a list
+  /// that mixes projects (the date-grouped sidebar).
+  final String? projectName;
+
+  /// Short tag naming the machine, shown only where the project spans more than
+  /// one machine in scope.
+  final String? machineTag;
+
+  /// The machine's full name, for the spoken label; the tag alone is cryptic.
+  final String? machineName;
+
+  const SessionRow({
+    super.key,
+    required this.entryId,
+    required this.session,
+    this.projectName,
+    this.machineTag,
+    this.machineName,
+  });
 
   @override
   ConsumerState<SessionRow> createState() => _SessionRowState();
@@ -329,12 +351,18 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       extras: [
         if (handlerPending > 0) 'Handler waiting on $handlerPending',
         if (lacksMemory) 'started without Memory',
+        if (widget.projectName != null) widget.projectName!,
+        if ((widget.machineName ?? widget.machineTag) != null)
+          'on ${widget.machineName ?? widget.machineTag}',
       ],
     );
 
+    final twoLine = widget.projectName != null;
+    final machineTag = widget.machineTag;
+
     return CarbonSideNavLink(
       label: spoken,
-      leading: leading,
+      leading: twoLine ? null : leading,
       current: selected,
       // A session being removed is neither focusable nor activatable: opening
       // it would attach the workspace to a checkout that is going away.
@@ -354,10 +382,15 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       onDoublePressed: (isMobilePlatform || deleting || !canRename)
           ? null
           : _enterEdit,
-      content: Text(session.name),
+      content: twoLine
+          ? _twoLineContent(t, leading, widget.projectName!, machineTag)
+          : Text(session.name),
       // The badges are the row's status marks: they sit in the trailing slot the
       // session menu swaps into on hover, as every other drawer row's marks do.
       trailing: [
+        // A project-grouped row has no second line to carry the tag.
+        if (!twoLine && machineTag != null)
+          CarbonTag(label: machineTag, size: CarbonTagSize.small),
         CarbonBadgeStrip(
           maxWidth: _badgeMaxWidth,
           children: [
@@ -392,6 +425,70 @@ class _SessionRowState extends ConsumerState<SessionRow> {
                 onActionBusy: _setActionBusy,
               ),
             ],
+    );
+  }
+
+  /// The name over its project. The status dot sits here rather than in the
+  /// link's leading slot, which centres on the whole row and would float the dot
+  /// between the lines; it belongs to the name's line.
+  Widget _twoLineContent(
+    CarbonThemeData t,
+    Widget dot,
+    String projectName,
+    String? machineTag,
+  ) {
+    final nameStyle = t.typography.control.copyWith(
+      color: t.colors.textPrimary,
+    );
+    final lineHeight = nameStyle.fontSize! * nameStyle.height!;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: t.iconSize,
+          height: lineHeight,
+          child: Center(child: dot),
+        ),
+        const SizedBox(width: CarbonSpacing.spacing03),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                session.name,
+                style: nameStyle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              // As tall as the tag whether or not one shows, so a row does not
+              // change height with the machine tag, and the compact row lands
+              // on 44 rather than the 42 two bare lines give.
+              SizedBox(
+                height: CarbonTagSize.small.height,
+                child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      projectName,
+                      style: t.typography.helper.copyWith(
+                        color: t.colors.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (machineTag != null) ...[
+                    const SizedBox(width: CarbonSpacing.spacing03),
+                    CarbonTag(label: machineTag, size: CarbonTagSize.small),
+                  ],
+                ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -446,9 +543,11 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       // create flow's own, prompt and all, and a bare re-start here is a second
       // one the user never asked for. Read live where the list has landed, and
       // fall back to the row's own copy where it has not.
-      final queued = sessionStartQueued(
-        ref.read(sessionSetupProvider(session.id)) ?? session.setup,
-      );
+      final queued =
+          sessionStartQueued(
+            ref.read(sessionSetupProvider(session.id)) ?? session.setup,
+          ) ||
+          ref.read(sessionStartHoldProvider).contains(session.id);
       if (!session.running && !queued) {
         // The two failures end differently, and that is the whole point of
         // catching them separately: a refusal is the bridge's answer that this
@@ -481,7 +580,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       }
       // Transcript hydration is driven by AgentTranscriptView.initState (the
       // single per-session chokepoint), not here — see hydrateAttachedChatIfNeeded.
-      svc.focus(session.id);
+      svc.focus(session.id, opened: true);
       _showFocusedSessionSurface(ref);
       return;
     }
@@ -493,6 +592,14 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     final ok = await activateDrawerEntryById(context, ref, widget.entryId);
     if (!ok) {
       ref.read(pendingActiveSessionIdProvider.notifier).set(null);
+      // The date list mounts this row for projects that may have left the
+      // list since it rendered; without the toast that tap does nothing.
+      reportSessionNotice(
+        toaster,
+        'Could not open "${session.name}" — its project is no longer '
+        'available.',
+        kind: ToastKind.error,
+      );
       return;
     }
     _showFocusedSessionSurface(ref);
@@ -782,7 +889,12 @@ class _SessionMenu extends ConsumerWidget {
       switch (action) {
         case _SessionAction.start:
           // The kebab's explicit Start is the same intent as the row tap and
-          // must not answer differently.
+          // must not answer differently. A held session's own start is still
+          // to come, carrying the prompt; a bare one here would replace it.
+          if (ref.read(sessionStartHoldProvider).contains(session.id)) {
+            reportSessionNotice(toaster, _startHeldMessage);
+            return;
+          }
           try {
             await svc.start(session.id, raiseRefusal: true);
           } on SessionOperationException catch (error) {
@@ -935,7 +1047,7 @@ class _SessionMenu extends ConsumerWidget {
   ) async {
     if (ref.read(selectedRegistrationIdProvider) == entryId) {
       ref.read(activeSessionIdProvider.notifier).set(sessionId);
-      svc.focus(sessionId);
+      svc.focus(sessionId, opened: true);
       _showSessionSurface(ref, sessionId);
       return;
     }

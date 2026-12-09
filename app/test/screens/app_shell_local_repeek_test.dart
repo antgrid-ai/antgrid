@@ -14,6 +14,7 @@ void main() {
     test('never-synced project always re-peeks, with nothing else known', () {
       expect(
         shouldRepeekLocalSessions(
+          lastActiveAtChanged: false,
           neverSynced: true,
           cachedSessionIds: const {},
           liveSessionIds: const {},
@@ -28,6 +29,7 @@ void main() {
     test('a synced project whose cache already covers every live id does not re-peek', () {
       expect(
         shouldRepeekLocalSessions(
+          lastActiveAtChanged: false,
           neverSynced: false,
           cachedSessionIds: const {},
           liveSessionIds: const {},
@@ -51,6 +53,7 @@ void main() {
         // change that may never come.
         expect(
           shouldRepeekLocalSessions(
+            lastActiveAtChanged: false,
             neverSynced: false,
             cachedSessionIds: const {},
             liveSessionIds: {'s1'},
@@ -66,6 +69,7 @@ void main() {
     test('a live session id already present in the cache does not re-peek on its own', () {
       expect(
         shouldRepeekLocalSessions(
+          lastActiveAtChanged: false,
           neverSynced: false,
           cachedSessionIds: {'s1'},
           liveSessionIds: {'s1'},
@@ -87,6 +91,7 @@ void main() {
         // id.
         expect(
           shouldRepeekLocalSessions(
+            lastActiveAtChanged: false,
             neverSynced: false,
             cachedSessionIds: {'s1'},
             liveSessionIds: {'s1'},
@@ -107,6 +112,7 @@ void main() {
         // covers most of what it exists for.
         expect(
           shouldRepeekLocalSessions(
+            lastActiveAtChanged: false,
             neverSynced: false,
             cachedSessionIds: {'s1'},
             liveSessionIds: {'s1'},
@@ -122,6 +128,7 @@ void main() {
     test('a flip to error re-peeks even when every live id is already cached', () {
       expect(
         shouldRepeekLocalSessions(
+          lastActiveAtChanged: false,
           neverSynced: false,
           cachedSessionIds: {'s1'},
           liveSessionIds: {'s1'},
@@ -144,6 +151,7 @@ void main() {
         // already caught by the cache-coverage check above it.
         expect(
           shouldRepeekLocalSessions(
+            lastActiveAtChanged: false,
             neverSynced: false,
             cachedSessionIds: {'s1'},
             liveSessionIds: {'s1'},
@@ -162,6 +170,7 @@ void main() {
       // this trigger's concern; it still has a row, just not a running one.
       expect(
         shouldRepeekLocalSessions(
+          lastActiveAtChanged: false,
           neverSynced: false,
           cachedSessionIds: {'s1'},
           liveSessionIds: const {},
@@ -170,6 +179,21 @@ void main() {
           newStatus: AgentWorkStatus.done,
         ),
         isFalse,
+      );
+    });
+
+    test('a user-recency move re-peeks a synced project with no status change', () {
+      expect(
+        shouldRepeekLocalSessions(
+          lastActiveAtChanged: true,
+          neverSynced: false,
+          cachedSessionIds: {'s1'},
+          liveSessionIds: {'s1'},
+          hadStatus: true,
+          prevStatus: AgentWorkStatus.done,
+          newStatus: AgentWorkStatus.done,
+        ),
+        isTrue,
       );
     });
   });

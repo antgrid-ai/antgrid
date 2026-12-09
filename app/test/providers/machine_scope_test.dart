@@ -75,8 +75,11 @@ void main() {
   group('machineScopeLabel', () {
     final machines = [machine('mbp'), machine('stu'), machine('mini')];
 
-    test('default scope reads all machines', () {
-      expect(machineScopeLabel(machines, const MachineScope()), 'All machines');
+    test('default scope reads all online machines', () {
+      expect(
+        machineScopeLabel(machines, const MachineScope()),
+        'All online machines',
+      );
     });
 
     test('a single machine is named', () {

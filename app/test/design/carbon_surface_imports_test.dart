@@ -33,6 +33,8 @@ const _migrated = <String>[
   'lib/widgets/terminal_list_view.dart',
   'lib/widgets/terminal_history_view.dart',
   'lib/widgets/terminal_view_wrapper.dart',
+  'lib/widgets/machine_scope_menu.dart',
+  'lib/widgets/manage_machines_dialog.dart',
 ];
 
 // Design files a migrated surface may still import, by file. The terminal grid

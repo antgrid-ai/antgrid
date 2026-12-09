@@ -254,6 +254,7 @@ interface PersistedEntry {
   name: string;
   createdAt: number;
   lastUsedAt: number;
+  lastUserAt?: number;
   archived: boolean;
   tool?: string;
   command?: string;
@@ -339,6 +340,7 @@ const PersistedEntrySchema = z
     name: z.string().min(1),
     createdAt: z.number().finite().optional().catch(undefined),
     lastUsedAt: z.number().finite().optional().catch(undefined),
+    lastUserAt: z.number().finite().optional().catch(undefined),
     archived: z.unknown().transform((v) => Boolean(v)),
     tool: z.string().optional().catch(undefined),
     command: z.string().optional().catch(undefined),
@@ -381,6 +383,7 @@ const PersistedEntrySchema = z
       name: s.name,
       createdAt,
       lastUsedAt: s.lastUsedAt ?? createdAt,
+      lastUserAt: s.lastUserAt ?? s.lastUsedAt ?? createdAt,
       archived: s.archived,
       tool: s.tool,
       command: s.command,
@@ -949,6 +952,7 @@ export class SessionManager {
       if (!includeArchived && e.archived) continue;
       out.push({
         id: e.id, name: e.name, createdAt: e.createdAt, lastUsedAt: e.lastUsedAt,
+        lastUserAt: e.lastUserAt,
         archived: e.archived, running: false,
         // Like `running` above: the flag is in-memory on the warm core that owns
         // the delete, and this peek has no core to ask.
@@ -1419,6 +1423,7 @@ export class SessionManager {
       name: finalName,
       createdAt: now,
       lastUsedAt: now,
+      lastUserAt: now,
       archived: false,
       tool: spec?.tool,
       command: spec?.command,
@@ -2056,8 +2061,19 @@ export class SessionManager {
    *  read state, which agent-core routes straight to the owning ProjectCore —
    *  but nothing here may move: bumping `lastUsedAt` on a look would make the
    *  drawer's ACTIVITY ordering re-sort itself under the user's cursor every
-   *  time they switched sessions. */
+   *  time they switched sessions. The user-recency bump lives in
+   *  {@link markUserActivity}, which agent-core calls only for an explicit open. */
   focus(_id: string): void {}
+
+  /** The user acted on [id] (explicit open, prompt, answer, submitted line).
+   *  Bumps `lastUserAt` only; `lastUsedAt` stays agent-activity ordering.
+   *  Coalesced like {@link touch}. No-ops for ids that are not sessions. */
+  markUserActivity(id: string): void {
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    entry.lastUserAt = Date.now();
+    this.scheduleActivityEmit();
+  }
 
   /**
    * Record live activity for a session — a terminal notification (osc9/
@@ -3503,6 +3519,7 @@ export class SessionManager {
       name: e.name,
       createdAt: e.createdAt,
       lastUsedAt: e.lastUsedAt,
+      lastUserAt: e.lastUserAt,
       archived: e.archived,
       running: this.isRunning(e),
       deleting: this.deleting.has(e.id),

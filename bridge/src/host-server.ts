@@ -1357,7 +1357,7 @@ export class HostServer {
         // projects omit both (their agent PTY isn't alive → nothing "working");
         // the app falls back to `running` for those, reading them as done/offline.
         const gitRemote = this.repoKeys.advertised(id);
-        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, lastActiveAt: seen?.lastActiveAt, gitRemote };
+        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, sessionAttention: entry?.core.sessionAttention, lastActiveAt: seen?.lastActiveAt, gitRemote };
       });
   }
 
@@ -3315,6 +3315,8 @@ export class HostServer {
       projectId, path: e.path, running: true, mode: e.mode,
       workStatus: e.core.workStatus,
       sessionStatuses: e.core.sessionWorkStatuses,
+      sessionAttention: e.core.sessionAttention,
+      lastActiveAt: this.seenProjects.get(projectId)?.lastActiveAt,
       gitRemote: this.repoKeys.advertised(projectId),
     }));
   }

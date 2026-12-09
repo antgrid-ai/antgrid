@@ -396,6 +396,11 @@ class SessionEntry {
   final String name;
   final int createdAt;
   final int lastUsedAt;
+
+  /// When the user last opened, prompted or answered in this session. Unlike
+  /// [lastUsedAt] agent activity never moves it, so it is the list-ordering key.
+  /// Null from a bridge that predates the field.
+  final int? lastUserAt;
   final bool archived;
   final bool running;
 
@@ -477,6 +482,7 @@ class SessionEntry {
     required this.name,
     required this.createdAt,
     required this.lastUsedAt,
+    this.lastUserAt,
     required this.archived,
     required this.running,
     this.deleting = false,
@@ -507,6 +513,7 @@ class SessionEntry {
     'name': name,
     'createdAt': createdAt,
     'lastUsedAt': lastUsedAt,
+    if (lastUserAt != null) 'lastUserAt': lastUserAt,
     'archived': archived,
     'running': running,
     // Emitted only when true, matching the other optional fields: it is
@@ -539,6 +546,7 @@ class SessionEntry {
     name: j['name'] as String,
     createdAt: (j['createdAt'] as num).toInt(),
     lastUsedAt: (j['lastUsedAt'] as num).toInt(),
+    lastUserAt: (j['lastUserAt'] as num?)?.toInt(),
     archived: j['archived'] as bool,
     // `running` is process-lifetime state, absent from disk-only sources (the
     // control-plane peek and the persisted cache both omit/strip it); default
@@ -586,9 +594,14 @@ class SessionEntry {
       if (s is Map<String, dynamic>) SessionEntry.fromJson(s),
   ];
 
+  /// The ordering key for session lists: the user's own last touch, falling
+  /// back to [lastUsedAt] for a bridge that does not send [lastUserAt].
+  int get recency => lastUserAt ?? lastUsedAt;
+
   SessionEntry copyWith({
     String? name,
     int? lastUsedAt,
+    int? lastUserAt,
     bool? archived,
     bool? running,
     bool? deleting,
@@ -604,6 +617,7 @@ class SessionEntry {
     name: name ?? this.name,
     createdAt: createdAt,
     lastUsedAt: lastUsedAt ?? this.lastUsedAt,
+    lastUserAt: lastUserAt ?? this.lastUserAt,
     archived: archived ?? this.archived,
     running: running ?? this.running,
     deleting: deleting ?? this.deleting,
@@ -637,6 +651,7 @@ class SessionEntry {
           other.name == name &&
           other.createdAt == createdAt &&
           other.lastUsedAt == lastUsedAt &&
+          other.lastUserAt == lastUserAt &&
           other.archived == archived &&
           other.running == running &&
           other.deleting == deleting &&
@@ -668,6 +683,7 @@ class SessionEntry {
     name,
     createdAt,
     lastUsedAt,
+    lastUserAt,
     archived,
     running,
     deleting,

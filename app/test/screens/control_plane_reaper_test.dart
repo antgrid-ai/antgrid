@@ -5,6 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:antgrid_relay_client/antgrid_relay_client.dart';
 import 'package:antgrid/connection/connection_supervisor.dart';
+import 'package:antgrid/connection/supervisor_state.dart';
+import 'package:antgrid/models/session_attention.dart';
+import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/machine_catalog.dart';
+import 'package:antgrid/providers/machine_directory.dart';
+import 'package:antgrid/providers/project_work_status.dart';
+import 'package:antgrid/providers/session_attention.dart';
+import 'package:antgrid/providers/supervisor_status.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
@@ -50,6 +58,12 @@ class _RecordingManager extends MachineConnectionManager {
   /// label/status subscription sync.
   @override
   Stream<int> get connectionChanges => _changes.stream;
+
+  /// Open [uuid]'s socket and announce it, as a fresh dial succeeding would.
+  void openSocket(String uuid) {
+    _openIds.add(uuid);
+    _changes.add(_openIds.length);
+  }
 
   /// Drop [uuid]'s socket and announce it, as a real disconnect would.
   void closeSocket(String uuid) {
@@ -585,4 +599,193 @@ void main() {
       await stores.cachedSessionsStore.flushNow();
     },
   );
+
+  group('reaper folds adverts into the machine-scoped providers', () {
+    late FakeAgentTransport transport;
+    late _RecordingManager mgr;
+    late ProviderContainer container;
+    late StreamController<SupervisorStatus?> supervisor;
+    late dynamic stores;
+
+    Future<void> mount(WidgetTester tester, {bool cachedProject = false}) async {
+      useInMemoryPrefs();
+      stores = await buildTestStoreOverrides();
+      addTearDown(stores.close);
+      if (cachedProject) await stores.cachedSessionsStore.put('M.p', <SessionEntry>[]);
+      final registry = ProjectSessionRegistry(
+        localCap: 10,
+        relayCap: 30,
+        onEvict: (_) async {},
+      );
+      mgr = _RecordingManager(['M']);
+      transport = FakeAgentTransport();
+      transport.requestHandler = (method, params) => {'sessions': []};
+      final client = ControlPlaneClient(transport: transport);
+      addTearDown(client.dispose);
+      supervisor = StreamController<SupervisorStatus?>.broadcast();
+      addTearDown(supervisor.close);
+      container = ProviderContainer(
+        overrides: [
+          ...stores.overrides,
+          projectSessionRegistryProvider.overrideWith(
+            () => ProjectSessionRegistryController(registry),
+          ),
+          pickerSourcesProvider.overrideWithValue(const [
+            PickerSource(
+              id: 'machine:M',
+              label: 'Machine',
+              isLocal: false,
+              projects: <PickerProject>[],
+              machineUuid: 'M',
+            ),
+          ]),
+          selectedSourceIdProvider.overrideWith(
+            () => ValueController('machine:M'),
+          ),
+          relayConnectionManagerProvider.overrideWithValue(mgr),
+          controlPlaneClientForProvider.overrideWith(
+            (ref, uuid) async => uuid == 'M' ? client : null,
+          ),
+          supervisorStatusProvider.overrideWith((ref, uuid) => supervisor.stream),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const ControlPlaneReaper(child: SizedBox()),
+        ),
+      );
+      await tester.pump();
+    }
+
+    Future<void> drain() async {
+      await stores.cachedSessionsStore.flushNow();
+    }
+
+    testWidgets('an advert with projects updates that machine\'s catalog', (
+      tester,
+    ) async {
+      await mount(tester);
+      transport.emit('agent:projects', {
+        'remoteAccessEnabled': true,
+        'projects': [
+          {'projectId': 'p', 'label': 'P', 'running': true},
+        ],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(
+        container.read(machineCatalogsProvider)['M']?.map((c) => c.projectId),
+        ['p'],
+      );
+      await drain();
+    });
+
+    testWidgets('a remote-access-off advert leaves the stored catalog', (
+      tester,
+    ) async {
+      await mount(tester);
+      transport.emit('agent:projects', {
+        'remoteAccessEnabled': true,
+        'projects': [
+          {'projectId': 'p', 'running': true},
+        ],
+      });
+      await tester.pump();
+      transport.emit('agent:projects', {
+        'remoteAccessEnabled': false,
+        'projects': <Object>[],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(
+        container.read(machineCatalogsProvider)['M']?.map((c) => c.projectId),
+        ['p'],
+      );
+      await drain();
+    });
+
+    testWidgets('supervisor Connected sets liveness and a close clears it', (
+      tester,
+    ) async {
+      await mount(tester);
+      supervisor.add(const Connected());
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(machineLiveConnectionProvider)['M'], isTrue);
+
+      mgr.closeSocket('M');
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(machineLiveConnectionProvider), isEmpty);
+      await drain();
+    });
+
+    testWidgets('an advert\'s sessionAttention lands under recentStatusKey and '
+        'a close retires it', (tester) async {
+      await mount(tester);
+      transport.emit('agent:projects', {
+        'projects': [
+          {
+            'projectId': 'p',
+            'running': true,
+            'sessionStatuses': {'s1': 'attention'},
+            'sessionAttention': {
+              's1': {'message': 'Which file?', 'since': 1234},
+            },
+          },
+        ],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(
+        container.read(sessionAttentionProvider)[recentStatusKey('M.p', 's1')],
+        const SessionAttention(message: 'Which file?', since: 1234),
+      );
+
+      mgr.closeSocket('M');
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(sessionAttentionProvider), isEmpty);
+      await drain();
+    });
+
+    testWidgets('a cached project re-peeks once per new connection', (
+      tester,
+    ) async {
+      await mount(tester, cachedProject: true);
+      final advert = {
+        'projects': [
+          {'projectId': 'p', 'running': true},
+        ],
+      };
+      int peeks() =>
+          transport.requests.where((r) => r.method == 'sessions.list').length;
+
+      transport.emit('agent:projects', advert);
+      await tester.pump();
+      await tester.pump();
+      expect(peeks(), 1, reason: 'a cache from an earlier run proves nothing');
+
+      transport.emit('agent:projects', advert);
+      await tester.pump();
+      await tester.pump();
+      expect(peeks(), 1);
+
+      mgr.closeSocket('M');
+      await tester.pump();
+      mgr.openSocket('M');
+      await tester.pump();
+      transport.emit('agent:projects', {
+        'projects': [
+          {'projectId': 'p', 'running': true, 'label': 'again'},
+        ],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(peeks(), 2);
+      await drain();
+    });
+  });
 }

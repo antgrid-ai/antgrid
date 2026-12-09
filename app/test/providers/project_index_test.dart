@@ -36,12 +36,14 @@ RecentSessionRow row(
   ProjectMember m,
   String sessionId, {
   required int lastUsedAt,
+  int? lastUserAt,
 }) => RecentSessionRow(
   session: SessionEntry(
     id: sessionId,
     name: 'session $sessionId',
     createdAt: 0,
     lastUsedAt: lastUsedAt,
+    lastUserAt: lastUserAt,
     archived: false,
     running: true,
   ),
@@ -243,6 +245,21 @@ void main() {
       final antgrid = views.firstWhere((v) => v.group.key == 'git:r/antgrid');
       expect(antgrid.sessions, isEmpty);
       expect(antgrid.hasSessionsAnywhere, isTrue);
+    });
+
+    test('an agent-touched session sorts below a user-opened one', () {
+      final views = buildProjectViews(
+        groups: groups,
+        machines: machines,
+        scopedMachineIds: {'mbp', 'stu'},
+        sessions: [
+          row(mbp, 'agent', lastUsedAt: 100, lastUserAt: 1),
+          row(mbp, 'user', lastUsedAt: 50, lastUserAt: 50),
+        ],
+        statusOf: statuses(const {}),
+      );
+      final antgrid = views.firstWhere((v) => v.group.key == 'git:r/antgrid');
+      expect(antgrid.sessions.map((r) => r.session.id), ['user', 'agent']);
     });
 
     test('counts live and needs-you sessions, and orders projects by recency', () {

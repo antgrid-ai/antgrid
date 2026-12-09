@@ -4,11 +4,13 @@ import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/ab_project.dart';
 import 'package:antgrid/storage/recent_agents_store.dart';
 
-SessionEntry s(String id, int last, {bool archived = false}) => SessionEntry(
+SessionEntry s(String id, int last, {bool archived = false, int? user}) =>
+    SessionEntry(
   id: id,
   name: 'name-$id',
   createdAt: 0,
   lastUsedAt: last,
+  lastUserAt: user,
   archived: archived,
   running: false,
 );
@@ -43,6 +45,19 @@ RecentAgent remoteAgent({
 );
 
 void main() {
+  test('an agent-touched session sorts below a user-opened one', () {
+    final rows = buildRecentSessions(
+      cached: {
+        'projLocal': [s('agent', 900, user: 10), s('user', 100, user: 100)],
+      },
+      locals: [localProject(projectId: 'projLocal')],
+      remotes: const [],
+      inventory: const [],
+      localDeviceLabel: 'This Mac',
+    );
+    expect(rows.map((r) => r.session.id).toList(), ['user', 'agent']);
+  });
+
   test('flattens, drops archived, sorts by lastUsedAt desc', () {
     final rows = buildRecentSessions(
       cached: {
