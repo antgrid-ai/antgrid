@@ -952,7 +952,7 @@ String removeLocalProjectBody(ProviderContainer container, String projectId) {
       .read(cachedSessionsProvider(projectId))
       .any(sessionIsIsolated);
   if (!hasIsolated) return shared;
-  return '$shared Its isolated sessions lose their separate working '
+  return '$shared Its sessions with their own worktree lose their separate working '
       'directories, including any uncommitted changes in them. Their branches '
       'are kept.';
 }

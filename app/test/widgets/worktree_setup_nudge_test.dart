@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _message =
-    'Isolated sessions start from a clean checkout — ignored files '
+    'Sessions with their own worktree start from a clean checkout — ignored files '
     "like .env and node_modules aren't there.";
 
 const _target = PickerProject(

@@ -141,21 +141,19 @@ String _badgeTip(WidgetTester tester) =>
     tester.widget<CarbonTooltip>(find.byType(CarbonTooltip)).message;
 
 const _readyTip =
-    'Isolated session — its own workspace, separate from your main tree.';
-const _unavailableTip = "This isolated session's workspace is unavailable.";
+    'Own worktree — this session works in its own copy of the project, separate from your main tree.';
+const _unavailableTip = "This session's worktree is unavailable.";
 
 void _isolationRules() {
-  testWidgets('isolation: the copy names no mechanism', (tester) async {
+  testWidgets('isolation: the copy says own worktree, not isolated', (tester) async {
     await _pump(
       tester,
       CarbonSessionIsolationBadge(
         session: _s(checkoutKind: 'managed-worktree'),
       ),
     );
-    // The badge stands for isolation, not for the backend delivering it, so its
-    // copy must survive a second backend landing beside worktrees.
     expect(_badgeTip(tester), _readyTip);
-    expect(_badgeTip(tester), isNot(contains('worktree')));
+    expect(_badgeTip(tester).toLowerCase(), isNot(contains('isolated')));
   });
 
   // Isolation is derived by exclusion from `main`, so a kind this build has
@@ -181,7 +179,7 @@ void _isolationRules() {
         session: _s(checkoutKind: 'managed-worktree', checkoutState: 'pulling'),
       ),
     );
-    expect(_badgeTip(tester), 'Isolated session.');
+    expect(_badgeTip(tester), 'Own worktree.');
   });
 
   testWidgets('isolation: a checkout the bridge cannot reach says so', (
@@ -276,17 +274,17 @@ void _isolationRules() {
   test('isolation spoken name follows the same rules', () {
     expect(sessionIsolationSpoken(_s(), null), isNull);
     final isolated = _s(checkoutKind: 'managed-worktree');
-    expect(sessionIsolationSpoken(isolated, null), 'isolated');
+    expect(sessionIsolationSpoken(isolated, null), 'own worktree');
     expect(
       sessionIsolationSpoken(isolated, _setup('running')),
-      'isolated, preparing its workspace',
+      'own worktree, preparing its workspace',
     );
     expect(
       sessionIsolationSpoken(
         _s(checkoutKind: 'managed-worktree', checkoutState: 'failed'),
         _setup('running'),
       ),
-      'isolated, workspace unavailable',
+      'own worktree, workspace unavailable',
     );
   });
 }

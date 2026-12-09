@@ -83,7 +83,7 @@ String _abortReasonCopy(NewSessionStartAbortReason reason) => switch (reason) {
   NewSessionStartAbortReason.startRefused =>
     'The session was created but did not start.',
   NewSessionStartAbortReason.isolationUnavailable =>
-    "This machine can't create isolated sessions — check that its Antgrid is "
+    "This machine can't create sessions with their own worktree — check that its Antgrid is "
         'up to date.',
   NewSessionStartAbortReason.abandonedAfterCreate =>
     'You switched projects while the session was starting, so it was created '
@@ -1030,7 +1030,7 @@ class _SlotFade extends StatelessWidget {
   }
 }
 
-const String _isolationWord = 'Isolated';
+const String _isolationWord = 'Own worktree';
 
 /// The width the isolation checkbox needs to keep its word.
 double _isolationWordWidth(BuildContext context, CarbonThemeData t) {
@@ -1048,16 +1048,15 @@ double _isolationWordWidth(BuildContext context, CarbonThemeData t) {
 }
 
 /// Isolation opt-in, as the last term of the context row's sentence:
-/// `Local · my-repo · main · Isolated`.
+/// `Local · my-repo · main · Own worktree`.
 ///
 /// Last on purpose — it modifies the picker before it. Switching it on
 /// re-labels the branch to `Base: main`, which is the entire explanation of
 /// what isolation does to the current selection, delivered by the row itself.
 ///
-/// Labelled for the OUTCOME the user is choosing, not for the git mechanism
-/// that currently delivers it: the same switch is what a second isolation
-/// backend would ride in on, and a user who picked "worktree" could not be told
-/// afterwards that they had picked something else.
+/// Labelled "Own worktree" because that is the one term every surface uses for
+/// a session that works in its own copy of the project; the word hides first
+/// when the row is narrow, leaving the checkbox alone.
 class _IsolationChip extends ConsumerWidget {
   const _IsolationChip({this.enabled = true});
 
@@ -1095,7 +1094,7 @@ class _IsolationChip extends ConsumerWidget {
         // clear, and a bridge predating the capability field, which updating
         // is the only fix for (GitBranchCatalog reads it by exclusion). So it
         // may neither promise an update works nor read as permanent.
-        : 'This machine can\'t create isolated sessions — check that its '
+        : 'This machine can\'t create sessions with their own worktree — check that its '
               'Antgrid is up to date';
 
     return LayoutBuilder(

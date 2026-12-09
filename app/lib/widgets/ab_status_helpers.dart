@@ -135,24 +135,23 @@ String? friendlyErrorCopy(String? code) => switch (code) {
   // one, and the raw message says which. DIRTY and UNPUSHED are absent too —
   // those are answered by the delete ladder's second question, and copy here
   // would turn a recoverable prompt into a dead end. Every arm names the
-  // isolated SESSION rather than the worktree that backs it: the mechanism is
-  // the bridge's business and is not settled.
+  // session's worktree, the user-facing term for an own-worktree session.
   //
   // Every producer is registration- or availability-shaped (no longer
   // registered, manager or project path unavailable) rather than "the files are
   // gone", and three of the five fire on the delete path — so this must not
   // send the user back to delete.
   'WORKTREE_MISSING' =>
-    'Antgrid can no longer reach this isolated session\'s workspace.',
+    'Antgrid can no longer reach this session\'s worktree.',
   // Claims no cause: one producer throws after the workspace was already
   // removed and only the branch delete failed, another when the session would
   // not stop.
   'WORKTREE_DELETE_FAILED' =>
-    'Antgrid couldn\'t finish deleting this isolated session.',
+    'Antgrid couldn\'t finish deleting this session\'s worktree.',
   // The producer is a build-time kill switch (WORKTREE_SESSIONS_SUPPORTED), not
   // a version gate — updating cannot clear it.
   'WORKTREE_UNSUPPORTED' =>
-    'This machine\'s Antgrid can\'t create isolated sessions.',
+    'This machine\'s Antgrid can\'t create sessions with their own worktree.',
   // Also produced by the plain branch RPC, and any banner code is rendered
   // through here, so it must not mention isolation.
   'NOT_GIT_REPOSITORY' => 'This project isn\'t a Git repository.',
@@ -162,8 +161,8 @@ String? friendlyErrorCopy(String? code) => switch (code) {
   // project, so the rule is "relative", not "inside". Names the key to edit
   // because the machine holding it may not be the one reading this.
   'WORKTREE_WORKING_DIR_UNSAFE' =>
-    'This session\'s agent.workingDir must be a path relative to the isolated '
-        'checkout. Fix it in antgrid.yaml on that machine.',
+    'This session\'s agent.workingDir must be a path relative to the session\'s '
+        'worktree. Fix it in antgrid.yaml on that machine.',
   _ => null,
 };
 
