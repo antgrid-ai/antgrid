@@ -576,6 +576,31 @@ void main() {
     expect(submitCount, 1);
   });
 
+  testWidgets('the desktop placeholder also says files can be pasted or '
+      'dropped', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(
+        _host(overrides: _baseOverrides(target: _project)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Describe a task or ask a question (optional). '
+          'Paste or drop files to attach them.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Describe a task or ask a question (optional)'),
+        findsNothing,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('Enter starts a session with an empty prompt', (tester) async {
     var submitCount = 0;
     await tester.pumpWidget(
@@ -840,8 +865,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the toolbar runs agent, mode, settings, hint, then Start and '
-      'offers no Attach while attaching is off', (tester) async {
+  testWidgets('the toolbar runs attach, agent, mode, settings, hint, then '
+      'Start', (tester) async {
     // The hint slot is desktop-only; Android is flutter_test's default.
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
@@ -852,9 +877,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('new-session-attach-button')), findsNothing);
       final xs = <double>[
         for (final key in const [
+          'new-session-attach-button',
           'new-session-agent-selector',
           'new-session-mode-chip',
           'new-session-gear-button',

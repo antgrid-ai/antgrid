@@ -134,6 +134,12 @@ String attachmentSizeLabel(int bytes) {
   return '$bytes B';
 }
 
-String attachmentTooLargeMessage(NewSessionAttachment a) =>
-    '${a.fileName} is ${attachmentSizeLabel(a.sizeBytes)}. Files can be up to '
-    '${attachmentSizeLabel(UploadService.kMaxUploadBytes)}; remove it to start.';
+/// Rounds up so an over-cap file never reads as equal to the cap.
+String attachmentTooLargeMessage(NewSessionAttachment a) {
+  const mb = 1024 * 1024;
+  final size = a.sizeBytes >= mb
+      ? '${(a.sizeBytes / mb).ceil()} MB'
+      : attachmentSizeLabel(a.sizeBytes);
+  return '${a.fileName} is $size. Files can be up to '
+      '${attachmentSizeLabel(UploadService.kMaxUploadBytes)}; remove it to start.';
+}

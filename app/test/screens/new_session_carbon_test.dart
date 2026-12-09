@@ -5,10 +5,13 @@
 // swaps places between them.
 import 'dart:math' as math;
 
+import 'package:antgrid/constants/breakpoints.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_work_status.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
+import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
@@ -21,9 +24,10 @@ import 'package:antgrid/widgets/new_session/new_session_composer.dart';
 import 'package:antgrid/widgets/new_session/new_session_content.dart';
 import 'package:antgrid/widgets/new_session/remote_access_nudge_banner.dart';
 import 'package:antgrid/widgets/projects_drawer.dart';
-import 'package:antgrid/widgets/recent_sessions/recent_sessions_summary.dart';
-import 'package:antgrid/widgets/recent_sessions/recent_sessions_tab.dart';
+import 'package:antgrid/widgets/machine_scope_sheet.dart' show MobileScopeButton;
+import 'package:antgrid/widgets/mobile_home.dart';
 import 'package:antgrid/widgets/session_search_modal.dart';
+import 'package:antgrid/widgets/sidebar/sidebar_group_by_menu.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +58,16 @@ RecentSessionRow _row(String name) => RecentSessionRow(
     projectName: 'antgrid',
     deviceName: 'this-device',
   ),
+);
+
+final _phoneProject = ProjectView(
+  group: const ProjectGroup(key: 'name:antgrid', name: 'antgrid', members: []),
+  members: const [],
+  machines: const [],
+  hasSessionsAnywhere: true,
+  sessions: const [],
+  liveCount: 0,
+  needsYouCount: 0,
 );
 
 /// One composition of the shell's inputs to [NewSessionContent].
@@ -158,6 +172,20 @@ void main() {
             _row('Refactor the relay'),
             _row('Ship the installer'),
           ]),
+          // The phone home lists projects; with none it shows the first-run
+          // checklist, which fetches the account's machines.
+          if (layout.size.width < kCompactBreakpoint) ...[
+            machineDirectoryProvider.overrideWithValue(const [
+              MachineInfo(
+                id: kLocalMachineKey,
+                name: 'this-device',
+                isLocal: true,
+                online: true,
+              ),
+            ]),
+            projectViewsProvider.overrideWithValue([_phoneProject]),
+            inScopeProjectViewsProvider.overrideWithValue([_phoneProject]),
+          ],
         ],
         child: MaterialApp(
           home: Scaffold(
@@ -265,10 +293,10 @@ void main() {
       final bar = layout.drawer || layout.search;
       if (!bar) return;
       expect(find.byType(SessionSearchButton), findsOneWidget);
-      // The phone's recent list carries its own group-by menu, so only the
-      // wider canvases, which have no list, can assert none exists.
+      // The phone's home carries its own group-by menu, so only the wider
+      // canvases, which have no list, can assert none exists.
       if (layout.size.width < 600) return;
-      expect(find.byType(CarbonContentSwitcher<RecentGroupBy>), findsNothing);
+      expect(find.byType(SidebarGroupByMenu), findsNothing);
       expect(find.byType(CarbonMenuButton), findsNothing);
     });
   }
@@ -392,18 +420,40 @@ void main() {
     });
 
     for (final layout in [_layouts[1], _layouts[3]]) {
-      testScreen('${layout.name} has no recent sessions tab', (tester) async {
+      testScreen('${layout.name} has no phone home', (tester) async {
         await pump(tester, layout);
-        expect(find.byType(RecentSessionsTab), findsNothing);
+        expect(find.byType(MobileHome), findsNothing);
+        expect(find.byType(MobileScopeButton), findsNothing);
       });
     }
 
-    testScreen('a phone-width canvas keeps the recent sessions tab', (
+    testScreen('a phone-width canvas shows the phone home', (tester) async {
+      await pump(tester, _layouts[0]);
+      expect(find.byType(MobileHome), findsOneWidget);
+      expect(find.byType(LaunchPadHeader), findsNothing);
+    });
+
+    testScreen('the phone top bar sits between the menu and search and names the scope', (
       tester,
     ) async {
       await pump(tester, _layouts[0]);
-      expect(find.byType(RecentSessionsTab), findsOneWidget);
-      expect(find.byType(LaunchPadHeader), findsNothing);
+
+      final bar = find.descendant(
+        of: find.byType(NewSessionContent),
+        matching: find.byType(MobileScopeButton),
+      );
+      expect(bar, findsOneWidget);
+      expect(find.text('All online machines'), findsOneWidget);
+      final menu = tester.getRect(
+        find.byWidgetPredicate(
+          (w) => w is CarbonButton && w.semanticLabel == 'Open drawer',
+        ),
+      );
+      final search = tester.getRect(find.byType(SessionSearchButton));
+      final scope = tester.getRect(bar);
+      expect(scope.left, greaterThanOrEqualTo(menu.right));
+      expect(scope.right, lessThanOrEqualTo(search.left));
+      expect(scope.height, greaterThanOrEqualTo(44));
     });
 
     testScreen('a composer grown past the room under its top scrolls', (
@@ -498,6 +548,19 @@ void main() {
       expect(drawer.backgroundColor, dark.background);
       expect(drawer.shape, const RoundedRectangleBorder());
       expect(tester.getSize(find.byType(Drawer)).width, kDrawerTouchPaneWidth);
+
+      // The nav-only drawer is the touch phone's; the sidebar body is gone.
+      final drawerProjects = tester.widget<ProjectsDrawer>(
+        find.descendant(
+          of: find.byType(Drawer),
+          matching: find.byType(ProjectsDrawer),
+        ),
+      );
+      expect(drawerProjects.navOnly, isTrue);
+      expect(
+        find.descendant(of: find.byType(Drawer), matching: find.text('SESSIONS')),
+        findsNothing,
+      );
     });
 
     testScreen('the tablet sidebar is the touch width', (tester) async {

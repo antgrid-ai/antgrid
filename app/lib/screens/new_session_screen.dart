@@ -215,7 +215,7 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
             backgroundColor: t.colors.background,
             shape: const RoundedRectangleBorder(),
             width: kDrawerTouchPaneWidth,
-            child: SafeArea(child: const ProjectsDrawer()),
+            child: SafeArea(child: ProjectsDrawer(navOnly: isMobilePlatform)),
           ),
           body: SafeArea(
             child:

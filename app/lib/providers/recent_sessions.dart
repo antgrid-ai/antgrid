@@ -604,7 +604,7 @@ Future<void> refreshRecentSessions(WidgetRef ref) async {
 
 /// The New Session canvas's pull-to-refresh: the ONLY place that dials the
 /// relay for machines behind cached rows. Landing there shows the cache as-is
-/// (no auto-connect — see [RecentSessionsTab]); the user explicitly asks to
+/// (no auto-connect — see [MobileHome]); the user explicitly asks to
 /// connect and sync by pulling down.
 ///
 /// Connects every distinct remote machine represented in the current cache

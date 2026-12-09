@@ -1257,7 +1257,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             child: _HorizontalFlingDetector(
               towards: AxisDirection.right,
               onFling: _confirmExitFling,
-              child: const ProjectsDrawer(),
+              child: ProjectsDrawer(navOnly: isMobilePlatform),
             ),
           ),
         ),

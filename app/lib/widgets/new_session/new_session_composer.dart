@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show RpcException;
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -14,6 +15,8 @@ import '../../launcher/host_control_client.dart' show HostControlException;
 import '../../models/agent_descriptor.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/agent_setup.dart';
+import '../../providers/demo_mode.dart';
+import '../../providers/machine_directory.dart';
 import '../../providers/new_session_action.dart';
 import '../../providers/new_session_attachments.dart';
 import '../../providers/new_session_picker.dart';
@@ -27,6 +30,9 @@ import '../ab_status_helpers.dart'
 import '../carbon_confirm.dart';
 import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
+import '../pending_file.dart';
+import 'attachment_chips.dart';
+import 'composer_drop_zone.dart';
 import 'new_session_agent_setup.dart';
 import 'branch_menu.dart';
 import 'branch_remote_advisory.dart';
@@ -145,10 +151,6 @@ const double _textInset = CarbonSpacing.spacing03 + CarbonSpacing.spacing05;
 /// Lines the prompt grows to before it scrolls internally.
 const int _promptMaxLines = 7;
 
-/// Whether the toolbar offers "Attach files". Off until the attachment flow is
-/// mounted, so the toolbar never shows a control that does nothing.
-const bool kNewSessionAttachEnabled = false;
-
 /// Floor the branch chip keeps in the where line while the project and machine
 /// chips ellipsize first; a readable stub of a ref plus the chip's chrome.
 const double _branchSlotFloor = CarbonSpacing.spacing08 * 2;
@@ -165,10 +167,14 @@ const double _whereChipMinCap = CarbonSpacing.spacing08 * 3;
 /// Share of the toolbar the trailing slot (hint or phase line) may claim.
 const double _trailingSlotShare = 0.4;
 
-/// Where the attachment chips mount, inside the field and below its text.
-const Widget _attachmentsSlot = SizedBox.shrink(
-  key: Key('new-session-attachments-slot'),
-);
+/// Prompt placeholder. The paste/drop sentence is appended only where the
+/// composer actually accepts those gestures.
+const String _promptPlaceholder = 'Describe a task or ask a question (optional)';
+const String _promptPlaceholderWithFiles =
+    '$_promptPlaceholder. Paste or drop files to attach them.';
+
+/// Gap between the prompt text and the chips under it.
+const double _attachmentsGap = CarbonSpacing.spacing03;
 
 /// The New Session composer.
 ///
@@ -182,9 +188,16 @@ class NewSessionComposer extends ConsumerStatefulWidget {
     super.key,
     required this.onOpenFolder,
     this.submit = startNewSession,
+    this.pickFiles,
+    this.readClipboardFiles,
   });
 
   final VoidCallback onOpenFolder;
+
+  /// Injectable seams for the native file dialog and the system clipboard;
+  /// production callers leave them null.
+  final Future<List<PendingFile>> Function()? pickFiles;
+  final Future<List<PendingFile>> Function()? readClipboardFiles;
 
   /// Injectable seam for tests; production callers never pass this — it
   /// defaults to the real [startNewSession].
@@ -199,10 +212,17 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
   late final FocusNode _promptFocus;
   bool _promptFocused = false;
   bool _restorePromptFocus = false;
+  late final _FilePasteAction _pasteAction;
 
   @override
   void initState() {
     super.initState();
+    _pasteAction = _FilePasteAction(
+      attachEnabled: () => _desktopAttachEnabled,
+      read: _readClipboardFiles,
+      onFiles: _addFiles,
+      isMounted: () => mounted,
+    );
     _prompt = TextEditingController(text: ref.read(newSessionPromptProvider));
     _promptFocus = FocusNode();
     // Intercepts Enter/Shift+Enter before the field's own key handling —
@@ -269,6 +289,44 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     );
     if (supports == true) return;
     ref.read(newSessionModeProvider.notifier).set('terminal');
+  }
+
+  /// Drop and paste are desktop gestures; a phone attaches from the picker.
+  /// All three are off in the demo, which has no bridge to copy to and must not
+  /// read the user's clipboard on its behalf.
+  bool get _desktopAttachEnabled =>
+      !ref.read(demoModeProvider) && !isMobilePlatform;
+
+  Future<List<PendingFile>> _readClipboardFiles() =>
+      widget.readClipboardFiles?.call() ??
+      readClipboardPendingFiles(
+        onError: (message) {
+          if (mounted) showAppToast(context, message, kind: ToastKind.warning);
+        },
+      );
+
+  void _pickFiles() {
+    detached('new-session', 'attach files', () async {
+      // One past the room left, so an oversized selection still trips the
+      // cap toast without every extra file being read into memory first.
+      final room = kMaxNewSessionAttachments -
+          ref.read(newSessionAttachmentsProvider).length;
+      final files = await (widget.pickFiles ??
+          () => pickPendingFiles(maxFiles: room + 1))();
+      if (!mounted) return;
+      _addFiles(files);
+    });
+  }
+
+  void _addFiles(List<PendingFile> files) {
+    if (ref.read(newSessionStartInFlightProvider)) return;
+    final attachments = ref.read(newSessionAttachmentsProvider.notifier);
+    for (final f in files) {
+      if (!attachments.add(f.name, f.size, f.bytes, f.mimeType)) {
+        showAppToast(context, kAttachmentCapMessage, kind: ToastKind.warning);
+        return;
+      }
+    }
   }
 
   /// Enter submits; Shift+Enter inserts a newline at the caret. Esc is left
@@ -640,8 +698,54 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     // One "armed instrument" surface: where line, prompt and controls share a
     // single frame around a chromeless editable.
     const gap = SizedBox(width: CarbonSpacing.spacing03);
+    final demo = ref.watch(demoModeProvider);
+    final attachments = ref.watch(newSessionAttachmentsProvider);
+    final copyProgress = ref.watch(newSessionCopyProgressProvider);
+    final tooLarge = ref.watch(newSessionAttachmentTooLargeProvider);
+    final filesByGesture = !demo && !isMobilePlatform;
+    final attachSlot = attachments.isEmpty
+        ? const SizedBox.shrink(key: Key('new-session-attachments-slot'))
+        : Padding(
+            key: const Key('new-session-attachments-slot'),
+            padding: const EdgeInsets.only(top: _attachmentsGap),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AttachmentChips(
+                  items: [
+                    for (final a in attachments)
+                      AttachmentChipData(
+                        id: a.id,
+                        name: a.fileName,
+                        sizeLabel: attachmentSizeLabel(a.sizeBytes),
+                        thumbnailBytes: _isImage(a) ? a.bytes : null,
+                        error: a.tooLarge,
+                        progress: copyProgress[a.id]?.fraction,
+                      ),
+                  ],
+                  removable: !starting,
+                  onRemove: (id) => ref
+                      .read(newSessionAttachmentsProvider.notifier)
+                      .remove(id),
+                ),
+                if (tooLarge != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: _attachmentsGap),
+                    child: Text(
+                      attachmentTooLargeMessage(tooLarge),
+                      key: const Key('new-session-attachment-error'),
+                      style: t.typography.helper.copyWith(color: c.textError),
+                    ),
+                  ),
+              ],
+            ),
+          );
 
-    return CarbonComposerFrame(
+    return _AttachDropZone(
+      enabled: !starting && filesByGesture,
+      onFiles: _addFiles,
+      child: CarbonComposerFrame(
       focusNode: _promptFocus,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -787,33 +891,43 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                CarbonTextInput(
-                  key: const Key('new-session-prompt-field'),
-                  bare: true,
-                  variant: CarbonTextInputVariant.multiline,
-                  controller: _prompt,
-                  focusNode: _promptFocus,
-                  semanticLabel: 'Task prompt',
-                  enabled: !isCustom,
-                  readOnly: starting,
-                  // Grows, then scrolls internally so a long prompt cannot
-                  // crowd out the region below the composer.
-                  minLines: 3,
-                  maxLines: _promptMaxLines,
-                  placeholder: isCustom
-                      ? customCmd.trim().isEmpty
-                            ? 'Starts a terminal session — set the command in '
-                                  'Session settings'
-                            : 'Starts a terminal session with your custom command'
-                      : 'Describe a task or ask a question (optional)',
-                  prefix: CarbonPromptMarker(
-                    focused: _promptFocused,
+                // Overrides the field's own paste so a clipboard holding files
+                // or an image attaches them; both the default shortcut and the
+                // Windows key fix reach the field through this Actions entry.
+                Actions(
+                  actions: <Type, Action<Intent>>{
+                    PasteTextIntent: _pasteAction,
+                  },
+                  child: CarbonTextInput(
+                    key: const Key('new-session-prompt-field'),
+                    bare: true,
+                    variant: CarbonTextInputVariant.multiline,
+                    controller: _prompt,
+                    focusNode: _promptFocus,
+                    semanticLabel: 'Task prompt',
                     enabled: !isCustom,
+                    readOnly: starting,
+                    // Grows, then scrolls internally so a long prompt cannot
+                    // crowd out the region below the composer.
+                    minLines: 3,
+                    maxLines: _promptMaxLines,
+                    placeholder: isCustom
+                        ? customCmd.trim().isEmpty
+                              ? 'Starts a terminal session — set the command in '
+                                    'Session settings'
+                              : 'Starts a terminal session with your custom command'
+                        : filesByGesture
+                        ? _promptPlaceholderWithFiles
+                        : _promptPlaceholder,
+                    prefix: CarbonPromptMarker(
+                      focused: _promptFocused,
+                      enabled: !isCustom,
+                    ),
+                    onChanged: (v) =>
+                        ref.read(newSessionPromptProvider.notifier).set(v),
                   ),
-                  onChanged: (v) =>
-                      ref.read(newSessionPromptProvider.notifier).set(v),
                 ),
-                _attachmentsSlot,
+                attachSlot,
               ],
             ),
           ),
@@ -855,11 +969,14 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                   // starting it keeps no floor and the phase line, which a
                   // phone is where a cold start is most often watched on,
                   // takes its room.
+                  // Attach leaves with the agent selector while a start runs:
+                  // it is disabled then, and the phase line needs the room.
+                  final showAttach = !demo && !starting;
                   final leftFloor =
                       (starting ? 0 : _agentTriggerFloor(t)) +
                       glyph +
                       t.minTarget +
-                      (kNewSessionAttachEnabled ? glyph : 0) +
+                      (showAttach ? glyph + CarbonSpacing.spacing03 : 0) +
                       CarbonSpacing.spacing03 * 4;
                   final slotRoom = width - sendWidth - leftFloor;
                   final slotMax = math.min(slotRoom, width * _trailingSlotShare);
@@ -897,27 +1014,17 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                       Expanded(
                         child: Row(
                           children: [
-                            if (kNewSessionAttachEnabled) ...[
-                              if (roomy)
-                                CarbonButton(
-                                  key: const Key('new-session-attach-button'),
-                                  kind: CarbonButtonKind.ghost,
-                                  icon: const CarbonIcon(
-                                    CarbonIcons.attachment,
-                                  ),
-                                  label: 'Attach files',
-                                  content: CarbonButtonContent.centered,
-                                  onPressed: starting ? null : _noop,
-                                )
-                              else
-                                CarbonButton.iconOnly(
-                                  key: const Key('new-session-attach-button'),
-                                  icon: const CarbonIcon(
-                                    CarbonIcons.attachment,
-                                  ),
-                                  semanticLabel: 'Attach files',
-                                  onPressed: starting ? null : _noop,
+                            if (showAttach) ...[
+                              // Glyph-only at every width: a label would
+                              // squeeze the mode trigger and the phase line.
+                              CarbonButton.iconOnly(
+                                key: const Key('new-session-attach-button'),
+                                icon: const CarbonIcon(
+                                  CarbonIcons.attachment,
                                 ),
+                                semanticLabel: 'Attach files',
+                                onPressed: starting ? null : _pickFiles,
+                              ),
                               gap,
                             ],
                             // The only flexible child of this cluster, so it
@@ -1010,6 +1117,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
           ),
         ],
       ),
+      ),
     );
   }
 
@@ -1028,6 +1136,96 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
 }
 
 void _noop() {}
+
+bool _isImage(NewSessionAttachment a) {
+  final mime = a.mimeType;
+  if (mime != null) return mime.startsWith('image/');
+  final dot = a.fileName.lastIndexOf('.');
+  if (dot < 0) return false;
+  return const {
+    'png',
+    'jpg',
+    'jpeg',
+    'gif',
+    'webp',
+    'bmp',
+  }.contains(a.fileName.substring(dot + 1).toLowerCase());
+}
+
+/// Wraps the composer in its drop target. Reads the project and machine here,
+/// not in the composer, so the heartbeat-driven machine directory never
+/// rebuilds the whole composer for a sentence only a drag ever shows.
+class _AttachDropZone extends ConsumerWidget {
+  const _AttachDropZone({
+    required this.enabled,
+    required this.onFiles,
+    required this.child,
+  });
+
+  final bool enabled;
+  final ValueChanged<List<PendingFile>> onFiles;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final target = ref.watch(selectedTargetProjectProvider);
+    final source = ref.watch(visiblePickerSourceProvider);
+    final directory = ref.watch(machineDirectoryProvider);
+    final machine = source == null || source.isLocal
+        ? directory.firstWhereOrNull((m) => m.isLocal)?.name ?? 'This machine'
+        : directory.firstWhereOrNull((m) => m.id == source.machineUuid)?.name ??
+              source.label;
+    return ComposerDropZone(
+      enabled: enabled,
+      hint: target == null
+          ? 'Copied when the session starts'
+          : 'Copied to ${target.name} on $machine when the session starts',
+      onFiles: onFiles,
+      child: child,
+    );
+  }
+}
+
+/// Paste that attaches files or an image from the clipboard and otherwise
+/// defers to the field's own text paste, keeping its undo and formatters.
+class _FilePasteAction extends Action<PasteTextIntent> {
+  _FilePasteAction({
+    required this.attachEnabled,
+    required this.read,
+    required this.onFiles,
+    required this.isMounted,
+  });
+
+  final bool Function() attachEnabled;
+  final Future<List<PendingFile>> Function() read;
+  final ValueChanged<List<PendingFile>> onFiles;
+  final bool Function() isMounted;
+
+  // Mirrors the field's own paste enablement: an overridable action takes its
+  // enabled flag from the nearest override, so reporting disabled here would
+  // disable text paste too.
+  @override
+  bool isEnabled(PasteTextIntent intent) =>
+      callingAction?.isEnabled(intent) ?? true;
+
+  @override
+  Object? invoke(PasteTextIntent intent) {
+    if (!attachEnabled()) return callingAction?.invoke(intent);
+    // Captured now: the dispatcher clears callingAction when invoke returns,
+    // and the clipboard read finishes later.
+    final fallback = callingAction;
+    detached('new-session', 'paste', () async {
+      final files = await read();
+      if (!isMounted()) return;
+      if (files.isNotEmpty) {
+        onFiles(files);
+      } else {
+        fallback?.invoke(intent);
+      }
+    });
+    return null;
+  }
+}
 
 /// The phase of a running start: a spinner and one ellipsized line, announced
 /// as it changes.

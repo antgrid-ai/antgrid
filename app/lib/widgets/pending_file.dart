@@ -79,12 +79,16 @@ Future<PendingFile> readPendingFile({
 /// Opens the platform picker (multi-select) and reads the selection.
 ///
 /// [openFiles] is the test seam for the native dialog. Empty when the user
-/// cancels.
+/// cancels. [maxFiles] bounds how many of the selection are read into memory.
 Future<List<PendingFile>> pickPendingFiles({
   Future<List<XFile>> Function()? openFiles,
   int limit = UploadService.kMaxUploadBytes,
+  int? maxFiles,
 }) async {
-  final files = await (openFiles ?? fs.openFiles)();
+  var files = await (openFiles ?? fs.openFiles)();
+  if (maxFiles != null && files.length > maxFiles) {
+    files = files.take(maxFiles).toList();
+  }
   final out = <PendingFile>[];
   for (final file in files) {
     int? length;

@@ -18,10 +18,10 @@ import '../../providers/project_index.dart';
 import '../../providers/projects.dart';
 import '../../providers/recent_sessions.dart';
 import '../docked_column.dart';
+import '../machine_scope_sheet.dart';
+import '../mobile_home.dart';
 import '../needs_you_card.dart';
 import '../open_folder_button.dart';
-import '../recent_sessions/recent_sessions_summary.dart';
-import '../recent_sessions/recent_sessions_tab.dart';
 import '../session_search_modal.dart';
 import 'launch_pad_header.dart';
 import 'new_session_composer.dart';
@@ -74,9 +74,6 @@ class NewSessionContent extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Decided once here and handed BOTH to the bar and (inverted) to the
-    // phone list below it: the fixed bar and the list's own scrolling header
-    // carry the same status badges, so exactly one may mount.
     final showTopBar = onOpenDrawer != null || showSearchButton;
     // Watched here, not inside the LayoutBuilder below: a watch made during
     // layout is closed and re-opened on every rebuild of this widget.
@@ -149,7 +146,7 @@ class NewSessionContent extends ConsumerWidget {
                           ),
                         Expanded(
                           child: phone
-                              ? _phoneCanvas(context, ref, t, showTopBar)
+                              ? _phoneCanvas(context, ref, t)
                               : _launchPad(context, ref, t, needsYou),
                         ),
                       ],
@@ -168,29 +165,26 @@ class NewSessionContent extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     CarbonThemeData t,
-    bool showTopBar,
   ) {
     return DockedColumn(
       header: const Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           // The desktop setup checklist lives in the sidebar; mobile's fills
-          // RecentSessionsTab's empty slot below.
+          // MobileHome's empty slot below.
           RemoteAccessNudgeBanner(),
           // Self-gating: it renders only while the composer's isolation toggle
           // is on for a target that can actually make worktrees.
           WorktreeSetupNudge(),
         ],
       ),
-      // Recents fill the canvas. RefreshIndicator keeps the pull-to-refresh
+      // The home fills the canvas. RefreshIndicator keeps the pull-to-refresh
       // contract (inventory + viewed machine advert).
       body: RefreshIndicator(
         onRefresh: () => _refresh(ref),
         color: t.colors.interactive,
         backgroundColor: t.layer(1),
-        // The list header's status badges duplicate the fixed top bar's, so
-        // exactly one of the two shows them.
-        child: RecentSessionsTab(showSummary: !showTopBar),
+        child: const MobileHome(),
       ),
       // Agent setup takes the composer's place and grows when custom entry or
       // troubleshooting opens, so the dock must scroll once the keyboard takes
@@ -447,7 +441,7 @@ class _NeedsYouCards extends StatelessWidget {
 }
 
 /// Top bar: the mobile drawer button and the session-search icon. At phone
-/// width the sessions summary line shares the row; a wider canvas has nothing
+/// width the machine scope button shares the row; a wider canvas has nothing
 /// else on it, since the launch pad carries its own heading and state.
 ///
 /// This bar is mobile's navigation bar, which is where both platforms' search
@@ -479,7 +473,7 @@ class _TopBar extends StatelessWidget {
               const SizedBox(width: CarbonSpacing.spacing03),
             ],
             if (phone)
-              const Expanded(child: RecentSessionsSummaryLine())
+              const Expanded(child: MobileScopeButton())
             else
               const Spacer(),
             const SizedBox(width: CarbonSpacing.spacing03),

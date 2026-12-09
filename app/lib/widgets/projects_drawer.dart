@@ -40,8 +40,16 @@ import 'update_row.dart';
 /// sessions that need the user, every session across the machines in scope, and
 /// the machine scope switch. Width is fixed at 288px on desktop; on mobile it
 /// fills the natural Scaffold drawer width.
+///
+/// [navOnly] is the phone's slide-in drawer: navigation and the account only,
+/// because the phone home already carries the needs-you cards, the session list
+/// and the scope switch, and repeating them here would give two lists to keep
+/// in step. Touch platforms only: a narrow mouse window has no pull to refresh
+/// and keeps the sidebar body's refresh and empty-state recovery actions.
 class ProjectsDrawer extends ConsumerWidget {
-  const ProjectsDrawer({super.key});
+  const ProjectsDrawer({super.key, this.navOnly = false});
+
+  final bool navOnly;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -74,9 +82,11 @@ class ProjectsDrawer extends ConsumerWidget {
                 // a full target) is the first thing the list paints, so that is
                 // the smallest slice that still shows a whole row; Carbon rows
                 // do not grow with the text scale, so it needs no scaling.
-                minBodyExtent: t.minTarget + CarbonSpacing.spacing03,
+                minBodyExtent: navOnly
+                    ? 0
+                    : t.minTarget + CarbonSpacing.spacing03,
                 header: const _TopChrome(),
-                body: const _Body(),
+                body: navOnly ? const SizedBox.shrink() : const _Body(),
                 // Docked here, not on the New Session canvas: the drawer is the
                 // only desktop surface mounted on both routes, and the last
                 // setup steps are performed from inside a session.
@@ -93,15 +103,16 @@ class ProjectsDrawer extends ConsumerWidget {
                 pinned: demo
                     ? const []
                     : [
-                        MachineScopeButton(
-                          // A mouse cannot pull to refresh, so the scope menu
-                          // carries the refresh the touch gesture has.
-                          onRefresh: () => detached(
-                            'ProjectsDrawer',
-                            'drawer refresh failed',
-                            () => refreshDrawer(ref),
+                        if (!navOnly)
+                          MachineScopeButton(
+                            // A mouse cannot pull to refresh, so the scope menu
+                            // carries the refresh the touch gesture has.
+                            onRefresh: () => detached(
+                              'ProjectsDrawer',
+                              'drawer refresh failed',
+                              () => refreshDrawer(ref),
+                            ),
                           ),
-                        ),
                         const UpdateRow(),
                         const AccountFooter(),
                       ],

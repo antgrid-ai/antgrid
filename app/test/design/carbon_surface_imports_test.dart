@@ -49,6 +49,7 @@ const _migrated = <String>[
   'lib/widgets/new_session/where_line_picker.dart',
   'lib/widgets/machine_scope_sheet.dart',
   'lib/widgets/carbon_bottom_sheet.dart',
+  'lib/widgets/mobile_home.dart',
 ];
 
 // Design files a migrated surface may still import, by file. The terminal grid
