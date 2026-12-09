@@ -328,6 +328,24 @@ void main() {
       );
     });
 
+    testScreen('scrolling the cards leaves the composer where it is', (
+      tester,
+    ) async {
+      await pump(tester, _desktop1280, needsYou: 9);
+      final before = composerTop(tester);
+
+      final region = find
+          .ancestor(
+            of: find.byType(NeedsYouCard).first,
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first;
+      await tester.drag(region, const Offset(0, -3000));
+      await tester.pump();
+
+      expect(composerTop(tester), closeTo(before, 0.5));
+    });
+
     testScreen('the heading shows in both states with its state line', (
       tester,
     ) async {

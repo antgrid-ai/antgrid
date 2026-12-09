@@ -36,6 +36,10 @@ import '../ab_status_helpers.dart' show caughtErrorCopy;
 /// under the pointer when sessions start or finish needing the user.
 const double kLaunchPadComposerTopFraction = 0.32;
 
+/// The least height the region under the composer keeps when the composer
+/// grows, so the needs-you cards never vanish entirely behind it.
+const double _kMinRegionExtent = CarbonSpacing.spacing09 * 2;
+
 /// Widest the launch pad's column grows; a prompt line stays readable and two
 /// needs-you cards still fit side by side.
 const double _kLaunchPadMaxWidth = CarbonSpacing.spacing08 * 17;
@@ -264,19 +268,22 @@ class NewSessionContent extends ConsumerWidget {
             if (short) ...[
               composer,
               region,
-            ] else
-              // The composer scrolls with the region so it can grow (agent
-              // setup, a long prompt, a stale-base advisory) past the room
-              // under its fixed top without overflowing; at rest its y is
-              // unchanged.
-              Expanded(
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [composer, region],
+            ] else ...[
+              // Only the region scrolls, so scrolling the cards never moves
+              // the composer. A composer grown past its share (agent setup, a
+              // long prompt, a stale-base advisory) scrolls inside its own box
+              // instead of pushing the region off screen.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(
+                    0,
+                    canvas.maxHeight - composerTop - _kMinRegionExtent,
                   ),
                 ),
+                child: SingleChildScrollView(child: composer),
               ),
+              Expanded(child: SingleChildScrollView(child: region)),
+            ],
           ],
         );
         return Align(
