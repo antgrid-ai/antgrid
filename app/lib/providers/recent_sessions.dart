@@ -6,12 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../demo/demo_identity.dart';
 import '../design/app_toast.dart';
+import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/recent_session_row.dart';
 import '../services/account_agents_api.dart';
 import '../services/control_plane_client.dart';
 import '../services/session_delete_policy.dart';
 import '../services/sessions_service.dart' show SessionOperationException;
 import '../util/detached.dart';
+import '../utils/platform_utils.dart' show isMobilePlatform;
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
 import '../project/project_session_registry.dart';
@@ -22,6 +24,7 @@ import 'chat_composer_drafts.dart';
 import 'control_plane.dart';
 import 'demo_mode.dart';
 import 'device_provisioning.dart';
+import 'machine_directory.dart' show scopedMachineIdsProvider;
 import 'projects.dart';
 import 'recent_agents.dart';
 import 'sessions.dart';
@@ -630,6 +633,11 @@ Future<void> pullToRefreshRecentSessions(
     ...extraMachineUuids,
     for (final r in rows)
       if (!r.origin.isLocal) r.origin.machineUuid!,
+    // The phone home lists every in-scope machine's projects, and a machine
+    // with no cached row yet would otherwise never be refreshed.
+    if (isMobilePlatform)
+      for (final id in ref.read(scopedMachineIdsProvider))
+        if (id != kLocalMachineKey) id,
   };
   final refreshRef = RefreshRef.of(ref);
   await refreshMachineInventoryAndControlPlanes(refreshRef, uuids);

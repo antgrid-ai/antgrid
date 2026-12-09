@@ -22,6 +22,7 @@ import 'provider_retry.dart';
 import 'relay_connection.dart';
 import 'ui_attention_providers.dart';
 import 'scheduler.dart' show schedulerTargetProvider;
+import 'scope_control_planes.dart';
 import 'supervisor_status.dart';
 
 /// The machine-level loopback host controller (singleton; spawns/attaches the
@@ -380,7 +381,10 @@ Future<void> retryMachineControlPlane(RefreshRef ref, String uuid) async {
 /// and pull-to-refresh remains the manual retry — the eager targets sit in the
 /// reaper's alive set, so refreshDrawer force-retries them too.
 Future<void> kickEagerControlPlaneDials(RefreshRef ref) async {
-  final targets = ref.read(eagerControlPlaneTargetsProvider);
+  final targets = {
+    ...ref.read(eagerControlPlaneTargetsProvider),
+    ...ref.read(scopeControlPlaneTargetsProvider),
+  };
   if (targets.isEmpty) return;
   final mgr = ref.read(relayConnectionManagerProvider);
   await Future.wait(
@@ -499,5 +503,8 @@ final controlPlaneAliveTargetsProvider = Provider<Set<String>>((ref) {
   // or expansion exists to claim them. Without this union the reaper would
   // close each eager socket moments after the kick opened it.
   alive.addAll(ref.watch(eagerControlPlaneTargetsProvider));
+  // The in-scope machines the sidebar's and the phone home's Needs you and
+  // live counts read adverts from (capped — see [kScopeControlPlaneCap]).
+  alive.addAll(ref.watch(scopeControlPlaneTargetsProvider));
   return alive;
 });
