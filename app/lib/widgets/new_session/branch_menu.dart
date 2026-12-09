@@ -5,13 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/git_branch.dart';
 import '../../providers/new_session_picker.dart';
 import '../ab_status_helpers.dart' show caughtErrorCopy;
+import '../picker_popup.dart';
+import 'where_line_picker.dart';
 
-/// A combo box has no intrinsic width, so the chip picks one: wide enough for
-/// a typical branch name, never wider than the slot it is given.
-const double _fieldWidth = CarbonSpacing.spacing13 + CarbonSpacing.spacing09;
-
-/// Branch picker for the New Session composer: a searchable combo box over the
-/// selected project's branches.
+/// Branch picker for the New Session composer: the selected project's
+/// branches behind a type-to-filter list.
 class BranchChip extends ConsumerStatefulWidget {
   const BranchChip({super.key, this.enabled = true});
 
@@ -25,30 +23,10 @@ class BranchChip extends ConsumerStatefulWidget {
 }
 
 class _BranchChipState extends ConsumerState<BranchChip> {
-  final FocusNode _focus = FocusNode();
-  bool _hadFocus = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _focus.addListener(_onFocus);
-  }
-
-  @override
-  void dispose() {
-    _focus.removeListener(_onFocus);
-    _focus.dispose();
-    super.dispose();
-  }
-
-  // Branches change underneath the composer (checkouts, fetches), so entering
-  // the field re-reads them rather than showing what was true at mount.
-  void _onFocus() {
-    final focused = _focus.hasFocus;
-    if (focused && !_hadFocus) {
-      ref.invalidate(newSessionBranchCatalogProvider);
-    }
-    _hadFocus = focused;
+  // Branches change underneath the composer (checkouts, fetches), so opening
+  // the list re-reads them rather than showing what was true at mount.
+  void _onOpenChanged(bool open) {
+    if (open) ref.invalidate(newSessionBranchCatalogProvider);
   }
 
   @override
@@ -60,17 +38,16 @@ class _BranchChipState extends ConsumerState<BranchChip> {
     final effective = ref.watch(newSessionEffectiveBranchProvider);
     final isolated = ref.watch(newSessionIsolatedProvider);
 
-    var placeholder = 'Loading branches…';
+    var label = 'Loading branches…';
     var catalogUsable = false;
     var loading = true;
     String? listError;
-    var options = <CarbonOption<String>>[];
-    String? value;
+    var rows = <PickerPopupRow<String>>[];
 
     // Error BEFORE the value: Riverpod retains the previous catalog alongside
     // an error, and a stale list must not pass for the current one.
     if (catalogAsync.hasError) {
-      placeholder = 'Branches unavailable';
+      label = 'Branches unavailable';
       loading = false;
       catalogUsable = true;
       listError = caughtErrorCopy(
@@ -81,20 +58,15 @@ class _BranchChipState extends ConsumerState<BranchChip> {
       loading = false;
       final catalog = catalogAsync.value;
       if (catalog == null) {
-        placeholder = 'Branches unavailable';
+        label = 'Branches unavailable';
       } else if (!catalog.isRepository) {
-        placeholder = 'No Git repository';
+        label = 'No Git repository';
       } else {
         catalogUsable = true;
         final current = catalog.current;
         // Resolved centrally so the chip and the remote advisory below it can
         // never name different branches.
-        placeholder = effective == null
-            ? 'Detached HEAD'
-            : (isolated ? 'Base: $effective' : effective);
-        if (effective != null && catalog.branches.contains(effective)) {
-          value = effective;
-        }
+        label = effective ?? 'Detached HEAD';
         // Current branch first, the rest case-insensitively with an exact
         // tie-breaker.
         final sorted = [...catalog.branches]
@@ -104,12 +76,14 @@ class _BranchChipState extends ConsumerState<BranchChip> {
             final cmp = a.toLowerCase().compareTo(b.toLowerCase());
             return cmp != 0 ? cmp : a.compareTo(b);
           });
-        options = [
+        rows = [
           for (final b in sorted)
-            CarbonOption(
+            PickerPopupRow<String>(
               value: b,
-              label: isolated ? 'Base: $b' : b,
-              description: b == current ? 'Current' : null,
+              label: b,
+              monoLabel: true,
+              secondary: b == current ? 'Current' : null,
+              selected: b == effective,
             ),
         ];
       }
@@ -122,38 +96,28 @@ class _BranchChipState extends ConsumerState<BranchChip> {
               NewSessionBranchSelection(targetId: target.id, branch: branch),
             );
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width = constraints.maxWidth.isFinite
-            ? constraints.maxWidth < _fieldWidth
-                  ? constraints.maxWidth
-                  : _fieldWidth
-            : _fieldWidth;
-        return Align(
-          alignment: AlignmentDirectional.centerStart,
-          widthFactor: 1,
-          child: SizedBox(
-            width: width,
-            child: CarbonComboBox<String>(
-              options: options,
-              value: value,
-              onChanged: widget.enabled && catalogUsable ? pick : null,
-              focusNode: _focus,
-              placeholder: placeholder,
-              semanticLabel: 'Branch',
-              loading: loading,
-              listErrorText: listError,
-              emptyText: 'No matching branches',
-              // The prefix is context, not part of the name: typing "main"
-              // must still find "Base: main".
-              filter: (o, q) => o.value.toLowerCase().contains(q.toLowerCase()),
-              listMinWidth: 288,
-              listMaxWidth: 480,
-              preferAbove: true,
-            ),
-          ),
-        );
-      },
+    // "from" already says what the branch is for in the composer's sentence, so
+    // the trigger shows the bare name and the role lives in the field name.
+    final base = isolated && catalogUsable && effective != null;
+    return WhereLinePicker<String>(
+      icon: CarbonIcons.branch,
+      label: label,
+      field: base ? 'Base branch' : 'Branch',
+      enabled: widget.enabled && catalogUsable,
+      onSelected: pick,
+      onOpenChanged: _onOpenChanged,
+      filterPlaceholder: 'Filter branches',
+      // Match the name only: the "Current" tag is not part of it, and typing
+      // "cur" must not light up the checked-out branch.
+      filter: (row, query) =>
+          row.label.toLowerCase().contains(query.trim().toLowerCase()),
+      sections: [
+        if (rows.isNotEmpty)
+          PickerPopupSection(header: isolated ? 'Base branch' : null, rows: rows),
+      ],
+      loading: loading,
+      errorText: listError,
+      emptyText: 'No matching branches',
     );
   }
 }

@@ -15,8 +15,10 @@ import 'package:antgrid/design/widgets/ab_agent_mark.dart';
 import 'package:antgrid/launcher/host_control_client.dart'
     show HostControlException;
 import 'package:antgrid/models/agent_descriptor.dart';
+import 'package:antgrid/models/branch_remote_status.dart';
 import 'package:antgrid/models/git_branch.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
+import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/new_session_action.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
@@ -27,6 +29,7 @@ import 'package:antgrid/services/sessions_service.dart'
 import 'package:antgrid/utils/platform_utils.dart';
 import 'package:antgrid/widgets/ab_status_helpers.dart' show friendlyErrorCopy;
 import 'package:antgrid/widgets/new_session/branch_menu.dart';
+import 'package:antgrid/widgets/new_session/branch_remote_advisory.dart';
 import 'package:antgrid/widgets/new_session/environment_menu.dart';
 import 'package:antgrid/widgets/new_session/new_session_composer.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
@@ -140,6 +143,7 @@ List<Override> _baseOverrides({
 }) {
   return [
     pickerSourcesProvider.overrideWithValue(sources),
+    machineDirectoryProvider.overrideWithValue(const []),
     workbenchSurfaceProvider.overrideWith(
       () => ValueController(WorkbenchSurface.newSession),
     ),
@@ -271,11 +275,10 @@ Widget _host({
   );
 }
 
-/// The editable text showing [text]. The combo box also builds its hint, which
-/// repeats the current branch, so a plain text finder sees both.
-Finder _fieldShowing(String text) => find.byWidgetPredicate(
-  (w) => w is EditableText && w.controller.text == text,
-);
+/// The branch chip's trigger showing [text]; scoped to the chip so a branch
+/// name repeated elsewhere on the page is not counted.
+Finder _fieldShowing(String text) =>
+    find.descendant(of: find.byType(BranchChip), matching: find.text(text));
 
 // The composer's own prompt field; agent setup takes the composer's place.
 final _promptField = find.byKey(const Key('new-session-prompt-field'));
@@ -718,6 +721,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         overrides: [
+          machineDirectoryProvider.overrideWithValue(const []),
           pickerSourcesProvider.overrideWithValue(const [
             PickerSource(
               id: 'machine:M',
@@ -808,6 +812,204 @@ void main() {
       expect(tester.getSize(chip).height, tester.getSize(row.first).height);
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the where line reads project on machine from branch, then the '
+      'worktree toggle', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        overrides: _baseOverrides(target: _project, worktreeSupported: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final xs = <double>[
+      for (final f in <Finder>[
+        find.byType(ProjectChip),
+        find.text('on'),
+        find.byType(EnvironmentChip),
+        find.text('from'),
+        find.byType(BranchChip),
+        find.byKey(const Key('new-session-worktree-chip')),
+      ])
+        tester.getTopLeft(f).dx,
+    ];
+    expect(xs, orderedEquals([...xs]..sort()));
+    expect(xs.toSet().length, xs.length);
+    expect(find.text('Own worktree'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the toolbar runs agent, mode, settings, hint, then Start and '
+      'offers no Attach while attaching is off', (tester) async {
+    // The hint slot is desktop-only; Android is flutter_test's default.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(target: _project, worktreeSupported: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('new-session-attach-button')), findsNothing);
+      final xs = <double>[
+        for (final key in const [
+          'new-session-agent-selector',
+          'new-session-mode-chip',
+          'new-session-gear-button',
+          'new-session-trailing-slot',
+          'new-session-send-button',
+        ])
+          tester.getTopLeft(find.byKey(Key(key))).dx,
+      ];
+      for (var i = 1; i < xs.length; i++) {
+        expect(xs[i], greaterThan(xs[i - 1]), reason: 'toolbar item $i');
+      }
+    } finally {
+      // Cleared in the body: the binding checks foundation debug variables
+      // before any tearDown runs.
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('the branch advisory sits below the where line rule and above '
+      'the prompt', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        overrides: [
+          ..._baseOverrides(target: _project, worktreeSupported: true),
+          newSessionBranchRemoteStatusProvider.overrideWith(
+            (ref, key) async => const BranchRemoteStatus(
+              branch: 'main',
+              state: BranchRemoteState.behind,
+              remote: 'origin',
+              remoteBranch: 'main',
+              behind: 3,
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final advisory = tester.getRect(find.byType(BranchRemoteAdvisory));
+    expect(advisory.height, greaterThan(0));
+    final whereBottom = tester.getBottomLeft(find.byType(BranchChip)).dy;
+    expect(advisory.top, greaterThanOrEqualTo(whereBottom));
+    expect(advisory.bottom, lessThanOrEqualTo(tester.getTopLeft(_promptField).dy));
+  });
+
+  testWidgets('at 360 wide on touch the where line reads project, machine, '
+      'branch, worktree in order and scrolls', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    try {
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(target: _project, worktreeSupported: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.ancestor(
+          of: find.byType(ProjectChip),
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsOneWidget,
+      );
+      final xs = <double>[
+        tester.getTopLeft(find.byType(ProjectChip)).dx,
+        tester.getTopLeft(find.text('on')).dx,
+        tester.getTopLeft(find.byType(EnvironmentChip)).dx,
+        tester.getTopLeft(find.text('from')).dx,
+        tester.getTopLeft(find.byType(BranchChip)).dx,
+        tester.getTopLeft(find.byKey(const Key('new-session-worktree-chip'))).dx,
+      ];
+      for (var i = 1; i < xs.length; i++) {
+        expect(xs[i], greaterThan(xs[i - 1]), reason: 'where-line item $i');
+      }
+      expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('at the launch pad width the long project and machine names '
+      'keep room', (tester) async {
+    const long = PickerProject(
+      id: 'p-long',
+      name: 'antgrid-public',
+      detail: '/home/me/antgrid-public',
+      isLocal: true,
+    );
+    await tester.pumpWidget(
+      _host(
+        overrides: _baseOverrides(
+          target: long,
+          worktreeSupported: true,
+          sources: const [
+            PickerSource(
+              id: 'local',
+              label: 'DESKTOP-0LT318M',
+              isLocal: true,
+              projects: [long],
+            ),
+          ],
+        ),
+        wrap: (composer) => SizedBox(width: 648, child: composer),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Test fonts run about twice real width, so the labels overflow whatever
+    // the cap is; what the policy decides is how much room each chip gets, and
+    // these are the widths 'antgrid-public' and 'DESKTOP-0LT318M' need.
+    expect(tester.getSize(find.byType(ProjectChip)).width, greaterThan(182));
+    expect(tester.getSize(find.byType(EnvironmentChip)).width, greaterThan(190));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('on touch, switching project leaves the prompt unfocused', (
+    tester,
+  ) async {
+    const other = PickerProject(
+      id: 'p-other',
+      name: 'other',
+      detail: '/home/me/other',
+      isLocal: true,
+    );
+    await tester.pumpWidget(
+      _host(
+        overrides: _baseOverrides(
+          target: _project,
+          sources: const [
+            PickerSource(
+              id: 'local',
+              label: 'Local',
+              isLocal: true,
+              projects: [_project, other],
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NewSessionComposer)),
+    );
+
+    container.read(selectedTargetProjectProvider.notifier).set(other);
+    await tester.pumpAndSettle();
+
+    final node = tester
+        .widget<CarbonTextInput>(_promptField)
+        .focusNode!;
+    expect(isMobilePlatform, isTrue);
+    expect(node.hasFocus, isFalse);
   });
 
   testWidgets('terminal-only agent pins mode to TERMINAL, Chat cell dead', (
@@ -1103,6 +1305,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         overrides: [
+          machineDirectoryProvider.overrideWithValue(const []),
           pickerSourcesProvider.overrideWithValue(const [_localSource]),
           detectedToolsForProvider.overrideWith(
             (ref, target) async => const {'claude-code': 'Claude Code'},
@@ -1162,7 +1365,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            pickerSourcesProvider.overrideWithValue(const [_localSource]),
+            machineDirectoryProvider.overrideWithValue(const []),
+          pickerSourcesProvider.overrideWithValue(const [_localSource]),
             detectedToolsForProvider.overrideWith(
               (ref, target) async => const {'claude-code': 'Claude Code'},
             ),
@@ -1421,7 +1625,8 @@ void main() {
 
       expect(container.read(newSessionIsolatedProvider), isTrue);
       // The neighbouring chip is the feedback: the branch becomes a base.
-      expect(_fieldShowing('Base: main'), findsOneWidget);
+      expect(_fieldShowing('main'), findsOneWidget);
+      expect(find.bySemanticsLabel('Base branch: main'), findsOneWidget);
 
       await tester.tap(chip());
       await tester.pumpAndSettle();
@@ -2331,6 +2536,27 @@ void main() {
 
       expect(node.hasFocus, isTrue);
       debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('on a 360 touch phone the phase line keeps a readable width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _host(overrides: _baseOverrides(target: _project)),
+      );
+      await tester.pumpAndSettle();
+
+      begin(containerOf(tester), phase: NewSessionStartPhase.connecting);
+      await settle(tester);
+
+      expect(
+        tester.getSize(find.byKey(const Key('new-session-status-line'))).width,
+        greaterThanOrEqualTo(100),
+      );
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('an ended start never fades the Enter hint out in its place', (
