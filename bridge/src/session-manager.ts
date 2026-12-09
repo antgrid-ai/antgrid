@@ -1069,7 +1069,7 @@ export class SessionManager {
   create(name?: string, spec?: SessionLaunchSpec): SessionEntry | Promise<SessionEntry>;
   create(name?: string, spec?: SessionLaunchSpec): SessionEntry | Promise<SessionEntry> {
     if (spec?.baseBranch && spec.isolation !== "worktree") {
-      throw new Error("baseBranch is only valid for an isolated worktree session");
+      throw new Error("baseBranch is only valid for a session with its own worktree");
     }
     if (spec?.isolation === "worktree") return this.createWorktree(name, spec);
     const entry = this.buildEntry(name, spec);
@@ -1138,7 +1138,7 @@ export class SessionManager {
           this.scheduleOwnedCheckouts.add(entry.checkoutId);
         }
       } else {
-        if (spec.checkoutId && spec.checkoutId !== "main") throw new Error("A shared schedule cannot use an isolated checkout.");
+        if (spec.checkoutId && spec.checkoutId !== "main") throw new Error("A shared schedule cannot use a session's own worktree.");
         this.entries.set(entry.id, entry);
         await this.flushNowOrThrow();
         this.notifyObservers();
@@ -1491,7 +1491,7 @@ export class SessionManager {
     beforeCommit?: () => void,
   ): Promise<SessionEntry> {
     if (!this.opts.worktreeSessionsSupported || !this.opts.worktreeManager) {
-      throw new WorktreeError("WORKTREE_UNSUPPORTED", "This bridge cannot isolate sessions yet.");
+      throw new WorktreeError("WORKTREE_UNSUPPORTED", "This bridge cannot create sessions with their own worktree yet.");
     }
     if (!await this.opts.isGitRepository?.()) {
       throw new WorktreeError("NOT_GIT_REPOSITORY", "This project is not a Git repository.");
@@ -1819,7 +1819,7 @@ export class SessionManager {
       // throw would escape every caller that only awaits the result.
       if (this.deleting.has(id)) {
         return Promise.reject(new WorktreeError(
-          "WORKTREE_DELETE_IN_PROGRESS", "This isolated session is already being deleted."));
+          "WORKTREE_DELETE_IN_PROGRESS", "This session is already being deleted."));
       }
       // BOTH arms under the membership key, and the count read inside it. The
       // count is what picks between detaching a member and `git worktree
@@ -1934,16 +1934,16 @@ export class SessionManager {
 
   private async deleteManaged(entry: PersistedEntry, options: DeleteSessionOptions): Promise<boolean> {
     if (options.removeCheckout === false) {
-      throw new WorktreeError("WORKTREE_CONFLICT", "An isolated session cannot be deleted without its managed worktree.");
+      throw new WorktreeError("WORKTREE_CONFLICT", "A session with its own worktree cannot be deleted without removing that worktree.");
     }
     // The flag has to cover exactly one operation. Two deletes racing on one
     // session would have the first to finish clear it — re-opening the dispatch
     // guard while the second is still tearing the directory down.
     if (this.deleting.has(entry.id)) {
-      throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This isolated session is already being deleted.");
+      throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This session is already being deleted.");
     }
     const manager = this.opts.worktreeManager;
-    if (!manager) throw new WorktreeError("WORKTREE_MISSING", "The isolated worktree manager is unavailable.");
+    if (!manager) throw new WorktreeError("WORKTREE_MISSING", "The worktree manager is unavailable.");
     if (!await manager.recordFor(this.opts.projectId, entry.checkoutId)) {
       // The checkout metadata is gone (reconciled away, or lost with a forgotten
       // project's store), so there is nothing left to reclaim and the session
@@ -1986,16 +1986,16 @@ export class SessionManager {
     // project lock — the split codes must match or the dialog copy is wrong.
     const state = await manager.inspect(entry.checkoutId);
     if (state.dirty && !options.force) {
-      throw new WorktreeError("WORKTREE_DIRTY", "The isolated worktree has uncommitted changes.");
+      throw new WorktreeError("WORKTREE_DIRTY", "This session's worktree has uncommitted changes.");
     }
     if (state.unpushedCommits && !options.force) {
-      throw new WorktreeError("WORKTREE_UNPUSHED", "The isolated worktree's branch has unpushed commits.");
+      throw new WorktreeError("WORKTREE_UNPUSHED", "This session's worktree branch has unpushed commits.");
     }
     // Re-checked, not just checked on entry: the preflight above awaits two Git
     // calls, and a second delete for the same session can arrive and mark
     // during them. Nothing may await between here and markDeleting.
     if (this.deleting.has(entry.id)) {
-      throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This isolated session is already being deleted.");
+      throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This session is already being deleted.");
     }
     // Flagged only past the preflight: those two refusals destroy nothing and
     // the user can still answer them, so the row must not blink through a
@@ -2151,7 +2151,7 @@ export class SessionManager {
     if (entry && this.deleting.has(entry.id)) {
       return Promise.reject(new WorktreeError(
         "WORKTREE_DELETE_IN_PROGRESS",
-        "This isolated session is being deleted.",
+        "This session is being deleted.",
       ));
     }
     // Queued, not refused: the workspace this agent would launch into is still
@@ -2209,7 +2209,7 @@ export class SessionManager {
       logWorktreeEvent("worktree_resume_missing", {
         projectId: this.opts.projectId, checkoutId, sessionId: id,
       });
-      throw new WorktreeError("WORKTREE_MISSING", "The isolated worktree is no longer available.");
+      throw new WorktreeError("WORKTREE_MISSING", "This session's worktree is no longer available.");
     }
     if (!existsSync(checkout.path)) {
       // The record is durable metadata and says nothing about the disk. Without
@@ -2219,7 +2219,7 @@ export class SessionManager {
       logWorktreeEvent("worktree_resume_missing", {
         projectId: this.opts.projectId, checkoutId, sessionId: id,
       });
-      throw new WorktreeError("WORKTREE_MISSING", "The isolated worktree is no longer available.");
+      throw new WorktreeError("WORKTREE_MISSING", "This session's worktree is no longer available.");
     }
     const spec = await this.opts.resolveAgentSpec?.(checkoutId) ?? this.agentSpec;
     try {
@@ -2499,7 +2499,7 @@ export class SessionManager {
       throw new Error(`session has no managed workspace to set up: ${entry.id}`);
     }
     if (this.deleting.has(entry.id)) {
-      throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This isolated session is being deleted.");
+      throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This session is being deleted.");
     }
     const run = this.opts.runCheckoutSetup;
     if (!run) throw new Error("this bridge cannot run workspace setup");
@@ -2510,13 +2510,13 @@ export class SessionManager {
     // off a recovered `interrupted` state is exactly that cold case.
     const checkout = await this.opts.resolveCheckout?.(entry.checkoutId)
       ?? await this.opts.worktreeManager?.recordFor(this.opts.projectId, entry.checkoutId);
-    if (!checkout) throw new WorktreeError("WORKTREE_MISSING", "The isolated worktree is no longer available.");
+    if (!checkout) throw new WorktreeError("WORKTREE_MISSING", "This session's worktree is no longer available.");
     // The record outliving the directory is the case that matters: a worktree
     // removed out of band leaves `resolveSetup` unable to find the checkout's
     // own antgrid.yaml, and a run with no steps reports `done` — stamping a
     // durable success over a checkout that has no files in it at all.
     if (!existsSync(checkout.path)) {
-      throw new WorktreeError("WORKTREE_MISSING", "The isolated worktree is no longer available.");
+      throw new WorktreeError("WORKTREE_MISSING", "This session's worktree is no longer available.");
     }
     // Cleared BEFORE the run rather than overwritten after it: a bridge that
     // dies mid-rerun must come back `interrupted`, and the previous run's `done`
@@ -3496,12 +3496,12 @@ export class SessionManager {
   private assertSafeWorkingDir(checkoutPath: string, workingDir?: string): void {
     if (!workingDir) return;
     if (isAbsolute(workingDir)) {
-      throw new WorktreeError("WORKTREE_WORKING_DIR_UNSAFE", "agent.workingDir must be relative to the isolated checkout.");
+      throw new WorktreeError("WORKTREE_WORKING_DIR_UNSAFE", "agent.workingDir must be relative to the session's worktree.");
     }
     const target = resolve(checkoutPath, workingDir);
     const rel = relative(checkoutPath, target);
     if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
-      throw new WorktreeError("WORKTREE_WORKING_DIR_UNSAFE", "agent.workingDir escapes the isolated checkout.");
+      throw new WorktreeError("WORKTREE_WORKING_DIR_UNSAFE", "agent.workingDir escapes the session's worktree.");
     }
   }
 

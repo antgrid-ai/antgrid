@@ -127,6 +127,11 @@ void main() {
     expect(messages, containsAllInOrder([sharedWorkspaceTip(2), kSessionDeletingTip]));
     expect(find.text('Deleting'), findsOneWidget);
     expect(abWidgetsInScope(tester), isEmpty);
+    expect(
+      kSessionDeletingTip,
+      'Deleting this session. Removing a session\'s own worktree can take a '
+      'while.',
+    );
   });
 
   _isolationRules();

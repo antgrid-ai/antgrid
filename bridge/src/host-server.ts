@@ -1566,7 +1566,7 @@ export class HostServer {
     if (!isSafeProjectId(projectId) || !seen || !existsSync(seen.path)) throw new Error("Project is unavailable; open it from the desktop first");
     const project = await resolveProject(seen.path);
     if (workspace === "worktree" && (!project.isGitRepository || !WORKTREE_SESSIONS_SUPPORTED)) {
-      throw new SchedulerRefusal("WORKTREE_UNSUPPORTED", "This project does not support isolated worktrees; choose the shared workspace");
+      throw new SchedulerRefusal("WORKTREE_UNSUPPORTED", "This project does not support sessions with their own worktree; choose the shared workspace");
     }
   }
 
@@ -3638,7 +3638,7 @@ export class HostServer {
       return this.deleteColdSessionBusThenRow(projectId, sessionId);
     }
     if (options.removeCheckout === false) {
-      throw new WorktreeError("WORKTREE_CONFLICT", "An isolated session must remove its managed worktree when deleted.");
+      throw new WorktreeError("WORKTREE_CONFLICT", "A session with its own worktree must remove that worktree when deleted.");
     }
     const manager = new WorktreeManager({
       abDir: resolveAbDir(),

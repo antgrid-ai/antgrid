@@ -1,8 +1,10 @@
 import '../models/session_entry.dart';
 
-/// Names no mechanism: the same badge stands for every checkout kind.
+/// The same badge stands for every checkout kind, so the worktree sentence is
+/// worded as a general statement rather than a claim about this session.
 const kSessionDeletingTip =
-    'Deleting this session. Removing its worktree can take a while.';
+    'Deleting this session. Removing a session\'s own worktree can take a '
+    'while.';
 
 /// Whether this session runs somewhere other than the project root.
 ///

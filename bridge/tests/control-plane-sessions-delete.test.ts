@@ -149,7 +149,7 @@ test("a WARM core's WorktreeError is answered as ok:false, not left unanswered",
   await setMobileAccess(h, true);
   (h as any).cores.set("projWarm", {
     core: {
-      deleteSession: () => { throw new WorktreeError("WORKTREE_DIRTY", "The isolated worktree has uncommitted changes."); },
+      deleteSession: () => { throw new WorktreeError("WORKTREE_DIRTY", "This session's worktree has uncommitted changes."); },
       shutdown: async () => {},
     },
     path: "/p", mode: "local", lastFocusedMs: 0,

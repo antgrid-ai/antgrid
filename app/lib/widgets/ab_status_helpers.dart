@@ -146,8 +146,7 @@ String? friendlyErrorCopy(String? code) => switch (code) {
   // Claims no cause: one producer throws after the workspace was already
   // removed and only the branch delete failed, another when the session would
   // not stop.
-  'WORKTREE_DELETE_FAILED' =>
-    'Antgrid couldn\'t finish deleting this session\'s worktree.',
+  'WORKTREE_DELETE_FAILED' => 'Antgrid couldn\'t finish deleting this session.',
   // The producer is a build-time kill switch (WORKTREE_SESSIONS_SUPPORTED), not
   // a version gate — updating cannot clear it.
   'WORKTREE_UNSUPPORTED' =>

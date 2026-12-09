@@ -288,7 +288,7 @@ export class WorktreeManager {
       const branch = await this.nextBranch(repoPath, branchSlug(args.sessionName), sessionWords(args.sessionId));
       const add = await this.git(["worktree", "add", "--no-track", "-b", branch, worktreePath, base.commit], repoPath);
       if (add.exitCode !== 0) {
-        throw new WorktreeError("WORKTREE_CREATE_FAILED", "Git could not create the isolated worktree.");
+        throw new WorktreeError("WORKTREE_CREATE_FAILED", "Git could not create the session's worktree.");
       }
 
       const record: CheckoutRecord = {
@@ -303,7 +303,7 @@ export class WorktreeManager {
       } catch (error) {
         await this.rollbackCreated(repoPath, record.path, branch, base.commit);
         if (error instanceof WorktreeError) throw error;
-        throw new WorktreeError("WORKTREE_CREATE_FAILED", "Antgrid could not register the isolated worktree.");
+        throw new WorktreeError("WORKTREE_CREATE_FAILED", "Antgrid could not register the session's worktree.");
       }
     });
   }
@@ -319,7 +319,7 @@ export class WorktreeManager {
 
   async inspect(checkoutId: string): Promise<WorktreeInspection> {
     const located = await this.findCheckout(checkoutId);
-    if (!located) throw new WorktreeError("WORKTREE_MISSING", "The isolated worktree is no longer registered.");
+    if (!located) throw new WorktreeError("WORKTREE_MISSING", "This session's worktree is no longer registered.");
     const { record, repoPath } = located;
     const list = await this.git(["worktree", "list", "--porcelain", "-z"], repoPath);
     const registered = list.exitCode === 0 && parseWorktreeList(list.stdout)
@@ -403,7 +403,7 @@ export class WorktreeManager {
 
   private async removeNow(args: RemoveWorktreeArgs): Promise<void> {
     const located = await this.findCheckout(args.checkoutId);
-    if (!located) throw new WorktreeError("WORKTREE_MISSING", "The isolated worktree is no longer registered.");
+    if (!located) throw new WorktreeError("WORKTREE_MISSING", "This session's worktree is no longer registered.");
     const { record, repoPath } = located;
     if (record.scheduleOwnerId) {
       throw new WorktreeError("WORKTREE_CONFLICT", "This workspace belongs to a schedule. Delete the schedule before removing its workspace.");
@@ -412,15 +412,15 @@ export class WorktreeManager {
       throw new WorktreeError("WORKTREE_CONFLICT", "Antgrid does not own this checkout.");
     }
     const state = await this.inspect(args.checkoutId);
-    if (state.locked && !args.force) throw new WorktreeError("WORKTREE_CONFLICT", "The isolated worktree is locked.");
+    if (state.locked && !args.force) throw new WorktreeError("WORKTREE_CONFLICT", "This session's worktree is locked.");
     // Two codes, because the two losses are not the same: uncommitted work
     // vanishes with the directory, while unpushed commits survive on the branch
     // unless the user separately asks for the branch to go too.
     if (state.dirty && !args.force) {
-      throw new WorktreeError("WORKTREE_DIRTY", "The isolated worktree has uncommitted changes.");
+      throw new WorktreeError("WORKTREE_DIRTY", "This session's worktree has uncommitted changes.");
     }
     if (state.unpushedCommits && !args.force) {
-      throw new WorktreeError("WORKTREE_UNPUSHED", "The isolated worktree's branch has unpushed commits.");
+      throw new WorktreeError("WORKTREE_UNPUSHED", "This session's worktree branch has unpushed commits.");
     }
     if (state.registered) {
       // `--force` twice, as in `reclaimForgottenProject`: one still refuses a
@@ -461,18 +461,18 @@ export class WorktreeManager {
         if (holders.length > 0) {
           throw new WorktreeError(
             "WORKTREE_DELETE_HELD",
-            `The isolated worktree's directory could not be removed.${describeHolders(record.path, holders)}`,
+            `This session's worktree directory could not be removed.${describeHolders(record.path, holders)}`,
             holders.length,
           );
         }
         throw new WorktreeError(
           "WORKTREE_DELETE_FAILED",
-          "The isolated worktree's directory could not be removed.",
+          "This session's worktree directory could not be removed.",
         );
       }
     }
     const verified = await this.inspectRegistration(repoPath, record.path);
-    if (verified) throw new WorktreeError("WORKTREE_DELETE_FAILED", "Git still reports the isolated worktree.");
+    if (verified) throw new WorktreeError("WORKTREE_DELETE_FAILED", "Git still reports the session's worktree.");
     // Past the point of no return: the worktree is gone and cannot be put back,
     // so nothing from here on may throw. A branch delete has two ordinary ways
     // to fail that are not our bug: the session renamed or deleted the branch,
@@ -951,7 +951,7 @@ export class WorktreeManager {
       const exists = await this.git(["show-ref", "--verify", "--quiet", `refs/heads/${candidate}`], repoPath);
       if (exists.exitCode !== 0) return candidate;
     }
-    throw new WorktreeError("WORKTREE_CONFLICT", "Could not choose a unique branch name for the isolated worktree.");
+    throw new WorktreeError("WORKTREE_CONFLICT", "Could not choose a unique branch name for the session's worktree.");
   }
 
   private async verifyCreated(repoPath: string, record: CheckoutRecord, commit: string): Promise<void> {
@@ -959,7 +959,7 @@ export class WorktreeManager {
     const verified = list.exitCode === 0 && parseWorktreeList(list.stdout).some((entry) =>
       canonical(entry.path) === canonical(record.path) && entry.branch === `refs/heads/${record.branch}` && entry.head === commit,
     );
-    if (!verified) throw new WorktreeError("WORKTREE_CONFLICT", "Git did not register the new isolated worktree as expected.");
+    if (!verified) throw new WorktreeError("WORKTREE_CONFLICT", "Git did not register the new session worktree as expected.");
   }
 
   private async rollbackCreated(repoPath: string, path: string, branch: string, commit: string): Promise<void> {
@@ -980,7 +980,7 @@ export class WorktreeManager {
         const record = await this.storeFor(projectId).get(checkoutId);
         if (!record) continue;
         const repoPath = this.repoPaths.get(projectId) ?? await this.options.resolveRepoPath?.(projectId);
-        if (!repoPath) throw new WorktreeError("WORKTREE_MISSING", "The project path for this isolated worktree is unavailable.");
+        if (!repoPath) throw new WorktreeError("WORKTREE_MISSING", "The project path for this session's worktree is unavailable.");
         this.repoPaths.set(projectId, repoPath);
         return { record, repoPath };
       }
