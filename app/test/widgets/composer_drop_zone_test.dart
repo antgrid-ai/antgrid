@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
@@ -10,9 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/fake_drop_session.dart';
-import 'package:super_clipboard/super_clipboard.dart' show AsyncValueChanged, DataReader, DataReaderFile;
+import 'package:super_clipboard/super_clipboard.dart'
+    show AsyncValueChanged, DataReader, DataReaderFile, ReadProgress;
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
-import 'package:super_native_extensions/raw_clipboard.dart' show ReadProgress;
 import 'package:antgrid/widgets/pending_file.dart';
 
 Widget _host(Widget child) => MaterialApp(
@@ -111,12 +110,12 @@ void main() {
       try {
         final enabled = await pump(tester, enabled: true, onFiles: (_) {});
         expect(
-          await enabled.onDropOver!(over(FakeDropSession())),
+          await enabled.onDropOver(over(FakeDropSession())),
           DropOperation.copy,
         );
         final disabled = await pump(tester, enabled: false, onFiles: (_) {});
         expect(
-          await disabled.onDropOver!(over(FakeDropSession())),
+          await disabled.onDropOver(over(FakeDropSession())),
           DropOperation.none,
         );
       } finally {
@@ -129,7 +128,7 @@ void main() {
       try {
         final region = await pump(tester, enabled: true, onFiles: (_) {});
         final session = _SessionOf([_TextItem()]);
-        expect(await region.onDropOver!(over(session)), DropOperation.none);
+        expect(await region.onDropOver(over(session)), DropOperation.none);
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
@@ -141,7 +140,7 @@ void main() {
         final calls = <List<PendingFile>>[];
         final region = await pump(tester, enabled: false, onFiles: calls.add);
         final reader = _CountingReader();
-        await region.onPerformDrop!(perform(_SessionOf([_ReaderItem(reader)])));
+        await region.onPerformDrop(perform(_SessionOf([_ReaderItem(reader)])));
         await tester.pump();
         expect(reader.reads, 0);
         expect(calls, isEmpty);
@@ -155,7 +154,7 @@ void main() {
       try {
         final calls = <List<PendingFile>>[];
         final region = await pump(tester, enabled: true, onFiles: calls.add);
-        await region.onPerformDrop!(
+        await region.onPerformDrop(
           perform(_SessionOf([_ReaderItem(_CountingReader())])),
         );
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -178,7 +177,7 @@ void main() {
           onFiles: calls.add,
           maxFiles: () => 3,
         );
-        await region.onPerformDrop!(
+        await region.onPerformDrop(
           perform(_SessionOf([for (final r in readers) _ReaderItem(r)])),
         );
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));

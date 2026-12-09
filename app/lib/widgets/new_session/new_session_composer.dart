@@ -300,17 +300,21 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
   Future<List<PendingFile>> _readClipboardFiles() =>
       widget.readClipboardFiles?.call() ??
       readClipboardPendingFiles(
+        maxFiles: _attachRoom() + 1,
         onError: (message) {
           if (mounted) showAppToast(context, message, kind: ToastKind.warning);
         },
       );
 
+  /// How many more files the draft takes. Pick, paste and drop each read one
+  /// past it, so an oversized selection still trips the cap toast without
+  /// every extra file being read into memory first.
+  int _attachRoom() =>
+      kMaxNewSessionAttachments - ref.read(newSessionAttachmentsProvider).length;
+
   void _pickFiles() {
     detached('new-session', 'attach files', () async {
-      // One past the room left, so an oversized selection still trips the
-      // cap toast without every extra file being read into memory first.
-      final room = kMaxNewSessionAttachments -
-          ref.read(newSessionAttachmentsProvider).length;
+      final room = _attachRoom();
       final files = await (widget.pickFiles ??
           () => pickPendingFiles(maxFiles: room + 1))();
       if (!mounted) return;
@@ -1204,6 +1208,10 @@ class _AttachDropZone extends ConsumerWidget {
           ? 'Copied when the session starts'
           : 'Copied to ${target.name} on $machine when the session starts',
       onFiles: onFiles,
+      maxFiles: () =>
+          kMaxNewSessionAttachments -
+          ref.read(newSessionAttachmentsProvider).length +
+          1,
       child: child,
     );
   }
