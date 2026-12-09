@@ -259,11 +259,22 @@ bool dropCanAttach(DropOverEvent event) {
 /// Every read is STARTED before the first await, because the platform's drag
 /// data is only guaranteed live for the `onPerformDrop` callback that calls
 /// this. An item that carries nothing readable is left out.
-Future<List<PendingFile>> readDroppedPendingFiles(PerformDropEvent event) async {
-  final started = <Future<PendingFile?>>[
+///
+/// [maxFiles] bounds how many items are read at all: the rest are never
+/// started, so a large drop holds at most that many files in memory.
+Future<List<PendingFile>> readDroppedPendingFiles(
+  PerformDropEvent event, {
+  int? maxFiles,
+}) async {
+  final readers = <DataReader>[
     for (final item in event.session.items)
-      if (_canAttachItem(item) && item.dataReader != null)
-        _DropItemFile(item.dataReader!).readPending(),
+      if (_canAttachItem(item) && item.dataReader != null) item.dataReader!,
+  ];
+  final bounded = maxFiles == null || maxFiles >= readers.length
+      ? readers
+      : readers.take(maxFiles < 0 ? 0 : maxFiles);
+  final started = <Future<PendingFile?>>[
+    for (final reader in bounded) _DropItemFile(reader).readPending(),
   ];
   return [
     for (final file in await Future.wait(started))

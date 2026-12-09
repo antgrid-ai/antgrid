@@ -6,6 +6,7 @@ import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/session_timeline.dart';
 import 'package:antgrid/providers/value_controller.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -169,6 +170,52 @@ void main() {
         container.read(sessionDateBucketsProvider).single.group,
         SessionDateGroup.yesterday,
       );
+    });
+  });
+
+  group('sessionDayProvider', () {
+    test('follows the wall clock, not elapsed timer time', () {
+      fakeAsync((async) {
+        var wall = DateTime(2026, 12, 9, 22);
+        final container = ProviderContainer(
+          overrides: [sessionClockProvider.overrideWithValue(() => wall)],
+        );
+        addTearDown(container.dispose);
+        final seen = <DateTime>[];
+        container.listen(
+          sessionDayProvider,
+          (_, next) => seen.add(next),
+        );
+        expect(container.read(sessionDayProvider).day, 9);
+
+        // Same date: polling must not notify.
+        wall = DateTime(2026, 12, 9, 23, 30);
+        async.elapse(kSessionDayCheckInterval);
+        expect(seen, isEmpty);
+
+        // The wall clock jumps past midnight while little timer time passes.
+        wall = DateTime(2026, 12, 10, 8);
+        async.elapse(kSessionDayCheckInterval);
+        expect(container.read(sessionDayProvider), wall);
+        expect(seen, [wall]);
+      });
+    });
+
+    test('refresh adopts a new date at once and ignores the same date', () {
+      var wall = DateTime(2026, 12, 9, 22);
+      final container = ProviderContainer(
+        overrides: [sessionClockProvider.overrideWithValue(() => wall)],
+      );
+      addTearDown(container.dispose);
+      container.read(sessionDayProvider);
+
+      wall = DateTime(2026, 12, 9, 23);
+      container.read(sessionDayProvider.notifier).refresh();
+      expect(container.read(sessionDayProvider).hour, 22);
+
+      wall = DateTime(2026, 12, 10, 7);
+      container.read(sessionDayProvider.notifier).refresh();
+      expect(container.read(sessionDayProvider), wall);
     });
   });
 }

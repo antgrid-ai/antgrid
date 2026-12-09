@@ -5,7 +5,6 @@
 // swaps places between them.
 import 'dart:math' as math;
 
-import 'package:antgrid/constants/breakpoints.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_work_status.dart';
 import 'package:antgrid/models/recent_session_row.dart';
@@ -78,6 +77,7 @@ class _Layout {
     required this.platform,
     this.drawer = false,
     this.search = false,
+    this.phoneHome = false,
   });
 
   final String name;
@@ -85,6 +85,7 @@ class _Layout {
   final TargetPlatform platform;
   final bool drawer;
   final bool search;
+  final bool phoneHome;
 
   bool get touch =>
       platform == TargetPlatform.android || platform == TargetPlatform.iOS;
@@ -96,6 +97,7 @@ const _layouts = [
     size: Size(390, 844),
     platform: TargetPlatform.android,
     drawer: true,
+    phoneHome: true,
   ),
   _Layout(
     'tablet',
@@ -174,7 +176,7 @@ void main() {
           ]),
           // The phone home lists projects; with none it shows the first-run
           // checklist, which fetches the account's machines.
-          if (layout.size.width < kCompactBreakpoint) ...[
+          if (layout.phoneHome) ...[
             machineDirectoryProvider.overrideWithValue(const [
               MachineInfo(
                 id: kLocalMachineKey,
@@ -192,6 +194,7 @@ void main() {
             body: NewSessionContent(
               onOpenDrawer: layout.drawer ? () {} : null,
               showSearchButton: layout.search,
+              phoneHome: layout.phoneHome,
             ),
           ),
         ),
@@ -300,6 +303,26 @@ void main() {
       expect(find.byType(CarbonMenuButton), findsNothing);
     });
   }
+
+  group('a narrow canvas beside a docked sidebar', () {
+    // The sidebar already lists the sessions, so the canvas must not.
+    const narrow = _Layout(
+      'narrow canvas',
+      size: Size(400, 800),
+      platform: TargetPlatform.windows,
+      search: true,
+    );
+
+    testScreen('gets the launch pad, not the phone home', (tester) async {
+      await pump(tester, narrow, needsYou: 2);
+
+      expect(find.byType(MobileHome), findsNothing);
+      expect(find.byType(MobileScopeButton), findsNothing);
+      expect(find.byType(LaunchPadHeader), findsOneWidget);
+      expect(find.byType(NewSessionComposer), findsOneWidget);
+      expect(find.byType(SessionSearchButton), findsOneWidget);
+    });
+  });
 
   group('launch pad', () {
     double composerTop(WidgetTester tester) =>

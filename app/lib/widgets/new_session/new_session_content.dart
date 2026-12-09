@@ -9,7 +9,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../constants/breakpoints.dart';
 import '../../design/ab_carbon.dart';
 import '../../design/app_toast.dart';
 import '../../providers/new_session_picker.dart';
@@ -67,10 +66,17 @@ class NewSessionContent extends ConsumerWidget {
     super.key,
     this.onOpenDrawer,
     this.showSearchButton = false,
+    this.phoneHome = false,
   });
 
   final VoidCallback? onOpenDrawer;
   final bool showSearchButton;
+
+  /// Mounts the phone home instead of the launch pad. Set only where the
+  /// sidebar is an overlay drawer: beside a docked sidebar, which already lists
+  /// the sessions, a narrow canvas gets the launch pad with its cards in one
+  /// column, so no session list appears twice.
+  final bool phoneHome;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -109,11 +115,9 @@ class NewSessionContent extends ConsumerWidget {
               autofocus: true,
               child: ColoredBox(
                 color: t.colors.background,
-                // The canvas can be far narrower than the screen (a desktop
-                // pane beside the sidebar), so its own width picks the layout.
                 child: LayoutBuilder(
                   builder: (context, canvas) {
-                    final phone = canvas.maxWidth < kCompactBreakpoint;
+                    final phone = phoneHome;
                     return Column(
                       children: [
                         // Full width: on a wide tablet the centred column

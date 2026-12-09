@@ -18,8 +18,7 @@ class MachineScopeStore {
   static Future<MachineScopeStore> open() async =>
       MachineScopeStore._(await openScopedPrefs({_key}));
 
-  /// The excluded machine ids. Fields other builds wrote under the same key
-  /// (`included`, `hideOffline`) are ignored.
+  /// The excluded machine ids.
   Set<String> read() {
     final raw = _prefs.getString(_key);
     if (raw == null) return {};

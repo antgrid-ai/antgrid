@@ -60,6 +60,7 @@ Future<ProviderContainer> _pump(
   double width = 360,
   bool row = false,
   double textScale = 1,
+  CarbonDensity? density,
 }) async {
   late ProviderContainer container;
   await tester.pumpWidget(
@@ -76,6 +77,7 @@ Future<ProviderContainer> _pump(
           child: child!,
         ),
         home: AbCarbonScope(
+          density: density,
           child: Scaffold(
             body: Consumer(
               builder: (context, ref, _) {
@@ -137,6 +139,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await _pump(tester, [NeedsYouCard(item: _item())]);
     expect(find.text('Waiting for your answer.'), findsOneWidget);
+  });
+
+  testWidgets('title uses the 16px heading role on compact density', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      [NeedsYouCard(item: _item())],
+      density: CarbonDensity.compact,
+    );
+    final title = tester.widget<Text>(find.text('Fix auth bug'));
+    expect(title.style!.fontSize, 16);
   });
 
   for (final scale in const [1.0, 1.3]) {

@@ -5,10 +5,13 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../connection/supervisor_state.dart';
+import '../launcher/host_controller.dart' show HostPhase;
 import '../models/agent_work_status.dart';
 import '../models/recent_session_row.dart';
 import '../providers/account_machines.dart' show kLocalMachineKey;
+import '../providers/control_plane.dart' show hostControllerProvider;
 import '../providers/demo_mode.dart';
+import '../providers/host_status.dart' show hostStatusProvider;
 import '../providers/machine_directory.dart';
 import '../providers/machine_scope.dart';
 import '../providers/project_index.dart';
@@ -17,6 +20,7 @@ import '../providers/recent_sessions.dart';
 import '../providers/relay_connection.dart';
 import '../providers/supervisor_status.dart';
 import '../util/relative_time.dart';
+import '../utils/platform_utils.dart';
 import 'ab_status_helpers.dart' show connectionDisplayInfo;
 import 'carbon_status_dot.dart';
 import 'manage_machines_dialog.dart';
@@ -35,7 +39,11 @@ String machineStatusLine(
     final seen = m.lastSeenAt;
     return seen == null ? 'Offline' : 'Offline · seen ${relativeTime(seen)}';
   }
-  return machineActivityLine(m, rows, statuses) ?? 'Online · idle';
+  final activity = machineActivityLine(m, rows, statuses);
+  if (activity == null) return 'Online · idle';
+  // The phone sheet routes the local machine through here too, and its row
+  // reads as bare activity.
+  return m.isLocal ? activity : 'Online · $activity';
 }
 
 /// What is running on [m] and what waits on the user there, e.g.
@@ -90,11 +98,28 @@ typedef MachineLiveness = ({
 /// has dialled yet reads as not connected rather than failing.
 MachineLiveness machineLivenessOf(WidgetRef ref, String uuid) {
   if (uuid == kLocalMachineKey) {
-    return (
-      liveness: DrawerLiveness.connected,
-      label: 'This machine',
-      conflict: false,
-    );
+    // Mobile and demo have no local bridge. Idle/stopped stay neutral: the
+    // host spawns on demand, so neither is a fault.
+    final phase = isMobilePlatform || ref.watch(demoModeProvider)
+        ? null
+        : ref.watch(hostStatusProvider).value?.phase;
+    return switch (phase) {
+      HostPhase.starting || HostPhase.restarting => (
+        liveness: DrawerLiveness.connecting,
+        label: 'Bridge starting',
+        conflict: false,
+      ),
+      HostPhase.failed => (
+        liveness: DrawerLiveness.failed,
+        label: 'Bridge failed',
+        conflict: false,
+      ),
+      _ => (
+        liveness: DrawerLiveness.connected,
+        label: 'This machine',
+        conflict: false,
+      ),
+    };
   }
   final conflict =
       ref.watch(centralControlConflictProvider(uuid)).value ?? false;
@@ -224,11 +249,20 @@ class _MachineScopeButtonState extends ConsumerState<MachineScopeButton> {
           children: [
             for (final m in candidates)
               if (_hasProblem(lives[m.id]!))
-                CarbonMenuItem(
-                  label: 'Retry ${m.name}',
-                  onPressed: () =>
-                      ref.read(relayConnectionManagerProvider).peek(m.id)?.retry(),
-                ),
+                if (m.id == kLocalMachineKey)
+                  CarbonMenuItem(
+                    label: 'Restart bridge',
+                    onPressed: () =>
+                        unawaited(ref.read(hostControllerProvider).retryNow()),
+                  )
+                else
+                  CarbonMenuItem(
+                    label: 'Retry ${m.name}',
+                    onPressed: () => ref
+                        .read(relayConnectionManagerProvider)
+                        .peek(m.id)
+                        ?.retry(),
+                  ),
           ],
         ),
       const CarbonMenuDivider(),

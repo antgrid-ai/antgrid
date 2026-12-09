@@ -125,21 +125,23 @@ final newSessionUploaderProvider = Provider<NewSessionUploader>(
           UploadService.fromSession(session, checkoutId: checkoutId),
 );
 
-/// Binary units, whole numbers: the 20 MiB cap reads "20 MB".
+/// Binary units, whole numbers: the 20 MiB cap reads "20 MB". Rounds up past
+/// the cap so an over-cap file never reads as equal to it, on the chip and in
+/// the message alike.
 String attachmentSizeLabel(int bytes) {
   const kb = 1024;
   const mb = 1024 * kb;
-  if (bytes >= mb) return '${(bytes / mb).round()} MB';
+  final overCap = bytes > UploadService.kMaxUploadBytes;
+  if (bytes >= mb) {
+    final n = bytes / mb;
+    return '${overCap ? n.ceil() : n.round()} MB';
+  }
   if (bytes >= kb) return '${(bytes / kb).round()} KB';
   return '$bytes B';
 }
 
-/// Rounds up so an over-cap file never reads as equal to the cap.
 String attachmentTooLargeMessage(NewSessionAttachment a) {
-  const mb = 1024 * 1024;
-  final size = a.sizeBytes >= mb
-      ? '${(a.sizeBytes / mb).ceil()} MB'
-      : attachmentSizeLabel(a.sizeBytes);
+  final size = attachmentSizeLabel(a.sizeBytes);
   return '${a.fileName} is $size. Files can be up to '
       '${attachmentSizeLabel(UploadService.kMaxUploadBytes)}; remove it to start.';
 }

@@ -84,7 +84,10 @@ ProjectView _view(
 ) => ProjectView(
   group: ProjectGroup(key: 'name:${name.toLowerCase()}', name: name, members: members),
   members: members,
-  machines: const [],
+  machines: [
+    for (final id in {for (final m in members) m.machineId})
+      MachineInfo(id: id, name: id, isLocal: id == kLocalMachineKey, online: true),
+  ],
   hasSessionsAnywhere: sessions.isNotEmpty,
   sessions: sessions,
   liveCount: 0,
@@ -242,6 +245,21 @@ void main() {
     );
     expect(find.text('LOC'), findsOneWidget);
     expect(find.text('TWO'), findsNothing);
+  });
+
+  testWidgets('two clones on one machine carry no machine tag', (tester) async {
+    await pumpList(
+      tester,
+      overrides(
+        rows: [_row('a', entry: 'p1'), _row('b', entry: 'p2')],
+        views: [
+          _view('Alpha', [_member('p1'), _member('p2')], const []),
+        ],
+        tags: const {kLocalMachineKey: 'LOC'},
+      ),
+    );
+    expect(find.text('Session a'), findsOneWidget);
+    expect(find.text('LOC'), findsNothing);
   });
 
   testWidgets('agent activity does not move a row; the user\'s own does', (

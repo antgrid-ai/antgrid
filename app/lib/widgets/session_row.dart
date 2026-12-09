@@ -441,7 +441,11 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     final nameStyle = t.typography.control.copyWith(
       color: t.colors.textPrimary,
     );
-    final lineHeight = nameStyle.fontSize! * nameStyle.height!;
+    // Scaled like the text it sits beside, or the dot drifts off the name's
+    // line under a larger system text size.
+    final lineHeight =
+        MediaQuery.textScalerOf(context).scale(nameStyle.fontSize!) *
+        nameStyle.height!;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -462,11 +466,14 @@ class _SessionRowState extends ConsumerState<SessionRow> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              // As tall as the tag whether or not one shows, so a row does not
-              // change height with the machine tag, and the compact row lands
-              // on 44 rather than the 42 two bare lines give.
-              SizedBox(
-                height: CarbonTagSize.small.height,
+              // At least as tall as the tag whether or not one shows, so a row
+              // does not change height with the machine tag, and the compact row
+              // lands on 44 rather than the 42 two bare lines give. A floor, not
+              // a fixed height, so larger text is not clipped.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: CarbonTagSize.small.height,
+                ),
                 child: Row(
                 children: [
                   Flexible(

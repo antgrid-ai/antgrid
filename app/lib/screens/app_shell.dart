@@ -108,7 +108,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
     // Mobile launch: dial the recently-used machines now, so the first paint
     // shows live status and sessions instead of offline rows waiting for a
-    // drawer expand (see kickEagerControlPlaneDials — no-op on desktop).
+    // drawer expand (see kickEagerControlPlaneDials; on desktop only the scope
+    // targets, once the inventory has loaded).
     // Post-frame so the kick's invalidates never run mid-build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _kickEagerDials();

@@ -112,17 +112,20 @@ Future<List<PendingFile>> pickPendingFiles({
 
 /// Files on the system clipboard, or failing that an image on it.
 ///
-/// Folders are refused as the terminal paste is, through [onError].
+/// Folders are refused as the terminal paste is, through [onError]. Reading
+/// stops once [maxFiles] files are held, so later URIs are never touched.
 Future<List<PendingFile>> readClipboardPendingFiles({
   Future<List<Uri>> Function()? readFiles,
   Future<ClipboardImage?> Function()? readImage,
   void Function(String message)? onError,
   int limit = UploadService.kMaxUploadBytes,
+  int? maxFiles,
 }) async {
   final uris = await (readFiles ?? readClipboardFiles)();
   if (uris.isNotEmpty) {
     final out = <PendingFile>[];
     for (final uri in uris) {
+      if (maxFiles != null && out.length >= maxFiles) break;
       final name = attachmentFileName(
         uri.pathSegments.where((part) => part.isNotEmpty).lastOrNull,
         null,

@@ -148,7 +148,8 @@ void main() {
       sharedWorkspace: true,
       deleter: _Deleter([SessionDeleteAck.deleted]),
       drive: (t) async {
-        expect(find.text('Delete own-worktree session?'), findsOneWidget);
+        expect(find.text('Delete session?'), findsOneWidget);
+        expect(find.textContaining('own-worktree'), findsNothing);
         expect(find.textContaining('and its worktree'), findsNothing);
         expect(find.textContaining('is shared with other sessions'), findsOneWidget);
         await _tap(t, 'Delete');

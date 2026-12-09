@@ -23,6 +23,15 @@ void main() {
   NewSessionAttachments notifier() =>
       container.read(newSessionAttachmentsProvider.notifier);
 
+  test('an over-cap file reads the same size on the chip and in the message', () {
+    const mb = 1024 * 1024;
+    final size = 20 * mb + 300 * 1024;
+    final label = attachmentSizeLabel(size);
+    expect(label, '21 MB');
+    expect(attachmentTooLargeMessage(_att('big.bin', size)), contains(label));
+    expect(attachmentSizeLabel(20 * mb), '20 MB');
+  });
+
   test('the eleventh file is refused', () {
     for (var i = 0; i < kMaxNewSessionAttachments; i++) {
       expect(notifier().add('f$i', 1, Uint8List(1), null), isTrue);

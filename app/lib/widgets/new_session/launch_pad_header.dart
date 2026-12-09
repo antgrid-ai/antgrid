@@ -3,6 +3,13 @@ import 'package:flutter/widgets.dart';
 
 import '../needs_you_card.dart' show needsYouStateLine;
 
+/// The 20px heading role: `title` on compact density, where `headingLarge` is
+/// only 16, and `headingLarge` on touch, where `title` would be 28.
+TextStyle launchPadHeadingStyle(CarbonThemeData t) =>
+    t.density == CarbonDensity.touch
+        ? t.typography.headingLarge
+        : t.typography.title;
+
 double _lineHeight(TextStyle style, TextScaler scaler) =>
     scaler.scale(style.fontSize!) * (style.height ?? 1);
 
@@ -14,7 +21,7 @@ double launchPadHeaderExtent(
   CarbonThemeData t, {
   TextScaler textScaler = TextScaler.noScaling,
 }) =>
-    _lineHeight(t.typography.heading, textScaler) +
+    _lineHeight(launchPadHeadingStyle(t), textScaler) +
     CarbonSpacing.spacing03 +
     _lineHeight(t.typography.body, textScaler);
 
@@ -38,7 +45,7 @@ class LaunchPadHeader extends StatelessWidget {
         children: [
           Text(
             'What should an agent work on?',
-            style: t.typography.heading.copyWith(color: t.colors.textPrimary),
+            style: launchPadHeadingStyle(t).copyWith(color: t.colors.textPrimary),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),

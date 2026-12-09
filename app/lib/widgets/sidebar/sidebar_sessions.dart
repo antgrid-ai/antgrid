@@ -148,7 +148,7 @@ class _SidebarSessionListState extends ConsumerState<SidebarSessionList> {
     final groupByEntry = ref.watch(projectGroupByEntryProvider);
     final multiByGroup = {
       for (final v in ref.watch(inScopeProjectViewsProvider))
-        v.group.key: v.members.length > 1,
+        v.group.key: v.machines.length > 1,
     };
     final tags = ref.watch(machineShortTagsProvider);
     final olderOpen = ref.watch(sidebarOlderExpandedProvider);

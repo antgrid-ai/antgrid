@@ -2,6 +2,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:super_drag_and_drop/super_drag_and_drop.dart';
 
+import '../../providers/new_session_attachments.dart';
 import '../../utils/platform_utils.dart';
 import '../../util/detached.dart';
 import '../dashed_rule.dart';
@@ -19,6 +20,7 @@ class ComposerDropZone extends StatefulWidget {
     required this.enabled,
     required this.hint,
     required this.onFiles,
+    this.maxFiles,
   });
 
   final Widget child;
@@ -28,6 +30,10 @@ class ComposerDropZone extends StatefulWidget {
   final String hint;
 
   final ValueChanged<List<PendingFile>> onFiles;
+
+  /// How many files one drop may read. One past the room left keeps the cap
+  /// toast reachable; unset, it is one past the attachment cap.
+  final int Function()? maxFiles;
 
   @override
   State<ComposerDropZone> createState() => _ComposerDropZoneState();
@@ -67,7 +73,10 @@ class _ComposerDropZoneState extends State<ComposerDropZone> {
         // The reads start synchronously inside this callback, while the
         // platform's drag data is still live. Not awaited: the callback blocks
         // the platform thread until it returns.
-        final reads = readDroppedPendingFiles(event);
+        final reads = readDroppedPendingFiles(
+          event,
+          maxFiles: widget.maxFiles?.call() ?? kMaxNewSessionAttachments + 1,
+        );
         detached('ComposerDropZone', 'dropped file read failed', () async {
           final files = await reads;
           if (!mounted || files.isEmpty) return;

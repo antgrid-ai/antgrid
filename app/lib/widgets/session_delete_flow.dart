@@ -168,7 +168,7 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
     // keeps the directory and the branch for the sessions still in it, so the
     // arm below would promise a removal that cannot happen.
     'managed-worktree' when sharedWorkspace => (
-      'Delete own-worktree session?',
+      'Delete session?',
       '$sharedBody Its working directory is shared with other sessions and is '
           'kept.',
     ),

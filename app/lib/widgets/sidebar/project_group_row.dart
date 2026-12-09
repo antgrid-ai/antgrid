@@ -108,7 +108,7 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
     final configStatus = localMember == null
         ? null
         : ref.watch(projectStatusProvider(localMember.entryId)).value;
-    final multiMachine = view.members.length > 1;
+    final multiMachine = view.machines.length > 1;
     final tags = expanded && multiMachine
         ? ref.watch(machineShortTagsProvider)
         : const <String, String>{};

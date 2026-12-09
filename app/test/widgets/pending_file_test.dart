@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:antgrid/widgets/clipboard_image.dart';
@@ -86,6 +87,22 @@ void main() {
       expect(files, hasLength(1));
       expect(files.single.name, 'Pasted image.png');
       expect(files.single.mimeType, 'image/png');
+    });
+
+    test('stops reading at maxFiles', () async {
+      final dir = Directory.systemTemp.createTempSync('clip_cap');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final uris = <Uri>[];
+      for (var i = 0; i < 5; i++) {
+        final f = File('${dir.path}${Platform.pathSeparator}f$i.txt')
+          ..writeAsBytesSync([i]);
+        uris.add(f.uri);
+      }
+      final files = await readClipboardPendingFiles(
+        readFiles: () async => uris,
+        maxFiles: 2,
+      );
+      expect(files.map((f) => f.name), ['f0.txt', 'f1.txt']);
     });
 
     test('nothing on the clipboard yields nothing', () async {

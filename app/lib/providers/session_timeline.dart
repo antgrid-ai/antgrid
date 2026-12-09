@@ -81,31 +81,40 @@ final scopedRecentSessionsProvider = Provider<List<RecentSessionRow>>((ref) {
   ]..sort((a, b) => b.session.recency.compareTo(a.session.recency)));
 });
 
-/// The current local date, advanced at each local midnight so a list left open
-/// overnight re-buckets without a data change.
+/// The wall clock the day check reads; overridden in tests.
+final sessionClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
+
+/// How often the wall-clock date is compared with the held one.
+const kSessionDayCheckInterval = Duration(minutes: 1);
+
+/// The current local date, advanced when the wall-clock date changes so a list
+/// left open overnight re-buckets without a data change.
+///
+/// Polls instead of arming a timer for midnight: Dart timers run on a
+/// monotonic clock that stops while a phone or lid-closed laptop sleeps, so a
+/// midnight timer fires hours late after wake. State changes only on a new
+/// date, so the poll costs nothing downstream.
 final sessionDayProvider = NotifierProvider<SessionDayNotifier, DateTime>(
   SessionDayNotifier.new,
 );
 
 class SessionDayNotifier extends Notifier<DateTime> {
-  Timer? _timer;
-
   @override
   DateTime build() {
-    ref.onDispose(() => _timer?.cancel());
-    final now = DateTime.now();
-    _arm(now);
-    return now;
+    final clock = ref.read(sessionClockProvider);
+    final timer = Timer.periodic(kSessionDayCheckInterval, (_) => refresh());
+    ref.onDispose(timer.cancel);
+    return clock();
   }
 
-  void _arm(DateTime now) {
-    _timer?.cancel();
-    final nextMidnight = DateTime(now.year, now.month, now.day + 1);
-    _timer = Timer(nextMidnight.difference(now), () {
-      final fired = DateTime.now();
-      state = fired;
-      _arm(fired);
-    });
+  /// Adopts the wall-clock date if it differs from the held one.
+  void refresh() {
+    final now = ref.read(sessionClockProvider)();
+    if (now.year != state.year ||
+        now.month != state.month ||
+        now.day != state.day) {
+      state = now;
+    }
   }
 }
 

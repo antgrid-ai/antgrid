@@ -2,8 +2,14 @@ import 'dart:ui' show CheckedState;
 
 import 'package:antgrid/connection/supervisor_state.dart';
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/launcher/host_controller.dart';
+import 'package:antgrid/models/agent_work_status.dart';
 import 'package:antgrid/models/recent_session_row.dart';
+import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/control_plane.dart'
+    show hostControllerProvider;
 import 'package:antgrid/providers/demo_mode.dart';
+import 'package:antgrid/providers/host_status.dart' show hostStatusProvider;
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/machine_scope.dart';
 import 'package:antgrid/providers/project_index.dart';
@@ -44,6 +50,13 @@ class _FakeManager extends MachineConnectionManager {
   @override
   MachineConnection? peek(String machineDeviceId) =>
       connections[machineDeviceId];
+}
+
+class _FakeHost extends HostController {
+  int retries = 0;
+
+  @override
+  Future<void> retryNow() async => retries++;
 }
 
 MachineInfo _machine(
@@ -101,6 +114,8 @@ void main() {
     Map<String, _FakeConnection> connections = const {},
     bool demo = false,
     VoidCallback? onRefresh,
+    HostPhase hostPhase = HostPhase.up,
+    _FakeHost? host,
   }) async {
     tester.view.physicalSize = const Size(800, 700);
     tester.view.devicePixelRatio = 1;
@@ -114,6 +129,8 @@ void main() {
       relayConnectionManagerProvider.overrideWithValue(
         _FakeManager(connections),
       ),
+      hostStatusProvider.overrideWith((_) => Stream.value(HostStatus(hostPhase))),
+      if (host != null) hostControllerProvider.overrideWithValue(host),
       if (demo) demoModeProvider.overrideWith(() => ValueController(true)),
       for (final m in machines) ...[
         supervisorStatusProvider(
@@ -170,6 +187,34 @@ void main() {
       expect(machineStatusLine(beta, const [], const {}), 'Online · idle');
       expect(machineActivityLine(beta, const [], const {}), isNull);
     });
+
+    test('a busy remote machine keeps the Online prefix, local stays bare', () {
+      final rows = [
+        const RecentSessionRow(
+          origin: RecentOrigin(
+            isLocal: false,
+            registrationId: 'beta.p',
+            projectId: 'p',
+            machineUuid: 'beta',
+            projectName: 'p',
+            deviceName: 'Beta',
+          ),
+          session: SessionEntry(
+            id: 's1',
+            name: 't',
+            createdAt: 0,
+            lastUsedAt: 1,
+            archived: false,
+            running: true,
+          ),
+        ),
+      ];
+      final statuses = {
+        recentStatusKey('beta.p', 's1'): AgentWorkStatus.working,
+      };
+      expect(machineStatusLine(beta, rows, statuses), 'Online · 1 running');
+      expect(machineStatusLine(alpha, rows, statuses), 'Online · idle');
+    });
   });
 
   group('trigger', () {
@@ -217,6 +262,54 @@ void main() {
         tester.getSize(find.byType(CarbonInteraction).first).height,
         greaterThanOrEqualTo(t.minTarget),
       );
+    });
+  });
+
+  group('local bridge', () {
+    windowsTest('a failed bridge shows the button on one machine', (
+      tester,
+    ) async {
+      await pump(tester, machines: [alpha], hostPhase: HostPhase.failed);
+      expect(find.byType(CarbonMenu), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is CarbonIcon && w.icon == CarbonIcons.warningAltFilled,
+        ),
+        findsOneWidget,
+      );
+    });
+
+    windowsTest('an idle bridge is not a problem', (tester) async {
+      await pump(tester, machines: [alpha], hostPhase: HostPhase.idle);
+      expect(find.byType(CarbonMenu), findsNothing);
+    });
+
+    windowsTest('Restart bridge retries the host', (tester) async {
+      final host = _FakeHost();
+      await pump(
+        tester,
+        machines: [alpha, beta],
+        hostPhase: HostPhase.failed,
+        host: host,
+      );
+      await openMenu(tester);
+      expect(find.text('Retry Alpha'), findsNothing);
+      await tester.tap(find.text('Restart bridge'));
+      await settle(tester);
+      expect(host.retries, 1);
+    });
+
+    windowsTest('a starting bridge reads as connecting', (tester) async {
+      await pump(
+        tester,
+        machines: [alpha, beta],
+        hostPhase: HostPhase.starting,
+      );
+      await openMenu(tester);
+      final dots = tester
+          .widgetList<CarbonLivenessDot>(find.byType(CarbonLivenessDot))
+          .map((d) => d.liveness);
+      expect(dots, contains(DrawerLiveness.connecting));
     });
   });
 

@@ -19,6 +19,7 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/checkout_readiness.dart'
     show checkoutReadinessProvider;
 import 'package:antgrid/providers/providers.dart';
+import 'package:antgrid/providers/session_start_hold.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/screens/terminal_screen.dart';
@@ -85,6 +86,14 @@ SessionEntry _runningEntry() => SessionEntry(
   checkoutKind: 'main',
 );
 
+class _FixedHold extends SessionStartHold {
+  _FixedHold(this._ids);
+  final Set<String> _ids;
+
+  @override
+  Set<String> build() => _ids;
+}
+
 /// Records whether `retryAgentConnection` ran, without exercising its real
 /// body — the real body reaches into the relay connection manager, which this
 /// test's provider tree does not wire up.
@@ -125,6 +134,7 @@ Future<FakeAgentTransport> pumpPaneWith(
   required String? activeId,
   CheckoutReadiness readiness = CheckoutReadiness.ready,
   bool hangSession = false,
+  Set<String> held = const {},
   Size? size,
   double textScale = 1,
 }) async {
@@ -161,6 +171,8 @@ Future<FakeAgentTransport> pumpPaneWith(
           (ref) => Stream.value(const TerminalState()),
         ),
         checkoutReadinessProvider.overrideWithValue(readiness),
+        if (held.isNotEmpty)
+          sessionStartHoldProvider.overrideWith(() => _FixedHold(held)),
       ],
       child: MaterialApp(
         builder: appToastHostBuilder,
@@ -215,6 +227,23 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(useInMemoryPrefs);
+
+  testWidgets('a session held for its attachment copy offers no Start', (
+    tester,
+  ) async {
+    await pumpPaneWith(
+      tester,
+      sessions: [_entry(null)],
+      activeId: _sessionId,
+      held: {_sessionId},
+    );
+
+    expect(find.text('Session stopped'), findsNothing);
+    expect(find.text('Start'), findsNothing);
+    expect(find.text('Start now'), findsNothing);
+    expect(find.byType(CarbonButton), findsNothing);
+    expect(find.text('Copying files…'), findsOneWidget);
+  });
 
   testWidgets('a queued session is never called stopped', (tester) async {
     await pumpPane(tester, _setup(pendingStart: true));

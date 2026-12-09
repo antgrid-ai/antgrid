@@ -139,7 +139,10 @@ class NeedsYouCard extends ConsumerWidget {
             ExcludeSemantics(
               child: Text(
                 session.name,
-                style: type.heading.copyWith(color: c.textPrimary),
+                style: (t.density == CarbonDensity.touch
+                        ? type.heading
+                        : type.headingLarge)
+                    .copyWith(color: c.textPrimary),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

@@ -31,6 +31,7 @@ import 'sessions.dart';
 import 'session_workspace_state.dart';
 import 'ui_attention_providers.dart';
 import 'agent_transport.dart';
+import 'open_target_session.dart' show focusSessionInFocusedProject;
 
 /// Human-readable project labels for the Recent list, keyed by
 /// `"<machineUuid>.<projectId>"`. Seeded from the persisted cache (survives
@@ -362,6 +363,14 @@ Future<void> openRecentSession(
   ProviderContainer ref,
   RecentSessionRow row,
 ) async {
+  // The only consumer of the queued id is the workspace's project-switch
+  // bootstrap, which never runs when the project is already focused; seeding
+  // there would leave the id stuck and the tap inert.
+  if (ref.read(selectedRegistrationIdProvider) == row.origin.registrationId) {
+    if (!focusSessionInFocusedProject(ref, row.session.id)) return;
+    _showSessionInWorkspace(ref, row.session.id);
+    return;
+  }
   // Seed the desired active session BEFORE activation; clear it if the switch
   // fails — whether it returns false OR throws (cold-remote pairing/promotion
   // can throw) — so it cannot leak into a future unrelated project open.
@@ -389,8 +398,12 @@ Future<void> openRecentSession(
     }
     return;
   }
-  // Mirror session_row.dart's `_showFocusedSessionSurface`: workspace surface
-  // and the precise nav entry. The New Session draft survives this navigation.
+  _showSessionInWorkspace(ref, row.session.id);
+}
+
+/// Mirrors session_row.dart's `_showFocusedSessionSurface`: workspace surface
+/// and the precise nav entry. The New Session draft survives this navigation.
+void _showSessionInWorkspace(ProviderContainer ref, String sessionId) {
   ref.read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.workspace);
   ref
       .read(navControllerProvider.notifier)
@@ -398,7 +411,7 @@ Future<void> openRecentSession(
         NavLocation(
           target: ref.read(selectedTargetProvider),
           surface: WorkbenchSurface.workspace,
-          sessionId: row.session.id,
+          sessionId: sessionId,
         ),
       );
 }

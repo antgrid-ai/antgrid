@@ -140,8 +140,37 @@ void main() {
     expect(find.byType(CarbonTag), findsOneWidget);
     final tag = tester.getRect(find.byType(CarbonTag));
     final project = tester.getRect(find.text('antgrid-public'));
+    final name = tester.getRect(find.text(_sessionName));
     expect(tag.left, greaterThan(project.right - 1));
+    expect(tag.top, greaterThanOrEqualTo(name.bottom - 1));
+    expect((tag.center.dy - project.center.dy).abs(), lessThanOrEqualTo(1));
     expect(tester.getSize(find.byType(SessionRow)).height, 44);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  desktopTest('larger text grows the project line instead of clipping it', (
+    tester,
+  ) async {
+    await pumpRow(tester, projectName: 'antgrid-public');
+    final base = tester.getRect(find.text('antgrid-public')).height;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpRow(tester, projectName: 'antgrid-public');
+    final project = tester.getRect(find.text('antgrid-public'));
+    final row = tester.getRect(find.byType(SessionRow));
+    final line = tester.getSize(
+      find.ancestor(of: find.text('antgrid-public'), matching: find.byType(Row)).first,
+    );
+    final dot = tester.getCenter(find.byType(CarbonWorkStatusDot));
+    final nameCentre = tester.getCenter(find.text(_sessionName));
+    expect(project.height, greaterThan(base));
+    expect(project.bottom, lessThanOrEqualTo(row.bottom + 1));
+    expect(line.height, greaterThanOrEqualTo(project.height));
+    expect(row.height, greaterThan(44));
+    expect((dot.dy - nameCentre.dy).abs(), lessThanOrEqualTo(1));
     await tester.pumpWidget(const SizedBox());
   });
 
