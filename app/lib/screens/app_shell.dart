@@ -26,7 +26,6 @@ import '../providers/device_provisioning.dart';
 import '../providers/demo_mode.dart';
 import '../providers/machine_catalog.dart';
 import '../providers/machine_directory.dart';
-import '../providers/project_work_status.dart' show recentStatusKey;
 import '../providers/projects.dart';
 import '../providers/relay_connection.dart';
 import '../providers/scope_control_planes.dart';
