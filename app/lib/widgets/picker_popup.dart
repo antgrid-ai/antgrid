@@ -1,0 +1,585 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+/// One choosable row of a [PickerPopup].
+class PickerPopupRow<T> {
+  const PickerPopupRow({
+    required this.value,
+    required this.label,
+    this.monoLabel = false,
+    this.secondary,
+    this.leading,
+    this.selected = false,
+    this.enabled = true,
+    this.disabledReason,
+  });
+
+  final T value;
+  final String label;
+
+  /// Paths and branch names read as data, so they take the code face.
+  final bool monoLabel;
+
+  /// A second, quieter line under the label.
+  final String? secondary;
+  final Widget? leading;
+  final bool selected;
+  final bool enabled;
+
+  /// Why the row cannot be chosen; shown as a tooltip and announced.
+  final String? disabledReason;
+}
+
+class PickerPopupSection<T> {
+  const PickerPopupSection({this.header, required this.rows});
+
+  final String? header;
+  final List<PickerPopupRow<T>> rows;
+}
+
+/// Decides whether [row] stays visible for the typed [query].
+typedef PickerPopupFilter<T> =
+    bool Function(PickerPopupRow<T> row, String query);
+
+bool _defaultFilter(PickerPopupRow<Object?> row, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  return row.label.toLowerCase().contains(q) ||
+      (row.secondary?.toLowerCase().contains(q) ?? false);
+}
+
+/// A filterable list anchored to its trigger [child].
+///
+/// The host owns [controller] and wires the trigger to it; this widget owns
+/// only the popup surface, the keyboard model and the highlight. Selecting a
+/// row closes the popup before reporting, so a handler that opens a dialog does
+/// not race the popup's focus restore.
+class PickerPopup<T> extends StatefulWidget {
+  const PickerPopup({
+    super.key,
+    required this.controller,
+    required this.sections,
+    required this.onSelected,
+    required this.child,
+    this.filterPlaceholder,
+    this.filter,
+    this.footer = const [],
+    this.onFooter,
+    this.loading = false,
+    this.errorText,
+    this.emptyText,
+    this.preferAbove = false,
+    this.minWidth,
+    this.maxWidth,
+    this.onOpenChanged,
+    this.semanticLabel,
+  });
+
+  final CarbonPopupController controller;
+  final List<PickerPopupSection<T>> sections;
+  final ValueChanged<T> onSelected;
+  final Widget child;
+
+  /// Null hides the filter field.
+  final String? filterPlaceholder;
+
+  /// Replaces the default case-insensitive match on label and second line.
+  final PickerPopupFilter<T>? filter;
+
+  /// Actions below the list that are never filtered away, such as opening a
+  /// folder.
+  final List<PickerPopupRow<Object?>> footer;
+  final ValueChanged<Object?>? onFooter;
+  final bool loading;
+  final String? errorText;
+  final String? emptyText;
+  final bool preferAbove;
+  final double? minWidth;
+  final double? maxWidth;
+  final ValueChanged<bool>? onOpenChanged;
+  final String? semanticLabel;
+
+  @override
+  State<PickerPopup<T>> createState() => _PickerPopupState<T>();
+}
+
+class _PickerPopupState<T> extends State<PickerPopup<T>> {
+  bool _wasOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wasOpen = widget.controller.isOpen;
+    widget.controller.addListener(_onController);
+  }
+
+  @override
+  void didUpdateWidget(PickerPopup<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onController);
+      _wasOpen = widget.controller.isOpen;
+      widget.controller.addListener(_onController);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onController);
+    super.dispose();
+  }
+
+  void _onController() {
+    final open = widget.controller.isOpen;
+    if (open == _wasOpen) return;
+    _wasOpen = open;
+    widget.onOpenChanged?.call(open);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CarbonAnchoredPopup(
+      controller: widget.controller,
+      preferAbove: widget.preferAbove,
+      minWidth: widget.minWidth ?? 0,
+      maxWidth: widget.maxWidth,
+      popupBuilder: (context, available) => _PickerPanel<T>(
+        maxHeight: available.maxHeight,
+        sections: widget.sections,
+        footer: widget.footer,
+        filterPlaceholder: widget.filterPlaceholder,
+        filter: widget.filter ?? _defaultFilter,
+        loading: widget.loading,
+        errorText: widget.errorText,
+        emptyText: widget.emptyText,
+        semanticLabel: widget.semanticLabel,
+        onSelected: (value) {
+          widget.controller.close();
+          widget.onSelected(value);
+        },
+        onFooter: (value) {
+          widget.controller.close();
+          widget.onFooter?.call(value);
+        },
+      ),
+      child: widget.child,
+    );
+  }
+}
+
+class _Entry {
+  const _Entry(this.row, {required this.footer});
+
+  final PickerPopupRow<Object?> row;
+  final bool footer;
+}
+
+class _PickerPanel<T> extends StatefulWidget {
+  const _PickerPanel({
+    required this.maxHeight,
+    required this.sections,
+    required this.footer,
+    required this.filterPlaceholder,
+    required this.filter,
+    required this.loading,
+    required this.errorText,
+    required this.emptyText,
+    required this.semanticLabel,
+    required this.onSelected,
+    required this.onFooter,
+  });
+
+  final double maxHeight;
+  final List<PickerPopupSection<T>> sections;
+  final List<PickerPopupRow<Object?>> footer;
+  final String? filterPlaceholder;
+  final PickerPopupFilter<T> filter;
+  final bool loading;
+  final String? errorText;
+  final String? emptyText;
+  final String? semanticLabel;
+  final ValueChanged<T> onSelected;
+  final ValueChanged<Object?> onFooter;
+
+  @override
+  State<_PickerPanel<T>> createState() => _PickerPanelState<T>();
+}
+
+class _PickerPanelState<T> extends State<_PickerPanel<T>> {
+  // Focus stays on the filter, or on this node when there is none; the
+  // highlight is virtual so typing and arrowing never fight over focus.
+  final _root = FocusNode(debugLabel: 'Picker popup');
+  final _filterNode = FocusNode(debugLabel: 'Picker filter');
+  final _query = TextEditingController();
+  final _rowKeys = <int, GlobalKey>{};
+  int _highlight = -1;
+
+  bool get _hasFilter => widget.filterPlaceholder != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _highlight = _firstEnabled(_entries());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      (_hasFilter ? _filterNode : _root).requestFocus();
+      _reveal();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_PickerPanel<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final entries = _entries();
+    if (_highlight >= entries.length ||
+        (_highlight >= 0 && !entries[_highlight].row.enabled)) {
+      _highlight = _firstEnabled(entries);
+    }
+  }
+
+  @override
+  void dispose() {
+    _root.dispose();
+    _filterNode.dispose();
+    _query.dispose();
+    super.dispose();
+  }
+
+  List<PickerPopupSection<T>> _visibleSections() {
+    final q = _query.text;
+    return [
+      for (final s in widget.sections)
+        if (s.rows.any((r) => widget.filter(r, q)))
+          PickerPopupSection<T>(
+            header: s.header,
+            rows: [
+              for (final r in s.rows)
+                if (widget.filter(r, q)) r,
+            ],
+          ),
+    ];
+  }
+
+  List<_Entry> _entries([List<PickerPopupSection<T>>? sections]) => [
+    for (final s in sections ?? _visibleSections())
+      for (final r in s.rows) _Entry(_erase(r), footer: false),
+    for (final r in widget.footer) _Entry(r, footer: true),
+  ];
+
+  PickerPopupRow<Object?> _erase(PickerPopupRow<T> r) => PickerPopupRow<Object?>(
+    value: r.value,
+    label: r.label,
+    monoLabel: r.monoLabel,
+    secondary: r.secondary,
+    leading: r.leading,
+    selected: r.selected,
+    enabled: r.enabled,
+    disabledReason: r.disabledReason,
+  );
+
+  int _firstEnabled(List<_Entry> entries) =>
+      entries.indexWhere((e) => e.row.enabled);
+
+  void _move(int delta) {
+    final entries = _entries();
+    var i = _highlight;
+    while (true) {
+      i += delta;
+      if (i < 0 || i >= entries.length) return;
+      if (entries[i].row.enabled) break;
+    }
+    setState(() => _highlight = i);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+  }
+
+  void _reveal() {
+    final ctx = _rowKeys[_highlight]?.currentContext;
+    if (ctx != null && ctx.mounted) {
+      Scrollable.ensureVisible(ctx, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    }
+  }
+
+  void _choose(_Entry entry) {
+    if (!entry.row.enabled) return;
+    if (entry.footer) {
+      widget.onFooter(entry.row.value);
+    } else {
+      widget.onSelected(entry.row.value as T);
+    }
+  }
+
+  void _chooseHighlighted() {
+    final entries = _entries();
+    if (_highlight < 0 || _highlight >= entries.length) return;
+    _choose(entries[_highlight]);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      _move(1);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      _move(-1);
+      return KeyEventResult.handled;
+    }
+    if (event is KeyDownEvent &&
+        (key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter)) {
+      _chooseHighlighted();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final level = CarbonLayer.of(context);
+    final sections = _visibleSections();
+    final entries = _entries(sections);
+    final hasRows = sections.isNotEmpty;
+    final listCount = entries.where((e) => !e.footer).length;
+    var index = 0;
+
+    final listChildren = <Widget>[
+      if (widget.loading)
+        Padding(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+          child: CarbonInlineLoading(
+            status: CarbonInlineLoadingStatus.active,
+            description: 'Loading…',
+          ),
+        ),
+      if (widget.errorText != null)
+        Padding(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+          child: CarbonInlineLoading(
+            status: CarbonInlineLoadingStatus.error,
+            description: widget.errorText,
+          ),
+        ),
+      if (!hasRows &&
+          !widget.loading &&
+          widget.errorText == null &&
+          widget.emptyText != null)
+        Padding(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+          child: Text(
+            widget.emptyText!,
+            style: t.typography.helper.copyWith(color: t.colors.textSecondary),
+          ),
+        ),
+      for (final section in sections) ...[
+        if (section.header != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              CarbonSpacing.spacing04,
+              CarbonSpacing.spacing03,
+              CarbonSpacing.spacing04,
+              CarbonSpacing.spacing02,
+            ),
+            child: Text(
+              section.header!,
+              style: t.typography.label.copyWith(
+                color: t.colors.textSecondary,
+              ),
+            ),
+          ),
+        for (final _ in section.rows) _tile(entries, index++),
+      ],
+    ];
+
+    var footerIndex = listCount;
+    final footerChildren = [
+      for (final _ in widget.footer) _tile(entries, footerIndex++),
+    ];
+
+    return Focus(
+      focusNode: _root,
+      onKeyEvent: _onKey,
+      includeSemantics: false,
+      child: Semantics(
+        container: true,
+        explicitChildNodes: true,
+        label: widget.semanticLabel,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: t.layer(level),
+            border: Border.all(color: t.borderSubtle(level)),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: t.colors.shadow,
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: widget.maxHeight),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_hasFilter)
+                  CarbonSearch(
+                    controller: _query,
+                    focusNode: _filterNode,
+                    placeholder: widget.filterPlaceholder,
+                    semanticLabel: widget.filterPlaceholder,
+                    size: CarbonFieldSize.small,
+                    onChanged: (_) => setState(() {
+                      _highlight = _firstEnabled(_entries());
+                    }),
+                    onSubmitted: (_) => _chooseHighlighted(),
+                  ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: listChildren,
+                    ),
+                  ),
+                ),
+                if (footerChildren.isNotEmpty) ...[
+                  SizedBox(
+                    height: CarbonBorders.hairline,
+                    child: ColoredBox(color: t.borderSubtle(level)),
+                  ),
+                  ...footerChildren,
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(List<_Entry> entries, int i) {
+    final entry = entries[i];
+    return _PickerRowTile(
+      key: _rowKeys.putIfAbsent(i, GlobalKey.new),
+      row: entry.row,
+      highlighted: i == _highlight,
+      onPressed: () => _choose(entry),
+    );
+  }
+}
+
+class _PickerRowTile extends StatefulWidget {
+  const _PickerRowTile({
+    super.key,
+    required this.row,
+    required this.highlighted,
+    required this.onPressed,
+  });
+
+  final PickerPopupRow<Object?> row;
+  final bool highlighted;
+  final VoidCallback onPressed;
+
+  @override
+  State<_PickerRowTile> createState() => _PickerRowTileState();
+}
+
+class _PickerRowTileState extends State<_PickerRowTile> {
+  // Rows are reached by the virtual highlight, so they never take focus from
+  // the filter while it is being typed in.
+  final _node = FocusNode(
+    debugLabel: 'Picker row',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+
+  @override
+  void dispose() {
+    _node.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final level = CarbonLayer.of(context);
+    final row = widget.row;
+    final labelStyle = (row.monoLabel ? t.typography.code : t.typography.body)
+        .copyWith(
+          color: row.enabled ? t.colors.textPrimary : t.colors.textDisabled,
+        );
+    final tile = CarbonInteraction(
+      focusNode: _node,
+      onPressed: row.enabled ? widget.onPressed : null,
+      selected: row.selected,
+      label: row.label,
+      hint: row.enabled ? null : row.disabledReason,
+      tooltip: row.disabledReason,
+      excludeChildSemantics: true,
+      builder: (context, state, _) {
+        final fill = state.hovered || widget.highlighted
+            ? t.layerHover(level)
+            : row.selected
+            ? t.layerSelected(level)
+            : null;
+        return CarbonFocusRing(
+          visible: widget.highlighted,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: t.minTarget),
+            child: DecoratedBox(
+              decoration: BoxDecoration(color: fill),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: CarbonSpacing.spacing04,
+                  vertical: CarbonSpacing.spacing02,
+                ),
+                child: Row(
+                  spacing: CarbonSpacing.spacing03,
+                  children: [
+                    SizedBox(
+                      width: t.iconSize,
+                      child: row.selected
+                          ? const CarbonIcon(CarbonIcons.checkmark)
+                          : null,
+                    ),
+                    if (row.leading != null) row.leading!,
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            row.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: labelStyle,
+                          ),
+                          if (row.secondary != null)
+                            Text(
+                              row.secondary!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.helper.copyWith(
+                                color: row.enabled
+                                    ? t.colors.textSecondary
+                                    : t.colors.textDisabled,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    final reason = row.disabledReason;
+    if (row.enabled || reason == null) return tile;
+    return CarbonTooltip(message: reason, mergeChildSemantics: false, child: tile);
+  }
+}

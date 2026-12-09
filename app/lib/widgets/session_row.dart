@@ -15,6 +15,7 @@ import '../project/limits.dart';
 import '../project/project_session_registry.dart';
 import '../providers/agent_transport.dart';
 import '../providers/chat_composer_drafts.dart';
+import '../providers/drawer_entries.dart' show drawerEntriesProvider;
 import '../providers/new_session_picker.dart'
     show handoffSourceFor, handoffTargetsFor;
 import '../providers/open_checkout.dart';
@@ -589,8 +590,15 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // pending must be cleared so it doesn't leak into a future unrelated
     // project open.
     ref.read(pendingActiveSessionIdProvider.notifier).set(session.id);
-    final ok = await activateDrawerEntryById(context, ref, widget.entryId);
-    if (!ok) {
+    // Resolved here rather than from activateDrawerEntryById's result: it
+    // returns false for a re-tap on a machine already being dialled and for
+    // failures that raise their own toast, and neither means the project is
+    // gone. A compound id is a project under a machine entry, which the cold
+    // open path resolves.
+    final resolvable =
+        widget.entryId.contains('.') ||
+        ref.read(drawerEntriesProvider).any((e) => e.id == widget.entryId);
+    if (!resolvable) {
       ref.read(pendingActiveSessionIdProvider.notifier).set(null);
       // The date list mounts this row for projects that may have left the
       // list since it rendered; without the toast that tap does nothing.
@@ -600,6 +608,11 @@ class _SessionRowState extends ConsumerState<SessionRow> {
         'available.',
         kind: ToastKind.error,
       );
+      return;
+    }
+    final ok = await activateDrawerEntryById(context, ref, widget.entryId);
+    if (!ok) {
+      ref.read(pendingActiveSessionIdProvider.notifier).set(null);
       return;
     }
     _showFocusedSessionSurface(ref);

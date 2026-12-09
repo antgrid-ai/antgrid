@@ -103,6 +103,10 @@ void main() {
       container.read(workbenchSurfaceProvider),
       WorkbenchSurface.scheduler,
     );
+    // The sidebar's midnight timer lives in the container, and flutter_test
+    // checks for pending timers before tearDown callbacks dispose it.
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
   });
 
   testWidgets('picking the sample machine leaves the real selection alone', (

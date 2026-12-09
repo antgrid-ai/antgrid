@@ -303,6 +303,10 @@ void main() {
       );
       expect(linkOf('New session').current, isTrue);
       expect(linkOf('Scheduler').current, isFalse);
+      // The sidebar's midnight timer lives in the container, and flutter_test
+      // checks for pending timers before tearDown callbacks dispose it.
+      await tester.pumpWidget(const SizedBox());
+      container.dispose();
     },
   );
 

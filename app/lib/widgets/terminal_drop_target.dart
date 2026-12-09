@@ -11,6 +11,7 @@ import '../util/detached.dart';
 import 'attachment_file.dart';
 import 'clipboard_image.dart' show imageFormatHint;
 import 'data_reader_bytes.dart';
+import 'pending_file.dart';
 
 export 'attachment_file.dart' show readCapped;
 
@@ -177,21 +178,6 @@ class _TerminalDropTargetState extends State<TerminalDropTarget> {
     setState(() => _hovering = value);
   }
 
-  /// A drag is worth accepting when it carries a real file or raw image bytes.
-  /// A plain-text drag is deliberately refused: the terminal already has a
-  /// paste chord for that, and staging a text selection as a file would answer
-  /// the wrong gesture.
-  static bool _canAttach(DropItem item) {
-    try {
-      return item.canProvide(Formats.fileUri) ||
-          imageFormatHint(item.canProvide) != null;
-    } catch (_) {
-      // Format resolution throws on a target platform the package does not
-      // know; an unrecognized drag is simply not ours to take.
-      return false;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return DropRegion(
@@ -207,18 +193,13 @@ class _TerminalDropTargetState extends State<TerminalDropTarget> {
       onDropEnded: (_) => _setHovering(false),
       onDropOver: (event) {
         if (!widget.accepting) return DropOperation.none;
-        if (!event.session.allowedOperations.contains(DropOperation.copy)) {
-          return DropOperation.none;
-        }
-        return event.session.items.any(_canAttach)
-            ? DropOperation.copy
-            : DropOperation.none;
+        return dropCanAttach(event) ? DropOperation.copy : DropOperation.none;
       },
       onPerformDrop: (event) async {
         _setHovering(false);
         final items = <DroppedFile>[
           for (final item in event.session.items)
-            if (_canAttach(item) && item.dataReader != null)
+            if (_canAttachItem(item) && item.dataReader != null)
               _DropItemFile(item.dataReader!),
         ];
         if (items.isEmpty) return;
@@ -248,6 +229,46 @@ class _TerminalDropTargetState extends State<TerminalDropTarget> {
       ),
     );
   }
+}
+
+/// A drag is worth accepting when it carries a real file or raw image bytes.
+/// A plain-text drag is deliberately refused: the terminal already has a
+/// paste chord for that, and staging a text selection as a file would answer
+/// the wrong gesture.
+bool _canAttachItem(DropItem item) {
+  try {
+    return item.canProvide(Formats.fileUri) ||
+        imageFormatHint(item.canProvide) != null;
+  } catch (_) {
+    // Format resolution throws on a target platform the package does not
+    // know; an unrecognized drag is simply not ours to take.
+    return false;
+  }
+}
+
+/// Whether a drag over a region should be answered with a copy.
+bool dropCanAttach(DropOverEvent event) {
+  if (!event.session.allowedOperations.contains(DropOperation.copy)) {
+    return false;
+  }
+  return event.session.items.any(_canAttachItem);
+}
+
+/// Reads every attachable item of a drop into memory.
+///
+/// Every read is STARTED before the first await, because the platform's drag
+/// data is only guaranteed live for the `onPerformDrop` callback that calls
+/// this. An item that carries nothing readable is left out.
+Future<List<PendingFile>> readDroppedPendingFiles(PerformDropEvent event) async {
+  final started = <Future<PendingFile?>>[
+    for (final item in event.session.items)
+      if (_canAttachItem(item) && item.dataReader != null)
+        _DropItemFile(item.dataReader!).readPending(),
+  ];
+  return [
+    for (final file in await Future.wait(started))
+      if (file != null) file,
+  ];
 }
 
 /// The hover state: an interactive wash over the terminal with a centered plate
@@ -335,6 +356,55 @@ class _DropItemFile implements DroppedFile {
       // A missing suggestion costs a synthesized name, never the attach.
       return null;
     }
+  }
+
+  /// Null when the item turned out to carry nothing readable. Never throws:
+  /// a failed read is the same "nothing readable" to the caller.
+  Future<PendingFile?> readPending() {
+    final completer = Completer<PendingFile?>();
+    void settle(PendingFile? file) {
+      if (!completer.isCompleted) completer.complete(file);
+    }
+
+    final hint = imageHint;
+    try {
+      final started = _reader.getFile(
+        null,
+        (file) async {
+          try {
+            // The stream must open before any await: the drag data is not
+            // guaranteed live afterwards. The suggested name is applied once
+            // the read is done.
+            final suggested = file.fileName == null ? suggestedName() : null;
+            final read = await readPendingFile(
+              reportedName: file.fileName,
+              fallbackExtension: hint?.$1,
+              mimeType: hint?.$2,
+              declaredSize: file.fileSize,
+              stream: file.getStream,
+            );
+            final name = suggested == null ? null : await suggested;
+            settle(
+              name == null
+                  ? read
+                  : PendingFile(
+                      name: attachmentFileName(name, hint?.$1),
+                      size: read.size,
+                      bytes: read.bytes,
+                      mimeType: read.mimeType,
+                    ),
+            );
+          } catch (_) {
+            settle(null);
+          }
+        },
+        onError: (_) => settle(null),
+      );
+      if (started == null) settle(null);
+    } catch (_) {
+      settle(null);
+    }
+    return completer.future;
   }
 
   @override

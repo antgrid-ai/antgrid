@@ -703,10 +703,11 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     if (catalog != null) {
       ref.read(machineCatalogsProvider.notifier).setMachine(uuid, catalog);
     }
-    final attention = ref.read(sessionAttentionProvider.notifier);
-    for (final ap in state.projects) {
-      attention.setProject('$uuid.${ap.projectId}', ap.sessionAttention);
-    }
+    ref.read(sessionAttentionProvider.notifier).setMachine('$uuid.', {
+      for (final ap in state.projects)
+        if (ap.sessionAttention != null)
+          '$uuid.${ap.projectId}': ap.sessionAttention!,
+    });
     // Same fold for the per-session map the session rows dot themselves from.
     // Absent (older bridge / cold project) stays absent — that's what tells the
     // rows to fall back to the project status above.
@@ -973,10 +974,10 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
           ref
               .read(remoteSessionStatusProvider.notifier)
               .setLocalSessionStatuses(sessionStatuses);
-          final attention = ref.read(sessionAttentionProvider.notifier);
-          for (final p in projects) {
-            attention.setProject(p.projectId, p.sessionAttention);
-          }
+          ref.read(sessionAttentionProvider.notifier).setLocal({
+            for (final p in projects)
+              if (p.sessionAttention != null) p.projectId: p.sessionAttention!,
+          });
           final catalogs = ref.read(machineCatalogsProvider.notifier);
           catalogs.setMachine(
             kLocalMachineKey,

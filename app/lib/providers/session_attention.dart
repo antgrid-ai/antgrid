@@ -21,20 +21,36 @@ class SessionAttentionController
   @override
   Map<String, SessionAttention> build() => const {};
 
-  /// Replace every session of [entryId] with [attention]. Null leaves the
-  /// stored value alone: an older bridge never says, and wiping on its silence
-  /// would blank detail a newer advert of the same project already gave.
-  void setProject(String entryId, Map<String, SessionAttention>? attention) {
-    if (attention == null || ref.read(demoModeProvider)) return;
-    final prefix = '$entryId:';
-    final next = <String, SessionAttention>{
+  /// Replace everything under a machine's entry-id prefix (`'$uuid.'`) with
+  /// exactly what one advert reported, keyed by entry id. A project that left
+  /// the advert, or whose core went cold and stopped reporting, loses its
+  /// entries; a bridge that never says leaves nothing stale to keep.
+  void setMachine(
+    String prefix,
+    Map<String, Map<String, SessionAttention>> byEntry,
+  ) {
+    if (ref.read(demoModeProvider)) return;
+    _commit({
       for (final e in state.entries)
         if (!e.key.startsWith(prefix)) e.key: e.value,
-      for (final e in attention.entries)
-        recentStatusKey(entryId, e.key): e.value,
-    };
-    _commit(next);
+      for (final p in byEntry.entries)
+        for (final a in p.value.entries) recentStatusKey(p.key, a.key): a.value,
+    });
   }
+
+  /// Local counterpart of [setMachine]: replaces every LOCAL (bare entry id)
+  /// entry with what one `project:list` poll reported.
+  void setLocal(Map<String, Map<String, SessionAttention>> byEntry) {
+    if (ref.read(demoModeProvider)) return;
+    _commit({
+      for (final e in state.entries)
+        if (_isRemoteKey(e.key)) e.key: e.value,
+      for (final p in byEntry.entries)
+        for (final a in p.value.entries) recentStatusKey(p.key, a.key): a.value,
+    });
+  }
+
+  static bool _isRemoteKey(String key) => key.split(':').first.contains('.');
 
   /// Drop everything under a machine's entry-id prefix (`'$uuid.'`).
   void clearMachine(String prefix) {
@@ -50,7 +66,7 @@ class SessionAttentionController
   void clearLocal() {
     final next = <String, SessionAttention>{
       for (final e in state.entries)
-        if (e.key.split(':').first.contains('.')) e.key: e.value,
+        if (_isRemoteKey(e.key)) e.key: e.value,
     };
     _commit(next);
   }

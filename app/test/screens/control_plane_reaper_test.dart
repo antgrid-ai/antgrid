@@ -751,6 +751,40 @@ void main() {
       await drain();
     });
 
+    testWidgets('a project that leaves the next advert loses its attention '
+        'entry', (tester) async {
+      await mount(tester);
+      transport.emit('agent:projects', {
+        'projects': [
+          {
+            'projectId': 'p',
+            'running': true,
+            'sessionStatuses': {'s1': 'attention'},
+            'sessionAttention': {
+              's1': {'message': 'Which file?', 'since': 1234},
+            },
+          },
+          {'projectId': 'q', 'running': true},
+        ],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(
+        container.read(sessionAttentionProvider)[recentStatusKey('M.p', 's1')],
+        isNotNull,
+      );
+
+      transport.emit('agent:projects', {
+        'projects': [
+          {'projectId': 'q', 'running': true},
+        ],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(container.read(sessionAttentionProvider), isEmpty);
+      await drain();
+    });
+
     testWidgets('a cached project re-peeks once per new connection', (
       tester,
     ) async {

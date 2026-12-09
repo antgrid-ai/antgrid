@@ -15,6 +15,7 @@ import '../../models/agent_descriptor.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/agent_setup.dart';
 import '../../providers/new_session_action.dart';
+import '../../providers/new_session_attachments.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
 import '../../services/sessions_service.dart' show SessionOperationException;
@@ -49,8 +50,10 @@ bool newSessionCanStart({
   bool isolated = false,
   bool isolationReady = false,
   bool agentMissing = false,
+  bool hasTooLargeAttachment = false,
 }) =>
     !starting &&
+    !hasTooLargeAttachment &&
     hasValidTarget &&
     !agentMissing &&
     (!isCustom || customCmd.trim().isNotEmpty) &&
@@ -68,7 +71,11 @@ String _abortCopy(NewSessionStartAbort abort) {
   final left = switched == null
       ? ''
       : ' The folder was already switched to "$switched".';
-  return '${_abortReasonCopy(abort.reason)}$left';
+  final detail = abort.detail;
+  final why = detail == null
+      ? ''
+      : (detail.endsWith('.') ? ' $detail' : ' $detail.');
+  return '${_abortReasonCopy(abort.reason)}$why$left';
 }
 
 /// [NewSessionStartAbortReason.cancelled] is the user's own doing, so it reads
@@ -97,6 +104,8 @@ String _abortReasonCopy(NewSessionStartAbortReason reason) => switch (reason) {
   NewSessionStartAbortReason.sessionDown =>
     'The connection to the machine dropped while starting. Check that '
         "project's sessions before starting another one.",
+  NewSessionStartAbortReason.copyFailed =>
+    "Couldn't copy the attached files, so the session wasn't started.",
 };
 
 /// Minimum row slack (hint intrinsic width + trailing gap, with margin)
@@ -307,6 +316,8 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     agentMissing:
         ref.read(newSessionNeedsAgentSetupProvider) ||
         ref.read(newSessionRemoteWaitingProvider),
+    hasTooLargeAttachment:
+        ref.read(newSessionAttachmentTooLargeProvider) != null,
   );
 
   /// The reason [_reportAbort] last consumed. The abort reason is consume-once
@@ -601,6 +612,8 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       isolated: isolated,
       isolationReady: isolationReady,
       agentMissing: agentMissing || remoteWaiting,
+      hasTooLargeAttachment:
+          ref.watch(newSessionAttachmentTooLargeProvider) != null,
     );
 
     final t = CarbonTheme.of(context);

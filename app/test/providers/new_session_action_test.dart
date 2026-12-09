@@ -5,7 +5,14 @@ import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/control_plane.dart';
+import 'dart:typed_data';
+
+import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/providers/new_session_action.dart';
+import 'package:antgrid/providers/new_session_attachments.dart';
+import 'package:antgrid/providers/session_opening_prompt.dart';
+import 'package:antgrid/providers/session_start_hold.dart';
+import 'package:antgrid/services/upload_service.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/new_session_start.dart';
 import 'package:antgrid/providers/providers.dart';
@@ -322,6 +329,13 @@ void main() {
       Future<void> Function(ProviderContainer container)? onStart,
       Future<void> Function(ProviderContainer container)? onPrepare,
       Object? throwOnCreate,
+      Object? throwOnDelete,
+      Future<void> Function(
+        ProviderContainer container,
+        String fileName,
+        UploadCancelToken? token,
+      )?
+      onUpload,
     }) async {
       useInMemoryPrefs();
       final stores = await buildTestStoreOverrides();
@@ -346,11 +360,22 @@ void main() {
         onCreate: () async => onCreate?.call(container),
         onStart: () async => onStart?.call(container),
         throwOnCreate: throwOnCreate,
+        throwOnDelete: throwOnDelete,
       );
+      final uploads = <String>[];
 
       container = ProviderContainer(
         overrides: [
           ...stores.overrides,
+          newSessionUploaderProvider.overrideWithValue(
+            (session, checkoutId) => _FakeUploader(
+              session,
+              checkoutId,
+              uploads,
+              (name, token) async => onUpload?.call(container, name, token),
+            ),
+          ),
+          newSessionIsolationReadyProvider.overrideWithValue(true),
           selectedTargetProjectProvider.overrideWith(
             () => ValueController(localTarget),
           ),
@@ -376,7 +401,7 @@ void main() {
         }
       }, fireImmediately: true);
 
-      return _Harness(container, service, phases);
+      return _Harness(container, service, phases, uploads);
     }
 
     test('walks the phases in order and disarms itself at the end', () async {
@@ -550,6 +575,274 @@ void main() {
     });
   });
 
+  group('start with attachments', () {
+    Future<_Harness> harness({
+      Object? throwOnDelete,
+      Future<void> Function(
+        ProviderContainer container,
+        String fileName,
+        UploadCancelToken? token,
+      )?
+      onUpload,
+      Future<void> Function(ProviderContainer container)? onCreate,
+    }) async {
+      useInMemoryPrefs();
+      final stores = await buildTestStoreOverrides();
+      addTearDown(stores.close);
+      final transport = FakeAgentTransport();
+      addTearDown(transport.dispose);
+      final cache = await CachedSessionsStore.open();
+      final session = ProjectSession(
+        projectId: _projectId,
+        transport: transport,
+        mode: ProjectSessionMode.local,
+        cachedSessionsStore: cache,
+        onClose: transport.dispose,
+      );
+      addTearDown(session.close);
+      late ProviderContainer container;
+      final service = _StubSessionsService(
+        session,
+        cache,
+        onCreate: () async => onCreate?.call(container),
+        onStart: () async {},
+        throwOnDelete: throwOnDelete,
+      );
+      final uploads = <String>[];
+      container = ProviderContainer(
+        overrides: [
+          ...stores.overrides,
+          newSessionUploaderProvider.overrideWithValue(
+            (s, checkoutId) => _FakeUploader(
+              s,
+              checkoutId,
+              uploads,
+              (name, token) async => onUpload?.call(container, name, token),
+            ),
+          ),
+          newSessionIsolationReadyProvider.overrideWithValue(true),
+          selectedTargetProjectProvider.overrideWith(
+            () => ValueController(
+              const PickerProject(
+                id: _projectId,
+                name: 'p1',
+                detail: '/tmp/p1',
+                isLocal: true,
+              ),
+            ),
+          ),
+          newSessionChatCapableToolsProvider.overrideWith((ref) async => null),
+          projectSessionFactoryProvider.overrideWithValue(
+            (Ref ref, String projectId) async => session,
+          ),
+          sessionsServiceProvider.overrideWithValue(service),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(newSessionPromptProvider.notifier).set('fix');
+      container
+          .read(workbenchSurfaceProvider.notifier)
+          .set(WorkbenchSurface.newSession);
+      return _Harness(container, service, [], uploads);
+    }
+
+    void attach(ProviderContainer c, List<String> names) {
+      for (final n in names) {
+        c
+            .read(newSessionAttachmentsProvider.notifier)
+            .add(n, 10, Uint8List(10), null);
+      }
+    }
+
+    test('copies in order after create and before start, and the prompt '
+        'carries the staged paths', () async {
+      late _Harness h;
+      h = await harness(
+        onUpload: (c, name, _) async => h.service.calls.add('upload:$name'),
+      );
+      attach(h.container, ['a.png', 'b.png']);
+
+      await startNewSession(h.container);
+
+      expect(h.uploads, ['a.png@co-1', 'b.png@co-1']);
+      expect(h.service.calls, [
+        'create',
+        'upload:a.png',
+        'upload:b.png',
+        'start',
+      ]);
+      expect(
+        h.service.prompts.single,
+        'fix\n\nAttached file: /staged/a.png\nAttached file: /staged/b.png',
+      );
+      // The remembered goal is what the user typed, not the path block.
+      expect(h.container.read(sessionOpeningPromptsProvider)['s-new'], 'fix');
+      expect(h.container.read(newSessionAttachmentsProvider), isEmpty);
+    });
+
+    test('Stop mid-file cancels the token at once, deletes the isolated '
+        'session and keeps the draft', () async {
+      var cancelSeenWhileUploading = false;
+      final h = await harness(
+        onUpload: (c, name, token) async {
+          if (name != 'a.png') return;
+          c.read(newSessionStartProgressProvider.notifier).requestCancel();
+          await token!.whenCancelled.timeout(
+            const Duration(seconds: 2),
+            onTimeout: () {},
+          );
+          cancelSeenWhileUploading = token.isCancelled;
+        },
+      );
+      h.container.read(newSessionIsolatedProvider.notifier).set(true);
+      attach(h.container, ['a.png', 'b.png']);
+
+      await startNewSession(h.container);
+
+      expect(cancelSeenWhileUploading, isTrue);
+      expect(h.service.deletes.single, {
+        'id': 's-new',
+        'force': true,
+        'removeCheckout': true,
+        'deleteBranch': true,
+      });
+      expect(
+        h.container.read(newSessionStartAbortProvider)?.reason,
+        NewSessionStartAbortReason.cancelled,
+      );
+      expect(h.service.started, isEmpty);
+      expect(h.container.read(newSessionAttachmentsProvider), hasLength(2));
+      expect(h.container.read(newSessionPromptProvider), 'fix');
+    });
+
+    test('an upload failure deletes the session and names the file', () async {
+      final h = await harness(
+        onUpload: (c, name, _) async {
+          if (name == 'b.png') throw const UploadException('TOO_LARGE', '');
+        },
+      );
+      attach(h.container, ['a.png', 'b.png']);
+
+      await startNewSession(h.container);
+
+      final abort = h.container.read(newSessionStartAbortProvider)!;
+      expect(abort.reason, NewSessionStartAbortReason.copyFailed);
+      expect(
+        abort.detail,
+        uploadErrorText(const UploadException('TOO_LARGE', ''), 'b.png'),
+      );
+      expect(h.service.deletes, hasLength(1));
+      expect(h.service.started, isEmpty);
+    });
+
+    test('a delete that throws says the session was left on the machine', () async {
+      final h = await harness(
+        throwOnDelete: StateError('boom'),
+        onUpload: (c, name, _) async =>
+            throw const UploadException('OFFLINE', ''),
+      );
+      attach(h.container, ['a.png']);
+
+      await startNewSession(h.container);
+
+      final abort = h.container.read(newSessionStartAbortProvider)!;
+      expect(abort.reason, NewSessionStartAbortReason.copyFailed);
+      expect(abort.detail, contains('The session was left on this computer'));
+    });
+
+    test('a project switch mid-copy still starts, without taking the '
+        'focus', () async {
+      final h = await harness(
+        onUpload: (c, name, _) async {
+          c
+              .read(selectedTargetProvider.notifier)
+              .set(const LocalProject('other'));
+        },
+      );
+      attach(h.container, ['a.png']);
+
+      await startNewSession(h.container);
+
+      expect(h.service.started, ['s-new']);
+      expect(h.service.prompts.single, contains('Attached file: /staged/a.png'));
+      expect(h.container.read(activeSessionIdProvider), isNull);
+    });
+
+    test('the created id is held while copying and released after both '
+        'outcomes', () async {
+      var heldDuringCopy = false;
+      final ok = await harness(
+        onUpload: (c, name, _) async =>
+            heldDuringCopy = c.read(sessionStartHoldProvider).contains('s-new'),
+      );
+      attach(ok.container, ['a.png']);
+      await startNewSession(ok.container);
+      expect(heldDuringCopy, isTrue);
+      expect(ok.container.read(sessionStartHoldProvider), isEmpty);
+
+      final failed = await harness(
+        onUpload: (c, name, _) async =>
+            throw const UploadException('OFFLINE', ''),
+      );
+      attach(failed.container, ['a.png']);
+      await startNewSession(failed.container);
+      expect(failed.container.read(sessionStartHoldProvider), isEmpty);
+    });
+
+    test('a too-large file refuses the start before anything is created', () async {
+      final h = await harness();
+      h.container
+          .read(newSessionAttachmentsProvider.notifier)
+          .add('big.zip', 21 * 1024 * 1024, null, null);
+
+      await startNewSession(h.container);
+
+      expect(h.service.created, 0);
+      expect(
+        h.container.read(newSessionStartAbortProvider)?.reason,
+        NewSessionStartAbortReason.createRefused,
+      );
+    });
+
+    test('the demo refuses attachments before creating', () async {
+      final h = await harness();
+      h.container.read(demoModeProvider.notifier).set(true);
+      attach(h.container, ['a.png']);
+
+      await startNewSession(h.container);
+
+      expect(h.service.created, 0);
+      expect(
+        h.container.read(newSessionStartAbortProvider)?.reason,
+        NewSessionStartAbortReason.createRefused,
+      );
+    });
+
+    test('Stop is offered while copying and not while creating or '
+        'launching', () {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final start = container.read(newSessionStartProgressProvider.notifier);
+      start.begin(
+        phase: NewSessionStartPhase.activating,
+        targetId: _projectId,
+        targetName: 'p1',
+        deviceName: '',
+        agentLabel: 'Claude Code',
+        isolated: false,
+        title: 't',
+      );
+      bool cancellable() =>
+          container.read(newSessionStartProgressProvider)!.isCancellable;
+      start.advance(NewSessionStartPhase.creating);
+      expect(cancellable(), isFalse);
+      start.advance(NewSessionStartPhase.copying);
+      expect(cancellable(), isTrue);
+      start.advance(NewSessionStartPhase.launching);
+      expect(cancellable(), isFalse);
+    });
+  });
+
   group('start progress controller', () {
     test('advance never rewinds a start already past that phase', () {
       final container = ProviderContainer();
@@ -630,8 +923,10 @@ void main() {
 }
 
 class _Harness {
-  _Harness(this.container, this.service, this.phases);
+  _Harness(this.container, this.service, this.phases, this.uploads);
 
+  /// "<file>@<checkoutId>" per upload, in call order.
+  final List<String> uploads;
   final ProviderContainer container;
   final _StubSessionsService service;
   final List<NewSessionStartPhase> phases;
@@ -647,7 +942,34 @@ class _StubSessionsService extends SessionsService {
     required this.onCreate,
     required this.onStart,
     this.throwOnCreate,
+    this.throwOnDelete,
   }) : super.fromSession(cache: cache);
+
+  final Object? throwOnDelete;
+
+  /// Every call in order, so a test can assert create < upload < start.
+  final calls = <String>[];
+  final prompts = <String?>[];
+  final deletes = <Map<String, Object?>>[];
+
+  @override
+  Future<SessionDeleteAck> delete(
+    String id, {
+    bool? force,
+    bool? removeCheckout,
+    bool? deleteBranch,
+  }) async {
+    calls.add('delete');
+    deletes.add({
+      'id': id,
+      'force': force,
+      'removeCheckout': removeCheckout,
+      'deleteBranch': deleteBranch,
+    });
+    final err = throwOnDelete;
+    if (err != null) throw err;
+    return SessionDeleteAck.deleted;
+  }
 
   final Future<void> Function() onCreate;
   final Future<void> Function() onStart;
@@ -673,6 +995,7 @@ class _StubSessionsService extends SessionsService {
   }) async {
     await onCreate();
     created++;
+    calls.add('create');
     final err = throwOnCreate;
     if (err != null) throw err;
     return _entry('s-new');
@@ -685,6 +1008,8 @@ class _StubSessionsService extends SessionsService {
     bool raiseRefusal = false,
   }) async {
     await onStart();
+    calls.add('start');
+    prompts.add(initialPrompt);
     started.add(id);
     return _entry(id);
   }
@@ -696,7 +1021,34 @@ class _StubSessionsService extends SessionsService {
     lastUsedAt: 0,
     archived: false,
     running: true,
+    checkoutId: 'co-1',
   );
+}
+
+/// Records each upload and lets a test hold it open until its token cancels.
+class _FakeUploader extends UploadService {
+  _FakeUploader(super.session, String checkoutId, this.log, this.behaviour)
+    : super.fromSession(checkoutId: checkoutId);
+
+  final List<String> log;
+  final Future<void> Function(String fileName, UploadCancelToken? token)
+  behaviour;
+
+  @override
+  Future<UploadResult> upload({
+    required String fileName,
+    required Uint8List bytes,
+    String? mimeType,
+    void Function(int sent, int total)? onProgress,
+    UploadCancelToken? cancelToken,
+  }) async {
+    log.add('$fileName@$checkoutId');
+    await behaviour(fileName, cancelToken);
+    if (cancelToken?.isCancelled ?? false) {
+      throw const UploadException('CANCELLED', 'Upload cancelled');
+    }
+    return UploadResult(path: '/staged/$fileName');
+  }
 }
 
 class _SeededRecentAgentsNotifier extends RecentAgentsNotifier {
