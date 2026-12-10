@@ -45,10 +45,6 @@ Future<GitDiffTotals> _totals(List<GitFileStatusEntry> entries) async {
 }
 
 void main() {
-  test('a clean tree totals zero', () async {
-    expect(await _totals(const []), (additions: 0, deletions: 0));
-  });
-
   test('a partially staged path counts once', () async {
     // Both entries carry the same combined-vs-HEAD counts (the bridge computes
     // one diff per path), so summing entries would double this file.

@@ -71,7 +71,7 @@ type Accept = (filename: string | null) => boolean;
 const LOCK_POLL_MS = 100;
 const LOCK_WAIT_MS = 5_000;
 
-function signature(path: string): string {
+export function signature(path: string): string {
   try {
     const s = statSync(path, { bigint: true, throwIfNoEntry: false });
     return s ? `${s.ino}:${s.size}:${s.mtimeNs}` : "";

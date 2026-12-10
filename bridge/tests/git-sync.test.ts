@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -127,6 +127,94 @@ describe("readSyncState", () => {
     // as a branch name would hand it to push/pull as one.
     expect(state.branch).toBeNull();
     expect(state.hasRemote).toBe(true);
+  });
+
+  it("reads the checkout's git identity, and omits it when unset", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    const state = await readSyncState(work);
+    expect(state.userName).toBe("Test");
+    expect(state.userEmail).toBe("test@antgrid.local");
+
+    await run(work, ["config", "--unset", "user.name"]);
+    await run(work, ["config", "--unset", "user.email"]);
+    // A global identity on the machine running the suite would still resolve,
+    // so only assert absence when none leaks in.
+    const globalName = await capture(work, ["config", "--get", "user.name"]);
+    const after = await readSyncState(work);
+    if (!globalName) expect(after.userName).toBeUndefined();
+  });
+
+  it("does not re-read the identity while config is unchanged, and does when it changes", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await readSyncState(work);
+    const real = Bun.spawn;
+    const configReads: string[][] = [];
+    const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], ...rest: unknown[]) => {
+      if (cmd.includes("config") && cmd.includes("--get") && cmd.some((a) => a.startsWith("user."))) configReads.push(cmd);
+      return (real as (...a: unknown[]) => unknown)(cmd, ...rest);
+    }) as typeof Bun.spawn);
+    try {
+      const again = await readSyncState(work);
+      expect(configReads).toEqual([]);
+      expect(again.userName).toBe("Test");
+
+      await run(work, ["config", "user.name", "Renamed"]);
+      const changed = await readSyncState(work);
+      expect(changed.userName).toBe("Renamed");
+      expect(configReads.length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("lists unpushed commits newest first when ahead", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await commit(work, "two");
+    await commit(work, "three");
+    const state = await readSyncState(work);
+    const expected = (await capture(work, ["rev-list", "HEAD~2..HEAD"])).split("\n");
+    expect(state.unpushed).toEqual(expected);
+    expect(state.unpushed).toHaveLength(2);
+  });
+
+  it("does not re-run rev-list for unchanged head and refs, and does when a ref moves", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await run(work, ["checkout", "-b", "feature"]);
+    await commit(work, "feature-one");
+    const first = await readSyncState(work);
+    expect(first.unpushed).toHaveLength(1);
+
+    const real = Bun.spawn;
+    const listings: string[][] = [];
+    const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], ...rest: unknown[]) => {
+      if (cmd.includes("rev-list") && cmd.includes("--remotes")) listings.push(cmd);
+      return (real as (...a: unknown[]) => unknown)(cmd, ...rest);
+    }) as typeof Bun.spawn);
+    try {
+      const again = await readSyncState(work);
+      expect(listings).toEqual([]);
+      expect(again.unpushed).toEqual(first.unpushed);
+
+      await run(work, ["push", "origin", "feature"]);
+      const pushed = await readSyncState(work);
+      expect(listings.length).toBe(1);
+      expect(pushed.unpushed ?? []).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("lists every commit of a never-pushed branch not on any remote ref", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await run(work, ["checkout", "-b", "feature"]);
+    await commit(work, "feature-one");
+    await commit(work, "feature-two");
+    const state = await readSyncState(work);
+    expect(state.hasUpstream).toBe(false);
+    expect(state.unpushed).toEqual(
+      (await capture(work, ["rev-list", "main..HEAD"])).split("\n"),
+    );
+    expect(state.unpushed).toHaveLength(2);
   });
 
   it("reports head as the sha HEAD resolves to", async () => {

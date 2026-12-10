@@ -50,6 +50,17 @@ class GitStatusIndex {
     },
   ];
 
+  /// Untracked files not yet staged. Staging one makes it a
+  /// staged 'A' entry, so it leaves this list.
+  late final List<GitFileStatusEntry> untrackedEntries = [
+    for (final e in entries)
+      if (e.status == 'U' && !e.staged) e,
+  ];
+
+  late final List<String> untrackedPaths = [
+    for (final e in untrackedEntries) e.path,
+  ];
+
   /// Unmerged paths, resolved or not. Git refuses a commit while ANY is
   /// unmerged.
   late final List<String> conflictPaths = [

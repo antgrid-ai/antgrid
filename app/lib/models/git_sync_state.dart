@@ -79,6 +79,15 @@ class GitSyncState {
   /// change is what tells the app its commit history is stale.
   final String? head;
 
+  /// The checkout's `git config user.name` / `user.email`; null when unset or
+  /// when an older bridge omits them.
+  final String? userName;
+  final String? userEmail;
+
+  /// Full shas of commits no remote-tracking ref has, newest first. Empty when
+  /// an older bridge omits the field.
+  final List<String> unpushed;
+
   const GitSyncState({
     this.branch,
     this.remote,
@@ -89,6 +98,9 @@ class GitSyncState {
     this.hasRemote = false,
     this.state,
     this.head,
+    this.userName,
+    this.userEmail,
+    this.unpushed = const [],
   });
 
   static const empty = GitSyncState();
@@ -112,6 +124,23 @@ class GitSyncState {
 
   bool get canPull => hasUpstream && behind > 0;
 
+  /// Whether a commit by [name]/[email] is the configured user's. The email
+  /// decides when both sides have one (names are free text); the name is the
+  /// fallback. With no configured identity nobody is "other", so no author tag
+  /// is drawn from a guess.
+  bool isSelf(String name, String email) {
+    final mine = userEmail?.trim().toLowerCase();
+    final theirs = email.trim().toLowerCase();
+    if (mine != null && mine.isNotEmpty && theirs.isNotEmpty) {
+      return mine == theirs;
+    }
+    final myName = userName?.trim().toLowerCase();
+    if (myName != null && myName.isNotEmpty) {
+      return myName == name.trim().toLowerCase();
+    }
+    return true;
+  }
+
   factory GitSyncState.fromJson(Map<String, dynamic> json) {
     final rawState = json['state'];
     return GitSyncState(
@@ -124,6 +153,16 @@ class GitSyncState {
       hasRemote: json['hasRemote'] == true,
       state: rawState is String ? BranchRemoteState.fromWire(rawState) : null,
       head: json['head'] is String ? json['head'] as String : null,
+      userName: json['userName'] is String ? json['userName'] as String : null,
+      userEmail: json['userEmail'] is String
+          ? json['userEmail'] as String
+          : null,
+      unpushed: json['unpushed'] is List
+          ? [
+              for (final v in json['unpushed'] as List)
+                if (v is String) v,
+            ]
+          : const [],
     );
   }
 
@@ -139,7 +178,10 @@ class GitSyncState {
           other.hasUpstream == hasUpstream &&
           other.hasRemote == hasRemote &&
           other.state == state &&
-          other.head == head;
+          other.head == head &&
+          other.userName == userName &&
+          other.userEmail == userEmail &&
+          listEquals(other.unpushed, unpushed);
 
   @override
   int get hashCode => Object.hash(
@@ -152,6 +194,9 @@ class GitSyncState {
     hasRemote,
     state,
     head,
+    userName,
+    userEmail,
+    Object.hashAll(unpushed),
   );
 }
 

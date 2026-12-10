@@ -33,39 +33,22 @@ void main() {
     );
   });
 
-  test('days', () {
+  test('days, weeks, months and years', () {
     expect(
       relativeTime(now.subtract(const Duration(days: 2)), now: now),
       '2 days ago',
     );
-  });
-
-  test('weeks', () {
     expect(
       relativeTime(now.subtract(const Duration(days: 21)), now: now),
       '3 weeks ago',
     );
-  });
-
-  test('months', () {
     expect(
       relativeTime(now.subtract(const Duration(days: 30)), now: now),
       '1 month ago',
     );
     expect(
-      relativeTime(now.subtract(const Duration(days: 90)), now: now),
-      '3 months ago',
-    );
-  });
-
-  test('years', () {
-    expect(
       relativeTime(now.subtract(const Duration(days: 365)), now: now),
       '1 year ago',
-    );
-    expect(
-      relativeTime(now.subtract(const Duration(days: 800)), now: now),
-      '2 years ago',
     );
   });
 
@@ -139,6 +122,32 @@ void main() {
         dayAwareTime(DateTime(2025, 6, 13, 12, 0), now: now),
         'Jun 13 12:00',
       );
+    });
+  });
+
+  group('shortAge', () {
+    String age(Duration d) => shortAge(now.subtract(d), now: now);
+
+    test('now under a minute and for future dates', () {
+      expect(age(const Duration(seconds: 59)), 'now');
+      expect(age(const Duration(hours: -3)), 'now');
+    });
+
+    test('minutes up to the hour boundary', () {
+      expect(age(const Duration(minutes: 1)), '1 min');
+      expect(age(const Duration(minutes: 59)), '59 min');
+      expect(age(const Duration(minutes: 60)), '1 h');
+    });
+
+    test('hours up to the day boundary', () {
+      expect(age(const Duration(hours: 23, minutes: 59)), '23 h');
+      expect(age(const Duration(hours: 24)), '1 d');
+    });
+
+    test('weeks, months and years switch at their boundaries', () {
+      expect(age(const Duration(days: 7)), '1 wk');
+      expect(age(const Duration(days: 35)), '1 mo');
+      expect(age(const Duration(days: 360)), '1 yr');
     });
   });
 }

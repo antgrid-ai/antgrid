@@ -3673,6 +3673,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       hasUpstream: state.hasUpstream,
       hasRemote: state.hasRemote,
       head: state.head,
+      ...(state.userName ? { userName: state.userName } : {}),
+      ...(state.userEmail ? { userEmail: state.userEmail } : {}),
+      ...(state.unpushed ? { unpushed: state.unpushed } : {}),
       ...(probed ? { state: probed.state } : {}),
     }), force);
   }

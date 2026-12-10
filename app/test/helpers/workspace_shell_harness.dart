@@ -14,6 +14,7 @@ import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/focused_tools.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/screens/app_shell.dart';
@@ -67,7 +68,9 @@ Future<ProviderContainer> pumpWorkspaceShell(
   Object? target = _unset,
   List<Override> extraOverrides = const [],
 }) async {
-  useInMemoryPrefs();
+  // Seen, so the one-time Git swipe hint never opens a tray under a test that
+  // taps rows.
+  useInMemoryPrefs({gitSwipePeekSeenKey: true});
   final stores = await buildTestStoreOverrides();
   addTearDown(stores.close);
 

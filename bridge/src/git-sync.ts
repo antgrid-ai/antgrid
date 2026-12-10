@@ -1,4 +1,7 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { runGitRemote, resolvePushTarget } from "./git-branches";
+import { resolveGitDirs, signature, type GitDirs } from "./git-dir-watcher";
 
 /**
  * Why a push or pull did not happen, in a vocabulary the app switches on for
@@ -61,7 +64,16 @@ export interface GitSyncState {
    *  `sendGitSyncState` enumerates the wire fields explicitly so it never
    *  reaches the app. */
   tracked: boolean;
+  /** `git config user.name` / `user.email` for this checkout; absent when
+   *  unset. Lets the app tell "my commit" from someone else's. */
+  userName?: string;
+  userEmail?: string;
+  /** Shas reachable from HEAD that no remote-tracking ref has, newest first,
+   *  capped. Empty when none are computed (level with upstream, no remote, or unborn). */
+  unpushed?: string[];
 }
+
+const UNPUSHED_CAP = 200;
 
 export const EMPTY_SYNC_STATE: GitSyncState = {
   branch: null,
@@ -171,6 +183,155 @@ async function currentBranch(cwd: string): Promise<string | null> {
  * and that path uses [checkBranchAgainstRemote].
  */
 export async function readSyncState(cwd: string): Promise<GitSyncState> {
+  const base = await readSyncCounts(cwd);
+  const [{ name, email }, unpushed] = await Promise.all([
+    // An unborn HEAD has no history rows to tag with an identity.
+    base.head ? readIdentity(cwd) : Promise.resolve({ name: null, email: null }),
+    // Nothing is unpushed on a branch level with its upstream, an unborn HEAD
+    // has no commits to list, and with no remote at all every commit would
+    // count as unpushed, which is noise rather than a push to make; skipping
+    // the spawn keeps the common poll tick to the spawns it already made. Both
+    // this and the identity are cached (see [readUnpushed], [readIdentity]).
+    base.head && (base.ahead > 0 || (!base.hasUpstream && base.hasRemote))
+      ? readUnpushed(cwd, base.head, base.remote, base.remoteBranch)
+      : Promise.resolve([] as string[]),
+  ]);
+  return {
+    ...base,
+    ...(name ? { userName: name } : {}),
+    ...(email ? { userEmail: email } : {}),
+    unpushed,
+  };
+}
+
+// A checkout's git dirs never move, so the one spawn that finds them is paid
+// once. A failure is not cached: a checkout that is not a repo yet may be
+// `git init`ed later.
+const gitDirsCache = new Map<string, GitDirs>();
+
+async function gitDirsFor(cwd: string): Promise<GitDirs | null> {
+  const hit = gitDirsCache.get(cwd);
+  if (hit) return hit;
+  const dirs = await resolveGitDirs(cwd);
+  if (dirs) gitDirsCache.set(cwd, dirs);
+  return dirs;
+}
+
+interface IdentityEntry {
+  files: string[];
+  stamp: string;
+  name: string | null;
+  email: string | null;
+}
+
+// Keyed by checkout path. Bounded by the checkouts a host ever shows, each entry
+// a few strings, so it is not evicted.
+const identityCache = new Map<string, IdentityEntry>();
+
+function configStamp(files: string[]): string {
+  return files.map(signature).join("|");
+}
+
+async function readUserConfig(
+  cwd: string,
+): Promise<{ name: string | null; email: string | null }> {
+  const [name, email] = await Promise.all([
+    readConfig(cwd, "user.name"),
+    readConfig(cwd, "user.email"),
+  ]);
+  return { name, email };
+}
+
+/**
+ * `user.name`/`user.email`, re-read from git only when a config file that can
+ * supply them changed. This rides every sync-state tick, and two `git config`
+ * spawns per checkout per tick is a cost the background poll must not pay.
+ *
+ * A stat of the repo config, `config.worktree`, and the global files is a
+ * syscall rather than a process and is what invalidates: git rewrites a config
+ * file via lock-and-rename, so `git config` edits move the stamp. A linked
+ * worktree's shared `config` lives in the common dir, not under the checkout,
+ * hence [gitDirsFor]. Deliberately not tracked: system config and
+ * `include`/`includeIf` targets; an identity changed only there is picked up
+ * when the host restarts. A TTL was rejected because it would show a stale
+ * identity for its whole length after the user edits config.
+ */
+async function readIdentity(
+  cwd: string,
+): Promise<{ name: string | null; email: string | null }> {
+  let entry = identityCache.get(cwd);
+  if (!entry) {
+    const dirs = await gitDirsFor(cwd);
+    if (!dirs) return readUserConfig(cwd);
+    const home = homedir();
+    const xdg = process.env.XDG_CONFIG_HOME || join(home, ".config");
+    const files = [
+      join(dirs.commonDir, "config"),
+      join(dirs.gitDir, "config.worktree"),
+      join(home, ".gitconfig"),
+      join(xdg, "git", "config"),
+    ];
+    // A stamp no real one can equal, so the first read always fills the entry.
+    entry = { files, stamp: "\0", name: null, email: null };
+  }
+  const stamp = configStamp(entry.files);
+  if (stamp !== entry.stamp) {
+    entry = { ...entry, stamp, ...(await readUserConfig(cwd)) };
+    identityCache.set(cwd, entry);
+  }
+  return { name: entry.name, email: entry.email };
+}
+
+async function readConfig(cwd: string, key: string): Promise<string | null> {
+  const r = await runGitRemote(cwd, ["config", "--get", key]);
+  const v = r.exitCode === 0 ? r.stdout.trim() : "";
+  return v || null;
+}
+
+interface UnpushedEntry {
+  key: string;
+  shas: string[];
+}
+
+const unpushedCache = new Map<string, UnpushedEntry>();
+
+/**
+ * Shas on HEAD that no remote-tracking ref has. The answer moves only with
+ * HEAD or a remote ref, so it is keyed on the head sha plus stats of the files
+ * a fetch or push rewrites: `packed-refs`, `FETCH_HEAD` and the loose ref of
+ * the push target. Without the cache every poll tick of every unpublished
+ * (`antgrid/*`) branch would spawn a `rev-list`.
+ */
+async function readUnpushed(
+  cwd: string,
+  head: string,
+  remote: string | null,
+  remoteBranch: string | null,
+): Promise<string[]> {
+  const dirs = await gitDirsFor(cwd);
+  const key = dirs
+    ? [
+        head,
+        signature(join(dirs.commonDir, "packed-refs")),
+        signature(join(dirs.commonDir, "FETCH_HEAD")),
+        remote && remoteBranch
+          ? signature(join(dirs.commonDir, "refs", "remotes", remote, remoteBranch))
+          : "",
+      ].join("|")
+    : null;
+  const hit = unpushedCache.get(cwd);
+  if (key && hit?.key === key) return hit.shas;
+
+  const r = await runGitRemote(cwd, [
+    "rev-list", `--max-count=${UNPUSHED_CAP}`, "HEAD", "--not", "--remotes",
+  ]);
+  if (r.exitCode !== 0) return [];
+  const shas = r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (key) unpushedCache.set(cwd, { key, shas });
+  return shas;
+}
+
+async function readSyncCounts(cwd: string): Promise<GitSyncState> {
   // One spawn for both: options apply only to the arguments after them, so this
   // prints the sha, then the abbreviated name. An unborn HEAD fails the whole
   // command and leaves both null — the same answer `currentBranch` gives.
