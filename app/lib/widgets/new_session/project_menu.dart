@@ -75,10 +75,10 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
       loading: content?.loading ?? false,
       errorText: content?.errorText,
       emptyText: content?.emptyText,
-      footer: canOpenFolder
+      actions: canOpenFolder
           ? const [PickerPopupRow<Object?>(value: 'open', label: 'Open folder…')]
           : const [],
-      onFooter: (_) => widget.onOpenFolder(),
+      onAction: (_) => widget.onOpenFolder(),
       onSelected: (view) => pointComposerAtProject(container, view),
     );
   }

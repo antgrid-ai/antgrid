@@ -40,8 +40,8 @@ WhereLinePicker<String> _picker(
   String label = 'main',
   bool enabled = true,
   bool attention = false,
-  List<PickerPopupRow<Object?>> footer = const [],
-  List<Object?>? footerPicked,
+  List<PickerPopupRow<Object?>> actions = const [],
+  List<Object?>? actionPicked,
 }) => WhereLinePicker<String>(
   icon: CarbonIcons.branch,
   label: label,
@@ -49,8 +49,8 @@ WhereLinePicker<String> _picker(
   sections: _sections,
   enabled: enabled,
   attention: attention,
-  footer: footer,
-  onFooter: footerPicked?.add,
+  actions: actions,
+  onAction: actionPicked?.add,
   onSelected: picked.add,
   onOpenChanged: opens.add,
 );
@@ -118,19 +118,19 @@ void main() {
     expect(find.text('alpha'), findsNothing);
   });
 
-  testWidgets('a footer row reports without selecting', (tester) async {
+  testWidgets('an action row reports without selecting', (tester) async {
     final picked = <String>[];
-    final footerPicked = <Object?>[];
+    final actionPicked = <Object?>[];
     await tester.pumpWidget(
       _host(
         picked: picked,
         picker: (p, o) => _picker(
           p,
           o,
-          footer: const [
+          actions: const [
             PickerPopupRow<Object?>(value: 'open', label: 'Open folder…'),
           ],
-          footerPicked: footerPicked,
+          actionPicked: actionPicked,
         ),
       ),
     );
@@ -141,7 +141,7 @@ void main() {
     await tester.tap(find.text('Open folder…'));
     await tester.pumpAndSettle();
 
-    expect(footerPicked, ['open']);
+    expect(actionPicked, ['open']);
     expect(picked, isEmpty);
   });
 

@@ -2,6 +2,9 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+/// Rows the list shows before it scrolls, as Carbon's list box does.
+const double kPickerListMaxRows = 5.5;
+
 /// One choosable row of a [PickerPopup].
 class PickerPopupRow<T> {
   const PickerPopupRow({
@@ -64,8 +67,8 @@ class PickerPopup<T> extends StatefulWidget {
     required this.child,
     this.filterPlaceholder,
     this.filter,
-    this.footer = const [],
-    this.onFooter,
+    this.actions = const [],
+    this.onAction,
     this.loading = false,
     this.errorText,
     this.emptyText,
@@ -88,10 +91,10 @@ class PickerPopup<T> extends StatefulWidget {
   /// Replaces the default case-insensitive match on label and second line.
   final PickerPopupFilter<T>? filter;
 
-  /// Actions below the list that are never filtered away, such as opening a
-  /// folder.
-  final List<PickerPopupRow<Object?>> footer;
-  final ValueChanged<Object?>? onFooter;
+  /// Actions that are never filtered away, such as opening a folder. They sit
+  /// above the filter and list, next to a trigger the popup opens below.
+  final List<PickerPopupRow<Object?>> actions;
+  final ValueChanged<Object?>? onAction;
   final bool loading;
   final String? errorText;
   final String? emptyText;
@@ -155,7 +158,7 @@ class _PickerPopupState<T> extends State<PickerPopup<T>> {
       popupBuilder: (context, available) => _PickerPanel<T>(
         maxHeight: available.maxHeight,
         sections: widget.sections,
-        footer: widget.footer,
+        actions: widget.actions,
         filterPlaceholder: widget.filterPlaceholder,
         filter: widget.filter ?? _defaultFilter,
         loading: widget.loading,
@@ -166,9 +169,9 @@ class _PickerPopupState<T> extends State<PickerPopup<T>> {
           widget.controller.close();
           widget.onSelected(value);
         },
-        onFooter: (value) {
+        onAction: (value) {
           widget.controller.close();
-          widget.onFooter?.call(value);
+          widget.onAction?.call(value);
         },
         onDismiss: widget.controller.close,
       ),
@@ -178,17 +181,17 @@ class _PickerPopupState<T> extends State<PickerPopup<T>> {
 }
 
 class _Entry {
-  const _Entry(this.row, {required this.footer});
+  const _Entry(this.row, {required this.action});
 
   final PickerPopupRow<Object?> row;
-  final bool footer;
+  final bool action;
 }
 
 class _PickerPanel<T> extends StatefulWidget {
   const _PickerPanel({
     required this.maxHeight,
     required this.sections,
-    required this.footer,
+    required this.actions,
     required this.filterPlaceholder,
     required this.filter,
     required this.loading,
@@ -196,13 +199,13 @@ class _PickerPanel<T> extends StatefulWidget {
     required this.emptyText,
     required this.semanticLabel,
     required this.onSelected,
-    required this.onFooter,
+    required this.onAction,
     required this.onDismiss,
   });
 
   final double maxHeight;
   final List<PickerPopupSection<T>> sections;
-  final List<PickerPopupRow<Object?>> footer;
+  final List<PickerPopupRow<Object?>> actions;
   final String? filterPlaceholder;
   final PickerPopupFilter<T> filter;
   final bool loading;
@@ -210,7 +213,7 @@ class _PickerPanel<T> extends StatefulWidget {
   final String? emptyText;
   final String? semanticLabel;
   final ValueChanged<T> onSelected;
-  final ValueChanged<Object?> onFooter;
+  final ValueChanged<Object?> onAction;
   final VoidCallback onDismiss;
 
   @override
@@ -239,7 +242,7 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
     super.initState();
     final initial = _entries();
     final picked = initial.indexWhere((e) => e.row.selected && e.row.enabled);
-    _highlight = picked >= 0 ? picked : _firstEnabled(initial);
+    _highlight = picked >= 0 ? picked : _firstChoice(initial);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       (_hasFilter ? _filterNode : _root).requestFocus();
@@ -253,7 +256,7 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
     final entries = _entries();
     if (_highlight >= entries.length ||
         (_highlight >= 0 && !entries[_highlight].row.enabled)) {
-      _highlight = _firstEnabled(entries);
+      _highlight = _firstChoice(entries);
     }
   }
 
@@ -280,10 +283,11 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
     ];
   }
 
+  // Drawn order, so the arrow keys move the way the eye reads.
   List<_Entry> _entries([List<PickerPopupSection<T>>? sections]) => [
+    for (final r in widget.actions) _Entry(r, action: true),
     for (final s in sections ?? _visibleSections())
-      for (final r in s.rows) _Entry(_erase(r), footer: false),
-    for (final r in widget.footer) _Entry(r, footer: true),
+      for (final r in s.rows) _Entry(_erase(r), action: false),
   ];
 
   PickerPopupRow<Object?> _erase(PickerPopupRow<T> r) => PickerPopupRow<Object?>(
@@ -299,6 +303,13 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
 
   int _firstEnabled(List<_Entry> entries) =>
       entries.indexWhere((e) => e.row.enabled);
+
+  // Where the highlight rests by default: the first choice, not an action
+  // above it, so Enter after typing takes the best match.
+  int _firstChoice(List<_Entry> entries) {
+    final i = entries.indexWhere((e) => !e.action && e.row.enabled);
+    return i >= 0 ? i : _firstEnabled(entries);
+  }
 
   void _move(int delta) {
     final entries = _entries();
@@ -370,8 +381,8 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
 
   void _choose(_Entry entry) {
     if (!entry.row.enabled) return;
-    if (entry.footer) {
-      widget.onFooter(entry.row.value);
+    if (entry.action) {
+      widget.onAction(entry.row.value);
     } else {
       widget.onSelected(entry.row.value as T);
     }
@@ -426,8 +437,8 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
     final sections = _visibleSections();
     final entries = _entries(sections);
     final hasRows = sections.isNotEmpty;
-    final listCount = entries.where((e) => !e.footer).length;
-    var index = 0;
+    final actionCount = widget.actions.length;
+    var index = actionCount;
 
     final listChildren = <Widget>[
       if (widget.loading)
@@ -477,10 +488,13 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
       ],
     ];
 
-    var footerIndex = listCount;
-    final footerChildren = [
-      for (final _ in widget.footer) _tile(entries, footerIndex++),
+    final actionChildren = [
+      for (var i = 0; i < actionCount; i++) _tile(entries, i),
     ];
+    final rule = SizedBox(
+      height: CarbonBorders.hairline,
+      child: ColoredBox(color: t.borderSubtle(level)),
+    );
 
     return Focus(
       focusNode: _root,
@@ -508,6 +522,7 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                if (actionChildren.isNotEmpty) ...[...actionChildren, rule],
                 if (_hasFilter)
                   CarbonSearch(
                     controller: _query,
@@ -516,13 +531,21 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
                     semanticLabel: widget.filterPlaceholder,
                     size: CarbonFieldSize.small,
                     onChanged: (_) => setState(() {
-                      _highlight = _firstEnabled(_entries());
+                      _highlight = _firstChoice(_entries());
                       _hoverDriven = false;
                     }),
                     onSubmitted: (_) => _chooseHighlighted(),
                   ),
                 Flexible(
-                  child: ScrollConfiguration(
+                  child: ConstrainedBox(
+                    // Carbon's list box: 5.5 rows, the cut-off half row the
+                    // cue that more sit below.
+                    constraints: BoxConstraints(
+                      maxHeight:
+                          kPickerListMaxRows * t.controlHeight +
+                          CarbonSpacing.spacing02 * 2,
+                    ),
+                    child: ScrollConfiguration(
                     behavior: ScrollConfiguration.of(
                       context,
                     ).copyWith(scrollbars: false),
@@ -536,14 +559,8 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
                       ),
                     ),
                   ),
-                ),
-                if (footerChildren.isNotEmpty) ...[
-                  SizedBox(
-                    height: CarbonBorders.hairline,
-                    child: ColoredBox(color: t.borderSubtle(level)),
                   ),
-                  ...footerChildren,
-                ],
+                ),
               ],
             ),
           ),

@@ -33,7 +33,7 @@ class _Harness {
   final controller = CarbonPopupController();
   final trigger = FocusNode();
   final selected = <String>[];
-  final footer = <Object?>[];
+  final actions = <Object?>[];
   final opens = <bool>[];
 }
 
@@ -62,10 +62,10 @@ Future<_Harness> _pump(
               errorText: errorText,
               emptyText: emptyText,
               semanticLabel: 'Pick one',
-              footer: const [
+              actions: const [
                 PickerPopupRow<Object?>(value: 'open', label: 'Open folder…'),
               ],
-              onFooter: h.footer.add,
+              onAction: h.actions.add,
               onSelected: h.selected.add,
               onOpenChanged: h.opens.add,
               child: CarbonButton(
@@ -158,12 +158,12 @@ void main() {
     expect(h.selected, ['alpha']);
   });
 
-  testWidgets('footer rows report through onFooter', (tester) async {
+  testWidgets('action rows report through onAction', (tester) async {
     final h = await _pump(tester, filterPlaceholder: null);
     await _open(tester, h);
     await tester.tap(find.text('Open folder…'));
     await tester.pumpAndSettle();
-    expect(h.footer, ['open']);
+    expect(h.actions, ['open']);
     expect(h.selected, isEmpty);
   });
 
@@ -226,7 +226,8 @@ void main() {
     final h = await _pump(tester);
     await _open(tester, h);
     final touch = await tester.startGesture(tester.getCenter(find.text('Alpha')));
-    await tester.pump();
+    // A list long enough to scroll holds the press until it cannot be a drag.
+    await tester.pump(kPressTimeout);
     expect(rowFill('Alpha'), findsWidgets);
     await touch.cancel();
     await tester.pumpAndSettle();
@@ -246,15 +247,70 @@ void main() {
   ) async {
     final h = await _pump(tester, filterPlaceholder: null);
     await _open(tester, h);
-    await tester.sendKeyEvent(LogicalKeyboardKey.end);
     await tester.sendKeyEvent(LogicalKeyboardKey.home);
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pump();
-    // Home is Alpha; Up wraps to the footer row.
+    // End is Delta; Down wraps to the action row drawn at the top.
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     await tester.pumpAndSettle();
-    expect(h.footer, ['open']);
+    expect(h.actions, ['open']);
     expect(h.selected, isEmpty);
+  });
+
+  testWidgets('actions sit above the filter, which sits above the list', (
+    tester,
+  ) async {
+    final h = await _pump(tester);
+    await _open(tester, h);
+    final action = tester.getRect(find.text('Open folder…'));
+    final filter = tester.getRect(find.byType(CarbonSearch));
+    final first = tester.getRect(find.text('Alpha'));
+    expect(action.bottom, lessThanOrEqualTo(filter.top));
+    expect(filter.bottom, lessThanOrEqualTo(first.top));
+  });
+
+  testWidgets('typing highlights the first match, not the action above it', (
+    tester,
+  ) async {
+    final h = await _pump(tester);
+    await _open(tester, h);
+    await tester.enterText(find.byType(EditableText), 'a');
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(h.selected, ['alpha']);
+    expect(h.actions, isEmpty);
+  });
+
+  testWidgets('a long list shows five and a half rows, then scrolls', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 2000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final h = await _pump(
+      tester,
+      sections: [
+        PickerPopupSection<String>(
+          rows: [
+            for (var i = 0; i < 30; i++)
+              PickerPopupRow(value: 'row$i', label: 'Row $i'),
+          ],
+        ),
+      ],
+    );
+    await _open(tester, h);
+    final t = CarbonTheme.of(tester.element(find.text('Row 0')));
+    final list = find.ancestor(
+      of: find.text('Row 0'),
+      matching: find.byType(SingleChildScrollView),
+    );
+    expect(
+      tester.getSize(list).height,
+      kPickerListMaxRows * t.controlHeight + CarbonSpacing.spacing02 * 2,
+    );
+    expect(find.text('Row 29').hitTestable(), findsNothing);
   });
 
   testWidgets('disabled rows show the forbidden cursor', (tester) async {

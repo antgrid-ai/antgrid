@@ -28,8 +28,8 @@ class WhereLinePicker<T> extends StatefulWidget {
     required this.onSelected,
     this.filterPlaceholder,
     this.filter,
-    this.footer = const [],
-    this.onFooter,
+    this.actions = const [],
+    this.onAction,
     this.enabled = true,
     this.attention = false,
     this.onOpenChanged,
@@ -51,8 +51,8 @@ class WhereLinePicker<T> extends StatefulWidget {
   final ValueChanged<T> onSelected;
   final String? filterPlaceholder;
   final PickerPopupFilter<T>? filter;
-  final List<PickerPopupRow<Object?>> footer;
-  final ValueChanged<Object?>? onFooter;
+  final List<PickerPopupRow<Object?>> actions;
+  final ValueChanged<Object?>? onAction;
   final bool enabled;
 
   /// Draws the label and glyph in the link colour, for a value that still
@@ -163,8 +163,8 @@ class _WhereLinePickerState<T> extends State<WhereLinePicker<T>> {
       onSelected: widget.onSelected,
       filterPlaceholder: widget.filterPlaceholder,
       filter: widget.filter,
-      footer: widget.footer,
-      onFooter: widget.onFooter,
+      actions: widget.actions,
+      onAction: widget.onAction,
       loading: widget.loading,
       errorText: widget.errorText,
       emptyText: widget.emptyText,
