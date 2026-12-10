@@ -203,7 +203,7 @@ class _MenuButtonPageState extends State<MenuButtonPage> {
                     width: 320,
                     child: CarbonSplitButton(
                       label: 'Commit',
-                      trailingLabel: '3 files',
+                      trailingLabel: '3',
                       expand: true,
                       onPressed: () => _report('Commit'),
                       entries: _entries(_report),
