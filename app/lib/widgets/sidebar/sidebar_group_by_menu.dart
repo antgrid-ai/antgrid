@@ -18,6 +18,8 @@ class SidebarGroupByMenu extends ConsumerWidget {
     final label = pref == SidebarGroupBy.date ? 'by date' : 'by project';
     return CarbonOverflowMenu(
       icon: const CarbonIcon(CarbonIcons.listBulleted),
+      // The size of the refresh beside it and of the rows' session menus.
+      size: CarbonButtonSize.extraSmall,
       semanticLabel: 'Group sessions, $label',
       menuLabel: 'Group sessions by',
       entries: [

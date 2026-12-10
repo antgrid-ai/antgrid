@@ -266,6 +266,25 @@ void main() {
     expect(find.text('Group sessions by'), findsNothing);
   });
 
+  testWidgets('on desktop the group-by trigger is the extra-small icon button '
+      'the refresh and session menus are', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await pumpList(tester, overrides(rows: [_row('a')]));
+      final button = find.descendant(
+        of: find.byType(SidebarGroupByMenu),
+        matching: find.byType(CarbonButton),
+      );
+      // Height only: this harness stretches the trigger across the column.
+      expect(
+        tester.getSize(button).height,
+        CarbonButtonSize.extraSmall.height,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('a machine tag appears only for a project on several machines', (
     tester,
   ) async {
