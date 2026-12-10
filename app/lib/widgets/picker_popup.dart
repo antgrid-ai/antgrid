@@ -144,6 +144,9 @@ class _PickerPopupState<T> extends State<PickerPopup<T>> {
       preferAbove: widget.preferAbove,
       minWidth: widget.minWidth ?? 0,
       maxWidth: widget.maxWidth,
+      // Same layer as the trigger, as CarbonMenu does: a raised list reads
+      // as a lighter slab than every other menu in the app.
+      raiseLayer: false,
       popupBuilder: (context, available) => _PickerPanel<T>(
         maxHeight: available.maxHeight,
         sections: widget.sections,
@@ -407,9 +410,9 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
         explicitChildNodes: true,
         label: widget.semanticLabel,
         child: DecoratedBox(
+          // CarbonMenu's surface: no frame, the shadow alone lifts it.
           decoration: BoxDecoration(
             color: t.layer(level),
-            border: Border.all(color: t.borderSubtle(level)),
             boxShadow: <BoxShadow>[
               BoxShadow(
                 color: t.colors.shadow,
@@ -437,10 +440,18 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
                     onSubmitted: (_) => _chooseHighlighted(),
                   ),
                 Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: listChildren,
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: CarbonSpacing.spacing02,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: listChildren,
+                      ),
                     ),
                   ),
                 ),
@@ -465,6 +476,9 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
       key: _rowKeys.putIfAbsent(i, GlobalKey.new),
       row: entry.row,
       highlighted: i == _highlight,
+      // The filter keeps focus and draws its own ring; a second ring on the
+      // row would show two focused things at once.
+      ringOnHighlight: !_hasFilter,
       onPressed: () => _choose(entry),
     );
   }
@@ -475,11 +489,15 @@ class _PickerRowTile extends StatefulWidget {
     super.key,
     required this.row,
     required this.highlighted,
+    required this.ringOnHighlight,
     required this.onPressed,
   });
 
   final PickerPopupRow<Object?> row;
   final bool highlighted;
+
+  /// Whether the highlight draws the focus ring, or only the hover fill.
+  final bool ringOnHighlight;
   final VoidCallback onPressed;
 
   @override
@@ -506,10 +524,7 @@ class _PickerRowTileState extends State<_PickerRowTile> {
     final t = CarbonTheme.of(context);
     final level = CarbonLayer.of(context);
     final row = widget.row;
-    final labelStyle = (row.monoLabel ? t.typography.code : t.typography.body)
-        .copyWith(
-          color: row.enabled ? t.colors.textPrimary : t.colors.textDisabled,
-        );
+    final baseStyle = row.monoLabel ? t.typography.code : t.typography.control;
     final tile = CarbonInteraction(
       focusNode: _node,
       onPressed: row.enabled ? widget.onPressed : null,
@@ -519,21 +534,36 @@ class _PickerRowTileState extends State<_PickerRowTile> {
       tooltip: row.disabledReason,
       excludeChildSemantics: true,
       builder: (context, state, _) {
-        final fill = state.hovered || widget.highlighted
-            ? t.layerHover(level)
-            : row.selected
-            ? t.layerSelected(level)
-            : null;
+        // CarbonMenu's item: resting rows are dimmed, the one under the
+        // pointer or the highlight is brightened over the hover fill, and the
+        // pick is marked by its check rather than a fill.
+        final emphasised =
+            row.enabled && (state.hovered || state.pressed || widget.highlighted);
+        final fill = emphasised ? t.layerHover(level) : null;
+        final foreground = !row.enabled
+            ? t.colors.textDisabled
+            : emphasised
+            ? t.colors.textPrimary
+            : t.colors.textSecondary;
+        final iconColor = !row.enabled
+            ? t.colors.iconDisabled
+            : emphasised
+            ? t.colors.iconPrimary
+            : t.colors.iconSecondary;
         return CarbonFocusRing(
-          visible: widget.highlighted,
+          visible: widget.ringOnHighlight
+              ? widget.highlighted
+              : state.focusVisible,
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: t.minTarget),
+            constraints: BoxConstraints(minHeight: t.controlHeight),
             child: DecoratedBox(
               decoration: BoxDecoration(color: fill),
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CarbonSpacing.spacing04,
-                  vertical: CarbonSpacing.spacing02,
+                padding: const EdgeInsetsDirectional.only(
+                  start: CarbonSpacing.spacing04,
+                  end: CarbonSpacing.spacing05,
+                  top: CarbonSpacing.spacing02,
+                  bottom: CarbonSpacing.spacing02,
                 ),
                 child: Row(
                   spacing: CarbonSpacing.spacing03,
@@ -541,7 +571,7 @@ class _PickerRowTileState extends State<_PickerRowTile> {
                     SizedBox(
                       width: t.iconSize,
                       child: row.selected
-                          ? const CarbonIcon(CarbonIcons.checkmark)
+                          ? CarbonIcon(CarbonIcons.checkmark, color: iconColor)
                           : null,
                     ),
                     if (row.leading != null) row.leading!,
@@ -554,7 +584,7 @@ class _PickerRowTileState extends State<_PickerRowTile> {
                             row.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: labelStyle,
+                            style: baseStyle.copyWith(color: foreground),
                           ),
                           if (row.secondary != null)
                             Text(

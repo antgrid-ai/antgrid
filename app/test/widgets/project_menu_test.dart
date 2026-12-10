@@ -206,7 +206,8 @@ void main() {
     await tester.pumpAndSettle();
     await _open(tester);
 
-    expect(find.text('name-mbp · offline'), findsOneWidget);
+    // The only machine in the list is not named on its row.
+    expect(find.text('offline'), findsOneWidget);
     final container = ProviderScope.containerOf(
       tester.element(find.byType(ProjectChip)),
     );
@@ -214,6 +215,20 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(container.read(selectedTargetProjectProvider), isNull);
+  });
+
+  testWidgets('projects that all live on one machine do not repeat its name',
+      (tester) async {
+    final a = _member('mbp', 'antgrid');
+    final b = _member('mbp', 'site');
+    final views = _views([a, b], [_machine('mbp')], const []);
+    await tester.pumpWidget(_host(views: views));
+    await tester.pumpAndSettle();
+    await _open(tester);
+
+    expect(find.text('antgrid'), findsOneWidget);
+    expect(find.text('site'), findsOneWidget);
+    expect(find.text('name-mbp'), findsNothing);
   });
 
   testWidgets('the composer\'s project carries the tick', (tester) async {

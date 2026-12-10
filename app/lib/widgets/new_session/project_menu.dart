@@ -83,6 +83,9 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
     final views = ref.watch(inScopeProjectViewsProvider);
     if (views.isNotEmpty) {
       final current = ref.watch(composerProjectViewProvider)?.group.key;
+      // Naming the machine on every row says nothing when they all share one.
+      final showWhere =
+          {for (final v in views) ...v.machines.map((m) => m.id)}.length > 1;
       return _ProjectMenuContent(
         sections: [
           PickerPopupSection(
@@ -91,7 +94,7 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
                 PickerPopupRow<ProjectView>(
                   value: v,
                   label: v.group.name,
-                  secondary: _secondary(v),
+                  secondary: _secondary(v, showWhere: showWhere),
                   selected: v.group.key == current,
                   enabled: !v.allOffline,
                   disabledReason: v.allOffline ? 'Offline' : null,
@@ -152,9 +155,11 @@ class _ProjectMenuContent {
 
 /// "3 machines · 1 running", "This machine", or the one machine's name; an
 /// all-offline project says so instead of counting what ran there.
-String? _secondary(ProjectView v) {
+String? _secondary(ProjectView v, {required bool showWhere}) {
   final machines = v.machines;
-  final where = machines.length > 1
+  final where = !showWhere
+      ? null
+      : machines.length > 1
       ? '${machines.length} machines'
       : machines.isEmpty
       ? null
