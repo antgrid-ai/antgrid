@@ -343,6 +343,93 @@ describe("client:focus-state", () => {
   });
 });
 
+describe("client:view-state", () => {
+  const frame = (fields: Record<string, unknown>) => JSON.stringify({
+    id: "5c0f3a8e-2d4b-4e1a-9b7c-6f2e1d0c9a83",
+    timestamp: Date.now(),
+    type: "client:view-state",
+    ...fields,
+  });
+
+  it("round-trips a lease naming a checkout", () => {
+    const parsed = parseMessage(JSON.stringify(createMessage("client:view-state", { checkoutId: "c1", gitTab: true })));
+    expect(parsed?.type).toBe("client:view-state");
+    if (parsed?.type !== "client:view-state") throw new Error("unreachable");
+    expect(parsed.checkoutId).toBe("c1");
+    expect(parsed.gitTab).toBe(true);
+  });
+
+  it("accepts a null checkoutId, which releases the lease", () => {
+    const parsed = parseMessage(frame({ checkoutId: null, gitTab: false }));
+    expect(parsed?.type).toBe("client:view-state");
+    if (parsed?.type !== "client:view-state") throw new Error("unreachable");
+    expect(parsed.checkoutId).toBeNull();
+    expect(parsed.gitTab).toBe(false);
+  });
+
+  // Not CheckoutScoped: a missing checkoutId must not default to "main", or a
+  // client that shows nothing would hold main visible and keep it polling.
+  it("does not default a missing checkoutId to main", () => {
+    expect(parseMessage(frame({ gitTab: false }))).toBeNull();
+  });
+
+  it("rejects a missing gitTab", () => {
+    expect(parseMessage(frame({ checkoutId: "c1" }))).toBeNull();
+  });
+
+  it("caps checkoutId at 256 characters", () => {
+    expect(parseMessage(frame({ checkoutId: "a".repeat(256), gitTab: false }))?.type).toBe("client:view-state");
+    expect(parseMessage(frame({ checkoutId: "a".repeat(257), gitTab: false }))).toBeNull();
+  });
+
+  // The live inbound path is parseMessageFast, which checks only the type name;
+  // this is why agent-core validates the lease fields by hand before storing it.
+  it("is a known type on the fast path, which does not validate its fields", () => {
+    expect(parseMessageFast(frame({ checkoutId: "c1", gitTab: true }))?.type).toBe("client:view-state");
+    expect(parseMessageFast(frame({ checkoutId: "a".repeat(257), gitTab: "yes" }))?.type).toBe("client:view-state");
+  });
+});
+
+describe("git:sync-state head", () => {
+  const frame = (fields: Record<string, unknown>) => JSON.stringify({
+    id: "9e7d6c5b-4a3f-4e2d-8c1b-0a9f8e7d6c5b",
+    timestamp: Date.now(),
+    type: "git:sync-state",
+    projectId: "p1",
+    branch: "main",
+    remote: "origin",
+    remoteBranch: "main",
+    ahead: 0,
+    behind: 0,
+    hasUpstream: true,
+    hasRemote: true,
+    ...fields,
+  });
+  const headOf = (raw: string) => {
+    const parsed = parseMessage(raw);
+    if (parsed?.type !== "git:sync-state") throw new Error("expected git:sync-state");
+    return parsed.head;
+  };
+
+  it("carries a HEAD sha", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(headOf(frame({ head: sha }))).toBe(sha);
+  });
+
+  it("carries null for an unborn HEAD", () => {
+    expect(headOf(frame({ head: null, branch: null }))).toBeNull();
+  });
+
+  // Older bridges omit the field; the frame must still parse.
+  it("accepts a frame without head", () => {
+    expect(headOf(frame({}))).toBeUndefined();
+  });
+
+  it("rejects a non-string head", () => {
+    expect(parseMessage(frame({ head: 42 }))).toBeNull();
+  });
+});
+
 describe("file:tree listings", () => {
   it("root request shape (no params)", () => {
     const msg = {
