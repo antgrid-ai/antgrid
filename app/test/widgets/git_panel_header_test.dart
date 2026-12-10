@@ -221,7 +221,7 @@ void main() {
 
     expect(action('Stage all changes'), findsOneWidget);
     expect(action('Unstage all changes'), findsOneWidget);
-    expect(find.text('Commit 1'), findsOneWidget);
+    expect(find.text('Commit'), findsOneWidget);
   });
 
   testWidgets('a clean tree drops the commit box and the change groups', (
@@ -231,7 +231,11 @@ void main() {
 
     expect(action('Stage all changes'), findsNothing);
     expect(action('Discard all changes'), findsNothing);
-    expect(find.text('Commit'), findsNothing);
+    // The button holds its place, dead, so the menu stays reachable.
+    expect(
+      tester.widget<CarbonSplitButton>(find.byType(CarbonSplitButton)).onPressed,
+      isNull,
+    );
     expect(find.byType(TextField), findsNothing);
     expect(find.text('Changes'), findsNothing);
     expect(find.text('Staged changes'), findsNothing);
@@ -248,11 +252,11 @@ void main() {
     ]);
 
     final field = tester.getRect(find.byType(TextField));
-    final commit = tester.getRect(find.widgetWithText(CarbonButton, 'Commit 1'));
+    final commit = tester.getRect(find.widgetWithText(CarbonButton, 'Commit'));
     expect(commit.top, greaterThanOrEqualTo(field.bottom));
 
     await tester.enterText(find.byType(TextField), '  fix: the thing  ');
-    await tester.tap(find.text('Commit 1'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
 
     expect(sentOfType('git:commit')?['message'], 'fix: the thing');
@@ -274,7 +278,7 @@ void main() {
     ]);
 
     await tester.enterText(find.byType(TextField), 'fix: the thing');
-    await tester.tap(find.text('Commit 1'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
     transport.emit('git:commit-result', {
       'projectId': 'p',
@@ -298,7 +302,7 @@ void main() {
     ]);
 
     await tester.enterText(find.byType(TextField), 'fix: the thing');
-    await tester.tap(find.text('Commit 1'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'feat: the next thing');
     transport.emit('git:commit-result', {'projectId': 'p', 'success': true});
@@ -315,7 +319,7 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': true},
     ]);
 
-    await tester.tap(find.text('Commit 1'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
 
     expect(sentOfType('git:commit'), isNull);
@@ -344,9 +348,9 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ]);
 
-    expect(find.text('Commit all 1'), findsOneWidget);
+    expect(find.text('Commit all'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'msg');
-    await tester.tap(find.text('Commit all 1'));
+    await tester.tap(find.text('Commit all'));
     await tester.pump();
 
     expect(sentOfType('git:stage')?['files'], ['a.dart']);
@@ -516,7 +520,7 @@ void main() {
 
     expect(find.textContaining('conflict'), findsNothing);
     await tester.enterText(find.byType(TextField), 'merge');
-    await tester.tap(find.text('Commit 1'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
     expect(sentOfType('git:commit')?['message'], 'merge');
     transport.emit('git:commit-result', {'projectId': 'p', 'success': true});
@@ -760,7 +764,7 @@ void main() {
     await pumpWithStatus(tester, [
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ]);
-    expect(find.text('Commit all 1'), findsOneWidget);
+    expect(find.text('Commit all'), findsOneWidget);
 
     // a.dart is partially staged: two entries, one changed path.
     transport.emit('git:status', {
@@ -774,7 +778,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Commit 1'), findsOneWidget);
+    expect(find.text('Commit'), findsOneWidget);
     expect(
       find.descendant(of: changesHeader(), matching: find.text('2')),
       findsOneWidget,

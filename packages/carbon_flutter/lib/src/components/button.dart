@@ -115,7 +115,16 @@ class CarbonButton extends StatelessWidget {
     this.focusableWhenDisabled = false,
     this.content = CarbonButtonContent.standard,
     this.flushStart = false,
+    this.trailingLabel,
   }) : assert(
+         trailingLabel == null || icon == null,
+         'trailingLabel and icon share the trailing end',
+       ),
+       assert(
+         trailingLabel == null || content == CarbonButtonContent.standard,
+         'the centred layout has no trailing slot',
+       ),
+       assert(
          !neutral || kind == CarbonButtonKind.ghost,
          'neutral applies only to ghost buttons',
        ),
@@ -168,6 +177,7 @@ class CarbonButton extends StatelessWidget {
        minWidth = null,
        content = CarbonButtonContent.standard,
        flushStart = false,
+       trailingLabel = null,
        _iconOnly = true;
 
   /// The visible text; null for an icon-only button.
@@ -272,6 +282,14 @@ class CarbonButton extends StatelessWidget {
   /// icon-only form does not take it.
   final bool flushStart;
 
+  /// Short text at the trailing end of the label row, such as a count. It takes
+  /// the label's colour and control style, with no opacity, and a gap of 16 px
+  /// from the label. When [busy] the spinner takes its place and the label
+  /// stays. It is folded into the accessible name as `label, trailing`
+  /// (deviation C12-trailing-label). Excludes [icon]; the icon-only form does
+  /// not take it.
+  final String? trailingLabel;
+
   final bool _iconOnly;
 
   bool get _centered => !_iconOnly && content == CarbonButtonContent.centered;
@@ -300,7 +318,11 @@ class CarbonButton extends StatelessWidget {
     final name = semanticLabel ?? label ?? '';
     // Upstream paints the badge only on an enabled button.
     final count = disabled ? null : badgeCount;
-    final announced = count != null && count > 0 ? '$name, $count' : name;
+    final trailing = trailingLabel;
+    final withCount = count != null && count > 0 ? '$name, $count' : name;
+    final announced = trailing == null || trailing.isEmpty
+        ? withCount
+        : '$withCount, $trailing';
     // Carbon caps a button's block padding at what a 48px button needs, so a
     // taller one keeps its label near the top instead of centring it.
     final topPinned =
@@ -495,6 +517,60 @@ class CarbonButton extends StatelessWidget {
               Flexible(child: labelText),
             ],
           );
+    final trailingText = trailingLabel;
+    if (trailingText != null && !_centered) {
+      final trailingStyle = theme.typography.control.copyWith(
+        color: style.foreground,
+      );
+      final trailingText0 = Text(trailingText, maxLines: 1, style: trailingStyle);
+      // The text stays in layout, invisible, so the footprint holds while the
+      // spinner takes the slot.
+      // The slot never narrows below the spinner, so busy does not move the
+      // button's edge.
+      final slot = ConstrainedBox(
+        constraints: BoxConstraints(minWidth: theme.iconSize),
+        child: busy
+          ? Stack(
+              alignment: Alignment.center,
+              children: [
+                Visibility(
+                  visible: false,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: trailingText0,
+                ),
+                _spinner(theme, style),
+              ],
+            )
+          : Align(
+              alignment: AlignmentDirectional.centerEnd,
+              widthFactor: 1,
+              child: trailingText0,
+            ),
+      );
+      final row = Row(
+        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          expand ? Expanded(child: text) : Flexible(child: text),
+          const SizedBox(width: CarbonSpacing.spacing05),
+          slot,
+        ],
+      );
+      final trailingFloor = minWidth;
+      // Under a width floor the row grows to it and spaceBetween pins the slot
+      // to the trailing edge, as the icon form does.
+      return trailingFloor != null && !expand
+          ? ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: math.max(0, trailingFloor - 2 * hPad),
+              ),
+              child: row,
+            )
+          : row;
+    }
     final hasIcon = icon != null;
     final floor = minWidth;
     final labelWidget = hasIcon || !busy

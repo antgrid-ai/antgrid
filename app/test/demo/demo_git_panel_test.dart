@@ -59,7 +59,7 @@ void main() {
     try {
       await openGitOnIpad(tester);
       // An overflowing Row reports itself as a test failure on its own.
-      expect(find.text('Commit 1'), findsOneWidget);
+      expect(find.text('Commit'), findsOneWidget);
       expect(tester.takeException(), isNull);
     } finally {
       debugDefaultTargetPlatformOverride = null;

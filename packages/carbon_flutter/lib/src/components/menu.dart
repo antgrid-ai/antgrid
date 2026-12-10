@@ -361,6 +361,8 @@ class CarbonMenu extends StatefulWidget {
     this.alignment = CarbonPopupAlignment.start,
     this.minWidth = 160,
     this.maxWidth = 320,
+    this.submenuMinWidth,
+    this.submenuMaxWidth,
     this.gap = 0,
     this.preferAbove = false,
     this.closeOnToggle = true,
@@ -381,6 +383,12 @@ class CarbonMenu extends StatefulWidget {
   final CarbonPopupAlignment alignment;
   final double minWidth;
   final double maxWidth;
+
+  /// Width bounds for submenu popups and the rows inside them; they follow
+  /// [minWidth] and [maxWidth] when null. A host that pins the root menu to a
+  /// width sets these so submenus keep the ordinary policy.
+  final double? submenuMinWidth;
+  final double? submenuMaxWidth;
   final double gap;
 
   /// Opens above the anchor when there is room, for triggers that sit above
@@ -443,8 +451,8 @@ class _CarbonMenuState extends State<CarbonMenu> {
   @override
   Widget build(BuildContext context) {
     _host.closeOnToggle = widget.closeOnToggle;
-    _host.minWidth = widget.minWidth;
-    _host.maxWidth = widget.maxWidth;
+    _host.minWidth = widget.submenuMinWidth ?? widget.minWidth;
+    _host.maxWidth = widget.submenuMaxWidth ?? widget.maxWidth;
     _host.rowHeight = widget.rowHeight;
     _host.border = widget.border;
     _host.autofocus = widget.autofocus;

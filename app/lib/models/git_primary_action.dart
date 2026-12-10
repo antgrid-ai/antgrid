@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart' show immutable;
 import 'git_status_index.dart';
 import 'git_sync_state.dart';
 
+/// [commitBlocked] is also the idle state: a disabled `Commit` that holds the
+/// button's place when there is nothing to do.
 enum GitPrimaryKind { commitBlocked, commit, commitAll, publish, pull, push }
 
 /// The one action the Git tab's split button leads with.
@@ -16,9 +18,14 @@ class GitPrimaryAction {
   });
 
   final GitPrimaryKind kind;
+
+  /// Drawn in the button's trailing slot, not folded into [label]. Null when
+  /// there is nothing to count, and while a busy label is showing.
   final int? count;
   final String label;
   final bool enabled;
+
+  String? get trailingLabel => count?.toString();
 
   bool get commits =>
       kind == GitPrimaryKind.commit || kind == GitPrimaryKind.commitAll;
@@ -49,8 +56,9 @@ String? _busyLabel(
 }
 
 /// Precedence: a conflict blocks everything, then local changes, then what the
-/// branch owes the remote. Null means there is nothing to offer.
-GitPrimaryAction? resolveGitPrimaryAction({
+/// branch owes the remote. With nothing to do the result is a disabled
+/// `Commit`, so the split button keeps its place and its menu stays reachable.
+GitPrimaryAction resolveGitPrimaryAction({
   required GitStatusIndex counts,
   required GitSyncState sync,
   required bool committing,
@@ -62,8 +70,8 @@ GitPrimaryAction? resolveGitPrimaryAction({
   GitPrimaryAction make(GitPrimaryKind kind, String label, [int? count]) =>
       GitPrimaryAction(
         kind: kind,
-        count: count,
         label: busyLabel ?? label,
+        count: busyLabel == null ? count : null,
         enabled: !busy,
       );
 
@@ -77,19 +85,19 @@ GitPrimaryAction? resolveGitPrimaryAction({
   if (counts.hasChanges) {
     final staged = counts.staged.changedCount;
     if (staged > 0) {
-      return make(GitPrimaryKind.commit, 'Commit $staged', staged);
+      return make(GitPrimaryKind.commit, 'Commit', staged);
     }
     final all = counts.unstaged.changedCount;
-    return make(GitPrimaryKind.commitAll, 'Commit all $all', all);
+    return make(GitPrimaryKind.commitAll, 'Commit all', all);
   }
   if (!sync.hasUpstream && sync.canPublish) {
     return make(GitPrimaryKind.publish, 'Publish branch');
   }
   if (sync.hasUpstream && sync.behind > 0) {
-    return make(GitPrimaryKind.pull, 'Pull ${sync.behind}', sync.behind);
+    return make(GitPrimaryKind.pull, 'Pull', sync.behind);
   }
   if (sync.hasUpstream && sync.ahead > 0) {
-    return make(GitPrimaryKind.push, 'Push ${sync.ahead}', sync.ahead);
+    return make(GitPrimaryKind.push, 'Push', sync.ahead);
   }
   if (busy) {
     final kind = committing
@@ -99,14 +107,18 @@ GitPrimaryAction? resolveGitPrimaryAction({
               : GitPrimaryKind.push);
     return GitPrimaryAction(kind: kind, label: busyLabel!, enabled: false);
   }
-  return null;
+  return const GitPrimaryAction(
+    kind: GitPrimaryKind.commitBlocked,
+    label: 'Commit',
+    enabled: false,
+  );
 }
 
 /// The header's ahead arrow duplicates the primary when that is already Push.
-bool gitHeaderShowsAhead(GitSyncState sync, GitPrimaryAction? primary) =>
+bool gitHeaderShowsAhead(GitSyncState sync, GitPrimaryAction primary) =>
     sync.hasUpstream &&
     sync.ahead > 0 &&
-    primary?.kind != GitPrimaryKind.push;
+    primary.kind != GitPrimaryKind.push;
 
 /// Git rejects a push from a branch that is behind its upstream.
 bool gitHeaderPushEnabled(GitSyncState sync, {required bool busy}) =>
@@ -171,10 +183,7 @@ List<GitMenuOption> resolveGitMenu({
   }
 
   final hasBranch = sync.branch != null;
-  final commitKind =
-      primary != null &&
-      (primary.kind == GitPrimaryKind.commit ||
-          primary.kind == GitPrimaryKind.commitAll);
+  final commitKind = primary.commits;
 
   return [
     option(
@@ -188,10 +197,9 @@ List<GitMenuOption> resolveGitMenu({
         return 'Nothing to push';
       },
     ),
-    option(GitMenuCommand.pull, 'Pull', sync.hasUpstream && sync.behind > 0, () {
+    option(GitMenuCommand.pull, 'Pull', sync.hasUpstream, () {
       if (!hasBranch) return 'Not on a branch';
-      if (!sync.hasUpstream) return 'Publish the branch first';
-      return 'Nothing to pull';
+      return 'Publish the branch first';
     }),
     option(
       GitMenuCommand.commitAndPush,

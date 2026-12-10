@@ -62,6 +62,7 @@ class _MenuTrigger extends StatefulWidget {
     this.semanticLabel,
     this.enabled = true,
     this.decorate,
+    this.menuWidth,
   });
 
   final List<CarbonMenuEntry> entries;
@@ -83,6 +84,9 @@ class _MenuTrigger extends StatefulWidget {
   /// Places the menu and its anchor among sibling controls without making
   /// those siblings part of the anchor.
   final _Decorator? decorate;
+
+  /// Pins the menu to exactly this width instead of the 160 to 320 policy.
+  final double? menuWidth;
 
   @override
   State<_MenuTrigger> createState() => _MenuTriggerState();
@@ -144,6 +148,11 @@ class _MenuTriggerState extends State<_MenuTrigger> {
       entries: widget.entries,
       alignment: widget.alignment,
       preferAbove: widget.preferAbove,
+      minWidth: widget.menuWidth ?? 160,
+      maxWidth: widget.menuWidth ?? 320,
+      // A pinned root menu must not widen submenus beyond the usual policy.
+      submenuMinWidth: widget.menuWidth == null ? null : 160,
+      submenuMaxWidth: widget.menuWidth == null ? null : 320,
       rowHeight: size == null
           ? null
           : _buttonHeight(CarbonTheme.of(context), size),
@@ -441,6 +450,9 @@ class CarbonSplitButton extends StatelessWidget {
     this.onOpenChanged,
     this.menuTriggerLabel,
     this.menuLabel,
+    this.expand = false,
+    this.busy = false,
+    this.trailingLabel,
   }) : assert(
          kind == CarbonButtonKind.primary || kind == CarbonButtonKind.tertiary,
          'Carbon combo buttons are primary or tertiary',
@@ -475,9 +487,38 @@ class CarbonSplitButton extends StatelessWidget {
   /// The open menu's accessible name; the action's [label] by default.
   final String? menuLabel;
 
+  /// Fills the available width (which must be bounded): the action takes what
+  /// the trigger leaves, without the 239 px cap, and the menu opens as wide as
+  /// the whole control, never under 160 px (deviation C12-expand). Submenus keep
+  /// the usual 160 to 320 px, and the menu covers the control only with the
+  /// default end [alignment].
+  final bool expand;
+
+  /// A host-owned pending flag. The action shows [CarbonButton.busy] and the
+  /// trigger is disabled, closing an open menu, until it clears.
+  final bool busy;
+
+  /// Text at the action's trailing end, such as a count; see
+  /// [CarbonButton.trailingLabel] (deviation C12-trailing-label).
+  final String? trailingLabel;
+
   @override
   Widget build(BuildContext context) {
+    if (!expand) return _build(context, null);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        assert(
+          constraints.hasBoundedWidth,
+          'CarbonSplitButton.expand requires a bounded width',
+        );
+        return _build(context, math.max(160.0, constraints.maxWidth));
+      },
+    );
+  }
+
+  Widget _build(BuildContext context, double? menuWidth) {
     final theme = CarbonTheme.of(context);
+    final menuOn = menuEnabled && !busy;
     final triggerName =
         menuTriggerLabel ?? CarbonLocalizations.of(context).openMenu;
     // Carbon keeps the whole control at 160 px or more: the action takes what
@@ -485,6 +526,18 @@ class CarbonSplitButton extends StatelessWidget {
     final actionMinWidth = math.max(
       111.0,
       160 - CarbonBorders.hairline - _buttonHeight(theme, size),
+    );
+    final action = CarbonButton(
+      label: label,
+      kind: kind,
+      size: size,
+      minWidth: actionMinWidth,
+      focusNode: focusNode,
+      onPressed: onPressed,
+      busy: busy,
+      expand: expand,
+      maxLines: expand ? 1 : null,
+      trailingLabel: trailingLabel,
     );
     return _MenuTrigger(
       entries: entries,
@@ -494,27 +547,23 @@ class CarbonSplitButton extends StatelessWidget {
       onDismissed: onDismissed,
       onOpenChanged: onOpenChanged,
       semanticLabel: menuLabel ?? label,
-      enabled: menuEnabled,
+      enabled: menuOn,
+      menuWidth: menuWidth,
       // Only the trigger anchors the menu: the action beside it is outside the
       // menu's tap group, so pressing it dismisses an open menu.
       decorate: (context, menu) => IntrinsicHeight(
         child: Row(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Flexible(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 239),
-                child: CarbonButton(
-                  label: label,
-                  kind: kind,
-                  size: size,
-                  minWidth: actionMinWidth,
-                  focusNode: focusNode,
-                  onPressed: onPressed,
-                ),
-              ),
-            ),
+            expand
+                ? Expanded(child: action)
+                : Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 239),
+                      child: action,
+                    ),
+                  ),
             SizedBox(
               width: CarbonBorders.hairline,
               child: ColoredBox(color: theme.colors.buttonSeparator),
@@ -532,7 +581,7 @@ class CarbonSplitButton extends StatelessWidget {
             kind: kind,
             size: size,
             focusNode: node,
-            onPressed: menuEnabled ? toggle : null,
+            onPressed: menuOn ? toggle : null,
           ),
         ),
     );

@@ -30,7 +30,7 @@ GitSyncState _sync({int ahead = 0, int behind = 0}) => GitSyncState(
 
 const _unpublished = GitSyncState(branch: 'main', hasRemote: true);
 
-GitPrimaryAction? _primary(
+GitPrimaryAction _primary(
   GitStatusIndex c,
   GitSyncState s, {
   bool committing = false,
@@ -63,39 +63,42 @@ void main() {
       final a = _primary(
         _idx([_e('a', s: '!'), _e('b', staged: true)]),
         _tracking,
-      )!;
+      );
       expect(a.kind, GitPrimaryKind.commitBlocked);
       expect(a.label, 'Commit');
       expect(a.enabled, isFalse);
     });
 
-    test('staged files give Commit N', () {
+    test('staged files give Commit with a count of N', () {
       final a = _primary(
         _idx([_e('a', staged: true), _e('b', staged: true), _e('c', staged: true), _e('d')]),
         _tracking,
-      )!;
+      );
       expect(a.kind, GitPrimaryKind.commit);
-      expect(a.label, 'Commit 3');
+      expect(a.label, 'Commit');
       expect(a.count, 3);
+      expect(a.trailingLabel, '3');
       expect(a.enabled, isTrue);
       expect(a.commits, isTrue);
     });
 
-    test('nothing staged gives Commit all N', () {
+    test('nothing staged gives Commit all with a count of N', () {
       final a = _primary(
         _idx([for (final n in 'abcde'.split('')) _e(n)]),
         _tracking,
-      )!;
+      );
       expect(a.kind, GitPrimaryKind.commitAll);
-      expect(a.label, 'Commit all 5');
+      expect(a.label, 'Commit all');
+      expect(a.count, 5);
     });
 
     test('a partially staged file counts once', () {
       final a = _primary(
         _idx([_e('a', staged: true), _e('a'), _e('b', staged: true)]),
         _tracking,
-      )!;
-      expect(a.label, 'Commit 2');
+      );
+      expect(a.label, 'Commit');
+      expect(a.count, 2);
     });
 
     test('changes beat publish, pull and push', () {
@@ -106,43 +109,59 @@ void main() {
     });
 
     test('unpublished branch gives Publish branch', () {
-      final a = _primary(_idx(), _unpublished)!;
+      final a = _primary(_idx(), _unpublished);
       expect(a.kind, GitPrimaryKind.publish);
       expect(a.label, 'Publish branch');
+      expect(a.count, isNull);
+      expect(a.trailingLabel, isNull);
     });
 
     test('behind gives Pull N, also when diverged', () {
-      expect(_primary(_idx(), _sync(behind: 3))!.label, 'Pull 3');
-      expect(_primary(_idx(), _sync(behind: 1, ahead: 4))!.label, 'Pull 1');
+      final a = _primary(_idx(), _sync(behind: 3));
+      expect((a.label, a.trailingLabel), ('Pull', '3'));
+      final d = _primary(_idx(), _sync(behind: 1, ahead: 4));
+      expect((d.label, d.trailingLabel), ('Pull', '1'));
     });
 
     test('ahead gives Push N', () {
-      final a = _primary(_idx(), _sync(ahead: 2))!;
+      final a = _primary(_idx(), _sync(ahead: 2));
       expect(a.kind, GitPrimaryKind.push);
-      expect(a.label, 'Push 2');
+      expect((a.label, a.trailingLabel), ('Push', '2'));
     });
 
-    test('nothing to do gives null', () {
-      expect(_primary(_idx(), _tracking), isNull);
-      expect(_primary(_idx(), GitSyncState.empty), isNull);
-      expect(_primary(_idx(), const GitSyncState(branch: 'main')), isNull);
-      expect(
-        _primary(_idx(), const GitSyncState(hasRemote: true)),
-        isNull,
-      );
+    test('nothing to do keeps a disabled Commit in place', () {
+      for (final sync in [
+        _tracking,
+        GitSyncState.empty,
+        const GitSyncState(branch: 'main'),
+        const GitSyncState(hasRemote: true),
+      ]) {
+        final a = _primary(_idx(), sync);
+        expect(a.kind, GitPrimaryKind.commitBlocked);
+        expect(a.label, 'Commit');
+        expect(a.trailingLabel, isNull);
+        expect(a.enabled, isFalse);
+      }
+    });
+
+    test('a busy label carries no count', () {
+      final a = _primary(_idx([_e('a', staged: true)]), _tracking,
+          committing: true);
+      expect(a.label, 'Committing…');
+      expect(a.trailingLabel, isNull);
     });
   });
 
   group('busy', () {
     test('commit, push, publish and pull labels disable the button', () {
-      final c = _primary(_idx([_e('a')]), _tracking, committing: true)!;
+      final c = _primary(_idx([_e('a')]), _tracking, committing: true);
       expect(c.label, 'Committing…');
       expect(c.enabled, isFalse);
       expect(
-        _primary(_idx(), _sync(ahead: 1), syncing: GitSyncOp.push)!.label,
+        _primary(_idx(), _sync(ahead: 1), syncing: GitSyncOp.push).label,
         'Pushing…',
       );
-      final pub = _primary(_idx(), _unpublished, syncing: GitSyncOp.push)!;
+      final pub = _primary(_idx(), _unpublished, syncing: GitSyncOp.push);
       expect(pub.label, 'Publishing…');
       expect(pub.enabled, isFalse);
       expect(
@@ -152,20 +171,20 @@ void main() {
     });
 
     test('busy with no other action still returns a disabled busy action', () {
-      final p = _primary(_idx(), _tracking, syncing: GitSyncOp.push)!;
+      final p = _primary(_idx(), _tracking, syncing: GitSyncOp.push);
       expect(p.kind, GitPrimaryKind.push);
       expect(p.label, 'Pushing…');
       expect(p.enabled, isFalse);
-      final q = _primary(_idx(), _tracking, syncing: GitSyncOp.pull)!;
+      final q = _primary(_idx(), _tracking, syncing: GitSyncOp.pull);
       expect(q.kind, GitPrimaryKind.pull);
       expect(q.label, 'Pulling…');
-      final r = _primary(_idx(), _tracking, committing: true)!;
+      final r = _primary(_idx(), _tracking, committing: true);
       expect(r.kind, GitPrimaryKind.commit);
       expect(r.enabled, isFalse);
     });
 
     test('a conflict stays disabled and equality is value-based', () {
-      final a = _primary(_idx([_e('a', s: '!')]), _tracking, committing: true)!;
+      final a = _primary(_idx([_e('a', s: '!')]), _tracking, committing: true);
       expect(a.enabled, isFalse);
       expect(
         _primary(_idx(), _sync(ahead: 2)),
@@ -181,8 +200,10 @@ void main() {
       expect(gitHeaderShowsAhead(s, _primary(_idx([_e('a')]), s)), isTrue);
       final d = _sync(ahead: 2, behind: 1);
       expect(gitHeaderShowsAhead(d, _primary(_idx(), d)), isTrue);
-      expect(gitHeaderShowsAhead(_tracking, null), isFalse);
-      expect(gitHeaderShowsAhead(_unpublished, null), isFalse);
+      expect(gitHeaderShowsAhead(_tracking, _primary(_idx(), _tracking)),
+          isFalse);
+      expect(gitHeaderShowsAhead(_unpublished, _primary(_idx(), _unpublished)),
+          isFalse);
     });
 
     test('push is disabled while busy or behind', () {
@@ -232,7 +253,7 @@ void main() {
     test('level with upstream', () {
       final m = _menu(_idx(), _tracking);
       expect(_opt(m, GitMenuCommand.push).disabledReason, 'Nothing to push');
-      expect(_opt(m, GitMenuCommand.pull).disabledReason, 'Nothing to pull');
+      expect(_opt(m, GitMenuCommand.pull).enabled, isTrue);
       expect(_opt(m, GitMenuCommand.commitAndPush).disabledReason,
           'Nothing to commit');
       expect(_opt(m, GitMenuCommand.stageAll).disabledReason,

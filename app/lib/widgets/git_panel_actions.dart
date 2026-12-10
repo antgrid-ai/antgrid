@@ -115,46 +115,24 @@ class _GitComposer extends StatelessWidget {
     required this.panel,
     required this.counts,
     required this.git,
-    this.showMessage = true,
-    this.onNeedMessage,
   });
 
   final _PanelContext panel;
   final GitStatusIndex counts;
   final GitPaneState git;
-  final bool showMessage;
-
-  /// Where an empty message sends the user when the box is not on screen;
-  /// the box itself is focused when this is null.
-  final VoidCallback? onNeedMessage;
 
   FileService get _fileService => panel.fileService;
 
-  GitPrimaryAction? get _primary => resolveGitPrimaryAction(
+  GitPrimaryAction get _primary => resolveGitPrimaryAction(
     counts: counts,
     sync: git.sync,
     committing: git.committing,
     syncing: git.syncing,
   );
 
-  static bool isEmpty(
-    GitStatusIndex counts,
-    GitPaneState git, {
-    bool showMessage = true,
-  }) =>
-      counts.conflictPaths.isEmpty &&
-      !(counts.hasChanges && showMessage) &&
-      resolveGitPrimaryAction(
-            counts: counts,
-            sync: git.sync,
-            committing: git.committing,
-            syncing: git.syncing,
-          ) ==
-          null;
-
   void _activatePrimary(BuildContext context) {
     final primary = _primary;
-    if (primary == null || !primary.enabled) return;
+    if (!primary.enabled) return;
     switch (primary.kind) {
       case GitPrimaryKind.commit:
       case GitPrimaryKind.commitAll:
@@ -206,11 +184,7 @@ class _GitComposer extends StatelessWidget {
   }) async {
     final message = panel.draft.text.trim();
     if (message.isEmpty) {
-      if (onNeedMessage != null) {
-        onNeedMessage!();
-      } else {
-        panel.draftFocus.requestFocus();
-      }
+      panel.draftFocus.requestFocus();
       return;
     }
     final bool ok;
@@ -257,12 +231,8 @@ class _GitComposer extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
     final primary = _primary;
+    final busy = git.committing || git.syncing != null;
     final conflicts = counts.conflictPaths.length;
-    if (conflicts == 0 &&
-        !(counts.hasChanges && showMessage) &&
-        primary == null) {
-      return const SizedBox.shrink();
-    }
     final menu = resolveGitMenu(
       counts: counts,
       sync: git.sync,
@@ -279,43 +249,46 @@ class _GitComposer extends StatelessWidget {
             _ConflictNotice(count: conflicts),
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
-          if (counts.hasChanges && showMessage) ...[
+          if (counts.hasChanges) ...[
             _CommitMessageField(
               panel: panel,
               onSubmit: () {
                 final p = _primary;
-                if (p != null && p.commits && p.enabled) {
+                if (p.commits && p.enabled) {
                   _activatePrimary(context);
                 }
               },
             ),
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
-          if (primary != null)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: CarbonSplitButton(
-                label: primary.label,
-                onPressed: primary.enabled
-                    ? () => _activatePrimary(context)
-                    : null,
-                entries: [
-                  for (final option in menu)
-                    CarbonMenuItem(
-                      label: option.label,
-                      onPressed: option.enabled
-                          ? () => _runMenu(context, option.command)
-                          : null,
-                      disabledReason: option.disabledReason,
-                    ),
-                ],
-                menuTriggerLabel: 'More git actions',
-                menuLabel: 'Git actions',
-                size: theme.isTouch
-                    ? CarbonButtonSize.large
-                    : CarbonButtonSize.medium,
-              ),
-            ),
+          CarbonSplitButton(
+            expand: true,
+            label: primary.label,
+            // An empty slot while busy so kinds without a count still show the
+            // spinner beside the label instead of over it.
+            trailingLabel: primary.trailingLabel ?? (busy ? '' : null),
+            busy: busy,
+            // Non-null while busy: the button swallows presses itself, and a
+            // null handler would grey it out and drop its focus.
+            onPressed: primary.enabled || busy
+                ? () => _activatePrimary(context)
+                : null,
+            entries: [
+              for (final option in menu)
+                CarbonMenuItem(
+                  label: option.label,
+                  onPressed: option.enabled
+                      ? () => _runMenu(context, option.command)
+                      : null,
+                  disabledReason: option.disabledReason,
+                ),
+            ],
+            menuTriggerLabel: 'More git actions',
+            menuLabel: 'Git actions',
+            size: theme.isTouch
+                ? CarbonButtonSize.large
+                : CarbonButtonSize.medium,
+          ),
           const SizedBox(height: CarbonSpacing.spacing03),
         ],
       ),

@@ -148,6 +148,10 @@ gallery only; see "Verification status" in `doc/coverage.md`.
   `CarbonInteraction`) claims the hold without exposing a long-press action.
 - Text input: `CarbonTextInput.bare` renders only the editable text (no fill,
   border, outline, label, helper or counter) for hosts that draw their own frame.
+- `CarbonButton.trailingLabel` draws a count or short note at the trailing end
+  of the label (the spinner takes its place when busy), and `CarbonSplitButton`
+  gains `expand`, `busy` and `trailingLabel` (deviations C12-expand,
+  C12-trailing-label, C12-busy).
 
 ### Interaction-state fixes
 
