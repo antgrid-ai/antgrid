@@ -639,24 +639,30 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     Widget leading,
   ) {
     final scope = CarbonSideNavScope.of(context);
-    return ColoredBox(
-      color: t.colors.backgroundSelected,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: t.minTarget),
-        child: Padding(
-          padding: EdgeInsetsDirectional.only(
-            start: scope.inset + scope.depth * scope.stepFor(t),
-            end: scope.endInset,
-          ),
-          child: Row(
-            children: [
-              SizedBox.square(
-                dimension: t.iconSize,
-                child: Center(child: leading),
-              ),
-              const SizedBox(width: CarbonSpacing.spacing03),
-              Expanded(child: _buildEditor()),
-            ],
+    // The editor is bare, so the ring is the only thing marking it as a field
+    // rather than a selected row. It holds focus for as long as this row is
+    // mounted: a blur commits and leaves edit mode.
+    return CarbonFocusRing(
+      visible: true,
+      child: ColoredBox(
+        color: t.colors.backgroundSelected,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: t.minTarget),
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: scope.inset + scope.depth * scope.stepFor(t),
+              end: scope.endInset,
+            ),
+            child: Row(
+              children: [
+                SizedBox.square(
+                  dimension: t.iconSize,
+                  child: Center(child: leading),
+                ),
+                const SizedBox(width: CarbonSpacing.spacing03),
+                Expanded(child: _buildEditor()),
+              ],
+            ),
           ),
         ),
       ),
@@ -1099,6 +1105,7 @@ class _SessionMenu extends ConsumerWidget {
       onInFlight: (inFlight) {
         final marks = ref.read(sessionDeleteRequestsProvider.notifier);
         if (inFlight) {
+          _moveFocusOffRow(context);
           marks.arm(markKey);
         } else {
           marks.disarm(markKey);
@@ -1110,6 +1117,25 @@ class _SessionMenu extends ConsumerWidget {
       clearSessionWorkspaceState(ref, entryId, capturedId);
       _disconnectIfEmpty(ref);
     }
+  }
+
+  /// Arming the delete mark unmounts the kebab and makes the row unfocusable, so
+  /// focus left inside it would fall to nothing and the next Tab would restart
+  /// from the top of the window. The confirm dialog has already popped but still
+  /// owns the primary focus here; what it will hand focus back to is the
+  /// enclosing scope's remembered child, so that is the node to move.
+  void _moveFocusOffRow(BuildContext row) {
+    if (!row.mounted) return;
+    final remembered = FocusScope.of(row).focusedChild;
+    final focusContext = remembered?.context;
+    if (remembered == null || focusContext == null) return;
+    var inside = false;
+    focusContext.visitAncestorElements((e) {
+      inside = identical(e, row);
+      return !inside;
+    });
+    if (!inside) return;
+    if (!remembered.nextFocus()) remembered.previousFocus();
   }
 
   /// Wired here (call site) instead of as a listener on

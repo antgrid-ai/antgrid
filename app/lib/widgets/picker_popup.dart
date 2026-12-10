@@ -165,6 +165,7 @@ class _PickerPopupState<T> extends State<PickerPopup<T>> {
           widget.controller.close();
           widget.onFooter?.call(value);
         },
+        onDismiss: widget.controller.close,
       ),
       child: widget.child,
     );
@@ -191,6 +192,7 @@ class _PickerPanel<T> extends StatefulWidget {
     required this.semanticLabel,
     required this.onSelected,
     required this.onFooter,
+    required this.onDismiss,
   });
 
   final double maxHeight;
@@ -204,6 +206,7 @@ class _PickerPanel<T> extends StatefulWidget {
   final String? semanticLabel;
   final ValueChanged<T> onSelected;
   final ValueChanged<Object?> onFooter;
+  final VoidCallback onDismiss;
 
   @override
   State<_PickerPanel<T>> createState() => _PickerPanelState<T>();
@@ -212,18 +215,26 @@ class _PickerPanel<T> extends StatefulWidget {
 class _PickerPanelState<T> extends State<_PickerPanel<T>> {
   // Focus stays on the filter, or on this node when there is none; the
   // highlight is virtual so typing and arrowing never fight over focus.
-  final _root = FocusNode(debugLabel: 'Picker popup');
+  // Never a Tab stop: the popup closes on Tab, so landing here would leave
+  // focus on a node that draws nothing.
+  final _root = FocusNode(debugLabel: 'Picker popup', skipTraversal: true);
   final _filterNode = FocusNode(debugLabel: 'Picker filter');
   final _query = TextEditingController();
   final _rowKeys = <int, GlobalKey>{};
   int _highlight = -1;
+
+  // True while the pointer owns the highlight, so the keyboard ring stays off
+  // a row the mouse merely passed over.
+  bool _hoverDriven = false;
 
   bool get _hasFilter => widget.filterPlaceholder != null;
 
   @override
   void initState() {
     super.initState();
-    _highlight = _firstEnabled(_entries());
+    final initial = _entries();
+    final picked = initial.indexWhere((e) => e.row.selected && e.row.enabled);
+    _highlight = picked >= 0 ? picked : _firstEnabled(initial);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       (_hasFilter ? _filterNode : _root).requestFocus();
@@ -286,14 +297,63 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
 
   void _move(int delta) {
     final entries = _entries();
+    final n = entries.length;
+    if (n == 0) return;
     var i = _highlight;
-    while (true) {
-      i += delta;
-      if (i < 0 || i >= entries.length) return;
-      if (entries[i].row.enabled) break;
+    if (i < 0) i = delta > 0 ? -1 : n;
+    for (var step = 0; step < n; step++) {
+      i = (i + delta) % n;
+      if (i < 0) i += n;
+      if (entries[i].row.enabled) {
+        _setHighlight(i);
+        return;
+      }
     }
-    setState(() => _highlight = i);
+  }
+
+  void _moveToEdge({required bool last}) {
+    final entries = _entries();
+    final i = last
+        ? entries.lastIndexWhere((e) => e.row.enabled)
+        : _firstEnabled(entries);
+    if (i >= 0) _setHighlight(i);
+  }
+
+  void _setHighlight(int i) {
+    setState(() {
+      _highlight = i;
+      _hoverDriven = false;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+  }
+
+  void _onRowHover(int i, bool hovering) {
+    if (hovering) {
+      if (_highlight == i && _hoverDriven) return;
+      setState(() {
+        _highlight = i;
+        _hoverDriven = true;
+      });
+    } else if (_hoverDriven && _highlight == i) {
+      setState(() {
+        _highlight = -1;
+        _hoverDriven = false;
+      });
+    }
+  }
+
+  void _dismissForTab() {
+    final back = HardwareKeyboard.instance.isShiftPressed;
+    widget.onDismiss();
+    FocusManager.instance.applyFocusChangesIfNeeded();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final focus = FocusManager.instance.primaryFocus;
+      if (back) {
+        focus?.previousFocus();
+      } else {
+        focus?.nextFocus();
+      }
+    });
   }
 
   void _reveal() {
@@ -321,6 +381,10 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.tab) {
+      if (event is KeyDownEvent) _dismissForTab();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.arrowDown) {
       _move(1);
       return KeyEventResult.handled;
@@ -329,9 +393,21 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
       _move(-1);
       return KeyEventResult.handled;
     }
+    // With a filter, Home/End move its caret and Space is typed text.
+    final plainList = !_hasFilter;
+    if (key == LogicalKeyboardKey.home &&
+        (plainList || _query.text.isEmpty)) {
+      _moveToEdge(last: false);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.end && (plainList || _query.text.isEmpty)) {
+      _moveToEdge(last: true);
+      return KeyEventResult.handled;
+    }
     if (event is KeyDownEvent &&
         (key == LogicalKeyboardKey.enter ||
-            key == LogicalKeyboardKey.numpadEnter)) {
+            key == LogicalKeyboardKey.numpadEnter ||
+            (plainList && key == LogicalKeyboardKey.space))) {
       _chooseHighlighted();
       return KeyEventResult.handled;
     }
@@ -436,6 +512,7 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
                     size: CarbonFieldSize.small,
                     onChanged: (_) => setState(() {
                       _highlight = _firstEnabled(_entries());
+                      _hoverDriven = false;
                     }),
                     onSubmitted: (_) => _chooseHighlighted(),
                   ),
@@ -478,7 +555,10 @@ class _PickerPanelState<T> extends State<_PickerPanel<T>> {
       highlighted: i == _highlight,
       // The filter keeps focus and draws its own ring; a second ring on the
       // row would show two focused things at once.
-      ringOnHighlight: !_hasFilter,
+      ringOnHighlight: !_hasFilter && !_hoverDriven,
+      onHoverChange: (hovering) {
+        if (entry.row.enabled) _onRowHover(i, hovering);
+      },
       onPressed: () => _choose(entry),
     );
   }
@@ -490,6 +570,7 @@ class _PickerRowTile extends StatefulWidget {
     required this.row,
     required this.highlighted,
     required this.ringOnHighlight,
+    required this.onHoverChange,
     required this.onPressed,
   });
 
@@ -498,6 +579,7 @@ class _PickerRowTile extends StatefulWidget {
 
   /// Whether the highlight draws the focus ring, or only the hover fill.
   final bool ringOnHighlight;
+  final ValueChanged<bool> onHoverChange;
   final VoidCallback onPressed;
 
   @override
@@ -528,17 +610,20 @@ class _PickerRowTileState extends State<_PickerRowTile> {
     final tile = CarbonInteraction(
       focusNode: _node,
       onPressed: row.enabled ? widget.onPressed : null,
+      onHoverChange: widget.onHoverChange,
+      mouseCursor: row.enabled ? null : SystemMouseCursors.forbidden,
       selected: row.selected,
       label: row.label,
       hint: row.enabled ? null : row.disabledReason,
       tooltip: row.disabledReason,
       excludeChildSemantics: true,
       builder: (context, state, _) {
-        // CarbonMenu's item: resting rows are dimmed, the one under the
-        // pointer or the highlight is brightened over the hover fill, and the
-        // pick is marked by its check rather than a fill.
+        // CarbonMenu's item: resting rows are dimmed, the highlighted one is
+        // brightened over the hover fill, and the pick is marked by its check
+        // rather than a fill. Hover moves the highlight, so only one row is
+        // ever filled; a touch press never hovers, so it fills on its own.
         final emphasised =
-            row.enabled && (state.hovered || state.pressed || widget.highlighted);
+            row.enabled && (state.pressed || widget.highlighted);
         final fill = emphasised ? t.layerHover(level) : null;
         final foreground = !row.enabled
             ? t.colors.textDisabled

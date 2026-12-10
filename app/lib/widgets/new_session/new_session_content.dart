@@ -113,6 +113,7 @@ class NewSessionContent extends ConsumerWidget {
             },
             child: Focus(
               autofocus: true,
+              skipTraversal: true,
               child: ColoredBox(
                 color: t.colors.background,
                 child: LayoutBuilder(

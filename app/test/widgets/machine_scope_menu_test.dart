@@ -25,6 +25,7 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart'
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -351,6 +352,34 @@ void main() {
       expect(containerOf(tester).read(machineScopeProvider).excluded, {
         'beta',
       });
+    });
+
+    windowsTest('closing a pointer-opened menu returns focus to the trigger', (
+      tester,
+    ) async {
+      await pump(tester, machines: [alpha, beta]);
+      await openMenu(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+
+      final trigger = tester.widget<CarbonInteraction>(
+        find.byType(CarbonInteraction).first,
+      );
+      expect(trigger.focusNode, isNotNull);
+      expect(trigger.focusNode!.hasPrimaryFocus, isTrue);
+    });
+
+    windowsTest('the chevron turns half a turn instead of swapping glyphs', (
+      tester,
+    ) async {
+      await pump(tester, machines: [alpha, beta]);
+      final turning = find.descendant(
+        of: find.byType(MachineScopeButton),
+        matching: find.byType(AnimatedRotation),
+      );
+      expect(tester.widget<AnimatedRotation>(turning).turns, 0);
+      await openMenu(tester);
+      expect(tester.widget<AnimatedRotation>(turning).turns, 0.5);
     });
 
     windowsTest('Select all checks every machine', (tester) async {

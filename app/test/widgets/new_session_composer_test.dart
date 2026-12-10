@@ -2850,4 +2850,126 @@ void main() {
       );
     });
   });
+
+  group('hover and focus fixes', () {
+    void beginStart(ProviderContainer container) => container
+        .read(newSessionStartProgressProvider.notifier)
+        .begin(
+          phase: NewSessionStartPhase.activating,
+          targetId: _project.id,
+          targetName: _project.name,
+          deviceName: 'mac-studio',
+          agentLabel: 'Claude Code',
+          isolated: false,
+          title: 'fix the bug',
+        );
+
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(
+          tester.element(find.byType(NewSessionComposer)),
+        );
+
+    Future<void> pumpAt(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _host(overrides: _baseOverrides(target: _project)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the Own worktree disabled reason is in its semantics hint', (
+      tester,
+    ) async {
+      await pumpAt(tester, const Size(1400, 900));
+
+      final hinted = find.descendant(
+        of: find.byKey(const Key('new-session-worktree-chip')),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              (w.properties.hint?.startsWith('This machine can') ?? false),
+        ),
+      );
+      expect(hinted, findsOneWidget);
+    });
+
+    testWidgets('the agent brand mark dims while a start locks the trigger', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await pumpAt(tester, const Size(1400, 900));
+        final mark = find.descendant(
+          of: find.byKey(const Key('new-session-agent-selector')),
+          matching: find.byType(AbAgentMark),
+        );
+        final colors = CarbonTheme.of(tester.element(mark)).colors;
+        expect(tester.widget<AbAgentMark>(mark).color, colors.iconSecondary);
+
+        beginStart(containerOf(tester));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(tester.widget<AbAgentMark>(mark).color, colors.iconDisabled);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('focus stays on the key when Start turns into Stop', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await pumpAt(tester, const Size(1400, 900));
+        final send = find.byKey(const Key('new-session-send-button'));
+        FocusNode keyNode() => Focus.of(
+          tester.element(
+            find.descendant(of: send, matching: find.byType(CarbonIcon)).first,
+          ),
+        );
+
+        keyNode().requestFocus();
+        await tester.pump();
+        expect(keyNode().hasPrimaryFocus, isTrue);
+
+        beginStart(containerOf(tester));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(
+          find.byKey(const Key('new-session-stop-button')),
+          findsOneWidget,
+        );
+        expect(keyNode().hasPrimaryFocus, isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    for (final width in <double>[360, 411]) {
+      testWidgets('icon-only Attach leaves no dead gap before the agent '
+          'trigger at $width wide', (tester) async {
+        await pumpAt(tester, Size(width, 900));
+
+        final attachRight = tester
+            .getTopRight(find.byKey(const Key('new-session-attach-button')))
+            .dx;
+        final agentLeft = tester
+            .getTopLeft(find.byKey(const Key('new-session-agent-selector')))
+            .dx;
+        // The glyph-only Attach must not hold back a labelled button's share
+        // of the row from the agent trigger.
+        expect(
+          tester.getSize(find.byKey(const Key('new-session-agent-selector'))).width,
+          greaterThanOrEqualTo(width - 230),
+        );
+        expect(
+          agentLeft - attachRight,
+          lessThanOrEqualTo(CarbonSpacing.spacing03 + 1),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
 }

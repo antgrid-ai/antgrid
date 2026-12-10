@@ -45,6 +45,7 @@ class MobileScopeButton extends ConsumerWidget {
     final c = t.colors;
     return CarbonInteraction(
       onPressed: () => unawaited(showMachineScopeSheet(context)),
+      requestFocusOnTap: true,
       label: 'Machine scope: $label, $summary',
       excludeChildSemantics: true,
       builder: (context, state, _) => CarbonFocusRing(
@@ -229,10 +230,13 @@ class _LockedRow extends StatelessWidget {
         constraints: BoxConstraints(minHeight: t.minTarget),
         child: Row(
           children: [
-            // Matches the checkbox column of the rows above so names align.
-            const SizedBox(width: CarbonSpacing.spacing06),
-            const SizedBox(width: CarbonSpacing.spacing04),
-            CarbonIcon(CarbonIcons.locked, color: c.iconSecondary),
+            // The lock stands in for the checkbox: its 3px box inset, 16px
+            // indicator and 11px label gap, then the liveness-dot slot of the
+            // rows above, so names start at the same x.
+            const SizedBox(width: 3),
+            CarbonIcon(CarbonIcons.locked, size: 16, color: c.iconSecondary),
+            const SizedBox(width: 11),
+            const SizedBox(width: CarbonSpacing.spacing03),
             const SizedBox(width: CarbonSpacing.spacing04),
             Expanded(
               child: Column(

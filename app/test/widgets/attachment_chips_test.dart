@@ -121,4 +121,32 @@ void main() {
     );
     expect(find.byKey(kAttachmentProgressRuleKey), findsNothing);
   });
+
+  for (final density in CarbonDensity.values) {
+    testWidgets('an errored or copying chip keeps the remove button clear of '
+        'the outline and rule ($density)', (tester) async {
+      Future<(Rect, Rect)> rects(AttachmentChipData chip) async {
+        await tester.pumpWidget(_host([chip], density: density));
+        return (
+          tester.getRect(find.byType(AttachmentChips)),
+          tester.getRect(find.byType(CarbonButton)),
+        );
+      }
+
+      final (plainChip, plainButton) = await rects(
+        const AttachmentChipData(id: 'a', name: 'a', sizeLabel: '1 B'),
+      );
+      expect(plainButton.right, plainChip.right);
+
+      for (final chip in const [
+        AttachmentChipData(id: 'a', name: 'a', sizeLabel: '1 B', error: true),
+        AttachmentChipData(id: 'a', name: 'a', sizeLabel: '1 B', progress: 0.4),
+      ]) {
+        final (box, button) = await rects(chip);
+        expect(button.right, box.right - CarbonBorders.focus);
+        expect(button.bottom, lessThanOrEqualTo(box.bottom - CarbonBorders.focus));
+        expect(button.top, greaterThanOrEqualTo(box.top + CarbonBorders.focus));
+      }
+    });
+  }
 }

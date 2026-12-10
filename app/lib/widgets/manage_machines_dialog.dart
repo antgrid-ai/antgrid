@@ -57,6 +57,7 @@ class _MachineRow extends ConsumerWidget {
     // Captured before the confirm await: a confirmed Forget must still run if
     // this row was rebuilt away while the confirm was open.
     final container = ref.container;
+    final scope = FocusScope.of(context);
     final entry = ref
         .read(drawerEntriesProvider)
         .firstWhereOrNull((e) => e.machineUuid == machine.id);
@@ -77,6 +78,19 @@ class _MachineRow extends ConsumerWidget {
     await container
         .read(machineConnectionProvider.notifier)
         .forgetMachine(deviceId);
+    // The row, and the Forget button that had focus, are gone by the next
+    // frame; without a new target the keyboard user is dropped out of the
+    // dialog.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (scope.context?.mounted != true) return;
+      final focused = FocusManager.instance.primaryFocus;
+      if (focused != null &&
+          focused != scope &&
+          focused.ancestors.contains(scope)) {
+        return;
+      }
+      scope.requestFocus();
+    });
   }
 
   @override

@@ -17,6 +17,7 @@ class SidebarGroupByMenu extends ConsumerWidget {
     final label = pref == SidebarGroupBy.date ? 'By date' : 'By project';
     return CarbonMenuButton(
       kind: CarbonButtonKind.ghost,
+      neutral: true,
       size: CarbonButtonSize.extraSmall,
       label: label,
       triggerSemanticLabel: 'Group sessions: $label',

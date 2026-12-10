@@ -268,6 +268,43 @@ void main() {
       }
     });
 
+    testWidgets('a locked row names its machine where checkbox rows do', (
+      tester,
+    ) async {
+      await pump(tester, machines: [alpha, locked]);
+      await openSheet(tester);
+
+      final checked = tester.getTopLeft(
+        find.descendant(
+          of: find.byType(CarbonCheckbox),
+          matching: text('alpha-box'),
+        ),
+      );
+      final lockedName = tester.getTopLeft(text('locked-box'));
+      // Both rows start at the same left edge, so equal dx means aligned names.
+      expect(lockedName.dx, checked.dx);
+    });
+
+    testWidgets('closing the sheet returns focus to the button', (
+      tester,
+    ) async {
+      await pump(tester, machines: [alpha]);
+      await openSheet(tester);
+      Navigator.of(tester.element(find.byType(MachineScopeSheet))).pop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      final focused = FocusManager.instance.primaryFocus?.context;
+      expect(focused, isNotNull);
+      expect(
+        find.ancestor(
+          of: find.byElementPredicate((e) => e == focused),
+          matching: find.byType(MobileScopeButton),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('docks to the bottom edge at full width', (tester) async {
       await pump(tester, machines: [alpha]);
       await openSheet(tester);

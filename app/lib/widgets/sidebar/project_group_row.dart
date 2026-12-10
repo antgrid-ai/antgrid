@@ -191,9 +191,16 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
           ),
           if (configStatus?.configError ?? false) ...[
             const SizedBox(width: CarbonSpacing.spacing02),
-            DrawerConfigErrorMark(
-              key: ValueKey('drawer-error-dot-${localMember!.entryId}'),
-              message: configStatus!.configErrorMessage,
+            // The tooltip is the pointer's cue that the glyph acts on its own
+            // rather than toggling the row.
+            CarbonTooltip(
+              message: (configStatus!.configErrorMessage?.isNotEmpty ?? false)
+                  ? configStatus.configErrorMessage!
+                  : 'Config error',
+              child: DrawerConfigErrorMark(
+                key: ValueKey('drawer-error-dot-${localMember!.entryId}'),
+                message: configStatus.configErrorMessage,
+              ),
             ),
           ],
         ],

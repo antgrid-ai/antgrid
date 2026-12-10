@@ -113,6 +113,9 @@ class _WhereLinePickerState<T> extends State<WhereLinePicker<T>> {
     final trigger = CarbonInteraction(
       focusNode: _focus,
       onPressed: enabled ? _controller.toggle : null,
+      // The popup restores focus to whatever held it at open; without this a
+      // pointer open sends it back to the prompt rather than the trigger.
+      requestFocusOnTap: true,
       label: '${widget.field}: ${widget.label}',
       expanded: open,
       excludeChildSemantics: true,
@@ -122,7 +125,11 @@ class _WhereLinePickerState<T> extends State<WhereLinePicker<T>> {
           constraints: BoxConstraints(minHeight: t.minTarget),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: (state.hovered || open) && enabled
+              color: !enabled
+                  ? null
+                  : state.pressed
+                  ? t.layerActive(level)
+                  : (state.hovered || open)
                   ? t.layerHover(level)
                   : null,
             ),
@@ -134,7 +141,9 @@ class _WhereLinePickerState<T> extends State<WhereLinePicker<T>> {
                 widthFactor: 1,
                 heightFactor: 1,
                 child: DashedUnderline(
-                  color: t.borderStrong(1),
+                  color: enabled
+                      ? t.borderStrong(level)
+                      : t.colors.borderDisabled,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     spacing: CarbonSpacing.spacing03,
@@ -149,7 +158,18 @@ class _WhereLinePickerState<T> extends State<WhereLinePicker<T>> {
                           style: t.typography.code.copyWith(color: textColor),
                         ),
                       ),
-                      CarbonIcon(CarbonIcons.chevronDown, color: iconColor),
+                      AnimatedRotation(
+                        turns: open ? 0.5 : 0,
+                        duration: CarbonMotion.resolve(
+                          context,
+                          CarbonMotion.fast02,
+                        ),
+                        curve: CarbonMotion.standard,
+                        child: CarbonIcon(
+                          CarbonIcons.chevronDown,
+                          color: iconColor,
+                        ),
+                      ),
                     ],
                   ),
                 ),

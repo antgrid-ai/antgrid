@@ -607,4 +607,22 @@ void main() {
 
     expect(container.read(workbenchSurfaceProvider), WorkbenchSurface.workspace);
   });
+
+  testScreen('the Esc shortcut host is not a Tab stop', (tester) async {
+    await pump(tester, _layouts[2]);
+
+    final host = tester.widget<Focus>(
+      find
+          .descendant(
+            of: find.descendant(
+              of: find.byType(NewSessionContent),
+              matching: find.byType(CallbackShortcuts),
+            ).first,
+            matching: find.byWidgetPredicate((w) => w is Focus && w.autofocus),
+          )
+          .first,
+    );
+    expect(host.autofocus, isTrue);
+    expect(host.skipTraversal, isTrue);
+  });
 }

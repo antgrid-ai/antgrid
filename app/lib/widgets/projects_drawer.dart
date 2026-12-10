@@ -294,13 +294,38 @@ class _Body extends ConsumerWidget {
   }
 }
 
-class _SidebarList extends ConsumerWidget {
+class _SidebarList extends ConsumerStatefulWidget {
   const _SidebarList({required this.mode});
 
   final SidebarGroupBy mode;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_SidebarList> createState() => _SidebarListState();
+}
+
+class _SidebarListState extends ConsumerState<_SidebarList> {
+  bool _refreshing = false;
+
+  // Guarded here rather than relying on the button's busy state alone, so a
+  // second activation in the same frame cannot start another fetch.
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await refreshDrawer(ref);
+    } catch (error, stack) {
+      AbLog.error(
+        'ProjectsDrawer',
+        'drawer refresh failed',
+        fields: {'error': '$error', 'stack': '$stack'},
+      );
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     // The scope menu carries manual refresh but hides itself on a one-machine
     // account, which would leave a mouse user with no way to re-fetch; the
     // header then offers it instead.
@@ -324,17 +349,14 @@ class _SidebarList extends ConsumerWidget {
                   size: CarbonButtonSize.extraSmall,
                   icon: const CarbonIcon(CarbonIcons.renew),
                   semanticLabel: 'Refresh sessions',
-                  onPressed: () => detached(
-                    'ProjectsDrawer',
-                    'drawer refresh failed',
-                    () => refreshDrawer(ref),
-                  ),
+                  busy: _refreshing,
+                  onPressed: _refresh,
                 ),
               const SidebarGroupByMenu(),
             ],
           ),
         ),
-        SidebarSessionList(mode: mode),
+        SidebarSessionList(mode: widget.mode),
       ],
     );
   }

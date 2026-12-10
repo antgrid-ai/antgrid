@@ -174,6 +174,9 @@ class MachineScopeButton extends ConsumerStatefulWidget {
 
 class _MachineScopeButtonState extends ConsumerState<MachineScopeButton> {
   final CarbonPopupController _controller = CarbonPopupController();
+  // The popup restores focus to what had it when the menu opened, and a
+  // pointer press does not focus the trigger first, so name the target.
+  final FocusNode _triggerFocus = FocusNode(debugLabel: 'MachineScopeButton');
 
   @override
   void initState() {
@@ -186,6 +189,7 @@ class _MachineScopeButtonState extends ConsumerState<MachineScopeButton> {
     _controller
       ..removeListener(_onControllerChanged)
       ..dispose();
+    _triggerFocus.dispose();
     super.dispose();
   }
 
@@ -284,10 +288,12 @@ class _MachineScopeButtonState extends ConsumerState<MachineScopeButton> {
       ),
       child: CarbonMenu(
         controller: _controller,
+        restoreFocus: _triggerFocus,
         preferAbove: true,
         closeOnToggle: false,
         entries: entries,
         child: CarbonInteraction(
+          focusNode: _triggerFocus,
           onPressed: _controller.toggle,
           label:
               'Machine scope: $label, $summary'
@@ -350,9 +356,17 @@ class _MachineScopeButtonState extends ConsumerState<MachineScopeButton> {
                         ),
                         const SizedBox(width: CarbonSpacing.spacing02),
                       ],
-                      CarbonIcon(
-                        open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-                        color: c.iconSecondary,
+                      AnimatedRotation(
+                        turns: open ? 0.5 : 0,
+                        duration: CarbonMotion.resolve(
+                          context,
+                          CarbonMotion.fast02,
+                        ),
+                        curve: CarbonMotion.standard,
+                        child: CarbonIcon(
+                          CarbonIcons.chevronDown,
+                          color: c.iconSecondary,
+                        ),
                       ),
                     ],
                   ),

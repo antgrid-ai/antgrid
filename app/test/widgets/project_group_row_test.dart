@@ -214,6 +214,14 @@ void main() {
         findsWidgets,
       );
 
+      expect(
+        find.ancestor(
+          of: find.byType(DrawerConfigErrorMark),
+          matching: find.byType(CarbonTooltip),
+        ),
+        findsOneWidget,
+      );
+
       await tester.tap(find.byType(DrawerConfigErrorMark));
       await tester.pump();
       expect(find.text('bad yaml'), findsOneWidget);

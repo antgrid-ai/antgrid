@@ -27,6 +27,7 @@ class _RecordingConnections extends MachineConnectionNotifier {
   @override
   Future<void> forgetMachine(String agentDeviceIdOrUuid) async {
     forgotten.add(agentDeviceIdOrUuid);
+    ref.invalidate(machineDirectoryProvider);
   }
 }
 
@@ -96,7 +97,12 @@ void main() {
       ProviderScope(
         overrides: [
           ...stores.overrides,
-          machineDirectoryProvider.overrideWithValue(machines),
+          machineDirectoryProvider.overrideWith(
+            (_) => [
+              for (final m in machines)
+                if (!connections.forgotten.contains(m.id)) m,
+            ],
+          ),
           drawerEntriesProvider.overrideWithValue([
             _remote('beta', 'Beta'),
             _remote('gamma', 'Gamma'),
@@ -165,6 +171,34 @@ void main() {
     await settle(tester);
 
     expect(connections.forgotten, ['gamma']);
+  });
+
+  windowsTest('focus lands on a surviving control after Forget', (
+    tester,
+  ) async {
+    await openDialog(tester);
+    // Keyboard-style: the Forget button holds focus when the confirm opens, so
+    // the confirm hands focus back to a button that is about to disappear.
+    Focus.of(tester.element(forgetButton('Gamma'))).requestFocus();
+    await tester.pump();
+    await tester.tap(forgetButton('Gamma'));
+    await settle(tester);
+    await tester.tap(find.text('Forget').last);
+    await settle(tester);
+
+    expect(forgetButton('Gamma'), findsNothing);
+    final focused = FocusManager.instance.primaryFocus;
+    expect(focused, isNotNull);
+    expect(focused!.context, isNotNull);
+    // A scope holding focus itself means no control has it.
+    expect(focused, isNot(isA<FocusScopeNode>()));
+    expect(
+      find.descendant(
+        of: find.byType(CarbonModal),
+        matching: find.byElementPredicate((e) => e == focused.context),
+      ),
+      findsOneWidget,
+    );
   });
 
   windowsTest('cancelling the confirm forgets nothing', (tester) async {

@@ -223,6 +223,33 @@ void main() {
     expect(find.text('Session old2'), findsOneWidget);
   });
 
+  testWidgets('the Older label brightens under the pointer', (tester) async {
+    await pumpList(
+      tester,
+      overrides(
+        rows: [_row('a'), _row('old1', lastUsedAt: _at(daysAgo: 30))],
+      ),
+    );
+    Color? colorOf() => tester.widget<Text>(find.text('Older')).style?.color;
+    final colors = CarbonTheme.of(tester.element(find.text('Older'))).colors;
+    expect(colorOf(), colors.textSecondary);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('Older')));
+    await tester.pump();
+    expect(colorOf(), colors.textPrimary);
+  });
+
+  testWidgets('the group-by trigger is a neutral picker', (tester) async {
+    await pumpList(tester, overrides(rows: [_row('a')]));
+    expect(
+      tester.widget<CarbonMenuButton>(find.byType(CarbonMenuButton)).neutral,
+      isTrue,
+    );
+  });
+
   testWidgets('a machine tag appears only for a project on several machines', (
     tester,
   ) async {

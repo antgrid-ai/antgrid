@@ -197,6 +197,117 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  DashedUnderlinePainter rule(WidgetTester tester) => tester
+      .widgetList<CustomPaint>(
+        find.descendant(
+          of: find.byType(WhereLinePicker<String>),
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is CustomPaint && w.foregroundPainter is DashedUnderlinePainter,
+          ),
+        ),
+      )
+      .single
+      .foregroundPainter! as DashedUnderlinePainter;
+
+  testWidgets('the rule uses the current layer, and the disabled colour when frozen', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        picker: (p, o) => CarbonLayer(level: 2, child: _picker(p, o)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final t = CarbonTheme.of(tester.element(find.byType(WhereLinePicker<String>)));
+    expect(rule(tester).color, t.borderStrong(2));
+
+    await tester.pumpWidget(
+      _host(
+        picker: (p, o) =>
+            CarbonLayer(level: 2, child: _picker(p, o, enabled: false)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(rule(tester).color, t.colors.borderDisabled);
+  });
+
+  testWidgets('the chevron turns half a revolution while open', (tester) async {
+    await tester.pumpWidget(_host(picker: (p, o) => _picker(p, o)));
+    await tester.pumpAndSettle();
+    AnimatedRotation chevron() => tester.widget<AnimatedRotation>(
+      find.descendant(
+        of: find.byType(WhereLinePicker<String>),
+        matching: find.byType(AnimatedRotation),
+      ),
+    );
+    expect(chevron().turns, 0);
+
+    await tester.tap(find.byType(WhereLinePicker<String>));
+    await tester.pumpAndSettle();
+    expect(chevron().turns, 0.5);
+  });
+
+  testWidgets('a pressed trigger fills with the active layer colour', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        picker: (p, o) => CarbonLayer(level: 2, child: _picker(p, o)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final t = CarbonTheme.of(tester.element(find.byType(WhereLinePicker<String>)));
+
+    Color? fill() => tester
+        .widgetList<DecoratedBox>(
+          find.descendant(
+            of: find.byType(WhereLinePicker<String>),
+            matching: find.byType(DecoratedBox),
+          ),
+        )
+        .map((d) => d.decoration)
+        .whereType<BoxDecoration>()
+        .map((d) => d.color)
+        .whereType<Color>()
+        .firstOrNull;
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(WhereLinePicker<String>)),
+    );
+    await tester.pump();
+    expect(fill(), t.layerActive(2));
+    await gesture.up();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('focus returns to the trigger after a pointer open and a pick', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        picker: (p, o) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(width: 200, child: TextField(autofocus: true)),
+            _picker(p, o),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(WhereLinePicker<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('beta'));
+    await tester.pumpAndSettle();
+
+    expect(
+      FocusManager.instance.primaryFocus?.debugLabel,
+      'Where line picker',
+    );
+  });
+
   for (final density in CarbonDensity.values) {
     testWidgets('${density.name}: the trigger is at least one target tall', (
       tester,

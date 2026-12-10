@@ -1,6 +1,8 @@
 // The drawer as a whole: what the demo hides, how a single-machine desktop
 // still refreshes, the empty state per platform, and that opening the
 // Scheduler dismisses a phone drawer.
+import 'dart:async';
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -140,6 +142,46 @@ void main() {
       await tester.tap(_button('Refresh sessions'));
       await tester.pumpAndSettle();
       expect(fetches, greaterThan(before));
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  testWidgets('the header refresh goes busy while the fetch is in flight and '
+      'ignores repeat clicks', (tester) async {
+    await _onPlatform(TargetPlatform.windows, () async {
+      var fetches = 0;
+      final gate = Completer<List<InventoryAgent>>();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            ...stores.overrides,
+            accountAgentsProvider.overrideWith((_) {
+              fetches++;
+              return fetches == 1
+                  ? Future.value(<InventoryAgent>[])
+                  : gate.future;
+            }),
+            currentUserProvider.overrideWith((_) async => null),
+          ],
+          child: const MaterialApp(home: Scaffold(body: ProjectsDrawer())),
+        ),
+      );
+      await tester.pumpAndSettle();
+      bool busy() =>
+          tester.widget<CarbonButton>(_button('Refresh sessions')).busy;
+      expect(busy(), isFalse);
+
+      await tester.tap(_button('Refresh sessions'));
+      await tester.pump();
+      expect(busy(), isTrue);
+      final during = fetches;
+      await tester.tap(_button('Refresh sessions'), warnIfMissed: false);
+      await tester.pump();
+      expect(fetches, during);
+
+      gate.complete(<InventoryAgent>[]);
+      await tester.pumpAndSettle();
+      expect(busy(), isFalse);
       await tester.pumpWidget(const SizedBox());
     });
   });

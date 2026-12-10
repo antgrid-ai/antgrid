@@ -212,6 +212,9 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
   late final FocusNode _promptFocus;
   bool _promptFocused = false;
   bool _restorePromptFocus = false;
+  // Scope node of the Start/Stop slot; it never takes focus itself.
+  final FocusNode _sendSlotFocus = FocusNode(debugLabel: 'new-session-send');
+  ({bool stop, bool labelled})? _sendSwap;
   late final _FilePasteAction _pasteAction;
 
   @override
@@ -245,6 +248,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     _promptFocus.onKeyEvent = null;
     _promptFocus.removeListener(_onPromptFocusChanged);
     _promptFocus.dispose();
+    _sendSlotFocus.dispose();
     _prompt.dispose();
     super.dispose();
   }
@@ -751,6 +755,8 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       onFiles: _addFiles,
       child: CarbonComposerFrame(
       focusNode: _promptFocus,
+      // The Custom agent's prompt cannot take input, so the frame offers none.
+      enabled: !isCustom,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -988,6 +994,31 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                       showTrailingSlot &&
                       slotMax >=
                           (starting ? _statusLineMinWidth : _enterHintMinWidth);
+                  // Attach keeps its label only while half of the room the
+                  // agent trigger shares with it holds the label, so it never
+                  // squeezes the mode trigger or the phase line.
+                  final attachLabelled =
+                      showAttach &&
+                      !isMobilePlatform &&
+                      (width -
+                                      sendWidth -
+                                      leftFloor -
+                                      (slotVisible ? slotMax : 0)) /
+                                  2 +
+                              glyph >=
+                          _attachLabelledWidth(context, t);
+                  final sendSwap = (
+                    stop: progress != null && progress.isCancellable,
+                    labelled: labelledSend,
+                  );
+                  // A swap remounts the key, which drops the focus it held;
+                  // build still sees the old tree, so this is the one moment
+                  // that knows whether focus has to be handed to the new key.
+                  if (sendSwap != _sendSwap) {
+                    final hadFocus = _sendSlotFocus.hasFocus;
+                    _sendSwap = sendSwap;
+                    if (hadFocus) _restoreSendFocusAfterFrame();
+                  }
                   final slot = KeyedSubtree(
                     key: const Key('new-session-trailing-slot'),
                     child: _SlotFade(
@@ -1019,39 +1050,31 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                         child: Row(
                           children: [
                             if (showAttach) ...[
-                              // Shares the free room with the agent trigger
-                              // and keeps its label only while its half of
-                              // that room holds it, so it never squeezes the
-                              // mode trigger or the phase line.
-                              Flexible(
-                                child: LayoutBuilder(
-                                  builder: (context, room) =>
-                                      !isMobilePlatform &&
-                                          room.maxWidth >=
-                                              _attachLabelledWidth(context, t)
-                                      ? CarbonButton(
-                                          key: const Key(
-                                            'new-session-attach-button',
-                                          ),
-                                          label: 'Attach files',
-                                          kind: CarbonButtonKind.ghost,
-                                          leading: const CarbonIcon(
-                                            CarbonIcons.attachment,
-                                          ),
-                                          onPressed: _pickFiles,
-                                        )
-                                      : CarbonButton.iconOnly(
-                                          key: const Key(
-                                            'new-session-attach-button',
-                                          ),
-                                          icon: const CarbonIcon(
-                                            CarbonIcons.attachment,
-                                          ),
-                                          semanticLabel: 'Attach files',
-                                          onPressed: _pickFiles,
-                                        ),
+                              // Flexible only in its labelled form: a loose
+                              // Flexible keeps its whole share even when the
+                              // glyph uses a sliver of it, which would starve
+                              // the agent trigger into scaling down.
+                              if (attachLabelled)
+                                Flexible(
+                                  child: CarbonButton(
+                                    key: const Key('new-session-attach-button'),
+                                    label: 'Attach files',
+                                    kind: CarbonButtonKind.ghost,
+                                    leading: const CarbonIcon(
+                                      CarbonIcons.attachment,
+                                    ),
+                                    onPressed: _pickFiles,
+                                  ),
+                                )
+                              else
+                                CarbonButton.iconOnly(
+                                  key: const Key('new-session-attach-button'),
+                                  icon: const CarbonIcon(
+                                    CarbonIcons.attachment,
+                                  ),
+                                  semanticLabel: 'Attach files',
+                                  onPressed: _pickFiles,
                                 ),
-                              ),
                               gap,
                             ],
                             // The only flexible child of this cluster, so it
@@ -1111,31 +1134,40 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                       // Stop is the same key in the same slot, so the send
                       // affordance keeps its test key across both; the outer
                       // key is what tells the two variants apart.
-                      if (progress != null && progress.isCancellable)
-                        KeyedSubtree(
-                          key: const Key('new-session-stop-button'),
-                          child: CarbonComposerStopKey(
-                            buttonKey: const Key('new-session-send-button'),
-                            label: labelledSend ? 'Stop' : null,
-                            semanticLabel: 'Stop starting session',
-                            onPressed: () => ref
-                                .read(newSessionStartProgressProvider.notifier)
-                                .requestCancel(),
-                          ),
-                        )
-                      else
-                        CarbonComposerSendKey(
-                          buttonKey: const Key('new-session-send-button'),
-                          label: labelledSend ? 'Start' : null,
-                          semanticLabel: 'Start session',
-                          busy: starting,
-                          // Kept live while busy so the key keeps its
-                          // primary fill — working, not off; `busy` swallows
-                          // the press.
-                          onPressed: canSend
-                              ? _onSendPressed
-                              : (starting ? _noop : null),
-                        ),
+                      Focus(
+                        focusNode: _sendSlotFocus,
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        child: sendSwap.stop
+                            ? KeyedSubtree(
+                                key: const Key('new-session-stop-button'),
+                                child: CarbonComposerStopKey(
+                                  buttonKey: const Key(
+                                    'new-session-send-button',
+                                  ),
+                                  label: labelledSend ? 'Stop' : null,
+                                  semanticLabel: 'Stop starting session',
+                                  onPressed: () => ref
+                                      .read(
+                                        newSessionStartProgressProvider
+                                            .notifier,
+                                      )
+                                      .requestCancel(),
+                                ),
+                              )
+                            : CarbonComposerSendKey(
+                                buttonKey: const Key('new-session-send-button'),
+                                label: labelledSend ? 'Start' : null,
+                                semanticLabel: 'Start session',
+                                busy: starting,
+                                // Kept live while busy so the key keeps its
+                                // primary fill — working, not off; `busy`
+                                // swallows the press.
+                                onPressed: canSend
+                                    ? _onSendPressed
+                                    : (starting ? _noop : null),
+                              ),
+                      ),
                     ],
                   );
                 },
@@ -1146,6 +1178,18 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       ),
       ),
     );
+  }
+
+  void _restoreSendFocusAfterFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _sendSlotFocus.hasFocus) return;
+      for (final node in _sendSlotFocus.traversalDescendants) {
+        if (node.canRequestFocus) {
+          node.requestFocus();
+          return;
+        }
+      }
+    });
   }
 
   void _onSendPressed() {
@@ -1408,15 +1452,21 @@ class _IsolationChip extends ConsumerWidget {
           key: const Key('new-session-worktree-chip'),
           child: CarbonTooltip(
             message: reason,
-            child: CarbonCheckbox(
-              value: isolated,
-              labelText: showWord ? _isolationWord : null,
-              semanticLabel: showWord ? null : _isolationWord,
-              onChanged: enabled && ready
-                  ? (next) => ref
-                        .read(newSessionIsolatedProvider.notifier)
-                        .set(next ?? false)
-                  : null,
+            // A disabled checkbox leaves the focus order, so the tooltip never
+            // shows for a keyboard or screen-reader user; the reason rides the
+            // semantics hint instead.
+            child: Semantics(
+              hint: enabled && ready ? null : reason,
+              child: CarbonCheckbox(
+                value: isolated,
+                labelText: showWord ? _isolationWord : null,
+                semanticLabel: showWord ? null : _isolationWord,
+                onChanged: enabled && ready
+                    ? (next) => ref
+                          .read(newSessionIsolatedProvider.notifier)
+                          .set(next ?? false)
+                    : null,
+              ),
             ),
           ),
         );
@@ -1565,7 +1615,7 @@ class _AgentSelector extends ConsumerWidget {
           toolKey: toolKey,
           label: label,
           size: t.iconSize,
-          color: t.colors.iconSecondary,
+          color: enabled ? t.colors.iconSecondary : t.colors.iconDisabled,
         ),
         CustomAgent() => null,
       },

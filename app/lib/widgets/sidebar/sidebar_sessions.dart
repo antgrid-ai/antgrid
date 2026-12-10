@@ -288,12 +288,14 @@ class _OlderToggle extends StatelessWidget {
                     expanded
                         ? CarbonIcons.chevronDown
                         : CarbonIcons.chevronRight,
-                    color: c.iconSecondary,
+                    color: state.hovered ? c.iconPrimary : c.iconSecondary,
                   ),
                   const SizedBox(width: CarbonSpacing.spacing02),
                   Text(
                     'Older',
-                    style: t.typography.label.copyWith(color: c.textSecondary),
+                    style: t.typography.label.copyWith(
+                      color: state.hovered ? c.textPrimary : c.textSecondary,
+                    ),
                   ),
                   const SizedBox(width: CarbonSpacing.spacing03),
                   Text(

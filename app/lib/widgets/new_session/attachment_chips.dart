@@ -195,23 +195,33 @@ class _AttachmentChipState extends State<_AttachmentChip> {
       ),
     );
 
+    final strokeInset =
+        data.error || progress != null ? CarbonBorders.focus : 0.0;
+
     return Stack(
         children: [
           Positioned.fill(child: ColoredBox(color: theme.layer(level))),
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: theme.isTouch ? theme.minTarget : _kCompactItemHeight,
-            ),
-            child: Row(
-              children: [
-                Expanded(child: row),
-                if (widget.removable)
-                  CarbonButton.iconOnly(
-                    icon: const CarbonIcon(CarbonIcons.close),
-                    semanticLabel: 'Remove ${data.name}',
-                    onPressed: widget.onRemove,
-                  ),
-              ],
+          // Inset by the stroke width so the remove button's focus ring is
+          // drawn clear of the error outline and progress rule painted above.
+          Padding(
+            padding: EdgeInsets.all(strokeInset),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight:
+                    (theme.isTouch ? theme.minTarget : _kCompactItemHeight) -
+                    2 * strokeInset,
+              ),
+              child: Row(
+                children: [
+                  Expanded(child: row),
+                  if (widget.removable)
+                    CarbonButton.iconOnly(
+                      icon: const CarbonIcon(CarbonIcons.close),
+                      semanticLabel: 'Remove ${data.name}',
+                      onPressed: widget.onRemove,
+                    ),
+                ],
+              ),
             ),
           ),
           if (progress != null)

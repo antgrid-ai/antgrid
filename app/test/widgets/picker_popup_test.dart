@@ -2,6 +2,8 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/widgets/picker_popup.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -126,11 +128,10 @@ void main() {
     final h = await _pump(tester);
     await _open(tester, h);
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    // Alpha -> Beta -> (Gamma skipped) Delta.
+    // Opens on Beta (the pick); Gamma is skipped on the way to Delta.
     expect(h.selected, ['delta']);
     expect(h.controller.isOpen, isFalse);
   });
@@ -182,5 +183,91 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('Loading…'), findsOneWidget);
     expect(find.text('Could not load'), findsOneWidget);
+  });
+
+  Finder rowFill(String label) => find.ancestor(
+    of: find.text(label),
+    matching: find.byWidgetPredicate(
+      (w) =>
+        w is DecoratedBox &&
+        (w.decoration as BoxDecoration).color != null &&
+        (w.decoration as BoxDecoration).boxShadow == null,
+    ),
+  );
+
+  testWidgets('opens with the selected row highlighted', (tester) async {
+    final h = await _pump(tester);
+    await _open(tester, h);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(h.selected, ['beta']);
+  });
+
+  testWidgets('hover moves the highlight so only one row is filled', (
+    tester,
+  ) async {
+    final h = await _pump(tester);
+    await _open(tester, h);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('Delta')));
+    await tester.pump();
+    expect(rowFill('Delta'), findsWidgets);
+    expect(rowFill('Beta'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(h.selected, ['delta']);
+  });
+
+  testWidgets('a pointer press fills the row before it is chosen', (
+    tester,
+  ) async {
+    final h = await _pump(tester);
+    await _open(tester, h);
+    final touch = await tester.startGesture(tester.getCenter(find.text('Alpha')));
+    await tester.pump();
+    expect(rowFill('Alpha'), findsWidgets);
+    await touch.cancel();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('Tab closes the popup', (tester) async {
+    final h = await _pump(tester);
+    await _open(tester, h);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(h.controller.isOpen, isFalse);
+    expect(h.selected, isEmpty);
+  });
+
+  testWidgets('no-filter list: Space chooses, Home/End and wrap navigate', (
+    tester,
+  ) async {
+    final h = await _pump(tester, filterPlaceholder: null);
+    await _open(tester, h);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    // Home is Alpha; Up wraps to the footer row.
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(h.footer, ['open']);
+    expect(h.selected, isEmpty);
+  });
+
+  testWidgets('disabled rows show the forbidden cursor', (tester) async {
+    final h = await _pump(tester);
+    await _open(tester, h);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(tester.getCenter(find.text('Gamma')));
+    await tester.pump();
+    expect(
+      RendererBinding.instance.mouseTracker.debugDeviceActiveCursor(1),
+      SystemMouseCursors.forbidden,
+    );
   });
 }

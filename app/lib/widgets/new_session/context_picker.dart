@@ -86,7 +86,14 @@ class ContextPicker extends StatelessWidget {
     final hasLeading = icon != null || mark != null;
     final glyph = icon == null
         ? null
-        : CarbonIcon(icon, color: attention ? t.colors.iconInteractive : null);
+        : CarbonIcon(
+            icon,
+            color: !enabled
+                ? t.colors.iconDisabled
+                : attention
+                ? t.colors.iconInteractive
+                : null,
+          );
 
     Widget full({bool withMark = true}) => CarbonMenuButton(
       label: label,
