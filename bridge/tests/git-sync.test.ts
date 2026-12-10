@@ -129,6 +129,40 @@ describe("readSyncState", () => {
     expect(state.hasRemote).toBe(true);
   });
 
+  it("reports head as the sha HEAD resolves to", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await commit(work, "two");
+
+    const state = await readSyncState(work);
+    expect(state.head).toBe(await capture(work, ["rev-parse", "HEAD"]));
+    expect(state.head).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(state.branch).toBe("main");
+  });
+
+  // An unborn HEAD fails `rev-parse` outright, so both halves of the combined
+  // read come back null; it must not be mistaken for a detached HEAD with a sha.
+  it("reports an unborn repository with null head and null branch", async () => {
+    const empty = join(dir, "empty");
+    await run(dir, ["init", "-b", "main", empty]);
+
+    const state = await readSyncState(empty);
+    expect(state.head).toBeNull();
+    expect(state.branch).toBeNull();
+    expect(state.hasRemote).toBe(false);
+    expect(state.hasUpstream).toBe(false);
+  });
+
+  it("keeps head on a detached HEAD while branch is null", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await commit(work, "two");
+    const target = await capture(work, ["rev-parse", "HEAD~1"]);
+    await run(work, ["checkout", "--detach", target]);
+
+    const state = await readSyncState(work);
+    expect(state.branch).toBeNull();
+    expect(state.head).toBe(target);
+  });
+
   // `readSyncState` skips the `rev-list --left-right --count` entirely when no
   // `branch.<n>.remote` is configured — the shape it produces has to stay the
   // one that arm's exit-128 produced, and the skip must not swallow the

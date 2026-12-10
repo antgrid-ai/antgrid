@@ -53,9 +53,11 @@ export interface GitSyncState {
   behind: number;
   hasUpstream: boolean;
   hasRemote: boolean;
+  /** Full sha of HEAD; null when unborn. Present when detached too. */
+  head: string | null;
   /** Whether this branch's `remote`/`remoteBranch` came from real tracking
-   *  config rather than the same-name-on-origin fallback. Bridge-internal: it
-   *  is what lets [fetchRemote]'s caller skip a pass that could only bail, and
+   *  config rather than the same-name-on-origin fallback. Bridge-internal: a
+   *  background fetch is requested only for a tracked branch, and
    *  `sendGitSyncState` enumerates the wire fields explicitly so it never
    *  reaches the app. */
   tracked: boolean;
@@ -69,6 +71,7 @@ export const EMPTY_SYNC_STATE: GitSyncState = {
   behind: 0,
   hasUpstream: false,
   hasRemote: false,
+  head: null,
   tracked: false,
 };
 
@@ -168,22 +171,32 @@ async function currentBranch(cwd: string): Promise<string | null> {
  * and that path uses [checkBranchAgainstRemote].
  */
 export async function readSyncState(cwd: string): Promise<GitSyncState> {
-  const branch = await currentBranch(cwd);
+  // One spawn for both: options apply only to the arguments after them, so this
+  // prints the sha, then the abbreviated name. An unborn HEAD fails the whole
+  // command and leaves both null — the same answer `currentBranch` gives.
+  const r = await runGitRemote(cwd, ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"]);
+  const [shaLine, nameLine] = r.exitCode === 0 ? r.stdout.trim().split(/\r?\n/) : [];
+  const head = shaLine?.trim() || null;
+  const name = nameLine?.trim();
+  // The literal "HEAD" is what a detached HEAD abbreviates to — see [currentBranch].
+  const branch = name && name !== "HEAD" ? name : null;
   if (!branch) {
     // A detached HEAD still has remotes; reporting `hasRemote` lets the app say
     // "detached" rather than "no remote", which is a different fix.
     const remotes = await runGitRemote(cwd, ["remote"]);
     return {
       ...EMPTY_SYNC_STATE,
+      head,
       hasRemote: remotes.exitCode === 0 && remotes.stdout.trim().length > 0,
     };
   }
 
   const target = await resolvePushTarget(cwd, branch);
-  if (!target) return { ...EMPTY_SYNC_STATE, branch };
+  if (!target) return { ...EMPTY_SYNC_STATE, branch, head };
 
   const base = {
     branch,
+    head,
     remote: target.remote,
     remoteBranch: target.remoteBranch,
     hasRemote: true,
@@ -216,33 +229,6 @@ export async function readSyncState(cwd: string): Promise<GitSyncState> {
     return { ...base, ahead: 0, behind: 0, hasUpstream: false };
   }
   return { ...base, ahead, behind, hasUpstream: true };
-}
-
-// Runs unattended on a timer, not behind a user's tap — a slow or dark remote
-// must give up quietly rather than hold the checkout runtime the way a
-// pressed Push/Pull is allowed to.
-const AUTOFETCH_TIMEOUT_MS = 20_000;
-
-/**
- * Background, read-only `git fetch` for the tracked branch alone — updates
- * `refs/remotes` so the next [readSyncState] sees a commit someone else
- * pushed, without the user having to press Pull first. This is the periodic
- * counterpart to [readSyncState]'s "as fresh as the last fetch" contract: it
- * IS what keeps that fetch recent. Best-effort and silent on any failure (no
- * remote, no upstream, offline, auth) — there is no user action to report a
- * failure back to, only the counts this refreshes for.
- */
-export async function fetchRemote(cwd: string): Promise<boolean> {
-  const branch = await currentBranch(cwd);
-  if (!branch) return false;
-  const target = await resolvePushTarget(cwd, branch);
-  if (!target?.tracked) return false;
-  const res = await runGitRemote(
-    cwd,
-    ["fetch", target.remote, target.remoteBranch],
-    AUTOFETCH_TIMEOUT_MS,
-  );
-  return res.exitCode === 0;
 }
 
 function fail(

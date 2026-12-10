@@ -2,8 +2,10 @@
 // StreamTransport branch: a project's native stream re-binding must
 // re-declare BOTH halves of focus — client:focus-state (paused) via
 // MessageRouter.resyncFocusState, and the named session via
-// SessionsService.resyncFocus — and a stream drop must fail pending replies
-// immediately rather than waiting out their own timers. It also pins
+// SessionsService.resyncFocus — preceded by the view lease, without which the
+// bridge reads a bare focus as an older app's — and a stream drop must fail
+// pending replies immediately rather than waiting out their own timers. It
+// also pins
 // _projectStreamLost: a FileService's in-flight git request must be re-issued
 // on the reopen that follows a drop (whether the drop was this project's own
 // stream ending, or the whole machine session going down), but never on the
@@ -227,6 +229,7 @@ void main() {
         addTearDown(session.close);
 
         // Name a focused session so resyncFocus has something to restate.
+        session.setViewLease((checkoutId: 'main', gitTab: false));
         session.sessionsService.focus('sess-1');
         await Future<void>.delayed(Duration.zero);
 
@@ -301,6 +304,17 @@ void main() {
               'resyncFocus must re-declare the named session on the fresh '
               'stream, or the bridge re-arms read tracking with no name and '
               'paints an unread dot on the session the user is looking at',
+        );
+        final types = secondStream.sent.map((m) => m['type']).toList();
+        final firstLease = types.indexOf('client:view-state');
+        expect(firstLease, isNonNegative);
+        expect(
+          firstLease,
+          lessThan(types.indexOf('session:focus')),
+          reason:
+              'the stream close wiped the lease on the bridge, which reads a '
+              'focus from a client with no lease as an older app showing that '
+              'checkout',
         );
 
         // Marked back up: a tracked reply now resolves normally again.

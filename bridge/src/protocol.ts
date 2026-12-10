@@ -566,6 +566,10 @@ const GitSyncStateMessage = BaseMessage.extend({
   behind: z.number().int().nonnegative(),
   hasUpstream: z.boolean(),
   hasRemote: z.boolean(),
+  /** Full sha of HEAD (null when unborn). The app reloads history when it
+   *  moves, which is how a commit made anywhere — terminal, agent, pull —
+   *  reaches the history list. Optional: older bridges omit it. */
+  head: z.string().nullable().optional(),
   /** Present only when a probe actually reached the remote; the same wire
    *  strings [BranchRemoteState] already uses. Absent means the counts are
    *  local-only — as fresh as the last fetch, which is what the up/down
@@ -2093,6 +2097,20 @@ const ClientFocusStateMessage = BaseMessage.extend({
   paused: z.boolean(),
 });
 
+/** This client's view lease for the project: the checkout it shows (null =
+ *  none) and whether the Git tab is the visible view. Replaces the sender's
+ *  previous lease. Background git — status polling, reads on watcher and
+ *  agent events, fetch — runs only for leased checkouts, and fetch only under
+ *  `gitTab`; an unleased checkout's watchers only mark it for a read when it
+ *  is next shown.
+ *  Deliberately NOT CheckoutScoped: it may name no checkout, and must not
+ *  prepare a runtime or be refused as UNKNOWN_CHECKOUT. */
+export const ClientViewStateMessage = BaseMessage.extend({
+  type: z.literal("client:view-state"),
+  checkoutId: z.string().max(256).nullable(),
+  gitTab: z.boolean(),
+});
+
 // The frame display protocol. These eight
 // envelopes are declared HERE, as literal source text, rather than imported from
 // terminal-frames/protocol.ts: checkout-protocol-contract.test.ts scrapes this
@@ -2750,6 +2768,7 @@ export const AbMessageSchema = z.discriminatedUnion("type", [
   SessionResultMessage,
   SessionUpdatedMessage,
   ClientFocusStateMessage,
+  ClientViewStateMessage,
   TerminalSubscribeMessage,
   TerminalSubscribedMessage,
   TerminalFrameMessage,
@@ -2926,6 +2945,7 @@ export type SessionFocus = z.infer<typeof SessionFocusMessage>;
 export type SessionResult = z.infer<typeof SessionResultMessage>;
 export type SessionUpdated = z.infer<typeof SessionUpdatedMessage>;
 export type ClientFocusState = z.infer<typeof ClientFocusStateMessage>;
+export type ClientViewState = z.infer<typeof ClientViewStateMessage>;
 // The wire types for the frame display protocol. This file is their single
 // home — the same eight names are also exported from terminal-frames/protocol.ts
 // (whose envelopes predate registration and lack CheckoutScoped's `main`
@@ -3175,7 +3195,7 @@ const KNOWN_TYPES = new Set<string>([
   "session:rename", "session:archive", "session:unarchive",
   "session:delete", "session:set-mode", "session:restart", "session:setup", "session:focus",
   "session:result", "session:updated",
-  "client:focus-state",
+  "client:focus-state", "client:view-state",
   "terminal:subscribe", "terminal:subscribed", "terminal:frame", "terminal:ack",
   "terminal:unsubscribe", "terminal:history:request", "terminal:history:page", "terminal:display:status",
   "file:tree:unchanged",

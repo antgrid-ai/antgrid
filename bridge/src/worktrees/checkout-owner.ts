@@ -59,12 +59,15 @@ export function readCheckoutOwner(dir: string): CheckoutOwner {
  * that no longer exists cannot be resolved, and falls back to the lexical form
  * on both sides alike. */
 export function sameRepository(a: string, b: string): boolean {
-  const fold = (path: string) => {
-    let normalized: string;
-    try { normalized = realpathSync.native(path); } catch { normalized = resolve(path); }
-    return process.platform === "win32" || process.platform === "darwin"
-      ? normalized.toLowerCase()
-      : normalized;
-  };
-  return fold(a) === fold(b);
+  return repositoryKey(a) === repositoryKey(b);
+}
+
+/** The one spelling of a repository path that `sameRepository` compares, for
+ *  use as a map key. */
+export function repositoryKey(path: string): string {
+  let normalized: string;
+  try { normalized = realpathSync.native(path); } catch { normalized = resolve(path); }
+  return process.platform === "win32" || process.platform === "darwin"
+    ? normalized.toLowerCase()
+    : normalized;
 }

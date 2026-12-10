@@ -104,6 +104,7 @@ import { SchedulerRequestSchemas } from "./scheduler/requests";
 import { SchedulerInvalidCronError, nextOccurrences, resolveRunAt, schedulerErrorCode } from "./scheduler/cron";
 import { MemoryError } from "antgrid-memory";
 import { HostMemory, memoryFailure, type SessionWithoutMemory } from "./memory";
+import { GitScheduler } from "./git-scheduler";
 
 const SessionsListParams = z.object({
   projectId: z.string(),
@@ -920,6 +921,10 @@ export class HostServer {
     () => this.sessionsWithoutMemory(),
   );
   private releaseMemoryGate: (() => void) | undefined;
+  /** Every warm core's background git — status reads and fetches — runs
+   *  through this one budget, so a dozen warm projects cannot spawn a dozen
+   *  concurrent `git status`es, and one repository is fetched once. */
+  private readonly gitScheduler = new GitScheduler();
 
   private sessionsWithoutMemory(): SessionWithoutMemory[] {
     const rows: SessionWithoutMemory[] = [];
@@ -3107,6 +3112,7 @@ export class HostServer {
       // session index rather than this core's own id.
       sessionBus: this.sessionBus,
       sessionDirectory: this.sessionDirectory,
+      gitScheduler: this.gitScheduler,
       // The same-machine wake: resolves the OWNING core exactly as
       // `deliverLocal` does, so it only ever starts a session this host
       // already holds warm — a cold project is not brought up over a notify.
@@ -3507,6 +3513,7 @@ export class HostServer {
     // runs on a routine LRU eviction too and must not silence retries for
     // every OTHER project still warm on this machine.
     this.sessionBus.stop();
+    this.gitScheduler.dispose();
     // Always close the paired-phones fs.watch handle, even if the control plane
     // was never started, so tests don't leak handles (Windows EBUSY).
     this.stopPhonesWatch?.();
