@@ -2,7 +2,7 @@
 //
 // Removing a project makes the bridge forget it, and forgetting force-removes
 // every managed checkout the project owns — so this copy is the ONLY place a
-// user is told that isolated work is about to be destroyed. It shipped for a
+// user is told that own-worktree work is about to be destroyed. It shipped for a
 // while promising the opposite ("the folder is not deleted"), which is what
 // these tests exist to stop coming back.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -44,7 +44,7 @@ void main() {
   });
 
   test(
-    'a project with no isolated sessions promises only what it keeps',
+    'a project with no own-worktree sessions promises only what it keeps',
     () async {
       await seed([_session(checkoutKind: 'main')]);
       final body = removeLocalProjectBody(container, 'proj-1');
@@ -53,7 +53,7 @@ void main() {
     },
   );
 
-  test('an isolated session makes the destruction explicit', () async {
+  test('an own-worktree session makes the destruction explicit', () async {
     await seed([
       _session(checkoutKind: 'main'),
       _session(checkoutKind: 'managed-worktree'),

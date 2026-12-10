@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -15,8 +16,11 @@ import 'package:antgrid/design/widgets/ab_agent_mark.dart';
 import 'package:antgrid/launcher/host_control_client.dart'
     show HostControlException;
 import 'package:antgrid/models/agent_descriptor.dart';
+import 'package:antgrid/models/branch_remote_status.dart';
 import 'package:antgrid/models/git_branch.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
+import 'package:antgrid/providers/account_machines.dart' show kLocalMachineKey;
+import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/new_session_action.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
@@ -27,6 +31,7 @@ import 'package:antgrid/services/sessions_service.dart'
 import 'package:antgrid/utils/platform_utils.dart';
 import 'package:antgrid/widgets/ab_status_helpers.dart' show friendlyErrorCopy;
 import 'package:antgrid/widgets/new_session/branch_menu.dart';
+import 'package:antgrid/widgets/new_session/branch_remote_advisory.dart';
 import 'package:antgrid/widgets/new_session/environment_menu.dart';
 import 'package:antgrid/widgets/new_session/new_session_composer.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
@@ -136,10 +141,12 @@ List<Override> _baseOverrides({
   bool worktreeSupported = false,
   String currentBranch = 'main',
   List<PickerSource> sources = const [_localSource],
+  List<MachineInfo> directory = const [],
   VoidCallback? onLocalScan,
 }) {
   return [
     pickerSourcesProvider.overrideWithValue(sources),
+    machineDirectoryProvider.overrideWithValue(directory),
     workbenchSurfaceProvider.overrideWith(
       () => ValueController(WorkbenchSurface.newSession),
     ),
@@ -239,8 +246,10 @@ Widget _host({
   StartNewSessionCallback? submit,
   VoidCallback? onOpenFolder,
   Widget Function(Widget composer)? wrap,
+  bool compact = false,
 }) {
   final composer = NewSessionComposer(
+    compact: compact,
     onOpenFolder: onOpenFolder ?? () {},
     submit:
         submit ??
@@ -271,11 +280,10 @@ Widget _host({
   );
 }
 
-/// The editable text showing [text]. The combo box also builds its hint, which
-/// repeats the current branch, so a plain text finder sees both.
-Finder _fieldShowing(String text) => find.byWidgetPredicate(
-  (w) => w is EditableText && w.controller.text == text,
-);
+/// The branch chip's trigger showing [text]; scoped to the chip so a branch
+/// name repeated elsewhere on the page is not counted.
+Finder _fieldShowing(String text) =>
+    find.descendant(of: find.byType(BranchChip), matching: find.text(text));
 
 // The composer's own prompt field; agent setup takes the composer's place.
 final _promptField = find.byKey(const Key('new-session-prompt-field'));
@@ -573,6 +581,31 @@ void main() {
     expect(submitCount, 1);
   });
 
+  testWidgets('the desktop placeholder also says files can be pasted or '
+      'dropped', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(
+        _host(overrides: _baseOverrides(target: _project)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Describe a task or ask a question (optional). '
+          'Paste or drop files to attach them.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Describe a task or ask a question (optional)'),
+        findsNothing,
+      );
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
   testWidgets('Enter starts a session with an empty prompt', (tester) async {
     var submitCount = 0;
     await tester.pumpWidget(
@@ -718,6 +751,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         overrides: [
+          machineDirectoryProvider.overrideWithValue(const []),
           pickerSourcesProvider.overrideWithValue(const [
             PickerSource(
               id: 'machine:M',
@@ -738,6 +772,8 @@ void main() {
 
     expect(find.text('RadhaAI - 96352d'), findsOneWidget);
     expect(find.text('Select project…'), findsOneWidget);
+    // No branch is drawn without a project, so nothing follows "from".
+    expect(find.text('from'), findsNothing);
   });
 
   testWidgets('full context row keeps the branch legible at phone width', (
@@ -795,19 +831,228 @@ void main() {
     expect(find.text('iter-compiler'), findsOneWidget);
     expect(_fieldShowing('Revoke1'), findsOneWidget);
 
-    // One line, and every chip still the same height: a chip that sheds its
+    // Folded at "from": project and machine share the first row, branch and
+    // toggle the second. Every chip keeps one height: a chip that sheds its
     // label must not shed the label's line box with it.
-    final row = <Finder>[
-      find.byType(EnvironmentChip),
+    final toggle = find.byKey(const Key('new-session-worktree-chip'));
+    double centre(Finder f) => tester.getCenter(f).dy;
+    expect(centre(find.byType(ProjectChip)), centre(find.byType(EnvironmentChip)));
+    expect(centre(toggle), centre(find.byType(BranchChip)));
+    expect(
+      centre(find.byType(BranchChip)),
+      greaterThan(centre(find.byType(ProjectChip))),
+    );
+    for (final chip in [
       find.byType(ProjectChip),
       find.byType(BranchChip),
-      find.byKey(const Key('new-session-worktree-chip')),
-    ];
-    for (final chip in row) {
-      expect(tester.getCenter(chip).dy, tester.getCenter(row.first).dy);
-      expect(tester.getSize(chip).height, tester.getSize(row.first).height);
+      find.byType(EnvironmentChip),
+      toggle,
+    ]) {
+      expect(
+        tester.getSize(chip).height,
+        tester.getSize(find.byType(EnvironmentChip)).height,
+      );
     }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the where line reads project on machine from branch, then the '
+      'worktree toggle', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        overrides: _baseOverrides(target: _project, worktreeSupported: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final xs = <double>[
+      for (final f in <Finder>[
+        find.byType(ProjectChip),
+        find.text('on'),
+        find.byType(EnvironmentChip),
+        find.text('from'),
+        find.byType(BranchChip),
+        find.byKey(const Key('new-session-worktree-chip')),
+      ])
+        tester.getTopLeft(f).dx,
+    ];
+    expect(xs, orderedEquals([...xs]..sort()));
+    expect(xs.toSet().length, xs.length);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the toolbar runs attach, agent, mode, settings, hint, then '
+      'Start', (tester) async {
+    // The hint slot is desktop-only; Android is flutter_test's default.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(target: _project, worktreeSupported: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final xs = <double>[
+        for (final key in const [
+          'new-session-attach-button',
+          'new-session-agent-selector',
+          'new-session-mode-chip',
+          'new-session-gear-button',
+          'new-session-trailing-slot',
+          'new-session-send-button',
+        ])
+          tester.getTopLeft(find.byKey(Key(key))).dx,
+      ];
+      for (var i = 1; i < xs.length; i++) {
+        expect(xs[i], greaterThan(xs[i - 1]), reason: 'toolbar item $i');
+      }
+    } finally {
+      // Cleared in the body: the binding checks foundation debug variables
+      // before any tearDown runs.
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  for (final (width, labelled) in const [(2400.0, true), (700.0, false)]) {
+    testWidgets('Attach files is ${labelled ? 'labelled' : 'a glyph'} at '
+        '$width wide on desktop', (tester) async {
+      tester.view.physicalSize = Size(width, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await tester.pumpWidget(
+          _host(
+            overrides: _baseOverrides(
+              target: _project,
+              worktreeSupported: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final attach = find.byKey(const Key('new-session-attach-button'));
+        expect(attach, findsOneWidget);
+        expect(
+          find.descendant(of: attach, matching: find.text('Attach files')),
+          labelled ? findsOneWidget : findsNothing,
+        );
+        expect(tester.takeException(), isNull);
+      } finally {
+        // Cleared in the body: the binding checks foundation debug variables
+        // before any tearDown runs.
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
+  testWidgets('the branch advisory sits below the where line rule and above '
+      'the prompt', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        overrides: [
+          ..._baseOverrides(target: _project, worktreeSupported: true),
+          newSessionBranchRemoteStatusProvider.overrideWith(
+            (ref, key) async => const BranchRemoteStatus(
+              branch: 'main',
+              state: BranchRemoteState.behind,
+              remote: 'origin',
+              remoteBranch: 'main',
+              behind: 3,
+            ),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final advisory = tester.getRect(find.byType(BranchRemoteAdvisory));
+    expect(advisory.height, greaterThan(0));
+    final whereBottom = tester.getBottomLeft(find.byType(BranchChip)).dy;
+    expect(advisory.top, greaterThanOrEqualTo(whereBottom));
+    expect(advisory.bottom, lessThanOrEqualTo(tester.getTopLeft(_promptField).dy));
+  });
+
+  testWidgets('at 360 wide on touch the where line folds at "from" and '
+      'fits the screen', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    try {
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(target: _project, worktreeSupported: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.ancestor(
+          of: find.byType(ProjectChip),
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
+      double x(Finder f) => tester.getTopLeft(f).dx;
+      double y(Finder f) => tester.getTopLeft(f).dy;
+      final toggle = find.byKey(const Key('new-session-worktree-chip'));
+      expect(x(find.text('on')), greaterThan(x(find.byType(ProjectChip))));
+      expect(x(find.byType(EnvironmentChip)), greaterThan(x(find.text('on'))));
+      expect(
+        y(find.text('from')),
+        greaterThan(tester.getBottomLeft(find.byType(ProjectChip)).dy - 1),
+      );
+      expect(x(find.byType(BranchChip)), greaterThan(x(find.text('from'))));
+      expect(x(toggle), greaterThan(x(find.byType(BranchChip))));
+      expect(y(toggle), closeTo(y(find.byType(BranchChip)), 1));
+      for (final f in [find.byType(EnvironmentChip), toggle]) {
+        expect(tester.getTopRight(f).dx, lessThanOrEqualTo(360));
+      }
+      expect(tester.takeException(), isNull);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('on touch, switching project leaves the prompt unfocused', (
+    tester,
+  ) async {
+    const other = PickerProject(
+      id: 'p-other',
+      name: 'other',
+      detail: '/home/me/other',
+      isLocal: true,
+    );
+    await tester.pumpWidget(
+      _host(
+        overrides: _baseOverrides(
+          target: _project,
+          sources: const [
+            PickerSource(
+              id: 'local',
+              label: 'Local',
+              isLocal: true,
+              projects: [_project, other],
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NewSessionComposer)),
+    );
+
+    container.read(selectedTargetProjectProvider.notifier).set(other);
+    await tester.pumpAndSettle();
+
+    final node = tester
+        .widget<CarbonTextInput>(_promptField)
+        .focusNode!;
+    expect(isMobilePlatform, isTrue);
+    expect(node.hasFocus, isFalse);
   });
 
   testWidgets('terminal-only agent pins mode to TERMINAL, Chat cell dead', (
@@ -1103,6 +1348,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         overrides: [
+          machineDirectoryProvider.overrideWithValue(const []),
           pickerSourcesProvider.overrideWithValue(const [_localSource]),
           detectedToolsForProvider.overrideWith(
             (ref, target) async => const {'claude-code': 'Claude Code'},
@@ -1162,7 +1408,8 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            pickerSourcesProvider.overrideWithValue(const [_localSource]),
+            machineDirectoryProvider.overrideWithValue(const []),
+          pickerSourcesProvider.overrideWithValue(const [_localSource]),
             detectedToolsForProvider.overrideWith(
               (ref, target) async => const {'claude-code': 'Claude Code'},
             ),
@@ -1421,7 +1668,8 @@ void main() {
 
       expect(container.read(newSessionIsolatedProvider), isTrue);
       // The neighbouring chip is the feedback: the branch becomes a base.
-      expect(_fieldShowing('Base: main'), findsOneWidget);
+      expect(_fieldShowing('main'), findsOneWidget);
+      expect(find.bySemanticsLabel('Base branch: main'), findsOneWidget);
 
       await tester.tap(chip());
       await tester.pumpAndSettle();
@@ -1449,14 +1697,13 @@ void main() {
       expect(container.read(newSessionIsolatedProvider), isFalse);
     });
 
-    testWidgets('stays on the context row line when the branch is long', (
+    testWidgets('stays beside the branch when the branch is long', (
       tester,
     ) async {
       // A managed session's generated branch, prefixed with "Base: " once
-      // isolation is on, is long enough to have folded the chip row onto a
-      // second line back when it was a Wrap. The branch must absorb the
-      // squeeze instead — a target stated across two lines reads as two
-      // unrelated fragments.
+      // isolation is on, is long enough to push the toggle off its row. The
+      // branch must absorb the squeeze instead, so the toggle stays next to
+      // the branch it isolates.
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(tester.view.reset);
@@ -1475,11 +1722,11 @@ void main() {
       await tester.tap(chip());
       await tester.pumpAndSettle();
 
-      // Same vertical centre as the first chip = same run. (An overflow would
+      // Same vertical centre as the branch = same run. (An overflow would
       // already have failed the test on its own.)
       expect(
         tester.getCenter(chip()).dy,
-        tester.getCenter(find.byType(EnvironmentChip)).dy,
+        tester.getCenter(find.byType(BranchChip)).dy,
       );
       expect(tester.takeException(), isNull);
     });
@@ -2333,6 +2580,27 @@ void main() {
       debugDefaultTargetPlatformOverride = null;
     });
 
+    testWidgets('on a 360 touch phone the phase line keeps a readable width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _host(overrides: _baseOverrides(target: _project)),
+      );
+      await tester.pumpAndSettle();
+
+      begin(containerOf(tester), phase: NewSessionStartPhase.connecting);
+      await settle(tester);
+
+      expect(
+        tester.getSize(find.byKey(const Key('new-session-status-line'))).width,
+        greaterThanOrEqualTo(100),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('an ended start never fades the Enter hint out in its place', (
       tester,
     ) async {
@@ -2564,6 +2832,507 @@ void main() {
         ),
         findsNothing,
       );
+    });
+  });
+
+  group('hover and focus fixes', () {
+    void beginStart(ProviderContainer container) => container
+        .read(newSessionStartProgressProvider.notifier)
+        .begin(
+          phase: NewSessionStartPhase.activating,
+          targetId: _project.id,
+          targetName: _project.name,
+          deviceName: 'mac-studio',
+          agentLabel: 'Claude Code',
+          isolated: false,
+          title: 'fix the bug',
+        );
+
+    ProviderContainer containerOf(WidgetTester tester) =>
+        ProviderScope.containerOf(
+          tester.element(find.byType(NewSessionComposer)),
+        );
+
+    Future<void> pumpAt(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        _host(overrides: _baseOverrides(target: _project)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the Own worktree disabled reason is in its semantics hint', (
+      tester,
+    ) async {
+      await pumpAt(tester, const Size(1400, 900));
+
+      final hinted = find.descendant(
+        of: find.byKey(const Key('new-session-worktree-chip')),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is Semantics &&
+              (w.properties.hint?.startsWith('This machine can') ?? false),
+        ),
+      );
+      expect(hinted, findsOneWidget);
+    });
+
+    testWidgets('the agent brand mark dims while a start locks the trigger', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await pumpAt(tester, const Size(1400, 900));
+        final mark = find.descendant(
+          of: find.byKey(const Key('new-session-agent-selector')),
+          matching: find.byType(AbAgentMark),
+        );
+        final colors = CarbonTheme.of(tester.element(mark)).colors;
+        expect(tester.widget<AbAgentMark>(mark).color, colors.iconSecondary);
+
+        beginStart(containerOf(tester));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(tester.widget<AbAgentMark>(mark).color, colors.iconDisabled);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('focus stays on the key when Start turns into Stop', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await pumpAt(tester, const Size(1400, 900));
+        final send = find.byKey(const Key('new-session-send-button'));
+        FocusNode keyNode() => Focus.of(
+          tester.element(
+            find.descendant(of: send, matching: find.byType(CarbonIcon)).first,
+          ),
+        );
+
+        keyNode().requestFocus();
+        await tester.pump();
+        expect(keyNode().hasPrimaryFocus, isTrue);
+
+        beginStart(containerOf(tester));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(
+          find.byKey(const Key('new-session-stop-button')),
+          findsOneWidget,
+        );
+        expect(keyNode().hasPrimaryFocus, isTrue);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    for (final width in <double>[360, 411]) {
+      testWidgets('icon-only Attach leaves no dead gap before the agent '
+          'trigger at $width wide', (tester) async {
+        await pumpAt(tester, Size(width, 900));
+
+        final attachRight = tester
+            .getTopRight(find.byKey(const Key('new-session-attach-button')))
+            .dx;
+        final agentLeft = tester
+            .getTopLeft(find.byKey(const Key('new-session-agent-selector')))
+            .dx;
+        // The glyph-only Attach must not hold back a labelled button's share
+        // of the row from the agent trigger.
+        expect(
+          tester.getSize(find.byKey(const Key('new-session-agent-selector'))).width,
+          greaterThanOrEqualTo(width - 230),
+        );
+        expect(
+          agentLeft - attachRight,
+          lessThanOrEqualTo(CarbonSpacing.spacing03 + 1),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  group('where line with real Plex metrics', () {
+    // Test fonts run about twice real width, so only real Plex metrics say
+    // whether a label fits. The loaded face persists for the rest of the file,
+    // so this group stays last.
+    const project = PickerProject(
+      id: 'p-long',
+      name: 'antgrid-public',
+      detail: '/home/me/antgrid-public',
+      isLocal: true,
+    );
+    const machine = 'DESKTOP-0LT318M';
+    var plexLoaded = false;
+
+    Future<void> mount(
+      WidgetTester tester,
+      double width, {
+      PickerProject? target = project,
+    }) async {
+      if (!plexLoaded) {
+        await tester.runAsync(() async {
+          final loader = FontLoader(
+            'packages/${CarbonTypography.package}/${CarbonTypography.sansFamily}',
+          )..addFont(
+              rootBundle.load(
+                'packages/${CarbonTypography.package}/assets/fonts/IBMPlexSans-Regular.ttf',
+              ),
+            );
+          await loader.load();
+        });
+        plexLoaded = true;
+      }
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(
+            target: target,
+            worktreeSupported: true,
+            sources: const [
+              PickerSource(
+                id: 'local',
+                label: machine,
+                isLocal: true,
+                projects: [project],
+              ),
+            ],
+            // The where line names the local machine from the directory.
+            directory: const [
+              MachineInfo(
+                id: kLocalMachineKey,
+                name: machine,
+                isLocal: true,
+                online: true,
+              ),
+            ],
+          ),
+          wrap: (composer) => SizedBox(width: width, child: composer),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // Desktop density: flutter test runs as Android, which is touch.
+    Future<void> onDesktop(Future<void> Function() body) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await body();
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    }
+
+    bool truncated(WidgetTester tester, String label) => tester
+        .renderObject<RenderParagraph>(find.text(label))
+        .didExceedMaxLines;
+
+    testWidgets('at the launch pad width every name is whole and the toggle '
+        'keeps its word', (tester) async {
+      await onDesktop(() async {
+        await mount(tester, 768);
+        expect(truncated(tester, 'antgrid-public'), isFalse);
+        expect(truncated(tester, machine), isFalse);
+        expect(truncated(tester, 'main'), isFalse);
+        expect(find.text('Own worktree'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('from')).dy,
+          closeTo(tester.getTopLeft(find.text('on')).dy, 1),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('where only the machine is short of room it alone truncates', (
+      tester,
+    ) async {
+      await onDesktop(() async {
+        await mount(tester, 616);
+        expect(truncated(tester, machine), isTrue);
+        expect(truncated(tester, 'antgrid-public'), isFalse);
+        expect(truncated(tester, 'main'), isFalse);
+        expect(find.text('Own worktree'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('a narrower composer folds at "from"', (tester) async {
+      await onDesktop(() async {
+        await mount(tester, 520);
+        expect(
+          tester.getTopLeft(find.text('from')).dy,
+          greaterThan(tester.getBottomLeft(find.byType(ProjectChip)).dy - 1),
+        );
+        expect(
+          tester.getTopLeft(find.text('on')).dy,
+          lessThan(tester.getTopLeft(find.text('from')).dy),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('a very narrow composer folds and every trigger keeps its '
+        'label', (tester) async {
+      await onDesktop(() async {
+        await mount(tester, 320);
+        for (final chip in [ProjectChip, EnvironmentChip, BranchChip]) {
+          expect(
+            find.descendant(
+              of: find.byType(chip),
+              matching: find.byType(CarbonButton),
+            ),
+            findsOneWidget,
+          );
+        }
+        expect(find.text('antgrid-public'), findsOneWidget);
+        expect(find.text(machine), findsOneWidget);
+        expect(find.text('main'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('from')).dy,
+          greaterThan(tester.getTopLeft(find.text('on')).dy),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('with no project chosen the line fits at every width', (
+      tester,
+    ) async {
+      await onDesktop(() async {
+        for (final width in [768.0, 400.0, 320.0]) {
+          await mount(tester, width, target: null);
+          expect(tester.takeException(), isNull, reason: 'width $width');
+        }
+      });
+    });
+
+    testWidgets('a chosen project the picker no longer lists keeps a visible '
+        'branch and fits at every width', (tester) async {
+      await onDesktop(() async {
+        const stale = PickerProject(
+          id: 'gone',
+          name: 'gone',
+          detail: '/home/me/gone',
+          isLocal: true,
+        );
+        for (final width in [768.0, 520.0, 320.0]) {
+          await mount(tester, width, target: stale);
+          expect(tester.takeException(), isNull, reason: 'width $width');
+          expect(
+            tester.getSize(find.byType(BranchChip)).width,
+            greaterThan(0),
+            reason: 'width $width',
+          );
+        }
+      });
+    });
+  });
+
+  group('compact (phone) composer', () {
+    const machine = 'DESKTOP-0LT318M';
+    const source = PickerSource(
+      id: 'local',
+      label: machine,
+      isLocal: true,
+      projects: [_project],
+    );
+    const directory = [
+      MachineInfo(
+        id: kLocalMachineKey,
+        name: machine,
+        isLocal: true,
+        online: true,
+      ),
+    ];
+    final summary = find.byKey(const Key('new-session-where-summary'));
+
+    Future<void> mount(
+      WidgetTester tester, {
+      double width = 360,
+      PickerProject? target = _project,
+      StartNewSessionCallback? submit,
+    }) async {
+      await tester.pumpWidget(
+        _host(
+          compact: true,
+          submit: submit,
+          overrides: _baseOverrides(
+            target: target,
+            worktreeSupported: true,
+            sources: const [source],
+            directory: directory,
+          ),
+          wrap: (composer) => SizedBox(width: width, child: composer),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('keeps the pickers out of the frame and states them in the '
+        'summary', (tester) async {
+      await mount(tester);
+      expect(find.byType(ProjectChip), findsNothing);
+      expect(find.byType(EnvironmentChip), findsNothing);
+      expect(find.byType(BranchChip), findsNothing);
+      expect(
+        find.descendant(of: summary, matching: find.text('my-repo on $machine')),
+        findsOneWidget,
+      );
+      final line2 = tester.widget<Text>(
+        find.descendant(of: summary, matching: find.textContaining('main · ')),
+      );
+      expect(line2.data, endsWith(' · Terminal'));
+      expect(line2.data, isNot(contains('Own worktree')));
+    });
+
+    testWidgets('puts the prompt above the summary row, which is a full '
+        'touch target', (tester) async {
+      await mount(tester);
+      expect(
+        tester.getBottomLeft(_promptField).dy,
+        lessThanOrEqualTo(tester.getTopLeft(summary).dy),
+      );
+      expect(
+        tester.getSize(summary).height,
+        greaterThanOrEqualTo(CarbonTheme.of(tester.element(summary)).minTarget),
+      );
+      expect(
+        find.byKey(const Key('new-session-attach-button')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('seats attach between the summary and send', (tester) async {
+      await mount(tester);
+      final attach = find.byKey(const Key('new-session-attach-button'));
+      final send = find.byKey(const Key('new-session-send-button'));
+      expect(
+        tester.getTopRight(summary).dx,
+        lessThanOrEqualTo(tester.getTopLeft(attach).dx),
+      );
+      expect(
+        tester.getTopRight(attach).dx,
+        lessThanOrEqualTo(tester.getTopLeft(send).dx),
+      );
+    });
+
+    testWidgets('opens a sheet holding every choice and reaches Session '
+        'settings from it', (tester) async {
+      await mount(tester);
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(find.text('New session'), findsOneWidget);
+      for (final label in [
+        'Project',
+        'Machine',
+        'Branch',
+        'Own worktree',
+        'Agent',
+        'Mode',
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(CarbonModal),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+      expect(find.byType(ProjectChip), findsOneWidget);
+      expect(find.byType(EnvironmentChip), findsOneWidget);
+      expect(find.byType(BranchChip), findsOneWidget);
+      expect(
+        find.byKey(const Key('new-session-agent-selector')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('new-session-mode-chip')), findsOneWidget);
+      final minTarget = CarbonTheme.of(
+        tester.element(find.byType(ProjectChip)),
+      ).minTarget;
+      expect(
+        tester.getSize(find.byType(ProjectChip)).height,
+        greaterThanOrEqualTo(minTarget),
+      );
+
+      await tester.tap(find.byKey(const Key('new-session-sheet-settings')));
+      await tester.pumpAndSettle();
+      expect(find.text('New session'), findsNothing);
+      expect(find.byKey(const Key('new-session-gear-name')), findsOneWidget);
+    });
+
+    testWidgets('the sheet shows every row label whole at larger text sizes', (
+      tester,
+    ) async {
+      for (final scale in [1.0, 1.5]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await mount(tester);
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        for (final label in [
+          'Project',
+          'Machine',
+          'Branch',
+          'Own worktree',
+          'Agent',
+          'Mode',
+        ]) {
+          expect(
+            tester.renderObject<RenderParagraph>(find.text(label)).didExceedMaxLines,
+            isFalse,
+            reason: '$label at $scale',
+          );
+        }
+        expect(tester.takeException(), isNull, reason: 'scale $scale');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('names no project until one is chosen and offers no branch '
+        'row', (tester) async {
+      await mount(tester, target: null);
+      expect(
+        find.descendant(
+          of: summary,
+          matching: find.text('Select project… on $machine'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProjectChip), findsOneWidget);
+      expect(find.byType(BranchChip), findsNothing);
+      expect(find.text('Branch'), findsNothing);
+      expect(find.text('Own worktree'), findsNothing);
+    });
+
+    testWidgets('never overflows at phone widths', (tester) async {
+      for (final width in [280.0, 320.0, 360.0, 411.0]) {
+        await mount(tester, width: width);
+        expect(tester.takeException(), isNull, reason: 'width $width');
+        // A new override list needs a new scope, not an in-place update.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await mount(tester, width: width, target: null);
+        expect(tester.takeException(), isNull, reason: 'width $width');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('starts from the send key', (tester) async {
+      var started = 0;
+      await mount(
+        tester,
+        submit: (_, {allowActiveSessions = false}) async => started++,
+      );
+      expect(_sendOnPressed(tester), isNotNull);
+      await tester.tap(find.byKey(const Key('new-session-send-button')));
+      await tester.pump();
+      expect(started, 1);
     });
   });
 }

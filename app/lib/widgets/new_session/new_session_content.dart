@@ -1,23 +1,28 @@
+import 'dart:math' as math;
+
 import 'package:carbon_flutter/carbon_flutter.dart';
-// The one Material widget left on the canvas: Carbon has no pull-to-refresh,
-// so the stock indicator is kept and recoloured from the Carbon theme.
+// The one Material widget left on the phone canvas: Carbon has no
+// pull-to-refresh, so the stock indicator is kept and recoloured from the
+// Carbon theme.
 import 'package:flutter/material.dart' show RefreshIndicator;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../constants/breakpoints.dart';
 import '../../design/ab_carbon.dart';
 import '../../design/app_toast.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
+import '../../providers/project_index.dart';
 import '../../providers/projects.dart';
 import '../../providers/recent_sessions.dart';
 import '../docked_column.dart';
+import '../machine_scope_sheet.dart';
+import '../mobile_home.dart';
+import '../needs_you_card.dart';
 import '../open_folder_button.dart';
-import '../recent_sessions/recent_sessions_summary.dart';
-import '../recent_sessions/recent_sessions_tab.dart';
 import '../session_search_modal.dart';
+import 'launch_pad_header.dart';
 import 'new_session_composer.dart';
 import 'new_session_remote_status.dart';
 import 'picker_sources.dart';
@@ -25,9 +30,31 @@ import 'remote_access_nudge_banner.dart';
 import 'worktree_setup_nudge.dart';
 import '../ab_status_helpers.dart' show caughtErrorCopy;
 
-/// Canvas for the New Session page: recent sessions fill the space above a
-/// bottom-anchored composer (chip row + prompt input). The composer is the
-/// start affordance — there is no separate Start button or tab strip.
+/// Where the launch pad's composer top sits, as a share of the canvas height.
+/// A fixed share (not a function of the cards below it) keeps the composer
+/// under the pointer when sessions start or finish needing the user.
+const double kLaunchPadComposerTopFraction = 0.32;
+
+/// The least height the region under the composer keeps when the composer
+/// grows, so the needs-you cards never vanish entirely behind it.
+const double _kMinRegionExtent = CarbonSpacing.spacing09 * 2;
+
+/// Widest the launch pad's column grows; a prompt line stays readable, two
+/// needs-you cards still fit side by side, and the where line seats a realistic
+/// project, machine and branch beside the worktree toggle's word.
+const double _kLaunchPadMaxWidth = CarbonSpacing.spacing08 * 20;
+
+/// The composer's resting height at its smallest, from tokens rather than a
+/// measurement, so deciding whether the window is too short never depends on
+/// layout that has not happened yet.
+const double _kComposerNominalExtent =
+    CarbonSpacing.spacing13 + CarbonSpacing.spacing09;
+
+/// Canvas for the New Session page. A phone-width canvas keeps recent
+/// sessions above a bottom-anchored composer; anything wider is the launch
+/// pad: a heading and state line, the composer at a fixed height, and the
+/// sessions that need the user below it. The composer is the start affordance
+/// — there is no separate Start button or tab strip.
 ///
 /// [onOpenDrawer] is wired on mobile AND any touch platform (a tablet takes
 /// the same branch, any width) so the canvas can surface a hamburger that
@@ -40,29 +67,27 @@ class NewSessionContent extends ConsumerWidget {
     super.key,
     this.onOpenDrawer,
     this.showSearchButton = false,
+    this.phoneHome = false,
   });
 
   final VoidCallback? onOpenDrawer;
   final bool showSearchButton;
 
-  // The cap covers the whole canvas (recents + composer) so the two read as one
-  // document rather than a phone layout stranded mid-window.
-  static const double _maxWidth = CarbonSpacing.spacing08 * 20;
+  /// Mounts the phone home instead of the launch pad. Set only where the
+  /// sidebar is an overlay drawer: beside a docked sidebar, which already lists
+  /// the sessions, a narrow canvas gets the launch pad with its cards in one
+  /// column, so no session list appears twice.
+  final bool phoneHome;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    // Esc cancels new-session mode. `Focus(autofocus: true)` puts focus on the
-    // canvas so the shortcut fires without a manual tap; tapping into the
-    // composer's prompt field moves focus to that field (so typing/Esc-in-field
-    // behave normally) — pressing Esc while not editing still bubbles up here.
-    // Decided once here and handed BOTH to the bar and (inverted) to the list
-    // below it: the fixed bar and the list's own scrolling header carry the
-    // same status badges, so exactly one may mount — and re-deriving that
-    // from platform+width in two places is how you end up with two or neither.
     final showTopBar = onOpenDrawer != null || showSearchButton;
+    // Watched here, not inside the LayoutBuilder below: a watch made during
+    // layout is closed and re-opened on every rebuild of this widget.
+    final needsYou = ref.watch(needsYouProvider);
     // The one Carbon scope for the canvas, with the Esc shortcut inside it so
     // the autofocus node and the bindings share a subtree. Everything the
-    // canvas mounts (nudges, recents, composer and their popups) reads its
+    // canvas mounts (nudges, cards, composer and their popups) reads its
     // theme from here, so none of them adds a scope of its own.
     return AbCarbonScope(
       child: Builder(
@@ -89,150 +114,50 @@ class NewSessionContent extends ConsumerWidget {
             },
             child: Focus(
               autofocus: true,
+              skipTraversal: true,
               child: ColoredBox(
                 color: t.colors.background,
-                child: Column(
-                  children: [
-                    // Full width, not capped to _maxWidth like the column
-                    // below: on a wide tablet the centred column starts well
-                    // clear of the true left edge, which stranded the hamburger
-                    // in the middle of the screen instead of at the corner
-                    // every other screen's menu button occupies. True desktop
-                    // has no drawer button (the drawer is always on) and no
-                    // search button (the title bar's field covers it), so the
-                    // bar collapses away entirely rather than reserving a strip
-                    // of empty canvas.
-                    if (showTopBar)
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          CarbonSpacing.spacing05,
-                          // Zero on a touch platform: the hamburger/search
-                          // buttons' `minTarget` already makes this row 44px
-                          // tall, matching ProjectsDrawer's own fixed-44
-                          // `_Header` band exactly — any extra top inset here
-                          // just pushes this row below the drawer's "antgrid"
-                          // logo line instead of sharing it. The narrow-desktop
-                          // search-button variant has no such band to match
-                          // (its drawer renders no header at all), so it keeps
-                          // the breathing room.
-                          onOpenDrawer != null ? 0 : CarbonSpacing.spacing03,
-                          CarbonSpacing.spacing05,
-                          0,
-                        ),
-                        child: _TopBar(onOpenDrawer: onOpenDrawer),
-                      ),
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: _maxWidth,
+                child: LayoutBuilder(
+                  builder: (context, canvas) {
+                    final phone = phoneHome;
+                    return Column(
+                      children: [
+                        // Full width: on a wide tablet the centred column
+                        // starts well clear of the true left edge, which
+                        // stranded the hamburger mid-screen instead of at the
+                        // corner every other screen's menu button occupies.
+                        // True desktop has no drawer button (the drawer is
+                        // always on) and no search button (the title bar's
+                        // field covers it), so the bar collapses away entirely.
+                        if (showTopBar)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              CarbonSpacing.spacing05,
+                              // Zero on a touch platform: the buttons'
+                              // `minTarget` already makes this row 44px tall,
+                              // matching ProjectsDrawer's own fixed-44 header
+                              // band exactly. The narrow-desktop search-button
+                              // variant has no such band, so it keeps the
+                              // breathing room.
+                              onOpenDrawer != null
+                                  ? 0
+                                  : CarbonSpacing.spacing03,
+                              CarbonSpacing.spacing05,
+                              0,
+                            ),
+                            child: _TopBar(
+                              onOpenDrawer: onOpenDrawer,
+                              phone: phone,
+                            ),
                           ),
-                          // Wide or narrow from the column's own width: the
-                          // canvas can be far narrower than the screen.
-                          child: LayoutBuilder(
-                            builder: (context, column) {
-                              final wide =
-                                  column.maxWidth >= kCompactBreakpoint;
-                              // The nudges pad themselves by spacing05; a wide
-                              // column tops that up to the list's inset.
-                              final nudgeInset = wide
-                                  ? const EdgeInsets.symmetric(
-                                      horizontal:
-                                          CarbonSpacing.spacing06 -
-                                          CarbonSpacing.spacing05,
-                                    )
-                                  : EdgeInsets.zero;
-                              // Bottom inset only without a system one:
-                              // viewPadding survives SafeArea's removePadding,
-                              // so a gesture bar still reads as non-zero here.
-                              final bottomInset =
-                                  wide &&
-                                      MediaQuery.viewPaddingOf(context).bottom ==
-                                          0
-                                  ? CarbonSpacing.spacing05
-                                  : 0.0;
-                              return DockedColumn(
-                                header: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    // The desktop setup checklist lives in the
-                                    // sidebar (`FirstRunSetupSection` in
-                                    // projects_drawer.dart); mobile's fills
-                                    // RecentSessionsTab's empty slot below.
-                                    Padding(
-                                      padding: nudgeInset,
-                                      child: const RemoteAccessNudgeBanner(),
-                                    ),
-                                    // Self-gating too: it renders only while
-                                    // the composer's isolation toggle is on for
-                                    // a target that can actually make
-                                    // worktrees.
-                                    Padding(
-                                      padding: nudgeInset,
-                                      child: const WorktreeSetupNudge(),
-                                    ),
-                                  ],
-                                ),
-                                // Recents fill the canvas. RefreshIndicator
-                                // keeps the old pull-to-refresh contract
-                                // (inventory + viewed machine advert).
-                                body: RefreshIndicator(
-                                  onRefresh: () => _refresh(ref),
-                                  color: t.colors.interactive,
-                                  backgroundColor: t.layer(1),
-                                  // The list header's status badges duplicate
-                                  // the fixed top bar's, so exactly one of the
-                                  // two shows them — decided here, where both
-                                  // answers are in hand.
-                                  child: RecentSessionsTab(
-                                    showSummary: !showTopBar,
-                                  ),
-                                ),
-                                // Agent setup takes the composer's place and
-                                // grows when custom entry or troubleshooting
-                                // opens, so the dock must scroll once the
-                                // keyboard takes the room.
-                                dock: SingleChildScrollView(
-                                  // Narrow: no bottom inset, SafeArea already
-                                  // clears the gesture bar. Wide: lines up
-                                  // with the recent list's inset.
-                                  child: Padding(
-                                    padding: wide
-                                        ? EdgeInsets.fromLTRB(
-                                            CarbonSpacing.spacing06,
-                                            CarbonSpacing.spacing05,
-                                            CarbonSpacing.spacing06,
-                                            bottomInset,
-                                          )
-                                        : const EdgeInsets.fromLTRB(
-                                            CarbonSpacing.spacing05,
-                                            CarbonSpacing.spacing05,
-                                            CarbonSpacing.spacing05,
-                                            0,
-                                          ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        const NewSessionRemoteStatus(),
-                                        NewSessionComposer(
-                                          onOpenFolder: () =>
-                                              _addProject(context, ref),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                pinned: const [],
-                              );
-                            },
-                          ),
+                        Expanded(
+                          child: phone
+                              ? _phoneCanvas(context, ref, t)
+                              : _launchPad(context, ref, t, needsYou),
                         ),
-                      ),
-                    ),
-                  ],
+                      ],
+                    );
+                  },
                 ),
               ),
             ),
@@ -242,7 +167,158 @@ class NewSessionContent extends ConsumerWidget {
     );
   }
 
-  /// Pull-to-refresh handler for the New Session canvas: re-fetch the machine
+  Widget _phoneCanvas(
+    BuildContext context,
+    WidgetRef ref,
+    CarbonThemeData t,
+  ) {
+    return DockedColumn(
+      header: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // The desktop setup checklist lives in the sidebar; mobile's fills
+          // MobileHome's empty slot below.
+          RemoteAccessNudgeBanner(),
+          // Self-gating: it renders only while the composer's isolation toggle
+          // is on for a target that can actually make worktrees.
+          WorktreeSetupNudge(),
+        ],
+      ),
+      // The home fills the canvas. RefreshIndicator keeps the pull-to-refresh
+      // contract (inventory + viewed machine advert).
+      body: RefreshIndicator(
+        onRefresh: () => _refresh(ref),
+        color: t.colors.interactive,
+        backgroundColor: t.layer(1),
+        child: const MobileHome(),
+      ),
+      // Agent setup takes the composer's place and grows when custom entry or
+      // troubleshooting opens, so the dock must scroll once the keyboard takes
+      // the room.
+      dock: SingleChildScrollView(
+        child: Padding(
+          // No bottom inset: SafeArea already clears the gesture bar.
+          padding: const EdgeInsets.fromLTRB(
+            CarbonSpacing.spacing05,
+            CarbonSpacing.spacing05,
+            CarbonSpacing.spacing05,
+            0,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const NewSessionRemoteStatus(),
+              NewSessionComposer(
+                compact: true,
+                onOpenFolder: () => _addProject(context, ref),
+              ),
+            ],
+          ),
+        ),
+      ),
+      pinned: const [],
+    );
+  }
+
+  Widget _launchPad(
+    BuildContext context,
+    WidgetRef ref,
+    CarbonThemeData t,
+    List<NeedsYouItem> items,
+  ) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final headerExtent = launchPadHeaderExtent(t, textScaler: scaler);
+    return LayoutBuilder(
+      builder: (context, canvas) {
+        // From the canvas height and the header alone, never from the cards,
+        // the nudges or the composer's own height.
+        final composerTop = math.max(
+          canvas.maxHeight * kLaunchPadComposerTopFraction,
+          headerExtent + CarbonSpacing.spacing07,
+        );
+        // The fixed-y guarantee holds only while the window has room for it;
+        // below that the whole column scrolls instead of overflowing.
+        final short =
+            canvas.maxHeight <
+            composerTop + _kComposerNominalExtent + CarbonSpacing.spacing07;
+
+        final region = _belowComposer(items);
+        final composer = Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: CarbonSpacing.spacing05,
+          ),
+          child: NewSessionComposer(
+            onOpenFolder: () => _addProject(context, ref),
+          ),
+        );
+        final column = Column(
+          mainAxisSize: short ? MainAxisSize.min : MainAxisSize.max,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: composerTop - headerExtent - CarbonSpacing.spacing05,
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: CarbonSpacing.spacing05,
+              ),
+              child: LaunchPadHeader(needsYouCount: items.length),
+            ),
+            const SizedBox(height: CarbonSpacing.spacing05),
+            if (short) ...[
+              composer,
+              region,
+            ] else ...[
+              // Only the region scrolls, so scrolling the cards never moves
+              // the composer. A composer grown past its share (agent setup, a
+              // long prompt, a stale-base advisory) scrolls inside its own box
+              // instead of pushing the region off screen.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(
+                    0,
+                    canvas.maxHeight - composerTop - _kMinRegionExtent,
+                  ),
+                ),
+                child: SingleChildScrollView(child: composer),
+              ),
+              Expanded(child: SingleChildScrollView(child: region)),
+            ],
+          ],
+        );
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _kLaunchPadMaxWidth),
+            child: short ? SingleChildScrollView(child: column) : column,
+          ),
+        );
+      },
+    );
+  }
+
+  /// Status, nudges and the needs-you cards: the scrolling region under the
+  /// composer.
+  Widget _belowComposer(List<NeedsYouItem> items) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: CarbonSpacing.spacing05),
+          child: NewSessionRemoteStatus(),
+        ),
+        // The nudges pad themselves by spacing05.
+        const RemoteAccessNudgeBanner(),
+        const WorktreeSetupNudge(),
+        if (items.isNotEmpty) _NeedsYouCards(items: items),
+        const SizedBox(height: CarbonSpacing.spacing05),
+      ],
+    );
+  }
+
+  /// Pull-to-refresh handler for the phone canvas: re-fetch the machine
   /// inventory (newly-added remote machines arrive over HTTPS), connect every
   /// machine behind the cached recent-session rows and re-peek their session
   /// lists ([pullToRefreshRecentSessions]), and re-pull the picker-viewed
@@ -305,37 +381,91 @@ class NewSessionContent extends ConsumerWidget {
   }
 }
 
-/// Top bar: the mobile drawer button and the session-search icon, sharing
-/// the row with either the sessions title + status badges (tablet/desktop) or
-/// the combined title+badges summary line (phone width). The group-by control
-/// lives in the recent list's own header, not here.
-///
-/// This bar is mobile's navigation bar, which is where both platforms' search
-/// guidance puts a search icon — reachable without scrolling, and costing a
-/// glyph rather than the full row an inline field would take from a phone. A
-/// touch tablet takes the exact same branch as a phone at the CODE level
-/// (`onOpenDrawer` non-null either way), but is wide enough
-/// (`>= kCompactBreakpoint`) to get the tablet/desktop arrangement below — the
-/// bar's own width, not platform or screen width, picks the layout: the canvas
-/// can be far narrower than the screen (a desktop pane beside the sidebar).
-///
-/// Carries no breadcrumb — the composer's project chip already names the
-/// target, and the route is self-evidently New Session.
-class _TopBar extends StatelessWidget {
-  const _TopBar({this.onOpenDrawer});
+/// The "NEEDS YOU" label and every card, [needsYouCardColumns] to a row.
+class _NeedsYouCards extends StatelessWidget {
+  const _NeedsYouCards({required this.items});
 
-  final VoidCallback? onOpenDrawer;
+  final List<NeedsYouItem> items;
 
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) =>
-          _build(t, constraints.maxWidth < kCompactBreakpoint),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        CarbonSpacing.spacing05,
+        CarbonSpacing.spacing07,
+        CarbonSpacing.spacing05,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'NEEDS YOU · ${items.length}',
+            style: t.typography.label.copyWith(color: t.colors.supportWarning),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: CarbonSpacing.spacing05),
+          LayoutBuilder(
+            builder: (context, box) {
+              final columns = needsYouCardColumns(box.maxWidth);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < items.length; i += columns) ...[
+                    if (i > 0)
+                      const SizedBox(height: CarbonSpacing.spacing05),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (var c = 0; c < columns; c++) ...[
+                          if (c > 0)
+                            const SizedBox(width: CarbonSpacing.spacing05),
+                          // A short last row keeps the cards' column width.
+                          Expanded(
+                            child: i + c < items.length
+                                ? NeedsYouCard(
+                                    key: ValueKey(
+                                      '${items[i + c].row.origin.registrationId}/${items[i + c].row.session.id}',
+                                    ),
+                                    item: items[i + c],
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ],
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
+}
 
-  Widget _build(CarbonThemeData t, bool isPhoneWidth) {
+/// Top bar: the mobile drawer button and the session-search icon. At phone
+/// width the machine scope button shares the row; a wider canvas has nothing
+/// else on it, since the launch pad carries its own heading and state.
+///
+/// This bar is mobile's navigation bar, which is where both platforms' search
+/// guidance puts a search icon — reachable without scrolling, and costing a
+/// glyph rather than the full row an inline field would take from a phone.
+///
+/// Carries no breadcrumb — the composer's project chip already names the
+/// target, and the route is self-evidently New Session.
+class _TopBar extends StatelessWidget {
+  const _TopBar({this.onOpenDrawer, required this.phone});
+
+  final VoidCallback? onOpenDrawer;
+  final bool phone;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -349,40 +479,21 @@ class _TopBar extends StatelessWidget {
               ),
               const SizedBox(width: CarbonSpacing.spacing03),
             ],
-            if (isPhoneWidth) ...[
-              const Expanded(child: RecentSessionsSummaryLine()),
-              const SizedBox(width: CarbonSpacing.spacing03),
-              const SessionSearchButton(),
-            ] else ...[
-              const Expanded(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: RecentSessionsTitle(),
-                ),
-              ),
-              const SizedBox(width: CarbonSpacing.spacing04),
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    // Flexible, not bare: the badges are a Wrap, and a Wrap
-                    // handed unbounded main-axis constraints (a raw child of
-                    // this Row) never wraps and overruns the edge — see
-                    // RecentSessionsSummaryBadges's own hazard note.
-                    const Flexible(child: RecentSessionsSummaryBadges()),
-                    const SizedBox(width: CarbonSpacing.spacing03),
-                    const SessionSearchButton(),
-                  ],
-                ),
-              ),
-            ],
+            if (phone)
+              const Expanded(child: MobileScopeButton())
+            else
+              const Spacer(),
+            const SizedBox(width: CarbonSpacing.spacing03),
+            const SessionSearchButton(),
           ],
         ),
-        const SizedBox(height: CarbonSpacing.spacing03),
-        SizedBox(
-          height: CarbonBorders.hairline,
-          child: ColoredBox(color: t.borderSubtle(1)),
-        ),
+        if (phone) ...[
+          const SizedBox(height: CarbonSpacing.spacing03),
+          SizedBox(
+            height: CarbonBorders.hairline,
+            child: ColoredBox(color: t.borderSubtle(1)),
+          ),
+        ],
       ],
     );
   }

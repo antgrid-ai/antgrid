@@ -166,7 +166,12 @@ void main() {
       await _giveSavedTab(tester, container);
       expect(_panelIndex(tester), isNot(WorkspaceView.handler.index));
 
-      await tester.tap(find.byType(CarbonOverflowMenu));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SessionOverflowButton),
+          matching: find.byType(CarbonOverflowMenu),
+        ),
+      );
       await _settle(tester);
       await tester.tap(find.text('Answer another session'));
       await _settle(tester);

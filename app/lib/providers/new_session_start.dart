@@ -22,8 +22,16 @@ enum NewSessionStartPhase {
   /// `session:create` is on the wire.
   creating,
 
+  /// The session exists and the attached files are being copied into its
+  /// checkout. Stop is still honoured here, by deleting what `creating` made.
+  copying,
+
   /// `session:start` is on the wire.
   launching,
+
+  /// A stopped or failed copy is deleting the session it created. The delete
+  /// can run long and has nothing left to cancel, so Stop is not offered.
+  removing,
 }
 
 /// Why a start ended without producing a session. Every non-throwing bail-out
@@ -69,6 +77,10 @@ enum NewSessionStartAbortReason {
   /// [replyTimedOut] because nothing is still in flight to eventually answer:
   /// `ProjectSession`'s registry failed every pending reply immediately.
   sessionDown,
+
+  /// An attached file could not be copied into the new session's checkout, so
+  /// the session was removed again instead of starting without its files.
+  copyFailed,
 }
 
 /// One start's outcome: why it produced no session, plus what it nonetheless
@@ -88,22 +100,32 @@ class NewSessionStartAbort {
   /// its base branch to `session:create` and never touches the project's tree.
   final String? branchSwitchedTo;
 
-  const NewSessionStartAbort(this.reason, {this.branchSwitchedTo});
+  /// What the reason alone cannot say: which file failed to copy, or that the
+  /// session had to be left on the machine. Already a sentence fragment.
+  final String? detail;
+
+  const NewSessionStartAbort(
+    this.reason, {
+    this.branchSwitchedTo,
+    this.detail,
+  });
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is NewSessionStartAbort &&
           other.reason == reason &&
-          other.branchSwitchedTo == branchSwitchedTo;
+          other.branchSwitchedTo == branchSwitchedTo &&
+          other.detail == detail;
 
   @override
-  int get hashCode => Object.hash(reason, branchSwitchedTo);
+  int get hashCode => Object.hash(reason, branchSwitchedTo, detail);
 
   @override
-  String toString() => branchSwitchedTo == null
-      ? 'NewSessionStartAbort($reason)'
-      : 'NewSessionStartAbort($reason, branchSwitchedTo: $branchSwitchedTo)';
+  String toString() =>
+      'NewSessionStartAbort($reason'
+      '${branchSwitchedTo == null ? '' : ', branchSwitchedTo: $branchSwitchedTo'}'
+      '${detail == null ? '' : ', detail: $detail'})';
 }
 
 /// Snapshot of one in-flight start: the phase it has reached plus the intent it
@@ -143,6 +165,11 @@ class NewSessionStartProgress {
   /// observes it at its intent checkpoints and aborts at the next one.
   final bool cancelRequested;
 
+  /// Files copied so far and in total while [phase] is
+  /// [NewSessionStartPhase.copying]; both 0 otherwise.
+  final int copyDone;
+  final int copyTotal;
+
   const NewSessionStartProgress({
     required this.phase,
     required this.targetId,
@@ -153,22 +180,31 @@ class NewSessionStartProgress {
     required this.title,
     this.branch,
     this.cancelRequested = false,
+    this.copyDone = 0,
+    this.copyTotal = 0,
   });
 
   /// Whether Stop is still offered. Once `session:create` is on the wire,
   /// abandoning the start would orphan a created-but-unstarted session on the
   /// bridge, so from [NewSessionStartPhase.creating] on the user waits it out
-  /// (bounded by the two 15s reply timeouts).
-  bool get isCancellable => phase.index < NewSessionStartPhase.creating.index;
+  /// (bounded by the two 15s reply timeouts). The copy phase is the exception:
+  /// it can be long, and the flow deletes the session it created when stopped.
+  bool get isCancellable =>
+      phase.index < NewSessionStartPhase.creating.index ||
+      phase == NewSessionStartPhase.copying;
 
-  /// Only the two fields a running start ever revises. A general `copyWith`
+  /// Only the fields a running start ever revises. A general `copyWith`
   /// over the captured intent would be a way to make the snapshot stop
   /// describing the session actually being started — and its `branch ??`
   /// arm could never clear a branch anyway.
   NewSessionStartProgress copyWith({
     NewSessionStartPhase? phase,
     bool? cancelRequested,
+    int? copyDone,
+    int? copyTotal,
   }) => NewSessionStartProgress(
+    copyDone: copyDone ?? this.copyDone,
+    copyTotal: copyTotal ?? this.copyTotal,
     phase: phase ?? this.phase,
     targetId: targetId,
     targetName: targetName,
@@ -192,10 +228,14 @@ class NewSessionStartProgress {
           other.branch == branch &&
           other.isolated == isolated &&
           other.title == title &&
-          other.cancelRequested == cancelRequested;
+          other.cancelRequested == cancelRequested &&
+          other.copyDone == copyDone &&
+          other.copyTotal == copyTotal;
 
   @override
   int get hashCode => Object.hash(
+    copyDone,
+    copyTotal,
     phase,
     targetId,
     targetName,
@@ -300,10 +340,26 @@ class NewSessionStartController extends Notifier<NewSessionStartProgress?> {
 
   /// Record why this start produced no session. Does NOT clear the progress —
   /// `startNewSession` still runs its `finally`, which calls [end].
-  void abort(NewSessionStartAbortReason reason) {
+  void abort(NewSessionStartAbortReason reason, {String? detail}) {
     ref
         .read(newSessionStartAbortProvider.notifier)
-        .set(NewSessionStartAbort(reason, branchSwitchedTo: _branchSwitchedTo));
+        .set(
+          NewSessionStartAbort(
+            reason,
+            branchSwitchedTo: _branchSwitchedTo,
+            detail: detail,
+          ),
+        );
+  }
+
+  /// Publish copy progress: [done] is the 1-based index of the file being
+  /// copied. A no-op unless the start is in the copy phase.
+  void setCopyProgress(int done, int total) {
+    final current = state;
+    if (current == null || current.phase != NewSessionStartPhase.copying) {
+      return;
+    }
+    state = current.copyWith(copyDone: done, copyTotal: total);
   }
 
   /// Read the pending outcome and clear it, so one abort is messaged once.
@@ -366,9 +422,13 @@ String phaseLabel(NewSessionStartProgress p) {
       return 'Preparing workspace…';
     case NewSessionStartPhase.creating:
       return 'Creating session…';
+    case NewSessionStartPhase.copying:
+      return 'Copying files, ${p.copyDone} of ${p.copyTotal}';
     case NewSessionStartPhase.launching:
       return p.agentLabel.isEmpty
           ? 'Launching agent…'
           : 'Launching ${p.agentLabel}…';
+    case NewSessionStartPhase.removing:
+      return 'Removing the session…';
   }
 }

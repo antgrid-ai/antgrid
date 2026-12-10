@@ -18,8 +18,8 @@ const double _phaseMaxWidth = 150;
 /// The session being started right now, standing in for the Recent row it will
 /// become.
 ///
-/// Renders nothing when no start is in flight, so both of the Recent tab's
-/// branches mount it unconditionally — including the empty-recents one, which
+/// Renders nothing when no start is in flight, so every list branch of
+/// the phone home mounts it unconditionally — including the empty one, which
 /// is the first session a user ever starts and the moment this row matters
 /// most.
 ///

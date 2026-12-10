@@ -15,9 +15,9 @@ import 'package:antgrid/providers/drawer_entries.dart';
 import 'package:antgrid/providers/first_run.dart';
 import 'package:antgrid/services/account_agents_api.dart';
 import 'package:antgrid/widgets/account_footer.dart';
-import 'package:antgrid/widgets/drawer_entry_row.dart';
 import 'package:antgrid/widgets/first_run_checklist.dart';
 import 'package:antgrid/widgets/projects_drawer.dart';
+import 'package:antgrid/widgets/sidebar/sidebar_section_header.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -158,7 +158,7 @@ void main() {
     // prevent — a bound in scaled pixels, because the row it has to contain
     // grows with the scaler and a raw token does not.
     expect(
-      tester.getBottomLeft(find.byType(LocalMachineBand)).dy,
+      tester.getBottomLeft(find.byType(SidebarSectionHeader)).dy,
       lessThanOrEqualTo(section),
     );
     expect(

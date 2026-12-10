@@ -6,12 +6,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../demo/demo_identity.dart';
 import '../design/app_toast.dart';
+import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/recent_session_row.dart';
 import '../services/account_agents_api.dart';
 import '../services/control_plane_client.dart';
 import '../services/session_delete_policy.dart';
 import '../services/sessions_service.dart' show SessionOperationException;
 import '../util/detached.dart';
+import '../utils/platform_utils.dart' show isMobilePlatform;
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
 import '../project/project_session_registry.dart';
@@ -22,12 +24,14 @@ import 'chat_composer_drafts.dart';
 import 'control_plane.dart';
 import 'demo_mode.dart';
 import 'device_provisioning.dart';
+import 'machine_directory.dart' show scopedMachineIdsProvider;
 import 'projects.dart';
 import 'recent_agents.dart';
 import 'sessions.dart';
 import 'session_workspace_state.dart';
 import 'ui_attention_providers.dart';
 import 'agent_transport.dart';
+import 'open_target_session.dart' show focusSessionInFocusedProject;
 
 /// Human-readable project labels for the Recent list, keyed by
 /// `"<machineUuid>.<projectId>"`. Seeded from the persisted cache (survives
@@ -359,6 +363,14 @@ Future<void> openRecentSession(
   ProviderContainer ref,
   RecentSessionRow row,
 ) async {
+  // The only consumer of the queued id is the workspace's project-switch
+  // bootstrap, which never runs when the project is already focused; seeding
+  // there would leave the id stuck and the tap inert.
+  if (ref.read(selectedRegistrationIdProvider) == row.origin.registrationId) {
+    if (!focusSessionInFocusedProject(ref, row.session.id)) return;
+    _showSessionInWorkspace(ref, row.session.id);
+    return;
+  }
   // Seed the desired active session BEFORE activation; clear it if the switch
   // fails — whether it returns false OR throws (cold-remote pairing/promotion
   // can throw) — so it cannot leak into a future unrelated project open.
@@ -386,8 +398,12 @@ Future<void> openRecentSession(
     }
     return;
   }
-  // Mirror session_row.dart's `_showFocusedSessionSurface`: workspace surface
-  // and the precise nav entry. The New Session draft survives this navigation.
+  _showSessionInWorkspace(ref, row.session.id);
+}
+
+/// Mirrors session_row.dart's `_showFocusedSessionSurface`: workspace surface
+/// and the precise nav entry. The New Session draft survives this navigation.
+void _showSessionInWorkspace(ProviderContainer ref, String sessionId) {
   ref.read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.workspace);
   ref
       .read(navControllerProvider.notifier)
@@ -395,7 +411,7 @@ Future<void> openRecentSession(
         NavLocation(
           target: ref.read(selectedTargetProvider),
           surface: WorkbenchSurface.workspace,
-          sessionId: row.session.id,
+          sessionId: sessionId,
         ),
       );
 }
@@ -601,7 +617,7 @@ Future<void> refreshRecentSessions(WidgetRef ref) async {
 
 /// The New Session canvas's pull-to-refresh: the ONLY place that dials the
 /// relay for machines behind cached rows. Landing there shows the cache as-is
-/// (no auto-connect — see [RecentSessionsTab]); the user explicitly asks to
+/// (no auto-connect — see [MobileHome]); the user explicitly asks to
 /// connect and sync by pulling down.
 ///
 /// Connects every distinct remote machine represented in the current cache
@@ -630,6 +646,11 @@ Future<void> pullToRefreshRecentSessions(
     ...extraMachineUuids,
     for (final r in rows)
       if (!r.origin.isLocal) r.origin.machineUuid!,
+    // The phone home lists every in-scope machine's projects, and a machine
+    // with no cached row yet would otherwise never be refreshed.
+    if (isMobilePlatform)
+      for (final id in ref.read(scopedMachineIdsProvider))
+        if (id != kLocalMachineKey) id,
   };
   final refreshRef = RefreshRef.of(ref);
   await refreshMachineInventoryAndControlPlanes(refreshRef, uuids);

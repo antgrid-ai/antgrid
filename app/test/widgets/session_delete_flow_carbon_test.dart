@@ -105,7 +105,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Delete isolated session with unpushed commits?'),
+      find.text('Delete session and its worktree? It has unpushed commits.'),
       findsOneWidget,
     );
     expect(find.byType(CarbonCheckbox), findsOneWidget);

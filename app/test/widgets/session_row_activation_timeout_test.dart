@@ -39,7 +39,8 @@ SessionEntry _stopped() => SessionEntry(
   id: _sessionId,
   name: 'Session 1',
   createdAt: 0,
-  lastUsedAt: 0,
+  // Recent, so the row lands under Today rather than the folded Older group.
+  lastUsedAt: DateTime.now().millisecondsSinceEpoch,
   archived: false,
   running: false,
 );

@@ -1,8 +1,10 @@
 import '../models/session_entry.dart';
 
-/// Names no mechanism: the same badge stands for every checkout kind.
+/// The same badge stands for every checkout kind, so the worktree sentence is
+/// worded as a general statement rather than a claim about this session.
 const kSessionDeletingTip =
-    'Deleting this session. Removing an isolated workspace can take a while.';
+    'Deleting this session. Removing a session\'s own worktree can take a '
+    'while.';
 
 /// Whether this session runs somewhere other than the project root.
 ///
@@ -34,12 +36,12 @@ String sessionIsolationTip(SessionCheckoutHealth health, bool preparing) {
   if (preparing) return 'Preparing this session\'s workspace…';
   return switch (health) {
     SessionCheckoutHealth.ready =>
-      'Isolated session — its own workspace, separate from your main tree.',
+      'Own worktree — this session works in its own copy of the project, separate from your main tree.',
     SessionCheckoutHealth.unavailable =>
-      'This isolated session\'s workspace is unavailable.',
+      'This session\'s worktree is unavailable.',
     // The most conservative claim available: it stays true whatever the state
     // turns out to mean.
-    SessionCheckoutHealth.unknown => 'Isolated session.',
+    SessionCheckoutHealth.unknown => 'Own worktree.',
   };
 }
 

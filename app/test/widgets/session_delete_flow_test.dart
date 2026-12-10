@@ -58,11 +58,13 @@ Future<SessionDeleteResult> _run(
   required _Deleter deleter,
   Future<void> Function(WidgetTester tester)? drive,
   void Function(bool inFlight)? onInFlight,
+  bool sharedWorkspace = false,
 }) async {
   final result = confirmAndDeleteSession(
     context: context,
     sessionName: 'Fix auth bug',
     checkoutKind: checkoutKind,
+    sharedWorkspace: sharedWorkspace,
     sharedBody: 'Shared-surface body.',
     delete: deleter.call,
     onInFlight: onInFlight,
@@ -120,12 +122,12 @@ void main() {
       checkoutKind: 'managed-worktree',
       deleter: _Deleter([SessionDeleteAck.deleted]),
       drive: (t) async {
-        expect(find.text('Delete isolated session?'), findsOneWidget);
+        expect(find.text('Delete session and its worktree?'), findsOneWidget);
         // The surface's own body survives verbatim — this arm may only ADD what
         // a managed checkout costs, never restate what deleting one does.
         expect(find.textContaining('Shared-surface body.'), findsOneWidget);
         expect(
-          find.textContaining('removes its isolated working directory'),
+          find.textContaining('It also removes its worktree'),
           findsOneWidget,
         );
         expect(find.textContaining('Its branch is kept'), findsOneWidget);
@@ -135,10 +137,31 @@ void main() {
     expect(result, SessionDeleteResult.deleted);
   });
 
-  // The forward pin: an unknown kind still gets the isolated TITLE, because it
+  testWidgets('a shared workspace never claims its worktree is removed', (
+    tester,
+  ) async {
+    final ctx = await _pumpHost(tester);
+    final result = await _run(
+      tester,
+      ctx,
+      checkoutKind: 'managed-worktree',
+      sharedWorkspace: true,
+      deleter: _Deleter([SessionDeleteAck.deleted]),
+      drive: (t) async {
+        expect(find.text('Delete session?'), findsOneWidget);
+        expect(find.textContaining('own-worktree'), findsNothing);
+        expect(find.textContaining('and its worktree'), findsNothing);
+        expect(find.textContaining('is shared with other sessions'), findsOneWidget);
+        await _tap(t, 'Delete');
+      },
+    );
+    expect(result, SessionDeleteResult.deleted);
+  });
+
+  // The forward pin: an unknown kind still gets the own-worktree TITLE, because it
   // is certainly not the shared tree — but the shared BODY, because nothing in
   // the app can say what the bridge will remove for a kind it has to guess at.
-  testWidgets('an unknown checkout kind claims isolation and nothing more', (
+  testWidgets('an unknown checkout kind claims a worktree and nothing more', (
     tester,
   ) async {
     final ctx = await _pumpHost(tester);
@@ -148,12 +171,13 @@ void main() {
       checkoutKind: 'dev-container',
       deleter: _Deleter([SessionDeleteAck.deleted]),
       drive: (t) async {
-        expect(find.text('Delete isolated session?'), findsOneWidget);
+        expect(find.text('Delete own-worktree session?'), findsOneWidget);
+        expect(find.textContaining('and its worktree'), findsNothing);
         expect(
           find.text('Shared-surface body. This cannot be undone.'),
           findsOneWidget,
         );
-        expect(find.textContaining('isolated working directory'), findsNothing);
+        expect(find.textContaining('also removes its worktree'), findsNothing);
         await _tap(t, 'Delete');
       },
     );
@@ -176,7 +200,7 @@ void main() {
       drive: (t) async {
         await _tap(t, 'Delete');
         expect(
-          find.text('Delete isolated session with uncommitted changes?'),
+          find.text('Delete session and its worktree? It has uncommitted changes.'),
           findsOneWidget,
         );
         // Keeping the branch preserves nothing here — the work at risk was
@@ -211,7 +235,7 @@ void main() {
       drive: (t) async {
         await _tap(t, 'Delete');
         expect(
-          find.text('Delete isolated session with unpushed commits?'),
+          find.text('Delete session and its worktree? It has unpushed commits.'),
           findsOneWidget,
         );
         expect(
@@ -252,7 +276,7 @@ void main() {
     // A ladder that re-asked on its own refusal would loop the user through the
     // same dialog with nothing changed between rungs.
     expect(
-      find.text('Delete isolated session with uncommitted changes?'),
+      find.text('Delete session and its worktree? It has uncommitted changes.'),
       findsNothing,
     );
     expect(find.text('dirty'), findsNothing);
