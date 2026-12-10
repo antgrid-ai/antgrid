@@ -242,12 +242,25 @@ void main() {
     expect(colorOf(), colors.textPrimary);
   });
 
-  testWidgets('the group-by trigger is a neutral picker', (tester) async {
+  testWidgets('the group-by trigger is one glyph and the menu names only the '
+      'choices', (tester) async {
     await pumpList(tester, overrides(rows: [_row('a')]));
+    final trigger = find.byType(SidebarGroupByMenu);
     expect(
-      tester.widget<CarbonMenuButton>(find.byType(CarbonMenuButton)).neutral,
-      isTrue,
+      find.descendant(of: trigger, matching: find.byType(Text)),
+      findsNothing,
     );
+    expect(
+      find.descendant(of: trigger, matching: find.byType(CarbonIcon)),
+      findsOneWidget,
+    );
+
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    expect(find.text('Date'), findsOneWidget);
+    expect(find.text('Project'), findsOneWidget);
+    expect(find.textContaining('worked on'), findsNothing);
+    expect(find.textContaining('under its project'), findsNothing);
   });
 
   testWidgets('a machine tag appears only for a project on several machines', (
@@ -401,13 +414,13 @@ void main() {
     );
     expect(find.text('Today'), findsOneWidget);
 
-    await tester.tap(find.text('By date'));
+    await tester.tap(find.byType(SidebarGroupByMenu));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Project'));
     await tester.pumpAndSettle();
 
     expect(container.read(sidebarGroupByProvider), SidebarGroupBy.project);
-    expect(find.text('By project'), findsOneWidget);
+    expect(find.bySemanticsLabel('Group sessions, by project'), findsOneWidget);
     expect(find.text('Today'), findsNothing);
     expect(find.text('Alpha'), findsWidgets);
     // Closed by default: nothing in the group is live or focused.

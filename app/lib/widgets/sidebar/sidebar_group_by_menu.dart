@@ -5,8 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../services/app_settings_service.dart';
 import '../../util/detached.dart';
 
-/// The "By date" control in the sessions header: how the session list is
-/// arranged, remembered across launches.
+/// The grouping control in the sessions header: how the session list is
+/// arranged, remembered across launches. One glyph for either choice, so the
+/// header does not change width when the grouping does; the menu shows which.
 class SidebarGroupByMenu extends ConsumerWidget {
   const SidebarGroupByMenu({super.key});
 
@@ -14,28 +15,18 @@ class SidebarGroupByMenu extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pref = ref.watch(sidebarGroupByProvider);
     final container = ref.container;
-    final label = pref == SidebarGroupBy.date ? 'By date' : 'By project';
-    return CarbonMenuButton(
-      kind: CarbonButtonKind.ghost,
-      neutral: true,
-      size: CarbonButtonSize.extraSmall,
-      label: label,
-      triggerSemanticLabel: 'Group sessions: $label',
+    final label = pref == SidebarGroupBy.date ? 'by date' : 'by project';
+    return CarbonOverflowMenu(
+      icon: const CarbonIcon(CarbonIcons.listBulleted),
+      semanticLabel: 'Group sessions, $label',
+      menuLabel: 'Group sessions by',
       entries: [
         CarbonMenuRadioGroup<SidebarGroupBy>(
           label: 'Group sessions by',
           value: pref,
           options: const [
-            CarbonOption(
-              value: SidebarGroupBy.date,
-              label: 'Date',
-              description: 'What you worked on most recently',
-            ),
-            CarbonOption(
-              value: SidebarGroupBy.project,
-              label: 'Project',
-              description: 'Every session under its project',
-            ),
+            CarbonOption(value: SidebarGroupBy.date, label: 'Date'),
+            CarbonOption(value: SidebarGroupBy.project, label: 'Project'),
           ],
           onChanged: (value) => detached(
             'SidebarGroupByMenu',

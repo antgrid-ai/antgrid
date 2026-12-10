@@ -25,6 +25,7 @@ import 'package:antgrid/widgets/needs_you_card.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:antgrid/widgets/recent_sessions/starting_session_row.dart';
 import 'package:antgrid/widgets/session_row.dart';
+import 'package:antgrid/widgets/sidebar/sidebar_group_by_menu.dart';
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show CryptoService;
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -252,7 +253,7 @@ void main() {
       ),
     );
 
-    expect(find.text('By date'), findsOneWidget);
+    expect(find.bySemanticsLabel('Group sessions, by date'), findsOneWidget);
     expect(find.text('Today'), findsOneWidget);
     expect(find.text('Yesterday'), findsOneWidget);
     expect(
@@ -269,7 +270,7 @@ void main() {
       overrides(mode: SidebarGroupBy.project, rows: [_ask, _run]),
     );
 
-    expect(find.text('By project'), findsOneWidget);
+    expect(find.bySemanticsLabel('Group sessions, by project'), findsOneWidget);
     expect(find.text('Today'), findsNothing);
     // Two machines' copies of one repo are one row.
     expect(find.text('antgrid'), findsOneWidget);
@@ -304,12 +305,12 @@ void main() {
     await pumpHome(tester, overrides(rows: [_ask], storedMode: true));
     expect(find.text('Today'), findsOneWidget);
 
-    await tester.tap(find.text('By date'));
+    await tester.tap(find.byType(SidebarGroupByMenu));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Project'));
     await tester.pumpAndSettle();
 
-    expect(find.text('By project'), findsOneWidget);
+    expect(find.bySemanticsLabel('Group sessions, by project'), findsOneWidget);
     expect(find.text('Today'), findsNothing);
   });
 
