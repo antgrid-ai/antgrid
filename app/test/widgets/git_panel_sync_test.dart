@@ -1,4 +1,4 @@
-// Push and Pull are the two header actions that reach the network, and the
+// Push and Pull are the two git actions that reach the network, and the
 // only ones whose refusal is handed to the agent rather than to a toast — so
 // these pin what each button sends, when each is dead, and that a failure
 // leaves an affordance behind instead of vanishing with the snackbar.
@@ -124,12 +124,11 @@ void main() {
     await tester.pump();
   }
 
-  /// The tooltip wrapping a Pull or Push button, which is what carries the
-  /// count wording ("Push 2 commits") the button label abbreviates.
-  Finder tip(String message) => find.byWidgetPredicate(
-    (w) => w is CarbonTooltip && w.message == message,
-    description: 'CarbonTooltip "$message"',
-  );
+  /// The split button's menu trigger, the only icon-only button inside it.
+  Finder menuTrigger() => find.descendant(
+    of: find.byType(CarbonSplitButton),
+    matching: find.byType(CarbonButton),
+  ).last;
 
   Finder action(String label) => find.byWidgetPredicate(
     (w) => w is CarbonButton && (w.semanticLabel ?? w.label) == label,
@@ -158,13 +157,14 @@ void main() {
     tester,
   ) async {
     await pump(tester, sync: syncState(hasRemote: false, hasUpstream: false));
-    expect(tip('Push'), findsNothing);
-    expect(tip('Pull'), findsNothing);
+    expect(find.byType(CarbonSplitButton), findsNothing);
+    expect(find.text('Push'), findsNothing);
+    expect(find.text('Pull'), findsNothing);
   });
 
   testWidgets('Push sends git:sync and names the op', (tester) async {
     await pump(tester, sync: syncState(ahead: 2));
-    await tester.tap(tip('Push 2 commits'));
+    await tester.tap(find.text('Push 2'));
     await tester.pump();
     expect(sentOfType('git:sync')?['op'], 'push');
     await finishSync(tester);
@@ -172,35 +172,27 @@ void main() {
 
   testWidgets('Pull sends git:sync and names the op', (tester) async {
     await pump(tester, sync: syncState(behind: 1));
-    await tester.tap(tip('Pull 1 commit'));
+    await tester.tap(find.text('Pull 1'));
     await tester.pump();
     expect(sentOfType('git:sync')?['op'], 'pull');
     await finishSync(tester, op: 'pull');
   });
 
-  testWidgets(
-    'both stay mounted but dead on a branch level with its upstream',
-    (tester) async {
-      await pump(tester, sync: syncState());
-      // Mounted: a control that vanishes at zero moves its neighbour under a
-      // finger already travelling toward it.
-      expect(tip('Push'), findsOneWidget);
-      expect(tip('Pull'), findsOneWidget);
-      await tester.tap(tip('Push'), warnIfMissed: false);
-      await tester.tap(tip('Pull'), warnIfMissed: false);
-      await tester.pump();
-      expect(sentOfType('git:sync'), isNull);
-    },
-  );
+  testWidgets('a branch level with its upstream offers no split button', (
+    tester,
+  ) async {
+    await pump(tester, sync: syncState());
+    expect(find.byType(CarbonSplitButton), findsNothing);
+    expect(find.text('Push'), findsNothing);
+    expect(find.text('Pull'), findsNothing);
+    expect(sentOfType('git:sync'), isNull);
+  });
 
   testWidgets('a branch with no upstream offers Publish instead of Push', (
     tester,
   ) async {
     await pump(tester, sync: syncState(hasUpstream: false));
     expect(find.text('Publish branch'), findsOneWidget);
-    // Push and Pull measure against an upstream that does not exist.
-    expect(tip('Push'), findsNothing);
-    expect(tip('Pull'), findsNothing);
 
     await tester.tap(find.text('Publish branch'));
     await tester.pump();
@@ -212,21 +204,36 @@ void main() {
     tester,
   ) async {
     await pump(tester, sync: syncState(ahead: 1, behind: 1));
-    await tester.tap(tip('Push 1 commit'));
+    await tester.tap(find.text('Pull 1'));
     await tester.pump();
     expect(transport.sent.where((m) => m['type'] == 'git:sync').length, 1);
 
-    // Both are disabled together: they mutate the same branch, and a pull
-    // racing a push is a state neither result can describe.
-    await tester.tap(tip('Pull 1 commit'), warnIfMissed: false);
+    // Everything is disabled together: a push racing a pull is a state
+    // neither result can describe.
+    expect(find.text('Pulling…'), findsOneWidget);
+    await tester.tap(find.text('Pulling…'), warnIfMissed: false);
+    final split = tester.widget<CarbonSplitButton>(
+      find.byType(CarbonSplitButton),
+    );
+    expect(split.onPressed, isNull);
+    expect(
+      split.entries
+          .whereType<CarbonMenuItem>()
+          .singleWhere((e) => e.label == 'Push')
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(menuTrigger());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Push'), warnIfMissed: false);
     await tester.pump();
     expect(transport.sent.where((m) => m['type'] == 'git:sync').length, 1);
-    await finishSync(tester);
+    await finishSync(tester, op: 'pull');
   });
 
   testWidgets('a failure leaves a strip offering the agent', (tester) async {
-    await pump(tester, sync: syncState(ahead: 2, behind: 3));
-    await tester.tap(tip('Push 2 commits'));
+    await pump(tester, sync: syncState(ahead: 2));
+    await tester.tap(find.text('Push 2'));
     await tester.pump();
 
     transport.emit('git:sync-result', {
@@ -246,8 +253,8 @@ void main() {
 
     expect(find.textContaining('Push failed'), findsOneWidget);
     expect(find.text('Ask agent to fix'), findsOneWidget);
-    // The buttons come back — the failure ended the op.
-    await tester.tap(tip('Push 2 commits'));
+    // The button comes back — the failure ended the op.
+    await tester.tap(find.text('Push 2'));
     await tester.pump();
     expect(transport.sent.where((m) => m['type'] == 'git:sync').length, 2);
     await finishSync(tester);
@@ -257,7 +264,7 @@ void main() {
     tester,
   ) async {
     await pump(tester, sync: syncState(ahead: 1));
-    await tester.tap(tip('Push 1 commit'));
+    await tester.tap(find.text('Push 1'));
     await tester.pump();
 
     transport.emit('git:sync-result', {
@@ -283,7 +290,7 @@ void main() {
   ) async {
     await pump(tester, sync: syncState(behind: 1));
     for (final kind in ['dirty-tree', 'detached']) {
-      await tester.tap(tip('Pull 1 commit'));
+      await tester.tap(find.text('Pull 1'));
       await tester.pump();
       transport.emit('git:sync-result', {
         'projectId': 'p',
@@ -307,7 +314,7 @@ void main() {
     tester,
   ) async {
     await pump(tester, sync: syncState(ahead: 2));
-    await tester.tap(tip('Push 2 commits'));
+    await tester.tap(find.text('Push 2'));
     await tester.pump();
     transport.emit('git:sync-result', {
       'projectId': 'p',
@@ -322,7 +329,7 @@ void main() {
     expect(find.text('Ask agent to fix'), findsOneWidget);
 
     // A later success must not leave the previous failure's offer standing.
-    await tester.tap(tip('Push 2 commits'));
+    await tester.tap(find.text('Push 2'));
     await tester.pump();
     transport.emit('git:sync-result', {
       'projectId': 'p',
@@ -336,7 +343,7 @@ void main() {
     await tester.pump();
 
     expect(find.text('Ask agent to fix'), findsNothing);
-    expect(tip('Push'), findsOneWidget);
+    expect(find.byType(CarbonSplitButton), findsNothing);
   });
 
   testWidgets('a commit that moves HEAD refetches the history', (tester) async {
@@ -365,27 +372,27 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('a clean tree keeps the remote action without Commit', (
+  testWidgets('a clean diverged tree leads with Pull and holds Push back', (
     tester,
   ) async {
-    // Nothing to commit, but the push a clean tree is usually waiting for has
-    // to stay reachable.
     await pump(tester, sync: syncState(ahead: 2, behind: 1));
     expect(find.text('Commit'), findsNothing);
-    expect(tip('Push 2 commits'), findsOneWidget);
-    expect(tip('Pull 1 commit'), findsOneWidget);
+    expect(find.text('Pull 1'), findsOneWidget);
+    // git rejects a push from a branch that is behind.
+    final push = tester.widget<CarbonButton>(action('Push 2 commits'));
+    expect(push.onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('an unpublished branch is marked local only', (tester) async {
+  testWidgets('the header names the branch and nothing about its remote', (
+    tester,
+  ) async {
     await pump(tester, sync: syncState(hasUpstream: false));
     expect(find.text('main'), findsOneWidget);
-    expect(find.text('Local only'), findsOneWidget);
-  });
-
-  testWidgets('a tracking branch names its remote', (tester) async {
-    await pump(tester, sync: syncState());
-    expect(find.text('→ origin'), findsOneWidget);
     expect(find.text('Local only'), findsNothing);
+    expect(find.text('→ origin'), findsNothing);
+
+    await pump(tester, sync: syncState());
+    expect(find.text('→ origin'), findsNothing);
   });
 }

@@ -1475,6 +1475,121 @@ void main() {
     await session.close();
   });
 
+  group('commitPaths', () {
+    List<Map<String, Object?>> sentOf(FakeAgentTransport t, String type) => [
+      for (final m in t.sent)
+        if (m['type'] == type) m,
+    ];
+
+    test('stages first and commits only after the matching stage-result', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = FileService.fromSession(session);
+
+      final result = svc.commitPaths(['a.dart', 'b.dart'], 'msg');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.currentState.git.committing, isTrue);
+      expect(sentOf(t, 'git:stage').single['files'], ['a.dart', 'b.dart']);
+      expect(sentOf(t, 'git:commit'), isEmpty);
+
+      t.emit('git:stage-result', {
+        'projectId': 'p',
+        'success': true,
+        'files': ['b.dart', 'a.dart'],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(sentOf(t, 'git:commit').single['message'], 'msg');
+
+      t.emit('git:commit-result', {'projectId': 'p', 'success': true});
+      expect(await result, isTrue);
+      expect(svc.currentState.git.committing, isFalse);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a failed stage sends no commit and resolves false', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = FileService.fromSession(session);
+
+      final result = svc.commitPaths(['a.dart'], 'msg');
+      await Future<void>.delayed(Duration.zero);
+      t.emit('git:stage-result', {
+        'projectId': 'p',
+        'success': false,
+        'files': ['a.dart'],
+        'error': 'nope',
+      });
+
+      expect(await result, isFalse);
+      expect(sentOf(t, 'git:commit'), isEmpty);
+      expect(svc.currentState.git.committing, isFalse);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a stage-result for a different file set does not settle it', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = FileService.fromSession(session);
+
+      final result = svc.commitPaths(['a.dart'], 'msg');
+      await Future<void>.delayed(Duration.zero);
+      t.emit('git:stage-result', {
+        'projectId': 'p',
+        'success': true,
+        'files': ['other.dart'],
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(sentOf(t, 'git:commit'), isEmpty);
+      expect(svc.currentState.git.committing, isTrue);
+
+      await svc.dispose();
+      expect(await result, isFalse);
+      await session.close();
+    });
+
+    test('returns false while another commit is pending', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = FileService.fromSession(session);
+
+      final first = svc.commitPaths(['a.dart'], 'one');
+      expect(await svc.commitPaths(['b.dart'], 'two'), isFalse);
+      expect(await svc.commit('three'), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(sentOf(t, 'git:stage'), hasLength(1));
+
+      await svc.dispose();
+      expect(await first, isFalse);
+      await session.close();
+    });
+
+    test('times out when no stage-result arrives', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = FileService.fromSession(
+        session,
+        gitSyncTimeout: const Duration(milliseconds: 20),
+      );
+      final feedback = <OperationalNotice>[];
+      svc.gitOpFeedback.listen(feedback.add);
+
+      expect(await svc.commitPaths(['a.dart'], 'msg'), isFalse);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(feedback.single, (message: 'Staging timed out', failed: true));
+      expect(sentOf(t, 'git:commit'), isEmpty);
+      expect(svc.currentState.git.committing, isFalse);
+
+      await svc.dispose();
+      await session.close();
+    });
+  });
+
   test('stageFiles sends git:stage with files', () async {
     final t = FakeAgentTransport();
     final session = await _newSession(t);

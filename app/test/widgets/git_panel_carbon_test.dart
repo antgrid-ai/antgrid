@@ -107,11 +107,18 @@ void main() {
   testWidgets('the change list is ruled off from the diff', (tester) async {
     await pumpPanel(tester, files: files);
 
-    final rule = find.byWidgetPredicate(
-      (w) =>
-          w is SizedBox &&
-          w.width == CarbonBorders.hairline &&
-          w.child is ColoredBox,
+    // The split button draws its own separator of the same shape, so the
+    // rule is looked for inside the column divider only.
+    final rule = find.descendant(
+      of: find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_VerticalDivider',
+      ),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is SizedBox &&
+            w.width == CarbonBorders.hairline &&
+            w.child is ColoredBox,
+      ),
     );
     expect(rule, findsOneWidget);
     expect(

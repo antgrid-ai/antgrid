@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' show max, min;
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show setEquals, visibleForTesting;
 import 'package:uuid/uuid.dart';
 
 import '../analytics/events.dart';
@@ -191,6 +191,7 @@ class FileService {
   ReplyLatch? _syncLatch;
   ReplyLatch? _commitLatch;
   Completer<bool>? _commitOutcome;
+  ({Set<String> files, Completer<bool> done})? _pendingStage;
   String? _commitRequestId;
 
   /// In-flight `file:resolve-path` round trips, keyed by requestId — plural
@@ -561,6 +562,12 @@ class FileService {
     // git:status refresh is what moves the UI); only a failure needs
     // surfacing, since nothing else would explain it.
     if (parsed is GitStageResultMessage) {
+      final pending = _pendingStage;
+      if (pending != null &&
+          !pending.done.isCompleted &&
+          setEquals(parsed.files.toSet(), pending.files)) {
+        pending.done.complete(parsed.success);
+      }
       if (!parsed.success) {
         _emitOpFeedback(parsed.error ?? 'Stage failed', failed: true);
       }
@@ -1838,6 +1845,44 @@ class FileService {
   Future<bool> commit(String message) {
     if (_state.git.committing) return Future.value(false);
     _setState(_state.copyWith(git: _state.git.copyWith(committing: true)));
+    return _sendCommit(message);
+  }
+
+  /// Stage exactly [paths], wait for the bridge to finish `git add`, then
+  /// commit with [message]. The bridge runs git verbs unawaited and in
+  /// parallel, so a commit sent right behind a stage would race it.
+  ///
+  /// Resolves like [commit]; a failed or timed-out stage resolves false
+  /// without sending a commit.
+  Future<bool> commitPaths(List<String> paths, String message) async {
+    if (_state.git.committing) return false;
+    // Before anything is sent, so the UI busies at once.
+    _setState(_state.copyWith(git: _state.git.copyWith(committing: true)));
+    final pending = (files: paths.toSet(), done: Completer<bool>());
+    _pendingStage = pending;
+    session.sendForCheckout(
+      checkoutId,
+      createAbMessage('git:stage', {'projectId': projectId, 'files': paths}),
+    );
+    var staged = false;
+    try {
+      staged = await pending.done.future.timeout(gitSyncTimeout);
+    } on TimeoutException {
+      if (!_disposed) _emitOpFeedback('Staging timed out', failed: true);
+    } finally {
+      if (identical(_pendingStage, pending)) _pendingStage = null;
+    }
+    if (!staged || _disposed) {
+      if (!_disposed) {
+        _setState(_state.copyWith(git: _state.git.copyWith(committing: false)));
+      }
+      return false;
+    }
+    return _sendCommit(message);
+  }
+
+  /// Sends the commit; assumes `committing` is already set.
+  Future<bool> _sendCommit(String message) {
     // A send dropped in a keyless relay window replies never, which would leave
     // the button spinning for the life of the session.
     _settleCommit(committed: false);
@@ -2335,6 +2380,11 @@ class FileService {
     _syncLatch?.settle();
     _syncLatch = null;
     _settleCommit(committed: false);
+    final pendingStage = _pendingStage;
+    _pendingStage = null;
+    if (pendingStage != null && !pendingStage.done.isCompleted) {
+      pendingStage.done.complete(false);
+    }
     _historyLatch?.settle();
     _historyLatch = null;
     _pendingLogSkip = null;

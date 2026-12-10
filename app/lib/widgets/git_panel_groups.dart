@@ -39,7 +39,8 @@ class _StagedGroupHeader extends StatelessWidget {
 ///
 /// Only Discard All is ever disabled: a group of nothing but conflicts has
 /// nothing safe to discard, and is exactly where Stage All is the way out.
-/// Stage All needs no gate — the group exists only while it holds a path.
+/// Stage All is disabled only while a commit runs: its own stage-result is
+/// matched by file set, so a second stage of that set would be mistaken for it.
 class _UnstagedGroupHeader extends StatelessWidget {
   const _UnstagedGroupHeader({
     required this.unstaged,
@@ -96,11 +97,13 @@ class _UnstagedGroupHeader extends StatelessWidget {
         GitIconAction(
           icon: CarbonIcons.add,
           label: 'Stage all changes',
-          onPressed: () => detached(
-            'GitPanel',
-            'stage all confirm',
-            () => _stageAllWithConfirm(context, unstaged, fileService),
-          ),
+          onPressed: fileService.currentState.git.committing
+              ? null
+              : () => detached(
+                  'GitPanel',
+                  'stage all confirm',
+                  () => _stageAllWithConfirm(context, unstaged, fileService),
+                ),
         ),
       ],
     );

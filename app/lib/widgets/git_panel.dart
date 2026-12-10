@@ -1,5 +1,3 @@
-import 'dart:async' show unawaited;
-
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey, TextInputAction;
 import 'package:flutter/widgets.dart';
@@ -10,6 +8,7 @@ import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
 import '../models/ab_message.dart' show GitCommitFileEntry, GitLogEntry;
 import '../models/file_tree_models.dart';
+import '../models/git_primary_action.dart';
 import '../models/git_status_index.dart';
 import '../models/git_sync_state.dart';
 import '../navigation/back_intent.dart';
@@ -28,6 +27,7 @@ import 'carbon_confirm.dart';
 import 'carbon_diff_stat.dart';
 import 'carbon_empty_state.dart';
 import 'git_change_list.dart';
+import 'git_new_files_confirm.dart';
 import 'git_status_color.dart';
 import 'git_sync_failure_handoff.dart';
 import 'send_capture_to_agent.dart';
@@ -38,8 +38,8 @@ part 'git_panel_history.dart';
 
 /// Standalone git-changes panel extracted from FileExplorerScreen.
 ///
-/// The branch bar (branch, inline commit box, Commit beside the remote action)
-/// tops the column at every width, so no commit control moves across the
+/// The header (branch, ahead count, Refresh) and composer (message box, one
+/// split button) top the column at every width, so no commit control moves across the
 /// breakpoint. Wide enough, the Changes list and commit History follow as two
 /// foldable sections and the column docks beside the diff/file viewer;
 /// narrower, they become a Changes ⇄ History switch and the viewer replaces
@@ -85,14 +85,14 @@ class _GitPanelState extends ConsumerState<GitPanel> {
   /// The box empties only once the commit lands: a hook or git refusal leaves
   /// the message for the retry. Text typed while it was in flight is a new
   /// message and survives either way.
-  Future<void> _commitDraft(
-    FileService fileService,
+  Future<bool> _runCommit(
     TextEditingController draft,
+    Future<bool> Function(String message) send,
     String message,
   ) async {
-    final committed = await fileService.commit(message);
-    if (!committed || !mounted || draft.text.trim() != message) return;
-    draft.clear();
+    final committed = await send(message);
+    if (committed && mounted && draft.text.trim() == message) draft.clear();
+    return committed;
   }
 
   @override
@@ -111,8 +111,7 @@ class _GitPanelState extends ConsumerState<GitPanel> {
     final panel = _PanelContext(
       fileService: fileService,
       draft: draft,
-      onCommit: (message) =>
-          unawaited(_commitDraft(fileService, draft, message)),
+      runCommit: (send, message) => _runCommit(draft, send, message),
       draftFocus: _draftFocus,
       stagedCollapsed: _stagedCollapsed,
       changesCollapsed: _changesCollapsed,
@@ -130,7 +129,7 @@ class _GitPanelState extends ConsumerState<GitPanel> {
         ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.git;
     _maybeLoadHistory(fileService);
 
-    // Loading/error keep the same branch bar so the panel chrome doesn't jump
+    // Loading/error keep the same header and composer so the panel chrome doesn't jump
     // when data arrives; the data case lays out its own sections because only
     // it knows the active layout (see _GitPanelBody).
     return BackHandler(
@@ -232,7 +231,7 @@ class _PanelContext {
   const _PanelContext({
     required this.fileService,
     required this.draft,
-    required this.onCommit,
+    required this.runCommit,
     required this.draftFocus,
     required this.stagedCollapsed,
     required this.changesCollapsed,
@@ -242,7 +241,11 @@ class _PanelContext {
 
   final FileService fileService;
   final TextEditingController draft;
-  final ValueChanged<String> onCommit;
+  final Future<bool> Function(
+    Future<bool> Function(String message) send,
+    String message,
+  )
+  runCommit;
   final FocusNode draftFocus;
   final bool stagedCollapsed;
   final bool changesCollapsed;
@@ -250,7 +253,7 @@ class _PanelContext {
   final VoidCallback onToggleChanges;
 }
 
-/// The loading/error chrome: the branch bar over a placeholder body, so the
+/// The loading/error chrome: the header and composer over a placeholder body, so the
 /// bar is already in place when the data branch takes over.
 class _GitPanelScaffold extends StatelessWidget {
   const _GitPanelScaffold({
@@ -270,7 +273,8 @@ class _GitPanelScaffold extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _GitBranchBar(panel: panel, counts: counts, git: git),
+        _GitHeader(panel: panel, counts: counts, git: git),
+        _GitComposer(panel: panel, counts: counts, git: git),
         if (git.lastSyncFailure case final failure?)
           _SyncFailureStrip(
             failure: failure,
@@ -467,7 +471,7 @@ class _GitPanelBody extends ConsumerWidget {
     );
   }
 
-  /// The phone-width counterpart to [_buildColumn]: the same branch bar, then
+  /// The phone-width counterpart to [_buildColumn]: the same header and composer, then
   /// a Changes ⇄ History switch with each tab getting the full height. A
   /// phone's short column left the 3:2 stack showing a commit or two in a
   /// scroll region nested under the tree's own, fighting it for the gesture.
@@ -506,7 +510,7 @@ class _GitPanelBody extends ConsumerWidget {
     );
   }
 
-  /// The branch bar, then Changes over History. With both sections open they
+  /// The header and composer, then Changes over History. With both sections open they
   /// split the column 3:2 and scroll independently, so seeing what changed and
   /// seeing how it got there never costs a tap to switch between. A folded
   /// section shrinks to its header and the open one takes the rest; folding
@@ -514,7 +518,7 @@ class _GitPanelBody extends ConsumerWidget {
   ///
   /// With no working-tree changes the Changes section is dropped entirely
   /// rather than showing an empty tree, and History attaches directly under
-  /// the branch bar.
+  /// the header and composer.
   Widget _buildColumn(BuildContext context) {
     final git = state.git;
     final hasChanges = counts.hasChanges;
