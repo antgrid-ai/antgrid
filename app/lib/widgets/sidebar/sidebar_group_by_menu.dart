@@ -21,8 +21,9 @@ class SidebarGroupByMenu extends ConsumerWidget {
       semanticLabel: 'Group sessions, $label',
       menuLabel: 'Group sessions by',
       entries: [
+        // No visible heading: menuLabel names the menu for assistive
+        // technology, and Carbon's header row sits off-centre in its band.
         CarbonMenuRadioGroup<SidebarGroupBy>(
-          label: 'Group sessions by',
           value: pref,
           options: const [
             CarbonOption(value: SidebarGroupBy.date, label: 'Date'),

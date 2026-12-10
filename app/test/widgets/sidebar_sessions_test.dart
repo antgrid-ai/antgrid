@@ -261,6 +261,7 @@ void main() {
     expect(find.text('Project'), findsOneWidget);
     expect(find.textContaining('worked on'), findsNothing);
     expect(find.textContaining('under its project'), findsNothing);
+    expect(find.text('Group sessions by'), findsNothing);
   });
 
   testWidgets('a machine tag appears only for a project on several machines', (
