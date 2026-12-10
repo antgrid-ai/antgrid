@@ -238,7 +238,7 @@ void main() {
     );
     expect(find.byType(TextField), findsNothing);
     expect(find.text('Changes'), findsNothing);
-    expect(find.text('Staged changes'), findsNothing);
+    expect(find.text('Staged'), findsNothing);
     expect(find.text('History'), findsOneWidget);
   });
 
@@ -382,7 +382,7 @@ void main() {
     // The other group is untouched by the fold.
     expect(find.text('b.dart'), findsOneWidget);
 
-    await tester.tap(find.text('Staged changes'));
+    await tester.tap(find.text('Staged'));
     await tester.pumpAndSettle();
     expect(find.text('b.dart'), findsNothing);
     expect(action('Unstage all changes'), findsOneWidget);
@@ -427,7 +427,7 @@ void main() {
 
     // VS Code's order: Staged Changes above Changes.
     expect(
-      tester.getRect(find.text('Staged changes')).top,
+      tester.getRect(find.text('Staged')).top,
       lessThan(tester.getRect(find.text('Changes')).top),
     );
     expect(find.text('a.dart'), findsOneWidget);
@@ -441,7 +441,7 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': true},
     ]);
 
-    expect(find.text('Staged changes'), findsOneWidget);
+    expect(find.text('Staged'), findsOneWidget);
     expect(find.text('Changes'), findsNothing);
   });
 
@@ -452,7 +452,7 @@ void main() {
         {'path': 'b.dart', 'status': 'M', 'staged': false},
       ]);
 
-      expect(find.text('Staged changes'), findsOneWidget);
+      expect(find.text('Staged'), findsOneWidget);
       expect(find.text('Changes'), findsOneWidget);
       expect(find.text('b.dart'), findsNWidgets(2));
     });
@@ -862,13 +862,28 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ]);
 
-    final row = find.ancestor(
-      of: find.text('a.dart'),
-      matching: find.byType(CarbonContainedListRow),
-    );
+    final row = find.byKey(const ValueKey('a.dart'));
     expect(
       tester.getSize(row).height,
       greaterThanOrEqualTo(AbTokens.tapTargetMin),
+    );
+  });
+
+  testWidgets('the Staged header count is plain text, not a tag', (
+    tester,
+  ) async {
+    await pumpWithStatus(tester, [
+      {'path': 'a.dart', 'status': 'M', 'staged': true},
+    ]);
+
+    final header = find.byKey(const ValueKey('staged-header'));
+    expect(
+      find.descendant(of: header, matching: find.text('1')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: header, matching: find.byType(CarbonTag)),
+      findsNothing,
     );
   });
 }

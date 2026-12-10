@@ -561,6 +561,9 @@ class DemoTransport extends BufferedAgentTransport {
             'behind': 1,
             'hasUpstream': true,
             'hasRemote': true,
+            'userName': 'Demo User',
+            'userEmail': 'demo@antgrid.local',
+            'unpushed': <String>[],
           },
         ];
 

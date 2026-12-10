@@ -61,7 +61,16 @@ export interface GitSyncState {
    *  `sendGitSyncState` enumerates the wire fields explicitly so it never
    *  reaches the app. */
   tracked: boolean;
+  /** `git config user.name` / `user.email` for this checkout; absent when
+   *  unset. Lets the app tell "my commit" from someone else's. */
+  userName?: string;
+  userEmail?: string;
+  /** Shas reachable from HEAD that no remote-tracking ref has, newest first,
+   *  capped. Empty when none are computed (level with upstream, no remote, or unborn). */
+  unpushed?: string[];
 }
+
+const UNPUSHED_CAP = 200;
 
 export const EMPTY_SYNC_STATE: GitSyncState = {
   branch: null,
@@ -171,6 +180,42 @@ async function currentBranch(cwd: string): Promise<string | null> {
  * and that path uses [checkBranchAgainstRemote].
  */
 export async function readSyncState(cwd: string): Promise<GitSyncState> {
+  const base = await readSyncCounts(cwd);
+  const [name, email, unpushed] = await Promise.all([
+    readConfig(cwd, "user.name"),
+    readConfig(cwd, "user.email"),
+    // Nothing is unpushed on a branch level with its upstream, an unborn HEAD
+    // has no commits to list, and with no remote at all every commit would
+    // count as unpushed, which is noise rather than a push to make; skipping
+    // the spawn keeps the common poll tick to the spawns it already made plus
+    // two config reads.
+    base.head && (base.ahead > 0 || (!base.hasUpstream && base.hasRemote))
+      ? readUnpushed(cwd)
+      : Promise.resolve([] as string[]),
+  ]);
+  return {
+    ...base,
+    ...(name ? { userName: name } : {}),
+    ...(email ? { userEmail: email } : {}),
+    unpushed,
+  };
+}
+
+async function readConfig(cwd: string, key: string): Promise<string | null> {
+  const r = await runGitRemote(cwd, ["config", "--get", key]);
+  const v = r.exitCode === 0 ? r.stdout.trim() : "";
+  return v || null;
+}
+
+async function readUnpushed(cwd: string): Promise<string[]> {
+  const r = await runGitRemote(cwd, [
+    "rev-list", `--max-count=${UNPUSHED_CAP}`, "HEAD", "--not", "--remotes",
+  ]);
+  if (r.exitCode !== 0) return [];
+  return r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+}
+
+async function readSyncCounts(cwd: string): Promise<GitSyncState> {
   // One spawn for both: options apply only to the arguments after them, so this
   // prints the sha, then the abbreviated name. An unborn HEAD fails the whole
   // command and leaves both null — the same answer `currentBranch` gives.

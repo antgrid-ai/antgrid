@@ -1,6 +1,6 @@
 part of 'git_panel.dart';
 
-/// Staged Changes' one bulk action, Unstage All. Never destructive: the
+/// The Staged group's one bulk action, Unstage All. Never destructive: the
 /// working tree keeps every edit, so it asks nothing first.
 class _StagedGroupHeader extends StatelessWidget {
   const _StagedGroupHeader({
@@ -18,7 +18,7 @@ class _StagedGroupHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GitSectionHeader(
-      label: 'Staged changes',
+      label: 'Staged',
       count: '${staged.changedCount}',
       expanded: expanded,
       onToggle: onToggle,

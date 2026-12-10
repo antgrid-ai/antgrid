@@ -129,6 +129,50 @@ describe("readSyncState", () => {
     expect(state.hasRemote).toBe(true);
   });
 
+  it("reads the checkout's git identity, and omits it when unset", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    const state = await readSyncState(work);
+    expect(state.userName).toBe("Test");
+    expect(state.userEmail).toBe("test@antgrid.local");
+
+    await run(work, ["config", "--unset", "user.name"]);
+    await run(work, ["config", "--unset", "user.email"]);
+    // A global identity on the machine running the suite would still resolve,
+    // so only assert absence when none leaks in.
+    const globalName = await capture(work, ["config", "--get", "user.name"]);
+    const after = await readSyncState(work);
+    if (!globalName) expect(after.userName).toBeUndefined();
+  });
+
+  it("lists unpushed commits newest first when ahead", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await commit(work, "two");
+    await commit(work, "three");
+    const state = await readSyncState(work);
+    const expected = (await capture(work, ["rev-list", "HEAD~2..HEAD"])).split("\n");
+    expect(state.unpushed).toEqual(expected);
+    expect(state.unpushed).toHaveLength(2);
+  });
+
+  it("lists nothing unpushed when level with the upstream", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    const state = await readSyncState(work);
+    expect(state.unpushed ?? []).toEqual([]);
+  });
+
+  it("lists every commit of a never-pushed branch not on any remote ref", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await run(work, ["checkout", "-b", "feature"]);
+    await commit(work, "feature-one");
+    await commit(work, "feature-two");
+    const state = await readSyncState(work);
+    expect(state.hasUpstream).toBe(false);
+    expect(state.unpushed).toEqual(
+      (await capture(work, ["rev-list", "main..HEAD"])).split("\n"),
+    );
+    expect(state.unpushed).toHaveLength(2);
+  });
+
   it("reports head as the sha HEAD resolves to", async () => {
     const { work } = await makeRepoWithRemote(dir);
     await commit(work, "two");

@@ -69,6 +69,65 @@ void main() {
     });
   });
 
+  group('GitSyncState identity and unpushed', () {
+    test('round-trips userName, userEmail and unpushed', () {
+      final s = GitSyncState.fromJson(const {
+        'userName': 'Ada',
+        'userEmail': 'ada@x.dev',
+        'unpushed': ['a1', 'b2'],
+      });
+      expect(s.userName, 'Ada');
+      expect(s.userEmail, 'ada@x.dev');
+      expect(s.unpushed, ['a1', 'b2']);
+    });
+
+    test('tolerates absence and wrong types from an older bridge', () {
+      final s = GitSyncState.fromJson(const {
+        'userName': 3,
+        'unpushed': 'nope',
+      });
+      expect(s.userName, isNull);
+      expect(s.userEmail, isNull);
+      expect(s.unpushed, isEmpty);
+      expect(GitSyncState.fromJson(const {}).unpushed, isEmpty);
+      expect(
+        GitSyncState.fromJson(const {'unpushed': ['a', 7]}).unpushed,
+        ['a'],
+      );
+    });
+
+    test('the new fields take part in equality', () {
+      const a = GitSyncState(userEmail: 'a@x', unpushed: ['1']);
+      expect(a, const GitSyncState(userEmail: 'a@x', unpushed: ['1']));
+      expect(
+        a.hashCode,
+        const GitSyncState(userEmail: 'a@x', unpushed: ['1']).hashCode,
+      );
+      expect(a, isNot(const GitSyncState(userEmail: 'b@x', unpushed: ['1'])));
+      expect(a, isNot(const GitSyncState(userEmail: 'a@x', unpushed: ['2'])));
+      expect(a, isNot(const GitSyncState(userName: 'n', unpushed: ['1'])));
+    });
+
+    test('isSelf matches the email case-insensitively', () {
+      const s = GitSyncState(userName: 'Ada', userEmail: 'Ada@X.dev');
+      expect(s.isSelf('Someone Else', 'ada@x.DEV'), isTrue);
+      expect(s.isSelf('Ada', 'bot@x.dev'), isFalse);
+    });
+
+    test('isSelf falls back to the name when the commit has no email', () {
+      const s = GitSyncState(userName: 'Ada', userEmail: 'ada@x.dev');
+      expect(s.isSelf(' ada ', ''), isTrue);
+      expect(s.isSelf('dependabot', ''), isFalse);
+      const nameOnly = GitSyncState(userName: 'Ada');
+      expect(nameOnly.isSelf('Ada', 'whatever@x.dev'), isTrue);
+      expect(nameOnly.isSelf('Bob', 'whatever@x.dev'), isFalse);
+    });
+
+    test('isSelf is true when no identity is configured', () {
+      expect(const GitSyncState().isSelf('Anyone', 'a@x.dev'), isTrue);
+    });
+  });
+
   group('GitSyncFailureKind.fromWire', () {
     test('maps every kind the bridge can send', () {
       const pairs = {

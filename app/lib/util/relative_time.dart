@@ -29,6 +29,20 @@ String compactRelativeTime(DateTime when, {DateTime? now}) {
   return '${d.inDays ~/ 365}y ago';
 }
 
+/// Shortest age label for the one-line history rows ("now", "5 min", "3 h",
+/// "2 d", "4 wk", "2 mo", "1 yr"). Months are 30 days; future timestamps
+/// clamp to "now" so a skewed clock never prints a negative age.
+String shortAge(DateTime when, {DateTime? now}) {
+  final d = (now ?? DateTime.now()).difference(when);
+  if (d.inMinutes < 1) return 'now';
+  if (d.inMinutes < 60) return '${d.inMinutes} min';
+  if (d.inHours < 24) return '${d.inHours} h';
+  if (d.inDays < 7) return '${d.inDays} d';
+  if (d.inDays < 35) return '${d.inDays ~/ 7} wk';
+  if (d.inDays < 360) return '${d.inDays ~/ 30} mo';
+  return '${d.inDays ~/ 365 < 1 ? 1 : d.inDays ~/ 365} yr';
+}
+
 String _plural(int n, String unit) => '$n $unit${n == 1 ? '' : 's'} ago';
 
 /// Local 24-hour wall-clock label (`14:05`) for same-day timestamps.

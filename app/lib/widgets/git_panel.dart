@@ -24,11 +24,10 @@ import '../widgets/diff_viewer.dart';
 import '../widgets/workspace_tab_bar.dart';
 import 'ab_status_helpers.dart' show caughtErrorCopy;
 import 'carbon_confirm.dart';
-import 'carbon_diff_stat.dart';
 import 'carbon_empty_state.dart';
+import 'carbon_status_dot.dart';
 import 'git_change_list.dart';
 import 'git_new_files_confirm.dart';
-import 'git_status_color.dart';
 import 'git_sync_failure_handoff.dart';
 import 'send_capture_to_agent.dart';
 
@@ -281,7 +280,6 @@ class _GitPanelScaffold extends StatelessWidget {
             git: git,
             fileService: panel.fileService,
           ),
-        const GitSectionDivider(),
         Expanded(child: body),
       ],
     );
@@ -461,7 +459,6 @@ class _GitPanelBody extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _CompactViewerBar(path: diffPath, onBack: fileService.clearDiff),
-              const GitSectionDivider(),
               Expanded(child: _buildContentArea(context, ref)),
             ],
           );
@@ -486,7 +483,6 @@ class _GitPanelBody extends ConsumerWidget {
           collapsed: false,
           onToggleCollapsed: null,
         ),
-        const GitSectionDivider(),
         Expanded(
           child: _HistoryList(git: git, fileService: fileService),
         ),
@@ -540,16 +536,21 @@ class _GitPanelBody extends ConsumerWidget {
               )
             else
               _buildChangeGroups(context),
-            const GitSectionDivider(),
           ],
-          _GitHistorySectionHeader(
-            fileService: fileService,
-            history: git.history,
-            collapsed: !historyOpen,
-            onToggleCollapsed: fileService.toggleHistoryCollapsed,
+          Padding(
+            padding: EdgeInsets.only(
+              top: hasChanges
+                  ? CarbonSpacing.spacing05
+                  : CarbonSpacing.spacing03,
+            ),
+            child: _GitHistorySectionHeader(
+              fileService: fileService,
+              history: git.history,
+              collapsed: !historyOpen,
+              onToggleCollapsed: fileService.toggleHistoryCollapsed,
+            ),
           ),
           if (historyOpen) ...[
-            const GitSectionDivider(),
             Expanded(
               flex: changesOpen ? 2 : 1,
               child: _HistoryList(git: git, fileService: fileService),
@@ -565,7 +566,7 @@ class _GitPanelBody extends ConsumerWidget {
       (counts.staged.entries.isNotEmpty && !panel.stagedCollapsed) ||
       (counts.unstaged.entries.isNotEmpty && !panel.changesCollapsed);
 
-  /// VS Code's two groups, Staged Changes over Changes, each shown only while
+  /// VS Code's two groups, Staged over Changes, each shown only while
   /// it holds something; a partially staged file is listed in both. A row
   /// alone cannot say which side it is on — touch rows carry no Stage/Unstage
   /// buttons, and desktop's appear only on hover — so the group is what says.
@@ -612,10 +613,14 @@ class _GitPanelBody extends ConsumerWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final (i, group) in groups.indexed) ...[
-            if (i > 0) GitSectionDivider(key: ValueKey('${group.key}-sep')),
             KeyedSubtree(
               key: ValueKey('${group.key}-header'),
-              child: group.header,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: i == 0 ? CarbonSpacing.spacing03 : CarbonSpacing.spacing04,
+                ),
+                child: group.header,
+              ),
             ),
           ],
         ],
@@ -639,7 +644,11 @@ class _GitPanelBody extends ConsumerWidget {
               if (i > 0)
                 SliverToBoxAdapter(
                   key: ValueKey('${group.key}-sep'),
-                  child: const GitSectionDivider(),
+                  child: const SizedBox(height: CarbonSpacing.spacing04),
+                )
+              else
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: CarbonSpacing.spacing03),
                 ),
               SliverToBoxAdapter(
                 key: ValueKey('${group.key}-header'),
@@ -901,7 +910,6 @@ class _ChangesHistorySwitcherState extends State<_ChangesHistorySwitcher> {
               onChanged: (value) => setState(() => _tab = value),
             ),
           ),
-          const GitSectionDivider(),
         ],
         Expanded(
           // Keyed so the toggle row coming and going never re-parents History.

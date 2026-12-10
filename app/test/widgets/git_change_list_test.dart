@@ -4,10 +4,12 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/git_status_index.dart';
+import 'package:antgrid/widgets/carbon_diff_stat.dart';
 import 'package:antgrid/widgets/git_change_list.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/hover.dart';
@@ -116,7 +118,7 @@ void main() {
 
       await hoverRow(tester, find.byKey(const ValueKey('c.dart')));
 
-      expect(action('Mark resolved'), findsOneWidget);
+      expect(action('Mark resolved').hitTestable(), findsOneWidget);
       expect(action('Stage changes'), findsNothing);
       expect(action('Discard changes'), findsNothing);
 
@@ -133,6 +135,219 @@ void main() {
     expect(action('Discard changes'), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('quiet row', () {
+    const one = [
+      GitFileStatusEntry(
+        path: 'app/lib/a.dart',
+        status: 'M',
+        staged: false,
+        additions: 3,
+        deletions: 1,
+      ),
+    ];
+    final row = find.byKey(const ValueKey('app/lib/a.dart'));
+
+    testWidgets('the diff stat rests in the trailing slot and hover swaps in '
+        'Discard and Stage', (tester) async {
+      await onDesktop(() async {
+        await pumpGroup(tester, one);
+
+        expect(find.descendant(of: find.byType(CarbonDiffStat), matching: find.byType(Text)).hitTestable(), findsWidgets);
+        expect(action('Stage changes').hitTestable(), findsNothing);
+
+        await hoverRow(tester, row);
+
+        expect(action('Stage changes').hitTestable(), findsOneWidget);
+        expect(action('Discard changes').hitTestable(), findsOneWidget);
+        expect(find.descendant(of: find.byType(CarbonDiffStat), matching: find.byType(Text)).hitTestable(), findsNothing);
+
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('Discard sits left of Stage', (tester) async {
+      await onDesktop(() async {
+        await pumpGroup(tester, one);
+        await hoverRow(tester, row);
+
+        expect(
+          tester.getCenter(action('Discard changes')).dx,
+          lessThan(tester.getCenter(action('Stage changes')).dx),
+        );
+
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('a row draws no hairline of its own', (tester) async {
+      await onDesktop(() async {
+        await pumpGroup(tester, one);
+
+        final rules = find.descendant(
+          of: row,
+          matching: find.byWidgetPredicate(
+            (w) =>
+                w is SizedBox &&
+                w.height == CarbonBorders.hairline &&
+                w.child is ColoredBox,
+          ),
+        );
+        expect(rules, findsNothing);
+
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('the file name is set in the sans face, the folder dimmed', (
+      tester,
+    ) async {
+      await onDesktop(() async {
+        await pumpGroup(tester, one);
+
+        final title = tester.widget<Text>(
+          find.descendant(
+            of: find.byType(GitPathTitle),
+            matching: find.byType(Text),
+          ),
+        );
+        final type = CarbonTheme.of(
+          tester.element(find.byType(GitPathTitle)),
+        ).typography;
+        final root = title.textSpan! as TextSpan;
+        expect(root.style!.fontFamily, type.body.fontFamily);
+        expect(root.style!.fontFamily, isNot(type.code.fontFamily));
+        expect(
+          (root.children!.single as TextSpan).style!.fontSize,
+          type.helper.fontSize,
+        );
+
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('guard: tabbing into the row reveals its actions', (tester) async {
+      await onDesktop(() async {
+        await pumpGroup(tester, one);
+        expect(action('Stage changes').hitTestable(), findsNothing);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+
+        expect(action('Stage changes').hitTestable(), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('guard: a touch row shows the diff stat and no hover actions', (
+      tester,
+    ) async {
+      await pumpGroup(tester, one);
+
+        expect(find.descendant(of: find.byType(CarbonDiffStat), matching: find.byType(Text)).hitTestable(), findsWidgets);
+      expect(action('Stage changes'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the whole touch row is the press target', (tester) async {
+      final opened = <String>[];
+      await pumpGroup(tester, one, opened: opened);
+
+      final row = find.byKey(ValueKey(one.first.path));
+      final rect = tester.getRect(row);
+      // Near the top edge and on the trailing end inset, outside the text.
+      await tester.tapAt(rect.topLeft + const Offset(40, 2));
+      await tester.tapAt(rect.centerRight - const Offset(4, 0));
+
+      expect(opened, [one.first.path, one.first.path]);
+      expect(
+        tester.getSize(find.byType(CarbonInteraction).first).height,
+        greaterThanOrEqualTo(CarbonTheme.of(tester.element(row)).minTarget),
+      );
+    });
+
+    testWidgets('a screen reader reaches the actions with no pointer on the '
+        'row, and the row names the file once', (tester) async {
+      await onDesktop(() async {
+        final handle = tester.ensureSemantics();
+        await pumpGroup(tester, one);
+
+        expect(find.bySemanticsLabel('Stage changes'), findsOneWidget);
+        expect(find.bySemanticsLabel('Discard changes'), findsOneWidget);
+        expect(find.bySemanticsLabel('a.dart'), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp('a.dart.*a.dart')), findsNothing);
+
+        handle.dispose();
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+
+    testWidgets('a subtitle renders under the title and joins the label', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AbCarbonScope(
+              child: GitFileRow(
+                status: 'R',
+                name: 'new.dart',
+                subtitle: 'old/name.dart',
+                additions: 0,
+                deletions: 0,
+                onPressed: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final type = CarbonTheme.of(tester.element(find.byType(GitFileRow)))
+          .typography;
+      final sub = tester.widget<Text>(find.text('old/name.dart'));
+      expect(sub.style!.fontSize, type.helper.fontSize);
+      expect(
+        tester.getTopLeft(find.text('old/name.dart')).dy,
+        greaterThan(tester.getTopLeft(find.byType(GitPathTitle)).dy),
+      );
+      expect(find.bySemanticsLabel(RegExp('new.dart\\nold/name.dart')), findsOneWidget);
+
+      handle.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('section header', () {
+    testWidgets('the count is plain text and joins the spoken name', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: AbCarbonScope(
+              child: GitSectionHeader(
+                label: 'Staged',
+                count: '3',
+                expanded: true,
+                onToggle: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byType(CarbonTag), findsNothing);
+      expect(find.text('3'), findsOneWidget);
+      expect(find.bySemanticsLabel('Staged, 3'), findsOneWidget);
+
+      handle.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   group('touch swipe tray', () {

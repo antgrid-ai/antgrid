@@ -570,6 +570,11 @@ const GitSyncStateMessage = BaseMessage.extend({
    *  moves, which is how a commit made anywhere — terminal, agent, pull —
    *  reaches the history list. Optional: older bridges omit it. */
   head: z.string().nullable().optional(),
+  /** `git config user.name` / `user.email` of the checkout, when set. */
+  userName: z.string().optional(),
+  userEmail: z.string().optional(),
+  /** Full shas of commits no remote-tracking ref has (newest first, capped). */
+  unpushed: z.array(z.string()).optional(),
   /** Present only when a probe actually reached the remote; the same wire
    *  strings [BranchRemoteState] already uses. Absent means the counts are
    *  local-only — as fresh as the last fetch, which is what the up/down

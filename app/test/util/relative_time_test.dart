@@ -141,4 +141,45 @@ void main() {
       );
     });
   });
+
+  group('shortAge', () {
+    String age(Duration d) => shortAge(now.subtract(d), now: now);
+
+    test('now under a minute and for future dates', () {
+      expect(age(const Duration(seconds: 59)), 'now');
+      expect(age(const Duration(hours: -3)), 'now');
+    });
+
+    test('minutes up to the hour boundary', () {
+      expect(age(const Duration(minutes: 1)), '1 min');
+      expect(age(const Duration(minutes: 59)), '59 min');
+      expect(age(const Duration(minutes: 60)), '1 h');
+    });
+
+    test('hours up to the day boundary', () {
+      expect(age(const Duration(hours: 23, minutes: 59)), '23 h');
+      expect(age(const Duration(hours: 24)), '1 d');
+    });
+
+    test('days up to the week boundary', () {
+      expect(age(const Duration(days: 6)), '6 d');
+      expect(age(const Duration(days: 7)), '1 wk');
+    });
+
+    test('weeks up to five weeks', () {
+      expect(age(const Duration(days: 34)), '4 wk');
+      expect(age(const Duration(days: 35)), '1 mo');
+    });
+
+    test('months of 30 days up to a year', () {
+      expect(age(const Duration(days: 60)), '2 mo');
+      expect(age(const Duration(days: 359)), '11 mo');
+      expect(age(const Duration(days: 360)), '1 yr');
+    });
+
+    test('years', () {
+      expect(age(const Duration(days: 365)), '1 yr');
+      expect(age(const Duration(days: 800)), '2 yr');
+    });
+  });
 }

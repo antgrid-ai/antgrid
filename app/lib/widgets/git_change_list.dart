@@ -97,7 +97,7 @@ class GitPathTitle extends StatelessWidget {
     return Text.rich(
       TextSpan(
         text: name,
-        style: type.code.copyWith(
+        style: type.body.copyWith(
           color: colors.textPrimary,
           decoration: deleted ? TextDecoration.lineThrough : null,
         ),
@@ -105,7 +105,7 @@ class GitPathTitle extends StatelessWidget {
           if (folder != null)
             TextSpan(
               text: '  $folder',
-              style: type.code.copyWith(color: colors.textSecondary),
+              style: type.helper.copyWith(color: colors.textHelper),
             ),
         ],
       ),
@@ -120,22 +120,9 @@ class GitPathTitle extends StatelessWidget {
 /// otherwise.
 void closeOpenGitSwipeTray() => _openTray.value = null;
 
-/// A hairline between the panel's sections.
-class GitSectionDivider extends StatelessWidget {
-  const GitSectionDivider({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    return SizedBox(
-      height: CarbonBorders.hairline,
-      child: ColoredBox(color: theme.borderSubtle(CarbonLayer.of(context))),
-    );
-  }
-}
-
-/// The header of a foldable section: a chevron, the name, an optional count
-/// tag, then the section's bulk actions as ghost icon buttons on the right.
+/// The header of a foldable section: a chevron, the name and an optional
+/// plain count, then the section's bulk actions as ghost icon buttons on the
+/// right.
 ///
 /// A null [onToggle] is a header that cannot fold: no chevron, and the name is
 /// plain text.
@@ -146,6 +133,7 @@ class GitSectionHeader extends StatelessWidget {
     required this.expanded,
     this.onToggle,
     this.count,
+    this.semanticLabel,
     this.actions = const <Widget>[],
   });
 
@@ -155,52 +143,63 @@ class GitSectionHeader extends StatelessWidget {
 
   /// Rendered verbatim, so a paginated list can say `50+`.
   final String? count;
+
+  /// Overrides the spoken name, which is `label, count` by default.
+  final String? semanticLabel;
   final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
     final colors = theme.colors;
+    final type = theme.typography;
     final count = this.count;
     final title = Flexible(
       child: Text(
         label,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: theme.typography.control.copyWith(
-          color: colors.textPrimary,
+        style: type.helper.copyWith(
+          color: colors.textSecondary,
           fontWeight: FontWeight.w600,
         ),
       ),
     );
-    final tag = count == null
+    final countText = count == null
         ? null
         : Padding(
-            padding: const EdgeInsets.only(left: CarbonSpacing.spacing03),
-            child: CarbonTag(label: count, size: CarbonTagSize.small),
+            padding: const EdgeInsetsDirectional.only(
+              start: CarbonSpacing.spacing03,
+            ),
+            child: Text(
+              count,
+              maxLines: 1,
+              style: type.helper.copyWith(color: colors.textHelper),
+            ),
           );
+    final spoken = semanticLabel ?? (count == null ? label : '$label, $count');
     final Widget toggle;
     if (onToggle == null) {
       toggle = ConstrainedBox(
         constraints: BoxConstraints(minHeight: theme.minTarget),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: CarbonSpacing.spacing05),
-          child: Row(children: [title, ?tag]),
+          child: Row(children: [title, ?countText]),
         ),
       );
     } else {
       toggle = CarbonInteraction(
         onPressed: onToggle,
         button: true,
-        label: label,
+        label: spoken,
         excludeChildSemantics: true,
         builder: (context, state, _) => CarbonFocusRing(
           visible: state.focusVisible,
           child: ColoredBox(
             color: state.pressed
-                ? theme.layerActive(CarbonLayer.of(context))
+                ? colors.backgroundActive
                 : state.hovered
-                ? theme.layerHover(CarbonLayer.of(context))
+                ? colors.backgroundHover
                 : colors.background.withValues(alpha: 0),
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: theme.minTarget),
@@ -214,11 +213,11 @@ class GitSectionHeader extends StatelessWidget {
                       expanded
                           ? CarbonIcons.chevronDown
                           : CarbonIcons.chevronRight,
-                      color: colors.iconSecondary,
+                      color: colors.textHelper,
                     ),
                     const SizedBox(width: CarbonSpacing.spacing03),
                     title,
-                    ?tag,
+                    ?countText,
                   ],
                 ),
               ),
@@ -266,8 +265,8 @@ class GitIconAction extends StatelessWidget {
   }
 }
 
-/// The rows of one change group (Staged Changes or Changes) as a headless
-/// contained list, so the panel's own header sits above it and the whole
+/// The rows of one change group (Staged or Changes) as a headless sliver list,
+/// so the panel's own header sits above it and the whole
 /// column scrolls as one sliver list.
 class GitChangeGroupSliver extends StatelessWidget {
   const GitChangeGroupSliver({
@@ -293,9 +292,7 @@ class GitChangeGroupSliver extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rows = _flattenChanges(index.byPath);
-    return CarbonContainedListSliver(
-      label: null,
-      variant: CarbonContainedListVariant.disclosed,
+    return SliverList.builder(
       itemCount: rows.length,
       itemBuilder: (context, i) {
         final row = rows[i];
@@ -313,6 +310,235 @@ class GitChangeGroupSliver extends StatelessWidget {
           onResolve: onResolve,
         );
       },
+    );
+  }
+}
+
+/// One file in a change list or an expanded commit: a status letter, the path
+/// title and a trailing mark, with [hoverActions] taking the mark's place while
+/// the pointer or keyboard focus is on the row.
+///
+/// Hand-rolled instead of a contained-list row because that row always draws a
+/// hairline, and this list is separated by space alone. The actions are a
+/// sibling of the press target, never inside it, so the target can exclude its
+/// own semantics while the actions stay readable to a screen reader.
+class GitFileRow extends StatefulWidget {
+  const GitFileRow({
+    super.key,
+    required this.status,
+    required this.name,
+    this.folder,
+    this.subtitle,
+    this.deleted = false,
+    required this.additions,
+    required this.deletions,
+    this.conflict = false,
+    this.selected = false,
+    this.onPressed,
+    this.hoverActions = const <Widget>[],
+    this.tooltip,
+    this.indent = 0,
+  });
+
+  final String status;
+  final String name;
+  final String? folder;
+
+  /// A second line under the title, such as the path a rename came from.
+  final String? subtitle;
+  final bool deleted;
+  final int additions;
+  final int deletions;
+  final bool conflict;
+  final bool selected;
+  final VoidCallback? onPressed;
+  final List<Widget> hoverActions;
+  final String? tooltip;
+  final double indent;
+
+  @override
+  State<GitFileRow> createState() => _GitFileRowState();
+}
+
+class _GitFileRowState extends State<GitFileRow> {
+  bool _hovered = false;
+  bool _focusWithin = false;
+  bool _pressed = false;
+
+  void _set(VoidCallback change) {
+    if (mounted) setState(change);
+  }
+
+  Widget _mark(CarbonThemeData theme) {
+    final colors = theme.colors;
+    if (widget.conflict) {
+      return CarbonStatusDot(
+        color: colors.supportError,
+        size: theme.iconSize / 2,
+      );
+    }
+    if (widget.additions == 0 && widget.deletions == 0) {
+      // A pure rename or a mode-only change: nothing to count in lines.
+      return CarbonStatusDot(
+        color: colors.supportWarning,
+        size: theme.iconSize / 2,
+      );
+    }
+    return CarbonDiffStat(
+      additions: widget.additions,
+      deletions: widget.deletions,
+      size: theme.isTouch
+          ? CarbonDiffStatSize.medium
+          : CarbonDiffStatSize.small,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final colors = theme.colors;
+    final type = theme.typography;
+    final touch = theme.isTouch;
+    final hasActions = !touch && widget.hoverActions.isNotEmpty;
+    final show = hasActions && (_hovered || _focusWithin);
+    final subtitle = widget.subtitle;
+    final tooltip = widget.tooltip;
+
+    Widget target = CarbonInteraction(
+      onPressed: widget.onPressed,
+      onPressedChange: (v) => _set(() => _pressed = v),
+      button: true,
+      selected: widget.selected,
+      label: subtitle == null ? widget.name : '${widget.name}\n$subtitle',
+      excludeChildSemantics: true,
+      // The size and start inset live in the builder so the press target is
+      // the whole row, not just the text.
+      builder: (context, state, _) => ConstrainedBox(
+        constraints: BoxConstraints(minHeight: theme.minTarget),
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(
+            start: CarbonSpacing.spacing05 + widget.indent,
+          ),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: CarbonFocusRing(
+              visible: state.focusVisible,
+              child: Row(
+          children: [
+            SizedBox(
+              width: theme.iconSize,
+              child: Text(
+                widget.status,
+                textAlign: TextAlign.center,
+                style: type.code.copyWith(
+                  color: gitStatusColor(colors, widget.status),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: CarbonSpacing.spacing03),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GitPathTitle(
+                    name: widget.name,
+                    folder: widget.folder,
+                    deleted: widget.deleted,
+                  ),
+                  if (subtitle != null)
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.helper.copyWith(color: colors.textHelper),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: CarbonSpacing.spacing03),
+          ],
+        ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!touch && tooltip != null) {
+      target = CarbonTooltip(message: tooltip, child: target);
+    }
+
+    final restMark = ExcludeSemantics(
+      child: Visibility(
+        visible: !show,
+        maintainSize: true,
+        maintainState: true,
+        maintainAnimation: true,
+        child: _mark(theme),
+      ),
+    );
+
+    final fill = _pressed
+        ? colors.backgroundActive
+        : _hovered
+        ? (widget.selected
+              ? colors.backgroundSelectedHover
+              : colors.backgroundHover)
+        : widget.selected
+        ? colors.backgroundSelected
+        : colors.background.withValues(alpha: 0);
+
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (v) => _set(() => _focusWithin = v),
+      child: MouseRegion(
+        onEnter: (_) => _set(() => _hovered = true),
+        onExit: (_) => _set(() => _hovered = false),
+        child: ColoredBox(
+          color: fill,
+          child: Row(
+            children: [
+              Expanded(child: target),
+              // Marks are part of the row: a tap on the trailing cell, its end
+              // inset included, is a tap on the row.
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTap: widget.onPressed,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: theme.minTarget),
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      end: CarbonSpacing.spacing05,
+                    ),
+                    child: Stack(
+                      alignment: AlignmentDirectional.centerEnd,
+                      children: [
+                        restMark,
+                        if (hasActions)
+                          Visibility(
+                            visible: show,
+                            maintainSize: true,
+                            maintainState: true,
+                            maintainAnimation: true,
+                            maintainSemantics: true,
+                            maintainFocusability: true,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: widget.hoverActions,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -343,35 +569,10 @@ class _GitChangeRow extends StatelessWidget {
   final ValueChanged<String> onDiscard;
   final ValueChanged<String> onResolve;
 
-  Widget _trailing(CarbonThemeData theme, GitFileStatusEntry entry) {
-    final colors = theme.colors;
-    if (entry.status == '!') {
-      return CarbonStatusDot(
-        color: colors.supportError,
-        size: theme.iconSize / 2,
-      );
-    }
-    if (entry.additions == 0 && entry.deletions == 0) {
-      // A pure rename or a mode-only change: nothing to count in lines.
-      return CarbonStatusDot(
-        color: colors.supportWarning,
-        size: theme.iconSize / 2,
-      );
-    }
-    return CarbonDiffStat(
-      additions: entry.additions,
-      deletions: entry.deletions,
-      size: theme.isTouch
-          ? CarbonDiffStatSize.medium
-          : CarbonDiffStatSize.small,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
     final colors = theme.colors;
-    final type = theme.typography;
     final touch = theme.isTouch;
     final isConflict = entries.any((e) => e.status == '!');
     final isStaged = entries.any((e) => e.staged);
@@ -395,19 +596,11 @@ class _GitChangeRow extends StatelessWidget {
 
     final entry = entries.isEmpty ? null : entries.first;
     final status = entry?.status ?? '';
-    final title = GitPathTitle(
-      name: name,
-      folder: folder,
-      deleted: status == 'D',
-    );
-    // Touch has no hover, and its long-press already opens the menu.
-    final content = touch ? title : CarbonTooltip(message: path, child: title);
-
     // Touch rows carry no action buttons at all: the swipe tray is the whole
     // affordance there, and a row of always-visible targets (there is no hover
     // to hide them behind) would crowd out the diff stat the row exists to
     // show on the narrowest pane in the app.
-    final actions = touch
+    final hoverActions = touch
         ? const <Widget>[]
         : [
             if (onResolvePath != null)
@@ -415,6 +608,12 @@ class _GitChangeRow extends StatelessWidget {
                 icon: CarbonIcons.checkmark,
                 label: 'Mark resolved',
                 onPressed: onResolvePath,
+              ),
+            if (onDiscardPath != null)
+              GitIconAction(
+                icon: CarbonIcons.undo,
+                label: 'Discard changes',
+                onPressed: onDiscardPath,
               ),
             if (onStagePath != null)
               GitIconAction(
@@ -428,39 +627,23 @@ class _GitChangeRow extends StatelessWidget {
                 label: 'Unstage changes',
                 onPressed: onUnstagePath,
               ),
-            if (onDiscardPath != null)
-              GitIconAction(
-                icon: CarbonIcons.undo,
-                label: 'Discard changes',
-                onPressed: onDiscardPath,
-              ),
           ];
 
-    Widget row = CarbonContainedListRow(
-      title: name,
+    Widget row = GitFileRow(
+      status: status,
+      name: name,
+      folder: folder,
+      deleted: status == 'D',
+      additions: entry?.additions ?? 0,
+      deletions: entry?.deletions ?? 0,
+      conflict: isConflict,
       selected: selected,
-      revealActionsOnHover: true,
+      tooltip: path,
+      hoverActions: hoverActions,
       onPressed: () {
         closeOpenGitSwipeTray();
         onOpen(path);
       },
-      leading: SizedBox(
-        width: theme.iconSize,
-        child: Text(
-          status,
-          textAlign: TextAlign.center,
-          style: type.code.copyWith(
-            color: gitStatusColor(colors, status),
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-      content: content,
-      actions: actions,
-      // In the row's trailing slot, not the content: hidden hover actions
-      // keep their width, so a mark in the content would sit further in on
-      // every row offering more actions.
-      trailing: entry == null ? null : _trailing(theme, entry),
     );
 
     if (touch) {
