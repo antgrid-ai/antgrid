@@ -152,6 +152,8 @@ gallery only; see "Verification status" in `doc/coverage.md`.
   of the label (the spinner takes its place when busy), and `CarbonSplitButton`
   gains `expand`, `busy` and `trailingLabel` (deviations C12-expand,
   C12-trailing-label, C12-busy).
+- `CarbonMenu.defaultMinWidth`/`defaultMaxWidth` name the menu width policy;
+  `CarbonSplitButton` pins its root menu and keeps submenus on those defaults.
 
 ### Interaction-state fixes
 

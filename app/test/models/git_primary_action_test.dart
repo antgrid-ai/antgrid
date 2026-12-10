@@ -148,7 +148,8 @@ void main() {
       final a = _primary(_idx([_e('a', staged: true)]), _tracking,
           committing: true);
       expect(a.label, 'Committing…');
-      expect(a.trailingLabel, isNull);
+      expect(a.count, isNull);
+      expect(a.trailingLabel, '');
     });
   });
 

@@ -177,6 +177,33 @@ describe("readSyncState", () => {
     expect(state.unpushed).toHaveLength(2);
   });
 
+  it("does not re-run rev-list for unchanged head and refs, and does when a ref moves", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await run(work, ["checkout", "-b", "feature"]);
+    await commit(work, "feature-one");
+    const first = await readSyncState(work);
+    expect(first.unpushed).toHaveLength(1);
+
+    const real = Bun.spawn;
+    const listings: string[][] = [];
+    const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], ...rest: unknown[]) => {
+      if (cmd.includes("rev-list") && cmd.includes("--remotes")) listings.push(cmd);
+      return (real as (...a: unknown[]) => unknown)(cmd, ...rest);
+    }) as typeof Bun.spawn);
+    try {
+      const again = await readSyncState(work);
+      expect(listings).toEqual([]);
+      expect(again.unpushed).toEqual(first.unpushed);
+
+      await run(work, ["push", "origin", "feature"]);
+      const pushed = await readSyncState(work);
+      expect(listings.length).toBe(1);
+      expect(pushed.unpushed ?? []).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("lists nothing unpushed when level with the upstream", async () => {
     const { work } = await makeRepoWithRemote(dir);
     const state = await readSyncState(work);

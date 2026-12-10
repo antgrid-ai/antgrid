@@ -15,6 +15,7 @@ class GitPrimaryAction {
     required this.label,
     required this.enabled,
     this.count,
+    this.busy = false,
   });
 
   final GitPrimaryKind kind;
@@ -25,7 +26,12 @@ class GitPrimaryAction {
   final String label;
   final bool enabled;
 
-  String? get trailingLabel => count?.toString();
+  /// Whether a commit or sync is running, so the label is a busy one.
+  final bool busy;
+
+  /// An empty slot while busy, so kinds without a count still show the button's
+  /// spinner beside the label instead of over it.
+  String? get trailingLabel => count?.toString() ?? (busy ? '' : null);
 
   bool get commits =>
       kind == GitPrimaryKind.commit || kind == GitPrimaryKind.commitAll;
@@ -36,10 +42,11 @@ class GitPrimaryAction {
       other.kind == kind &&
       other.count == count &&
       other.label == label &&
-      other.enabled == enabled;
+      other.enabled == enabled &&
+      other.busy == busy;
 
   @override
-  int get hashCode => Object.hash(kind, count, label, enabled);
+  int get hashCode => Object.hash(kind, count, label, enabled, busy);
 }
 
 String? _busyLabel(
@@ -73,6 +80,7 @@ GitPrimaryAction resolveGitPrimaryAction({
         label: busyLabel ?? label,
         count: busyLabel == null ? count : null,
         enabled: !busy,
+        busy: busy,
       );
 
   if (counts.conflictPaths.isNotEmpty) {
@@ -80,6 +88,7 @@ GitPrimaryAction resolveGitPrimaryAction({
       kind: GitPrimaryKind.commitBlocked,
       label: busyLabel ?? 'Commit',
       enabled: false,
+      busy: busy,
     );
   }
   if (counts.hasChanges) {
@@ -105,7 +114,12 @@ GitPrimaryAction resolveGitPrimaryAction({
         : (syncing == GitSyncOp.pull
               ? GitPrimaryKind.pull
               : GitPrimaryKind.push);
-    return GitPrimaryAction(kind: kind, label: busyLabel!, enabled: false);
+    return GitPrimaryAction(
+      kind: kind,
+      label: busyLabel!,
+      enabled: false,
+      busy: true,
+    );
   }
   return const GitPrimaryAction(
     kind: GitPrimaryKind.commitBlocked,
@@ -146,12 +160,6 @@ List<GitMenuOption> resolveGitMenu({
   required GitSyncOp? syncing,
 }) {
   final busy = committing || syncing != null;
-  final primary = resolveGitPrimaryAction(
-    counts: counts,
-    sync: sync,
-    committing: committing,
-    syncing: syncing,
-  );
   const busyReason = 'Another git action is running';
 
   GitMenuOption option(
@@ -159,10 +167,9 @@ List<GitMenuOption> resolveGitMenu({
     String label,
     bool enabled,
     String? Function() reason, {
-    bool gateOnBusy = true,
-    bool gateOnCommitting = false,
+    bool? blocked,
   }) {
-    if ((gateOnBusy && busy) || (gateOnCommitting && committing)) {
+    if (blocked ?? busy) {
       return GitMenuOption(
         command: command,
         label: label,
@@ -179,7 +186,8 @@ List<GitMenuOption> resolveGitMenu({
   }
 
   final hasBranch = sync.branch != null;
-  final commitKind = primary.commits;
+  // Mirrors the primary action's commit kinds, which no busy state changes.
+  final commitKind = counts.conflictPaths.isEmpty && counts.hasChanges;
 
   return [
     option(
@@ -216,10 +224,10 @@ List<GitMenuOption> resolveGitMenu({
       'Stage all',
       counts.unstaged.unstagedPaths.isNotEmpty,
       () => 'Nothing to stage',
-      gateOnBusy: false,
       // A concurrent stage of the same set is indistinguishable from
       // commitPaths' own stage-result, so Stage all waits out a commit.
-      gateOnCommitting: true,
+      // Unlike the others it is not gated on a sync.
+      blocked: committing,
     ),
     option(GitMenuCommand.publish, 'Publish branch', sync.canPublish, () {
       if (sync.hasUpstream) return 'Already published';

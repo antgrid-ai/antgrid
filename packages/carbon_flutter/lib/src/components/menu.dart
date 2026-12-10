@@ -306,8 +306,8 @@ class _MenuHost {
   final CarbonPopupController root;
   final Object tapGroup;
   bool closeOnToggle = true;
-  double minWidth = 160;
-  double maxWidth = 320;
+  double minWidth = CarbonMenu.defaultMinWidth;
+  double maxWidth = CarbonMenu.defaultMaxWidth;
   double? rowHeight;
   bool border = false;
   bool autofocus = true;
@@ -359,8 +359,8 @@ class CarbonMenu extends StatefulWidget {
     required this.entries,
     required this.child,
     this.alignment = CarbonPopupAlignment.start,
-    this.minWidth = 160,
-    this.maxWidth = 320,
+    this.minWidth = defaultMinWidth,
+    this.maxWidth = defaultMaxWidth,
     this.submenuMinWidth,
     this.submenuMaxWidth,
     this.gap = 0,
@@ -374,6 +374,10 @@ class CarbonMenu extends StatefulWidget {
     this.semanticLabel,
     this.semanticIdentifier,
   });
+
+  /// The ordinary menu width policy, in logical pixels.
+  static const double defaultMinWidth = 160;
+  static const double defaultMaxWidth = 320;
 
   final CarbonPopupController controller;
   final List<CarbonMenuEntry> entries;

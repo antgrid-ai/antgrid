@@ -517,79 +517,15 @@ class CarbonButton extends StatelessWidget {
               Flexible(child: labelText),
             ],
           );
-    final trailingText = trailingLabel;
-    if (trailingText != null && !_centered) {
-      final trailingStyle = theme.typography.control.copyWith(
-        color: style.foreground,
-      );
-      final trailingText0 = Text(trailingText, maxLines: 1, style: trailingStyle);
-      // The text stays in layout, invisible, so the footprint holds while the
-      // spinner takes the slot.
-      // The slot never narrows below the spinner, so busy does not move the
-      // button's edge.
-      final slot = ConstrainedBox(
-        constraints: BoxConstraints(minWidth: theme.iconSize),
-        child: busy
-          ? Stack(
-              alignment: Alignment.center,
-              children: [
-                Visibility(
-                  visible: false,
-                  maintainSize: true,
-                  maintainAnimation: true,
-                  maintainState: true,
-                  child: trailingText0,
-                ),
-                _spinner(theme, style),
-              ],
-            )
-          : Align(
-              alignment: AlignmentDirectional.centerEnd,
-              widthFactor: 1,
-              child: trailingText0,
-            ),
-      );
-      final row = Row(
-        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          expand ? Expanded(child: text) : Flexible(child: text),
-          const SizedBox(width: CarbonSpacing.spacing05),
-          slot,
-        ],
-      );
-      final trailingFloor = minWidth;
-      // Under a width floor the row grows to it and spaceBetween pins the slot
-      // to the trailing edge, as the icon form does.
-      return trailingFloor != null && !expand
-          ? ConstrainedBox(
-              constraints: BoxConstraints(
-                minWidth: math.max(0, trailingFloor - 2 * hPad),
-              ),
-              child: row,
-            )
-          : row;
-    }
+    // A centered button has no trailing slot, so it ignores the trailing label.
+    final trailingText = _centered ? null : trailingLabel;
     final hasIcon = icon != null;
     final floor = minWidth;
-    final labelWidget = hasIcon || !busy
+    // The label stays in layout, invisible, so a text-only button keeps its
+    // width while the spinner is shown.
+    final labelWidget = hasIcon || trailingText != null || !busy
         ? text
-        // The label stays in layout, invisible, so a text-only button keeps
-        // its width while the spinner is shown.
-        : Stack(
-            alignment: Alignment.center,
-            children: [
-              Visibility(
-                visible: false,
-                maintainSize: true,
-                maintainAnimation: true,
-                maintainState: true,
-                child: text,
-              ),
-              _spinner(theme, style),
-            ],
-          );
+        : _withSpinner(text, theme, style);
     if (_centered) {
       // The Align in build centres the row inside whatever width the button is
       // given, so no spacer or fill is needed.
@@ -605,9 +541,15 @@ class CarbonButton extends StatelessWidget {
             )
           : labelWidget;
     }
-    if (!hasIcon) return expand ? _fill(labelWidget) : labelWidget;
+    final trailing = trailingText != null
+        ? _trailingLabel(trailingText, theme, style)
+        : hasIcon
+        ? _iconBox(theme, style)
+        : null;
+    if (trailing == null) return expand ? _fill(labelWidget) : labelWidget;
     if (floor != null && !expand) {
-      // The row sizes to the floor, and spaceBetween pins the icon to the end.
+      // The row sizes to the floor, and spaceBetween pins the trailing slot to
+      // the end.
       // The border is painted over the padding box and takes no layout space.
       final chrome = 2 * hPad;
       return ConstrainedBox(
@@ -625,21 +567,66 @@ class CarbonButton extends StatelessWidget {
                 child: labelWidget,
               ),
             ),
-            _iconBox(theme, style),
+            trailing,
           ],
         ),
       );
     }
-    final row = Row(
+    return Row(
       mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         expand ? Expanded(child: labelWidget) : Flexible(child: labelWidget),
         const SizedBox(width: CarbonSpacing.spacing05),
-        _iconBox(theme, style),
+        trailing,
       ],
     );
-    return row;
+  }
+
+  // The child stays in layout, invisible, so the footprint holds while the
+  // spinner takes its place.
+  Widget _withSpinner(
+    Widget child,
+    CarbonThemeData theme,
+    _CarbonButtonStyle style,
+  ) {
+    return Stack(
+      alignment: Alignment.center,
+      children: [
+        Visibility(
+          visible: false,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: child,
+        ),
+        _spinner(theme, style),
+      ],
+    );
+  }
+
+  // The slot never narrows below the spinner, so busy does not move the
+  // button's edge.
+  Widget _trailingLabel(
+    String text,
+    CarbonThemeData theme,
+    _CarbonButtonStyle style,
+  ) {
+    final label = Text(
+      text,
+      maxLines: 1,
+      style: theme.typography.control.copyWith(color: style.foreground),
+    );
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: theme.iconSize),
+      child: busy
+          ? _withSpinner(label, theme, style)
+          : Align(
+              alignment: AlignmentDirectional.centerEnd,
+              widthFactor: 1,
+              child: label,
+            ),
+    );
   }
 
   Widget _fill(Widget child) => Row(children: [Expanded(child: child)]);

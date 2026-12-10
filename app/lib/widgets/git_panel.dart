@@ -613,7 +613,6 @@ class _GitPanelBody extends ConsumerWidget {
               fileService: fileService,
               history: git.history,
               collapsed: !historyOpen,
-              onToggleCollapsed: fileService.toggleHistoryCollapsed,
             ),
           ),
           if (historyOpen) ...[
@@ -682,7 +681,7 @@ class _GitPanelBody extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final (i, group) in groups.indexed) ...[
+          for (final (i, group) in groups.indexed)
             KeyedSubtree(
               key: ValueKey('${group.key}-header'),
               child: Padding(
@@ -692,7 +691,6 @@ class _GitPanelBody extends ConsumerWidget {
                 child: group.header,
               ),
             ),
-          ],
         ],
       );
     }
@@ -713,15 +711,14 @@ class _GitPanelBody extends ConsumerWidget {
         child: CustomScrollView(
           slivers: [
             for (final (i, group) in groups.indexed) ...[
-              if (i > 0)
-                SliverToBoxAdapter(
-                  key: ValueKey('${group.key}-sep'),
-                  child: const SizedBox(height: CarbonSpacing.spacing04),
-                )
-              else
-                const SliverToBoxAdapter(
-                  child: SizedBox(height: CarbonSpacing.spacing03),
+              SliverToBoxAdapter(
+                key: ValueKey('${group.key}-sep'),
+                child: SizedBox(
+                  height: i == 0
+                      ? CarbonSpacing.spacing03
+                      : CarbonSpacing.spacing04,
                 ),
+              ),
               SliverToBoxAdapter(
                 key: ValueKey('${group.key}-header'),
                 child: group.header,

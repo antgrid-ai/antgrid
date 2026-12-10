@@ -124,29 +124,23 @@ void closeOpenGitSwipeTray() => _openTray.value = null;
 /// The header of a foldable section: a chevron, the name and an optional
 /// plain count, then the section's bulk actions as ghost icon buttons on the
 /// right.
-///
-/// A null [onToggle] is a header that cannot fold: no chevron, and the name is
-/// plain text.
 class GitSectionHeader extends StatelessWidget {
   const GitSectionHeader({
     super.key,
     required this.label,
     required this.expanded,
-    this.onToggle,
+    required this.onToggle,
     this.count,
-    this.semanticLabel,
     this.actions = const <Widget>[],
   });
 
   final String label;
   final bool expanded;
-  final VoidCallback? onToggle;
+  final VoidCallback onToggle;
 
   /// Rendered verbatim, so a paginated list can say `50+`.
   final String? count;
 
-  /// Overrides the spoken name, which is `label, count` by default.
-  final String? semanticLabel;
   final List<Widget> actions;
 
   @override
@@ -178,57 +172,46 @@ class GitSectionHeader extends StatelessWidget {
               style: type.helper.copyWith(color: colors.textHelper),
             ),
           );
-    final spoken = semanticLabel ?? (count == null ? label : '$label, $count');
-    final Widget toggle;
-    if (onToggle == null) {
-      toggle = ConstrainedBox(
-        constraints: BoxConstraints(minHeight: theme.minTarget),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: CarbonSpacing.spacing05),
-          child: Row(children: [title, ?countText]),
-        ),
-      );
-    } else {
-      toggle = CarbonInteraction(
-        onPressed: onToggle,
-        button: true,
-        label: spoken,
-        excludeChildSemantics: true,
-        builder: (context, state, _) => CarbonFocusRing(
-          visible: state.focusVisible,
-          child: ColoredBox(
-            color: state.pressed
-                ? colors.backgroundActive
-                : state.hovered
-                ? colors.backgroundHover
-                : colors.background.withValues(alpha: 0),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(minHeight: theme.minTarget),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CarbonSpacing.spacing05,
-                ),
-                child: Row(
-                  children: [
-                    CarbonIcon(
-                      expanded
-                          ? CarbonIcons.chevronDown
-                          : CarbonIcons.chevronRight,
-                      color: colors.textHelper,
-                    ),
-                    const SizedBox(width: CarbonSpacing.spacing03),
-                    title,
-                    ?countText,
-                  ],
-                ),
+    final spoken = count == null ? label : '$label, $count';
+    final toggle = CarbonInteraction(
+      onPressed: onToggle,
+      button: true,
+      label: spoken,
+      excludeChildSemantics: true,
+      builder: (context, state, _) => CarbonFocusRing(
+        visible: state.focusVisible,
+        child: ColoredBox(
+          color: state.pressed
+              ? colors.backgroundActive
+              : state.hovered
+              ? colors.backgroundHover
+              : colors.background.withValues(alpha: 0),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: theme.minTarget),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: CarbonSpacing.spacing05,
+              ),
+              child: Row(
+                children: [
+                  CarbonIcon(
+                    expanded
+                        ? CarbonIcons.chevronDown
+                        : CarbonIcons.chevronRight,
+                    color: colors.textHelper,
+                  ),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  title,
+                  ?countText,
+                ],
               ),
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
     return Semantics(
-      expanded: onToggle == null ? null : expanded,
+      expanded: expanded,
       container: true,
       child: Row(
         children: [
@@ -326,6 +309,29 @@ class GitChangeGroupSliver extends StatelessWidget {
   }
 }
 
+/// The one-letter git status of a file, in its status colour.
+class GitStatusLetter extends StatelessWidget {
+  const GitStatusLetter(this.status, {super.key});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    return SizedBox(
+      width: theme.iconSize,
+      child: Text(
+        status,
+        textAlign: TextAlign.center,
+        style: theme.typography.code.copyWith(
+          color: gitStatusColor(theme.colors, status),
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
 /// One file in a change list or an expanded commit: a status letter, the path
 /// title and a trailing mark, with [hoverActions] taking the mark's place while
 /// the pointer or keyboard focus is on the row.
@@ -341,7 +347,6 @@ class GitFileRow extends StatefulWidget {
     required this.name,
     this.folder,
     this.subtitle,
-    this.deleted = false,
     required this.additions,
     required this.deletions,
     this.conflict = false,
@@ -358,7 +363,6 @@ class GitFileRow extends StatefulWidget {
 
   /// A second line under the title, such as the path a rename came from.
   final String? subtitle;
-  final bool deleted;
   final int additions;
   final int deletions;
   final bool conflict;
@@ -437,17 +441,7 @@ class _GitFileRowState extends State<GitFileRow> {
               visible: state.focusVisible,
               child: Row(
           children: [
-            SizedBox(
-              width: theme.iconSize,
-              child: Text(
-                widget.status,
-                textAlign: TextAlign.center,
-                style: type.code.copyWith(
-                  color: gitStatusColor(colors, widget.status),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
+            GitStatusLetter(widget.status),
             const SizedBox(width: CarbonSpacing.spacing03),
             Expanded(
               child: Column(
@@ -457,7 +451,7 @@ class _GitFileRowState extends State<GitFileRow> {
                   GitPathTitle(
                     name: widget.name,
                     folder: widget.folder,
-                    deleted: widget.deleted,
+                    deleted: widget.status == 'D',
                   ),
                   if (subtitle != null)
                     Text(
@@ -616,40 +610,37 @@ class _GitChangeRow extends StatelessWidget {
     // affordance there, and a row of always-visible targets (there is no hover
     // to hide them behind) would crowd out the diff stat the row exists to
     // show on the narrowest pane in the app.
-    final hoverActions = touch
-        ? const <Widget>[]
-        : [
-            if (onResolvePath != null)
-              GitIconAction(
-                icon: CarbonIcons.checkmark,
-                label: 'Mark resolved',
-                onPressed: onResolvePath,
-              ),
-            if (onDiscardPath != null)
-              GitIconAction(
-                icon: CarbonIcons.undo,
-                label: 'Discard changes',
-                onPressed: onDiscardPath,
-              ),
-            if (onStagePath != null)
-              GitIconAction(
-                icon: CarbonIcons.add,
-                label: 'Stage changes',
-                onPressed: onStagePath,
-              ),
-            if (onUnstagePath != null)
-              GitIconAction(
-                icon: CarbonIcons.subtract,
-                label: 'Unstage changes',
-                onPressed: onUnstagePath,
-              ),
-          ];
+    final hoverActions = [
+      if (onResolvePath != null)
+        GitIconAction(
+          icon: CarbonIcons.checkmark,
+          label: 'Mark resolved',
+          onPressed: onResolvePath,
+        ),
+      if (onDiscardPath != null)
+        GitIconAction(
+          icon: CarbonIcons.undo,
+          label: 'Discard changes',
+          onPressed: onDiscardPath,
+        ),
+      if (onStagePath != null)
+        GitIconAction(
+          icon: CarbonIcons.add,
+          label: 'Stage changes',
+          onPressed: onStagePath,
+        ),
+      if (onUnstagePath != null)
+        GitIconAction(
+          icon: CarbonIcons.subtract,
+          label: 'Unstage changes',
+          onPressed: onUnstagePath,
+        ),
+    ];
 
     Widget row = GitFileRow(
       status: status,
       name: name,
       folder: folder,
-      deleted: status == 'D',
       additions: entry?.additions ?? 0,
       deletions: entry?.deletions ?? 0,
       conflict: isConflict,

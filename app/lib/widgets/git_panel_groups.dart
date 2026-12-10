@@ -154,7 +154,6 @@ class _GitHistorySectionHeader extends StatelessWidget {
     required this.fileService,
     required this.history,
     required this.collapsed,
-    required this.onToggleCollapsed,
   });
 
   final FileService fileService;
@@ -166,17 +165,12 @@ class _GitHistorySectionHeader extends StatelessWidget {
   /// already-visible list — "Collapse all" below acts on that, not on this.
   final bool collapsed;
 
-  /// Null where History already has the whole column to itself (the compact
-  /// tab, or no working-tree changes there): folding it would hand the space
-  /// to nothing.
-  final VoidCallback? onToggleCollapsed;
-
   @override
   Widget build(BuildContext context) {
     return GitSectionHeader(
       label: 'History',
       expanded: !collapsed,
-      onToggle: onToggleCollapsed,
+      onToggle: fileService.toggleHistoryCollapsed,
       actions: [
         if (!collapsed && history.expandedShas.isNotEmpty)
           GitIconAction(

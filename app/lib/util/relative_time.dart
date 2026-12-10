@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 /// Formats [when] as a short relative-time string ("just now", "2 mins ago",
 /// "3 weeks ago"). [now] is injectable so callers/tests are deterministic;
 /// it defaults to the wall clock.
@@ -40,7 +42,7 @@ String shortAge(DateTime when, {DateTime? now}) {
   if (d.inDays < 7) return '${d.inDays} d';
   if (d.inDays < 35) return '${d.inDays ~/ 7} wk';
   if (d.inDays < 360) return '${d.inDays ~/ 30} mo';
-  return '${d.inDays ~/ 365 < 1 ? 1 : d.inDays ~/ 365} yr';
+  return '${math.max(1, d.inDays ~/ 365)} yr';
 }
 
 String _plural(int n, String unit) => '$n $unit${n == 1 ? '' : 's'} ago';

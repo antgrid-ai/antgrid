@@ -7,6 +7,7 @@ import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/git_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -31,17 +32,60 @@ Map<String, Object?> logEntry({
   'authorDate': DateTime.now().subtract(age).toUtc().toIso8601String(),
 };
 
+/// A `git:sync-state` payload; [ahead]/[behind] default to an even branch.
+Map<String, Object?> gitSync({
+  int ahead = 0,
+  int behind = 0,
+  bool hasUpstream = true,
+}) => {
+  'branch': 'main',
+  'remote': 'origin',
+  'remoteBranch': 'main',
+  'ahead': ahead,
+  'behind': behind,
+  'hasUpstream': hasUpstream,
+  'hasRemote': true,
+};
+
+/// A `git:status` file entry.
+Map<String, Object?> gitStatusFile(
+  String path, {
+  String status = 'M',
+  bool staged = false,
+}) => {'path': path, 'status': status, 'staged': staged};
+
+/// The split button's menu trigger, the only icon-only button inside it.
+Finder gitSplitTrigger() => find
+    .descendant(
+      of: find.byType(CarbonSplitButton),
+      matching: find.byType(CarbonButton),
+    )
+    .last;
+
+/// The panel's lone [CarbonSplitButton].
+CarbonSplitButton gitSplit(WidgetTester tester) =>
+    tester.widget<CarbonSplitButton>(find.byType(CarbonSplitButton));
+
+/// Runs [body] as a desktop platform, restoring the override afterwards.
+Future<void> onDesktop(Future<void> Function() body) async {
+  debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+  try {
+    await body();
+  } finally {
+    debugDefaultTargetPlatformOverride = null;
+  }
+}
+
 /// A mounted [GitPanel] over a fake transport, plus the helpers the panel's
 /// tests share. Every send that arms a wall-clock reply timer has a matching
 /// `finish*` / `answer*` here: a test that leaves one unanswered fails on a
 /// pending Timer when the tree is disposed.
 class GitPanelHarness {
-  GitPanelHarness._(this.tester, this.transport, this.container, this.session);
+  GitPanelHarness._(this.tester, this.transport, this.container);
 
   final WidgetTester tester;
   final FakeAgentTransport transport;
   final ProviderContainer container;
-  final ProjectSession session;
 
   Future<void> emit(String type, Map<String, Object?> payload) async {
     transport.emit(type, {'projectId': 'p', ...payload});
@@ -160,7 +204,7 @@ Future<GitPanelHarness> pumpGitPanel(
   ) {
     await tester.pump();
   }
-  final h = GitPanelHarness._(tester, transport, container, session);
+  final h = GitPanelHarness._(tester, transport, container);
   await h.emit('git:log-result', {
     'commits': commits,
     'skip': 0,

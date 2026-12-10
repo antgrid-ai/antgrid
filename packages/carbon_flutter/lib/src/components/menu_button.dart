@@ -148,11 +148,11 @@ class _MenuTriggerState extends State<_MenuTrigger> {
       entries: widget.entries,
       alignment: widget.alignment,
       preferAbove: widget.preferAbove,
-      minWidth: widget.menuWidth ?? 160,
-      maxWidth: widget.menuWidth ?? 320,
+      minWidth: widget.menuWidth ?? CarbonMenu.defaultMinWidth,
+      maxWidth: widget.menuWidth ?? CarbonMenu.defaultMaxWidth,
       // A pinned root menu must not widen submenus beyond the usual policy.
-      submenuMinWidth: widget.menuWidth == null ? null : 160,
-      submenuMaxWidth: widget.menuWidth == null ? null : 320,
+      submenuMinWidth: CarbonMenu.defaultMinWidth,
+      submenuMaxWidth: CarbonMenu.defaultMaxWidth,
       rowHeight: size == null
           ? null
           : _buttonHeight(CarbonTheme.of(context), size),

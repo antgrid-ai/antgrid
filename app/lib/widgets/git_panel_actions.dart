@@ -144,20 +144,12 @@ class _GitComposer extends StatelessWidget {
 
   FileService get _fileService => panel.fileService;
 
-  GitPrimaryAction get _primary => resolveGitPrimaryAction(
-    counts: counts,
-    sync: git.sync,
-    committing: git.committing,
-    syncing: git.syncing,
-  );
-
-  void _activatePrimary(BuildContext context) {
-    final primary = _primary;
+  void _activatePrimary(BuildContext context, GitPrimaryAction primary) {
     if (!primary.enabled) return;
     switch (primary.kind) {
       case GitPrimaryKind.commit:
       case GitPrimaryKind.commitAll:
-        _commitFlow(context, thenPush: false);
+        _commitFlow(context, primary, thenPush: false);
       case GitPrimaryKind.publish:
       case GitPrimaryKind.push:
         _fileService.push();
@@ -168,7 +160,11 @@ class _GitComposer extends StatelessWidget {
     }
   }
 
-  void _runMenu(BuildContext context, GitMenuCommand command) {
+  void _runMenu(
+    BuildContext context,
+    GitMenuCommand command,
+    GitPrimaryAction primary,
+  ) {
     switch (command) {
       case GitMenuCommand.push:
       case GitMenuCommand.publish:
@@ -182,15 +178,19 @@ class _GitComposer extends StatelessWidget {
           () => _stageAllWithConfirm(context, counts.unstaged, _fileService),
         );
       case GitMenuCommand.commitAndPush:
-        _commitFlow(context, thenPush: true);
+        _commitFlow(context, primary, thenPush: true);
     }
   }
 
-  void _commitFlow(BuildContext context, {required bool thenPush}) {
+  void _commitFlow(
+    BuildContext context,
+    GitPrimaryAction primary, {
+    required bool thenPush,
+  }) {
     detached(
       'GitPanel',
       'commit',
-      () => _runCommitFlow(context, thenPush: thenPush),
+      () => _runCommitFlow(context, primary, thenPush: thenPush),
     );
   }
 
@@ -200,7 +200,8 @@ class _GitComposer extends StatelessWidget {
   /// message sends the user to the box rather than letting git refuse it after
   /// the fact.
   Future<void> _runCommitFlow(
-    BuildContext context, {
+    BuildContext context,
+    GitPrimaryAction primary, {
     required bool thenPush,
   }) async {
     final message = panel.draft.text.trim();
@@ -209,13 +210,13 @@ class _GitComposer extends StatelessWidget {
       return;
     }
     final bool ok;
-    if (counts.staged.changedCount > 0) {
+    if (primary.kind == GitPrimaryKind.commit) {
       ok = await panel.runCommit(_fileService.commit, message);
     } else {
       var paths = counts.unstaged.unstagedPaths.toSet().toList();
       final untracked = counts.unstaged.untrackedEntries;
       if (untracked.isNotEmpty) {
-        final untrackedPaths = untracked.map((e) => e.path).toSet();
+        final untrackedPaths = counts.unstaged.untrackedPaths.toSet();
         final choice = await confirmIncludeNewFiles(
           context,
           untracked: untracked,
@@ -251,7 +252,12 @@ class _GitComposer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
-    final primary = _primary;
+    final primary = resolveGitPrimaryAction(
+      counts: counts,
+      sync: git.sync,
+      committing: git.committing,
+      syncing: git.syncing,
+    );
     final busy = git.committing || git.syncing != null;
     final conflicts = counts.conflictPaths.length;
     final menu = resolveGitMenu(
@@ -274,9 +280,8 @@ class _GitComposer extends StatelessWidget {
             _CommitMessageField(
               panel: panel,
               onSubmit: () {
-                final p = _primary;
-                if (p.commits && p.enabled) {
-                  _activatePrimary(context);
+                if (primary.commits && primary.enabled) {
+                  _activatePrimary(context, primary);
                 }
               },
             ),
@@ -285,21 +290,19 @@ class _GitComposer extends StatelessWidget {
           CarbonSplitButton(
             expand: true,
             label: primary.label,
-            // An empty slot while busy so kinds without a count still show the
-            // spinner beside the label instead of over it.
-            trailingLabel: primary.trailingLabel ?? (busy ? '' : null),
+            trailingLabel: primary.trailingLabel,
             busy: busy,
             // Non-null while busy: the button swallows presses itself, and a
             // null handler would grey it out and drop its focus.
             onPressed: primary.enabled || busy
-                ? () => _activatePrimary(context)
+                ? () => _activatePrimary(context, primary)
                 : null,
             entries: [
               for (final option in menu)
                 CarbonMenuItem(
                   label: option.label,
                   onPressed: option.enabled
-                      ? () => _runMenu(context, option.command)
+                      ? () => _runMenu(context, option.command, primary)
                       : null,
                   disabledReason: option.disabledReason,
                 ),

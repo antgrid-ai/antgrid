@@ -1860,12 +1860,7 @@ class FileService {
     _setState(_state.copyWith(git: _state.git.copyWith(committing: true)));
     final pending = (files: paths.toSet(), done: Completer<bool>());
     _pendingStage = pending;
-    unawaited(
-      session.sendForCheckout(
-        checkoutId,
-        createAbMessage('git:stage', {'projectId': projectId, 'files': paths}),
-      ),
-    );
+    stageFiles(paths);
     var staged = false;
     try {
       staged = await pending.done.future.timeout(gitSyncTimeout);

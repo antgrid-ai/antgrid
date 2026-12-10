@@ -158,7 +158,7 @@ class _HistoryFooter extends StatelessWidget {
 /// and date beneath the subject and the file list beneath the row.
 /// Long-pressing (or right-clicking) opens a copy-SHA menu, the touch
 /// replacement for a desktop row's spare icon buttons.
-class _CommitHeaderRow extends StatefulWidget {
+class _CommitHeaderRow extends StatelessWidget {
   const _CommitHeaderRow({
     required this.commit,
     required this.expanded,
@@ -173,18 +173,6 @@ class _CommitHeaderRow extends StatefulWidget {
   final bool otherAuthor;
   final VoidCallback onTap;
 
-  @override
-  State<_CommitHeaderRow> createState() => _CommitHeaderRowState();
-}
-
-class _CommitHeaderRowState extends State<_CommitHeaderRow> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  void _set(VoidCallback change) {
-    if (mounted) setState(change);
-  }
-
   Future<void> _copy(BuildContext context, String text) async {
     if (!context.mounted) return;
     await copyTextWithToast(
@@ -197,7 +185,6 @@ class _CommitHeaderRowState extends State<_CommitHeaderRow> {
 
   @override
   Widget build(BuildContext context) {
-    final commit = widget.commit;
     final theme = CarbonTheme.of(context);
     final colors = theme.colors;
     final type = theme.typography;
@@ -206,116 +193,108 @@ class _CommitHeaderRowState extends State<_CommitHeaderRow> {
     final dot = theme.iconSize / 2;
     final subject = Text(
       commit.subject,
-      maxLines: widget.expanded ? null : 1,
-      overflow: widget.expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+      maxLines: expanded ? null : 1,
+      overflow: expanded ? TextOverflow.visible : TextOverflow.ellipsis,
       style: type.body.copyWith(color: colors.textPrimary),
     );
     final label = [
       commit.subject,
-      if (widget.unpushed) 'not pushed',
-      if (widget.otherAuthor) 'by ${commit.authorName}',
+      if (unpushed) 'not pushed',
+      if (otherAuthor) 'by ${commit.authorName}',
       if (when != null) relativeTime(when),
     ].join(', ');
 
     final target = CarbonInteraction(
-      onPressed: widget.onTap,
-      onPressedChange: (v) => _set(() => _pressed = v),
+      onPressed: onTap,
       button: true,
-      expanded: widget.expanded,
+      expanded: expanded,
       label: label,
       excludeChildSemantics: true,
       // Padding and minimum height live in the builder so the press target is
       // the whole row.
-      builder: (context, state, _) => ConstrainedBox(
-        constraints: BoxConstraints(minHeight: theme.minTarget),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: CarbonSpacing.spacing05,
-            vertical: CarbonSpacing.spacing02,
-          ),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: CarbonFocusRing(
-              visible: state.focusVisible,
-              child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              children: [
-                SizedBox(
-                  width: dot,
-                  child: widget.unpushed
-                      ? CarbonStatusDot(color: colors.supportInfo, size: dot)
-                      : null,
-                ),
-                const SizedBox(width: CarbonSpacing.spacing03),
-                // A one-line subject clips; the tooltip is the way to read the
-                // rest without expanding, matching VS Code's history hover.
-                Expanded(
-                  child: theme.isTouch || widget.expanded
-                      ? subject
-                      : CarbonTooltip(message: commit.subject, child: subject),
-                ),
-                if (widget.otherAuthor) ...[
-                  const SizedBox(width: CarbonSpacing.spacing03),
-                  Flexible(
-                    child: CarbonTag(
-                      label: commit.authorName,
-                      size: CarbonTagSize.small,
-                    ),
-                  ),
-                ],
-                if (age != null) ...[
-                  const SizedBox(width: CarbonSpacing.spacing03),
-                  Text(
-                    age,
-                    style: type.helper.copyWith(color: colors.textHelper),
-                  ),
-                ],
-              ],
+      builder: (context, state, _) => ColoredBox(
+        color: state.pressed
+            ? colors.backgroundActive
+            : state.hovered
+            ? colors.backgroundHover
+            : colors.background.withValues(alpha: 0),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: theme.minTarget),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: CarbonSpacing.spacing05,
+              vertical: CarbonSpacing.spacing02,
             ),
-            if (widget.expanded)
-              Padding(
-                padding: EdgeInsetsDirectional.only(
-                  start: dot + CarbonSpacing.spacing03,
-                ),
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: commit.shortSha, style: type.code),
-                      if (when != null)
-                        TextSpan(
-                          text: ' \u00b7 ${absoluteTime(when)}',
-                          style: type.helper,
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: CarbonFocusRing(
+                visible: state.focusVisible,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: dot,
+                          child: unpushed
+                              ? CarbonStatusDot(color: colors.supportInfo, size: dot)
+                              : null,
                         ),
-                    ],
-                  ),
-                  style: TextStyle(color: colors.textHelper),
+                        const SizedBox(width: CarbonSpacing.spacing03),
+                        // A one-line subject clips; the tooltip is the way to read the
+                        // rest without expanding, matching VS Code's history hover.
+                        Expanded(
+                          child: theme.isTouch || expanded
+                              ? subject
+                              : CarbonTooltip(message: commit.subject, child: subject),
+                        ),
+                        if (otherAuthor) ...[
+                          const SizedBox(width: CarbonSpacing.spacing03),
+                          Flexible(
+                            child: CarbonTag(
+                              label: commit.authorName,
+                              size: CarbonTagSize.small,
+                            ),
+                          ),
+                        ],
+                        if (age != null) ...[
+                          const SizedBox(width: CarbonSpacing.spacing03),
+                          Text(
+                            age,
+                            style: type.helper.copyWith(color: colors.textHelper),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (expanded)
+                      Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          start: dot + CarbonSpacing.spacing03,
+                        ),
+                        child: Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(text: commit.shortSha, style: type.code),
+                              if (when != null)
+                                TextSpan(
+                                  text: ' \u00b7 ${absoluteTime(when)}',
+                                  style: type.helper,
+                                ),
+                            ],
+                          ),
+                          style: TextStyle(color: colors.textHelper),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-          ],
-        ),
             ),
           ),
         ),
       ),
     );
 
-    final fill = _pressed
-        ? colors.backgroundActive
-        : _hovered
-        ? colors.backgroundHover
-        : colors.background.withValues(alpha: 0);
-
-    final row = MouseRegion(
-      onEnter: (_) => _set(() => _hovered = true),
-      onExit: (_) => _set(() => _hovered = false),
-      child: ColoredBox(
-        color: fill,
-        child: target,
-      ),
-    );
     return CarbonContextMenu(
       entries: [
         CarbonMenuGroup(
@@ -344,7 +323,7 @@ class _CommitHeaderRowState extends State<_CommitHeaderRow> {
           ],
         ),
       ],
-      child: row,
+      child: target,
     );
   }
 }
@@ -440,7 +419,6 @@ class _CommitFileRow extends StatelessWidget {
       status: file.status,
       name: name,
       folder: folder,
-      deleted: file.status == 'D',
       additions: file.additions,
       deletions: file.deletions,
       indent: CarbonSpacing.spacing05,

@@ -10,66 +10,27 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/carbon_guard.dart';
 import '../helpers/git_panel_harness.dart';
 
-Map<String, Object?> _sync({
-  int ahead = 0,
-  int behind = 0,
-  bool hasUpstream = true,
-}) => {
-  'branch': 'main',
-  'remote': 'origin',
-  'remoteBranch': 'main',
-  'ahead': ahead,
-  'behind': behind,
-  'hasUpstream': hasUpstream,
-  'hasRemote': true,
-};
-
-Map<String, Object?> _file(
-  String path, {
-  String status = 'M',
-  bool staged = false,
-}) => {'path': path, 'status': status, 'staged': staged};
-
 /// The header's unpushed count: a labelled readout, never a control.
 Finder _notPushed(String label) => find.byWidgetPredicate(
   (w) => w is Semantics && w.properties.label == label,
   description: 'Semantics "$label"',
 );
 
-Finder _trigger() => find
-    .descendant(
-      of: find.byType(CarbonSplitButton),
-      matching: find.byType(CarbonButton),
-    )
-    .last;
-
-CarbonSplitButton _split(WidgetTester tester) =>
-    tester.widget<CarbonSplitButton>(find.byType(CarbonSplitButton));
-
-CarbonMenuItem _item(WidgetTester tester, String label) => _split(tester)
+CarbonMenuItem _item(WidgetTester tester, String label) => gitSplit(tester)
     .entries
     .whereType<CarbonMenuItem>()
     .singleWhere((e) => e.label == label);
 
 Future<void> _openMenu(WidgetTester tester) async {
-  await tester.tap(_trigger());
+  await tester.tap(gitSplitTrigger());
   await tester.pumpAndSettle();
-}
-
-Future<void> _desktop(Future<void> Function() body) async {
-  debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-  try {
-    await body();
-  } finally {
-    debugDefaultTargetPlatformOverride = null;
-  }
 }
 
 void main() {
   testWidgets('Commit all stages the unstaged path, then commits', (
     tester,
   ) async {
-    final h = await pumpGitPanel(tester, files: [_file('a.dart')]);
+    final h = await pumpGitPanel(tester, files: [gitStatusFile('a.dart')]);
     expect(find.text('Commit all'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'fix: it');
@@ -85,7 +46,7 @@ void main() {
   });
 
   group('new files', () {
-    final files = [_file('a.dart'), _file('scratch.log', status: 'U')];
+    final files = [gitStatusFile('a.dart'), gitStatusFile('scratch.log', status: 'U')];
 
     Future<GitPanelHarness> open(WidgetTester tester) async {
       final h = await pumpGitPanel(tester, files: files);
@@ -133,7 +94,7 @@ void main() {
     ) async {
       final h = await open(tester);
       await h.emit('git:status', {
-        'files': [_file('a.dart')],
+        'files': [gitStatusFile('a.dart')],
       });
       await tester.pump();
       await tester.tap(find.text('Include and commit'));
@@ -151,7 +112,7 @@ void main() {
   ) async {
     final h = await pumpGitPanel(
       tester,
-      files: [_file('new.dart', status: 'U')],
+      files: [gitStatusFile('new.dart', status: 'U')],
     );
     await tester.enterText(find.byType(TextField), 'msg');
     await tester.tap(find.text('Commit all'));
@@ -166,7 +127,7 @@ void main() {
   testWidgets('an empty message focuses the box and sends nothing', (
     tester,
   ) async {
-    final h = await pumpGitPanel(tester, files: [_file('a.dart')]);
+    final h = await pumpGitPanel(tester, files: [gitStatusFile('a.dart')]);
     await tester.tap(find.text('Commit all'));
     await tester.pump();
     expect(h.sent('git:stage'), isNull);
@@ -178,8 +139,8 @@ void main() {
   });
 
   testWidgets('Ctrl+Enter with nothing staged runs Commit all', (tester) async {
-    await _desktop(() async {
-      final h = await pumpGitPanel(tester, files: [_file('a.dart')]);
+    await onDesktop(() async {
+      final h = await pumpGitPanel(tester, files: [gitStatusFile('a.dart')]);
       await tester.enterText(find.byType(TextField), 'feat: key');
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -197,8 +158,8 @@ void main() {
     ) async {
       final h = await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(ahead: 2),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(ahead: 2),
       );
       expect(find.text('Commit'), findsOneWidget);
       expect(_notPushed('2 commits not pushed'), findsOneWidget);
@@ -211,8 +172,8 @@ void main() {
     testWidgets('one unpushed commit is singular', (tester) async {
       await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(ahead: 1),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(ahead: 1),
       );
       expect(_notPushed('1 commit not pushed'), findsOneWidget);
     });
@@ -220,7 +181,7 @@ void main() {
     testWidgets('a clean tree that is ahead has no arrow, only Push 2', (
       tester,
     ) async {
-      await pumpGitPanel(tester, sync: _sync(ahead: 2));
+      await pumpGitPanel(tester, sync: gitSync(ahead: 2));
       expect(
         find.descendant(
           of: find.byType(CarbonSplitButton),
@@ -235,8 +196,8 @@ void main() {
     testWidgets('behind keeps the count and holds Push back', (tester) async {
       final h = await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(ahead: 2, behind: 1),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(ahead: 2, behind: 1),
       );
       expect(_notPushed('2 commits not pushed'), findsOneWidget);
       expect(h.action('2 commits not pushed'), findsNothing);
@@ -251,7 +212,7 @@ void main() {
 
   group('menu', () {
     testWidgets('lists all five commands', (tester) async {
-      await pumpGitPanel(tester, files: [_file('a.dart')], sync: _sync());
+      await pumpGitPanel(tester, files: [gitStatusFile('a.dart')], sync: gitSync());
       await _openMenu(tester);
       for (final label in [
         'Push',
@@ -265,7 +226,7 @@ void main() {
     });
 
     testWidgets('behind and clean: only what applies is live', (tester) async {
-      final h = await pumpGitPanel(tester, sync: _sync(ahead: 1, behind: 1));
+      final h = await pumpGitPanel(tester, sync: gitSync(ahead: 1, behind: 1));
       expect(find.text('Pull'), findsOneWidget);
       await _openMenu(tester);
       await tester.tap(find.text('Commit and push'), warnIfMissed: false);
@@ -288,8 +249,8 @@ void main() {
     ) async {
       final h = await pumpGitPanel(
         tester,
-        files: [_file('a.dart', status: '!')],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart', status: '!')],
+        sync: gitSync(),
       );
       await _openMenu(tester);
       await tester.tap(find.text('Stage all'));
@@ -305,8 +266,8 @@ void main() {
     ) async {
       final h = await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(),
       );
       await tester.enterText(find.byType(TextField), 'msg');
       await _openMenu(tester);
@@ -325,8 +286,8 @@ void main() {
     ) async {
       final h = await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(),
       );
       await tester.enterText(find.byType(TextField), 'msg');
       await _openMenu(tester);
@@ -346,8 +307,8 @@ void main() {
     testWidgets('a refused commit is not followed by a push', (tester) async {
       final h = await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(),
       );
       await tester.enterText(find.byType(TextField), 'msg');
       await _openMenu(tester);
@@ -365,8 +326,8 @@ void main() {
     ) async {
       final h = await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(ahead: 1),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(ahead: 1),
       );
       await tester.enterText(find.byType(TextField), 'msg');
       await tester.tap(find.text('Commit'));
@@ -377,9 +338,9 @@ void main() {
       await tester.pump();
       expect(h.sent('git:sync'), isNull);
       expect(h.sentTypes.where((t) => t == 'git:commit'), hasLength(1));
-      expect(_split(tester).onPressed, isNotNull);
-      expect(_split(tester).busy, isTrue);
-      expect(_split(tester).trailingLabel, '');
+      expect(gitSplit(tester).onPressed, isNotNull);
+      expect(gitSplit(tester).busy, isTrue);
+      expect(gitSplit(tester).trailingLabel, '');
       // Painted, not just laid out: a hidden label would still be found.
       expect(
         find.ancestor(
@@ -391,7 +352,7 @@ void main() {
         findsNothing,
       );
       // The trigger is dead while busy, so no menu can start a second op.
-      final trigger = tester.widget<CarbonButton>(_trigger());
+      final trigger = tester.widget<CarbonButton>(gitSplitTrigger());
       expect(trigger.onPressed, isNull);
       for (final l in ['Push', 'Pull', 'Commit and push']) {
         expect(_item(tester, l).onPressed, isNull, reason: l);
@@ -400,7 +361,7 @@ void main() {
     });
 
     testWidgets('pushing reads Pushing…', (tester) async {
-      final h = await pumpGitPanel(tester, sync: _sync(ahead: 1));
+      final h = await pumpGitPanel(tester, sync: gitSync(ahead: 1));
       await tester.tap(find.text('Push'));
       await tester.pump();
       expect(find.text('Pushing…'), findsOneWidget);
@@ -414,10 +375,10 @@ void main() {
     ) async {
       await pumpGitPanel(
         tester,
-        files: [_file('a.dart', staged: true), _file('b.dart', staged: true)],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart', staged: true), gitStatusFile('b.dart', staged: true)],
+        sync: gitSync(),
       );
-      final split = _split(tester);
+      final split = gitSplit(tester);
       expect(split.label, 'Commit');
       expect(split.trailingLabel, '2');
       expect(find.bySemanticsLabel('Commit, 2'), findsOneWidget);
@@ -427,10 +388,10 @@ void main() {
       await pumpGitPanel(
         tester,
         width: 300,
-        files: [_file('a.dart', staged: true)],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart', staged: true)],
+        sync: gitSync(),
       );
-      expect(_split(tester).expand, isTrue);
+      expect(gitSplit(tester).expand, isTrue);
       final box = tester.getRect(find.byType(CarbonSplitButton));
       final field = tester.getRect(find.byType(CarbonTextInput));
       expect(box.width, field.width);
@@ -439,8 +400,8 @@ void main() {
     testWidgets('a clean level branch keeps a dead Commit and a live Pull', (
       tester,
     ) async {
-      await pumpGitPanel(tester, sync: _sync());
-      final split = _split(tester);
+      await pumpGitPanel(tester, sync: gitSync());
+      final split = gitSplit(tester);
       expect(split.label, 'Commit');
       expect(split.onPressed, isNull);
       expect(split.trailingLabel, isNull);
@@ -453,20 +414,20 @@ void main() {
     ) async {
       await pumpGitPanel(
         tester,
-        files: [_file('a.dart', status: '!')],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart', status: '!')],
+        sync: gitSync(),
       );
-      expect(_split(tester).onPressed, isNull);
-      expect(tester.widget<CarbonButton>(_trigger()).onPressed, isNotNull);
+      expect(gitSplit(tester).onPressed, isNull);
+      expect(tester.widget<CarbonButton>(gitSplitTrigger()).onPressed, isNotNull);
     });
 
     testWidgets('busy shows the spinner and kills the trigger', (tester) async {
-      final h = await pumpGitPanel(tester, sync: _sync(ahead: 1));
+      final h = await pumpGitPanel(tester, sync: gitSync(ahead: 1));
       await tester.tap(find.text('Push'));
       await tester.pump();
-      expect(_split(tester).busy, isTrue);
-      expect(_split(tester).trailingLabel, '');
-      expect(tester.widget<CarbonButton>(_trigger()).onPressed, isNull);
+      expect(gitSplit(tester).busy, isTrue);
+      expect(gitSplit(tester).trailingLabel, '');
+      expect(tester.widget<CarbonButton>(gitSplitTrigger()).onPressed, isNull);
       await h.finishSync('push');
     });
   });
@@ -476,8 +437,8 @@ void main() {
       await pumpGitPanel(
         tester,
         width: width,
-        files: [for (var i = 0; i < 12; i++) _file('f$i.dart')],
-        sync: _sync(ahead: 1),
+        files: [for (var i = 0; i < 12; i++) gitStatusFile('f$i.dart')],
+        sync: gitSync(ahead: 1),
       );
       expect(find.text('Commit all'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -491,8 +452,8 @@ void main() {
       try {
         await pumpGitPanel(
           tester,
-          files: [_file('a.dart'), _file('b.log', status: 'U')],
-          sync: _sync(),
+          files: [gitStatusFile('a.dart'), gitStatusFile('b.log', status: 'U')],
+          sync: gitSync(),
         );
         await _openMenu(tester);
         expect(abWidgetsInScope(tester), isEmpty);

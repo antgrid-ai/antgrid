@@ -9,39 +9,10 @@ import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/widgets/git_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/git_panel_harness.dart';
-
-Map<String, Object?> _sync({int ahead = 0, int behind = 0}) => {
-  'branch': 'main',
-  'remote': 'origin',
-  'remoteBranch': 'main',
-  'ahead': ahead,
-  'behind': behind,
-  'hasUpstream': true,
-  'hasRemote': true,
-};
-
-Map<String, Object?> _file(
-  String path, {
-  String status = 'M',
-  bool staged = false,
-}) => {'path': path, 'status': status, 'staged': staged};
-
-CarbonSplitButton _split(WidgetTester tester) =>
-    tester.widget<CarbonSplitButton>(find.byType(CarbonSplitButton));
-
-Future<void> _desktop(Future<void> Function() body) async {
-  debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-  try {
-    await body();
-  } finally {
-    debugDefaultTargetPlatformOverride = null;
-  }
-}
 
 /// Lets the hint run out so no timer outlives the tree.
 Future<void> _settleHint(WidgetTester tester) async {
@@ -58,8 +29,8 @@ void main() {
     await pumpGitPanel(
       tester,
       width: width,
-      files: [_file('a.dart')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart')],
+      sync: gitSync(),
     );
     final panel = tester.getRect(find.byType(GitPanel));
     expect(
@@ -77,8 +48,8 @@ void main() {
     await pumpGitPanel(
       tester,
       width: width,
-      files: [_file('a.dart', status: '!')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart', status: '!')],
+      sync: gitSync(),
     );
     expect(
       tester.getRect(find.text('1 conflict')).bottom,
@@ -90,8 +61,8 @@ void main() {
     await pumpGitPanel(
       tester,
       width: width,
-      files: [_file('a.dart')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart')],
+      sync: gitSync(),
     );
     expect(find.text('Changes 1'), findsOneWidget);
     expect(find.text('Changes · 1'), findsNothing);
@@ -103,15 +74,15 @@ void main() {
     await pumpGitPanel(
       tester,
       width: width,
-      files: [_file('a.dart')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart')],
+      sync: gitSync(),
     );
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     expect(find.text('History'), findsOneWidget);
     expect(find.text('Commit all'), findsOneWidget);
-    expect(_split(tester).trailingLabel, '1');
+    expect(gitSplit(tester).trailingLabel, '1');
   });
 
   testWidgets('Commit all on History with no message goes to the box', (
@@ -120,8 +91,8 @@ void main() {
     final h = await pumpGitPanel(
       tester,
       width: width,
-      files: [_file('a.dart')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart')],
+      sync: gitSync(),
     );
     await tester.tap(find.text('History'));
     await tester.pumpAndSettle();
@@ -142,10 +113,10 @@ void main() {
   testWidgets('a clean tree that is ahead docks Push 2 and nothing else', (
     tester,
   ) async {
-    await pumpGitPanel(tester, width: width, sync: _sync(ahead: 2));
+    await pumpGitPanel(tester, width: width, sync: gitSync(ahead: 2));
     expect(find.byType(TextField), findsNothing);
-    expect(_split(tester).label, 'Push');
-    expect(_split(tester).trailingLabel, '2');
+    expect(gitSplit(tester).label, 'Push');
+    expect(gitSplit(tester).trailingLabel, '2');
     expect(find.textContaining('Changes'), findsNothing);
     expect(
       tester.getRect(find.byType(CarbonSplitButton)).bottom,
@@ -159,8 +130,8 @@ void main() {
     await pumpGitPanel(
       tester,
       width: 800,
-      files: [_file('a.dart')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart')],
+      sync: gitSync(),
     );
     final header = tester.getRect(find.text('main'));
     final box = tester.getRect(find.byType(TextField));
@@ -173,12 +144,12 @@ void main() {
   });
 
   testWidgets('a narrow mouse pane keeps the stacked column', (tester) async {
-    await _desktop(() async {
+    await onDesktop(() async {
       await pumpGitPanel(
         tester,
         width: width,
-        files: [_file('a.dart')],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart')],
+        sync: gitSync(),
       );
       expect(find.text('Changes 1'), findsNothing);
       expect(find.text('History'), findsOneWidget);
@@ -194,8 +165,8 @@ void main() {
   testWidgets('a clean tree level with upstream docks a dead Commit with Pull', (
     tester,
   ) async {
-    await pumpGitPanel(tester, width: width, sync: _sync());
-    final split = _split(tester);
+    await pumpGitPanel(tester, width: width, sync: gitSync());
+    final split = gitSplit(tester);
     expect(split.label, 'Commit');
     expect(split.onPressed, isNull);
     final pull = split.entries.whereType<CarbonMenuItem>().singleWhere(
@@ -212,8 +183,8 @@ void main() {
     await pumpGitPanel(
       tester,
       width: width,
-      files: [_file('a.dart')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart')],
+      sync: gitSync(),
     );
     final buttons = find.descendant(
       of: find.byType(CarbonSplitButton),
@@ -229,8 +200,8 @@ void main() {
     await pumpGitPanel(
       tester,
       width: width,
-      files: [_file('a.dart', staged: true), _file('b.dart')],
-      sync: _sync(),
+      files: [gitStatusFile('a.dart', staged: true), gitStatusFile('b.dart')],
+      sync: gitSync(),
     );
     expect(find.text('a.dart'), findsOneWidget);
     await tester.tap(find.text('Staged'));
@@ -270,8 +241,8 @@ void main() {
         tester,
         width: width,
         peekSeen: false,
-        files: [_file('a.dart'), _file('b.dart')],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart'), gitStatusFile('b.dart')],
+        sync: gitSync(),
       );
       await tester.pump();
       await tester.pump(CarbonMotion.moderate01);
@@ -286,11 +257,11 @@ void main() {
         tester,
         width: width,
         peekSeen: false,
-        sync: _sync(),
+        sync: gitSync(),
       );
       // Clean tree: History is showing when the first change arrives.
       await h.emit('git:status', {
-        'files': [_file('a.dart')],
+        'files': [gitStatusFile('a.dart')],
       });
       await tester.pump();
       await tester.pump(CarbonMotion.moderate01);
@@ -312,8 +283,8 @@ void main() {
         width: width,
         peekSeen: false,
         view: WorkspaceView.files,
-        files: [_file('a.dart')],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart')],
+        sync: gitSync(),
       );
       await tester.pump(CarbonMotion.moderate01);
       expect(find.text('Stage'), findsNothing);
@@ -321,13 +292,13 @@ void main() {
     });
 
     testWidgets('it stays quiet where there is no swipe', (tester) async {
-      await _desktop(() async {
+      await onDesktop(() async {
         final h = await pumpGitPanel(
           tester,
           width: width,
           peekSeen: false,
-          files: [_file('a.dart')],
-          sync: _sync(),
+          files: [gitStatusFile('a.dart')],
+          sync: gitSync(),
         );
         await tester.pump(CarbonMotion.moderate01);
         expect(find.text('Stage'), findsNothing);
@@ -339,8 +310,8 @@ void main() {
       await pumpGitPanel(
         tester,
         width: width,
-        files: [_file('a.dart')],
-        sync: _sync(),
+        files: [gitStatusFile('a.dart')],
+        sync: gitSync(),
       );
       await tester.pump(CarbonMotion.moderate01);
       expect(find.text('Stage'), findsNothing);

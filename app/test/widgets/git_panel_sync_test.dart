@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/git_panel_harness.dart';
 import '../helpers/prefs_test_mock.dart';
 
 void main() {
@@ -125,12 +126,6 @@ void main() {
     await tester.pump();
   }
 
-  /// The split button's menu trigger, the only icon-only button inside it.
-  Finder menuTrigger() => find.descendant(
-    of: find.byType(CarbonSplitButton),
-    matching: find.byType(CarbonButton),
-  ).last;
-
   Finder action(String label) => find.byWidgetPredicate(
     (w) => w is CarbonButton && (w.semanticLabel ?? w.label) == label,
     description: 'CarbonButton "$label"',
@@ -203,7 +198,7 @@ void main() {
     expect(items['Pull'], isNotNull);
     expect(items['Push'], isNull);
     expect(items['Commit and push'], isNull);
-    await tester.tap(menuTrigger());
+    await tester.tap(gitSplitTrigger());
     await tester.pumpAndSettle();
     await tester.tap(find.text('Pull'));
     await tester.pump();
@@ -249,7 +244,7 @@ void main() {
     );
     // The trigger is dead too while the op runs.
     expect(
-      tester.widget<CarbonButton>(menuTrigger()).onPressed,
+      tester.widget<CarbonButton>(gitSplitTrigger()).onPressed,
       isNull,
     );
     await finishSync(tester, op: 'pull');

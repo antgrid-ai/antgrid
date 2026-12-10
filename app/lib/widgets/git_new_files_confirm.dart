@@ -4,8 +4,7 @@ import 'package:flutter/widgets.dart';
 import '../models/ab_message.dart' show GitFileStatusEntry;
 import 'carbon_confirm.dart';
 import 'carbon_diff_stat.dart';
-import 'git_change_list.dart' show GitPathTitle, gitPathParts;
-import 'git_status_color.dart';
+import 'git_change_list.dart' show GitPathTitle, GitStatusLetter, gitPathParts;
 
 /// What the user chose when asked whether untracked files join a commit.
 enum GitNewFilesChoice { editsOnly, includeAll }
@@ -26,14 +25,13 @@ Future<GitNewFilesChoice?> confirmIncludeNewFiles(
   return showCarbonConfirmModal<GitNewFilesChoice>(
     context,
     builder: (modalContext) {
-      final one = untracked.length == 1;
       void answer(GitNewFilesChoice? choice) =>
           Navigator.of(modalContext).pop(choice);
       return CarbonModal.confirmation(
-        title: one
+        title: untracked.length == 1
             ? 'Include 1 new file?'
             : 'Include ${untracked.length} new files?',
-        body: _Body(untracked: untracked, one: one),
+        body: _Body(untracked: untracked),
         secondary: hasEdits
             ? CarbonModalAction(
                 label: 'Commit edits only',
@@ -50,10 +48,9 @@ Future<GitNewFilesChoice?> confirmIncludeNewFiles(
 }
 
 class _Body extends StatelessWidget {
-  const _Body({required this.untracked, required this.one});
+  const _Body({required this.untracked});
 
   final List<GitFileStatusEntry> untracked;
-  final bool one;
 
   @override
   Widget build(BuildContext context) {
@@ -62,6 +59,7 @@ class _Body extends StatelessWidget {
     final type = theme.typography;
     final shown = untracked.take(_maxListed).toList();
     final more = untracked.length - shown.length;
+    final one = untracked.length == 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -111,22 +109,12 @@ class _FileLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
     final (:name, :folder) = gitPathParts(entry.path);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing02),
       child: Row(
         children: [
-          SizedBox(
-            width: theme.iconSize,
-            child: Text(
-              entry.status,
-              style: theme.typography.code.copyWith(
-                color: gitStatusColor(theme.colors, entry.status),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
+          GitStatusLetter(entry.status),
           const SizedBox(width: CarbonSpacing.spacing03),
           Expanded(
             child: GitPathTitle(name: name, folder: folder),
