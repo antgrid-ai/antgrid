@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -18,6 +19,7 @@ import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/branch_remote_status.dart';
 import 'package:antgrid/models/git_branch.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
+import 'package:antgrid/providers/account_machines.dart' show kLocalMachineKey;
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/new_session_action.dart';
@@ -139,11 +141,12 @@ List<Override> _baseOverrides({
   bool worktreeSupported = false,
   String currentBranch = 'main',
   List<PickerSource> sources = const [_localSource],
+  List<MachineInfo> directory = const [],
   VoidCallback? onLocalScan,
 }) {
   return [
     pickerSourcesProvider.overrideWithValue(sources),
-    machineDirectoryProvider.overrideWithValue(const []),
+    machineDirectoryProvider.overrideWithValue(directory),
     workbenchSurfaceProvider.overrideWith(
       () => ValueController(WorkbenchSurface.newSession),
     ),
@@ -861,7 +864,6 @@ void main() {
     ];
     expect(xs, orderedEquals([...xs]..sort()));
     expect(xs.toSet().length, xs.length);
-    expect(find.text('Own worktree'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -994,41 +996,6 @@ void main() {
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
-  });
-
-  testWidgets('at the launch pad width the long project and machine names '
-      'keep room', (tester) async {
-    const long = PickerProject(
-      id: 'p-long',
-      name: 'antgrid-public',
-      detail: '/home/me/antgrid-public',
-      isLocal: true,
-    );
-    await tester.pumpWidget(
-      _host(
-        overrides: _baseOverrides(
-          target: long,
-          worktreeSupported: true,
-          sources: const [
-            PickerSource(
-              id: 'local',
-              label: 'DESKTOP-0LT318M',
-              isLocal: true,
-              projects: [long],
-            ),
-          ],
-        ),
-        wrap: (composer) => SizedBox(width: 648, child: composer),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Test fonts run about twice real width, so the labels overflow whatever
-    // the cap is; what the policy decides is how much room each chip gets, and
-    // these are the widths 'antgrid-public' and 'DESKTOP-0LT318M' need.
-    expect(tester.getSize(find.byType(ProjectChip)).width, greaterThan(182));
-    expect(tester.getSize(find.byType(EnvironmentChip)).width, greaterThan(190));
-    expect(tester.takeException(), isNull);
   });
 
   testWidgets('on touch, switching project leaves the prompt unfocused', (
@@ -2971,5 +2938,180 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  });
+
+  group('where line with real Plex metrics', () {
+    // Test fonts run about twice real width, so only real Plex metrics say
+    // whether a label fits. The loaded face persists for the rest of the file,
+    // so this group stays last.
+    const project = PickerProject(
+      id: 'p-long',
+      name: 'antgrid-public',
+      detail: '/home/me/antgrid-public',
+      isLocal: true,
+    );
+    const machine = 'DESKTOP-0LT318M';
+    var plexLoaded = false;
+
+    Future<void> mount(
+      WidgetTester tester,
+      double width, {
+      PickerProject? target = project,
+    }) async {
+      if (!plexLoaded) {
+        await tester.runAsync(() async {
+          final loader = FontLoader(
+            'packages/${CarbonTypography.package}/${CarbonTypography.sansFamily}',
+          )..addFont(
+              rootBundle.load(
+                'packages/${CarbonTypography.package}/assets/fonts/IBMPlexSans-Regular.ttf',
+              ),
+            );
+          await loader.load();
+        });
+        plexLoaded = true;
+      }
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(
+            target: target,
+            worktreeSupported: true,
+            sources: const [
+              PickerSource(
+                id: 'local',
+                label: machine,
+                isLocal: true,
+                projects: [project],
+              ),
+            ],
+            // The where line names the local machine from the directory.
+            directory: const [
+              MachineInfo(
+                id: kLocalMachineKey,
+                name: machine,
+                isLocal: true,
+                online: true,
+              ),
+            ],
+          ),
+          wrap: (composer) => SizedBox(width: width, child: composer),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // Desktop density: flutter test runs as Android, which is touch.
+    Future<void> onDesktop(Future<void> Function() body) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await body();
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    }
+
+    bool truncated(WidgetTester tester, String label) => tester
+        .renderObject<RenderParagraph>(find.text(label))
+        .didExceedMaxLines;
+
+    testWidgets('at the launch pad width every name is whole and the toggle '
+        'keeps its word', (tester) async {
+      await onDesktop(() async {
+        await mount(tester, 768);
+        expect(truncated(tester, 'antgrid-public'), isFalse);
+        expect(truncated(tester, machine), isFalse);
+        expect(truncated(tester, 'main'), isFalse);
+        expect(find.text('Own worktree'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('from')).dy,
+          closeTo(tester.getTopLeft(find.text('on')).dy, 1),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('where only the machine is short of room it alone truncates', (
+      tester,
+    ) async {
+      await onDesktop(() async {
+        await mount(tester, 616);
+        expect(truncated(tester, machine), isTrue);
+        expect(truncated(tester, 'antgrid-public'), isFalse);
+        expect(truncated(tester, 'main'), isFalse);
+        expect(find.text('Own worktree'), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('a narrower composer folds at "from"', (tester) async {
+      await onDesktop(() async {
+        await mount(tester, 520);
+        expect(
+          tester.getTopLeft(find.text('from')).dy,
+          greaterThan(tester.getBottomLeft(find.byType(ProjectChip)).dy - 1),
+        );
+        expect(
+          tester.getTopLeft(find.text('on')).dy,
+          lessThan(tester.getTopLeft(find.text('from')).dy),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('a very narrow composer folds and every trigger keeps its '
+        'label', (tester) async {
+      await onDesktop(() async {
+        await mount(tester, 320);
+        for (final chip in [ProjectChip, EnvironmentChip, BranchChip]) {
+          expect(
+            find.descendant(
+              of: find.byType(chip),
+              matching: find.byType(CarbonButton),
+            ),
+            findsOneWidget,
+          );
+        }
+        expect(find.text('antgrid-public'), findsOneWidget);
+        expect(find.text(machine), findsOneWidget);
+        expect(find.text('main'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('from')).dy,
+          greaterThan(tester.getTopLeft(find.text('on')).dy),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    });
+
+    testWidgets('with no project chosen the line fits at every width', (
+      tester,
+    ) async {
+      await onDesktop(() async {
+        for (final width in [768.0, 400.0, 320.0]) {
+          await mount(tester, width, target: null);
+          expect(tester.takeException(), isNull, reason: 'width $width');
+        }
+      });
+    });
+
+    testWidgets('a chosen project the picker no longer lists keeps a visible '
+        'branch and fits at every width', (tester) async {
+      await onDesktop(() async {
+        const stale = PickerProject(
+          id: 'gone',
+          name: 'gone',
+          detail: '/home/me/gone',
+          isLocal: true,
+        );
+        for (final width in [768.0, 520.0, 320.0]) {
+          await mount(tester, width, target: stale);
+          expect(tester.takeException(), isNull, reason: 'width $width');
+          expect(
+            tester.getSize(find.byType(BranchChip)).width,
+            greaterThan(0),
+            reason: 'width $width',
+          );
+        }
+      });
+    });
   });
 }

@@ -74,6 +74,7 @@ class PickerPopup<T> extends StatefulWidget {
     this.maxWidth,
     this.onOpenChanged,
     this.semanticLabel,
+    this.restoreFocus,
   });
 
   final CarbonPopupController controller;
@@ -99,6 +100,9 @@ class PickerPopup<T> extends StatefulWidget {
   final double? maxWidth;
   final ValueChanged<bool>? onOpenChanged;
   final String? semanticLabel;
+
+  /// Where focus returns on close; by default, whatever held it at open.
+  final FocusNode? restoreFocus;
 
   @override
   State<PickerPopup<T>> createState() => _PickerPopupState<T>();
@@ -147,6 +151,7 @@ class _PickerPopupState<T> extends State<PickerPopup<T>> {
       // Same layer as the trigger, as CarbonMenu does: a raised list reads
       // as a lighter slab than every other menu in the app.
       raiseLayer: false,
+      restoreFocus: widget.restoreFocus,
       popupBuilder: (context, available) => _PickerPanel<T>(
         maxHeight: available.maxHeight,
         sections: widget.sections,

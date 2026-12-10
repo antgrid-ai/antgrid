@@ -1,21 +1,23 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../dashed_rule.dart';
 import '../picker_popup.dart';
+import 'context_picker.dart';
 
 /// Wide enough for a machine name and its second line; the popup grows to its
 /// widest row up to [_popupMaxWidth].
 const double _popupMinWidth = CarbonSpacing.spacing13 * 2;
 const double _popupMaxWidth = CarbonSpacing.spacing13 * 3;
 
-/// One value of the New Session "where" line (project, machine, branch): the
-/// current value as mono text over a dashed rule, opening a [PickerPopup].
+/// One value of the New Session "where" line (project, machine, branch): a
+/// neutral ghost menu button naming the current value, opening a
+/// [PickerPopup].
 ///
-/// The dashed rule says "a default you can change", where a filled button
-/// would read as a command. The trigger lays out at its content width, takes
-/// a loose or unbounded width from its slot, and ellipsizes the label rather
-/// than overflowing, so the composer can seat it in a flexible row.
+/// It is drawn exactly as the composer's agent and mode pickers are, so the
+/// whole composer has one kind of picker. The trigger lays out at its content
+/// width, takes a loose or unbounded width from its slot, and ellipsizes the
+/// label rather than overflowing, so the composer can seat it in a flexible
+/// row.
 class WhereLinePicker<T> extends StatefulWidget {
   const WhereLinePicker({
     super.key,
@@ -53,7 +55,8 @@ class WhereLinePicker<T> extends StatefulWidget {
   final ValueChanged<Object?>? onFooter;
   final bool enabled;
 
-  /// Tints the glyph to draw the eye to a value that still needs a choice.
+  /// Draws the label and glyph in the link colour, for a value that still
+  /// needs a choice.
   final bool attention;
 
   /// Hosts gate expensive reads (capability cards, adverts) on this, so a
@@ -100,84 +103,58 @@ class _WhereLinePickerState<T> extends State<WhereLinePicker<T>> {
   @override
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
-    final level = CarbonLayer.of(context);
     final open = _controller.isOpen;
     final enabled = widget.enabled;
-    final iconColor = !enabled
-        ? t.colors.iconDisabled
-        : widget.attention
-        ? t.colors.iconInteractive
-        : t.colors.iconSecondary;
-    final textColor = enabled ? t.colors.textPrimary : t.colors.textDisabled;
+    // A value still to choose reads as a link: blue label and glyph.
+    final attention = enabled && widget.attention;
 
-    final trigger = CarbonInteraction(
+    final name = '${widget.field}: ${widget.label}';
+    final onPressed = enabled ? _controller.toggle : null;
+    final glyph = CarbonIcon(
+      widget.icon,
+      color: attention ? t.colors.linkPrimary : null,
+    );
+
+    final full = CarbonButton(
+      label: widget.label,
+      semanticLabel: name,
+      kind: CarbonButtonKind.ghost,
+      neutral: !attention,
+      maxLines: 1,
       focusNode: _focus,
-      onPressed: enabled ? _controller.toggle : null,
-      // The popup restores focus to whatever held it at open; without this a
-      // pointer open sends it back to the prompt rather than the trigger.
-      requestFocusOnTap: true,
-      label: '${widget.field}: ${widget.label}',
       expanded: open,
-      excludeChildSemantics: true,
-      builder: (context, state, _) => CarbonFocusRing(
-        visible: state.focusVisible,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: t.minTarget),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: !enabled
-                  ? null
-                  : state.pressed
-                  ? t.layerActive(level)
-                  : (state.hovered || open)
-                  ? t.layerHover(level)
-                  : null,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: CarbonSpacing.spacing03,
-              ),
-              child: Center(
-                widthFactor: 1,
-                heightFactor: 1,
-                child: DashedUnderline(
-                  color: enabled
-                      ? t.borderStrong(level)
-                      : t.colors.borderDisabled,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: CarbonSpacing.spacing03,
-                    children: [
-                      CarbonIcon(widget.icon, color: iconColor),
-                      Flexible(
-                        child: Text(
-                          widget.label,
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.code.copyWith(color: textColor),
-                        ),
-                      ),
-                      AnimatedRotation(
-                        turns: open ? 0.5 : 0,
-                        duration: CarbonMotion.resolve(
-                          context,
-                          CarbonMotion.fast02,
-                        ),
-                        curve: CarbonMotion.standard,
-                        child: CarbonIcon(
-                          CarbonIcons.chevronDown,
-                          color: iconColor,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+      leading: glyph,
+      icon: AnimatedRotation(
+        turns: open ? 0.5 : 0,
+        duration: CarbonMotion.resolve(context, CarbonMotion.fast02),
+        curve: CarbonMotion.standard,
+        child: const CarbonIcon(CarbonIcons.chevronDown),
       ),
+      onPressed: onPressed,
+    );
+
+    // Too narrow to name the value: shed to the glyph, as the agent and mode
+    // pickers do, and scale that down rather than overflow a tighter slot.
+    final trigger = LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        if (!width.isFinite || width >= contextPickerFullMinWidth(t)) {
+          return full;
+        }
+        final glyphOnly = CarbonButton.iconOnly(
+          icon: glyph,
+          semanticLabel: name,
+          focusNode: _focus,
+          expanded: open,
+          onPressed: onPressed,
+        );
+        if (width >= contextPickerGlyphWidth(t)) return glyphOnly;
+        return SizedBox(
+          width: width,
+          height: t.controlHeight,
+          child: FittedBox(fit: BoxFit.scaleDown, child: glyphOnly),
+        );
+      },
     );
 
     return PickerPopup<T>(
@@ -195,6 +172,8 @@ class _WhereLinePickerState<T> extends State<WhereLinePicker<T>> {
       maxWidth: _popupMaxWidth,
       onOpenChanged: widget.onOpenChanged,
       semanticLabel: widget.field,
+      // A pointer open leaves focus on the prompt; close returns it here.
+      restoreFocus: _focus,
       child: trigger,
     );
   }

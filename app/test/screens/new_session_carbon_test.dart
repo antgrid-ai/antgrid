@@ -328,13 +328,13 @@ void main() {
     double composerTop(WidgetTester tester) =>
         tester.getTopLeft(find.byType(NewSessionComposer)).dy;
 
-    testScreen('the column is at most 680 wide and centred', (tester) async {
+    testScreen('the column is 768 wide inside its 800 maximum and centred', (tester) async {
       await pump(tester, _desktop1280);
 
       final composer = tester.getRect(find.byType(NewSessionComposer));
       final header = tester.getRect(find.byType(LaunchPadHeader));
       for (final r in [composer, header]) {
-        expect(r.width, lessThanOrEqualTo(680));
+        expect(r.width, closeTo(768, 1));
         expect(r.center.dx, closeTo(640, 1));
       }
     });

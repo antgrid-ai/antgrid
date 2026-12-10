@@ -134,12 +134,6 @@ const double _composerRowRoomyMinWidth = 460;
 /// threshold instead of raising [_composerRowRoomyMinWidth] for everything.
 const double _composerRowLabelledSendMinWidth = 540;
 
-/// Share of the where line a single chip label may claim before it starts
-/// ellipsizing. Two of them cap out together at well under the full line, which
-/// keeps the worktree toggle and a readable stub of the branch on the line no
-/// matter how pathological the machine and project names get.
-const double _chipLabelCapFraction = 0.35;
-
 /// Inset of the context and control rows. Ghost triggers carry their own
 /// spacing05 padding, so their glyphs land on [_textInset].
 const double _rowInset = CarbonSpacing.spacing03;
@@ -151,18 +145,147 @@ const double _textInset = CarbonSpacing.spacing03 + CarbonSpacing.spacing05;
 /// Lines the prompt grows to before it scrolls internally.
 const int _promptMaxLines = 7;
 
-/// Floor the branch chip keeps in the where line while the project and machine
-/// chips ellipsize first; a readable stub of a ref plus the chip's chrome.
-const double _branchSlotFloor = CarbonSpacing.spacing08 * 2;
+/// Gap between a chip and the word beside it in the where line's sentence.
+const double _whereWordGap = CarbonSpacing.spacing02;
 
-/// Gaps the where line seats around "on", "from" and the worktree toggle: four
-/// word gaps and the gap before the toggle.
-const double _whereGapsWidth =
-    CarbonSpacing.spacing02 * 4 + CarbonSpacing.spacing03;
+/// Gaps the one-line where line seats around "on" and "from": two beside each.
+const double _whereWordGapsWidth = _whereWordGap * 4;
 
-/// Narrowest the project and machine chips may be capped to while the worktree
-/// toggle still keeps its word; below it the toggle shows only its box.
-const double _whereChipMinCap = CarbonSpacing.spacing08 * 3;
+/// Gap before the worktree toggle.
+const double _whereToggleGap = CarbonSpacing.spacing03;
+
+/// Where "from" starts on the folded line's second row, so it sits under the
+/// project trigger's glyph rather than at the row's edge.
+const double _whereFoldIndent = CarbonSpacing.spacing05;
+
+/// The widest a ghost picker trigger grows, however long its label.
+const double _whereTriggerMaxWidth = CarbonSpacing.spacing13 * 2;
+
+/// What the where line decided: whether it folds at "from", whether the
+/// worktree toggle keeps its word, and the width each picker is capped to.
+class WhereLinePlan {
+  const WhereLinePlan({
+    required this.folded,
+    required this.showWord,
+    required this.capP,
+    required this.capM,
+    required this.capB,
+  });
+
+  final bool folded;
+  final bool showWord;
+  final double capP;
+  final double capM;
+  final double capB;
+}
+
+/// Shrinks [caps] in order, each no lower than its floor, until they fit
+/// [budget]. A budget below the floors squeezes them again, in the same order,
+/// down to [hardFloor] so the row never overflows; the pickers shed to their
+/// glyph there.
+List<double> _shrinkInOrder(
+  double budget,
+  List<double> caps,
+  List<double> floors,
+  double hardFloor,
+) {
+  final out = [...caps];
+  for (final lowest in [floors, List.filled(caps.length, hardFloor)]) {
+    var excess = out.fold<double>(0, (a, b) => a + b) - budget;
+    for (var i = 0; i < out.length && excess > 0; i++) {
+      final give = math.min(excess, out[i] - math.min(out[i], lowest[i]));
+      if (give > 0) {
+        out[i] -= give;
+        excess -= give;
+      }
+    }
+  }
+  return out;
+}
+
+/// Decides the where line's shape from widths alone.
+///
+/// Folding depends on [row] and the floors only, never on the labels, so the
+/// composer's height cannot jump while a branch loads or a name changes. When
+/// space is short the machine name shrinks first, then the branch, then the
+/// project, and the toggle's word goes before any name does. The project keeps
+/// its name longest because it is what the session is about.
+///
+/// [words] is "on" and "from" with their gaps and [gap] the one before the
+/// toggle; [onWidth] is "on" with its two gaps and [fromPrefix] the folded
+/// second row's indent, "from" and the gap after it. [box] is the toggle
+/// without its word, [fullMin] the narrowest labelled trigger and [nameFloor]
+/// the narrowest a project or branch is squeezed to. Every cap is at least
+/// [fullMin] so a short name never trips a picker's glyph shed, except when
+/// the row cannot hold even the floors: then they give way down to [box].
+///
+/// [projectValid] decides folding; [targetPresent] says the branch and toggle
+/// are drawn at all, which they are for any chosen target, valid or stale.
+@visibleForTesting
+WhereLinePlan planWhereLine({
+  required double row,
+  required double words,
+  required double gap,
+  required double box,
+  required double isoWord,
+  required double fullMin,
+  required double nameFloor,
+  required double natP,
+  required double natM,
+  required double natB,
+  required double onWidth,
+  required double fromPrefix,
+  required bool projectValid,
+  bool? targetPresent,
+}) {
+  final present = targetPresent ?? projectValid;
+  final p0 = math.max(natP, fullMin);
+  final m0 = math.max(natM, fullMin);
+  // The branch and toggle are absent until a project is chosen.
+  final b0 = present ? math.max(natB, fullMin) : 0.0;
+  final floorP = math.max(fullMin, math.min(natP, nameFloor));
+  final floorB = present ? math.max(fullMin, math.min(natB, nameFloor)) : 0.0;
+  final floorM = fullMin;
+
+  final folded =
+      projectValid && row < words + gap + box + fullMin + 2 * nameFloor;
+
+  if (folded) {
+    // The first row holds only two pickers, so both may squeeze to the
+    // narrowest labelled trigger rather than stop at the unfolded floors.
+    final line1 = _shrinkInOrder(row - onWidth, [m0, p0], [fullMin, fullMin], box);
+    final showWord = b0 + fromPrefix + gap + isoWord <= row;
+    final toggle = showWord ? isoWord : box;
+    final capB = math.max(
+      fullMin,
+      math.min(b0, row - fromPrefix - gap - toggle),
+    );
+    return WhereLinePlan(
+      folded: true,
+      showWord: showWord,
+      capP: line1[1],
+      capM: line1[0],
+      capB: capB,
+    );
+  }
+
+  final showWord = present && p0 + m0 + b0 + words + gap + isoWord <= row;
+  final toggle = !present ? 0.0 : (showWord ? isoWord : box);
+  final room = row - words - gap - toggle;
+  final caps = _shrinkInOrder(
+    room,
+    [m0, b0, p0],
+    [floorM, floorB, floorP],
+    box,
+  );
+  return WhereLinePlan(
+    folded: false,
+    showWord: showWord,
+    capP: caps[2],
+    capM: caps[0],
+    capB: caps[1],
+  );
+}
 
 /// Share of the toolbar the trailing slot (hint or phase line) may claim.
 const double _trailingSlotShare = 0.4;
@@ -703,6 +826,16 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
 
     final t = CarbonTheme.of(context);
     final c = t.colors;
+    final target = ref.watch(selectedTargetProjectProvider);
+    final projectLabel = projectChipLabel(hasValidTarget ? target?.name : null);
+    final machineLabel = machineChipLabel(
+      ref.watch(visiblePickerSourceProvider),
+      ref.watch(machineDirectoryProvider),
+    );
+    final branchLabel = branchChipLabel(
+      ref.watch(newSessionBranchCatalogProvider),
+      ref.watch(newSessionEffectiveBranchProvider),
+    );
     // One "armed instrument" surface: where line, prompt and controls share a
     // single frame around a chromeless editable.
     const gap = SizedBox(width: CarbonSpacing.spacing03);
@@ -761,15 +894,14 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Where line: the session's target stated as a sentence. It never
-          // folds, because a folded sentence reads as unrelated fragments;
-          // every label is data of unbounded width, so the line decides what
-          // gives. Project and machine are capped and ellipsize first; the
-          // branch takes the true remainder above its floor; the worktree
-          // toggle keeps its word until keeping it would squeeze the chips
-          // below a readable width, then shows only its box. A phone cannot
-          // seat the chips with readable labels at all, so there the line
-          // scrolls instead of truncating each label to a letter.
+          // Where line: the session's target stated as a sentence. Every label
+          // is data of unbounded width, so [planWhereLine] decides what gives:
+          // the worktree toggle sheds its word, then the machine, branch and
+          // project ellipsize in that order. When even their floors do not fit
+          // the sentence folds at "from"; it folds on width alone so the
+          // composer never changes height as labels load. A phone cannot seat
+          // the chips with readable labels at all, so there the line scrolls
+          // instead of truncating each label to a letter.
           DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
@@ -803,7 +935,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                   );
                   final on = Text('on', maxLines: 1, style: wordStyle);
                   final from = Text('from', maxLines: 1, style: wordStyle);
-                  const wordGap = SizedBox(width: CarbonSpacing.spacing02);
+                  const wordGap = SizedBox(width: _whereWordGap);
                   if (t.isTouch && row < _composerRowRoomyMinWidth) {
                     // Unbounded inside the scroller, so each chip caps its
                     // own label.
@@ -829,53 +961,85 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                   }
                   final wordWidth = _isolationWordWidth(context, t);
                   final boxWidth = contextPickerGlyphWidth(t);
-                  // Whether the word still leaves the two capped chips a
-                  // readable width once the branch holds its floor.
-                  final wordsReserve =
-                      _textWidth(context, 'on', wordStyle) +
-                      _textWidth(context, 'from', wordStyle) +
-                      _whereGapsWidth;
-                  final capWithWord =
-                      (row - wordsReserve - wordWidth - _branchSlotFloor) / 2;
-                  final isolationRoom = capWithWord >= _whereChipMinCap
-                      ? wordWidth
-                      : boxWidth;
-                  final cap = math.max(
-                    0.0,
-                    math.min(
-                      row * _chipLabelCapFraction,
-                      (row -
-                              wordsReserve -
-                              isolationRoom -
-                              _branchSlotFloor) /
-                          2,
-                    ),
+                  final fullMin = contextPickerFullMinWidth(t);
+                  final chrome = contextPickerWidth(t, 0);
+                  double nat(String label) => math.min(
+                    _whereTriggerMaxWidth,
+                    chrome +
+                        _textWidth(
+                          context,
+                          label,
+                          t.typography.control,
+                        ).ceilToDouble(),
                   );
-                  final capBox = BoxConstraints(maxWidth: cap);
+                  final onWidth = _textWidth(context, 'on', wordStyle);
+                  final fromWidth = _textWidth(context, 'from', wordStyle);
+                  final plan = planWhereLine(
+                    row: row,
+                    words: onWidth + fromWidth + _whereWordGapsWidth,
+                    gap: _whereToggleGap,
+                    box: boxWidth,
+                    isoWord: wordWidth,
+                    fullMin: fullMin,
+                    nameFloor: chrome + CarbonSpacing.spacing10,
+                    natP: nat(projectLabel),
+                    natM: nat(machineLabel),
+                    natB: nat(branchLabel),
+                    onWidth: onWidth + _whereWordGap * 2,
+                    fromPrefix: _whereFoldIndent + fromWidth + _whereWordGap,
+                    projectValid: hasValidTarget,
+                    targetPresent: target != null,
+                  );
+                  Widget capped(double cap, Widget child) => ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: cap),
+                    child: child,
+                  );
+                  final toggle = capped(
+                    plan.showWord ? wordWidth : boxWidth,
+                    isolation,
+                  );
+                  if (plan.folded) {
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            capped(plan.capP, project),
+                            wordGap,
+                            on,
+                            wordGap,
+                            capped(plan.capM, environment),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const SizedBox(width: _whereFoldIndent),
+                            from,
+                            wordGap,
+                            capped(plan.capB, branch),
+                            const Spacer(),
+                            gap,
+                            toggle,
+                          ],
+                        ),
+                      ],
+                    );
+                  }
                   return Row(
                     children: [
-                      ConstrainedBox(constraints: capBox, child: project),
+                      capped(plan.capP, project),
                       wordGap,
                       on,
                       wordGap,
-                      ConstrainedBox(constraints: capBox, child: environment),
+                      capped(plan.capM, environment),
                       wordGap,
                       from,
                       wordGap,
-                      // Tight slot around a loose-start child: the chip
-                      // sizes to its label up to the remainder, and the
-                      // toggle stays pinned to the line's end.
-                      Expanded(
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: branch,
-                        ),
-                      ),
+                      capped(plan.capB, branch),
+                      const Spacer(),
                       gap,
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: isolationRoom),
-                        child: isolation,
-                      ),
+                      toggle,
                     ],
                   );
                 },

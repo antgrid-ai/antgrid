@@ -8,6 +8,25 @@ import '../ab_status_helpers.dart' show caughtErrorCopy;
 import '../picker_popup.dart';
 import 'where_line_picker.dart';
 
+/// The label [BranchChip] draws for the branch catalog's state: the effective
+/// branch, or the copy that stands in while it loads or cannot be read. The
+/// composer measures it, so the two never disagree about what is seated.
+String branchChipLabel(
+  AsyncValue<GitBranchCatalog?> catalog,
+  String? effective,
+) {
+  // Error BEFORE the value: Riverpod retains the previous catalog alongside
+  // an error, and a stale list must not pass for the current one.
+  if (catalog.hasError) return 'Branches unavailable';
+  if (!catalog.hasValue) return 'Loading branches…';
+  final value = catalog.value;
+  if (value == null) return 'Branches unavailable';
+  if (!value.isRepository) return 'No Git repository';
+  // Resolved centrally so the chip and the remote advisory below it can never
+  // name different branches.
+  return effective ?? 'Detached HEAD';
+}
+
 /// Branch picker for the New Session composer: the selected project's
 /// branches behind a type-to-filter list.
 class BranchChip extends ConsumerStatefulWidget {
@@ -38,7 +57,7 @@ class _BranchChipState extends ConsumerState<BranchChip> {
     final effective = ref.watch(newSessionEffectiveBranchProvider);
     final isolated = ref.watch(newSessionIsolatedProvider);
 
-    var label = 'Loading branches…';
+    final label = branchChipLabel(catalogAsync, effective);
     var catalogUsable = false;
     var loading = true;
     String? listError;
@@ -47,7 +66,6 @@ class _BranchChipState extends ConsumerState<BranchChip> {
     // Error BEFORE the value: Riverpod retains the previous catalog alongside
     // an error, and a stale list must not pass for the current one.
     if (catalogAsync.hasError) {
-      label = 'Branches unavailable';
       loading = false;
       catalogUsable = true;
       listError = caughtErrorCopy(
@@ -57,16 +75,9 @@ class _BranchChipState extends ConsumerState<BranchChip> {
     } else if (catalogAsync.hasValue) {
       loading = false;
       final catalog = catalogAsync.value;
-      if (catalog == null) {
-        label = 'Branches unavailable';
-      } else if (!catalog.isRepository) {
-        label = 'No Git repository';
-      } else {
+      if (catalog != null && catalog.isRepository) {
         catalogUsable = true;
         final current = catalog.current;
-        // Resolved centrally so the chip and the remote advisory below it can
-        // never name different branches.
-        label = effective ?? 'Detached HEAD';
         // Current branch first, the rest case-insensitively with an exact
         // tie-breaker.
         final sorted = [...catalog.branches]

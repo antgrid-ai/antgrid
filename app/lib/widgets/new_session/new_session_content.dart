@@ -39,9 +39,10 @@ const double kLaunchPadComposerTopFraction = 0.32;
 /// grows, so the needs-you cards never vanish entirely behind it.
 const double _kMinRegionExtent = CarbonSpacing.spacing09 * 2;
 
-/// Widest the launch pad's column grows; a prompt line stays readable and two
-/// needs-you cards still fit side by side.
-const double _kLaunchPadMaxWidth = CarbonSpacing.spacing08 * 17;
+/// Widest the launch pad's column grows; a prompt line stays readable, two
+/// needs-you cards still fit side by side, and the where line seats a realistic
+/// project, machine and branch beside the worktree toggle's word.
+const double _kLaunchPadMaxWidth = CarbonSpacing.spacing08 * 20;
 
 /// The composer's resting height at its smallest, from tokens rather than a
 /// measurement, so deciding whether the window is too short never depends on

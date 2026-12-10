@@ -1,5 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/widgets/dashed_rule.dart';
+import 'package:flutter/gestures.dart';
 import 'package:antgrid/widgets/new_session/where_line_picker.dart';
 import 'package:antgrid/widgets/picker_popup.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -38,6 +39,7 @@ WhereLinePicker<String> _picker(
   List<bool> opens, {
   String label = 'main',
   bool enabled = true,
+  bool attention = false,
   List<PickerPopupRow<Object?>> footer = const [],
   List<Object?>? footerPicked,
 }) => WhereLinePicker<String>(
@@ -46,6 +48,7 @@ WhereLinePicker<String> _picker(
   field: 'Branch',
   sections: _sections,
   enabled: enabled,
+  attention: attention,
   footer: footer,
   onFooter: footerPicked?.add,
   onSelected: picked.add,
@@ -53,20 +56,29 @@ WhereLinePicker<String> _picker(
 );
 
 void main() {
-  testWidgets('the trigger reads as mono text over a dashed rule', (
+  testWidgets('the trigger is drawn as the agent and mode pickers are', (
     tester,
   ) async {
     await tester.pumpWidget(_host(picker: (p, o) => _picker(p, o)));
     await tester.pumpAndSettle();
 
     final t = CarbonTheme.of(tester.element(find.byType(WhereLinePicker<String>)));
+    final button = tester.widget<CarbonButton>(
+      find.descendant(
+        of: find.byType(WhereLinePicker<String>),
+        matching: find.byType(CarbonButton),
+      ),
+    );
+    expect(button.kind, CarbonButtonKind.ghost);
+    expect(button.neutral, isTrue);
     final text = tester.widget<Text>(find.text('main'));
-    expect(text.style?.fontFamily, t.typography.code.fontFamily);
+    expect(text.style?.fontFamily, t.typography.control.fontFamily);
+    expect(text.style?.color, t.colors.textPrimary);
     expect(
       find.byWidgetPredicate(
         (w) => w is CustomPaint && w.foregroundPainter is DashedUnderlinePainter,
       ),
-      findsOneWidget,
+      findsNothing,
     );
   });
 
@@ -153,7 +165,7 @@ void main() {
     await tester.pumpWidget(
       _host(
         picker: (p, o) => SizedBox(
-          width: 120,
+          width: 160,
           child: Row(
             children: [
               Flexible(
@@ -173,7 +185,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(
       tester.getSize(find.byType(WhereLinePicker<String>)).width,
-      lessThanOrEqualTo(120),
+      lessThanOrEqualTo(160),
     );
     expect(
       tester
@@ -181,6 +193,38 @@ void main() {
           .overflow,
       TextOverflow.ellipsis,
     );
+  });
+
+  testWidgets('a slot below the labelled minimum sheds to the glyph alone', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        picker: (p, o) => SizedBox(
+          width: 100,
+          child: Row(
+            children: [
+              Flexible(
+                child: _picker(
+                  p,
+                  o,
+                  label: 'a-very-long-branch-name-that-cannot-fit/feature',
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byType(WhereLinePicker<String>)).width,
+      lessThanOrEqualTo(100),
+    );
+    expect(find.textContaining('a-very-long'), findsNothing);
+    expect(find.byType(CarbonButton), findsOneWidget);
   });
 
   testWidgets('the trigger lays out inside an unbounded width', (tester) async {
@@ -197,39 +241,29 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  DashedUnderlinePainter rule(WidgetTester tester) => tester
-      .widgetList<CustomPaint>(
-        find.descendant(
-          of: find.byType(WhereLinePicker<String>),
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is CustomPaint && w.foregroundPainter is DashedUnderlinePainter,
-          ),
-        ),
-      )
-      .single
-      .foregroundPainter! as DashedUnderlinePainter;
-
-  testWidgets('the rule uses the current layer, and the disabled colour when frozen', (
+  testWidgets('a value still to choose draws its label and glyph as a link', (
     tester,
   ) async {
     await tester.pumpWidget(
-      _host(
-        picker: (p, o) => CarbonLayer(level: 2, child: _picker(p, o)),
-      ),
+      _host(picker: (p, o) => _picker(p, o, attention: true)),
     );
     await tester.pumpAndSettle();
     final t = CarbonTheme.of(tester.element(find.byType(WhereLinePicker<String>)));
-    expect(rule(tester).color, t.borderStrong(2));
+    CarbonIcon glyph() =>
+        tester.widget<CarbonIcon>(find.byWidgetPredicate(
+          (w) => w is CarbonIcon && w.icon == CarbonIcons.branch,
+        ));
+    expect(tester.widget<Text>(find.text('main')).style?.color, t.colors.linkPrimary);
+    expect(glyph().color, t.colors.linkPrimary);
 
     await tester.pumpWidget(
       _host(
-        picker: (p, o) =>
-            CarbonLayer(level: 2, child: _picker(p, o, enabled: false)),
+        picker: (p, o) => _picker(p, o, attention: true, enabled: false),
       ),
     );
     await tester.pumpAndSettle();
-    expect(rule(tester).color, t.colors.borderDisabled);
+    expect(tester.widget<Text>(find.text('main')).style?.color, t.colors.textDisabled);
+    expect(glyph().color, isNot(t.colors.linkPrimary));
   });
 
   testWidgets('the chevron turns half a revolution while open', (tester) async {
@@ -248,7 +282,7 @@ void main() {
     expect(chevron().turns, 0.5);
   });
 
-  testWidgets('a pressed trigger fills with the active layer colour', (
+  testWidgets('hover and press fill with the ghost button colours', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -272,12 +306,18 @@ void main() {
         .whereType<Color>()
         .firstOrNull;
 
-    final gesture = await tester.startGesture(
-      tester.getCenter(find.byType(WhereLinePicker<String>)),
-    );
+    final center = tester.getCenter(find.byType(WhereLinePicker<String>));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(center);
     await tester.pump();
-    expect(fill(), t.layerActive(2));
-    await gesture.up();
+    expect(fill(), t.colors.backgroundHover);
+
+    await mouse.down(center);
+    await tester.pump();
+    expect(fill(), t.colors.backgroundActive);
+    await mouse.up();
     await tester.pumpAndSettle();
   });
 

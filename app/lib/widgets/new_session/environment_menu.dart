@@ -76,7 +76,7 @@ class _EnvironmentChipState extends ConsumerState<EnvironmentChip> {
 
     return WhereLinePicker<String>(
       icon: isLocal ? CarbonIcons.screen : CarbonIcons.laptop,
-      label: _machineLabel(source, directory),
+      label: machineChipLabel(source, directory),
       field: 'Machine',
       enabled: widget.enabled,
       onOpenChanged: _setOpen,
@@ -193,8 +193,9 @@ class _EnvironmentChipState extends ConsumerState<EnvironmentChip> {
   );
 }
 
-/// The machine the next session runs on, named as the account names it.
-String _machineLabel(PickerSource? source, List<MachineInfo> directory) {
+/// The machine the next session runs on, named as the account names it; the
+/// label [EnvironmentChip] draws, so the composer can measure what it seats.
+String machineChipLabel(PickerSource? source, List<MachineInfo> directory) {
   if (source == null || source.isLocal) {
     return directory.firstWhereOrNull((m) => m.isLocal)?.name ?? 'This machine';
   }

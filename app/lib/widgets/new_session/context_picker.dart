@@ -23,6 +23,10 @@ double contextPickerGlyphWidth(CarbonThemeData t) => t.minTarget;
 double contextPickerFullMinWidth(CarbonThemeData t) =>
     _fullWidth(t, hasIcon: true, label: _labelStub);
 
+/// The width of a labelled picker trigger whose label is [labelWidth] wide.
+double contextPickerWidth(CarbonThemeData t, double labelWidth) =>
+    _fullWidth(t, hasIcon: true, label: labelWidth);
+
 double _fullWidth(
   CarbonThemeData t, {
   required bool hasIcon,

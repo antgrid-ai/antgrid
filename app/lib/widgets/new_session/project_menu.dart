@@ -13,6 +13,10 @@ import '../ab_status_helpers.dart' show emptyAdvertHint;
 import '../picker_popup.dart';
 import 'where_line_picker.dart';
 
+/// The label [ProjectChip] draws: the project's [name], or the prompt to pick
+/// one when there is none.
+String projectChipLabel(String? name) => name ?? 'Select project…';
+
 /// Project picker for the New Session composer.
 ///
 /// One row per merged project in the machine scope, so a repo that lives on
@@ -61,7 +65,7 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
 
     return WhereLinePicker<ProjectView>(
       icon: CarbonIcons.folder,
-      label: valid ? target!.name : 'Select project…',
+      label: projectChipLabel(valid ? target!.name : null),
       field: 'Project',
       attention: !valid,
       enabled: widget.enabled,
