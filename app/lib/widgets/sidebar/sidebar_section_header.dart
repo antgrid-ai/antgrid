@@ -10,6 +10,10 @@ enum SidebarSectionTone { warning }
 ///
 /// Sits at the side nav's own inset, so its text starts where the rows' leading
 /// slots do and its control ends on the same rail as the rows' trailing marks.
+///
+/// It carries no space of its own above the band, so the label sits as far
+/// from the divider above as from the content below; a section that ends
+/// above another leaves that gap itself.
 class SidebarSectionHeader extends StatelessWidget {
   const SidebarSectionHeader({
     super.key,
@@ -41,7 +45,6 @@ class SidebarSectionHeader extends StatelessWidget {
       padding: EdgeInsetsDirectional.only(
         start: scope.inset,
         end: scope.endInset,
-        top: CarbonSpacing.spacing03,
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(

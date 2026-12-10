@@ -43,6 +43,8 @@ class SidebarNeedsYou extends ConsumerWidget {
             ),
             item: item,
           ),
+        // The Sessions header below takes no space above its band.
+        const SizedBox(height: CarbonSpacing.spacing03),
       ],
     );
   }

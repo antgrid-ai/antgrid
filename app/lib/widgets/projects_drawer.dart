@@ -78,13 +78,11 @@ class ProjectsDrawer extends ConsumerWidget {
               child: DockedColumn(
                 // Keeps a strip of the list on screen however short the window
                 // gets; otherwise a tall checklist leaves the sidebar showing
-                // no sessions at all. The Sessions header (its top padding plus
-                // a full target) is the first thing the list paints, so that is
-                // the smallest slice that still shows a whole row; Carbon rows
-                // do not grow with the text scale, so it needs no scaling.
-                minBodyExtent: navOnly
-                    ? 0
-                    : t.minTarget + CarbonSpacing.spacing03,
+                // no sessions at all. A section header (a full target) is the
+                // first thing the list paints, so that is the smallest slice
+                // that still shows a whole row; Carbon rows do not grow with
+                // the text scale, so it needs no scaling.
+                minBodyExtent: navOnly ? 0 : t.minTarget,
                 header: const _TopChrome(),
                 body: navOnly ? const SizedBox.shrink() : const _Body(),
                 // Docked here, not on the New Session canvas: the drawer is the

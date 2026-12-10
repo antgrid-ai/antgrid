@@ -5,6 +5,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderFlex;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -31,6 +32,7 @@ import 'package:antgrid/widgets/projects_drawer.dart';
 import 'package:antgrid/widgets/session_row.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_group_by_menu.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_needs_you.dart';
+import 'package:antgrid/widgets/sidebar/sidebar_section_header.dart';
 import 'package:antgrid/widgets/sidebar/sidebar_sessions.dart';
 
 import '../helpers/prefs_test_mock.dart';
@@ -398,6 +400,43 @@ void main() {
     container.read(_needs.notifier).set(const []);
     await tester.pumpAndSettle();
     expect(find.text('NEEDS YOU · 1'), findsNothing);
+  });
+
+  testWidgets('a section label sits as far from what is above as from what '
+      'follows', (tester) async {
+    final r = _row('q');
+    await pumpList(
+      tester,
+      overrides(
+        rows: [r],
+        needs: [
+          NeedsYouItem(
+            row: r,
+            status: AgentWorkStatus.attention,
+            machineName: 'This computer',
+            projectName: 'Alpha',
+          ),
+        ],
+      ),
+    );
+    final header = tester.getRect(find.byType(SidebarSectionHeader));
+    final label = tester.getRect(find.text('NEEDS YOU · 1'));
+    expect(label.top - header.top, header.bottom - label.bottom);
+
+    // The section leaves the gap before the next one itself.
+    final column = tester.renderObject<RenderFlex>(
+      find
+          .descendant(
+            of: find.byType(SidebarNeedsYou),
+            matching: find.byType(Column),
+          )
+          .first,
+    );
+    final spacer = column.lastChild!;
+    final lastRow = column.childBefore(spacer)!;
+    final rowBottom = lastRow.localToGlobal(Offset(0, lastRow.size.height)).dy;
+    final sectionBottom = tester.getRect(find.byType(SidebarNeedsYou)).bottom;
+    expect(sectionBottom - rowBottom, CarbonSpacing.spacing03);
   });
 
   testWidgets('the group-by menu switches to Project and remembers it', (
