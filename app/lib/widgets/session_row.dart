@@ -386,10 +386,8 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       content: twoLine
           ? _twoLineContent(t, leading, widget.projectName!, machineTag)
           : Text(session.name),
-      // The badges are the row's status marks. They keep showing on hover,
-      // beside a slot reserved for the session menu, so a pointer can reach
-      // their tooltips and the name never reflows as the menu appears.
-      actionsMode: CarbonSideNavActions.reserved,
+      // The badges are the row's status marks: they sit in the trailing slot the
+      // session menu swaps into on hover, as every other drawer row's marks do.
       trailing: [
         // A project-grouped row has no second line to carry the tag.
         if (!twoLine && machineTag != null)
