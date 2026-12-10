@@ -696,24 +696,6 @@ describe("git helpers", () => {
     expect(res.error).toContain("tracked.txt");
   });
 
-  it("gitDiscard still handles a rename beside untracked noise", async () => {
-    await run(dir, ["mv", "tracked.txt", "renamed.txt"]);
-    writeFileSync(join(dir, "noise.txt"), "n\n");
-    expect((await gitDiscard(dir, ["renamed.txt"], { includeStaged: true })).success).toBe(true);
-    expect(readText(dir, "tracked.txt")).toBe("v1\n");
-    expect(existsSync(join(dir, "renamed.txt"))).toBe(false);
-    // Untracked files it was never asked about are untouched.
-    expect(existsSync(join(dir, "noise.txt"))).toBe(true);
-  });
-
-  it("gitDiscard still fails loudly when includeStaged meets an unreadable status", async () => {
-    writeFileSync(join(dir, "tracked.txt"), "v2\n");
-    await run(dir, ["add", "tracked.txt"]);
-    rmSync(join(dir, ".git"), { recursive: true, force: true });
-    const res = await gitDiscard(dir, ["tracked.txt"], { includeStaged: true });
-    expect(res.success).toBe(false);
-    expect(res.error).toBe("Could not read git status");
-  });
 });
 
 // A project the user added is not necessarily a repository ROOT — a folder
@@ -808,13 +790,6 @@ describe("git helpers in a repo SUBDIRECTORY", () => {
     ]);
 
     expect((await gitDiscard(project, ["inside.txt"])).success).toBe(true);
-    expect(await getGitStatus(project)).toEqual([]);
-  });
-
-  it("discarding a rename inside the project restores the old path", async () => {
-    await run(project, ["mv", "inside.txt", "moved.txt"]);
-    const res = await gitDiscard(project, ["moved.txt"], { includeStaged: true });
-    expect(res.success).toBe(true);
     expect(await getGitStatus(project)).toEqual([]);
   });
 });

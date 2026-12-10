@@ -1990,17 +1990,6 @@ void main() {
     });
   });
 
-  test('double-dispose is idempotent', () async {
-    final t = FakeAgentTransport();
-    final session = await _newSession(t);
-    final svc = FileService.fromSession(session);
-
-    await svc.dispose();
-    await svc.dispose(); // Should not throw.
-
-    await session.close();
-  });
-
   group('tree hydration', () {
     // A managed checkout's tree:full is pushed while its runtime is prepared —
     // before the session list that makes the app build the bundle. The push

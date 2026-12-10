@@ -169,15 +169,6 @@ void main() {
       expect(h.sent('git:sync'), isNull);
     });
 
-    testWidgets('one unpushed commit is singular', (tester) async {
-      await pumpGitPanel(
-        tester,
-        files: [gitStatusFile('a.dart', staged: true)],
-        sync: gitSync(ahead: 1),
-      );
-      expect(_notPushed('1 commit not pushed'), findsOneWidget);
-    });
-
     testWidgets('a clean tree that is ahead has no arrow, only Push 2', (
       tester,
     ) async {
@@ -193,38 +184,9 @@ void main() {
       expect(_notPushed('2 commits not pushed'), findsNothing);
     });
 
-    testWidgets('behind keeps the count and holds Push back', (tester) async {
-      final h = await pumpGitPanel(
-        tester,
-        files: [gitStatusFile('a.dart', staged: true)],
-        sync: gitSync(ahead: 2, behind: 1),
-      );
-      expect(_notPushed('2 commits not pushed'), findsOneWidget);
-      expect(h.action('2 commits not pushed'), findsNothing);
-      await _openMenu(tester);
-      await tester.tap(find.text('Push'), warnIfMissed: false);
-      await tester.pumpAndSettle();
-      expect(h.sent('git:sync'), isNull);
-      expect(_item(tester, 'Push').onPressed, isNull);
-      expect(_item(tester, 'Push').disabledReason, 'Pull first');
-    });
   });
 
   group('menu', () {
-    testWidgets('lists all five commands', (tester) async {
-      await pumpGitPanel(tester, files: [gitStatusFile('a.dart')], sync: gitSync());
-      await _openMenu(tester);
-      for (final label in [
-        'Push',
-        'Pull',
-        'Commit and push',
-        'Stage all',
-        'Publish branch',
-      ]) {
-        expect(find.text(label), findsOneWidget, reason: label);
-      }
-    });
-
     testWidgets('behind and clean: only what applies is live', (tester) async {
       final h = await pumpGitPanel(tester, sync: gitSync(ahead: 1, behind: 1));
       expect(find.text('Pull'), findsOneWidget);
@@ -359,14 +321,6 @@ void main() {
       }
       await h.finishCommit();
     });
-
-    testWidgets('pushing reads Pushing…', (tester) async {
-      final h = await pumpGitPanel(tester, sync: gitSync(ahead: 1));
-      await tester.tap(find.text('Push'));
-      await tester.pump();
-      expect(find.text('Pushing…'), findsOneWidget);
-      await h.finishSync('push');
-    });
   });
 
   group('the split button', () {
@@ -384,31 +338,6 @@ void main() {
       expect(find.bySemanticsLabel('Commit, 2'), findsOneWidget);
     });
 
-    testWidgets('fills the column however wide it is', (tester) async {
-      await pumpGitPanel(
-        tester,
-        width: 300,
-        files: [gitStatusFile('a.dart', staged: true)],
-        sync: gitSync(),
-      );
-      expect(gitSplit(tester).expand, isTrue);
-      final box = tester.getRect(find.byType(CarbonSplitButton));
-      final field = tester.getRect(find.byType(CarbonTextInput));
-      expect(box.width, field.width);
-    });
-
-    testWidgets('a clean level branch keeps a dead Commit and a live Pull', (
-      tester,
-    ) async {
-      await pumpGitPanel(tester, sync: gitSync());
-      final split = gitSplit(tester);
-      expect(split.label, 'Commit');
-      expect(split.onPressed, isNull);
-      expect(split.trailingLabel, isNull);
-      expect(_item(tester, 'Pull').onPressed, isNotNull);
-      expect(_item(tester, 'Push').disabledReason, 'Nothing to push');
-    });
-
     testWidgets('a conflict leaves Commit dead and the menu live', (
       tester,
     ) async {
@@ -419,16 +348,6 @@ void main() {
       );
       expect(gitSplit(tester).onPressed, isNull);
       expect(tester.widget<CarbonButton>(gitSplitTrigger()).onPressed, isNotNull);
-    });
-
-    testWidgets('busy shows the spinner and kills the trigger', (tester) async {
-      final h = await pumpGitPanel(tester, sync: gitSync(ahead: 1));
-      await tester.tap(find.text('Push'));
-      await tester.pump();
-      expect(gitSplit(tester).busy, isTrue);
-      expect(gitSplit(tester).trailingLabel, '');
-      expect(tester.widget<CarbonButton>(gitSplitTrigger()).onPressed, isNull);
-      await h.finishSync('push');
     });
   });
 

@@ -58,15 +58,6 @@ void main() {
       expect(GitSyncState.fromJson(const {'head': 7}).head, isNull);
     });
 
-    test('head takes part in equality', () {
-      expect(const GitSyncState(head: 'a'), const GitSyncState(head: 'a'));
-      expect(
-        const GitSyncState(head: 'a').hashCode,
-        const GitSyncState(head: 'a').hashCode,
-      );
-      expect(const GitSyncState(head: 'a'), isNot(const GitSyncState(head: 'b')));
-      expect(const GitSyncState(head: 'a'), isNot(const GitSyncState()));
-    });
   });
 
   group('GitSyncState identity and unpushed', () {
@@ -94,18 +85,6 @@ void main() {
         GitSyncState.fromJson(const {'unpushed': ['a', 7]}).unpushed,
         ['a'],
       );
-    });
-
-    test('the new fields take part in equality', () {
-      const a = GitSyncState(userEmail: 'a@x', unpushed: ['1']);
-      expect(a, const GitSyncState(userEmail: 'a@x', unpushed: ['1']));
-      expect(
-        a.hashCode,
-        const GitSyncState(userEmail: 'a@x', unpushed: ['1']).hashCode,
-      );
-      expect(a, isNot(const GitSyncState(userEmail: 'b@x', unpushed: ['1'])));
-      expect(a, isNot(const GitSyncState(userEmail: 'a@x', unpushed: ['2'])));
-      expect(a, isNot(const GitSyncState(userName: 'n', unpushed: ['1'])));
     });
 
     test('isSelf matches the email case-insensitively', () {

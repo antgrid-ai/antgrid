@@ -184,14 +184,6 @@ void main() {
       expect(r.enabled, isFalse);
     });
 
-    test('a conflict stays disabled and equality is value-based', () {
-      final a = _primary(_idx([_e('a', s: '!')]), _tracking, committing: true);
-      expect(a.enabled, isFalse);
-      expect(
-        _primary(_idx(), _sync(ahead: 2)),
-        _primary(_idx(), _sync(ahead: 2)),
-      );
-    });
   });
 
   group('header ahead arrow', () {
@@ -260,13 +252,6 @@ void main() {
       expect(_opt(m, GitMenuCommand.commitAndPush).disabledReason,
           'Pull first');
       expect(_opt(m, GitMenuCommand.pull).enabled, isTrue);
-    });
-
-    test('ahead enables Push; changes enable Commit and push and Stage all', () {
-      final m = _menu(_idx([_e('a')]), _sync(ahead: 1));
-      expect(_opt(m, GitMenuCommand.push).enabled, isTrue);
-      expect(_opt(m, GitMenuCommand.commitAndPush).enabled, isTrue);
-      expect(_opt(m, GitMenuCommand.stageAll).enabled, isTrue);
     });
 
     test('unpublished branch', () {

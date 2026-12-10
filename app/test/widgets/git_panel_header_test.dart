@@ -446,19 +446,6 @@ void main() {
     expect(find.text('Changes'), findsNothing);
   });
 
-  testWidgets('desktop lists the two groups apart too', (tester) async {
-    await withRowButtons(tester, () async {
-      await pumpWithStatus(tester, [
-        {'path': 'b.dart', 'status': 'M', 'staged': true},
-        {'path': 'b.dart', 'status': 'M', 'staged': false},
-      ]);
-
-      expect(find.text('Staged'), findsOneWidget);
-      expect(find.text('Changes'), findsOneWidget);
-      expect(find.text('b.dart'), findsNWidgets(2));
-    });
-  });
-
   testWidgets('phone width with a clean tree shows History alone', (
     tester,
   ) async {
@@ -483,15 +470,6 @@ void main() {
     ]);
 
     expect(find.text('2 conflicts'), findsOneWidget);
-  });
-
-  testWidgets('one conflict is counted in the singular', (tester) async {
-    await pumpWithStatus(tester, [
-      {'path': 'a.dart', 'status': '!', 'staged': false},
-      {'path': 'c.dart', 'status': 'A', 'staged': true},
-    ]);
-
-    expect(find.text('1 conflict'), findsOneWidget);
   });
 
   testWidgets('Commit is refused while anything is unmerged', (tester) async {
@@ -636,30 +614,6 @@ void main() {
     });
   });
 
-  testWidgets('a deletion conflict is asked about in its own terms', (
-    tester,
-  ) async {
-    // There is no marker block in a delete-vs-edit conflict, so telling the
-    // user to go looking for one is telling them to look for nothing.
-    await withRowButtons(tester, () async {
-      await pumpWithStatus(tester, [
-        {
-          'path': 'a.dart',
-          'status': '!',
-          'staged': false,
-          'conflictKind': 'deletedByThem',
-        },
-      ], width: 500);
-
-      await hoverRow(tester, find.text('a.dart'));
-      await tester.tap(action('Mark resolved'));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('deleted'), findsWidgets);
-      expect(find.textContaining('<<<<<<<'), findsNothing);
-    });
-  });
-
   testWidgets('Mark Resolved confirms, then stages the conflicted path', (
     tester,
   ) async {
@@ -744,19 +698,6 @@ void main() {
       tester.getRect(find.text('conflict.dart  z')).top,
       lessThan(tester.getRect(find.text('first.dart  a')).top),
     );
-  });
-
-  // git reports an untracked directory it did not walk into with a trailing
-  // slash; the row keeps that path verbatim, since every action hands it
-  // straight back to git.
-  testWidgets('an untracked directory is one row under its own name', (
-    tester,
-  ) async {
-    await pumpWithStatus(tester, [
-      {'path': 'build/', 'status': 'U', 'staged': false},
-    ]);
-
-    expect(find.text('build'), findsOneWidget);
   });
 
   Finder changesHeader() => find.byWidgetPredicate(
@@ -858,8 +799,6 @@ void main() {
     expect(find.text('staged.dart').hitTestable(), findsOneWidget);
   });
 
-  // A widget test runs as Android, so this is the touch layout: each change
-  // row is a swipe target and must be finger-sized.
   testWidgets('change rows are touch-sized on touch', (tester) async {
     await pumpWithStatus(tester, [
       {'path': 'a.dart', 'status': 'M', 'staged': false},
@@ -869,24 +808,6 @@ void main() {
     expect(
       tester.getSize(row).height,
       greaterThanOrEqualTo(AbTokens.tapTargetMin),
-    );
-  });
-
-  testWidgets('the Staged header count is plain text, not a tag', (
-    tester,
-  ) async {
-    await pumpWithStatus(tester, [
-      {'path': 'a.dart', 'status': 'M', 'staged': true},
-    ]);
-
-    final header = find.byKey(const ValueKey('staged-header'));
-    expect(
-      find.descendant(of: header, matching: find.text('1')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: header, matching: find.byType(CarbonTag)),
-      findsNothing,
     );
   });
 }

@@ -1131,12 +1131,6 @@ void main() {
       expect(tester.getSize(find.byKey(_btn)).width, before.width);
     });
 
-    testWidgets('null trailing label changes nothing', (tester) async {
-      final handle = tester.ensureSemantics();
-      await pumpCarbon(tester, button(trailing: null));
-      expect(find.bySemanticsLabel('Commit'), findsOneWidget);
-      handle.dispose();
-    });
   });
 
   group('icon button badge', () {

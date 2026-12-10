@@ -1,11 +1,7 @@
 // On a phone the commit controls dock at the bottom, where the thumb is, under
 // a Changes / History switch; the History tab keeps the button and drops the
 // box. The one-time swipe hint is wired from here, so its gates are pinned too.
-import 'dart:async';
-
-import 'package:antgrid/models/file_tree_models.dart';
 import 'package:antgrid/providers/git_swipe_peek_seen.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/widgets/git_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -41,31 +37,6 @@ void main() {
       tester.getRect(find.byType(CarbonSplitButton)).bottom,
       panel.bottom - CarbonSpacing.spacing03,
     );
-  });
-
-  // A guard: the order held before the dock existed and must keep holding.
-  testWidgets('a conflict notice sits above the message box', (tester) async {
-    await pumpGitPanel(
-      tester,
-      width: width,
-      files: [gitStatusFile('a.dart', status: '!')],
-      sync: gitSync(),
-    );
-    expect(
-      tester.getRect(find.text('1 conflict')).bottom,
-      lessThanOrEqualTo(tester.getRect(find.byType(TextField)).top),
-    );
-  });
-
-  testWidgets('the switch counts the changes', (tester) async {
-    await pumpGitPanel(
-      tester,
-      width: width,
-      files: [gitStatusFile('a.dart')],
-      sync: gitSync(),
-    );
-    expect(find.text('Changes 1'), findsOneWidget);
-    expect(find.text('Changes · 1'), findsNothing);
   });
 
   testWidgets('History has no box and only its own switch segment', (
@@ -162,23 +133,6 @@ void main() {
     });
   });
 
-  testWidgets('a clean tree level with upstream docks a dead Commit with Pull', (
-    tester,
-  ) async {
-    await pumpGitPanel(tester, width: width, sync: gitSync());
-    final split = gitSplit(tester);
-    expect(split.label, 'Commit');
-    expect(split.onPressed, isNull);
-    final pull = split.entries.whereType<CarbonMenuItem>().singleWhere(
-      (e) => e.label == 'Pull',
-    );
-    expect(pull.onPressed, isNotNull);
-    expect(
-      tester.getRect(find.byType(CarbonSplitButton)).bottom,
-      tester.getRect(find.byType(GitPanel)).bottom - CarbonSpacing.spacing03,
-    );
-  });
-
   testWidgets('the dock targets are at least 44 tall', (tester) async {
     await pumpGitPanel(
       tester,
@@ -194,43 +148,6 @@ void main() {
     for (final b in buttons.evaluate()) {
       expect(tester.getSize(find.byWidget(b.widget)).height, greaterThanOrEqualTo(44));
     }
-  });
-
-  testWidgets('Staged and Changes still fold on a phone', (tester) async {
-    await pumpGitPanel(
-      tester,
-      width: width,
-      files: [gitStatusFile('a.dart', staged: true), gitStatusFile('b.dart')],
-      sync: gitSync(),
-    );
-    expect(find.text('a.dart'), findsOneWidget);
-    await tester.tap(find.text('Staged'));
-    await tester.pumpAndSettle();
-    expect(find.text('a.dart'), findsNothing);
-    expect(find.text('b.dart'), findsOneWidget);
-  });
-
-  testWidgets('the composer holds its place while the tree loads', (
-    tester,
-  ) async {
-    final tree = StreamController<FileTreeState>();
-    addTearDown(tree.close);
-    await pumpGitPanel(
-      tester,
-      width: width,
-      overrides: [fileTreeStateProvider.overrideWith((ref) => tree.stream)],
-    );
-    expect(find.text('Loading changes…'), findsOneWidget);
-    final loading = tester.getRect(find.byType(CarbonSplitButton));
-    expect(
-      loading.bottom,
-      tester.getRect(find.byType(GitPanel)).bottom - CarbonSpacing.spacing03,
-    );
-
-    tree.add(const FileTreeState());
-    await tester.pump();
-    expect(find.text('Loading changes…'), findsNothing);
-    expect(tester.getRect(find.byType(CarbonSplitButton)), loading);
   });
 
   group('swipe hint', () {

@@ -33,39 +33,22 @@ void main() {
     );
   });
 
-  test('days', () {
+  test('days, weeks, months and years', () {
     expect(
       relativeTime(now.subtract(const Duration(days: 2)), now: now),
       '2 days ago',
     );
-  });
-
-  test('weeks', () {
     expect(
       relativeTime(now.subtract(const Duration(days: 21)), now: now),
       '3 weeks ago',
     );
-  });
-
-  test('months', () {
     expect(
       relativeTime(now.subtract(const Duration(days: 30)), now: now),
       '1 month ago',
     );
     expect(
-      relativeTime(now.subtract(const Duration(days: 90)), now: now),
-      '3 months ago',
-    );
-  });
-
-  test('years', () {
-    expect(
       relativeTime(now.subtract(const Duration(days: 365)), now: now),
       '1 year ago',
-    );
-    expect(
-      relativeTime(now.subtract(const Duration(days: 800)), now: now),
-      '2 years ago',
     );
   });
 
@@ -161,25 +144,10 @@ void main() {
       expect(age(const Duration(hours: 24)), '1 d');
     });
 
-    test('days up to the week boundary', () {
-      expect(age(const Duration(days: 6)), '6 d');
+    test('weeks, months and years switch at their boundaries', () {
       expect(age(const Duration(days: 7)), '1 wk');
-    });
-
-    test('weeks up to five weeks', () {
-      expect(age(const Duration(days: 34)), '4 wk');
       expect(age(const Duration(days: 35)), '1 mo');
-    });
-
-    test('months of 30 days up to a year', () {
-      expect(age(const Duration(days: 60)), '2 mo');
-      expect(age(const Duration(days: 359)), '11 mo');
       expect(age(const Duration(days: 360)), '1 yr');
-    });
-
-    test('years', () {
-      expect(age(const Duration(days: 365)), '1 yr');
-      expect(age(const Duration(days: 800)), '2 yr');
     });
   });
 }

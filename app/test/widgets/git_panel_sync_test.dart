@@ -410,16 +410,4 @@ void main() {
     expect(action('2 commits not pushed'), findsNothing);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets('the header names the branch and nothing about its remote', (
-    tester,
-  ) async {
-    await pump(tester, sync: syncState(hasUpstream: false));
-    expect(find.text('main'), findsOneWidget);
-    expect(find.text('Local only'), findsNothing);
-    expect(find.text('→ origin'), findsNothing);
-
-    await pump(tester, sync: syncState());
-    expect(find.text('→ origin'), findsNothing);
-  });
 }

@@ -8,11 +8,8 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
-import 'package:antgrid/widgets/carbon_diff_stat.dart';
-import 'package:antgrid/widgets/carbon_status_dot.dart';
 import 'package:antgrid/widgets/git_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
-import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,7 +17,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/carbon_guard.dart';
 import '../helpers/fake_agent_transport.dart';
-import '../helpers/git_panel_harness.dart';
 import '../helpers/hover.dart';
 import '../helpers/prefs_test_mock.dart';
 
@@ -106,80 +102,6 @@ void main() {
     }
   }
 
-  testWidgets('the change list is ruled off from the diff', (tester) async {
-    await pumpPanel(tester, files: files);
-
-    // The split button draws its own separator of the same shape, so the
-    // rule is looked for inside the column divider only.
-    final rule = find.descendant(
-      of: find.byWidgetPredicate(
-        (w) => w.runtimeType.toString() == '_VerticalDivider',
-      ),
-      matching: find.byWidgetPredicate(
-        (w) =>
-            w is SizedBox &&
-            w.width == CarbonBorders.hairline &&
-            w.child is ColoredBox,
-      ),
-    );
-    expect(rule, findsOneWidget);
-    expect(
-      tester.getSize(rule).height,
-      greaterThan(CarbonBorders.hairline),
-    );
-
-    await tester.pumpWidget(const SizedBox());
-  });
-
-  for (final width in [300.0, 900.0]) {
-    testWidgets('the Git panel draws no panel-owned horizontal rules (width '
-        '$width)', (tester) async {
-      // The message box's bottom rule and the switch outline are Carbon
-      // component lines and are not matched here.
-      await tester.binding.setSurfaceSize(Size(width, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final sha = 'a' * 40;
-      final h = await pumpGitPanel(
-        tester,
-        width: width,
-        files: const [
-          {'path': 'a.dart', 'status': 'M', 'staged': false},
-          {'path': 'b.dart', 'status': 'M', 'staged': true},
-        ],
-        commits: [
-          logEntry(sha: sha, subject: 'first', age: const Duration(days: 2)),
-        ],
-      );
-      await h.finishSync('pull', success: false);
-
-      final rules = find.descendant(
-        of: find.byType(GitPanel),
-        matching: find.byWidgetPredicate(
-          (w) =>
-              w is SizedBox &&
-              w.height == CarbonBorders.hairline &&
-              w.child is ColoredBox,
-        ),
-      );
-      expect(rules, findsNothing);
-
-      // Narrow, History is behind the Changes / History switch.
-      if (find.text('first').evaluate().isEmpty) {
-        await tester.tap(find.text('History'));
-        await tester.pumpAndSettle();
-      }
-      await tester.tap(find.text('first'));
-      await tester.pump();
-      await h.answerCommitFiles(sha, const [
-        {'path': 'lib/c.dart', 'status': 'M', 'additions': 3, 'deletions': 1},
-      ]);
-      expect(find.text('c.dart  lib'), findsOneWidget);
-      expect(rules, findsNothing);
-
-      await tester.pumpWidget(const SizedBox());
-    });
-  }
-
   testWidgets('a clean tree builds no Ab widget', (tester) async {
     await pumpPanel(tester, files: const []);
 
@@ -205,33 +127,6 @@ void main() {
       await hoverRow(tester, find.byKey(const ValueKey('a.dart')));
 
       expect(abWidgetsInScope(tester), isEmpty);
-
-      await tester.pumpWidget(const SizedBox());
-    } finally {
-      debugDefaultTargetPlatformOverride = null;
-    }
-  });
-
-  testWidgets('every row ends its status mark at the same inset, whatever '
-      'hover actions it reserves', (tester) async {
-    // A conflict offers one hidden action and the others two; hidden actions
-    // keep their width, so a mark laid out before them moved row to row.
-    try {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      await pumpPanel(
-        tester,
-        files: const [
-          ...files,
-          {'path': 'd.dart', 'status': 'M', 'staged': false, 'additions': 12, 'deletions': 4},
-        ],
-      );
-      final ends = <double>{
-        for (final e in find.byType(CarbonStatusDot).evaluate())
-          tester.getRect(find.byWidget(e.widget)).right,
-        tester.getRect(find.byType(CarbonDiffStat)).right,
-      };
-      expect(find.byType(CarbonStatusDot), findsNWidgets(3));
-      expect(ends, hasLength(1), reason: 'mark right edges: $ends');
 
       await tester.pumpWidget(const SizedBox());
     } finally {

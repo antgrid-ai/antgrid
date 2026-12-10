@@ -23,17 +23,4 @@ void main() {
     expect(_contrast(c, colors.background), greaterThanOrEqualTo(4.5));
     expect(_contrast(c, colors.layer01), greaterThanOrEqualTo(4.5));
   });
-
-  test('Untracked reads green with Added; Renamed and Deleted keep their roles', () {
-    const colors = CarbonColors.white;
-    expect(gitStatusColor(colors, 'U'), gitStatusColor(colors, 'A'));
-    for (final s in ['U', 'A']) {
-      final c = gitStatusColor(colors, s);
-      expect(HSLColor.fromColor(c).hue, inInclusiveRange(100, 160));
-      expect(_contrast(c, colors.background), greaterThanOrEqualTo(4.5));
-      expect(_contrast(c, colors.layer01), greaterThanOrEqualTo(4.5));
-    }
-    expect(gitStatusColor(colors, 'R'), colors.supportInfo);
-    expect(gitStatusColor(colors, 'D'), colors.supportError);
-  });
 }

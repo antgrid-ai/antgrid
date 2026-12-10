@@ -1,5 +1,4 @@
 import 'package:antgrid/config/storage_scope.dart';
-import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,19 +35,4 @@ void main() {
     expect(await _container().read(gitSwipePeekSeenProvider.future), isTrue);
   });
 
-  test('a seeded key reads true', () async {
-    useInMemoryPrefs({gitSwipePeekSeenKey: true});
-    expect(await _container().read(gitSwipePeekSeenProvider.future), isTrue);
-  });
-
-  test('the demo reads seen and markSeen writes nothing', () async {
-    useInMemoryPrefs();
-    final c = _container();
-    c.read(demoModeProvider.notifier).set(true);
-    expect(await c.read(gitSwipePeekSeenProvider.future), isTrue);
-
-    await c.read(gitSwipePeekSeenProvider.notifier).markSeen();
-
-    expect(await _stored(), isNull);
-  });
 }

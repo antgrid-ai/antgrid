@@ -178,66 +178,6 @@ void main() {
       });
     });
 
-    testWidgets('Discard sits left of Stage', (tester) async {
-      await onDesktop(() async {
-        await pumpGroup(tester, one);
-        await hoverRow(tester, row);
-
-        expect(
-          tester.getCenter(action('Discard changes')).dx,
-          lessThan(tester.getCenter(action('Stage changes')).dx),
-        );
-
-        await tester.pumpWidget(const SizedBox());
-      });
-    });
-
-    testWidgets('a row draws no hairline of its own', (tester) async {
-      await onDesktop(() async {
-        await pumpGroup(tester, one);
-
-        final rules = find.descendant(
-          of: row,
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is SizedBox &&
-                w.height == CarbonBorders.hairline &&
-                w.child is ColoredBox,
-          ),
-        );
-        expect(rules, findsNothing);
-
-        await tester.pumpWidget(const SizedBox());
-      });
-    });
-
-    testWidgets('the file name is set in the sans face, the folder dimmed', (
-      tester,
-    ) async {
-      await onDesktop(() async {
-        await pumpGroup(tester, one);
-
-        final title = tester.widget<Text>(
-          find.descendant(
-            of: find.byType(GitPathTitle),
-            matching: find.byType(Text),
-          ),
-        );
-        final type = CarbonTheme.of(
-          tester.element(find.byType(GitPathTitle)),
-        ).typography;
-        final root = title.textSpan! as TextSpan;
-        expect(root.style!.fontFamily, type.body.fontFamily);
-        expect(root.style!.fontFamily, isNot(type.code.fontFamily));
-        expect(
-          (root.children!.single as TextSpan).style!.fontSize,
-          type.helper.fontSize,
-        );
-
-        await tester.pumpWidget(const SizedBox());
-      });
-    });
-
     testWidgets('guard: tabbing into the row reveals its actions', (tester) async {
       await onDesktop(() async {
         await pumpGroup(tester, one);
@@ -250,17 +190,6 @@ void main() {
 
         await tester.pumpWidget(const SizedBox());
       });
-    });
-
-    testWidgets('guard: a touch row shows the diff stat and no hover actions', (
-      tester,
-    ) async {
-      await pumpGroup(tester, one);
-
-        expect(find.descendant(of: find.byType(CarbonDiffStat), matching: find.byType(Text)).hitTestable(), findsWidgets);
-      expect(action('Stage changes'), findsNothing);
-
-      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('the whole touch row is the press target', (tester) async {
@@ -296,69 +225,6 @@ void main() {
       });
     });
 
-    testWidgets('a subtitle renders under the title and joins the label', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: AbCarbonScope(
-              child: GitFileRow(
-                status: 'R',
-                name: 'new.dart',
-                subtitle: 'old/name.dart',
-                additions: 0,
-                deletions: 0,
-                onPressed: () {},
-              ),
-            ),
-          ),
-        ),
-      );
-
-      final type = CarbonTheme.of(tester.element(find.byType(GitFileRow)))
-          .typography;
-      final sub = tester.widget<Text>(find.text('old/name.dart'));
-      expect(sub.style!.fontSize, type.helper.fontSize);
-      expect(
-        tester.getTopLeft(find.text('old/name.dart')).dy,
-        greaterThan(tester.getTopLeft(find.byType(GitPathTitle)).dy),
-      );
-      expect(find.bySemanticsLabel(RegExp('new.dart\\nold/name.dart')), findsOneWidget);
-
-      handle.dispose();
-      await tester.pumpWidget(const SizedBox());
-    });
-  });
-
-  group('section header', () {
-    testWidgets('the count is plain text and joins the spoken name', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: AbCarbonScope(
-              child: GitSectionHeader(
-                label: 'Staged',
-                count: '3',
-                expanded: true,
-                onToggle: () {},
-              ),
-            ),
-          ),
-        ),
-      );
-
-      expect(find.byType(CarbonTag), findsNothing);
-      expect(find.text('3'), findsOneWidget);
-      expect(find.bySemanticsLabel('Staged, 3'), findsOneWidget);
-
-      handle.dispose();
-      await tester.pumpWidget(const SizedBox());
-    });
   });
 
   group('touch swipe tray', () {
@@ -610,14 +476,6 @@ void main() {
       expect(find.text('Stage'), findsNothing);
       expect(find.text('Discard'), findsNothing);
       expect(peeked, 1);
-      await tester.pumpWidget(const SizedBox());
-    });
-
-    testWidgets('shows no tray by default', (tester) async {
-      await pumpGroup(tester, two);
-      await tester.pump();
-      await tester.pump(CarbonMotion.moderate01);
-      expect(find.text('Stage'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
 

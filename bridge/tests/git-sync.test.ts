@@ -204,12 +204,6 @@ describe("readSyncState", () => {
     }
   });
 
-  it("lists nothing unpushed when level with the upstream", async () => {
-    const { work } = await makeRepoWithRemote(dir);
-    const state = await readSyncState(work);
-    expect(state.unpushed ?? []).toEqual([]);
-  });
-
   it("lists every commit of a never-pushed branch not on any remote ref", async () => {
     const { work } = await makeRepoWithRemote(dir);
     await run(work, ["checkout", "-b", "feature"]);

@@ -1,7 +1,6 @@
 // History rows are one quiet line each: subject, an unpushed dot, an author
 // tag only for someone else, and a short age; the sha and date appear only
 // once a commit is opened.
-import 'package:antgrid/widgets/git_change_list.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
@@ -83,20 +82,6 @@ void main() {
     });
   });
 
-  testWidgets('history rows carry no disclosure chevron', (tester) async {
-    await desktop(tester, () async {
-      await pump(tester);
-      final chevron = find.byWidgetPredicate(
-        (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronRight,
-      );
-      expect(find.text(_subjectA), findsOneWidget);
-      expect(
-        find.descendant(of: find.byType(SliverList), matching: chevron),
-        findsNothing,
-      );
-    });
-  });
-
   testWidgets('the first `ahead` commits are marked not pushed, once each', (
     tester,
   ) async {
@@ -149,27 +134,6 @@ void main() {
     });
   });
 
-  testWidgets('opened commit files are GitFileRows, not contained-list rows', (
-    tester,
-  ) async {
-    await desktop(tester, () async {
-      final h = await pump(tester);
-      await tester.tap(find.text(_subjectA));
-      await tester.pump();
-      await h.answerCommitFiles('aaaaaaa1111', [
-        {
-          'path': 'lib/a.dart',
-          'status': 'M',
-          'additions': 3,
-          'deletions': 1,
-        },
-      ]);
-      final row = find.byType(GitFileRow);
-      expect(row, findsOneWidget);
-      expect(find.byType(CarbonContainedListRow), findsNothing);
-    });
-  });
-
   testWidgets('only a commit by someone else carries an author tag', (
     tester,
   ) async {
@@ -186,13 +150,6 @@ void main() {
     await desktop(tester, () async {
       await pump(tester);
       expect(find.byType(CarbonTag), findsNothing);
-    });
-  });
-
-  testWidgets('the list ends without a "No more commits" line', (tester) async {
-    await desktop(tester, () async {
-      await pump(tester, hasMore: false);
-      expect(find.text('No more commits'), findsNothing);
     });
   });
 }

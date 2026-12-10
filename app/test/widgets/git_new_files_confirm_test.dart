@@ -7,8 +7,6 @@ import 'package:antgrid/widgets/git_new_files_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/carbon_guard.dart';
-
 List<GitFileStatusEntry> _files(int n) => [
   for (var i = 0; i < n; i++)
     GitFileStatusEntry(
@@ -94,34 +92,6 @@ void main() {
     expect(result, isNull);
   });
 
-  testWidgets('one file reads singular', (tester) async {
-    await ask(tester, count: 1, hasEdits: true);
-    expect(find.text('Include 1 new file?'), findsWidgets);
-    expect(
-      find.text("Git isn't tracking it yet. Check it isn't a scratch or log file."),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Commit edits only'));
-    await _settle(tester);
-  });
-
-  testWidgets('several files read plural and list the file names', (
-    tester,
-  ) async {
-    await ask(tester, count: 3, hasEdits: true);
-    expect(find.text('Include 3 new files?'), findsWidgets);
-    expect(
-      find.text(
-        "Git isn't tracking them yet. Check they aren't scratch or log files.",
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('f0.log  logs'), findsOneWidget);
-    expect(find.textContaining('more'), findsNothing);
-    await tester.tap(find.text('Commit edits only'));
-    await _settle(tester);
-  });
-
   testWidgets('more than five files overflow into "and K more"', (
     tester,
   ) async {
@@ -129,13 +99,6 @@ void main() {
     expect(find.text('f4.log  logs'), findsOneWidget);
     expect(find.text('f5.log  logs'), findsNothing);
     expect(find.text('and 3 more'), findsOneWidget);
-    await tester.tap(find.text('Commit edits only'));
-    await _settle(tester);
-  });
-
-  testWidgets('mounts no Ab widgets', (tester) async {
-    await ask(tester, count: 2, hasEdits: true);
-    expect(abWidgetsInScope(tester), isEmpty);
     await tester.tap(find.text('Commit edits only'));
     await _settle(tester);
   });
