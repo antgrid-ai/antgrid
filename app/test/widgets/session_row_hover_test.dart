@@ -7,6 +7,7 @@ import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
+import 'package:antgrid/widgets/carbon_session_badges.dart';
 import 'package:antgrid/widgets/session_row.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
@@ -146,6 +147,52 @@ void main() {
 
           expect(kebabShown(tester), isFalse);
           expect(tester.getSize(rowFinder).height, restHeight);
+
+          await tester.pumpWidget(const SizedBox());
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
+
+    testWidgets(
+      'on desktop, a status badge stays in view while hovering reveals the '
+      'kebab beside it',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        try {
+          final session = SessionEntry(
+            id: 'sess-badge',
+            name: 'Diagnose terminal scrollback bug',
+            createdAt: 0,
+            lastUsedAt: 0,
+            archived: false,
+            running: true,
+            approvalPolicy: 'bypass',
+          );
+          await pumpRow(tester, FakeAgentTransport(), session);
+          final badge = find.byType(CarbonSessionApprovalBadge);
+          final rowFinder = find.byType(SessionRow);
+          final name = find.text(session.name);
+          final restBadge = tester.getRect(badge);
+          final restName = tester.getSize(name).width;
+
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          addTearDown(mouse.removePointer);
+          await mouse.addPointer(location: Offset.zero);
+          await mouse.moveTo(tester.getCenter(rowFinder));
+          await tester.pump();
+
+          expect(kebabShown(tester), isTrue);
+          expect(badge.hitTestable(), findsOneWidget);
+          expect(tester.getRect(badge), restBadge);
+          expect(
+            tester.getRect(badge).right,
+            lessThanOrEqualTo(tester.getRect(kebab).left),
+          );
+          expect(tester.getSize(name).width, restName);
 
           await tester.pumpWidget(const SizedBox());
         } finally {
