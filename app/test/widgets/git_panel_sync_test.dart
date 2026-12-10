@@ -29,6 +29,7 @@ void main() {
     bool hasUpstream = true,
     bool hasRemote = true,
     String? branch = 'main',
+    String? head,
   }) => {
     'projectId': 'p',
     'branch': branch,
@@ -38,6 +39,7 @@ void main() {
     'behind': behind,
     'hasUpstream': hasUpstream,
     'hasRemote': hasRemote,
+    'head': head,
   };
 
   Future<void> pump(
@@ -335,6 +337,32 @@ void main() {
 
     expect(find.text('Ask agent to fix'), findsNothing);
     expect(tip('Push'), findsOneWidget);
+  });
+
+  testWidgets('a commit that moves HEAD refetches the history', (tester) async {
+    await pump(tester, sync: syncState(head: 'a' * 40));
+    int logs() => transport.sent.where((m) => m['type'] == 'git:log').length;
+    expect(logs(), 1);
+
+    transport.emit('git:commit-result', {
+      'projectId': 'p',
+      'success': true,
+      'sha': 'bbbbbbb',
+    });
+    transport.emit('git:sync-state', syncState(head: 'b' * 40));
+    await tester.idle();
+    await tester.pump();
+
+    expect(logs(), 2);
+    expect(transport.sent.last['type'], 'git:log');
+    expect(transport.sent.last['skip'], 0);
+    transport.emit('git:log-result', {
+      'projectId': 'p',
+      'commits': const <Object?>[],
+      'skip': 0,
+      'hasMore': false,
+    });
+    await tester.pump();
   });
 
   testWidgets('a clean tree keeps the remote action without Commit', (

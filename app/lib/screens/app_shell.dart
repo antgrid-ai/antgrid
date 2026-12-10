@@ -24,6 +24,7 @@ import '../providers/device_provisioning.dart';
 import '../providers/projects.dart';
 import '../providers/relay_connection.dart';
 import '../providers/sessions.dart';
+import '../providers/view_lease.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/control_plane_client.dart';
 import '../storage/cached_sessions_store.dart';
@@ -241,6 +242,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     // nearest one.
     ref.watch(agentFocusBinderProvider);
     ref.watch(checkoutActivationBinderProvider);
+    ref.watch(viewLeaseBinderProvider);
     final routed = _buildAgentRouting();
     // Mounted here rather than inside WorkspaceShell because the OS bar is
     // hidden process-wide (initDesktopWindowChrome): any full-window route

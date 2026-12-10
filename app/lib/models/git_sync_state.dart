@@ -75,6 +75,10 @@ class GitSyncState {
   /// counts above are the whole answer.
   final BranchRemoteState? state;
 
+  /// Full sha of HEAD, null when unborn or when an older bridge omits it. A
+  /// change is what tells the app its commit history is stale.
+  final String? head;
+
   const GitSyncState({
     this.branch,
     this.remote,
@@ -84,6 +88,7 @@ class GitSyncState {
     this.hasUpstream = false,
     this.hasRemote = false,
     this.state,
+    this.head,
   });
 
   static const empty = GitSyncState();
@@ -118,6 +123,7 @@ class GitSyncState {
       hasUpstream: json['hasUpstream'] == true,
       hasRemote: json['hasRemote'] == true,
       state: rawState is String ? BranchRemoteState.fromWire(rawState) : null,
+      head: json['head'] is String ? json['head'] as String : null,
     );
   }
 
@@ -132,7 +138,8 @@ class GitSyncState {
           other.behind == behind &&
           other.hasUpstream == hasUpstream &&
           other.hasRemote == hasRemote &&
-          other.state == state;
+          other.state == state &&
+          other.head == head;
 
   @override
   int get hashCode => Object.hash(
@@ -144,6 +151,7 @@ class GitSyncState {
     hasUpstream,
     hasRemote,
     state,
+    head,
   );
 }
 

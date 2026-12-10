@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max, min;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
@@ -577,6 +578,19 @@ class FileService {
     }
     if (parsed is GitSyncStateMessage) {
       _setState(_state.copyWith(git: _state.git.copyWith(sync: parsed.state)));
+      final head = parsed.state.head;
+      // Comparing against the last head seen, not the cached state, keeps the
+      // durable replay on rebind (same head) from refetching. A null head (an
+      // unborn branch, a failed read, an older bridge) never replaces a known
+      // one, but it does count as a frame seen: the first commit on an unborn
+      // branch is a move.
+      final seenBefore = _headSeen;
+      _headSeen = true;
+      if (head != null) {
+        final moved = seenBefore && head != _lastHead;
+        _lastHead = head;
+        if (moved && _historyRequested) _reloadHistoryForHead();
+      }
       return;
     }
     if (parsed is GitLogResultMessage) {
@@ -1307,7 +1321,13 @@ class FileService {
     _pendingLogSkip = null;
     _historyLatch?.settle();
     _historyLatch = null;
+    final reloadOwed = _headReloadOwed;
+    _headReloadOwed = false;
     if (msg.error != null) {
+      if (reloadOwed) {
+        _reloadHistoryForHead();
+        return;
+      }
       _setState(
         _state.copyWith(
           git: _state.git.copyWith(
@@ -1996,6 +2016,14 @@ class FileService {
 
   bool _historyRequested = false;
 
+  String? _lastHead;
+  bool _headSeen = false;
+  bool _headReloadOwed = false;
+
+  /// The bridge's cap on one `git:log` page; keep in step with MAX_LOG_PAGE
+  /// in bridge/src/git-log.ts.
+  static const _maxLogPage = 500;
+
   /// Claims the FIRST-ever history load for this service's lifetime,
   /// returning true only on that one call. `GitPanel` calls this on every
   /// build once its data is ready — cheaply and safely, since it is a plain
@@ -2013,7 +2041,7 @@ class FileService {
   }
 
   /// loaded before. Called once when the tab is first shown.
-  void loadHistory() {
+  void loadHistory({int limit = historyPageSize}) {
     _historyLatch?.settle();
     final latch = _historyLatch = ReplyLatch();
     // Keeps whatever is already loaded on screen. `_handleGitLogResult`
@@ -2036,7 +2064,24 @@ class FileService {
         ),
       ),
     );
-    _requestLogPage(skip: 0, latch: latch);
+    _requestLogPage(skip: 0, latch: latch, limit: limit);
+  }
+
+  /// HEAD moved under a History tab that has been opened. Re-fetches as deep as
+  /// the user has paged, up to the bridge's largest page, so a commit landing
+  /// while they read page four does not cut the list back to page one under
+  /// them; past that cap the list restarts at the cap and paging resumes from
+  /// there. A first page already in flight is left to land instead — a
+  /// refresh sends one alongside the sync-state request whose answer brought
+  /// this head, so it already reads past the move — unless it never does:
+  /// then the reload is owed, and paid when that page fails or times out.
+  void _reloadHistoryForHead() {
+    if (_pendingLogSkip == 0) {
+      _headReloadOwed = true;
+      return;
+    }
+    final loaded = _state.git.history.commits.length;
+    loadHistory(limit: min(max(historyPageSize, loaded), _maxLogPage));
   }
 
   /// History tab: fetch the next page, appending to what is already loaded.
@@ -2056,14 +2101,18 @@ class FileService {
     _requestLogPage(skip: history.commits.length, latch: latch);
   }
 
-  void _requestLogPage({required int skip, required ReplyLatch latch}) {
+  void _requestLogPage({
+    required int skip,
+    required ReplyLatch latch,
+    int limit = historyPageSize,
+  }) {
     _pendingLogSkip = skip;
     session.sendForCheckout(
       checkoutId,
       createAbMessage('git:log', {
         'projectId': projectId,
         'skip': skip,
-        'limit': historyPageSize,
+        'limit': limit,
       }),
     );
     unawaited(
@@ -2073,6 +2122,11 @@ class FileService {
         if (_disposed || _historyLatch != latch) return;
         _historyLatch = null;
         _pendingLogSkip = null;
+        if (_headReloadOwed) {
+          _headReloadOwed = false;
+          _reloadHistoryForHead();
+          return;
+        }
         _setState(
           _state.copyWith(
             git: _state.git.copyWith(

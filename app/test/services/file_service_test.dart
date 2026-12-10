@@ -2437,6 +2437,243 @@ void main() {
       await session.close();
     });
 
+    group('follows HEAD', () {
+      Map<String, dynamic> syncFrame(String? head) => {
+        'projectId': 'p',
+        'branch': 'main',
+        'ahead': 0,
+        'behind': 0,
+        'hasUpstream': true,
+        'hasRemote': true,
+        'head': head,
+      };
+
+      int logRequests(FakeAgentTransport t) =>
+          t.sent.where((m) => m['type'] == 'git:log').length;
+
+      Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+      test('a new head after history was claimed reloads from skip 0', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+
+        expect(svc.claimHistoryLoad(), isTrue);
+        svc.loadHistory();
+        t.emit('git:log-result', {
+          'projectId': 'p',
+          'commits': const <Object?>[],
+          'skip': 0,
+          'hasMore': false,
+        });
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        await settle();
+        expect(logRequests(t), 1);
+
+        t.emit('git:sync-state', syncFrame('b' * 40));
+        await settle();
+        expect(logRequests(t), 2);
+        expect(t.sent.last['type'], 'git:log');
+        expect(t.sent.last['skip'], 0);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('a head reload refetches as deep as the user has paged', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+        List<Map<String, Object?>> page(int from, int n) => [
+          for (var i = from; i < from + n; i++)
+            {
+              'sha': i.toRadixString(16).padLeft(40, '0'),
+              'shortSha': 'c$i',
+              'subject': 's$i',
+              'authorName': 'Ada',
+              'authorEmail': 'ada@example.com',
+              'authorDate': '2026-01-01T00:00:00Z',
+            },
+        ];
+
+        svc.claimHistoryLoad();
+        svc.loadHistory();
+        t.emit('git:log-result', {
+          'projectId': 'p',
+          'commits': page(0, FileService.historyPageSize),
+          'skip': 0,
+          'hasMore': true,
+        });
+        await settle();
+        svc.loadMoreHistory();
+        t.emit('git:log-result', {
+          'projectId': 'p',
+          'commits': page(FileService.historyPageSize, 10),
+          'skip': FileService.historyPageSize,
+          'hasMore': false,
+        });
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        t.emit('git:sync-state', syncFrame('b' * 40));
+        await settle();
+
+        final reload = t.sent.lastWhere((m) => m['type'] == 'git:log');
+        expect(reload['skip'], 0);
+        expect(reload['limit'], FileService.historyPageSize + 10);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('a head change while a first page is in flight sends no second', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+
+        svc.claimHistoryLoad();
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        await settle();
+        svc.loadHistory();
+        t.emit('git:sync-state', syncFrame('b' * 40));
+        await settle();
+        expect(logRequests(t), 1);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('the first commit on an unborn branch reloads', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+        svc.claimHistoryLoad();
+
+        t.emit('git:sync-state', syncFrame(null));
+        t.emit('git:sync-state', syncFrame(null));
+        await settle();
+        expect(logRequests(t), 0);
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        await settle();
+        expect(logRequests(t), 1);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('a head reload never asks past the bridge\'s largest page', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+        svc.claimHistoryLoad();
+        svc.loadHistory();
+        t.emit('git:log-result', {
+          'projectId': 'p',
+          'commits': [
+            for (var i = 0; i < 550; i++)
+              {
+                'sha': i.toRadixString(16).padLeft(40, '0'),
+                'shortSha': 'c$i',
+                'subject': 's$i',
+                'authorName': 'Ada',
+                'authorEmail': 'ada@example.com',
+                'authorDate': '2026-01-01T00:00:00Z',
+              },
+          ],
+          'skip': 0,
+          'hasMore': true,
+        });
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        t.emit('git:sync-state', syncFrame('b' * 40));
+        await settle();
+        expect(t.sent.lastWhere((m) => m['type'] == 'git:log')['limit'], 500);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('a reload held for an in-flight page is paid when that page times out', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(
+          session,
+          gitActionTimeout: const Duration(milliseconds: 40),
+        );
+        svc.claimHistoryLoad();
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        await settle();
+        svc.loadHistory();
+        t.emit('git:sync-state', syncFrame('b' * 40));
+        await settle();
+        expect(logRequests(t), 1);
+
+        // Paid once: the retry timing out too owes nothing further.
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(logRequests(t), 2);
+        expect(t.sent.lastWhere((m) => m['type'] == 'git:log')['skip'], 0);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('the same head again does not reload', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+        svc.claimHistoryLoad();
+
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        await settle();
+        expect(logRequests(t), 0);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('a head change before history was claimed does not load it', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        t.emit('git:sync-state', syncFrame('b' * 40));
+        await settle();
+        expect(logRequests(t), 0);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('the first frame only seeds the head', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+        svc.claimHistoryLoad();
+
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        await settle();
+        expect(logRequests(t), 0);
+
+        await svc.dispose();
+        await session.close();
+      });
+
+      test('a frame without a head never reloads', () async {
+        final t = FakeAgentTransport();
+        final session = await _newSession(t);
+        final svc = FileService.fromSession(session);
+        svc.claimHistoryLoad();
+
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        t.emit('git:sync-state', syncFrame(null));
+        t.emit('git:sync-state', syncFrame('a' * 40));
+        await settle();
+        expect(logRequests(t), 0);
+
+        await svc.dispose();
+        await session.close();
+      });
+    });
+
     test('a dropped git:log leaves an error after the timeout', () async {
       final t = FakeAgentTransport();
       final session = await _newSession(t);

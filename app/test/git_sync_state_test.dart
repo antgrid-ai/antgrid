@@ -49,6 +49,24 @@ void main() {
       final s = GitSyncState.fromJson(const {'ahead': 0, 'behind': 0});
       expect(s.state, isNull);
     });
+
+    test('parses head, and reads a missing or non-string head as null', () {
+      final sha = 'a' * 40;
+      expect(GitSyncState.fromJson({'head': sha}).head, sha);
+      expect(GitSyncState.fromJson(const {'head': null}).head, isNull);
+      expect(GitSyncState.fromJson(const {}).head, isNull);
+      expect(GitSyncState.fromJson(const {'head': 7}).head, isNull);
+    });
+
+    test('head takes part in equality', () {
+      expect(const GitSyncState(head: 'a'), const GitSyncState(head: 'a'));
+      expect(
+        const GitSyncState(head: 'a').hashCode,
+        const GitSyncState(head: 'a').hashCode,
+      );
+      expect(const GitSyncState(head: 'a'), isNot(const GitSyncState(head: 'b')));
+      expect(const GitSyncState(head: 'a'), isNot(const GitSyncState()));
+    });
   });
 
   group('GitSyncFailureKind.fromWire', () {
