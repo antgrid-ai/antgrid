@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../connection/supervisor_state.dart' show Connected;
 import '../launcher/host_controller.dart' show HostPhase;
+import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../util/device_id.dart';
 import '../utils/platform_utils.dart';
 import 'account_agents.dart';
@@ -13,7 +14,8 @@ import 'recent_agents.dart';
 import 'supervisor_status.dart';
 import 'value_controller.dart';
 
-const kLocalMachineKey = 'local';
+export '../models/project_catalog.dart' show kLocalMachineKey;
+
 const kLocalMachineName = 'Local machine';
 
 /// Shared so a phone's machine-wide surfaces open the machine last chosen.

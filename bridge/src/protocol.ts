@@ -660,7 +660,21 @@ const AgentProjectsMessage = BaseMessage.extend({
       // running", absent means an older bridge and the app falls back to
       // `status` for every session.
       sessionStatuses: z.record(z.string(), WorkStatusSchema).optional(),
+      // What each session in attention/error is waiting on, keyed like
+      // `sessionStatuses`; same presence semantics (`{}` warm and none, absent
+      // cold or older bridge). Travels only over the authorized peer link.
+      sessionAttention: z.record(z.string(), z.object({
+        message: z.string().optional(),
+        since: z.number(),
+      })).optional(),
       lastActiveAt: z.string().optional(),
+      // The project's normalized origin (`host/path`, credentials stripped —
+      // `normalizeRemoteUrl`), which is what lets the app show one repo held on
+      // several machines as one project: project ids hash the path and never
+      // match across machines. `null` = probed, no remote; ABSENT = not probed
+      // yet or an older bridge, and the app must keep those apart the way
+      // `SessionBusRepoKeys.probed` does.
+      gitRemote: z.string().nullable().optional(),
     }),
   ),
   // Machine-level: the remote-access switch's live state, stamped on every
@@ -1834,6 +1848,11 @@ const SessionEntrySchema = z.object({
   name: z.string(),
   createdAt: z.number(),
   lastUsedAt: z.number(),
+  // Last moment the USER acted on this session (opened it, sent a prompt,
+  // answered a request, submitted a terminal line). Unlike `lastUsedAt` it is
+  // untouched by agent output, scheduler runs and internal creates, so it is the
+  // ordering key for "what I last worked on". Absent from an older bridge.
+  lastUserAt: z.number().optional(),
   archived: z.boolean(),
   running: z.boolean(),
   // True only while this session's own delete is between its preflight and the
@@ -2051,6 +2070,9 @@ const SessionSetupMessage = BaseMessage.extend({
 const SessionFocusMessage = BaseMessage.extend({
   type: z.literal("session:focus"),
   sessionId: z.string(),
+  // True only when the user explicitly opened the session; a plain focus (tab
+  // restore, reconnect replay) must not count as user activity.
+  opened: z.boolean().optional(),
 });
 
 const SessionResultMessage = BaseMessage.extend({

@@ -71,7 +71,7 @@ List<RecentSessionRow> buildRecentSessions({
     }
   });
 
-  rows.sort((a, b) => b.session.lastUsedAt.compareTo(a.session.lastUsedAt));
+  rows.sort((a, b) => b.session.recency.compareTo(a.session.recency));
   return List.unmodifiable(rows);
 }
 

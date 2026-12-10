@@ -164,7 +164,7 @@ class WorktreeSetupNudge extends ConsumerWidget {
       ),
       child: CarbonNotification(
         subtitle:
-            'Isolated sessions start from a clean checkout — ignored files '
+            'Sessions with their own worktree start from a clean checkout — ignored files '
             "like .env and node_modules aren't there.",
         action: CarbonNotificationAction(
           label: 'Add setup steps',
@@ -307,8 +307,8 @@ Future<void> _applyStarterSetup(
         ? 'Added an empty worktree.setup block to antgrid.yaml — fill in the '
               'steps your checkout needs, then commit it.'
         : 'Added $steps setup ${steps == 1 ? 'step' : 'steps'} to '
-              'antgrid.yaml. Commit it on your base branch — an isolated '
-              'checkout only sees committed config.',
+              'antgrid.yaml. Commit it on your base branch — a session\'s own '
+              'worktree only sees committed config.',
     kind: ToastKind.success,
   );
 }

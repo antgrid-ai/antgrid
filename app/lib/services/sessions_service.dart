@@ -606,10 +606,19 @@ class SessionsService {
     );
   }
 
-  void focus(String id) {
+  /// Declares [id] as the session on screen. [opened] marks an explicit open
+  /// gesture (a row tap, a search or notification hit): the bridge counts only
+  /// those toward the session's user recency, so a focus the app re-sends on
+  /// its own must leave it false.
+  void focus(String id, {bool opened = false}) {
     // Fire-and-forget; no requestId, no reply.
     _focused = id;
-    _send(createAbMessage('session:focus', {'sessionId': id}));
+    _send(
+      createAbMessage('session:focus', {
+        'sessionId': id,
+        if (opened) 'opened': true,
+      }),
+    );
   }
 
   /// Re-declare the focused session to an agent that has just become reachable.
@@ -626,6 +635,9 @@ class SessionsService {
   /// Restores the state the bridge would still have had if the socket had never
   /// dropped, so it re-sends the last focus this app declared and nothing else;
   /// a client that has named no session stays silent.
+  ///
+  /// Never flagged as an open: a reconnect is not the user choosing the
+  /// session, and flagging it would bump its recency on every network blip.
   void resyncFocus() {
     final id = _focused;
     if (id != null) focus(id);

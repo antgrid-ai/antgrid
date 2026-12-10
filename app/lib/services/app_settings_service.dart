@@ -22,6 +22,7 @@ final _kFollowSystemBrightness = scopedStorageKey(
 final _kTerminalProgramCopies = scopedStorageKey('app.terminal.programCopies');
 final _kTelemetryEnabled = scopedStorageKey('app.telemetry.enabled');
 final _kSidebarHidden = scopedStorageKey('antgrid.sidebar_hidden.v1');
+final _kSidebarGroupBy = scopedStorageKey('antgrid.sidebar_group_by.v1');
 final _kHideGitIgnoredFiles = scopedStorageKey(
   'antgrid.hide_git_ignored_files.v1',
 );
@@ -41,8 +42,12 @@ final appSettingsPrefsKeys = <String>{
   _kTelemetryEnabled,
   _kTerminalProgramCopies,
   _kSidebarHidden,
+  _kSidebarGroupBy,
   _kHideGitIgnoredFiles,
 };
+
+/// How the session sidebar and the phone home arrange sessions.
+enum SidebarGroupBy { date, project }
 
 @immutable
 class AppSettings {
@@ -59,6 +64,7 @@ class AppSettings {
     this.telemetryEnabled = true,
     this.terminalProgramCopies = true,
     this.sidebarHidden = false,
+    this.sidebarGroupBy = SidebarGroupBy.date,
     this.hideGitIgnoredFiles = false,
   });
 
@@ -79,6 +85,11 @@ class AppSettings {
   /// projects, so scoping its visibility to the focused one would flip it on
   /// every switch.
   final bool sidebarHidden;
+
+  /// App-wide for the same reason as [sidebarHidden]: the arrangement is how
+  /// this person scans sessions, not a property of one project. The desktop
+  /// sidebar and the phone home read the same value.
+  final SidebarGroupBy sidebarGroupBy;
 
   /// Overrides the file tree's own `includeIgnored` default. Off means the
   /// tree shows everything, which is the out-of-the-box behavior — the tree,
@@ -110,6 +121,7 @@ class AppSettings {
     bool? telemetryEnabled,
     bool? terminalProgramCopies,
     bool? sidebarHidden,
+    SidebarGroupBy? sidebarGroupBy,
     bool? hideGitIgnoredFiles,
   }) {
     return AppSettings(
@@ -133,6 +145,7 @@ class AppSettings {
       terminalProgramCopies:
           terminalProgramCopies ?? this.terminalProgramCopies,
       sidebarHidden: sidebarHidden ?? this.sidebarHidden,
+      sidebarGroupBy: sidebarGroupBy ?? this.sidebarGroupBy,
       hideGitIgnoredFiles: hideGitIgnoredFiles ?? this.hideGitIgnoredFiles,
     );
   }
@@ -164,6 +177,10 @@ class AppSettings {
       terminalProgramCopies:
           prefs.getBool(_kTerminalProgramCopies) ?? d.terminalProgramCopies,
       sidebarHidden: prefs.getBool(_kSidebarHidden) ?? d.sidebarHidden,
+      sidebarGroupBy: SidebarGroupBy.values.firstWhere(
+        (g) => g.name == prefs.getString(_kSidebarGroupBy),
+        orElse: () => d.sidebarGroupBy,
+      ),
       hideGitIgnoredFiles:
           prefs.getBool(_kHideGitIgnoredFiles) ?? d.hideGitIgnoredFiles,
     );
@@ -307,6 +324,11 @@ class AppSettingsService extends Notifier<AppSettings> {
     await _prefs.setBool(_kSidebarHidden, hidden);
   }
 
+  Future<void> setSidebarGroupBy(SidebarGroupBy groupBy) async {
+    state = state.copyWith(sidebarGroupBy: groupBy);
+    await _prefs.setString(_kSidebarGroupBy, groupBy.name);
+  }
+
   Future<void> setHideGitIgnoredFiles(bool hidden) async {
     state = state.copyWith(hideGitIgnoredFiles: hidden);
     await _prefs.setBool(_kHideGitIgnoredFiles, hidden);
@@ -358,6 +380,7 @@ class AppSettingsService extends Notifier<AppSettings> {
       _prefs.remove(_kTelemetryEnabled),
       _prefs.remove(_kTerminalProgramCopies),
       _prefs.remove(_kSidebarHidden),
+      _prefs.remove(_kSidebarGroupBy),
       _prefs.remove(_kHideGitIgnoredFiles),
     ]);
   }
@@ -410,6 +433,12 @@ final appSettingsServiceProvider =
         'prefs-seeded AppSettingsService instance.',
       ),
     );
+
+/// The sidebar arrangement alone, so a widget (or a test) depends on this
+/// answer rather than on the prefs-seeded settings service.
+final sidebarGroupByProvider = Provider<SidebarGroupBy>(
+  (ref) => ref.watch(appSettingsServiceProvider.select((s) => s.sidebarGroupBy)),
+);
 
 /// The user's crash/telemetry consent, as a single boolean.
 ///

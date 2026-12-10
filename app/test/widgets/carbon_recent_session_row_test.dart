@@ -239,7 +239,7 @@ void main() {
     expect(
       find.bySemanticsLabel(
         RegExp(
-          r'^Fix auth bug, Needs you, [^,]+, BuildBox · antgrid, .*, bypasses approvals, isolated$',
+          r'^Fix auth bug, Needs you, [^,]+, BuildBox · antgrid, .*, bypasses approvals, own worktree$',
         ),
       ),
       findsOneWidget,

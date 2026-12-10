@@ -30,6 +30,7 @@ import 'device_provisioning.dart';
 import 'host_status.dart' show hostUpGenerationProvider;
 import 'projects.dart';
 import 'recent_agents.dart';
+import 'new_session_attachments.dart';
 import 'sessions.dart';
 import 'supervisor_status.dart';
 import 'ui_attention_providers.dart';
@@ -1079,6 +1080,8 @@ void resetNewSessionForm(ProviderContainer ref) {
   ref.read(newSessionPromptProvider.notifier).set('');
   ref.read(newSessionBranchSelectionProvider.notifier).set(null);
   ref.read(newSessionIsolatedProvider.notifier).set(false);
+  ref.read(newSessionAttachmentsProvider.notifier).clear();
+  ref.read(newSessionCopyProgressProvider.notifier).clear();
 }
 
 /// Leave the New Session page while preserving its draft, then record the

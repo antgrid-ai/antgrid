@@ -6,7 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/git_branch.dart';
+import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
+import 'package:antgrid/providers/project_composer.dart';
+import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/widgets/new_session/branch_menu.dart';
 import 'package:antgrid/widgets/new_session/environment_menu.dart';
@@ -35,6 +38,10 @@ Widget _host(
 }) => ProviderScope(
   overrides: [
     pickerSourcesProvider.overrideWithValue(const [_local]),
+    machineDirectoryProvider.overrideWithValue(const []),
+    composerProjectViewProvider.overrideWithValue(null),
+    inScopeProjectViewsProvider.overrideWithValue(const []),
+    projectViewsProvider.overrideWithValue(const []),
     selectedTargetProjectProvider.overrideWith(
       () => ValueController<PickerProject?>(_project),
     ),
@@ -107,20 +114,18 @@ void main() {
     });
   }
 
-  testWidgets('the branch list opens above the field', (
-    tester,
-  ) async {
+  testWidgets('the branch list opens below its trigger', (tester) async {
     // Centred: the list fits above and below, so only the preference decides.
     await tester.pumpWidget(
       _host(CarbonDensity.compact, alignment: Alignment.centerLeft),
     );
     await tester.pumpAndSettle();
 
-    final field = tester.getRect(find.byType(CarbonComboBox<String>));
+    final trigger = tester.getRect(find.byType(BranchChip));
     await tester.tap(find.byType(BranchChip));
     await tester.pumpAndSettle();
 
     final row = tester.getRect(find.text('dev'));
-    expect(row.bottom, lessThanOrEqualTo(field.top));
+    expect(row.top, greaterThanOrEqualTo(trigger.bottom));
   });
 }

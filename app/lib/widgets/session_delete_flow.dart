@@ -168,22 +168,22 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
     // keeps the directory and the branch for the sessions still in it, so the
     // arm below would promise a removal that cannot happen.
     'managed-worktree' when sharedWorkspace => (
-      'Delete isolated session?',
+      'Delete session?',
       '$sharedBody Its working directory is shared with other sessions and is '
           'kept.',
     ),
     // Adds only what a managed checkout costs on top of the surface's wording —
     // whether a process dies is the surface's to claim, not this arm's.
     'managed-worktree' => (
-      'Delete isolated session?',
-      '$sharedBody It also removes its isolated working directory. Its branch is '
+      'Delete session and its worktree?',
+      '$sharedBody It also removes its worktree. Its branch is '
           'kept.',
     ),
-    // A kind this build doesn't know: the session IS isolated, so the title must
-    // say so, but nothing here can name what deleting it leaves behind — the
-    // bridge only removes a checkout for the kinds it recognises. The shared
-    // body names no mechanism, so it can neither over- nor under-promise.
-    _ => ('Delete isolated session?', sharedBody),
+    // A kind this build doesn't know: the session has its own worktree, so the
+    // title names the kind, but nothing here can say what deleting it leaves
+    // behind — the bridge only removes a checkout for the kinds it recognises.
+    // The title must therefore not promise a removal.
+    _ => ('Delete own-worktree session?', sharedBody),
   };
 
   final confirmed = await dialogs.confirm(
@@ -238,15 +238,15 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
   // always a separate, unchecked choice — never folded into "force".
   final choice = await dialogs.confirmWithOption(
     context,
-    // Says "isolated session", not "worktree": the badge, the composer chip and
-    // the error copy all refuse to name the mechanism, and the unknown-kind arm
-    // above routes non-worktree kinds through this same dialog.
+    // "Own worktree" is the one user-facing term for this session kind, shared
+    // with the badge, the composer chip and the error copy; the two titles stay
+    // distinct so the user can tell which risk the prompt is about.
     title: unpushed
-        ? 'Delete isolated session with unpushed commits?'
-        : 'Delete isolated session with uncommitted changes?',
+        ? 'Delete session and its worktree? It has unpushed commits.'
+        : 'Delete session and its worktree? It has uncommitted changes.',
     body: unpushed
-        ? 'This isolated session\'s branch has commits that exist nowhere else. Deleting removes its working directory; the branch is kept unless you also delete it.'
-        : 'This isolated session has uncommitted changes in its working directory. Force deletion discards them. Its branch is preserved.',
+        ? 'This session\'s worktree branch has commits that exist nowhere else. Deleting removes its worktree; the branch is kept unless you also delete it.'
+        : 'This session\'s worktree has uncommitted changes. Force deletion discards them. Its branch is preserved.',
     confirmLabel: 'Force delete',
     optionLabel: unpushed ? 'Also delete the branch and its commits' : null,
   );

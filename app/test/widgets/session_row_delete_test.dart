@@ -87,7 +87,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Delete'));
     await tester.pumpAndSettle();
-    expect(find.text('Delete isolated session?'), findsOneWidget);
+    expect(find.text('Delete session and its worktree?'), findsOneWidget);
     await tester.tap(find.text('Delete'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -136,7 +136,7 @@ void main() {
     );
 
     expect(
-      find.text('Delete isolated session with uncommitted changes?'),
+      find.text('Delete session and its worktree? It has uncommitted changes.'),
       findsOneWidget,
     );
     expect(find.text('Force delete'), findsOneWidget);

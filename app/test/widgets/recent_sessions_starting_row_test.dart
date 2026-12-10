@@ -1,5 +1,4 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -9,12 +8,20 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
+import 'package:antgrid/providers/first_run.dart';
+import 'package:antgrid/providers/machine_tags.dart';
+import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/new_session_start.dart';
-import 'package:antgrid/providers/recent_sessions.dart';
-import 'package:antgrid/widgets/recent_sessions/recent_sessions_tab.dart';
+import 'package:antgrid/providers/project_index.dart';
+import 'package:antgrid/providers/session_timeline.dart';
+import 'package:antgrid/services/app_settings_service.dart';
+import 'package:antgrid/widgets/mobile_home.dart';
 import 'package:antgrid/widgets/recent_sessions/starting_session_row.dart';
 
 import '../helpers/carbon_guard.dart';
+import '../helpers/prefs_test_mock.dart';
+import '../helpers/test_store_overrides.dart';
 
 /// The row renders nothing until a start is armed, and a zero-extent sliver
 /// child is skipped by the default finders — so the container has to be built
@@ -153,22 +160,23 @@ void main() {
     expect(find.byKey(startingSessionRowKey), findsOneWidget);
   });
 
-  testWidgets('mounts in the empty-recents branch', (tester) async {
-    // The first session a user ever starts is started from an empty list — the
-    // branch that returns before the groups ever render.
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    // Torn down rather than reset at the end of the body: a failing `expect`
-    // would otherwise leak the override into the next test AND surface as
-    // flutter_test's "foundation debug variable was changed" instead of the
-    // assertion that actually failed.
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  testWidgets('mounts in the empty home', (tester) async {
+    // The first session a user ever starts is started from a home with no
+    // projects on it, which renders no session list at all.
+    useInMemoryPrefs();
+    final stores = await buildTestStoreOverrides();
+    addTearDown(stores.close);
     final container = _container([
-      recentSessionsProvider.overrideWithValue(const []),
+      ...stores.overrides,
+      projectViewsProvider.overrideWithValue(const []),
+      sidebarGroupByProvider.overrideWithValue(SidebarGroupBy.date),
+      firstRunChecklistVisibleProvider.overrideWithValue(false),
+      newSessionHasValidTargetProvider.overrideWithValue(true),
     ]);
-    await tester.pumpWidget(_host(container, const RecentSessionsTab()));
+    await tester.pumpWidget(_host(container, const MobileHome()));
     await tester.pump();
 
-    expect(find.textContaining('No recent sessions'), findsOneWidget);
+    expect(find.text('No projects yet'), findsOneWidget);
     expect(find.byKey(startingSessionRowKey), findsNothing);
 
     _begin(container, phase: NewSessionStartPhase.creating);
@@ -176,22 +184,43 @@ void main() {
 
     expect(find.byKey(startingSessionRowKey), findsOneWidget);
     expect(_phaseText(tester), 'Creating session…');
-    expect(find.textContaining('No recent sessions'), findsOneWidget);
-
-    debugDefaultTargetPlatformOverride = null;
+    expect(find.text('No projects yet'), findsOneWidget);
   });
 
-  testWidgets('sits above the first group when recents exist', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    tester.view.physicalSize = const Size(1400, 900);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-
+  testWidgets('sits above the sessions when there are some', (tester) async {
+    useInMemoryPrefs();
+    final stores = await buildTestStoreOverrides();
+    addTearDown(stores.close);
+    final row = _recentRow();
+    final member = ProjectMember(
+      machineId: kLocalMachineKey,
+      entryId: 'p',
+      projectId: 'p',
+      name: 'antgrid',
+    );
+    final view = ProjectView(
+      group: ProjectGroup(key: 'name:antgrid', name: 'antgrid', members: [member]),
+      members: [member],
+      machines: const [],
+      hasSessionsAnywhere: true,
+      sessions: [row],
+      liveCount: 0,
+      needsYouCount: 0,
+    );
     final container = _container([
-      recentSessionsProvider.overrideWithValue([_recentRow()]),
+      ...stores.overrides,
+      projectViewsProvider.overrideWithValue([view]),
+      inScopeProjectViewsProvider.overrideWithValue([view]),
+      projectGroupByEntryProvider.overrideWithValue({'p': view.group}),
+      machineShortTagsProvider.overrideWithValue(const {}),
+      sidebarGroupByProvider.overrideWithValue(SidebarGroupBy.date),
+      sessionDateBucketsProvider.overrideWithValue(
+        // The row was last used one millisecond after the epoch, so "now" is
+        // pinned there to put it under Today.
+        groupSessionsByDate([row], DateTime.fromMillisecondsSinceEpoch(1)),
+      ),
     ]);
-    await tester.pumpWidget(_host(container, const RecentSessionsTab()));
+    await tester.pumpWidget(_host(container, const MobileHome()));
     await tester.pump();
 
     _begin(container);
@@ -202,7 +231,5 @@ void main() {
       tester.getTopLeft(find.byKey(startingSessionRowKey)).dy,
       lessThan(tester.getTopLeft(find.text('Fix auth bug')).dy),
     );
-
-    debugDefaultTargetPlatformOverride = null;
   });
 }

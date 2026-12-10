@@ -14,7 +14,12 @@ import '../project/project_session.dart';
 import '../project/project_session_registry.dart';
 import '../services/control_plane_client.dart';
 import '../services/pending_reply.dart' show SessionDownException;
-import '../services/sessions_service.dart' show SessionOperationException;
+import '../services/sessions_service.dart'
+    show SessionDeleteAck, SessionOperationException, SessionsService;
+import '../services/upload_service.dart';
+import '../widgets/attach_progress.dart';
+import '../widgets/transcript/composer/composer_attachments.dart'
+    show appendAttachmentPaths;
 import '../util/device_id.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/new_session/picker_sources.dart';
@@ -27,6 +32,7 @@ import 'app_toaster.dart';
 import 'cached_sessions.dart';
 import 'control_plane.dart';
 import 'demo_mode.dart';
+import 'new_session_attachments.dart';
 import 'new_session_picker.dart';
 import 'new_session_start.dart';
 import 'projects.dart';
@@ -34,6 +40,7 @@ import 'provider_retry.dart';
 import 'providers.dart';
 import 'recent_agents.dart';
 import 'session_opening_prompt.dart';
+import 'session_start_hold.dart';
 import 'sessions.dart';
 import 'ui_attention_providers.dart';
 
@@ -126,9 +133,30 @@ Future<void> startNewSession(
   // recorded" from "recorded, and already said" — and the `finally` below
   // would answer a Stop that was reported a second time.
   var aborted = false;
-  void abort(NewSessionStartAbortReason reason) {
+  void abort(NewSessionStartAbortReason reason, {String? detail}) {
     aborted = true;
-    start.abort(reason);
+    start.abort(reason, detail: detail);
+  }
+
+  // The files are held in memory until now; a start that cannot deliver them
+  // must say so before it creates anything, not after.
+  final attachments = ref.read(newSessionAttachmentsProvider);
+  final tooLarge = ref.read(newSessionAttachmentTooLargeProvider);
+  if (tooLarge != null) {
+    start.abort(
+      NewSessionStartAbortReason.createRefused,
+      detail: attachmentTooLargeMessage(tooLarge),
+    );
+    return;
+  }
+  // DemoTransport.openUpload always fails, so a demo start would create a
+  // session and then abort it.
+  if (attachments.isNotEmpty && ref.read(demoModeProvider)) {
+    start.abort(
+      NewSessionStartAbortReason.createRefused,
+      detail: 'Files cannot be attached in the demo',
+    );
+    return;
   }
 
   // This gate is deliberately checked before doing a shared checkout. An old
@@ -164,6 +192,10 @@ Future<void> startNewSession(
     title: _startTitle(ref, name),
     branch: explicitBranch,
   );
+  // Set while a created session is waiting on its files. Released in the
+  // `finally` so every exit, thrown ones included, lets auto-start paths
+  // through again.
+  String? heldSessionId;
   try {
     // 0. If an explicit branch was selected, perform git checkout BEFORE target activation
     if (willCheckoutBranch) {
@@ -305,7 +337,29 @@ Future<void> startNewSession(
         abort(NewSessionStartAbortReason.abandonedAfterCreate);
         return;
       }
-      final prompt = ref.read(newSessionPromptProvider).trim();
+      final userPrompt = ref.read(newSessionPromptProvider).trim();
+      var prompt = userPrompt;
+      if (attachments.isNotEmpty) {
+        start.advance(NewSessionStartPhase.copying);
+        // The session reports `running: false` while its files copy; without
+        // the hold a row tap or the workspace bootstrap would start it bare.
+        heldSessionId = created.id;
+        ref.read(sessionStartHoldProvider.notifier).hold(created.id);
+        // No intent re-check from here: the session exists and finishes
+        // starting even if the user walks away, as any started session does.
+        final paths = await _copyAttachments(
+          ref,
+          session: await ref.read(projectSessionProvider(pid).future),
+          svc: svc,
+          created: created,
+          attachments: attachments,
+          isolated: isolated,
+          machine: target.isLocal ? 'this computer' : _machineLabelFor(ref, target),
+          abort: abort,
+        );
+        if (paths == null) return;
+        prompt = appendAttachmentPaths(userPrompt, paths);
+      }
       start.advance(NewSessionStartPhase.launching);
 
       // 4. Send the start, then navigate on it rather than on its reply. An
@@ -335,7 +389,7 @@ Future<void> startNewSession(
       // words as the session goal instead of none.
       ref
           .read(sessionOpeningPromptsProvider.notifier)
-          .remember(created.id, prompt);
+          .remember(created.id, userPrompt);
 
       // A start survives the user walking away from the canvas, so only steal
       // the focus of someone still standing on it — otherwise the session they
@@ -343,8 +397,10 @@ Future<void> startNewSession(
       // Read here rather than after the reply, because this IS the hand-off:
       // TerminalScreen WATCHES activeSessionIdProvider, so setting it is itself
       // the yank, and by the time the reply lands the user has either been
-      // moved or deliberately left behind.
-      if (ref.read(workbenchSurfaceProvider) == WorkbenchSurface.newSession) {
+      // moved or deliberately left behind. After a long copy the user may be on
+      // New Session for a different project, whose canvas this must not yank.
+      if (ref.read(workbenchSurfaceProvider) == WorkbenchSurface.newSession &&
+          ref.read(selectedRegistrationIdProvider) == pid) {
         ref.read(activeSessionIdProvider.notifier).set(created.id);
         ref
             .read(analyticsServiceProvider)
@@ -407,7 +463,112 @@ Future<void> startNewSession(
       abort(NewSessionStartAbortReason.cancelled);
     }
     start.end();
+    final held = heldSessionId;
+    if (held != null) ref.read(sessionStartHoldProvider.notifier).release(held);
   }
+}
+
+/// Copies [attachments] into the created session's checkout one at a time and
+/// returns the staged paths, or null after recording the abort.
+///
+/// A Stop cancels the in-flight upload at once and waits for it to settle
+/// before the session is deleted, so nothing is still writing into a checkout
+/// that is being removed. Either way the session this start created seconds
+/// ago is deleted: starting it without its files would silently drop them.
+Future<List<String>?> _copyAttachments(
+  ProviderContainer ref, {
+  required ProjectSession session,
+  required SessionsService svc,
+  required SessionEntry created,
+  required List<NewSessionAttachment> attachments,
+  required bool isolated,
+  required String machine,
+  required void Function(NewSessionStartAbortReason, {String? detail}) abort,
+}) async {
+  final start = ref.read(newSessionStartProgressProvider.notifier);
+  final progress = ref.read(newSessionCopyProgressProvider.notifier);
+  final token = UploadCancelToken();
+  final cancelSub = ref.listen<bool>(
+    newSessionStartCancelRequestedProvider,
+    (_, requested) {
+      if (requested) token.cancel();
+    },
+    fireImmediately: true,
+  );
+  final uploader = ref.read(newSessionUploaderProvider)(
+    session,
+    created.checkoutId,
+  );
+  final paths = <String>[];
+  Object? failure;
+  var failedName = '';
+  try {
+    for (var i = 0; i < attachments.length; i++) {
+      final a = attachments[i];
+      start.setCopyProgress(i + 1, attachments.length);
+      progress.set(a.id, AttachProgress.staging(a.fileName));
+      try {
+        final result = await uploader.upload(
+          fileName: a.fileName,
+          bytes: a.bytes!,
+          mimeType: a.mimeType,
+          cancelToken: token,
+          onProgress: (sent, total) => progress.set(
+            a.id,
+            AttachProgress.tick(fileName: a.fileName, sent: sent, total: total),
+          ),
+        );
+        progress.set(
+          a.id,
+          AttachProgress(fileName: a.fileName, phase: AttachPhase.done),
+        );
+        paths.add(result.path);
+      } catch (e) {
+        failure = e;
+        failedName = a.fileName;
+        break;
+      }
+    }
+  } finally {
+    cancelSub.close();
+    await uploader.dispose();
+    progress.clear();
+  }
+
+  final stopped =
+      token.isCancelled ||
+      ref.read(newSessionStartCancelRequestedProvider) ||
+      (failure is UploadException && failure.code == 'CANCELLED');
+  if (failure == null && !stopped) return paths;
+
+  start.advance(NewSessionStartPhase.removing);
+  String? left;
+  try {
+    final ack = await svc.delete(
+      created.id,
+      force: true,
+      removeCheckout: isolated ? true : null,
+      deleteBranch: isolated ? true : null,
+    );
+    if (ack != SessionDeleteAck.deleted) {
+      left =
+          "Antgrid couldn't confirm the session was removed from $machine; "
+          'check the sidebar';
+    }
+  } catch (_) {
+    left = 'The session was left on $machine; delete it from the sidebar';
+  }
+
+  if (stopped) {
+    abort(NewSessionStartAbortReason.cancelled, detail: left);
+  } else {
+    final why = uploadErrorText(failure!, failedName);
+    abort(
+      NewSessionStartAbortReason.copyFailed,
+      detail: left == null ? why : '$why. $left',
+    );
+  }
+  return null;
 }
 
 /// Machine label for the start status line. Mirrors `_remoteMachineLabel` in

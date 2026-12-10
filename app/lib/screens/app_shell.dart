@@ -5,8 +5,10 @@ import 'package:carbon_flutter/carbon_flutter.dart' show CarbonTheme;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../connection/supervisor_state.dart';
 import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
+import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../project/limits.dart';
 import '../project/mobile_lifecycle.dart';
 import '../project/project_session_registry.dart';
@@ -21,9 +23,15 @@ import '../providers/removed_machine_prune.dart';
 import '../providers/recent_sessions.dart';
 import '../providers/connection_identity.dart';
 import '../providers/device_provisioning.dart';
+import '../providers/demo_mode.dart';
+import '../providers/machine_catalog.dart';
+import '../providers/machine_directory.dart';
 import '../providers/projects.dart';
 import '../providers/relay_connection.dart';
+import '../providers/scope_control_planes.dart';
+import '../providers/session_attention.dart';
 import '../providers/sessions.dart';
+import '../providers/supervisor_status.dart';
 import '../providers/view_lease.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/control_plane_client.dart';
@@ -34,6 +42,7 @@ import '../navigation/back_intent.dart';
 import '../navigation/nav_controller.dart';
 import '../util/ab_log.dart';
 import '../util/detached.dart';
+import '../util/device_id.dart';
 import '../widgets/agent_notification_surfacer.dart';
 import '../widgets/carbon_window_controls.dart';
 import '../widgets/operational_error_toaster.dart';
@@ -41,6 +50,12 @@ import '../widgets/window_title_bar.dart';
 import '../window/window_capabilities.dart';
 import 'new_session_screen.dart';
 import 'workspace_shell.dart';
+
+/// The launch/scope dial kick as a provider so a test can count kicks without
+/// standing up real control-plane dials.
+final eagerDialKickProvider = Provider<Future<void> Function(RefreshRef)>(
+  (_) => kickEagerControlPlaneDials,
+);
 
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
@@ -53,6 +68,8 @@ class _AppShellState extends ConsumerState<AppShell> {
   late final AppLifecycleListener _lifecycleListener;
   MobileLifecycleObserver? _mobileLifecycle;
   Future<void>? _eagerKick;
+  bool _eagerKickRequeued = false;
+  Timer? _inventoryRefresh;
   DateTime? _lastRemint;
   bool _wasBackgrounded = false;
 
@@ -92,10 +109,32 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
     // Mobile launch: dial the recently-used machines now, so the first paint
     // shows live status and sessions instead of offline rows waiting for a
-    // drawer expand (see kickEagerControlPlaneDials — no-op on desktop).
+    // drawer expand (see kickEagerControlPlaneDials; on desktop only the scope
+    // targets, once the inventory has loaded).
     // Post-frame so the kick's invalidates never run mid-build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _kickEagerDials();
+    });
+    // Desktop's scope targets are known only once the account inventory has
+    // loaded, which is after the launch kick above; a machine coming into scope
+    // later (picked in the menu, or its heartbeat resuming) needs its dial too.
+    ref.listenManual<Set<String>>(scopeControlPlaneTargetsProvider, (
+      prev,
+      next,
+    ) {
+      if (!mounted) return;
+      if (next.difference(prev ?? const {}).isEmpty) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _kickEagerDials();
+      });
+    });
+    // Presence of a machine nothing has dialed comes from its account
+    // heartbeat, which the inventory carries; re-read it so a machine going
+    // dark (or coming back) shows within a few minutes rather than at the next
+    // launch.
+    _inventoryRefresh = Timer.periodic(kPresenceFreshWindow, (_) {
+      if (!mounted || ref.read(demoModeProvider)) return;
+      ref.invalidate(accountAgentsProvider);
     });
     // Post-frame: initState runs inside the tree's build, where Riverpod
     // refuses a write to state the title bar is watching.
@@ -114,14 +153,30 @@ class _AppShellState extends ConsumerState<AppShell> {
   /// One kick at a time: cold launch adds the startup resume to the post-frame
   /// kick, and a second concurrent kick would re-invalidate the providers the
   /// first one's dials are still mid-building — restarting them for nothing.
+  ///
+  /// A kick asked for mid-flight still runs once the current one settles: the
+  /// running kick read its targets when it started, so a machine that came
+  /// into scope since would otherwise never be dialed — the scope listener
+  /// fires only on a change, and the reaper never dials. The follow-up skips
+  /// every machine whose connection is already healthy.
   void _kickEagerDials() {
-    _eagerKick ??= kickEagerControlPlaneDials(
-      RefreshRef.of(ref),
-    ).whenComplete(() => _eagerKick = null);
+    if (_eagerKick != null) {
+      _eagerKickRequeued = true;
+      return;
+    }
+    _eagerKick = ref.read(eagerDialKickProvider)(RefreshRef.of(ref)).whenComplete(
+      () {
+        _eagerKick = null;
+        if (!_eagerKickRequeued || !mounted) return;
+        _eagerKickRequeued = false;
+        _kickEagerDials();
+      },
+    );
   }
 
   @override
   void dispose() {
+    _inventoryRefresh?.cancel();
     _mobileLifecycle?.dispose();
     _lifecycleListener.dispose();
     super.dispose();
@@ -372,6 +427,10 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
   // remoteProjectLabelsProvider. See _syncLabelSubscriptions.
   final Map<String, ProviderSubscription<AsyncValue<ControlPlaneState>>>
   _labelSubs = {};
+  // Beside each label subscription: the same machine's connection health,
+  // feeding machineLiveConnectionProvider.
+  final Map<String, ProviderSubscription<AsyncValue<SupervisorStatus?>>>
+  _presenceSubs = {};
 
   // Periodic poll of the HOST CONTROL PLANE (desktop only) for LOCAL project
   // work status. Feeds bare-key entries into remoteProjectStatusProvider so the
@@ -389,6 +448,13 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
   // so a slow reply isn't re-requested on every subsequent advert emission for
   // the same project. See _peekProjectSessions.
   final Set<String> _seedingSessions = {};
+
+  // entryIds whose session list has been peeked since their machine's socket
+  // opened. The Recent cache outlives the app, so "has a cached list" is no
+  // proof the list is current: the advert deltas below can only see changes
+  // made WHILE connected, and a session deleted or created while this device
+  // was away leaves no delta behind. Dropped per machine on disconnect.
+  final Set<String> _sessionsPeekedThisConnection = {};
 
   // Last-seen per-project advert `running`, keyed by entryId. A project-level
   // run-state transition re-peeks that project's session list so cached Recent /
@@ -440,6 +506,11 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
   // detect the same attention/error transitions for a local project's
   // re-peek — see [_peekLocalProjectSessions].
   final Map<String, AgentWorkStatus?> _lastLocalStatus = {};
+
+  // Last-seen `project:list` `lastActiveAt` per LOCAL project. It moves when a
+  // phone opens or prompts a session here, which changes none of the statuses
+  // above but does reorder the user-recency list.
+  final Map<String, String?> _lastLocalLastActiveAt = {};
 
   @override
   void initState() {
@@ -504,6 +575,8 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     for (final uuid in _labelSubs.keys.toList()) {
       if (!openIds.contains(uuid)) {
         _labelSubs.remove(uuid)?.close();
+        _presenceSubs.remove(uuid)?.close();
+        ref.read(machineLiveConnectionProvider.notifier).clear(uuid);
         // Socket closed → its advert can't refresh; drop the machine's live
         // status so rows read "done" (no advert) instead of showing stale work
         // state. Labels intentionally persist; status is cleared from both
@@ -525,6 +598,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
         // the first-run checklist's persisted latch keeps its step CHECKED,
         // but any live consumer must see this machine advertising nothing.
         ref.read(machineAdvertisedProjectsProvider.notifier).clear(uuid);
+        ref.read(sessionAttentionProvider.notifier).clearMachine('$uuid.');
         ref.read(cachedSessionsStoreProvider).clearStatusesForMachine('$uuid.');
         // Clear stale advert-delta tracking so a reconnect triggers a fresh
         // re-peek regardless of whether the new advert matches the pre-disconnect
@@ -534,6 +608,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
         _lastAdvertStatus.removeWhere((k, _) => k.startsWith(prefix));
         _lastAdvertRunningCount.removeWhere((k, _) => k.startsWith(prefix));
         _lastAdvertLastActiveAt.removeWhere((k, _) => k.startsWith(prefix));
+        _sessionsPeekedThisConnection.removeWhere((k) => k.startsWith(prefix));
       }
     }
     for (final uuid in openIds) {
@@ -541,6 +616,20 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
       _labelSubs[uuid] = ref.listenManual<AsyncValue<ControlPlaneState>>(
         controlPlaneStateProvider(uuid),
         (prev, next) => _onControlPlaneState(uuid, next),
+        fireImmediately: true,
+      );
+      _presenceSubs[uuid] = ref.listenManual<AsyncValue<SupervisorStatus?>>(
+        supervisorStatusProvider(uuid),
+        (prev, next) {
+          // Nothing to say until the supervisor reports: absent already reads
+          // as "not connected", and writing on the immediate (loading) fire
+          // would modify a provider mid-build.
+          final status = next.value;
+          if (status == null) return;
+          ref
+              .read(machineLiveConnectionProvider.notifier)
+              .set(uuid, status is Connected);
+        },
         fireImmediately: true,
       );
     }
@@ -564,11 +653,20 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     _lastAdvertRunningCount.clear();
     _lastAdvertLastActiveAt.clear();
     _lastLocalStatus.clear();
+    _lastLocalLastActiveAt.clear();
     _seedingSessions.clear();
+    _sessionsPeekedThisConnection.clear();
     for (final sub in _labelSubs.values) {
       sub.close();
     }
     _labelSubs.clear();
+    for (final sub in _presenceSubs.values) {
+      sub.close();
+    }
+    _presenceSubs.clear();
+    ref.invalidate(machineLiveConnectionProvider);
+    ref.invalidate(machineCatalogsProvider);
+    ref.invalidate(sessionAttentionProvider);
     ref.invalidate(accountAgentsProvider);
     ref.invalidate(agentCatalogProvider);
     ref.invalidate(remoteProjectLabelsProvider);
@@ -604,6 +702,15 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
       projectCount: state.projects.length,
       remoteAccessEnabled: state.remoteAccessEnabled,
     ));
+    final catalog = catalogFromAdvert(state);
+    if (catalog != null) {
+      ref.read(machineCatalogsProvider.notifier).setMachine(uuid, catalog);
+    }
+    ref.read(sessionAttentionProvider.notifier).setMachine('$uuid.', {
+      for (final ap in state.projects)
+        if (ap.sessionAttention != null)
+          '$uuid.${ap.projectId}': ap.sessionAttention!,
+    });
     // Same fold for the per-session map the session rows dot themselves from.
     // Absent (older bridge / cold project) stays absent — that's what tells the
     // rows to fall back to the project status above.
@@ -656,16 +763,16 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
       final prevLastActiveAt = _lastAdvertLastActiveAt[entryId];
       _lastAdvertLastActiveAt[entryId] = ap.lastActiveAt;
       if (cp == null) continue;
-      // Seed a never-synced project's sessions, OR re-peek when its advertised
-      // run-state or work status flips — the bridge peek reports true per-session
-      // `running`, so a cached Recent/sidebar row tracks the agent's live work
-      // without a manual pull-to-refresh. A status flip (working↔done↔attention)
-      // is the signal an already-registered agent started/finished a turn, which
-      // never moves `running`. Without the seed, Recent would stay empty for an
-      // allowed, actively-running project until the user pulls to refresh AND it
-      // already has a cached row (pull-to-refresh only re-syncs known rows, see
-      // refreshRecentSessions), or opens it manually.
-      final neverSynced = !store.has(entryId);
+      // Seed a project not yet synced on this connection, OR re-peek when its
+      // advertised run-state or work status flips — the bridge peek reports true
+      // per-session `running`, so a cached Recent/sidebar row tracks the agent's
+      // live work without a manual pull-to-refresh. A status flip
+      // (working↔done↔attention) is the signal an already-registered agent
+      // started/finished a turn, which never moves `running`. Without the seed,
+      // Recent would show whatever the cache held when this device last
+      // connected — empty, or sessions since deleted — until the user pulls to
+      // refresh or opens the project.
+      final neverSynced = !_sessionsPeekedThisConnection.contains(entryId);
       final runStateFlipped = prevRunning != null && prevRunning != ap.running;
       // Re-peek on status flip only when transitioning TO a call-to-action state
       // (attention/error). Regular working↔done cycling on a cached project never
@@ -714,7 +821,14 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     unawaited(
       cp
           .listSessions(projectId)
-          .then((sessions) => store.put(entryId, sessions))
+          .then((sessions) async {
+            await store.put(entryId, sessions);
+            // A reply outliving its socket must not vouch for the next one.
+            final uuid = baseDeviceUuid(entryId);
+            if (_labelSubs.containsKey(uuid)) {
+              _sessionsPeekedThisConnection.add(entryId);
+            }
+          })
           .catchError(
             (_) {},
           ) // offline/NOT_ALLOWED — retried on the next advert
@@ -786,6 +900,10 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
       sub.close();
     }
     _labelSubs.clear();
+    for (final sub in _presenceSubs.values) {
+      sub.close();
+    }
+    _presenceSubs.clear();
     try {
       ref.read(controlPlaneResetProvider.notifier).set(null);
     } catch (_) {
@@ -816,6 +934,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
         ref
             .read(remoteSessionStatusProvider.notifier)
             .setLocalSessionStatuses(const {});
+        ref.read(sessionAttentionProvider.notifier).clearLocal();
         return;
       }
       final client = HostControlClient(
@@ -858,6 +977,18 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
           ref
               .read(remoteSessionStatusProvider.notifier)
               .setLocalSessionStatuses(sessionStatuses);
+          ref.read(sessionAttentionProvider.notifier).setLocal({
+            for (final p in projects)
+              if (p.sessionAttention != null) p.projectId: p.sessionAttention!,
+          });
+          final catalogs = ref.read(machineCatalogsProvider.notifier);
+          catalogs.setMachine(
+            kLocalMachineKey,
+            mergeLocalCatalog(
+              ref.read(machineCatalogsProvider)[kLocalMachineKey] ?? const [],
+              projects,
+            ),
+          );
           // Re-peek a local project's session LIST — never touched by the
           // status write-through above — whenever it can't already account
           // for every live session id `project:list` just reported, or on a
@@ -877,7 +1008,12 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
             final hadStatus = _lastLocalStatus.containsKey(entryId);
             final prevStatus = _lastLocalStatus[entryId];
             _lastLocalStatus[entryId] = newStatus;
+            final hadLastActiveAt = _lastLocalLastActiveAt.containsKey(entryId);
+            final prevLastActiveAt = _lastLocalLastActiveAt[entryId];
+            _lastLocalLastActiveAt[entryId] = p.lastActiveAt;
             final repeek = shouldRepeekLocalSessions(
+              lastActiveAtChanged:
+                  hadLastActiveAt && prevLastActiveAt != p.lastActiveAt,
               neverSynced: !store.has(entryId),
               cachedSessionIds: store.get(entryId).map((s) => s.id).toSet(),
               liveSessionIds:
@@ -1016,8 +1152,14 @@ List<String> reconcileControlPlaneWantedness({
 /// (attention/error) is treated as new information worth a peek even when the
 /// id set alone did not change, mirroring the remote advert path's own
 /// `statusFlipped` trigger.
+///
+/// [lastActiveAtChanged]: the project's `lastActiveAt` moved since the last
+/// poll. It moves on user-driven session activity (a phone opening or
+/// prompting a session here), which alters neither the id set nor the status
+/// yet reorders the list, so an unfocused desktop would otherwise sort stale.
 @visibleForTesting
 bool shouldRepeekLocalSessions({
+  required bool lastActiveAtChanged,
   required bool neverSynced,
   required Set<String> cachedSessionIds,
   required Set<String> liveSessionIds,
@@ -1025,7 +1167,7 @@ bool shouldRepeekLocalSessions({
   required AgentWorkStatus? prevStatus,
   required AgentWorkStatus? newStatus,
 }) {
-  if (neverSynced) return true;
+  if (neverSynced || lastActiveAtChanged) return true;
   if (!cachedSessionIds.containsAll(liveSessionIds)) return true;
   return hadStatus &&
       prevStatus != newStatus &&

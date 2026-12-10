@@ -211,6 +211,13 @@ export interface ProjectSummary {
    *  the relay advert carries, so a LOCAL project's session rows dot themselves
    *  instead of inheriting the project rollup. Absent for a cold core. */
   sessionStatuses?: Record<string, string>;
+  /** What each blocked session is waiting on, keyed like `sessionStatuses`. */
+  sessionAttention?: Record<string, { message?: string; since: number }>;
+  /** ISO time the host last saw activity on this project. */
+  lastActiveAt?: string;
+  /** Normalized origin, as on the relay advert's `gitRemote`: null = probed with
+   *  no remote, absent = not probed yet. */
+  gitRemote?: string | null;
 }
 
 /** One paired phone as surfaced to the desktop mobile-devices hub. Mirror of the

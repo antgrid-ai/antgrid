@@ -363,6 +363,79 @@ void main() {
     });
   });
 
+  group('AppSettings.sidebarGroupBy', () {
+    Future<(AppSettingsService, ProviderContainer)> make({
+      Map<String, Object> seed = const {},
+    }) async {
+      useInMemoryPrefs(seed);
+      final prefs = await openAppSettingsPrefs();
+      final container = ProviderContainer(
+        overrides: [
+          appSettingsServiceProvider.overrideWith(
+            () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      return (container.read(appSettingsServiceProvider.notifier), container);
+    }
+
+    test('defaults to date', () async {
+      final (service, _) = await make();
+
+      expect(service.state.sidebarGroupBy, SidebarGroupBy.date);
+    });
+
+    test('an unknown stored value falls back to date', () async {
+      final (service, _) = await make(
+        seed: {'antgrid.sidebar_group_by.v1': 'by-colour'},
+      );
+
+      expect(service.state.sidebarGroupBy, SidebarGroupBy.date);
+    });
+
+    test('survives a fresh service over the same prefs', () async {
+      useInMemoryPrefs();
+      final prefs = await openAppSettingsPrefs();
+      final first = ProviderContainer(
+        overrides: [
+          appSettingsServiceProvider.overrideWith(
+            () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+          ),
+        ],
+      );
+      addTearDown(first.dispose);
+      await first
+          .read(appSettingsServiceProvider.notifier)
+          .setSidebarGroupBy(SidebarGroupBy.project);
+
+      expect(
+        AppSettings.fromPrefs(prefs).sidebarGroupBy,
+        SidebarGroupBy.project,
+      );
+    });
+
+    test('reset() clears it back to date', () async {
+      final (service, _) = await make(
+        seed: {'antgrid.sidebar_group_by.v1': 'project'},
+      );
+      expect(service.state.sidebarGroupBy, SidebarGroupBy.project);
+
+      await service.reset();
+
+      expect(service.state.sidebarGroupBy, SidebarGroupBy.date);
+    });
+
+    test('sidebarGroupByProvider follows the setting', () async {
+      final (service, container) = await make();
+      expect(container.read(sidebarGroupByProvider), SidebarGroupBy.date);
+
+      await service.setSidebarGroupBy(SidebarGroupBy.project);
+
+      expect(container.read(sidebarGroupByProvider), SidebarGroupBy.project);
+    });
+  });
+
   group('resetAppearance', () {
     const seed = <String, Object>{
       'app.theme.preset': 'custom',

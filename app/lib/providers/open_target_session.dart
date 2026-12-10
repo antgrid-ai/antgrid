@@ -30,7 +30,7 @@ bool focusSessionInFocusedProject(
   // that revealed the session's surface anyway would aim the workspace at a
   // transcript nobody is going to be shown.
   if (container.read(activeSessionIdProvider) != sessionId) return false;
-  focusedServiceOrNull(container, (s) => s.sessionsService)?.focus(sessionId);
+  focusedServiceOrNull(container, (s) => s.sessionsService)?.focus(sessionId, opened: true);
   return true;
 }
 
@@ -81,7 +81,7 @@ Future<OpenSessionOutcome> openTargetAndFocusSession(
     (s) => s.sessionsService,
     timeout: const Duration(seconds: 30),
   );
-  service?.focus(sessionId);
+  service?.focus(sessionId, opened: true);
   return service == null
       ? OpenSessionOutcome.unreachable
       : OpenSessionOutcome.opened;

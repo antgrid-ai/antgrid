@@ -7,6 +7,7 @@ import '../models/agent_descriptor.dart';
 import '../models/agent_work_status.dart';
 import '../models/branch_remote_status.dart';
 import '../models/git_branch.dart';
+import '../models/session_attention.dart';
 import '../models/session_entry.dart';
 import '../util/detached.dart';
 import '../util/netwatch_uploader.dart';
@@ -46,7 +47,18 @@ class AdvertisedProject {
   /// not an empty-by-default one: `{}` means "warm core, nothing running", null
   /// means an older bridge and callers fall back to [status] for every session.
   final Map<String, AgentWorkStatus>? sessionStatuses;
+
+  /// What each session in attention or error is waiting on, keyed like
+  /// [sessionStatuses]. Null on an older bridge or a cold project.
+  final Map<String, SessionAttention>? sessionAttention;
   final String? lastActiveAt;
+
+  /// Normalized origin (`host/path`), the key that matches this repo across
+  /// machines — project ids hash the path and never do. Read only when
+  /// [gitRemoteProbed]: null then means "no remote", while an unprobed project
+  /// or an older bridge has not answered at all.
+  final String? gitRemote;
+  final bool gitRemoteProbed;
 
   const AdvertisedProject({
     required this.projectId,
@@ -56,7 +68,10 @@ class AdvertisedProject {
     this.status,
     this.runningSessions,
     this.sessionStatuses,
+    this.sessionAttention,
     this.lastActiveAt,
+    this.gitRemote,
+    this.gitRemoteProbed = false,
   });
 
   static AdvertisedProject? fromJson(Map<String, dynamic> json) {
@@ -71,7 +86,10 @@ class AdvertisedProject {
       status: AgentWorkStatus.fromWire(json['status']),
       runningSessions: (json['runningSessions'] as num?)?.toInt(),
       sessionStatuses: parseSessionStatuses(json['sessionStatuses']),
+      sessionAttention: parseSessionAttention(json['sessionAttention']),
       lastActiveAt: json['lastActiveAt'] as String?,
+      gitRemote: json['gitRemote'] as String?,
+      gitRemoteProbed: json.containsKey('gitRemote'),
     );
   }
 }

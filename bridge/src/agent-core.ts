@@ -1705,6 +1705,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             : msg.type === "agent:question-resolve" ? msg.questionId : undefined,
         });
         sessionBus.clearHalt(msg.sessionId);
+        sessions?.markUserActivity(msg.sessionId);
         // A RESOLVE additionally unblocks the session: the block is gone and the
         // agent resumes on THIS session, so report it now rather than waiting for
         // the driver's next outbound frame — that is what flips the session's dot
@@ -1930,6 +1931,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // Typing into a session counts as activity — float it up the drawer.
         // No-ops for non-session terminals (service PTYs).
         sessions?.touch(msg.terminalId);
+        // Only a submit is the user acting on the session; a bare keystroke is
+        // typing in progress and would re-sort the list on every key.
+        if (isSubmitKeystroke(msg.data)) sessions?.markUserActivity(msg.terminalId);
         // A submitted line — isSubmitKeystroke, so a trailing CR but never
         // alt+enter's `\x1b\r` nor a paste's embedded ones — resets the
         // handler's runaway guard and clears the pending escalations; a bare
@@ -2686,6 +2690,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         focusedSessionByClient.set(client, msg.sessionId);
         if (!sessions) break;
         sessions.focus(msg.sessionId);
+        // Read defensively: parseMessageFast skips the schema, and a plain focus
+        // (tab restore, reconnect replay) must never count as the user acting.
+        if ((msg as { opened?: unknown }).opened === true) sessions.markUserActivity(msg.sessionId);
         // For a client without a lease, focusing is what declares the checkout
         // shown, and the visibility edge reads it.
         if (!viewLeaseByClient.has(client)) syncGitVisibility();
