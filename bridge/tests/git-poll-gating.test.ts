@@ -1,88 +1,33 @@
 // Background git runs only for a checkout some client shows. These tests drive
 // clients that predate `client:view-state`: for them a `session:focus` is the
 // declaration, so the focused session's checkout is the one that is visible.
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { buildAgentCore, type AgentCore } from "../src/agent-core";
-import { MessageBus } from "../src/message-bus";
-import { createMessage, type AbMessage, type SessionEntry } from "../src/protocol";
-import { CheckoutStore } from "../src/worktrees/checkout-store";
-import { GitScheduler, normalizeRepoKey, type GitJobPriority } from "../src/git-scheduler";
+import type { MessageBus } from "../src/message-bus";
+import { createMessage, type AbMessage } from "../src/protocol";
+import { repositoryKey } from "../src/worktrees/checkout-owner";
 import { setLogLevel } from "../src/logger";
+import {
+  BASE_MS,
+  DELIVERY_MS,
+  SILENCE_MS,
+  gitCoreHarness,
+  readsOf,
+  setPaused,
+  sleep,
+} from "./support/git-core-harness";
 
 setLogLevel("error");
 
-/** Base poll period these tests run the core on. Windows below are written in
- *  base periods. Large enough that one read's git children settle well inside
- *  a tick on Windows, where each `git` costs two processes. */
-const BASE_MS = 250;
-
-/** Long enough for an armed poll to have run several times over (the ladder
- *  is one tick, then every three), so silence across it means "not armed"
- *  rather than "not yet due". */
-const SILENCE_MS = BASE_MS * 10;
-
-/** For "it arrives" waits, which claim nothing about timing: other suites
- *  spawning git on the same machine can hold a read up for seconds. */
-const DELIVERY_MS = 10_000;
-
-interface ReadRequest {
-  path: string;
-  priority: GitJobPriority;
-}
-
-let root: string;
-let previousAbDir: string | undefined;
-let core: AgentCore | null;
-let scheduler: GitScheduler | null;
-
-beforeEach(() => {
-  previousAbDir = process.env.ANTGRID_DIR;
-  root = mkdtempSync(join(tmpdir(), "antgrid-git-poll-"));
-  process.env.ANTGRID_DIR = join(root, "state");
-  writeFileSync(join(root, "antgrid.yaml"), "name: git-poll\nagent:\n  tool: claude-code\n");
-  writeFileSync(join(root, "tracked.txt"), "one\n");
+const h = gitCoreHarness({
+  tempPrefix: "antgrid-git-poll-",
+  layout: "state-inside-repo",
+  seed: { "antgrid.yaml": "name: git-poll\nagent:\n  tool: claude-code\n", "tracked.txt": "one\n" },
+  waitMs: 5000,
+  boot: { pollMs: BASE_MS, startupFrame: "agent:status" },
 });
-
-// 30s for the reason `agent-core-checkout-routing.test.ts` gives: `shutdown()`
-// drains the in-flight `git` children still holding a checkout as their cwd,
-// which is far outside Bun's 5s default hook budget.
-afterEach(async () => {
-  const dying = core;
-  const sched = scheduler;
-  const dir = root;
-  const restore = previousAbDir;
-  core = null;
-  scheduler = null;
-  if (restore === undefined) delete process.env.ANTGRID_DIR;
-  else process.env.ANTGRID_DIR = restore;
-  try {
-    await dying?.shutdown();
-  } finally {
-    // Injected, so the core leaves it alone at shutdown.
-    sched?.dispose();
-    // Windows releases a dead `git` child's handles on the tree a beat after
-    // the drain resolves, and rmSync meanwhile fails EBUSY.
-    for (let i = 0; i < 20; i++) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        break;
-      } catch {
-        await sleep(50);
-      }
-    }
-  }
-}, 30_000);
-
-async function git(args: string[], cwd = root): Promise<void> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
-  const code = await proc.exited;
-  if (code !== 0) throw new Error(await new Response(proc.stderr).text());
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const { git, initRepo, waitUntil, bootCore } = h;
 
 async function waitFor(
   sent: AbMessage[],
@@ -99,94 +44,14 @@ async function waitFor(
   throw new Error("timed out waiting for frame");
 }
 
-async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await sleep(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-async function initRepo(): Promise<void> {
-  await git(["init"]);
-  await git(["config", "user.email", "test@antgrid.local"]);
-  await git(["config", "user.name", "Antgrid Test"]);
-  await git(["add", "."]);
-  await git(["commit", "-m", "initial"]);
-}
-
-/** Boots a core on an injected scheduler whose every read request is logged.
- *  Every background read — edge, watcher event, poll — goes through
- *  `refresh`; only a user verb or the startup publish reads directly. So an
- *  empty log for a checkout is exactly "no background git for it". */
-async function bootCore(): Promise<{ bus: MessageBus; sent: AbMessage[]; reads: ReadRequest[] }> {
-  const reads: ReadRequest[] = [];
-  const sched = new GitScheduler();
-  const refresh = sched.refresh.bind(sched);
-  sched.refresh = (key, priority, job) => {
-    reads.push({ path: normalizeRepoKey(key), priority });
-    return refresh(key, priority, job);
-  };
-  scheduler = sched;
-  core = await buildAgentCore({
-    folder: root,
-    mode: "local",
-    worktreeSessionsSupported: true,
-    gitPollBaseMs: BASE_MS,
-    gitScheduler: sched,
-    identity: { deviceId: "agent", deviceName: "agent", createdAt: new Date().toISOString() },
-  });
-  const bus = new MessageBus();
-  const sent: AbMessage[] = [];
-  bus.subscribe({ deliver: (message) => sent.push(message) });
-  core.attachTransport(bus);
-  core.onHandshakeComplete();
-  await waitFor(sent, (message) => message.type === "agent:status", DELIVERY_MS);
-  return { bus, sent, reads };
-}
-
-interface Isolated {
-  session: SessionEntry;
-  checkoutId: string;
-  /** Normalized the way the read log records it. */
-  key: string;
-  path: string;
-}
-
-async function createIsolatedSession(
-  bus: MessageBus,
-  sent: AbMessage[],
-  name = "Isolated",
-): Promise<Isolated> {
-  const requestId = crypto.randomUUID();
-  bus.dispatchInbound(createMessage("session:create", {
-    requestId, name, isolation: "worktree",
-  }), "control", "loopback");
-  const result = await waitFor(sent, (message) =>
-    message.type === "session:result" && message.requestId === requestId,
-  20_000);
-  if (result.type !== "session:result" || !result.session) throw new Error("session missing");
-  expect(result.ok).toBe(true);
-  const session = result.session;
-  const checkout = await new CheckoutStore(core!.abDir, core!.projectId).get(session.checkoutId);
-  if (!checkout) throw new Error("checkout metadata missing");
-  // The runtime's startup publish — its one read without anyone looking.
-  // Waiting on it puts every later window after startup.
-  await waitFor(sent, (m) => m.type === "git:status" && m.checkoutId === session.checkoutId, 10_000);
-  return { session, checkoutId: session.checkoutId, key: normalizeRepoKey(checkout.path), path: checkout.path };
+/** The runtime's startup `git:status` is the one read it gets without anyone
+ *  looking; waiting on it puts every later window after startup. */
+function createIsolatedSession(bus: MessageBus, sent: AbMessage[], name?: string) {
+  return h.createIsolatedSession(bus, sent, { name, startupFrame: "git:status" });
 }
 
 function focus(bus: MessageBus, sessionId: string): void {
   bus.dispatchInbound(createMessage("session:focus", { sessionId }), "control", "loopback");
-}
-
-function setPaused(bus: MessageBus, paused: boolean): void {
-  bus.dispatchInbound(createMessage("client:focus-state", { paused }), "control", "loopback");
-}
-
-function readsOf(reads: ReadRequest[], key: string, from = 0, priority?: GitJobPriority): ReadRequest[] {
-  return reads.slice(from).filter((r) => r.path === key && (priority === undefined || r.priority === priority));
 }
 
 /** Every `git:status` this checkout has pushed since `from`. */
@@ -210,7 +75,7 @@ test(
     // fire. Neither may buy a read while nothing is visible.
     const mark = sent.length;
     writeFileSync(join(isolated.path, "tracked.txt"), "two\n");
-    writeFileSync(join(root, "main-only.txt"), "x\n");
+    writeFileSync(join(h.repo, "main-only.txt"), "x\n");
     await git(["add", "tracked.txt"], isolated.path);
     await sleep(SILENCE_MS);
 
@@ -253,7 +118,7 @@ test(
     const { bus, sent, reads } = await bootCore();
     const a = await createIsolatedSession(bus, sent, "A");
     const b = await createIsolatedSession(bus, sent, "B");
-    const mainKey = normalizeRepoKey(root);
+    const mainKey = repositoryKey(h.repo);
 
     const focusedA = reads.length;
     focus(bus, a.session.id);
@@ -324,7 +189,7 @@ test("focusing a session whose checkout is gone refreshes nothing for it", async
   await initRepo();
   const { bus, sent, reads } = await bootCore();
   const isolated = await createIsolatedSession(bus, sent);
-  const mainKey = normalizeRepoKey(root);
+  const mainKey = repositoryKey(h.repo);
 
   const requestId = crypto.randomUUID();
   bus.dispatchInbound(createMessage("session:delete", {

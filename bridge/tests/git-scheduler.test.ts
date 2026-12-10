@@ -2,11 +2,7 @@ import { describe, it, expect } from "bun:test";
 import { GitScheduler, type FetchRequest } from "../src/git-scheduler";
 import type { FetchRunOptions, FetchRunResult } from "../src/git-fetch";
 
-function deferred<T = void>() {
-  let resolve!: (v: T) => void;
-  const promise = new Promise<T>((r) => { resolve = r; });
-  return { promise, resolve };
-}
+const deferred = <T = void>() => Promise.withResolvers<T>();
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
 
 const OK: FetchRunResult = { ok: true, exitCode: 0, killed: null, stderr: "", failureKind: null };
@@ -15,7 +11,7 @@ const fail = (kind: FetchRunResult["failureKind"] = "unknown", stderr = ""): Fet
 });
 
 function req(repo: string, branch: string, remote = "origin"): FetchRequest {
-  return { repoKey: `/tmp/${repo}/.git`, commonDir: `/tmp/${repo}/.git`, cwd: `/tmp/${repo}`, remote, branch };
+  return { commonDir: `/tmp/${repo}/.git`, cwd: `/tmp/${repo}`, remote, branch };
 }
 
 function fakeFetch(results: (call: number) => FetchRunResult | Promise<FetchRunResult> = () => OK) {
@@ -201,7 +197,6 @@ describe("fetch scheduling", () => {
     const f = fakeFetch();
     const s = new GitScheduler({ runFetch: f.fn, now: () => t, fetchIntervalMs: 180_000 });
     expect((await s.requestFetch(req("r", "main"))).ran).toBe(true);
-    expect(s.lastFetchedAt(req("r", "main").repoKey, "origin", "main")).toBe(t);
     t += 174_000;
     expect((await s.requestFetch(req("r", "main"))).ran).toBe(false);
     expect((await s.requestFetch(req("r", "main"), { force: true })).ran).toBe(true);
@@ -216,7 +211,6 @@ describe("fetch scheduling", () => {
     const s = new GitScheduler({ runFetch: f.fn, now: () => t, fetchIntervalMs: 1000 });
     const r = req("r", "main");
     await s.requestFetch(r);
-    expect(s.lastFetchedAt(r.repoKey, "origin", "main")).toBe(10_000);
     // 400 ms fetch ended at 10_400; a tick 1000 ms after the START is due.
     t = 10_000 + 1000;
     expect((await s.requestFetch(r)).ran).toBe(true);
@@ -330,7 +324,7 @@ describe("fetch scheduling", () => {
     const f = fakeFetch(() => (ok ? OK : fail()));
     const s = new GitScheduler({ runFetch: f.fn, now: () => 0 });
     let fired = 0;
-    const off = s.onFetched(req("r", "main").repoKey, () => { fired++; });
+    const off = s.onFetched(req("r", "main").commonDir, () => { fired++; });
     await s.requestFetch(req("r", "main"));
     expect(fired).toBe(0);
     ok = true;

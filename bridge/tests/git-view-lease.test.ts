@@ -5,206 +5,45 @@
 // over a real repository, and observe background git through an injected
 // scheduler: every edge, event and poll read goes through its `refresh`, and
 // only the startup publish and user verbs read directly.
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { buildAgentCore, type AgentCore } from "../src/agent-core";
-import { MessageBus } from "../src/message-bus";
+import type { MessageBus } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
-import { CheckoutStore } from "../src/worktrees/checkout-store";
-import { GitScheduler, normalizeRepoKey, type GitJobPriority } from "../src/git-scheduler";
-import { runFetch } from "../src/git-fetch";
 import { setLogLevel } from "../src/logger";
+import {
+  BASE_MS,
+  type Booted,
+  type Client,
+  LOOPBACK,
+  NO_POLL_MS,
+  SETTLE_MS,
+  SILENCE_MS,
+  gitCoreHarness,
+  lastSync,
+  lease,
+  phone,
+  readsOf,
+  send,
+  setPaused,
+  sleep,
+} from "./support/git-core-harness";
 
 setLogLevel("error");
 
-/** Base poll period for tests that want the poll live. Large enough that one
- *  read's git children settle inside a tick on Windows. */
-const BASE_MS = 250;
-
-/** Several armed poll periods (the ladder is one tick, then every three), so
- *  silence across it means "not armed", not "not yet due". */
-const SILENCE_MS = BASE_MS * 10;
-
-/** Poll period for tests where the poll must never be what delivers: any
- *  prompt frame then has to come from the edge or event path under test, and
- *  the edge's age test always reads the last read as fresh. */
-const NO_POLL_MS = 120_000;
-
-/** Lets in-flight reads and their watcher echoes finish before a window. */
-const SETTLE_MS = 600;
-
-type Client = { source: "loopback" } | { source: "relay"; peerId: string };
-const LOOPBACK: Client = { source: "loopback" };
-const phone = (peerId: string): Client => ({ source: "relay", peerId });
-
-interface ReadRequest {
-  key: string;
-  priority: GitJobPriority;
-}
-
-let root: string;
-let repo: string;
-let stateDir: string;
-let previousAbDir: string | undefined;
-let core: AgentCore | null;
-let scheduler: GitScheduler | null;
-
-beforeEach(() => {
-  previousAbDir = process.env.ANTGRID_DIR;
-  root = mkdtempSync(join(tmpdir(), "antgrid-view-lease-"));
-  // State lives beside the repository, not in it: its writes would otherwise
-  // be worktree changes of the checkout under test.
-  repo = join(root, "repo");
-  stateDir = join(root, "state");
-  mkdirSync(repo);
-  process.env.ANTGRID_DIR = stateDir;
-  writeFileSync(join(repo, "antgrid.yaml"), "name: view-lease\nagent:\n  tool: claude-code\n");
-  writeFileSync(join(repo, "tracked.txt"), "one\n");
-});
-
-// `shutdown()` drains in-flight `git` children, far outside Bun's 5s default
-// hook budget on Windows.
-afterEach(async () => {
-  const dying = core;
-  const sched = scheduler;
-  const dir = root;
-  core = null;
-  scheduler = null;
-  if (previousAbDir === undefined) delete process.env.ANTGRID_DIR;
-  else process.env.ANTGRID_DIR = previousAbDir;
-  try {
-    await dying?.shutdown();
-  } finally {
-    // Injected, so the core leaves it alone at shutdown.
-    sched?.dispose();
-    for (let i = 0; i < 20; i++) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        break;
-      } catch {
-        await sleep(50);
-      }
-    }
-  }
-}, 30_000);
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function git(args: string[], cwd = repo): Promise<void> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
-  const code = await proc.exited;
-  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${await new Response(proc.stderr).text()}`);
-}
-
-async function gitOut(args: string[], cwd = repo): Promise<string> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(proc.stdout).text();
-  if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
-  return out.trim();
-}
-
-async function initRepo(cwd = repo): Promise<void> {
-  await git(["init"], cwd);
-  await git(["config", "user.email", "test@antgrid.local"], cwd);
-  await git(["config", "user.name", "Antgrid Test"], cwd);
-  await git(["add", "."], cwd);
-  await git(["commit", "-m", "initial"], cwd);
-}
-
-/** Commits [name] from outside the core and answers the new HEAD. */
-async function commitOutside(name: string, cwd = repo): Promise<string> {
-  writeFileSync(join(cwd, name), `${name} ${crypto.randomUUID()}\n`);
-  await git(["add", name], cwd);
-  await git(["commit", "-m", name], cwd);
-  return gitOut(["rev-parse", "HEAD"], cwd);
-}
-
-async function waitUntil(predicate: () => boolean, what: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await sleep(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-interface ReadTiming {
-  requestedAt: number;
-  /** When the job behind the request settled; undefined while it runs. */
-  doneAt?: number;
-}
-
-interface Booted {
-  bus: MessageBus;
-  sent: AbMessage[];
-  reads: ReadRequest[];
-  /** Index-aligned with [reads]. Kept apart so [reads] stays comparable with
-   *  `toEqual`. */
-  readTimings: ReadTiming[];
-  sched: GitScheduler;
-  /** `git fetch` children running right now. The scheduler counts a fetch as
-   *  run before it starts, so its stats alone cannot say when it is idle. */
-  fetchesInFlight: () => number;
-  /** The main checkout's key, normalized the way the read log records it. */
-  mainKey: string;
-}
-
-async function bootCore(
-  opts: { pollMs?: number; fetchMs?: number; legacyGraceMs?: number } = {},
-): Promise<Booted> {
-  const reads: ReadRequest[] = [];
-  const readTimings: ReadTiming[] = [];
-  let inFlight = 0;
-  const sched = new GitScheduler({
-    ...(opts.fetchMs !== undefined ? { fetchIntervalMs: opts.fetchMs } : {}),
-    runFetch: async (fetchOpts) => {
-      inFlight++;
-      try {
-        return await runFetch(fetchOpts);
-      } finally {
-        inFlight--;
-      }
-    },
-  });
-  const refresh = sched.refresh.bind(sched);
-  sched.refresh = (key, priority, job) => {
-    reads.push({ key: normalizeRepoKey(key), priority });
-    const timing: ReadTiming = { requestedAt: Date.now() };
-    readTimings.push(timing);
-    const done = refresh(key, priority, job);
-    void done.then(() => { timing.doneAt = Date.now(); });
-    return done;
-  };
-  scheduler = sched;
-  core = await buildAgentCore({
-    folder: repo,
-    mode: "local",
-    worktreeSessionsSupported: true,
-    gitPollBaseMs: opts.pollMs ?? BASE_MS,
-    ...(opts.fetchMs !== undefined ? { gitFetchPeriodMs: opts.fetchMs } : {}),
+const h = gitCoreHarness({
+  tempPrefix: "antgrid-view-lease-",
+  layout: "repo-beside-state",
+  seed: { "antgrid.yaml": "name: view-lease\nagent:\n  tool: claude-code\n", "tracked.txt": "one\n" },
+  waitMs: 5000,
+  boot: {
+    pollMs: BASE_MS,
     // Off unless a test is about it: a phone that has not leased YET would
     // otherwise turn legacy partway through a long test and show main.
-    legacyLeaseGraceMs: opts.legacyGraceMs ?? 600_000,
-    gitScheduler: sched,
-    identity: { deviceId: "agent", deviceName: "agent", createdAt: new Date().toISOString() },
-  });
-  const bus = new MessageBus();
-  const sent: AbMessage[] = [];
-  bus.subscribe({ deliver: (message) => sent.push(message) });
-  core.attachTransport(bus);
-  core.onHandshakeComplete();
-  // The startup publish — the one read a checkout gets with nobody looking.
-  // Waiting on its sync half (sent last) puts every later window after it.
-  const head = await gitOut(["rev-parse", "HEAD"]);
-  await waitUntil(
-    () => sent.some((m) => m.type === "git:sync-state" && m.checkoutId === "main" && m.head === head),
-    "the startup git:sync-state",
-    10_000,
-  );
-  return { bus, sent, reads, readTimings, sched, fetchesInFlight: () => inFlight, mainKey: normalizeRepoKey(repo) };
-}
+    legacyGraceMs: 600_000,
+  },
+});
+const { git, initRepo, initTrackedRepo, commitOutside, waitUntil, bootCore, createIsolatedSession } = h;
 
 /** Waits until every logged read has settled and none has been requested for
  *  [quietMs], so a window opened after it starts from a still checkout. */
@@ -236,7 +75,7 @@ async function fetchesIdle(b: Booted, quietMs: number): Promise<void> {
 }
 
 async function postHook(event: string): Promise<void> {
-  const port = Number(readFileSync(join(stateDir, "api.port"), "utf8").trim());
+  const port = Number(readFileSync(join(h.stateDir, "api.port"), "utf8").trim());
   const res = await fetch(`http://127.0.0.1:${port}/handler-event`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -250,22 +89,6 @@ async function postHook(event: string): Promise<void> {
  *  resolve stands for main. */
 function legacyFocusMain(bus: MessageBus, client: Client = LOOPBACK): void {
   send(bus, createMessage("session:focus", { sessionId: "no-such-session" }), client);
-}
-
-function send(bus: MessageBus, msg: AbMessage, client: Client = LOOPBACK): void {
-  bus.dispatchInbound(msg, "control", client.source, client.source === "relay" ? client.peerId : undefined);
-}
-
-function lease(bus: MessageBus, checkoutId: string | null, gitTab = false, client: Client = LOOPBACK): void {
-  send(bus, createMessage("client:view-state", { checkoutId, gitTab }), client);
-}
-
-function setPaused(bus: MessageBus, paused: boolean, client: Client = LOOPBACK): void {
-  send(bus, createMessage("client:focus-state", { paused }), client);
-}
-
-function readsOf(reads: ReadRequest[], key: string, from = 0, priority?: GitJobPriority): ReadRequest[] {
-  return reads.slice(from).filter((r) => r.key === key && (priority === undefined || r.priority === priority));
 }
 
 /** Whether a `git:status` from [checkoutId] since [from] lists a path that
@@ -283,41 +106,10 @@ function syncHeads(sent: AbMessage[], checkoutId: string, from = 0): (string | n
   );
 }
 
-function lastSync(sent: AbMessage[], checkoutId: string) {
-  for (let i = sent.length - 1; i >= 0; i--) {
-    const m = sent[i]!;
-    if (m.type === "git:sync-state" && m.checkoutId === checkoutId) return m;
-  }
-  return undefined;
-}
-
 /** Fails if [prefix] reaches [checkoutId]'s `git:status` within [ms]. */
 async function expectWithheld(sent: AbMessage[], checkoutId: string, prefix: string, from: number, ms = SILENCE_MS) {
   await sleep(ms);
   expect(statusLists(sent, checkoutId, prefix, from)).toBe(false);
-}
-
-async function createIsolatedSession(bus: MessageBus, sent: AbMessage[]): Promise<{ checkoutId: string; key: string; path: string }> {
-  const requestId = crypto.randomUUID();
-  send(bus, createMessage("session:create", { requestId, name: "Isolated", isolation: "worktree" }));
-  await waitUntil(
-    () => sent.some((m) => m.type === "session:result" && m.requestId === requestId),
-    "the session:create result",
-    20_000,
-  );
-  const result = sent.find((m) => m.type === "session:result" && m.requestId === requestId);
-  if (result?.type !== "session:result" || !result.session) throw new Error("session missing");
-  expect(result.ok).toBe(true);
-  const checkoutId = result.session.checkoutId;
-  const checkout = await new CheckoutStore(core!.abDir, core!.projectId).get(checkoutId);
-  if (!checkout) throw new Error("checkout metadata missing");
-  // Its runtime's startup publish; every later window comes after it.
-  await waitUntil(
-    () => sent.some((m) => m.type === "git:sync-state" && m.checkoutId === checkoutId),
-    "the isolated checkout's startup git:sync-state",
-    10_000,
-  );
-  return { checkoutId, key: normalizeRepoKey(checkout.path), path: checkout.path };
 }
 
 test("a checkout nobody shows is read once at startup, then spends no git", async () => {
@@ -386,7 +178,7 @@ test("moving a lease between main and an isolated checkout moves the background 
   let readMark = reads.length;
   writeFileSync(join(isolated.path, "isolated-change.txt"), "x\n");
   await git(["add", "isolated-change.txt"], isolated.path);
-  writeFileSync(join(repo, "main-live.txt"), "x\n");
+  writeFileSync(join(h.repo, "main-live.txt"), "x\n");
   await waitUntil(() => statusLists(sent, "main", "main-live.txt", mark), "main's change while leased");
   await expectWithheld(sent, isolated.checkoutId, "isolated-change.txt", mark);
   expect(readsOf(reads, isolated.key, readMark)).toEqual([]);
@@ -405,7 +197,7 @@ test("moving a lease between main and an isolated checkout moves the background 
   await sleep(SETTLE_MS);
   mark = sent.length;
   readMark = reads.length;
-  writeFileSync(join(repo, "main-hidden.txt"), "x\n");
+  writeFileSync(join(h.repo, "main-hidden.txt"), "x\n");
   await expectWithheld(sent, "main", "main-hidden.txt", mark);
   expect(readsOf(reads, mainKey, readMark)).toEqual([]);
 
@@ -424,7 +216,7 @@ test("a paused client's lease shows nothing, and resuming restores it", async ()
   await sleep(SETTLE_MS);
   const mark = sent.length;
   const readMark = reads.length;
-  writeFileSync(join(repo, "while-paused.txt"), "x\n");
+  writeFileSync(join(h.repo, "while-paused.txt"), "x\n");
   await expectWithheld(sent, "main", "while-paused.txt", mark);
   expect(readsOf(reads, mainKey, readMark)).toEqual([]);
 
@@ -440,7 +232,7 @@ test("a paused client's lease shows nothing, and resuming restores it", async ()
   await sleep(SETTLE_MS);
   setPaused(bus, true);
   // Owes main a read, so a lease that counted would request one at once.
-  writeFileSync(join(repo, "lease-while-paused.txt"), "x\n");
+  writeFileSync(join(h.repo, "lease-while-paused.txt"), "x\n");
   await sleep(SETTLE_MS);
   const pausedMark = reads.length;
   lease(bus, "main");
@@ -460,11 +252,11 @@ test("a departed client's lease no longer keeps its checkout visible", async () 
   await waitUntil(() => readsOf(reads, mainKey, leasedMark, "poll").length > 0, "a poll read under phone-a's lease");
   await sleep(SETTLE_MS);
 
-  core!.noteClientGone("phone-a");
+  h.core.noteClientGone("phone-a");
   await sleep(SETTLE_MS);
   const mark = sent.length;
   const readMark = reads.length;
-  writeFileSync(join(repo, "after-phone-a.txt"), "x\n");
+  writeFileSync(join(h.repo, "after-phone-a.txt"), "x\n");
   await expectWithheld(sent, "main", "after-phone-a.txt", mark);
   expect(readsOf(reads, mainKey, readMark)).toEqual([]);
 }, 60_000);
@@ -480,22 +272,22 @@ test("the relay sweep drops every relay device's lease and keeps the desktop's",
 
   // The anonymous "relay" key is what the transport reports when the whole
   // socket went; it stands for every device that was on it.
-  core!.noteClientGone("relay");
+  h.core.noteClientGone("relay");
   await sleep(SETTLE_MS);
   let mark = sent.length;
   let readMark = reads.length;
-  writeFileSync(join(repo, "after-sweep.txt"), "x\n");
+  writeFileSync(join(h.repo, "after-sweep.txt"), "x\n");
   await expectWithheld(sent, "main", "after-sweep.txt", mark);
   expect(readsOf(reads, mainKey, readMark)).toEqual([]);
 
   // The desktop is not on the relay socket, so a sweep must leave it be.
   lease(bus, "main");
   await waitUntil(() => statusLists(sent, "main", "after-sweep.txt", mark), "the change once the desktop leased", 3000);
-  core!.noteClientGone("relay");
+  h.core.noteClientGone("relay");
   await sleep(SETTLE_MS);
   mark = sent.length;
   readMark = reads.length;
-  writeFileSync(join(repo, "desktop-still-looking.txt"), "x\n");
+  writeFileSync(join(h.repo, "desktop-still-looking.txt"), "x\n");
   await waitUntil(
     () => statusLists(sent, "main", "desktop-still-looking.txt", mark),
     "a change on the desktop's checkout after a second sweep",
@@ -510,7 +302,7 @@ test("a client without a lease is seen through its focus until it declares one",
 
   legacyFocusMain(bus);
   let mark = sent.length;
-  writeFileSync(join(repo, "legacy-focus.txt"), "x\n");
+  writeFileSync(join(h.repo, "legacy-focus.txt"), "x\n");
   await waitUntil(() => statusLists(sent, "main", "legacy-focus.txt", mark), "the change on the focused checkout", 3000);
 
   // Its first lease replaces what its focus implied, and a later focus no
@@ -520,7 +312,7 @@ test("a client without a lease is seen through its focus until it declares one",
   await sleep(SETTLE_MS);
   mark = sent.length;
   const readMark = reads.length;
-  writeFileSync(join(repo, "after-lease.txt"), "x\n");
+  writeFileSync(join(h.repo, "after-lease.txt"), "x\n");
   await expectWithheld(sent, "main", "after-lease.txt", mark);
   expect(readsOf(reads, mainKey, readMark)).toEqual([]);
 }, 60_000);
@@ -545,7 +337,7 @@ test("a malformed client:view-state is ignored", async () => {
   await sleep(SETTLE_MS);
   let mark = sent.length;
   const readMark = reads.length;
-  writeFileSync(join(repo, "not-shown.txt"), "x\n");
+  writeFileSync(join(h.repo, "not-shown.txt"), "x\n");
   await expectWithheld(sent, "main", "not-shown.txt", mark);
   expect(readsOf(reads, mainKey, readMark)).toEqual([]);
 
@@ -561,14 +353,14 @@ test("a malformed client:view-state is ignored", async () => {
   for (const msg of bad) expect(() => send(bus, msg)).not.toThrow();
   await sleep(SETTLE_MS);
   mark = sent.length;
-  writeFileSync(join(repo, "still-shown.txt"), "x\n");
+  writeFileSync(join(h.repo, "still-shown.txt"), "x\n");
   await waitUntil(() => statusLists(sent, "main", "still-shown.txt", mark), "a change after the malformed frames", 3000);
 
   // 256 characters is still a checkout id: it replaces the lease on main and so
   // hides it. Only a hidden checkout gets an edge read when leased again; the
   // write makes sure that edge has something owed to it.
   lease(bus, "y".repeat(256));
-  writeFileSync(join(repo, "behind-long-id.txt"), "x\n");
+  writeFileSync(join(h.repo, "behind-long-id.txt"), "x\n");
   await sleep(SETTLE_MS);
   const edgeMark = reads.length;
   lease(bus, "main");
@@ -582,8 +374,8 @@ test("an agent's turn end reads a visible checkout and only marks a hidden one",
   // directory) so a later write inside one leaves the checkout root's mtime
   // alone — a root that moved unreported is itself a read trigger, the tree
   // revalidation on the visibility edge.
-  mkdirSync(join(repo, ".vscode"));
-  mkdirSync(join(repo, ".idea"));
+  mkdirSync(join(h.repo, ".vscode"));
+  mkdirSync(join(h.repo, ".idea"));
   await initRepo();
   const { bus, sent, reads, mainKey } = await bootCore({ pollMs: NO_POLL_MS });
 
@@ -592,7 +384,7 @@ test("an agent's turn end reads a visible checkout and only marks a hidden one",
   lease(bus, "main");
   await sleep(SETTLE_MS);
   let mark = sent.length;
-  writeFileSync(join(repo, ".vscode", "blind.txt"), "x\n");
+  writeFileSync(join(h.repo, ".vscode", "blind.txt"), "x\n");
   await sleep(SETTLE_MS);
   expect(statusLists(sent, "main", ".vscode", mark)).toBe(false);
   await postHook("turn_end");
@@ -611,7 +403,7 @@ test("an agent's turn end reads a visible checkout and only marks a hidden one",
 
   mark = sent.length;
   readMark = reads.length;
-  writeFileSync(join(repo, ".idea", "blind.txt"), "x\n");
+  writeFileSync(join(h.repo, ".idea", "blind.txt"), "x\n");
   await postHook("turn_failed");
   await expectWithheld(sent, "main", ".idea", mark, SETTLE_MS * 2);
   expect(readsOf(reads, mainKey, readMark)).toEqual([]);
@@ -622,15 +414,9 @@ test("an agent's turn end reads a visible checkout and only marks a hidden one",
 }, 60_000);
 
 test("a Git tab on any client's screen fetches; a lease without it or a legacy focus never does", async () => {
-  const origin = join(root, "origin.git");
-  const other = join(root, "other");
-  mkdirSync(origin);
-  await git(["init", "--bare"], origin);
-  await initRepo();
-  await git(["branch", "-M", "trunk"]);
-  await git(["remote", "add", "origin", origin]);
-  await git(["push", "-u", "origin", "trunk"]);
-  await git(["clone", "--branch", "trunk", origin, other], root);
+  const other = join(h.root, "other");
+  await initTrackedRepo();
+  await git(["clone", "--branch", "trunk", h.origin, other], h.root);
   await git(["config", "user.email", "other@antgrid.local"], other);
   await git(["config", "user.name", "Other Clone"], other);
 
@@ -805,19 +591,19 @@ test("the relay sweep forgets a phone's pause and every legacy focus", async () 
   legacyFocusMain(bus, paused);
   legacyFocusMain(bus, focused);
   setPaused(bus, true, paused);
-  expect(core!.clientFocusPaused("phone-a")).toBe(true);
+  expect(h.core.clientFocusPaused("phone-a")).toBe(true);
   // phone-a is the only client that declared anything about pausing.
-  expect(core!.connState.appFocusPaused).toBe(true);
+  expect(h.core.connState.appFocusPaused).toBe(true);
   // phone-b's focus shows main.
   const mark = reads.length;
   await waitUntil(() => readsOf(reads, mainKey, mark, "poll").length > 0, "a poll read under phone-b's focus");
 
-  core!.noteClientGone("relay");
+  h.core.noteClientGone("relay");
   // A paused phone that left must not hold the core paused.
-  expect(core!.clientFocusPaused("phone-a")).toBeUndefined();
-  expect(core!.connState.appFocusPaused).toBe(false);
+  expect(h.core.clientFocusPaused("phone-a")).toBeUndefined();
+  expect(h.core.connState.appFocusPaused).toBe(false);
   // Owes main a read, so either edge below would request one.
-  writeFileSync(join(repo, "after-sweep.txt"), "x\n");
+  writeFileSync(join(h.repo, "after-sweep.txt"), "x\n");
   await sleep(SETTLE_MS);
 
   // Nor may phone-a's parked focus come back: a resume from it after the

@@ -8,154 +8,35 @@
 // (`client:view-state`), so every scenario below that models a user looking at
 // the checkout declares that lease, and every one that models nobody looking
 // leaves it undeclared.
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { expect, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { buildAgentCore, type AgentCore } from "../src/agent-core";
-import { MessageBus } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
-import { GitScheduler, type GitJobPriority } from "../src/git-scheduler";
 import { setLogLevel } from "../src/logger";
+import { type Booted, NO_POLL_MS, gitCoreHarness, lease, sleep } from "./support/git-core-harness";
 
 setLogLevel("error");
-
-/** A poll period no test here can wait out, for the tests whose claim is that
- *  something OTHER than the poll moved the view. */
-const POLL_OUT_OF_REACH_MS = 120_000;
 
 /** How long the scheduler must sit idle before a window may open on it. */
 const READS_QUIET_MS = 300;
 
-/** Every background read — edge, watcher event, poll — goes through the
- *  injected scheduler's `refresh`; the startup publish and user verbs read
- *  directly. */
-interface ReadLog {
-  priorities: GitJobPriority[];
-  inFlight: number;
-  lastActivityAt: number;
-}
-
-let root: string;
-let previousAbDir: string | undefined;
-let core: AgentCore | null;
-let scheduler: GitScheduler | null;
-
-beforeEach(() => {
-  previousAbDir = process.env.ANTGRID_DIR;
-  root = mkdtempSync(join(tmpdir(), "antgrid-git-fresh-"));
-  process.env.ANTGRID_DIR = join(root, "state");
-  writeFileSync(join(root, "antgrid.yaml"), "name: git-freshness\n");
-});
-
-// `shutdown()` drains in-flight `git` children, which under a loaded machine
-// can outlast Bun's 5s default hook budget.
-afterEach(async () => {
-  const dying = core;
-  const sched = scheduler;
-  const dir = root;
-  const restore = previousAbDir;
-  core = null;
-  scheduler = null;
-  if (restore === undefined) delete process.env.ANTGRID_DIR;
-  else process.env.ANTGRID_DIR = restore;
-  try {
-    await dying?.shutdown();
-  } finally {
-    // Injected, so the core leaves it alone at shutdown.
-    sched?.dispose();
-    // Windows releases a dead `git` child's handles on the tree a beat after
-    // the drain resolves, and rmSync meanwhile fails EBUSY.
-    for (let i = 0; i < 20; i++) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        break;
-      } catch {
-        await sleep(50);
-      }
-    }
-  }
-}, 30_000);
-
-async function git(args: string[]): Promise<void> {
-  const proc = Bun.spawn(["git", ...args], { cwd: root, stdout: "ignore", stderr: "pipe" });
-  const code = await proc.exited;
-  if (code !== 0) throw new Error(await new Response(proc.stderr).text());
-}
-
-async function gitOut(args: string[]): Promise<string> {
-  const proc = Bun.spawn(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(proc.stdout).text();
-  if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
-  return out.trim();
-}
-
-async function initRepo(): Promise<void> {
-  await git(["init"]);
-  await git(["config", "user.email", "test@antgrid.local"]);
-  await git(["config", "user.name", "Antgrid Test"]);
-  await git(["add", "."]);
-  await git(["commit", "-m", "initial"]);
-}
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function waitFor(
-  predicate: () => boolean,
-  what: string,
+const h = gitCoreHarness({
+  tempPrefix: "antgrid-git-fresh-",
+  layout: "state-inside-repo",
+  seed: { "antgrid.yaml": "name: git-freshness\n" },
   // Well under the 10s poll: passing on the poll's back would prove nothing.
-  timeoutMs = 4000,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await sleep(20);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-async function bootCore(
-  gitPollBaseMs?: number,
-): Promise<{ bus: MessageBus; sent: AbMessage[]; reads: ReadLog }> {
-  const reads: ReadLog = { priorities: [], inFlight: 0, lastActivityAt: Date.now() };
-  const sched = new GitScheduler();
-  const refresh = sched.refresh.bind(sched);
-  sched.refresh = (key, priority, job) => {
-    reads.priorities.push(priority);
-    reads.inFlight++;
-    reads.lastActivityAt = Date.now();
-    const done = () => {
-      reads.inFlight--;
-      reads.lastActivityAt = Date.now();
-    };
-    const work = refresh(key, priority, job);
-    void work.then(done, done);
-    return work;
-  };
-  scheduler = sched;
-  core = await buildAgentCore({
-    folder: root,
-    mode: "local",
-    gitScheduler: sched,
-    ...(gitPollBaseMs !== undefined ? { gitPollBaseMs } : {}),
-    identity: { deviceId: "agent", deviceName: "agent", createdAt: new Date().toISOString() },
-  });
-  const bus = new MessageBus();
-  const sent: AbMessage[] = [];
-  bus.subscribe({ deliver: (message) => sent.push(message) });
-  core.attachTransport(bus);
-  core.onHandshakeComplete();
-  await waitFor(() => sent.some((m) => m.type === "agent:status"), "agent:status");
-  return { bus, sent, reads };
-}
+  waitMs: 4000,
+  boot: { startupFrame: "agent:status" },
+});
+const { git, gitOut, initRepo, waitUntil, bootCore } = h;
 
 /** Waits until every background read the scheduler has accepted has run and
  *  published. Hiding a checkout cancels a debounced read that has not yet
  *  reached the scheduler, but one already queued or running there still runs
  *  and still sends, so a window opened before this would catch its frame. */
-async function settleReads(reads: ReadLog): Promise<void> {
-  await waitFor(
-    () => reads.inFlight === 0 && Date.now() - reads.lastActivityAt >= READS_QUIET_MS,
+async function settleReads(b: Booted): Promise<void> {
+  await waitUntil(
+    () => b.readsInFlight() === 0 && Date.now() - b.lastReadActivityAt() >= READS_QUIET_MS,
     "background git reads to settle",
     10_000,
   );
@@ -166,16 +47,6 @@ async function settleReads(reads: ReadLog): Promise<void> {
  *  it, and "the first git:status" then says nothing about whether it ran. */
 function startupReadLanded(sent: AbMessage[]): boolean {
   return sent.some((m) => m.type === "git:sync-state" && typeof m.head === "string");
-}
-
-/** The loopback owner declares which checkout it shows. `null` is the user
- *  navigating away from this project, which ends its lease. */
-function declareView(bus: MessageBus, checkoutId: string | null, gitTab: boolean): void {
-  bus.dispatchInbound(
-    createMessage("client:view-state", { checkoutId, gitTab }),
-    "control",
-    "loopback",
-  );
 }
 
 function lastGitStatus(sent: AbMessage[]) {
@@ -199,45 +70,47 @@ function syncStateAt(sent: AbMessage[], from: number, sha: string): boolean {
 
 test("a file the agent writes reaches git:status without waiting for the poll", async () => {
   await initRepo();
-  const { bus, sent, reads } = await bootCore(POLL_OUT_OF_REACH_MS);
-  await waitFor(() => startupReadLanded(sent), "the startup read");
+  const booted = await bootCore({ pollMs: NO_POLL_MS });
+  const { bus, sent, reads } = booted;
+  await waitUntil(() => startupReadLanded(sent), "the startup read");
   // The user is on this checkout while its agent works.
-  declareView(bus, "main", false);
+  lease(bus, "main", false);
   // The lease edge may itself read. Once that has landed, with the poll out of
   // reach and no Git tab (so no fetch), nothing in the background is due —
   // which leaves the worktree watcher as the only thing that can move the view.
-  await settleReads(reads);
+  await settleReads(booted);
   expect(gitStatusPaths(sent)).not.toContain("written-by-the-agent.ts");
-  const mark = reads.priorities.length;
+  const mark = reads.length;
 
-  writeFileSync(join(root, "written-by-the-agent.ts"), "export const x = 1;\n");
+  writeFileSync(join(h.repo, "written-by-the-agent.ts"), "export const x = 1;\n");
 
-  await waitFor(
+  await waitUntil(
     () => gitStatusPaths(sent).includes("written-by-the-agent.ts"),
     "the new file in git:status",
     10_000,
   );
   // Named, so a regression that routed the write through an edge instead of
   // the watcher's debounced read could not pass for this one.
-  expect(reads.priorities.slice(mark)).toContain("event");
+  expect(reads.slice(mark).map((r) => r.priority)).toContain("event");
 }, 30_000);
 
 test("a tree snapshot request answers with git status too", async () => {
   await initRepo();
-  const { bus, sent, reads } = await bootCore();
-  await waitFor(() => sent.some((m) => m.type === "git:status"), "the first git:status");
+  const booted = await bootCore();
+  const { bus, sent } = booted;
+  await waitUntil(() => sent.some((m) => m.type === "git:status"), "the first git:status");
 
-  declareView(bus, "main", true);
-  writeFileSync(join(root, "changed-while-away.ts"), "export const y = 2;\n");
-  await waitFor(
+  lease(bus, "main", true);
+  writeFileSync(join(h.repo, "changed-while-away.ts"), "export const y = 2;\n");
+  await waitUntil(
     () => gitStatusPaths(sent).includes("changed-while-away.ts"),
     "the new file in git:status",
   );
   // The user leaves. Then let every read the write already handed the
   // scheduler land, so what the request does below is the only thing left
   // that could move the status.
-  declareView(bus, null, false);
-  await settleReads(reads);
+  lease(bus, null, false);
+  await settleReads(booted);
 
   // Staging touches only `.git/`, and with nobody looking nothing re-reads a
   // checkout — so this is a change nothing pushes, and an app that reconnects
@@ -255,11 +128,11 @@ test("a tree snapshot request answers with git status too", async () => {
     "loopback",
   );
 
-  await waitFor(
+  await waitUntil(
     () => sent.some((m) => m.type === "file:tree:children"),
     "the root listing",
   );
-  await waitFor(
+  await waitUntil(
     () => stagedPaths(sent).includes("changed-while-away.ts"),
     "the staged file in git:status after the root request",
   );
@@ -269,9 +142,9 @@ test("a commit made outside the app reaches git:sync-state on the next refreshin
   await initRepo();
   // Written before the core boots, so its one startup read already lists it
   // and no lease is needed to get there.
-  writeFileSync(join(root, "committed-outside.ts"), "export const c = 1;\n");
-  const { bus, sent } = await bootCore(POLL_OUT_OF_REACH_MS);
-  await waitFor(
+  writeFileSync(join(h.repo, "committed-outside.ts"), "export const c = 1;\n");
+  const { bus, sent } = await bootCore({ pollMs: NO_POLL_MS });
+  await waitUntil(
     () => gitStatusPaths(sent).includes("committed-outside.ts"),
     "the untracked file in the startup git:status",
   );
@@ -297,8 +170,8 @@ test("a commit made outside the app reaches git:sync-state on the next refreshin
   // state into the cache and sent only `git:status`, so the new HEAD reached
   // neither the app nor the fingerprint every later send compared against —
   // the history and ahead count stayed on the old commit until Refresh.
-  await waitFor(() => syncStateAt(sent, mark, head), "git:sync-state at the new HEAD");
-  await waitFor(
+  await waitUntil(() => syncStateAt(sent, mark, head), "git:sync-state at the new HEAD");
+  await waitUntil(
     () =>
       sent.slice(mark).some((m) => m.type === "git:status")
       && !gitStatusPaths(sent).includes("committed-outside.ts"),
@@ -308,9 +181,9 @@ test("a commit made outside the app reaches git:sync-state on the next refreshin
 
 test("with the checkout on screen, a commit made outside reaches git:sync-state with no request", async () => {
   await initRepo();
-  const { bus, sent } = await bootCore(POLL_OUT_OF_REACH_MS);
-  await waitFor(() => sent.some((m) => m.type === "git:sync-state"), "the startup git:sync-state");
-  declareView(bus, "main", false);
+  const { bus, sent } = await bootCore({ pollMs: NO_POLL_MS });
+  await waitUntil(() => sent.some((m) => m.type === "git:sync-state"), "the startup git:sync-state");
+  lease(bus, "main", false);
   // The git-dir watcher is armed off its own `git rev-parse`, started beside
   // the startup read; this margin keeps the commit below from beating it.
   await sleep(500);
@@ -322,17 +195,18 @@ test("with the checkout on screen, a commit made outside reaches git:sync-state 
   await git(["commit", "--allow-empty", "-m", "from a terminal"]);
   const head = await gitOut(["rev-parse", "HEAD"]);
 
-  await waitFor(() => syncStateAt(sent, mark, head), "git:sync-state at the new HEAD");
+  await waitUntil(() => syncStateAt(sent, mark, head), "git:sync-state at the new HEAD");
 });
 
 test("a FAILED discard still refreshes the Git view", async () => {
-  writeFileSync(join(root, "tracked.ts"), "export const kept = 1;\n");
+  writeFileSync(join(h.repo, "tracked.ts"), "export const kept = 1;\n");
   await initRepo();
-  const { bus, sent, reads } = await bootCore();
-  await waitFor(() => sent.some((m) => m.type === "git:status"), "the first git:status");
+  const booted = await bootCore();
+  const { bus, sent } = booted;
+  await waitUntil(() => sent.some((m) => m.type === "git:status"), "the first git:status");
   // The user has the Git view up, which is what shows them the staged file
   // they are about to discard.
-  declareView(bus, "main", true);
+  lease(bus, "main", true);
 
   // Break the discard's LATER invocations while leaving `git status` healthy:
   // drop the blob `tracked.ts` would be restored from. That ordering is the
@@ -348,12 +222,12 @@ test("a FAILED discard still refreshes the Git view", async () => {
   // config was put back — a 250ms debounce racing a `git config` spawn, which
   // under load lost and left the 10s poll as the only trigger.
   const blob = await gitOut(["rev-parse", "HEAD:tracked.ts"]);
-  rmSync(join(root, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+  rmSync(join(h.repo, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
 
-  writeFileSync(join(root, "staged.ts"), "export const z = 3;\n");
+  writeFileSync(join(h.repo, "staged.ts"), "export const z = 3;\n");
   await git(["add", "staged.ts"]);
-  rmSync(join(root, "tracked.ts"), { force: true });
-  await waitFor(() => stagedPaths(sent).includes("staged.ts"), "the staged file");
+  rmSync(join(h.repo, "tracked.ts"), { force: true });
+  await waitUntil(() => stagedPaths(sent).includes("staged.ts"), "the staged file");
 
   // The git-dir watcher sees the reset's index write, so with the lease still
   // held a watcher-driven read could stand in for the handler's own refresh.
@@ -361,13 +235,13 @@ test("a FAILED discard still refreshes the Git view", async () => {
   // not one the scheduler already holds: a queued read that only starts after
   // the reset would report it exactly as the handler's refresh does. Settling
   // leaves the handler as the only thing that can re-read this checkout.
-  declareView(bus, null, false);
-  await settleReads(reads);
+  lease(bus, null, false);
+  await settleReads(booted);
   const before = sent.filter((m) => m.type === "git:status").length;
 
   bus.dispatchInbound(
     createMessage("git:discard", {
-      projectId: core!.projectId,
+      projectId: h.core.projectId,
       files: ["staged.ts", "tracked.ts"],
       includeStaged: true,
     }),
@@ -375,13 +249,13 @@ test("a FAILED discard still refreshes the Git view", async () => {
     "loopback",
   );
 
-  await waitFor(
+  await waitUntil(
     () => sent.some((m) => m.type === "git:discard-result" && m.success === false),
     "the failed discard result",
   );
   // Content-checked as well as counted, so a stray refresh cannot stand in for
   // the one that carries the reset.
-  await waitFor(
+  await waitUntil(
     () =>
       sent.filter((m) => m.type === "git:status").length > before &&
       !stagedPaths(sent).includes("staged.ts"),

@@ -67,7 +67,7 @@ import { startApiServer, type ApiServerHandle } from "./api-server";
 import { resolveSchedulerCaller, type SchedulerCallerDeps } from "./scheduler-caller";
 import { SchedulerRefusal, type SchedulerForAgent } from "./scheduler/agent";
 import { MemoryError } from "antgrid-memory";
-import { MemoryRequestMessage } from "./protocol";
+import { ClientViewStateMessage, MemoryRequestMessage } from "./protocol";
 import { chatMemoryGuidance, memoryFailure, resolveMemoryCaller, type MemoryCallerDeps, type MemoryForAgent, type MemoryForApp } from "./memory";
 import { MessageBus, clientKeyOf, type Channel, type ClientKey, type InboundSource } from "./message-bus";
 import { resolveAbDir } from "./antgrid-dir";
@@ -134,6 +134,11 @@ type CheckoutAgentSpec = {
   workingDir?: string;
 };
 
+interface PublishGitOptions {
+  forceStatus?: boolean;
+  sync?: boolean;
+}
+
 /** All filesystem-sensitive state for one checkout. Repository-wide session,
  * handler and structured-agent coordinators intentionally live outside it. */
 interface CheckoutRuntime {
@@ -155,12 +160,11 @@ interface CheckoutRuntime {
    * remote — a probe here would be one network round trip per checkout every
    * 10s on the backstop poll alone. */
   cachedGitSync: GitSyncState;
-  /** Full serializations of the two caches above, recomputed once wherever
+  /** One serialization of the two caches above, recomputed wherever
    *  [refreshGitStatus] applies a winning ticket: its "did this read move
    *  anything" answer, which steps the poll ladder. Never what decides a send
    *  — see [publishGitState]. */
-  gitFilesFingerprint: string;
-  gitSyncFingerprint: string;
+  gitReadFingerprint: string;
   gitBranchInterval: ReturnType<typeof setInterval> | null;
   /** Backoff state for [gitBranchInterval]'s backstop poll — see
    *  git-poll-cadence.ts. A skipped tick spawns nothing, so slowing the poll
@@ -655,17 +659,11 @@ export interface BuildAgentCoreOptions {
    *  per repository across every warm core. Absent (a bare core in tests)
    *  means this core makes its own. */
   gitScheduler?: GitScheduler;
-  /** Period of the background fetch while a Git tab is on screen. Test seam;
-   *  production callers omit it. */
-  gitFetchPeriodMs?: number;
   /** How long a relay client may stay attached without declaring a
    *  `client:view-state` before it is taken for an app that predates it — see
    *  [visibleCheckouts]. Test seam; production callers omit it. */
   legacyLeaseGraceMs?: number;
 }
-
-/** Matches VS Code's `git.autofetchPeriod` default. */
-const GIT_FETCH_PERIOD_MS = 180_000;
 
 /** A current app declares its lease as the first thing it sends on a stream
  *  (re)open; this is far past that, and short enough that an older app's
@@ -689,10 +687,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   const interactive = !!process.stdin.isTTY;
 
   const gitPollBaseMs = opts.gitPollBaseMs ?? GIT_POLL_BASE_MS;
-  const gitFetchPeriodMs = opts.gitFetchPeriodMs ?? GIT_FETCH_PERIOD_MS;
   const legacyLeaseGraceMs = opts.legacyLeaseGraceMs ?? LEGACY_LEASE_GRACE_MS;
   const ownsGitScheduler = !opts.gitScheduler;
-  const gitScheduler = opts.gitScheduler ?? new GitScheduler({ fetchIntervalMs: gitFetchPeriodMs });
+  const gitScheduler = opts.gitScheduler ?? new GitScheduler();
 
   // Load config (or run interactive bootstrap if none found)
   let config: AbConfig;
@@ -1068,6 +1065,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     timer.unref?.();
     legacyGraceTimers.set(client, timer);
   }
+  function forgetClientDeclarations(client: ClientKey): void {
+    focusedSessionByClient.delete(client);
+    if (focusPausedByClient.delete(client)) recomputeFocusPaused();
+    pausedFocusByClient.delete(client);
+    viewLeaseByClient.delete(client);
+    forgetLegacyClient(client);
+  }
   function forgetLegacyClient(client: ClientKey): void {
     const timer = legacyGraceTimers.get(client);
     if (timer) clearTimeout(timer);
@@ -1105,8 +1109,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       cachedGitBranch: null,
       cachedGitFiles: [],
       cachedGitSync: EMPTY_SYNC_STATE,
-      gitFilesFingerprint: JSON.stringify([]),
-      gitSyncFingerprint: JSON.stringify(EMPTY_SYNC_STATE),
+      gitReadFingerprint: JSON.stringify([[], EMPTY_SYNC_STATE]),
       gitBranchInterval: null,
       gitPoll: createGitPollCadence(),
       gitFetchInterval: null,
@@ -1738,11 +1741,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     // which can land before setupServices has started the runtimes — the lease
     // must still be on record when they start.
     if (msg.type === "client:view-state") {
-      // parseMessageFast never ran the schema, so its bounds are checked here.
-      const checkoutId = msg.checkoutId;
-      if (checkoutId !== null && (typeof checkoutId !== "string" || checkoutId.length > 256)) return;
-      if (typeof msg.gitTab !== "boolean") return;
-      viewLeaseByClient.set(client, { checkoutId, gitTab: msg.gitTab });
+      // parseMessageFast never ran the schema.
+      const lease = ClientViewStateMessage.safeParse(msg);
+      if (!lease.success) return;
+      viewLeaseByClient.set(client, { checkoutId: lease.data.checkoutId, gitTab: lease.data.gitTab });
       forgetLegacyClient(client);
       syncGitVisibility();
       return;
@@ -1794,18 +1796,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // doubted status is usually byte-identical to the cached one — which
         // the bus's dedup drops before any subscriber, leaving a
         // pull-to-refresh with no answer and no way to ever get one.
-        trackGitRefresh(
-          runtime,
-          (async () => {
-            resetGitPollCadence(runtime.gitPoll);
-            await refreshGitStatus(runtime);
-            sendGitStatus(runtime, true);
-            // After the forced send, so its `git:status` is the identical frame
-            // the bus drops; what it adds is the sync half and the status
-            // block, so the answer is the whole picture.
-            publishGitState(runtime);
-          })().catch(() => {}),
-        );
+        trackGitRefresh(runtime, refreshAndPublish(runtime, { forceStatus: true }).catch(() => {}));
         return;
       }
       // file:tree:children:request. `paths` may be anything the wire sends —
@@ -3319,19 +3310,16 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     if (ticket < runtime.gitStatusApplied) return false;
     runtime.gitStatusApplied = ticket;
     runtime.gitReadAt = Date.now();
-    const filesPrint = JSON.stringify(files);
-    const syncPrint = JSON.stringify(sync);
+    const fingerprint = JSON.stringify([files, sync]);
     // `agent:status` has always carried the literal "HEAD" for a detached
     // checkout — what `rev-parse --abbrev-ref HEAD` answers there.
     const branch = sync.branch ?? (sync.head ? "HEAD" : null);
-    const changed = filesPrint !== runtime.gitFilesFingerprint
-      || syncPrint !== runtime.gitSyncFingerprint
+    const changed = fingerprint !== runtime.gitReadFingerprint
       || branch !== runtime.cachedGitBranch;
     runtime.cachedGitFiles = files;
     runtime.cachedGitSync = sync;
     runtime.cachedGitBranch = branch;
-    runtime.gitFilesFingerprint = filesPrint;
-    runtime.gitSyncFingerprint = syncPrint;
+    runtime.gitReadFingerprint = fingerprint;
     if (runtime.gitFetchAwaitingRead) {
       runtime.gitFetchAwaitingRead = false;
       requestBackgroundFetch(runtime);
@@ -3345,11 +3333,17 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  gate it on "did the READ change" — a read whose answer was cached without
    *  being sent then compares equal forever, and the app shows a stale list
    *  until the user presses Refresh. Only `agent:status`, which carries far
-   *  more than git, is gated, and on what was SENT ([publishedGitBlock]). */
-  function publishGitState(runtime: CheckoutRuntime): void {
+   *  more than git, is gated, and on what was SENT ([publishedGitBlock]).
+   *  [forceStatus] is for a client that doubts what it holds: its doubted copy
+   *  is usually byte-identical, and the dedup would leave it unanswered.
+   *  [sync] false leaves the sync half to a caller that sends its own. */
+  function publishGitState(
+    runtime: CheckoutRuntime,
+    { forceStatus = false, sync = true }: PublishGitOptions = {},
+  ): void {
     if (gitBlockOf(runtime) !== runtime.publishedGitBlock) sendStatus(runtime);
-    sendGitStatus(runtime);
-    sendGitSyncState(runtime, runtime.cachedGitSync);
+    sendGitStatus(runtime, forceStatus);
+    if (sync) sendGitSyncState(runtime, runtime.cachedGitSync);
   }
 
   function gitBlockOf(runtime: CheckoutRuntime): string {
@@ -3359,10 +3353,30 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
 
   /** A read a user verb or a client's request is waiting on: straight to git,
    *  never queued behind background work in [gitScheduler]. */
-  async function refreshAndPublish(runtime: CheckoutRuntime): Promise<void> {
+  async function refreshAndPublish(runtime: CheckoutRuntime, publish?: PublishGitOptions): Promise<void> {
     resetGitPollCadence(runtime.gitPoll);
     await refreshGitStatus(runtime);
-    publishGitState(runtime);
+    publishGitState(runtime, publish);
+  }
+
+  /** The watcher, then the first read published so the bus CACHES it for
+   *  replay — a welcome-replay that already carries the counts keeps a
+   *  reconnect from showing a synced branch for one round trip — then the
+   *  visibility edge. The edge comes after the read: a lease already on record
+   *  would otherwise read the checkout a second time, concurrently with this
+   *  one. Tracked, not merely awaited: the read spawns `git` children holding
+   *  the checkout as their cwd, and [awaitGitRefreshes] is what teardown waits
+   *  on before `git worktree remove` runs. */
+  function startGitRuntime(runtime: CheckoutRuntime): Promise<void> {
+    trackGitRefresh(runtime, startGitTracking(runtime));
+    const first = (async () => {
+      await refreshGitStatus(runtime);
+      if (runtime.disposed) return;
+      publishGitState(runtime);
+      applyGitVisibility(runtime);
+    })();
+    trackGitRefresh(runtime, first);
+    return first;
   }
 
   /** A background read, through the host's scheduler: one concurrency budget
@@ -3404,7 +3418,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     }
     for (const client of legacyClients) {
       if (focusPausedByClient.get(client) === true) continue;
-      if (focusedSessionByClient.has(client) || pausedFocusByClient.has(client)) continue;
+      if (focusedSessionByClient.has(client)) continue;
       add("main", false);
     }
     return out;
@@ -3452,7 +3466,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     }
     const wantFetch = shown && visible.get(id) === true;
     if (wantFetch && !runtime.gitFetchInterval) {
-      runtime.gitFetchInterval = setInterval(() => requestBackgroundFetch(runtime), gitFetchPeriodMs);
+      runtime.gitFetchInterval = setInterval(() => requestBackgroundFetch(runtime), gitScheduler.fetchIntervalMs);
       if (!runtime.gitFetchAwaitingRead) requestBackgroundFetch(runtime);
     } else if (!wantFetch && runtime.gitFetchInterval) {
       clearInterval(runtime.gitFetchInterval);
@@ -3494,7 +3508,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     // calls back here once it has them.
     if (!sync.tracked || !sync.remote || !sync.remoteBranch || !dirs) return;
     void gitScheduler.requestFetch({
-      repoKey: dirs.commonDir,
       commonDir: dirs.commonDir,
       // The project's own checkout, never an isolated one: a fetch is the
       // longest-lived git child there is, and one cwd'd inside an isolated
@@ -3832,10 +3845,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     projectId: string,
     probeRemote: boolean,
   ) {
-    resetGitPollCadence(runtime.gitPoll);
-    await refreshGitStatus(runtime);
-    if (gitBlockOf(runtime) !== runtime.publishedGitBlock) sendStatus(runtime);
-    sendGitStatus(runtime);
+    await refreshAndPublish(runtime, { sync: false });
     const state = runtime.cachedGitSync;
     // Forced on every arm: this verb IS the app's hydrator, re-fired on every
     // (re)establish, and `git:sync-state` is a replay type — so for an idle
@@ -4192,21 +4202,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     });
 
     if (!runtime.servicesDeferred) startCheckoutServices(runtime);
-    trackGitRefresh(runtime, startGitTracking(runtime));
-    const refreshed = refreshGitStatus(runtime);
-    // Tracked, not merely awaited: the read spawns `git` children holding the
-    // checkout as their cwd, and `awaitGitRefreshes` is what teardown waits on
-    // before `git worktree remove` runs.
-    trackGitRefresh(runtime, refreshed);
-    await refreshed;
-    if (runtime.disposed) return;
-    // Published once here so the bus CACHES it for replay: the app asks on
-    // every (re)establish, but a welcome-replay that already carries the counts
-    // is what keeps a reconnect from showing a synced branch for one round
-    // trip. Besides each handshake's resync, the one read a warm checkout
-    // spends without anyone looking at it.
-    publishGitState(runtime);
-    applyGitVisibility(runtime);
+    // Besides each handshake's resync, the one read a warm checkout spends
+    // without anyone looking at it.
+    await startGitRuntime(runtime);
   }
 
   /** One service whose launch throws (a command Windows cannot carry, a binary
@@ -5015,18 +5013,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     // re-send when it lands.
     sendStatus();
     sendGitStatus();
-    // Published once here so the bus CACHES it for replay — see the matching
-    // comment in [startCheckoutRuntime].
-    trackGitRefresh(mainRuntime, startGitTracking(mainRuntime));
-    // The visibility edge after the read, as [startCheckoutRuntime] does: a
-    // lease already on record would otherwise read main a second time,
-    // concurrently with this one.
-    trackGitRefresh(
-      mainRuntime,
-      refreshAndPublish(mainRuntime)
-        .catch(() => {})
-        .then(() => applyGitVisibility(mainRuntime)),
-    );
+    void startGitRuntime(mainRuntime).catch(() => {});
 
     const fw = new FileWatcher(
       project,
@@ -5867,17 +5854,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // spending git — a reconnecting app re-declares all of them itself.
         // Per swept key, not just [client]: the "relay" sweep stands for every
         // device that went with the socket.
-        focusedSessionByClient.delete(key);
-        if (focusPausedByClient.delete(key)) recomputeFocusPaused();
-        pausedFocusByClient.delete(key);
-        viewLeaseByClient.delete(key);
-        forgetLegacyClient(key);
+        forgetClientDeclarations(key);
       }
-      focusedSessionByClient.delete(client);
-      if (focusPausedByClient.delete(client)) recomputeFocusPaused();
-      pausedFocusByClient.delete(client);
-      viewLeaseByClient.delete(client);
-      forgetLegacyClient(client);
+      forgetClientDeclarations(client);
       syncGitVisibility();
       // A dropped connection retires every attachment it held (see
       // `TerminalViewerConnection.close`) rather than leaving them to time out

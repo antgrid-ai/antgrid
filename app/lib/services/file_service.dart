@@ -1321,13 +1321,9 @@ class FileService {
     _pendingLogSkip = null;
     _historyLatch?.settle();
     _historyLatch = null;
-    final reloadOwed = _headReloadOwed;
+    if (msg.error != null && _payOwedHeadReload()) return;
     _headReloadOwed = false;
     if (msg.error != null) {
-      if (reloadOwed) {
-        _reloadHistoryForHead();
-        return;
-      }
       _setState(
         _state.copyWith(
           git: _state.git.copyWith(
@@ -2084,6 +2080,15 @@ class FileService {
     loadHistory(limit: min(max(historyPageSize, loaded), _maxLogPage));
   }
 
+  /// Pays the reload [_reloadHistoryForHead] left to a first page that then
+  /// failed or timed out instead of landing. Returns whether there was one.
+  bool _payOwedHeadReload() {
+    if (!_headReloadOwed) return false;
+    _headReloadOwed = false;
+    _reloadHistoryForHead();
+    return true;
+  }
+
   /// History tab: fetch the next page, appending to what is already loaded.
   /// No-op while a page is already loading or none remain — the scroll
   /// listener that drives this has no other way to avoid firing repeatedly
@@ -2122,11 +2127,7 @@ class FileService {
         if (_disposed || _historyLatch != latch) return;
         _historyLatch = null;
         _pendingLogSkip = null;
-        if (_headReloadOwed) {
-          _headReloadOwed = false;
-          _reloadHistoryForHead();
-          return;
-        }
+        if (_payOwedHeadReload()) return;
         _setState(
           _state.copyWith(
             git: _state.git.copyWith(

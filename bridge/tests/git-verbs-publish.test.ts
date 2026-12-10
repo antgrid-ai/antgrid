@@ -9,181 +9,50 @@
 // the bus, so an outside change is also what guarantees there is a new frame
 // to see. The last two tests cover the other half: a visible checkout whose
 // HEAD moves under it, with no verb at all, must still re-send its branch.
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
-import { buildAgentCore, type AgentCore } from "../src/agent-core";
-import { MessageBus } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
-import { GitScheduler, normalizeRepoKey, type GitJobPriority } from "../src/git-scheduler";
 import { setLogLevel } from "../src/logger";
+import {
+  type Booted,
+  DELIVERY_MS,
+  NO_POLL_MS,
+  SETTLE_MS,
+  gitCoreHarness,
+  lease,
+  readsOf,
+  send,
+  sleep,
+} from "./support/git-core-harness";
 
 setLogLevel("error");
 
-/** Nothing here may be delivered by the poll. */
-const NO_POLL_MS = 120_000;
-
-/** How long "it arrives" may take with several suites sharing the machine. */
-const DELIVERY_MS = 10_000;
-
-/** Lets in-flight reads and their watcher echoes finish before a window. */
-const SETTLE_MS = 600;
-
-interface ReadRequest {
-  key: string;
-  priority: GitJobPriority;
-}
-
-let root: string;
-let repo: string;
-let origin: string;
-let stateDir: string;
-let previousAbDir: string | undefined;
-let core: AgentCore | null;
-let scheduler: GitScheduler | null;
-
-beforeEach(() => {
-  previousAbDir = process.env.ANTGRID_DIR;
-  root = mkdtempSync(join(tmpdir(), "antgrid-verbs-publish-"));
-  // State lives beside the repository, not in it: its writes would otherwise
-  // be worktree changes of the checkout under test.
-  repo = join(root, "repo");
-  origin = join(root, "origin.git");
-  stateDir = join(root, "state");
-  mkdirSync(repo);
-  mkdirSync(origin);
-  process.env.ANTGRID_DIR = stateDir;
-  writeFileSync(join(repo, "antgrid.yaml"), "name: verbs-publish\nagent:\n  tool: claude-code\n");
-  writeFileSync(join(repo, "tracked.txt"), "one\n");
+const h = gitCoreHarness({
+  tempPrefix: "antgrid-verbs-publish-",
+  layout: "repo-beside-state",
+  seed: { "antgrid.yaml": "name: verbs-publish\nagent:\n  tool: claude-code\n", "tracked.txt": "one\n" },
+  waitMs: DELIVERY_MS,
+  // Nothing here may be delivered by the poll.
+  boot: { pollMs: NO_POLL_MS },
 });
-
-// `shutdown()` drains in-flight `git` children, far outside Bun's 5s default
-// hook budget on Windows; and the temp repo can stay EBUSY for a moment after.
-afterEach(async () => {
-  const dying = core;
-  const sched = scheduler;
-  const dir = root;
-  core = null;
-  scheduler = null;
-  if (previousAbDir === undefined) delete process.env.ANTGRID_DIR;
-  else process.env.ANTGRID_DIR = previousAbDir;
-  try {
-    await dying?.shutdown();
-  } finally {
-    // Injected, so the core leaves it alone at shutdown.
-    sched?.dispose();
-    for (let i = 0; i < 20; i++) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        break;
-      } catch {
-        await sleep(50);
-      }
-    }
-  }
-}, 30_000);
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function git(args: string[], cwd = repo): Promise<void> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
-  const code = await proc.exited;
-  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${await new Response(proc.stderr).text()}`);
-}
-
-async function gitOut(args: string[], cwd = repo): Promise<string> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(proc.stdout).text();
-  if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
-  return out.trim();
-}
-
-/** A repository on `trunk` tracking a bare `origin`, in sync with it. */
-async function initTrackedRepo(): Promise<void> {
-  await git(["init", "--bare"], origin);
-  await git(["init"]);
-  await git(["config", "user.email", "test@antgrid.local"]);
-  await git(["config", "user.name", "Antgrid Test"]);
-  await git(["add", "."]);
-  await git(["commit", "-m", "initial"]);
-  await git(["branch", "-M", "trunk"]);
-  await git(["remote", "add", "origin", origin]);
-  await git(["push", "-u", "origin", "trunk"]);
-}
+const { git, gitOut, initTrackedRepo, waitUntil } = h;
 
 /** Commits [name] alone from outside the core and answers the new HEAD.
  *  Pathspec'd, so whatever else is staged stays staged. */
-async function commitOutside(name: string, cwd = repo): Promise<string> {
+async function commitOutside(name: string, cwd = h.repo): Promise<string> {
   writeFileSync(join(cwd, name), `${name} ${crypto.randomUUID()}\n`);
   await git(["add", name], cwd);
   await git(["commit", "-m", name, "--", name], cwd);
   return gitOut(["rev-parse", "HEAD"], cwd);
 }
 
-async function waitUntil(predicate: () => boolean, what: string, timeoutMs = DELIVERY_MS): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await sleep(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-interface Booted {
-  bus: MessageBus;
-  sent: AbMessage[];
-  reads: ReadRequest[];
-  mainKey: string;
-}
-
-/** Boots a core whose every background read is logged: edge, event and poll
- *  reads all go through the scheduler's `refresh`, and only the startup
- *  publish, a resync and a user verb read directly. */
+/** Boots past the startup publish — the one read a hidden checkout gets on its
+ *  own — then lets the watchers arm, so every later window comes after it. */
 async function bootCore(): Promise<Booted> {
-  const reads: ReadRequest[] = [];
-  const sched = new GitScheduler();
-  const refresh = sched.refresh.bind(sched);
-  sched.refresh = (key, priority, job) => {
-    reads.push({ key: normalizeRepoKey(key), priority });
-    return refresh(key, priority, job);
-  };
-  scheduler = sched;
-  core = await buildAgentCore({
-    folder: repo,
-    mode: "local",
-    worktreeSessionsSupported: true,
-    gitPollBaseMs: NO_POLL_MS,
-    gitScheduler: sched,
-    identity: { deviceId: "agent", deviceName: "agent", createdAt: new Date().toISOString() },
-  });
-  const bus = new MessageBus();
-  const sent: AbMessage[] = [];
-  bus.subscribe({ deliver: (message) => sent.push(message) });
-  core.attachTransport(bus);
-  core.onHandshakeComplete();
-  // The startup publish — the one read a hidden checkout gets on its own.
-  // Waiting on its sync half (sent last), then letting the watchers arm, puts
-  // every later window after it.
-  const head = await gitOut(["rev-parse", "HEAD"]);
-  await waitUntil(
-    () => sent.some((m) => m.type === "git:sync-state" && m.checkoutId === "main" && m.head === head),
-    "the startup git:sync-state",
-  );
+  const b = await h.bootCore();
   await sleep(SETTLE_MS);
-  return { bus, sent, reads, mainKey: normalizeRepoKey(repo) };
-}
-
-function send(bus: MessageBus, msg: AbMessage): void {
-  bus.dispatchInbound(msg, "control", "loopback");
-}
-
-function lease(bus: MessageBus, checkoutId: string | null): void {
-  send(bus, createMessage("client:view-state", { checkoutId, gitTab: false }));
-}
-
-function readsOf(reads: ReadRequest[], key: string, from = 0): ReadRequest[] {
-  return reads.slice(from).filter((r) => r.key === key);
+  return b;
 }
 
 type SyncState = Extract<AbMessage, { type: "git:sync-state" }>;
@@ -209,7 +78,7 @@ const lists = (m: GitStatus, prefix: string) => m.files.some((f) => f.path.start
  *  frame that later lists [name] is then the verb's read and nothing else's. */
 async function writeWithheld(b: Booted, name: string): Promise<void> {
   const mark = b.sent.length;
-  writeFileSync(join(repo, name), "x\n");
+  writeFileSync(join(h.repo, name), "x\n");
   await sleep(SETTLE_MS);
   expect(gitStatuses(b.sent, mark).some((m) => lists(m, name))).toBe(false);
 }
@@ -239,7 +108,7 @@ async function expectPublished(
 
 function verb<T extends AbMessage["type"]>(b: Booted, type: T, fields: Record<string, unknown>): number {
   const mark = b.sent.length;
-  send(b.bus, createMessage(type as any, { projectId: core!.projectId, checkoutId: "main", ...fields } as any));
+  send(b.bus, createMessage(type as any, { projectId: h.core.projectId, checkoutId: "main", ...fields } as any));
   return mark;
 }
 
@@ -249,7 +118,7 @@ test("git:stage, git:unstage and git:commit each publish the checkout's fresh pi
 
   // Stage: HEAD moved from outside too, so only a read after the stage can
   // carry both the staged file and the new head.
-  writeFileSync(join(repo, "to-stage.txt"), "x\n");
+  writeFileSync(join(h.repo, "to-stage.txt"), "x\n");
   let head = await commitOutside("outside-1.txt");
   await writeWithheld(b, "pending-stage.txt");
   let readMark = b.reads.length;
@@ -324,8 +193,8 @@ test("git:checkout publishes the new branch in agent:status and git:sync-state w
 
 test("git:sync push zeroes ahead and pull moves the head, both published while hidden", async () => {
   await initTrackedRepo();
-  const other = join(root, "other");
-  await git(["clone", "--branch", "trunk", origin, other], root);
+  const other = join(h.root, "other");
+  await git(["clone", "--branch", "trunk", h.origin, other], h.root);
   await git(["config", "user.email", "other@antgrid.local"], other);
   await git(["config", "user.name", "Other Clone"], other);
   const b = await bootCore();
@@ -341,7 +210,7 @@ test("git:sync push zeroes ahead and pull moves the head, both published while h
     "the push result",
   );
   expect(b.sent.slice(mark).find((m) => m.type === "git:sync-result")).toMatchObject({ success: true, branch: "trunk" });
-  expect(await gitOut(["rev-parse", "trunk"], origin)).toBe(head);
+  expect(await gitOut(["rev-parse", "trunk"], h.origin)).toBe(head);
   await expectPublished(b, mark, readMark, "pending-push.txt", { head, ahead: 0, behind: 0, hasUpstream: true }, "push");
 
   // Make the push's ahead=0 something a read had to earn: one more outside
@@ -396,7 +265,7 @@ test("a reconnect's resync publishes what moved while the checkout was hidden", 
   const mark = b.sent.length;
   // A second handshake on a core whose services are up is a reconnect: it
   // runs `resyncState`, not a fresh setup.
-  core!.onHandshakeComplete();
+  h.core.onHandshakeComplete();
   await expectPublished(b, mark, readMark, "pending-resync.txt", { head, ahead: 1 }, "resync");
   // And the replay of what was cached goes out first, forced past the dedup,
   // so a client that has nothing gets something before the read lands.

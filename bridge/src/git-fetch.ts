@@ -16,10 +16,12 @@
 // afterwards.
 
 import { readdirSync, statSync, unlinkSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { classifySyncFailure, type GitSyncFailureKind } from "./git-sync";
 import { spawnGit } from "./git-spawn";
 import { logger } from "./logger";
+import { killChildTree } from "./terminal-session";
+import { repositoryKey } from "./worktrees/checkout-owner";
 
 const log = logger.child({ component: "git-fetch" });
 
@@ -88,25 +90,6 @@ function listTmpPacks(commonDir: string): string[] {
   }
 }
 
-async function killTree(proc: { pid: number; kill(): void }): Promise<void> {
-  if (process.platform === "win32") {
-    try {
-      const tk = Bun.spawn(["taskkill", "/T", "/F", "/PID", String(proc.pid)], {
-        stdout: "ignore",
-        stderr: "ignore",
-      });
-      await tk.exited;
-    } catch {
-      // Fall through to the plain kill.
-    }
-  }
-  try {
-    proc.kill();
-  } catch {
-    // Already gone.
-  }
-}
-
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -159,8 +142,6 @@ export async function runFetch(opts: FetchRunOptions): Promise<FetchRunResult> {
 
   let stderrTail = "";
   let killed: "stall" | "cap" | null = null;
-  let stallTimer: ReturnType<typeof setTimeout> | undefined;
-  let capTimer: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
   let onKill: () => void = () => undefined;
   const killRequested = new Promise<void>((r) => { onKill = r; });
@@ -170,15 +151,13 @@ export async function runFetch(opts: FetchRunOptions): Promise<FetchRunResult> {
     killed = why;
     onKill();
   };
+  const stallTimer = setTimeout(() => requestKill("stall"), stallMs);
+  const capTimer = setTimeout(() => requestKill("cap"), capMs);
+  // Pipes drain after the exit, and a chunk read then must not re-arm a timer
+  // nothing will clear.
   const armStall = () => {
-    // Pipes drain after the exit, and a chunk read then must not arm a timer
-    // nothing will clear.
-    if (finished) return;
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(() => requestKill("stall"), stallMs);
+    if (!finished) stallTimer.refresh();
   };
-  armStall();
-  capTimer = setTimeout(() => requestKill("cap"), capMs);
 
   const decoder = new TextDecoder();
   const pump = async (stream: ReadableStream<Uint8Array>, keep: boolean) => {
@@ -209,7 +188,7 @@ export async function runFetch(opts: FetchRunOptions): Promise<FetchRunResult> {
 
   if (exitCode === null) {
     log.warn({ cwd: opts.cwd, remote: opts.remote, killed }, "fetch killed");
-    await killTree(proc);
+    await killChildTree(proc);
     await Promise.race([exited, sleep(KILL_GRACE_MS)]);
     exitCode = 124;
   }
@@ -261,19 +240,12 @@ export async function sweepStaleTmpPacks(
 
 const sweptAt = new Map<string, number>();
 
-/** One spelling per repository: case-folded on Windows, where two spellings of
- *  one path name the same directory. */
-export function normalizeRepoPath(p: string): string {
-  const r = resolve(p);
-  return process.platform === "win32" ? r.toLowerCase() : r;
-}
-
 /** The age sweep at most once per repo per [STALE_TMP_PACK_MS]; other calls
  *  cost nothing. Repeated rather than once per process: a host runs for weeks,
  *  and a pack a kill orphaned that could not be unlinked then (a scanner
  *  holding it) is only ever collected here. */
 export async function sweepStaleTmpPacksOnce(commonDir: string): Promise<number> {
-  const key = normalizeRepoPath(commonDir);
+  const key = repositoryKey(commonDir);
   const last = sweptAt.get(key);
   if (last !== undefined && Date.now() - last < STALE_TMP_PACK_MS) return 0;
   sweptAt.set(key, Date.now());

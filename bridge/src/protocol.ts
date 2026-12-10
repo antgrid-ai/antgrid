@@ -2083,7 +2083,7 @@ const ClientFocusStateMessage = BaseMessage.extend({
  *  is next shown.
  *  Deliberately NOT CheckoutScoped: it may name no checkout, and must not
  *  prepare a runtime or be refused as UNKNOWN_CHECKOUT. */
-const ClientViewStateMessage = BaseMessage.extend({
+export const ClientViewStateMessage = BaseMessage.extend({
   type: z.literal("client:view-state"),
   checkoutId: z.string().max(256).nullable(),
   gitTab: z.boolean(),

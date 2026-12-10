@@ -4,8 +4,9 @@
 // time, and a due-ness ledger keyed by (repo, remote, branch) rather than by
 // checkout.
 
-import { normalizeRepoPath, runFetch as defaultRunFetch, sweepStaleTmpPacksOnce } from "./git-fetch";
+import { runFetch as defaultRunFetch, sweepStaleTmpPacksOnce, type FetchRunResult } from "./git-fetch";
 import { logger } from "./logger";
+import { repositoryKey } from "./worktrees/checkout-owner";
 
 const log = logger.child({ component: "git-scheduler" });
 
@@ -25,7 +26,6 @@ export interface GitSchedulerOptions {
 }
 
 export interface FetchRequest {
-  repoKey: string;
   commonDir: string;
   cwd: string;
   remote: string;
@@ -62,8 +62,6 @@ const PERMANENT_KINDS = new Set(["auth", "no-remote", "ambiguous-remote"]);
 // "unknown", but it is just as permanent.
 const MISSING_REF = /couldn't find remote ref/i;
 
-export const normalizeRepoKey = normalizeRepoPath;
-
 /** The branch a "couldn't find remote ref" failure names, as requested. */
 function missingRefBranch(stderr: string, branches: string[]): string | null {
   const m = /couldn't find remote ref (\S+)/i.exec(stderr);
@@ -77,7 +75,8 @@ export class GitScheduler {
 
   private readonly maxRefreshes: number;
   private readonly maxFetches: number;
-  private readonly fetchIntervalMs: number;
+  /** Also the period of each core's fetch timer, so the two cannot disagree. */
+  readonly fetchIntervalMs: number;
   private readonly backoffBaseMs: number;
   private readonly backoffCapMs: number;
   private readonly now: () => number;
@@ -85,11 +84,9 @@ export class GitScheduler {
 
   private seq = 0;
   private disposed = false;
-  private refreshesRunning = 0;
   private readonly queued = new Map<string, RefreshEntry>();
   private readonly runningKeys = new Set<string>();
 
-  private fetchesRunning = 0;
   private readonly pendingFetches: PendingFetch[] = [];
   private readonly fetchingRepos = new Set<string>();
   private fetchPumpScheduled = false;
@@ -123,7 +120,8 @@ export class GitScheduler {
   }
 
   private pumpRefreshes(): void {
-    while (!this.disposed && this.refreshesRunning < this.maxRefreshes) {
+    // A key never runs twice at once, so the running set is the running count.
+    while (!this.disposed && this.runningKeys.size < this.maxRefreshes) {
       let best: RefreshEntry | null = null;
       for (const e of this.queued.values()) {
         if (this.runningKeys.has(e.key)) continue;
@@ -142,7 +140,6 @@ export class GitScheduler {
   }
 
   private startRefresh(e: RefreshEntry): void {
-    this.refreshesRunning++;
     this.runningKeys.add(e.key);
     this.stats.refreshesRun++;
     void (async () => {
@@ -151,7 +148,6 @@ export class GitScheduler {
       } catch (err) {
         log.warn({ key: e.key, err: String(err) }, "refresh job failed");
       } finally {
-        this.refreshesRunning--;
         this.runningKeys.delete(e.key);
         e.resolve();
         this.pumpRefreshes();
@@ -164,7 +160,7 @@ export class GitScheduler {
     opts: { force?: boolean } = {},
   ): Promise<{ ran: boolean; ok: boolean }> {
     if (this.disposed) return Promise.resolve({ ran: false, ok: false });
-    const repoKey = normalizeRepoKey(req.repoKey);
+    const repoKey = repositoryKey(req.commonDir);
     return new Promise((resolveFn) => {
       this.pendingFetches.push({
         req, repoKey, force: opts.force === true, resolve: resolveFn,
@@ -218,7 +214,8 @@ export class GitScheduler {
         }
       }
       if (due.length === 0) continue;
-      if (this.fetchesRunning >= this.maxFetches) continue;
+      // One fetch per repo, so the fetching set is the running count.
+      if (this.fetchingRepos.size >= this.maxFetches) continue;
       const remote = due[0].req.remote;
       const batch = due.filter((p) => p.req.remote === remote);
       for (const p of batch) this.removePending(p);
@@ -232,37 +229,32 @@ export class GitScheduler {
   }
 
   private startFetch(repoKey: string, remote: string, batch: PendingFetch[]): void {
-    this.fetchesRunning++;
     this.fetchingRepos.add(repoKey);
     const branches = [...new Set(batch.map((p) => p.req.branch))];
     const first = batch[0].req;
     void (async () => {
-      let ok = false;
-      let failureKind: string | null = null;
-      let stderr = "";
+      let res: Pick<FetchRunResult, "ok" | "failureKind" | "stderr"> = {
+        ok: false, failureKind: null, stderr: "",
+      };
       const startedAt = this.now();
       try {
         await sweepStaleTmpPacksOnce(first.commonDir);
         this.stats.fetchesRun++;
-        const res = await this.runFetch({
+        res = await this.runFetch({
           cwd: first.cwd, commonDir: first.commonDir, remote, branches,
         });
-        ok = res.ok;
-        failureKind = res.failureKind;
-        stderr = res.stderr;
       } catch (err) {
         log.warn({ repoKey, err: String(err) }, "fetch threw");
       }
-      this.fetchesRunning--;
       this.fetchingRepos.delete(repoKey);
       // One missing ref aborts the whole `git fetch` and updates nothing, so
       // a batch is only as good as its worst branch: a merged PR's deleted
       // upstream would otherwise hold every branch fetched beside it on the
       // permanent backoff. The named branch takes the failure alone and the
       // rest go straight back in the queue.
-      const missing = !ok && branches.length > 1 ? missingRefBranch(stderr, branches) : null;
+      const missing = !res.ok && branches.length > 1 ? missingRefBranch(res.stderr, branches) : null;
       if (missing !== null) {
-        this.record(repoKey, remote, [missing], false, failureKind, stderr, startedAt);
+        this.record(repoKey, remote, [missing], res, startedAt);
         for (const p of batch) {
           if (p.req.branch === missing) p.resolve({ ran: true, ok: false });
           else if (this.disposed) p.resolve({ ran: false, ok: false });
@@ -271,9 +263,9 @@ export class GitScheduler {
         this.pumpFetches();
         return;
       }
-      this.record(repoKey, remote, branches, ok, failureKind, stderr, startedAt);
-      for (const p of batch) p.resolve({ ran: true, ok });
-      if (ok) this.notifyFetched(repoKey);
+      this.record(repoKey, remote, branches, res, startedAt);
+      for (const p of batch) p.resolve({ ran: true, ok: res.ok });
+      if (res.ok) this.notifyFetched(repoKey);
       this.pumpFetches();
     })();
   }
@@ -282,9 +274,7 @@ export class GitScheduler {
     repoKey: string,
     remote: string,
     branches: string[],
-    ok: boolean,
-    failureKind: string | null,
-    stderr: string,
+    { ok, failureKind, stderr }: Pick<FetchRunResult, "ok" | "failureKind" | "stderr">,
     startedAt: number,
   ): void {
     const t = this.now();
@@ -309,7 +299,7 @@ export class GitScheduler {
   }
 
   onFetched(repoKey: string, cb: () => void): () => void {
-    const key = normalizeRepoKey(repoKey);
+    const key = repositoryKey(repoKey);
     let set = this.fetchedListeners.get(key);
     if (!set) {
       set = new Set();
@@ -332,11 +322,6 @@ export class GitScheduler {
         log.warn({ repoKey, err: String(err) }, "onFetched listener threw");
       }
     }
-  }
-
-  lastFetchedAt(repoKey: string, remote: string, branch: string): number | null {
-    return this.ledger.get(this.ledgerKey(normalizeRepoKey(repoKey), remote, branch))
-      ?.lastSuccessAt ?? null;
   }
 
   dispose(): void {

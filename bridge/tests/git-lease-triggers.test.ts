@@ -5,235 +5,46 @@
 // edge, event and poll read, its `requestFetch` to log what the core asks for,
 // and its `runFetch` is a fake, so no fetch ever reaches a network or writes
 // `FETCH_HEAD` (which the git-dir watcher would report on its own).
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
-import { buildAgentCore, type AgentCore } from "../src/agent-core";
-import { MessageBus } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
-import { CheckoutStore } from "../src/worktrees/checkout-store";
-import {
-  GitScheduler,
-  normalizeRepoKey,
-  type FetchRequest,
-  type GitJobPriority,
-  type GitSchedulerOptions,
-} from "../src/git-scheduler";
+import { repositoryKey } from "../src/worktrees/checkout-owner";
 import { GitDirWatcher } from "../src/git-dir-watcher";
-import type { FetchRunOptions, FetchRunResult } from "../src/git-fetch";
+import type { FetchRunResult } from "../src/git-fetch";
 import { StructuredAgentManager } from "../src/structured/structured-manager";
 import { setLogLevel } from "../src/logger";
+import {
+  BASE_MS,
+  DELIVERY_MS,
+  NO_POLL_MS,
+  type ReadRequest,
+  SETTLE_MS,
+  gitCoreHarness,
+  lastSync,
+  lease,
+  phone,
+  readsOf,
+  send,
+  sleep,
+} from "./support/git-core-harness";
 
 setLogLevel("error");
 
-/** Base poll period for tests that want the poll live. */
-const BASE_MS = 250;
-
-/** Poll period for tests where the poll must never be what delivers: a read
- *  then has to come from the trigger under test, and the lease edge's age test
- *  always reads the last read as fresh. */
-const NO_POLL_MS = 120_000;
-
-/** Lets in-flight reads and their watcher echoes finish before a window. */
-const SETTLE_MS = 600;
-
-/** For "it arrives" waits, which claim nothing about timing: other suites
- *  spawning git on the same machine can hold a read up for seconds. */
-const DELIVERY_MS = 10_000;
-
-type Client = { source: "loopback" } | { source: "relay"; peerId: string };
-const LOOPBACK: Client = { source: "loopback" };
-const phone = (peerId: string): Client => ({ source: "relay", peerId });
-
 const FETCH_OK: FetchRunResult = { ok: true, exitCode: 0, killed: null, stderr: "", failureKind: null };
 
-interface ReadRequest {
-  key: string;
-  priority: GitJobPriority;
-}
-
-let root: string;
-let repo: string;
-let stateDir: string;
-let previousAbDir: string | undefined;
-let core: AgentCore | null;
-let scheduler: GitScheduler | null;
-const restores: Array<() => void> = [];
-
-beforeEach(() => {
-  previousAbDir = process.env.ANTGRID_DIR;
-  root = mkdtempSync(join(tmpdir(), "antgrid-lease-triggers-"));
-  // State lives beside the repository, not in it: its writes would otherwise
-  // be worktree changes of the checkout under test.
-  repo = join(root, "repo");
-  stateDir = join(root, "state");
-  mkdirSync(repo);
-  process.env.ANTGRID_DIR = stateDir;
-  writeFileSync(join(repo, "antgrid.yaml"), "name: lease-triggers\nagent:\n  tool: claude-code\n");
-  writeFileSync(join(repo, "tracked.txt"), "one\n");
+const h = gitCoreHarness({
+  tempPrefix: "antgrid-lease-triggers-",
+  layout: "repo-beside-state",
+  seed: { "antgrid.yaml": "name: lease-triggers\nagent:\n  tool: claude-code\n", "tracked.txt": "one\n" },
+  waitMs: DELIVERY_MS,
+  boot: { pollMs: BASE_MS, runFetch: async () => FETCH_OK },
 });
-
-// `shutdown()` drains in-flight `git` children, far outside Bun's 5s default
-// hook budget on Windows.
-afterEach(async () => {
-  const dying = core;
-  const sched = scheduler;
-  const dir = root;
-  core = null;
-  scheduler = null;
-  while (restores.length) restores.pop()!();
-  if (previousAbDir === undefined) delete process.env.ANTGRID_DIR;
-  else process.env.ANTGRID_DIR = previousAbDir;
-  try {
-    await dying?.shutdown();
-  } finally {
-    // Injected, so the core leaves it alone at shutdown.
-    sched?.dispose();
-    for (let i = 0; i < 20; i++) {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-        break;
-      } catch {
-        await sleep(50);
-      }
-    }
-  }
-}, 30_000);
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function git(args: string[], cwd = repo): Promise<void> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
-  const code = await proc.exited;
-  if (code !== 0) throw new Error(`git ${args.join(" ")}: ${await new Response(proc.stderr).text()}`);
-}
-
-async function gitOut(args: string[], cwd = repo): Promise<string> {
-  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
-  const out = await new Response(proc.stdout).text();
-  if ((await proc.exited) !== 0) throw new Error(await new Response(proc.stderr).text());
-  return out.trim();
-}
-
-async function initRepo(): Promise<void> {
-  await git(["init"]);
-  await git(["config", "user.email", "test@antgrid.local"]);
-  await git(["config", "user.name", "Antgrid Test"]);
-  await git(["add", "."]);
-  await git(["commit", "-m", "initial"]);
-}
-
-/** Puts main on `trunk`, tracking a local bare `origin`. */
-async function initTrackedRepo(): Promise<void> {
-  const origin = join(root, "origin.git");
-  mkdirSync(origin);
-  await git(["init", "--bare"], origin);
-  await initRepo();
-  await git(["branch", "-M", "trunk"]);
-  await git(["remote", "add", "origin", origin]);
-  await git(["push", "-u", "origin", "trunk"]);
-}
+const { git, gitOut, initRepo, initTrackedRepo, waitUntil, bootCore, createIsolatedSession } = h;
 
 /** The repository's common dir, resolved the way git reports it. */
-async function commonDirOf(cwd = repo): Promise<string> {
+async function commonDirOf(cwd = h.repo): Promise<string> {
   return resolve(cwd, await gitOut(["rev-parse", "--git-common-dir"], cwd));
-}
-
-async function waitUntil(predicate: () => boolean, what: string, timeoutMs = DELIVERY_MS): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await sleep(10);
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
-
-interface Booted {
-  bus: MessageBus;
-  sent: AbMessage[];
-  reads: ReadRequest[];
-  /** Every fetch the core asked the scheduler for, due or not. */
-  fetchRequests: FetchRequest[];
-  /** Every fetch the scheduler actually ran. */
-  fetchRuns: FetchRunOptions[];
-  sched: GitScheduler;
-  mainKey: string;
-}
-
-async function bootCore(opts: {
-  pollMs?: number;
-  fetchMs?: number;
-  /** The fake fetch; answers success at once unless given. */
-  runFetch?: (o: FetchRunOptions) => Promise<FetchRunResult>;
-  /** Frames the app sends before the core has started its runtimes. */
-  beforeHandshake?: (bus: MessageBus) => void;
-} = {}): Promise<Booted> {
-  const reads: ReadRequest[] = [];
-  const fetchRequests: FetchRequest[] = [];
-  const fetchRuns: FetchRunOptions[] = [];
-  const schedOpts: GitSchedulerOptions = {
-    runFetch: async (o) => {
-      fetchRuns.push(o);
-      return opts.runFetch ? opts.runFetch(o) : FETCH_OK;
-    },
-  };
-  if (opts.fetchMs !== undefined) schedOpts.fetchIntervalMs = opts.fetchMs;
-  const sched = new GitScheduler(schedOpts);
-  const refresh = sched.refresh.bind(sched);
-  sched.refresh = (key, priority, job) => {
-    reads.push({ key: normalizeRepoKey(key), priority });
-    return refresh(key, priority, job);
-  };
-  const requestFetch = sched.requestFetch.bind(sched);
-  sched.requestFetch = (req, o) => {
-    fetchRequests.push(req);
-    return requestFetch(req, o);
-  };
-  scheduler = sched;
-  core = await buildAgentCore({
-    folder: repo,
-    mode: "local",
-    worktreeSessionsSupported: true,
-    gitPollBaseMs: opts.pollMs ?? BASE_MS,
-    ...(opts.fetchMs !== undefined ? { gitFetchPeriodMs: opts.fetchMs } : {}),
-    gitScheduler: sched,
-    identity: { deviceId: "agent", deviceName: "agent", createdAt: new Date().toISOString() },
-  });
-  const bus = new MessageBus();
-  const sent: AbMessage[] = [];
-  bus.subscribe({ deliver: (message) => sent.push(message) });
-  core.attachTransport(bus);
-  opts.beforeHandshake?.(bus);
-  core.onHandshakeComplete();
-  // The startup publish; waiting on its sync half (sent last) puts every
-  // later window after it.
-  const head = await gitOut(["rev-parse", "HEAD"]);
-  await waitUntil(
-    () => sent.some((m) => m.type === "git:sync-state" && m.checkoutId === "main" && m.head === head),
-    "the startup git:sync-state",
-  );
-  return { bus, sent, reads, fetchRequests, fetchRuns, sched, mainKey: normalizeRepoKey(repo) };
-}
-
-function send(bus: MessageBus, msg: AbMessage, client: Client = LOOPBACK): void {
-  bus.dispatchInbound(msg, "control", client.source, client.source === "relay" ? client.peerId : undefined);
-}
-
-function lease(bus: MessageBus, checkoutId: string | null, gitTab = false, client: Client = LOOPBACK): void {
-  send(bus, createMessage("client:view-state", { checkoutId, gitTab }), client);
-}
-
-function readsOf(reads: ReadRequest[], key: string, from = 0, priority?: GitJobPriority): ReadRequest[] {
-  return reads.slice(from).filter((r) => r.key === key && (priority === undefined || r.priority === priority));
-}
-
-function lastSync(sent: AbMessage[], checkoutId: string) {
-  for (let i = sent.length - 1; i >= 0; i--) {
-    const m = sent[i]!;
-    if (m.type === "git:sync-state" && m.checkoutId === checkoutId) return m;
-  }
-  return undefined;
 }
 
 /** Waits out in-flight reads, then fails if [key] is read inside a quiet
@@ -245,43 +56,10 @@ async function expectQuiet(reads: ReadRequest[], key: string): Promise<void> {
   expect(readsOf(reads, key, mark)).toEqual([]);
 }
 
-interface Isolated {
-  sessionId: string;
-  checkoutId: string;
-  key: string;
-  path: string;
-}
-
-async function createIsolatedSession(
-  bus: MessageBus,
-  sent: AbMessage[],
-  mode: "terminal" | "chat" = "terminal",
-): Promise<Isolated> {
-  const requestId = crypto.randomUUID();
-  send(bus, createMessage("session:create", { requestId, name: "Isolated", isolation: "worktree", mode }));
-  await waitUntil(
-    () => sent.some((m) => m.type === "session:result" && m.requestId === requestId),
-    "the session:create result",
-    20_000,
-  );
-  const result = sent.find((m) => m.type === "session:result" && m.requestId === requestId);
-  if (result?.type !== "session:result" || !result.ok || !result.session) {
-    throw new Error(`session:create failed: ${JSON.stringify(result)}`);
-  }
-  const checkoutId = result.session.checkoutId;
-  const checkout = await new CheckoutStore(core!.abDir, core!.projectId).get(checkoutId);
-  if (!checkout) throw new Error("checkout metadata missing");
-  await waitUntil(
-    () => sent.some((m) => m.type === "git:sync-state" && m.checkoutId === checkoutId),
-    "the isolated checkout's startup git:sync-state",
-  );
-  return { sessionId: result.session.id, checkoutId, key: normalizeRepoKey(checkout.path), path: checkout.path };
-}
-
 test("a chat turn end, a hook turn_interrupted and a terminal exit each read the isolated checkout they belong to", async () => {
   await initRepo();
   const { bus, sent, reads, mainKey } = await bootCore({ pollMs: NO_POLL_MS });
-  const iso = await createIsolatedSession(bus, sent, "chat");
+  const iso = await createIsolatedSession(bus, sent, { mode: "chat" });
 
   // Admits a real run on the chat slot without a provider backend, and hands
   // over the manager whose outbound funnel the core taps for turn frames.
@@ -294,7 +72,7 @@ test("a chat turn end, a hook turn_interrupted and a terminal exit each read the
       return "ready";
     } as StructuredAgentManager["startChat"],
   );
-  restores.push(() => start.mockRestore());
+  h.onTeardown(() => start.mockRestore());
   send(bus, createMessage("session:start", { requestId: crypto.randomUUID(), sessionId: iso.sessionId }));
   await waitUntil(() => runId !== undefined && manager !== undefined, "the chat run to start");
 
@@ -315,7 +93,7 @@ test("a chat turn end, a hook turn_interrupted and a terminal exit each read the
   // The same terminal-mode hooks post for a chat spawn; the git read is
   // settled ahead of the guard that drops them for the Handler.
   await expectQuiet(reads, iso.key);
-  const port = Number(readFileSync(join(stateDir, "api.port"), "utf8").trim());
+  const port = Number(readFileSync(join(h.stateDir, "api.port"), "utf8").trim());
   mark = reads.length;
   const res = await fetch(`http://127.0.0.1:${port}/handler-event`, {
     method: "POST",
@@ -406,7 +184,7 @@ test("main and a tracked isolated checkout fetch from the main checkout, batched
   await waitUntil(() => lastSync(sent, iso.checkoutId)?.hasUpstream === true, "the isolated branch's upstream");
 
   void sched.requestFetch(
-    { repoKey: commonDir, commonDir, cwd: commonDir, remote: "origin", branch: "blocker" },
+    { commonDir, cwd: commonDir, remote: "origin", branch: "blocker" },
     { force: true },
   );
   await waitUntil(() => fetchRuns.length === 1, "the blocking fetch to start");
@@ -421,9 +199,9 @@ test("main and a tracked isolated checkout fetch from the main checkout, batched
     // A fetch cwd'd inside a worktree blocks its `git worktree remove` on
     // Windows for as long as the fetch runs; the main checkout is also where a
     // relative remote URL resolves from, which the common dir is not.
-    expect(normalizeRepoKey(req.cwd)).toBe(normalizeRepoKey(repo));
-    expect(normalizeRepoKey(req.cwd)).not.toBe(iso.key);
-    expect(normalizeRepoKey(req.repoKey)).toBe(normalizeRepoKey(commonDir));
+    expect(repositoryKey(req.cwd)).toBe(repositoryKey(h.repo));
+    expect(repositoryKey(req.cwd)).not.toBe(iso.key);
+    expect(repositoryKey(req.commonDir)).toBe(repositoryKey(commonDir));
     expect(req.remote).toBe("origin");
   }
 
@@ -433,7 +211,7 @@ test("main and a tracked isolated checkout fetch from the main checkout, batched
   expect(fetchRuns.length).toBe(2);
   const batched = fetchRuns[1]!;
   expect([...batched.branches].sort()).toEqual(["trunk", isoBranch].sort());
-  expect(normalizeRepoKey(batched.cwd)).toBe(normalizeRepoKey(repo));
+  expect(repositoryKey(batched.cwd)).toBe(repositoryKey(h.repo));
 }, 60_000);
 
 test("a Git tab leased before the first read fetches once that read lands", async () => {
@@ -449,7 +227,7 @@ test("a Git tab leased before the first read fetches once that read lands", asyn
   });
   await waitUntil(() => fetchRuns.length > 0, "the fetch the first read was holding");
   expect(fetchRuns[0]!.branches).toEqual(["trunk"]);
-  expect(normalizeRepoKey(fetchRuns[0]!.cwd)).toBe(normalizeRepoKey(repo));
+  expect(repositoryKey(fetchRuns[0]!.cwd)).toBe(repositoryKey(h.repo));
 }, 60_000);
 
 test("a deleted isolated checkout leaves no git-dir watcher or fetch listener behind", async () => {
@@ -469,11 +247,11 @@ test("a deleted isolated checkout leaves no git-dir watcher or fetch listener be
     watchersStopped.add(this);
     return origStop.call(this);
   };
-  restores.push(() => {
+  h.onTeardown(() => {
     proto.start = origStart;
     proto.stop = origStop;
   });
-  const gitDirOf = (w: GitDirWatcher) => normalizeRepoKey((w as unknown as { dirs: { gitDir: string } }).dirs.gitDir);
+  const gitDirOf = (w: GitDirWatcher) => repositoryKey((w as unknown as { dirs: { gitDir: string } }).dirs.gitDir);
 
   await initRepo();
   const { bus, sent, reads, sched, mainKey } = await bootCore({ pollMs: NO_POLL_MS });
@@ -482,7 +260,7 @@ test("a deleted isolated checkout leaves no git-dir watcher or fetch listener be
   const onFetched = sched.onFetched.bind(sched);
   sched.onFetched = (repoKey, cb) => {
     const entry = { disposed: false };
-    if (normalizeRepoKey(repoKey) === normalizeRepoKey(commonDir)) listeners.push(entry);
+    if (repositoryKey(repoKey) === repositoryKey(commonDir)) listeners.push(entry);
     const stop = onFetched(repoKey, cb);
     return () => {
       entry.disposed = true;
@@ -492,13 +270,13 @@ test("a deleted isolated checkout leaves no git-dir watcher or fetch listener be
   // Main subscribed while booting, before the wrapper; only what comes after
   // it is logged.
   const iso = await createIsolatedSession(bus, sent);
-  const isoGitDir = normalizeRepoKey(resolve(iso.path, await gitOut(["rev-parse", "--git-dir"], iso.path)));
+  const isoGitDir = repositoryKey(resolve(iso.path, await gitOut(["rev-parse", "--git-dir"], iso.path)));
   await waitUntil(() => listeners.length === 1, "the isolated checkout's fetch listener");
   await waitUntil(() => watchersStarted.some((w) => gitDirOf(w) === isoGitDir), "the isolated checkout's git-dir watcher");
   const isoWatcher = watchersStarted.find((w) => gitDirOf(w) === isoGitDir)!;
 
   const fetched = () => sched.requestFetch(
-    { repoKey: commonDir, commonDir, cwd: commonDir, remote: "origin", branch: "trunk" },
+    { commonDir, cwd: commonDir, remote: "origin", branch: "trunk" },
     { force: true },
   );
 
