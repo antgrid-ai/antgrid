@@ -3206,6 +3206,20 @@ void main() {
       );
     });
 
+    testWidgets('seats attach between the summary and send', (tester) async {
+      await mount(tester);
+      final attach = find.byKey(const Key('new-session-attach-button'));
+      final send = find.byKey(const Key('new-session-send-button'));
+      expect(
+        tester.getTopRight(summary).dx,
+        lessThanOrEqualTo(tester.getTopLeft(attach).dx),
+      );
+      expect(
+        tester.getTopRight(attach).dx,
+        lessThanOrEqualTo(tester.getTopLeft(send).dx),
+      );
+    });
+
     testWidgets('opens a sheet holding every choice and reaches Session '
         'settings from it', (tester) async {
       await mount(tester);

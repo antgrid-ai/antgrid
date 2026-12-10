@@ -1357,8 +1357,8 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     );
   }
 
-  /// The compact bottom row: attach, the summary (or, while a start runs, its
-  /// phase line — a cold remote start is watched on a phone), and send.
+  /// The compact bottom row: the summary (or, while a start runs, its phase
+  /// line — a cold remote start is watched on a phone), attach, and send.
   Widget _compactRow({
     required CarbonThemeData t,
     required NewSessionStartProgress? progress,
@@ -1385,15 +1385,6 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
         padding: const EdgeInsets.all(_rowInset),
         child: Row(
           children: [
-            if (!demo && !starting) ...[
-              CarbonButton.iconOnly(
-                key: const Key('new-session-attach-button'),
-                icon: const CarbonIcon(CarbonIcons.attachment),
-                semanticLabel: 'Attach files',
-                onPressed: _pickFiles,
-              ),
-              gap,
-            ],
             Expanded(
               child: progress == null
                   ? _WhereSummaryButton(
@@ -1415,6 +1406,15 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                     ),
             ),
             gap,
+            if (!demo && !starting) ...[
+              CarbonButton.iconOnly(
+                key: const Key('new-session-attach-button'),
+                icon: const CarbonIcon(CarbonIcons.attachment),
+                semanticLabel: 'Attach files',
+                onPressed: _pickFiles,
+              ),
+              gap,
+            ],
             _sendKey(
               stop: progress != null && progress.isCancellable,
               labelled: false,
