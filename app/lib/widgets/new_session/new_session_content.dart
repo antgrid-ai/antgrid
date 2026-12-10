@@ -210,6 +210,7 @@ class NewSessionContent extends ConsumerWidget {
             children: [
               const NewSessionRemoteStatus(),
               NewSessionComposer(
+                compact: true,
                 onOpenFolder: () => _addProject(context, ref),
               ),
             ],

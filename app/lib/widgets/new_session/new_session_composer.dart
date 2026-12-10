@@ -27,6 +27,7 @@ import '../../util/ab_log.dart';
 import '../../util/detached.dart';
 import '../ab_status_helpers.dart'
     show agentsCheckingCopy, agentsUnlistedCopy, sessionRefusalCopy;
+import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
@@ -318,9 +319,15 @@ class NewSessionComposer extends ConsumerStatefulWidget {
     this.submit = startNewSession,
     this.pickFiles,
     this.readClipboardFiles,
+    this.compact = false,
   });
 
   final VoidCallback onOpenFolder;
+
+  /// Phone layout: the prompt leads and every other choice collapses into one
+  /// summary line that opens a sheet, because the where line and the toolbar
+  /// together would otherwise bury the prompt under pickers on a narrow screen.
+  final bool compact;
 
   /// Injectable seams for the native file dialog and the system clipboard;
   /// production callers leave them null.
@@ -888,26 +895,17 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
             ),
           );
 
-    return _AttachDropZone(
-      enabled: !starting && filesByGesture,
-      onFiles: _addFiles,
-      child: CarbonComposerFrame(
-      focusNode: _promptFocus,
-      // The Custom agent's prompt cannot take input, so the frame offers none.
-      enabled: !isCustom,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Where line: the session's target stated as a sentence. Every label
-          // is data of unbounded width, so [planWhereLine] decides what gives:
-          // the worktree toggle sheds its word, then the machine, branch and
-          // project ellipsize in that order. When even their floors do not fit
-          // the sentence folds at "from"; it folds on width alone so the
-          // composer never changes height as labels load. Phones fold too:
-          // folded, each row seats only two pickers, so every label stays
-          // readable where one line could only cut them to a letter.
-          DecoratedBox(
+    // Where line: the session's target stated as a sentence. Every label
+    // is data of unbounded width, so [planWhereLine] decides what gives:
+    // the worktree toggle sheds its word, then the machine, branch and
+    // project ellipsize in that order. When even their floors do not fit
+    // the sentence folds at "from"; it folds on width alone so the
+    // composer never changes height as labels load. Narrow windows fold too:
+    // folded, each row seats only two pickers, so every label stays
+    // readable where one line could only cut them to a letter.
+    final whereLine = widget.compact
+        ? const SizedBox.shrink()
+        : DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -1029,16 +1027,16 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                 },
               ),
             ),
-          ),
-          // Advisory about the branch named on the line above. It explains
-          // that line, not the prompt; it is absent (zero height) in every
-          // state but a stale base. Inset to the chips' glyph column, as the
-          // prompt below is.
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: _textInset),
-            child: BranchRemoteAdvisory(),
-          ),
-          Padding(
+          );
+    // Advisory about the branch the session starts from. It explains the
+    // where line (or, compact, the summary), not the prompt; it is absent
+    // (zero height) in every state but a stale base. Inset to the chips'
+    // glyph column, as the prompt is.
+    const advisory = Padding(
+      padding: EdgeInsets.symmetric(horizontal: _textInset),
+      child: BranchRemoteAdvisory(),
+    );
+    final promptBlock = Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(
               _textInset,
               CarbonSpacing.spacing04,
@@ -1088,8 +1086,8 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                 attachSlot,
               ],
             ),
-          ),
-          DecoratedBox(
+          );
+    final toolbar = DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
                 top: BorderSide(
@@ -1155,18 +1153,6 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                                   2 +
                               glyph >=
                           _attachLabelledWidth(context, t);
-                  final sendSwap = (
-                    stop: progress != null && progress.isCancellable,
-                    labelled: labelledSend,
-                  );
-                  // A swap remounts the key, which drops the focus it held;
-                  // build still sees the old tree, so this is the one moment
-                  // that knows whether focus has to be handed to the new key.
-                  if (sendSwap != _sendSwap) {
-                    final hadFocus = _sendSlotFocus.hasFocus;
-                    _sendSwap = sendSwap;
-                    if (hadFocus) _restoreSendFocusAfterFrame();
-                  }
                   final slot = KeyedSubtree(
                     key: const Key('new-session-trailing-slot'),
                     child: _SlotFade(
@@ -1279,53 +1265,183 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                                 ),
                         ),
                       if (!slotVisible) gap,
-                      // Stop is the same key in the same slot, so the send
-                      // affordance keeps its test key across both; the outer
-                      // key is what tells the two variants apart.
-                      Focus(
-                        focusNode: _sendSlotFocus,
-                        canRequestFocus: false,
-                        skipTraversal: true,
-                        child: sendSwap.stop
-                            ? KeyedSubtree(
-                                key: const Key('new-session-stop-button'),
-                                child: CarbonComposerStopKey(
-                                  buttonKey: const Key(
-                                    'new-session-send-button',
-                                  ),
-                                  label: labelledSend ? 'Stop' : null,
-                                  semanticLabel: 'Stop starting session',
-                                  onPressed: () => ref
-                                      .read(
-                                        newSessionStartProgressProvider
-                                            .notifier,
-                                      )
-                                      .requestCancel(),
-                                ),
-                              )
-                            : CarbonComposerSendKey(
-                                buttonKey: const Key('new-session-send-button'),
-                                label: labelledSend ? 'Start' : null,
-                                semanticLabel: 'Start session',
-                                busy: starting,
-                                // Kept live while busy so the key keeps its
-                                // primary fill — working, not off; `busy`
-                                // swallows the press.
-                                onPressed: canSend
-                                    ? _onSendPressed
-                                    : (starting ? _noop : null),
-                              ),
+                      _sendKey(
+                        stop: progress != null && progress.isCancellable,
+                        labelled: labelledSend,
+                        starting: starting,
+                        canSend: canSend,
                       ),
                     ],
                   );
                 },
               ),
             ),
-          ),
-        ],
-      ),
+          );
+    final compactRow = widget.compact
+        ? _compactRow(
+            t: t,
+            progress: progress,
+            starting: starting,
+            canSend: canSend,
+            demo: demo,
+            projectLabel: projectLabel,
+            machineLabel: machineLabel,
+            branchLabel: target == null ? null : branchLabel,
+            isolated: isolated && target != null,
+            supportsChat: supportsChat,
+          )
+        : const SizedBox.shrink();
+
+    return _AttachDropZone(
+      enabled: !starting && filesByGesture,
+      onFiles: _addFiles,
+      child: CarbonComposerFrame(
+        focusNode: _promptFocus,
+        // The Custom agent's prompt cannot take input, so the frame offers none.
+        enabled: !isCustom,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: widget.compact
+              ? [promptBlock, advisory, compactRow]
+              : [whereLine, advisory, promptBlock, toolbar],
+        ),
       ),
     );
+  }
+
+  /// Stop is the same key in the same slot, so the send affordance keeps its
+  /// test key across both; the outer key is what tells the two variants apart.
+  Widget _sendKey({
+    required bool stop,
+    required bool labelled,
+    required bool starting,
+    required bool canSend,
+  }) {
+    final swap = (stop: stop, labelled: labelled);
+    // A swap remounts the key, which drops the focus it held; build still
+    // sees the old tree, so this is the one moment that knows whether focus
+    // has to be handed to the new key.
+    if (swap != _sendSwap) {
+      final hadFocus = _sendSlotFocus.hasFocus;
+      _sendSwap = swap;
+      if (hadFocus) _restoreSendFocusAfterFrame();
+    }
+    return Focus(
+      focusNode: _sendSlotFocus,
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: stop
+          ? KeyedSubtree(
+              key: const Key('new-session-stop-button'),
+              child: CarbonComposerStopKey(
+                buttonKey: const Key('new-session-send-button'),
+                label: labelled ? 'Stop' : null,
+                semanticLabel: 'Stop starting session',
+                onPressed: () => ref
+                    .read(newSessionStartProgressProvider.notifier)
+                    .requestCancel(),
+              ),
+            )
+          : CarbonComposerSendKey(
+              buttonKey: const Key('new-session-send-button'),
+              label: labelled ? 'Start' : null,
+              semanticLabel: 'Start session',
+              busy: starting,
+              // Kept live while busy so the key keeps its primary fill —
+              // working, not off; `busy` swallows the press.
+              onPressed: canSend
+                  ? _onSendPressed
+                  : (starting ? _noop : null),
+            ),
+    );
+  }
+
+  /// The compact bottom row: attach, the summary (or, while a start runs, its
+  /// phase line — a cold remote start is watched on a phone), and send.
+  Widget _compactRow({
+    required CarbonThemeData t,
+    required NewSessionStartProgress? progress,
+    required bool starting,
+    required bool canSend,
+    required bool demo,
+    required String projectLabel,
+    required String machineLabel,
+    required String? branchLabel,
+    required bool isolated,
+    required bool? supportsChat,
+  }) {
+    const gap = SizedBox(width: CarbonSpacing.spacing03);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(
+            color: t.borderSubtle(1),
+            width: CarbonBorders.hairline,
+          ),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(_rowInset),
+        child: Row(
+          children: [
+            if (!demo && !starting) ...[
+              CarbonButton.iconOnly(
+                key: const Key('new-session-attach-button'),
+                icon: const CarbonIcon(CarbonIcons.attachment),
+                semanticLabel: 'Attach files',
+                onPressed: _pickFiles,
+              ),
+              gap,
+            ],
+            Expanded(
+              child: progress == null
+                  ? _WhereSummaryButton(
+                      projectLabel: projectLabel,
+                      machineLabel: machineLabel,
+                      branchLabel: branchLabel,
+                      isolated: isolated,
+                      supportsChat: supportsChat,
+                      onPressed: _openSessionSheet,
+                    )
+                  : Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        start: CarbonSpacing.spacing03,
+                      ),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: _StatusLine(label: phaseLabel(progress)),
+                      ),
+                    ),
+            ),
+            gap,
+            _sendKey(
+              stop: progress != null && progress.isCancellable,
+              labelled: false,
+              starting: starting,
+              canSend: canSend,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _openSessionSheet() {
+    detached('new-session', 'open session sheet', () async {
+      await showCarbonModal<void>(
+        context,
+        presentation: const CarbonBottomSheetPresentation(),
+        builder: (_) => _SessionSheet(
+          onOpenFolder: widget.onOpenFolder,
+          // The sheet's own context is gone once it pops, so the settings
+          // modal opens from the composer's.
+          onOpenSettings: () {
+            if (mounted) _openSessionSettings();
+          },
+        ),
+      );
+    });
   }
 
   void _restoreSendFocusAfterFrame() {
@@ -1355,6 +1471,235 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
 }
 
 void _noop() {}
+
+/// The compact composer's one line for every choice but the prompt. It is a
+/// button, not text with pickers in it, so a phone gets one full-height target
+/// where the where line would have seated six small ones.
+///
+/// It reads the agent and mode providers itself so the control plane's
+/// heartbeat-driven tool adverts rebuild this button and not the composer.
+class _WhereSummaryButton extends ConsumerWidget {
+  const _WhereSummaryButton({
+    required this.projectLabel,
+    required this.machineLabel,
+    required this.branchLabel,
+    required this.isolated,
+    required this.supportsChat,
+    required this.onPressed,
+  });
+
+  final String projectLabel;
+  final String machineLabel;
+  final String? branchLabel;
+  final bool isolated;
+  final bool? supportsChat;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
+    final agentLabel = newSessionAgentLabel(
+      ref.watch(newSessionAgentProvider),
+      ref.watch(newSessionDetectedToolsProvider).value,
+      ref.watch(agentCatalogProvider),
+    );
+    // Same rule as [_ModeSelector]: the mode on show is Terminal whenever chat
+    // is not known to be supported, whatever the provider still carries.
+    final chat =
+        supportsChat == true && ref.watch(newSessionModeProvider) == 'chat';
+    final line1 = '$projectLabel on $machineLabel';
+    final line2 = [
+      ?branchLabel,
+      if (isolated) 'Own worktree',
+      agentLabel,
+      chat ? 'Chat' : 'Terminal',
+    ].join(' · ');
+    return CarbonInteraction(
+      key: const Key('new-session-where-summary'),
+      onPressed: onPressed,
+      requestFocusOnTap: true,
+      label: 'Session target: $line1, $line2',
+      excludeChildSemantics: true,
+      builder: (context, state, _) => CarbonFocusRing(
+        visible: state.focusVisible,
+        child: ColoredBox(
+          color: state.pressed
+              ? c.backgroundActive
+              : state.hovered
+              ? c.backgroundHover
+              : const Color(0x00000000),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: t.minTarget),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: CarbonSpacing.spacing03,
+              ),
+              child: Row(
+                children: [
+                  CarbonIcon(CarbonIcons.folder, color: c.iconSecondary),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          line1,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.body.copyWith(
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          line2,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.helper.copyWith(
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  CarbonIcon(CarbonIcons.chevronDown, color: c.iconSecondary),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The compact composer's sheet: every choice the summary line stands for,
+/// each as the same trigger the desktop where line and toolbar use, so their
+/// menus, keys and frozen states stay one implementation.
+class _SessionSheet extends ConsumerWidget {
+  const _SessionSheet({
+    required this.onOpenFolder,
+    required this.onOpenSettings,
+  });
+
+  final VoidCallback onOpenFolder;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final hasTarget = ref.watch(selectedTargetProjectProvider) != null;
+    // Sized from the labels, not a constant: the body face and the user's text
+    // scale both change how wide "Own worktree" is, and a fixed column clipped
+    // it.
+    final labelStyle = t.typography.body;
+    var labelWidth = CarbonSpacing.spacing11 + CarbonSpacing.spacing05;
+    for (final label in _sheetLabels) {
+      labelWidth = math.max(
+        labelWidth,
+        _textWidth(context, label, labelStyle).ceilToDouble(),
+      );
+    }
+    Widget row(String label, Widget trigger) =>
+        _SheetRow(label: label, labelWidth: labelWidth, trigger: trigger);
+    return CarbonModal.informational(
+      title: 'New session',
+      size: CarbonModalSize.lg,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row('Project', ProjectChip(onOpenFolder: onOpenFolder)),
+          row('Machine', const EnvironmentChip()),
+          if (hasTarget) ...[
+            row('Branch', const BranchChip()),
+            // The row label already says it; the chip keeps only its box so the
+            // words are not printed twice.
+            row(
+              'Own worktree',
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: contextPickerGlyphWidth(t),
+                ),
+                child: const _IsolationChip(),
+              ),
+            ),
+          ],
+          row('Agent', const _AgentSelector()),
+          row(
+            'Mode',
+            _ModeSelector(supportsChat: ref.watch(newSessionSupportsChatProvider)),
+          ),
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: t.minTarget),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              // A link, not a ghost button: its text sits flush under the
+              // left-aligned row labels instead of inside button padding.
+              child: CarbonLink(
+                key: const Key('new-session-sheet-settings'),
+                label: 'Session settings…',
+                button: true,
+                icon: const CarbonIcon(CarbonIcons.settings),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  onOpenSettings();
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _sheetLabels = [
+  'Project',
+  'Machine',
+  'Branch',
+  'Own worktree',
+  'Agent',
+  'Mode',
+];
+
+class _SheetRow extends StatelessWidget {
+  const _SheetRow({
+    required this.label,
+    required this.labelWidth,
+    required this.trigger,
+  });
+
+  final String label;
+  final double labelWidth;
+  final Widget trigger;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: t.minTarget),
+      child: Row(
+        children: [
+          SizedBox(
+            width: labelWidth,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.body.copyWith(color: t.colors.textSecondary),
+            ),
+          ),
+          Expanded(
+            child: Align(alignment: AlignmentDirectional.centerStart, child: trigger),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 bool _isImage(NewSessionAttachment a) {
   final mime = a.mimeType;

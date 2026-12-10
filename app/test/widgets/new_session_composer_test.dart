@@ -246,8 +246,10 @@ Widget _host({
   StartNewSessionCallback? submit,
   VoidCallback? onOpenFolder,
   Widget Function(Widget composer)? wrap,
+  bool compact = false,
 }) {
   final composer = NewSessionComposer(
+    compact: compact,
     onOpenFolder: onOpenFolder ?? () {},
     submit:
         submit ??
@@ -3127,6 +3129,196 @@ void main() {
           );
         }
       });
+    });
+  });
+
+  group('compact (phone) composer', () {
+    const machine = 'DESKTOP-0LT318M';
+    const source = PickerSource(
+      id: 'local',
+      label: machine,
+      isLocal: true,
+      projects: [_project],
+    );
+    const directory = [
+      MachineInfo(
+        id: kLocalMachineKey,
+        name: machine,
+        isLocal: true,
+        online: true,
+      ),
+    ];
+    final summary = find.byKey(const Key('new-session-where-summary'));
+
+    Future<void> mount(
+      WidgetTester tester, {
+      double width = 360,
+      PickerProject? target = _project,
+      StartNewSessionCallback? submit,
+    }) async {
+      await tester.pumpWidget(
+        _host(
+          compact: true,
+          submit: submit,
+          overrides: _baseOverrides(
+            target: target,
+            worktreeSupported: true,
+            sources: const [source],
+            directory: directory,
+          ),
+          wrap: (composer) => SizedBox(width: width, child: composer),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('keeps the pickers out of the frame and states them in the '
+        'summary', (tester) async {
+      await mount(tester);
+      expect(find.byType(ProjectChip), findsNothing);
+      expect(find.byType(EnvironmentChip), findsNothing);
+      expect(find.byType(BranchChip), findsNothing);
+      expect(
+        find.descendant(of: summary, matching: find.text('my-repo on $machine')),
+        findsOneWidget,
+      );
+      final line2 = tester.widget<Text>(
+        find.descendant(of: summary, matching: find.textContaining('main · ')),
+      );
+      expect(line2.data, endsWith(' · Terminal'));
+      expect(line2.data, isNot(contains('Own worktree')));
+    });
+
+    testWidgets('puts the prompt above the summary row, which is a full '
+        'touch target', (tester) async {
+      await mount(tester);
+      expect(
+        tester.getBottomLeft(_promptField).dy,
+        lessThanOrEqualTo(tester.getTopLeft(summary).dy),
+      );
+      expect(
+        tester.getSize(summary).height,
+        greaterThanOrEqualTo(CarbonTheme.of(tester.element(summary)).minTarget),
+      );
+      expect(
+        find.byKey(const Key('new-session-attach-button')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('opens a sheet holding every choice and reaches Session '
+        'settings from it', (tester) async {
+      await mount(tester);
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(find.text('New session'), findsOneWidget);
+      for (final label in [
+        'Project',
+        'Machine',
+        'Branch',
+        'Own worktree',
+        'Agent',
+        'Mode',
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(CarbonModal),
+            matching: find.text(label),
+          ),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+      expect(find.byType(ProjectChip), findsOneWidget);
+      expect(find.byType(EnvironmentChip), findsOneWidget);
+      expect(find.byType(BranchChip), findsOneWidget);
+      expect(
+        find.byKey(const Key('new-session-agent-selector')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('new-session-mode-chip')), findsOneWidget);
+      final minTarget = CarbonTheme.of(
+        tester.element(find.byType(ProjectChip)),
+      ).minTarget;
+      expect(
+        tester.getSize(find.byType(ProjectChip)).height,
+        greaterThanOrEqualTo(minTarget),
+      );
+
+      await tester.tap(find.byKey(const Key('new-session-sheet-settings')));
+      await tester.pumpAndSettle();
+      expect(find.text('New session'), findsNothing);
+      expect(find.byKey(const Key('new-session-gear-name')), findsOneWidget);
+    });
+
+    testWidgets('the sheet shows every row label whole at larger text sizes', (
+      tester,
+    ) async {
+      for (final scale in [1.0, 1.5]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        await mount(tester);
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        for (final label in [
+          'Project',
+          'Machine',
+          'Branch',
+          'Own worktree',
+          'Agent',
+          'Mode',
+        ]) {
+          expect(
+            tester.renderObject<RenderParagraph>(find.text(label)).didExceedMaxLines,
+            isFalse,
+            reason: '$label at $scale',
+          );
+        }
+        expect(tester.takeException(), isNull, reason: 'scale $scale');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('names no project until one is chosen and offers no branch '
+        'row', (tester) async {
+      await mount(tester, target: null);
+      expect(
+        find.descendant(
+          of: summary,
+          matching: find.text('Select project… on $machine'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(find.byType(ProjectChip), findsOneWidget);
+      expect(find.byType(BranchChip), findsNothing);
+      expect(find.text('Branch'), findsNothing);
+      expect(find.text('Own worktree'), findsNothing);
+    });
+
+    testWidgets('never overflows at phone widths', (tester) async {
+      for (final width in [280.0, 320.0, 360.0, 411.0]) {
+        await mount(tester, width: width);
+        expect(tester.takeException(), isNull, reason: 'width $width');
+        // A new override list needs a new scope, not an in-place update.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await mount(tester, width: width, target: null);
+        expect(tester.takeException(), isNull, reason: 'width $width');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    testWidgets('starts from the send key', (tester) async {
+      var started = 0;
+      await mount(
+        tester,
+        submit: (_, {allowActiveSessions = false}) async => started++,
+      );
+      expect(_sendOnPressed(tester), isNotNull);
+      await tester.tap(find.byKey(const Key('new-session-send-button')));
+      await tester.pump();
+      expect(started, 1);
     });
   });
 }
