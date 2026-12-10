@@ -118,11 +118,11 @@ void main() {
     expect(plan.capB, 0);
   });
 
-  test('with no target the project and machine never exceed what the words '
-      'and gap leave', () {
+  test('with no target the project and machine never exceed what "on" '
+      'leaves', () {
     for (final row in [320.0, 250.0]) {
       final plan = _plan(row: row, valid: false);
-      expect(plan.capP + plan.capM, lessThanOrEqualTo(row - _words - _gap));
+      expect(plan.capP + plan.capM, lessThanOrEqualTo(row - 25));
     }
   });
 
@@ -153,8 +153,23 @@ void main() {
 
   test('when even the floors do not fit the caps give way to the toggle '
       'box rather than overflow', () {
-    final plan = _plan(row: 240, valid: false);
-    expect(plan.capP + plan.capM, lessThanOrEqualTo(240 - _words - _gap));
+    final plan = _plan(row: 170, valid: false);
+    expect(plan.capP + plan.capM, lessThanOrEqualTo(170 - 25));
     expect([plan.capP, plan.capM], everyElement(greaterThanOrEqualTo(_box)));
+  });
+
+  test('a folded line too narrow for a labelled branch sheds it to its glyph '
+      'rather than overflow', () {
+    final plan = _plan(row: 200);
+    expect(plan.folded, isTrue);
+    expect(plan.capB, _box);
+    expect(50 + plan.capB + _gap + _box, lessThanOrEqualTo(200));
+  });
+
+  test('with no target the project gives way before the machine sheds its '
+      'name, with no room kept for "from"', () {
+    final plan = _plan(row: 300, valid: false);
+    expect(plan.capM, _fullMin);
+    expect(plan.capP, 300 - 25 - _fullMin);
   });
 }

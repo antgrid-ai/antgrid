@@ -126,7 +126,7 @@ const double _statusLineMinWidth = 44;
 
 /// Row width below which the controls degrade: attach and the mode trigger drop
 /// to their glyph, the desktop Enter hint goes, and the agent label ellipsizes
-/// in the slack rather than dropping. On touch the where line scrolls below it.
+/// in the slack rather than dropping.
 const double _composerRowRoomyMinWidth = 460;
 
 /// Row width from which the send key carries its "Start" label. The label
@@ -243,7 +243,11 @@ WhereLinePlan planWhereLine({
   final m0 = math.max(natM, fullMin);
   // The branch and toggle are absent until a project is chosen.
   final b0 = present ? math.max(natB, fullMin) : 0.0;
-  final floorP = math.max(fullMin, math.min(natP, nameFloor));
+  // With no target the line is the folded first row's two pickers, so the
+  // project may give way as far as there, before the machine sheds its name.
+  final floorP = present
+      ? math.max(fullMin, math.min(natP, nameFloor))
+      : fullMin;
   final floorB = present ? math.max(fullMin, math.min(natB, nameFloor)) : 0.0;
   final floorM = fullMin;
 
@@ -256,10 +260,10 @@ WhereLinePlan planWhereLine({
     final line1 = _shrinkInOrder(row - onWidth, [m0, p0], [fullMin, fullMin], box);
     final showWord = b0 + fromPrefix + gap + isoWord <= row;
     final toggle = showWord ? isoWord : box;
-    final capB = math.max(
-      fullMin,
-      math.min(b0, row - fromPrefix - gap - toggle),
-    );
+    // Below the narrowest labelled trigger the branch sheds to its glyph,
+    // as the unfolded caps do, rather than overflow the row.
+    final roomB = row - fromPrefix - gap - toggle;
+    final capB = roomB >= fullMin ? math.min(b0, roomB) : box;
     return WhereLinePlan(
       folded: true,
       showWord: showWord,
@@ -271,7 +275,8 @@ WhereLinePlan planWhereLine({
 
   final showWord = present && p0 + m0 + b0 + words + gap + isoWord <= row;
   final toggle = !present ? 0.0 : (showWord ? isoWord : box);
-  final room = row - words - gap - toggle;
+  // "from" and the toggle's gap are drawn only beside a branch.
+  final room = present ? row - words - gap - toggle : row - onWidth;
   final caps = _shrinkInOrder(
     room,
     [m0, b0, p0],
@@ -899,9 +904,9 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
           // the worktree toggle sheds its word, then the machine, branch and
           // project ellipsize in that order. When even their floors do not fit
           // the sentence folds at "from"; it folds on width alone so the
-          // composer never changes height as labels load. A phone cannot seat
-          // the chips with readable labels at all, so there the line scrolls
-          // instead of truncating each label to a letter.
+          // composer never changes height as labels load. Phones fold too:
+          // folded, each row seats only two pickers, so every label stays
+          // readable where one line could only cut them to a letter.
           DecoratedBox(
             decoration: BoxDecoration(
               border: Border(
@@ -936,29 +941,6 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                   final on = Text('on', maxLines: 1, style: wordStyle);
                   final from = Text('from', maxLines: 1, style: wordStyle);
                   const wordGap = SizedBox(width: _whereWordGap);
-                  if (t.isTouch && row < _composerRowRoomyMinWidth) {
-                    // Unbounded inside the scroller, so each chip caps its
-                    // own label.
-                    return SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          project,
-                          wordGap,
-                          on,
-                          wordGap,
-                          environment,
-                          wordGap,
-                          from,
-                          wordGap,
-                          branch,
-                          gap,
-                          isolation,
-                        ],
-                      ),
-                    );
-                  }
                   final wordWidth = _isolationWordWidth(context, t);
                   final boxWidth = contextPickerGlyphWidth(t);
                   final fullMin = contextPickerFullMinWidth(t);
@@ -1033,13 +1015,15 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                       on,
                       wordGap,
                       capped(plan.capM, environment),
-                      wordGap,
-                      from,
-                      wordGap,
-                      capped(plan.capB, branch),
-                      const Spacer(),
-                      gap,
-                      toggle,
+                      if (target != null) ...[
+                        wordGap,
+                        from,
+                        wordGap,
+                        capped(plan.capB, branch),
+                        const Spacer(),
+                        gap,
+                        toggle,
+                      ],
                     ],
                   );
                 },

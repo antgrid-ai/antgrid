@@ -770,6 +770,8 @@ void main() {
 
     expect(find.text('RadhaAI - 96352d'), findsOneWidget);
     expect(find.text('Select project…'), findsOneWidget);
+    // No branch is drawn without a project, so nothing follows "from".
+    expect(find.text('from'), findsNothing);
   });
 
   testWidgets('full context row keeps the branch legible at phone width', (
@@ -827,17 +829,27 @@ void main() {
     expect(find.text('iter-compiler'), findsOneWidget);
     expect(_fieldShowing('Revoke1'), findsOneWidget);
 
-    // One line, and every chip still the same height: a chip that sheds its
+    // Folded at "from": project and machine share the first row, branch and
+    // toggle the second. Every chip keeps one height: a chip that sheds its
     // label must not shed the label's line box with it.
-    final row = <Finder>[
-      find.byType(EnvironmentChip),
+    final toggle = find.byKey(const Key('new-session-worktree-chip'));
+    double centre(Finder f) => tester.getCenter(f).dy;
+    expect(centre(find.byType(ProjectChip)), centre(find.byType(EnvironmentChip)));
+    expect(centre(toggle), centre(find.byType(BranchChip)));
+    expect(
+      centre(find.byType(BranchChip)),
+      greaterThan(centre(find.byType(ProjectChip))),
+    );
+    for (final chip in [
       find.byType(ProjectChip),
       find.byType(BranchChip),
-      find.byKey(const Key('new-session-worktree-chip')),
-    ];
-    for (final chip in row) {
-      expect(tester.getCenter(chip).dy, tester.getCenter(row.first).dy);
-      expect(tester.getSize(chip).height, tester.getSize(row.first).height);
+      find.byType(EnvironmentChip),
+      toggle,
+    ]) {
+      expect(
+        tester.getSize(chip).height,
+        tester.getSize(find.byType(EnvironmentChip)).height,
+      );
     }
     expect(tester.takeException(), isNull);
   });
@@ -960,8 +972,8 @@ void main() {
     expect(advisory.bottom, lessThanOrEqualTo(tester.getTopLeft(_promptField).dy));
   });
 
-  testWidgets('at 360 wide on touch the where line reads project, machine, '
-      'branch, worktree in order and scrolls', (tester) async {
+  testWidgets('at 360 wide on touch the where line folds at "from" and '
+      'fits the screen', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
@@ -979,18 +991,22 @@ void main() {
           of: find.byType(ProjectChip),
           matching: find.byType(SingleChildScrollView),
         ),
-        findsOneWidget,
+        findsNothing,
       );
-      final xs = <double>[
-        tester.getTopLeft(find.byType(ProjectChip)).dx,
-        tester.getTopLeft(find.text('on')).dx,
-        tester.getTopLeft(find.byType(EnvironmentChip)).dx,
-        tester.getTopLeft(find.text('from')).dx,
-        tester.getTopLeft(find.byType(BranchChip)).dx,
-        tester.getTopLeft(find.byKey(const Key('new-session-worktree-chip'))).dx,
-      ];
-      for (var i = 1; i < xs.length; i++) {
-        expect(xs[i], greaterThan(xs[i - 1]), reason: 'where-line item $i');
+      double x(Finder f) => tester.getTopLeft(f).dx;
+      double y(Finder f) => tester.getTopLeft(f).dy;
+      final toggle = find.byKey(const Key('new-session-worktree-chip'));
+      expect(x(find.text('on')), greaterThan(x(find.byType(ProjectChip))));
+      expect(x(find.byType(EnvironmentChip)), greaterThan(x(find.text('on'))));
+      expect(
+        y(find.text('from')),
+        greaterThan(tester.getBottomLeft(find.byType(ProjectChip)).dy - 1),
+      );
+      expect(x(find.byType(BranchChip)), greaterThan(x(find.text('from'))));
+      expect(x(toggle), greaterThan(x(find.byType(BranchChip))));
+      expect(y(toggle), closeTo(y(find.byType(BranchChip)), 1));
+      for (final f in [find.byType(EnvironmentChip), toggle]) {
+        expect(tester.getTopRight(f).dx, lessThanOrEqualTo(360));
       }
       expect(tester.takeException(), isNull);
     } finally {
@@ -1679,14 +1695,13 @@ void main() {
       expect(container.read(newSessionIsolatedProvider), isFalse);
     });
 
-    testWidgets('stays on the context row line when the branch is long', (
+    testWidgets('stays beside the branch when the branch is long', (
       tester,
     ) async {
       // A managed session's generated branch, prefixed with "Base: " once
-      // isolation is on, is long enough to have folded the chip row onto a
-      // second line back when it was a Wrap. The branch must absorb the
-      // squeeze instead — a target stated across two lines reads as two
-      // unrelated fragments.
+      // isolation is on, is long enough to push the toggle off its row. The
+      // branch must absorb the squeeze instead, so the toggle stays next to
+      // the branch it isolates.
       tester.view.physicalSize = const Size(1080, 2340);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(tester.view.reset);
@@ -1705,11 +1720,11 @@ void main() {
       await tester.tap(chip());
       await tester.pumpAndSettle();
 
-      // Same vertical centre as the first chip = same run. (An overflow would
+      // Same vertical centre as the branch = same run. (An overflow would
       // already have failed the test on its own.)
       expect(
         tester.getCenter(chip()).dy,
-        tester.getCenter(find.byType(EnvironmentChip)).dy,
+        tester.getCenter(find.byType(BranchChip)).dy,
       );
       expect(tester.takeException(), isNull);
     });
