@@ -33,15 +33,10 @@ String needsYouStateLine(int n) => switch (n) {
 };
 
 /// One session that is waiting on the user or has failed.
-///
-/// The full card (desktop) adds the age and a detail line; [compact] (phone)
-/// keeps the state, title, origin and a full-width action, since a phone row
-/// has no room for either.
 class NeedsYouCard extends ConsumerWidget {
-  const NeedsYouCard({super.key, required this.item, this.compact = false});
+  const NeedsYouCard({super.key, required this.item});
 
   final NeedsYouItem item;
-  final bool compact;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -131,7 +126,7 @@ class NeedsYouCard extends ConsumerWidget {
                     ),
                   ),
                   const Spacer(),
-                  if (!compact) Text(age, style: helper, maxLines: 1),
+                  Text(age, style: helper, maxLines: 1),
                 ],
               ),
             ),
@@ -147,43 +142,31 @@ class NeedsYouCard extends ConsumerWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            if (!compact) ...[
-              const SizedBox(height: CarbonSpacing.spacing02),
-              ExcludeSemantics(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: detailHeight),
-                  child: Text(
-                    detail,
-                    style: bodyStyle,
-                    maxLines: _kDetailLines,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+            const SizedBox(height: CarbonSpacing.spacing02),
+            ExcludeSemantics(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: detailHeight),
+                child: Text(
+                  detail,
+                  style: bodyStyle,
+                  maxLines: _kDetailLines,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-            ],
+            ),
             const SizedBox(height: CarbonSpacing.spacing04),
-            if (compact) ...[
-              ExcludeSemantics(child: origin),
-              const SizedBox(height: CarbonSpacing.spacing04),
-              CarbonButton(
-                label: actionLabel,
-                kind: CarbonButtonKind.tertiary,
-                expand: true,
-                onPressed: open,
-              ),
-            ] else
-              Row(
-                children: [
-                  Expanded(child: ExcludeSemantics(child: origin)),
-                  const SizedBox(width: CarbonSpacing.spacing04),
-                  CarbonLink(
-                    button: true,
-                    label: actionLabel,
-                    icon: const CarbonIcon(CarbonIcons.arrowRight),
-                    onPressed: open,
-                  ),
-                ],
-              ),
+            Row(
+              children: [
+                Expanded(child: ExcludeSemantics(child: origin)),
+                const SizedBox(width: CarbonSpacing.spacing04),
+                CarbonLink(
+                  button: true,
+                  label: actionLabel,
+                  icon: const CarbonIcon(CarbonIcons.arrowRight),
+                  onPressed: open,
+                ),
+              ],
+            ),
           ],
         ),
       ),

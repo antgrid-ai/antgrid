@@ -14,9 +14,9 @@ import '../providers/project_index.dart';
 import '../services/app_settings_service.dart';
 import '../util/detached.dart';
 import 'first_run_checklist.dart';
-import 'needs_you_card.dart';
 import 'recent_sessions/starting_session_row.dart';
 import 'sidebar/sidebar_group_by_menu.dart';
+import 'sidebar/sidebar_needs_you.dart';
 import 'sidebar/sidebar_section_header.dart';
 import 'sidebar/sidebar_sessions.dart';
 
@@ -67,7 +67,6 @@ class _MobileHomeState extends ConsumerState<MobileHome> {
     ref.listen(newSessionStartInFlightProvider, (previous, next) {
       if (next && previous != true) _revealStartingRow();
     });
-    final needs = ref.watch(needsYouProvider);
     final anyProjects = ref.watch(projectViewsProvider).isNotEmpty;
     final mode = ref.watch(sidebarGroupByProvider);
     return CarbonSideNavScope(
@@ -79,32 +78,7 @@ class _MobileHomeState extends ConsumerState<MobileHome> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           const SliverToBoxAdapter(child: StartingSessionRow()),
-          if (needs.isNotEmpty) ...[
-            SliverToBoxAdapter(
-              child: SidebarSectionHeader(
-                label: 'Needs you',
-                count: needs.length,
-                tone: SidebarSectionTone.warning,
-              ),
-            ),
-            SliverList.list(
-              children: [
-                for (final item in needs)
-                  Padding(
-                    key: ValueKey(
-                      '${item.row.origin.registrationId}/${item.row.session.id}',
-                    ),
-                    padding: const EdgeInsets.fromLTRB(
-                      CarbonSpacing.spacing05,
-                      0,
-                      CarbonSpacing.spacing05,
-                      CarbonSpacing.spacing03,
-                    ),
-                    child: NeedsYouCard(item: item, compact: true),
-                  ),
-              ],
-            ),
-          ],
+          const SliverToBoxAdapter(child: SidebarNeedsYou()),
           if (anyProjects) ...[
             const SliverToBoxAdapter(
               child: SidebarSectionHeader(

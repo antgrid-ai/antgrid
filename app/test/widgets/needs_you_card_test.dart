@@ -212,22 +212,6 @@ void main() {
     expect(project.style, isNull);
   });
 
-  testWidgets('compact drops the age and detail and fills the width', (
-    tester,
-  ) async {
-    await _pump(tester, [NeedsYouCard(item: _item(), compact: true)]);
-    expect(find.text('Waiting for your answer.'), findsNothing);
-    expect(find.textContaining('ago'), findsNothing);
-    expect(find.byType(CarbonLink), findsNothing);
-    final button = find.byType(CarbonButton);
-    expect(button, findsOneWidget);
-    final card = tester.getSize(find.byType(CarbonLayerSurface)).width;
-    expect(
-      tester.getSize(button).width,
-      card - 2 * CarbonSpacing.spacing05,
-    );
-  });
-
   testWidgets('tapping the action opens the session', (tester) async {
     final container = await _pump(tester, [NeedsYouCard(item: _item())]);
     final seen = <String?>[];

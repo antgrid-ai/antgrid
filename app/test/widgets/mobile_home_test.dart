@@ -17,6 +17,7 @@ import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/relay_connection.dart';
 import 'package:antgrid/providers/session_timeline.dart';
+import 'package:antgrid/providers/sessions.dart' show pendingActiveSessionIdProvider;
 import 'package:antgrid/providers/supervisor_status.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/machine_scope_sheet.dart';
@@ -209,7 +210,7 @@ void main() {
 
   double top(WidgetTester t, Finder f) => t.getTopLeft(f).dy;
 
-  _testPhone('leads with the compact needs-you cards, then the sessions', (
+  _testPhone('leads with one needs-you row per waiting session, then the sessions', (
     tester,
   ) async {
     await pumpHome(tester, overrides(rows: [_ask, _run], needs: [_askItem()]));
@@ -220,19 +221,67 @@ void main() {
       top(tester, find.text('NEEDS YOU · 1')),
       lessThan(top(tester, find.text('SESSIONS'))),
     );
-    final card = find.byType(NeedsYouCard);
-    expect(card, findsOneWidget);
-    expect(tester.widget<NeedsYouCard>(card).compact, isTrue);
-    // A phone row has room for neither the detail line nor the age.
-    expect(find.text('Waiting for your answer.'), findsNothing);
-    expect(find.text('Open and respond'), findsOneWidget);
+    expect(find.byType(NeedsYouCard), findsNothing);
+    expect(find.text('Open and respond'), findsNothing);
+    // In the needs-you block above SESSIONS, and again in the list under Today.
+    final names = find.text('Session ask');
+    expect(names, findsNWidgets(2));
     expect(
-      top(tester, card),
+      top(tester, names.first),
       lessThan(top(tester, find.text('SESSIONS'))),
     );
-    // On its card, and again in the list under Today.
-    expect(find.text('Session ask'), findsNWidgets(2));
     expect(find.byType(SessionRow), findsNWidgets(2));
+  });
+
+  _testPhone('three waiting sessions leave the Sessions header on screen', (
+    tester,
+  ) async {
+    final waiting = [
+      for (final id in ['w1', 'w2', 'w3']) _row(_onMbp, id),
+    ];
+    await pumpHome(
+      tester,
+      overrides(
+        rows: [...waiting, _run],
+        needs: [
+          for (final r in waiting)
+            NeedsYouItem(
+              row: r,
+              status: AgentWorkStatus.attention,
+              machineName: 'mbp',
+              projectName: 'antgrid',
+            ),
+        ],
+      ),
+    );
+
+    expect(find.text('NEEDS YOU · 3'), findsOneWidget);
+    expect(top(tester, find.text('SESSIONS')), lessThan(844 / 2));
+    final rows = find.byType(CarbonSideNavLink);
+    expect(rows, findsAtLeastNWidgets(3));
+    for (final id in ['w1', 'w2', 'w3']) {
+      final row = find.ancestor(
+        of: find.text('Session $id').first,
+        matching: find.byType(CarbonSideNavLink),
+      );
+      expect(tester.getSize(row.first).height, greaterThanOrEqualTo(44));
+    }
+  });
+
+  _testPhone('tapping a needs-you row starts opening that session', (
+    tester,
+  ) async {
+    final container = await pumpHome(
+      tester,
+      overrides(rows: [_ask, _run], needs: [_askItem()]),
+    );
+    final seen = <String?>[];
+    container.listen(pendingActiveSessionIdProvider, (_, next) => seen.add(next));
+
+    await tester.tap(find.text('Session ask').first);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(seen, contains('ask'));
   });
 
   _testPhone('no needs-you section while nothing waits', (tester) async {
