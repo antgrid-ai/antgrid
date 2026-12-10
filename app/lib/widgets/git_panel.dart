@@ -14,6 +14,7 @@ import '../models/git_sync_state.dart';
 import '../navigation/back_intent.dart';
 import '../providers/analytics.dart';
 import '../providers/demo_mode.dart';
+import '../providers/git_swipe_peek_seen.dart';
 import '../providers/providers.dart';
 import '../providers/visible_surface.dart';
 import '../services/file_service.dart';
@@ -37,12 +38,12 @@ part 'git_panel_history.dart';
 
 /// Standalone git-changes panel extracted from FileExplorerScreen.
 ///
-/// The header (branch, ahead count, Refresh) and composer (message box, one
-/// split button) top the column at every width, so no commit control moves across the
-/// breakpoint. Wide enough, the Changes list and commit History follow as two
-/// foldable sections and the column docks beside the diff/file viewer;
-/// narrower, they become a Changes ⇄ History switch and the viewer replaces
-/// the column while a file is open.
+/// Wide enough, the column docks beside the diff/file viewer with the header
+/// and composer on top and the Changes list and commit History as two foldable
+/// sections. On a narrow touch screen the header stays on top, Changes and
+/// History become a switch, and the composer docks at the bottom; the viewer
+/// replaces the column while a file is open. A narrow mouse window keeps the
+/// stacked column.
 class GitPanel extends ConsumerStatefulWidget {
   const GitPanel({super.key});
 
@@ -208,6 +209,12 @@ class _GitPanelState extends ConsumerState<GitPanel> {
   }
 }
 
+/// Narrow AND touch: a narrow mouse window keeps the stacked desktop column,
+/// whose composer sits under the header, because the phone dock is a thumb
+/// affordance and a mouse user gains nothing from the Changes/History switch.
+bool _useCompactLayout(double width, bool touch) =>
+    width < kCompactBreakpoint && touch;
+
 /// A scope paints no background of its own, so the panel supplies the page
 /// colour the Carbon layers sit on.
 class _PanelSurface extends StatelessWidget {
@@ -252,28 +259,54 @@ class _PanelContext {
   final VoidCallback onToggleChanges;
 }
 
-/// The loading/error chrome: the header and composer over a placeholder body, so the
-/// bar is already in place when the data branch takes over.
+/// Where the scaffold puts the composer. [none] is for the compact data
+/// column, whose switcher owns the dock itself.
+enum _ComposerSlot { top, bottom, none }
+
+/// The panel chrome: the header and composer over a body, so the bar is already
+/// in place when the data branch takes over.
+///
+/// A null [composer] follows the layout, which is what the loading and error
+/// states want: on a phone the composer is already in the bottom dock, so it
+/// does not jump from top to bottom when data arrives.
 class _GitPanelScaffold extends StatelessWidget {
   const _GitPanelScaffold({
     required this.panel,
     required this.counts,
     required this.body,
+    this.composer,
     this.git = GitPaneState.empty,
   });
 
   final _PanelContext panel;
   final GitStatusIndex counts;
   final Widget body;
+  final _ComposerSlot? composer;
   final GitPaneState git;
 
   @override
   Widget build(BuildContext context) {
+    final slot = composer;
+    if (slot != null) return _column(slot);
+    return LayoutBuilder(
+      builder: (context, constraints) => _column(
+        _useCompactLayout(
+              constraints.maxWidth,
+              CarbonTheme.of(context).isTouch,
+            )
+            ? _ComposerSlot.bottom
+            : _ComposerSlot.top,
+      ),
+    );
+  }
+
+  Widget _column(_ComposerSlot slot) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _GitHeader(panel: panel, counts: counts, git: git),
-        _GitComposer(panel: panel, counts: counts, git: git),
+        if (slot == _ComposerSlot.top)
+          _GitComposer(panel: panel, counts: counts, git: git),
         if (git.lastSyncFailure case final failure?)
           _SyncFailureStrip(
             failure: failure,
@@ -281,6 +314,11 @@ class _GitPanelScaffold extends StatelessWidget {
             fileService: panel.fileService,
           ),
         Expanded(child: body),
+        if (slot == _ComposerSlot.bottom)
+          Padding(
+            padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
+            child: _GitComposer(panel: panel, counts: counts, git: git),
+          ),
       ],
     );
   }
@@ -434,6 +472,14 @@ class _GitPanelBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final touch = CarbonTheme.of(context).isTouch;
+    // A loading or failed flag counts as seen, so a slow read never plays the
+    // hint late.
+    final peek =
+        touch &&
+        ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.git &&
+        counts.hasChanges &&
+        ref.watch(gitSwipePeekSeenProvider).value == false;
     return LayoutBuilder(
       builder: (context, constraints) {
         final showSideBySide = constraints.maxWidth >= kCompactBreakpoint;
@@ -442,14 +488,17 @@ class _GitPanelBody extends ConsumerWidget {
         if (showSideBySide) {
           return Row(
             children: [
-              SizedBox(width: _columnWidth, child: _buildColumn(context)),
+              SizedBox(
+                width: _columnWidth,
+                child: _buildColumn(context, ref, peek: peek),
+              ),
               const _VerticalDivider(),
               Expanded(child: _buildContentArea(context, ref)),
             ],
           );
         }
 
-        // Compact: the viewer replaces the column while a diff is open. A
+        // Narrow: the viewer replaces the column while a diff is open. A
         // loaded diff's own header carries the path and the way back; the bar
         // stands in only while there is no header to carry them.
         if (git.diffPath case final diffPath?) {
@@ -463,45 +512,55 @@ class _GitPanelBody extends ConsumerWidget {
             ],
           );
         }
-        return _buildCompactColumn(context);
+        return _useCompactLayout(constraints.maxWidth, touch)
+            ? _buildCompactColumn(context, ref, peek: peek)
+            : _buildColumn(context, ref, peek: peek);
       },
     );
   }
 
-  /// The phone-width counterpart to [_buildColumn]: the same header and composer, then
-  /// a Changes ⇄ History switch with each tab getting the full height. A
-  /// phone's short column left the 3:2 stack showing a commit or two in a
-  /// scroll region nested under the tree's own, fighting it for the gesture.
-  Widget _buildCompactColumn(BuildContext context) {
+  /// The phone counterpart to [_buildColumn]: the header, then a Changes ⇄
+  /// History switch with each tab getting the full height, then the composer
+  /// docked at the bottom where the thumb is. A phone's short column left the
+  /// 3:2 stack showing a commit or two in a scroll region nested under the
+  /// tree's own, fighting it for the gesture.
+  Widget _buildCompactColumn(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool peek,
+  }) {
     final git = state.git;
-    final history = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _GitHistorySectionHeader(
-          fileService: fileService,
-          history: git.history,
-          collapsed: false,
-          onToggleCollapsed: null,
-        ),
-        Expanded(
-          child: _HistoryList(git: git, fileService: fileService),
-        ),
-      ],
-    );
-
     return _GitPanelScaffold(
       panel: panel,
       counts: counts,
       git: git,
+      composer: _ComposerSlot.none,
       // Mounted with or without changes, so the change count crossing zero
       // keeps the chosen tab and History's scroll position.
       body: _ChangesHistorySwitcher(
         hasChanges: counts.hasChanges,
         changedCount: counts.changedCount,
-        changes: counts.hasChanges
-            ? _buildChangeGroups(context)
+        changes: (onScreen) => counts.hasChanges
+            ? _buildChangeGroups(context, ref, peek: peek && onScreen)
             : const SizedBox.shrink(),
-        history: history,
+        history: _HistoryList(git: git, fileService: fileService),
+        dock: (tab, showChanges) => Padding(
+          padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
+          child: _GitComposer(
+            panel: panel,
+            counts: counts,
+            git: git,
+            showMessage: tab == _GitCompactTab.changes,
+            // The box lives on Changes: land there, then focus once it has
+            // been built.
+            onNeedMessage: () {
+              showChanges();
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => panel.draftFocus.requestFocus(),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -515,7 +574,11 @@ class _GitPanelBody extends ConsumerWidget {
   /// With no working-tree changes the Changes section is dropped entirely
   /// rather than showing an empty tree, and History attaches directly under
   /// the header and composer.
-  Widget _buildColumn(BuildContext context) {
+  Widget _buildColumn(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool peek,
+  }) {
     final git = state.git;
     final hasChanges = counts.hasChanges;
     final changesOpen = hasChanges && _anyChangeGroupOpen;
@@ -525,6 +588,9 @@ class _GitPanelBody extends ConsumerWidget {
       panel: panel,
       counts: counts,
       git: git,
+      // The column is a fixed 300 wide beside the viewer, so the scaffold's own
+      // width test would read it as narrow and dock the composer at the bottom.
+      composer: _ComposerSlot.top,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -532,10 +598,10 @@ class _GitPanelBody extends ConsumerWidget {
             if (changesOpen)
               Expanded(
                 flex: historyOpen ? 3 : 1,
-                child: _buildChangeGroups(context),
+                child: _buildChangeGroups(context, ref, peek: peek),
               )
             else
-              _buildChangeGroups(context),
+              _buildChangeGroups(context, ref, peek: peek),
           ],
           Padding(
             padding: EdgeInsets.only(
@@ -578,7 +644,11 @@ class _GitPanelBody extends ConsumerWidget {
   ///
   /// Keyed per group: when Staged appears ahead of Changes, matching by slot
   /// would hand it Changes' list state.
-  Widget _buildChangeGroups(BuildContext context) {
+  Widget _buildChangeGroups(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool peek,
+  }) {
     final staged = counts.staged;
     final unstaged = counts.unstaged;
     final groups = [
@@ -626,6 +696,8 @@ class _GitPanelBody extends ConsumerWidget {
         ],
       );
     }
+    // The hint belongs on the first row the user can see.
+    final peekKey = peek ? groups.firstWhere((g) => g.open).key : null;
     return CarbonPullToRefresh(
       onRefresh: () async {
         fileService.requestFullTree();
@@ -660,6 +732,12 @@ class _GitPanelBody extends ConsumerWidget {
                   group.index,
                   key: ValueKey('${group.key}-list'),
                   staged: group.key == 'staged',
+                  peek: group.key == peekKey,
+                  onPeeked: () => detached(
+                    'GitPanel',
+                    'remember swipe hint',
+                    () => ref.read(gitSwipePeekSeenProvider.notifier).markSeen(),
+                  ),
                 ),
             ],
           ],
@@ -673,10 +751,14 @@ class _GitPanelBody extends ConsumerWidget {
     GitStatusIndex gitStatus, {
     required Key key,
     required bool staged,
+    required bool peek,
+    required VoidCallback onPeeked,
   }) {
     return GitChangeGroupSliver(
       key: key,
       index: gitStatus,
+      peekFirstRow: peek,
+      onPeeked: onPeeked,
       selectedPath: state.git.diffPath,
       onOpen: fileService.requestDiff,
       onStage: (path) => fileService.stageFiles([path]),
@@ -851,14 +933,21 @@ class _ChangesHistorySwitcher extends StatefulWidget {
     required this.changedCount,
     required this.changes,
     required this.history,
+    required this.dock,
   });
 
   /// Without changes there is nothing to switch to: the toggle hides and
   /// History takes the column.
   final bool hasChanges;
   final int changedCount;
-  final Widget changes;
+
+  /// Told whether Changes is the visible tab, which the swipe hint needs: an
+  /// [IndexedStack] keeps the hidden tab mounted, so mounting is no signal.
+  final Widget Function(bool onScreen) changes;
   final Widget history;
+
+  /// Below the tabs, so the commit controls stay under the thumb on either.
+  final Widget Function(_GitCompactTab tab, VoidCallback showChanges) dock;
 
   @override
   State<_ChangesHistorySwitcher> createState() =>
@@ -899,7 +988,7 @@ class _ChangesHistorySwitcherState extends State<_ChangesHistorySwitcher> {
               options: [
                 CarbonOption(
                   value: _GitCompactTab.changes,
-                  label: 'Changes · ${widget.changedCount}',
+                  label: 'Changes ${widget.changedCount}',
                 ),
                 const CarbonOption(
                   value: _GitCompactTab.history,
@@ -916,8 +1005,15 @@ class _ChangesHistorySwitcherState extends State<_ChangesHistorySwitcher> {
           key: const ValueKey('git-compact-body'),
           child: IndexedStack(
             index: _tab.index,
-            children: [widget.changes, widget.history],
+            children: [
+              widget.changes(_tab == _GitCompactTab.changes),
+              widget.history,
+            ],
           ),
+        ),
+        widget.dock(
+          _tab,
+          () => setState(() => _tab = _GitCompactTab.changes),
         ),
       ],
     );

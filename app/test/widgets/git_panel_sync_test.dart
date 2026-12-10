@@ -5,6 +5,7 @@
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
@@ -47,7 +48,7 @@ void main() {
     Map<String, dynamic>? sync,
     double width = 900,
   }) async {
-    useInMemoryPrefs();
+    useInMemoryPrefs({gitSwipePeekSeenKey: true});
     transport = FakeAgentTransport();
     final cache = await CachedSessionsStore.open();
     session = ProjectSession(
@@ -405,8 +406,13 @@ void main() {
     expect(find.text('Commit'), findsNothing);
     expect(find.text('Pull'), findsOneWidget);
     // git rejects a push from a branch that is behind.
-    final push = tester.widget<CarbonButton>(action('Push 2 commits'));
-    expect(push.onPressed, isNull);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '2 commits not pushed',
+      ),
+      findsOneWidget,
+    );
+    expect(action('2 commits not pushed'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

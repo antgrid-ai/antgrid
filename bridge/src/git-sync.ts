@@ -1,3 +1,6 @@
+import { statSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { runGitRemote, resolvePushTarget } from "./git-branches";
 
 /**
@@ -181,14 +184,13 @@ async function currentBranch(cwd: string): Promise<string | null> {
  */
 export async function readSyncState(cwd: string): Promise<GitSyncState> {
   const base = await readSyncCounts(cwd);
-  const [name, email, unpushed] = await Promise.all([
-    readConfig(cwd, "user.name"),
-    readConfig(cwd, "user.email"),
+  const [{ name, email }, unpushed] = await Promise.all([
+    readIdentity(cwd),
     // Nothing is unpushed on a branch level with its upstream, an unborn HEAD
     // has no commits to list, and with no remote at all every commit would
     // count as unpushed, which is noise rather than a push to make; skipping
-    // the spawn keeps the common poll tick to the spawns it already made plus
-    // two config reads.
+    // the spawn keeps the common poll tick to the spawns it already made; the
+    // identity is cached (see [readIdentity]).
     base.head && (base.ahead > 0 || (!base.hasUpstream && base.hasRemote))
       ? readUnpushed(cwd)
       : Promise.resolve([] as string[]),
@@ -199,6 +201,84 @@ export async function readSyncState(cwd: string): Promise<GitSyncState> {
     ...(email ? { userEmail: email } : {}),
     unpushed,
   };
+}
+
+interface IdentityEntry {
+  files: string[];
+  stamp: string;
+  name: string | null;
+  email: string | null;
+}
+
+// Keyed by checkout path. Bounded by the checkouts a host ever shows, each entry
+// a few strings, so it is not evicted.
+const identityCache = new Map<string, IdentityEntry>();
+
+function configStamp(files: string[]): string {
+  return files
+    .map((f) => {
+      try {
+        const st = statSync(f);
+        return `${st.mtimeMs}:${st.size}`;
+      } catch {
+        return "-";
+      }
+    })
+    .join("|");
+}
+
+/**
+ * `user.name`/`user.email`, re-read from git only when a config file that can
+ * supply them changed. This rides every sync-state tick, and two `git config`
+ * spawns per checkout per tick was the background cost #367 removed elsewhere.
+ *
+ * A stat of the repo config, `config.worktree`, and the global files is a
+ * syscall rather than a process and is what invalidates: git rewrites a config
+ * file via lock-and-rename, so `git config` edits move mtime (size is part of
+ * the stamp for coarse-mtime filesystems). The git dirs are resolved once with
+ * `--git-common-dir`/`--git-dir` because a linked worktree's shared `config`
+ * lives in the common dir, not under the checkout. Deliberately not tracked:
+ * system config and `include`/`includeIf` targets; an identity changed only
+ * there is picked up when the host restarts. A TTL was rejected because it
+ * would show a stale identity for its whole length after the user edits config.
+ */
+async function readIdentity(
+  cwd: string,
+): Promise<{ name: string | null; email: string | null }> {
+  let entry = identityCache.get(cwd);
+  if (!entry) {
+    const r = await runGitRemote(cwd, ["rev-parse", "--git-common-dir", "--git-dir"]);
+    // Not cached on failure: a checkout that is not a repo yet would otherwise
+    // keep a watch list without its repo config after `git init`.
+    if (r.exitCode !== 0) {
+      const [name, email] = await Promise.all([
+        readConfig(cwd, "user.name"),
+        readConfig(cwd, "user.email"),
+      ]);
+      return { name, email };
+    }
+    const [common, dir] = r.stdout.trim().split(/\r?\n/);
+    const abs = (p: string) => (isAbsolute(p) ? p : resolve(cwd, p));
+    const home = homedir();
+    const xdg = process.env.XDG_CONFIG_HOME || join(home, ".config");
+    const files = [
+      ...(common ? [join(abs(common), "config")] : []),
+      ...(dir ? [join(abs(dir), "config.worktree")] : []),
+      join(home, ".gitconfig"),
+      join(xdg, "git", "config"),
+    ];
+    entry = { files, stamp: "", name: null, email: null };
+  }
+  const stamp = configStamp(entry.files);
+  if (stamp !== entry.stamp || !identityCache.has(cwd)) {
+    const [name, email] = await Promise.all([
+      readConfig(cwd, "user.name"),
+      readConfig(cwd, "user.email"),
+    ]);
+    entry = { ...entry, stamp, name, email };
+    identityCache.set(cwd, entry);
+  }
+  return { name: entry.name, email: entry.email };
 }
 
 async function readConfig(cwd: string, key: string): Promise<string | null> {

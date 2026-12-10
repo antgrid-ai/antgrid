@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
@@ -278,6 +279,8 @@ class GitChangeGroupSliver extends StatelessWidget {
     required this.onUnstage,
     required this.onDiscard,
     required this.onResolve,
+    this.peekFirstRow = false,
+    this.onPeeked,
   });
 
   /// This group's half of the status — see [GitStatusIndex.staged].
@@ -288,6 +291,13 @@ class GitChangeGroupSliver extends StatelessWidget {
   final ValueChanged<String> onUnstage;
   final ValueChanged<String> onDiscard;
   final ValueChanged<String> onResolve;
+
+  /// Teaches the swipe gesture by opening the first row's tray once; only the
+  /// row at index 0 ever receives it, and only a touch row has a tray.
+  final bool peekFirstRow;
+
+  /// Called when the first row's peek has actually run.
+  final VoidCallback? onPeeked;
 
   @override
   Widget build(BuildContext context) {
@@ -308,6 +318,8 @@ class GitChangeGroupSliver extends StatelessWidget {
           onUnstage: onUnstage,
           onDiscard: onDiscard,
           onResolve: onResolve,
+          peek: i == 0 && peekFirstRow,
+          onPeeked: i == 0 ? onPeeked : null,
         );
       },
     );
@@ -556,6 +568,8 @@ class _GitChangeRow extends StatelessWidget {
     required this.onUnstage,
     required this.onDiscard,
     required this.onResolve,
+    this.peek = false,
+    this.onPeeked,
   });
 
   final String path;
@@ -568,6 +582,8 @@ class _GitChangeRow extends StatelessWidget {
   final ValueChanged<String> onUnstage;
   final ValueChanged<String> onDiscard;
   final ValueChanged<String> onResolve;
+  final bool peek;
+  final VoidCallback? onPeeked;
 
   @override
   Widget build(BuildContext context) {
@@ -649,6 +665,8 @@ class _GitChangeRow extends StatelessWidget {
     if (touch) {
       final stageAction = onStagePath ?? onUnstagePath;
       row = _SwipeTray(
+        peek: peek,
+        onPeeked: onPeeked,
         actions: [
           // First is the trailing-edge cell and the full-swipe action — the
           // reversible one, never Discard. A conflicted row has only Resolve to
@@ -848,11 +866,22 @@ const double _overshootResistance = 0.5;
 /// snaps back, a destructive first action never gets the full-swipe shortcut,
 /// and an open tray owns the rightward gesture so it can be dismissed.
 class _SwipeTray extends StatefulWidget {
-  const _SwipeTray({required this.actions, required this.child});
+  const _SwipeTray({
+    required this.actions,
+    required this.child,
+    this.peek = false,
+    this.onPeeked,
+  });
 
   /// In priority order. The first is rendered at the trailing edge.
   final List<_TrayAction> actions;
   final Widget child;
+
+  /// Opens the tray briefly, once, to show that the row can be swiped.
+  final bool peek;
+
+  /// Called after the peek has opened the tray; not called when it was skipped.
+  final VoidCallback? onPeeked;
 
   @override
   State<_SwipeTray> createState() => _SwipeTrayState();
@@ -875,6 +904,12 @@ class _SwipeTrayState extends State<_SwipeTray>
   /// full-swipe threshold is judged on since [_offset] is held back past the
   /// tray.
   double _travel = 0;
+
+  /// Last tray width the layout produced, which a post-frame peek needs
+  /// because it runs outside the LayoutBuilder.
+  double? _extent;
+  bool _peeked = false;
+  Timer? _peekTimer;
 
   bool get _isOpen => _offset > 0;
 
@@ -905,10 +940,12 @@ class _SwipeTrayState extends State<_SwipeTray>
       duration: CarbonMotion.moderate01,
     )..addListener(_onSettleTick);
     _openTray.addListener(_onOpenTrayChanged);
+    if (widget.peek) _schedulePeek();
   }
 
   @override
   void dispose() {
+    _peekTimer?.cancel();
     _openTray.removeListener(_onOpenTrayChanged);
     // A row torn down mid-gesture never gets the pointer-up that would release
     // these.
@@ -923,11 +960,36 @@ class _SwipeTrayState extends State<_SwipeTray>
   @override
   void didUpdateWidget(_SwipeTray oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.peek && !oldWidget.peek) _schedulePeek();
     if (widget.actions.isNotEmpty || !_isOpen) return;
     if (_openTray.value == _id) _openTray.value = null;
     _settle.stop();
     _offset = 0;
     _travel = 0;
+  }
+
+  void _schedulePeek() {
+    if (_peeked) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _runPeek());
+  }
+
+  // Through _open/_close rather than a raw animation so the shared open-tray
+  // notifier and scroll-to-close still own this tray while it shows.
+  void _runPeek() {
+    final extent = _extent;
+    // Reduced motion skips it unmarked: the hint is an animation, and a
+    // person who turned animation off should still get it if they turn it on.
+    if (_peeked ||
+        !mounted ||
+        widget.actions.isEmpty ||
+        extent == null ||
+        CarbonMotion.reduced(context)) {
+      return;
+    }
+    _peeked = true;
+    _open(extent);
+    widget.onPeeked?.call();
+    _peekTimer = Timer(CarbonMotion.slow02 * 2, _close);
   }
 
   void _onSettleTick() {
@@ -937,6 +999,7 @@ class _SwipeTrayState extends State<_SwipeTray>
 
   void _onOpenTrayChanged() {
     if (_openTray.value == _id) return;
+    _peekTimer?.cancel();
     if (_isOpen) _animateTo(0);
   }
 
@@ -952,6 +1015,7 @@ class _SwipeTrayState extends State<_SwipeTray>
   }
 
   void _close() {
+    _peekTimer?.cancel();
     if (_openTray.value == _id) _openTray.value = null;
     _animateTo(0);
   }
@@ -967,6 +1031,7 @@ class _SwipeTrayState extends State<_SwipeTray>
   }
 
   void _onDragStart(DragStartDetails _) {
+    _peekTimer?.cancel();
     _settle.stop();
     _travel = _offset;
     // Another row's tray is a stale affordance the moment this row is grabbed.
@@ -1011,6 +1076,7 @@ class _SwipeTrayState extends State<_SwipeTray>
         final rowWidth = constraints.maxWidth;
         final cellWidth = _cellWidth(rowWidth, nominal);
         final extent = _trayExtent(rowWidth, nominal);
+        _extent = extent;
         final fullSwipeAt = _fullSwipeAt(rowWidth, nominal);
         // Armed, so the tray collapses into that one cell: the row has to say
         // which of the two things it is about to do before the finger lifts.

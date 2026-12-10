@@ -11,6 +11,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
@@ -41,7 +42,7 @@ void main() {
     List<Map<String, dynamic>> files, {
     double width = 800,
   }) async {
-    useInMemoryPrefs();
+    useInMemoryPrefs({gitSwipePeekSeenKey: true});
     transport = FakeAgentTransport();
     final cache = await CachedSessionsStore.open();
     session = ProjectSession(
@@ -395,9 +396,7 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ], width: 400);
 
-    // With no commits loaded the History segment reads the same as the
-    // section header, so count them.
-    expect(find.text('Changes · 1'), findsOneWidget);
+    expect(find.text('Changes 1'), findsOneWidget);
     expect(find.text('Changes'), findsOneWidget);
     expect(find.text('a.dart'), findsOneWidget);
     expect(action('Stage all changes'), findsOneWidget);
@@ -408,9 +407,11 @@ void main() {
 
     expect(find.text('a.dart'), findsNothing);
     expect(action('Stage all changes'), findsNothing);
-    expect(find.text('History'), findsNWidgets(2));
-    // The commit box stays above the switch on either tab.
-    expect(find.byType(TextField), findsOneWidget);
+    // The phone's History tab has no section header, so the switch segment is
+    // the only History on screen, and the dock is the button alone.
+    expect(find.text('History'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(CarbonSplitButton), findsOneWidget);
   });
 
   testWidgets('staged changes and changes are listed apart', (tester) async {
@@ -464,7 +465,9 @@ void main() {
     await pumpWithStatus(tester, const [], width: 400);
 
     expect(find.textContaining('Changes'), findsNothing);
-    expect(find.text('History'), findsOneWidget);
+    // No switch on a clean tree and no header on the phone's History tab.
+    expect(find.text('History'), findsNothing);
+    expect(find.text('No commits yet'), findsOneWidget);
   });
 
   // The state the panel used to render as an anonymous red dot on one row: git

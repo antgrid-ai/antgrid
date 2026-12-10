@@ -120,10 +120,6 @@ bool gitHeaderShowsAhead(GitSyncState sync, GitPrimaryAction primary) =>
     sync.ahead > 0 &&
     primary.kind != GitPrimaryKind.push;
 
-/// Git rejects a push from a branch that is behind its upstream.
-bool gitHeaderPushEnabled(GitSyncState sync, {required bool busy}) =>
-    !busy && sync.behind == 0;
-
 enum GitMenuCommand { push, pull, commitAndPush, stageAll, publish }
 
 @immutable

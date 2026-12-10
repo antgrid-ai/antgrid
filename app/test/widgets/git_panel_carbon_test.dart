@@ -5,11 +5,11 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/carbon_diff_stat.dart';
 import 'package:antgrid/widgets/carbon_status_dot.dart';
-import 'package:antgrid/widgets/git_change_list.dart';
 import 'package:antgrid/widgets/git_panel.dart';
 import 'package:antgrid/widgets/workspace_tab_bar.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -32,7 +32,7 @@ void main() {
     List<Map<String, dynamic>>? files,
     Brightness brightness = Brightness.light,
   }) async {
-    useInMemoryPrefs();
+    useInMemoryPrefs({gitSwipePeekSeenKey: true});
     transport = FakeAgentTransport();
     final cache = await CachedSessionsStore.open();
     final session = ProjectSession(

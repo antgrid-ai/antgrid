@@ -32,7 +32,6 @@ class _GitHeader extends StatelessWidget {
     final colors = theme.colors;
     final sync = git.sync;
     final branch = sync.branch;
-    final busy = git.committing || git.syncing != null;
     final primary = resolveGitPrimaryAction(
       counts: counts,
       sync: sync,
@@ -41,25 +40,38 @@ class _GitHeader extends StatelessWidget {
     );
     Widget? ahead;
     if (gitHeaderShowsAhead(sync, primary)) {
-      final label = 'Push ${sync.ahead} commit${sync.ahead == 1 ? '' : 's'}';
-      final button = CarbonButton(
-        kind: CarbonButtonKind.ghost,
-        size: CarbonButtonSize.small,
-        content: CarbonButtonContent.centered,
-        icon: const CarbonIcon(CarbonIcons.arrowUp),
-        label: '${sync.ahead}',
-        semanticLabel: label,
-        busy: git.syncing == GitSyncOp.push,
-        onPressed: gitHeaderPushEnabled(sync, busy: busy)
-            ? _fileService.push
-            : null,
-        focusableWhenDisabled: true,
+      final label =
+          '${sync.ahead} commit${sync.ahead == 1 ? '' : 's'} not pushed';
+      // A count, not a control: pushing is the split button's job, and a
+      // second push target here would bypass its busy and behind gating.
+      final count = Semantics(
+        label: label,
+        excludeSemantics: true,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: CarbonSpacing.spacing03,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CarbonIcon(CarbonIcons.arrowUp, color: colors.iconSecondary),
+              const SizedBox(width: CarbonSpacing.spacing02),
+              Text(
+                '${sync.ahead}',
+                style: theme.typography.code.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
       );
       ahead = theme.isTouch
-          ? button
+          ? count
           : CarbonTooltip(
-              message: sync.behind > 0 ? 'Pull first' : label,
-              child: button,
+              message: label,
+              excludeFromSemantics: true,
+              child: count,
             );
     }
     return ConstrainedBox(
@@ -115,11 +127,20 @@ class _GitComposer extends StatelessWidget {
     required this.panel,
     required this.counts,
     required this.git,
+    this.showMessage = true,
+    this.onNeedMessage,
   });
 
   final _PanelContext panel;
   final GitStatusIndex counts;
   final GitPaneState git;
+
+  /// False on the phone's History tab, where the dock is the button alone.
+  final bool showMessage;
+
+  /// Where an empty-message commit sends the user when the box is not on
+  /// screen; defaults to focusing it.
+  final VoidCallback? onNeedMessage;
 
   FileService get _fileService => panel.fileService;
 
@@ -184,7 +205,7 @@ class _GitComposer extends StatelessWidget {
   }) async {
     final message = panel.draft.text.trim();
     if (message.isEmpty) {
-      panel.draftFocus.requestFocus();
+      (onNeedMessage ?? panel.draftFocus.requestFocus)();
       return;
     }
     final bool ok;
@@ -245,11 +266,11 @@ class _GitComposer extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (conflicts > 0) ...[
+          if (showMessage && conflicts > 0) ...[
             _ConflictNotice(count: conflicts),
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
-          if (counts.hasChanges) ...[
+          if (showMessage && counts.hasChanges) ...[
             _CommitMessageField(
               panel: panel,
               onSubmit: () {

@@ -102,9 +102,9 @@ void main() {
     });
 
     test('changes beat publish, pull and push', () {
-      expect(_primary(_idx([_e('a')]), _unpublished)!.kind,
+      expect(_primary(_idx([_e('a')]), _unpublished).kind,
           GitPrimaryKind.commitAll);
-      expect(_primary(_idx([_e('a')]), _sync(behind: 2, ahead: 1))!.kind,
+      expect(_primary(_idx([_e('a')]), _sync(behind: 2, ahead: 1)).kind,
           GitPrimaryKind.commitAll);
     });
 
@@ -165,7 +165,7 @@ void main() {
       expect(pub.label, 'Publishing…');
       expect(pub.enabled, isFalse);
       expect(
-        _primary(_idx(), _sync(behind: 1), syncing: GitSyncOp.pull)!.label,
+        _primary(_idx(), _sync(behind: 1), syncing: GitSyncOp.pull).label,
         'Pulling…',
       );
     });
@@ -204,15 +204,6 @@ void main() {
           isFalse);
       expect(gitHeaderShowsAhead(_unpublished, _primary(_idx(), _unpublished)),
           isFalse);
-    });
-
-    test('push is disabled while busy or behind', () {
-      expect(gitHeaderPushEnabled(_sync(ahead: 1), busy: false), isTrue);
-      expect(gitHeaderPushEnabled(_sync(ahead: 1), busy: true), isFalse);
-      expect(
-        gitHeaderPushEnabled(_sync(ahead: 1, behind: 1), busy: false),
-        isFalse,
-      );
     });
   });
 

@@ -1,6 +1,7 @@
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/git_panel.dart';
@@ -8,6 +9,7 @@ import 'package:antgrid/widgets/workspace_tab_bar.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_agent_transport.dart';
@@ -111,8 +113,13 @@ Future<GitPanelHarness> pumpGitPanel(
   List<Map<String, Object?>> commits = const [],
   bool hasMore = false,
   Map<String, Object> prefs = const {},
+  // Seen by default so the one-time swipe hint never opens a tray under a test
+  // that taps rows; only the hint's own tests opt out.
+  bool peekSeen = true,
+  WorkspaceView view = WorkspaceView.git,
+  List<Override> overrides = const [],
 }) async {
-  useInMemoryPrefs(prefs);
+  useInMemoryPrefs({if (peekSeen) gitSwipePeekSeenKey: true, ...prefs});
   final transport = FakeAgentTransport();
   final cache = await CachedSessionsStore.open();
   final session = ProjectSession(
@@ -126,11 +133,12 @@ Future<GitPanelHarness> pumpGitPanel(
     overrides: [
       selectedRegistrationIdProvider.overrideWithValue('p'),
       projectSessionProvider('p').overrideWith((ref) => session),
+      ...overrides,
     ],
   );
   addTearDown(container.dispose);
   addTearDown(session.close);
-  container.read(visibleWorkspaceViewProvider.notifier).set(WorkspaceView.git);
+  container.read(visibleWorkspaceViewProvider.notifier).set(view);
 
   await tester.pumpWidget(
     UncontrolledProviderScope(

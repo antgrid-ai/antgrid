@@ -30,6 +30,12 @@ Map<String, Object?> _file(
   bool staged = false,
 }) => {'path': path, 'status': status, 'staged': staged};
 
+/// The header's unpushed count: a labelled readout, never a control.
+Finder _notPushed(String label) => find.byWidgetPredicate(
+  (w) => w is Semantics && w.properties.label == label,
+  description: 'Semantics "$label"',
+);
+
 Finder _trigger() => find
     .descendant(
       of: find.byType(CarbonSplitButton),
@@ -186,7 +192,7 @@ void main() {
   });
 
   group('header', () {
-    testWidgets('ahead shows as a pushing button beside a commit primary', (
+    testWidgets('ahead shows as a plain count that pushes nothing', (
       tester,
     ) async {
       final h = await pumpGitPanel(
@@ -195,10 +201,20 @@ void main() {
         sync: _sync(ahead: 2),
       );
       expect(find.text('Commit'), findsOneWidget);
-      await tester.tap(h.action('Push 2 commits'));
+      expect(_notPushed('2 commits not pushed'), findsOneWidget);
+      expect(h.action('2 commits not pushed'), findsNothing);
+      await tester.tap(find.text('2'), warnIfMissed: false);
       await tester.pump();
-      expect(h.sent('git:sync')?['op'], 'push');
-      await h.finishSync('push');
+      expect(h.sent('git:sync'), isNull);
+    });
+
+    testWidgets('one unpushed commit is singular', (tester) async {
+      await pumpGitPanel(
+        tester,
+        files: [_file('a.dart', staged: true)],
+        sync: _sync(ahead: 1),
+      );
+      expect(_notPushed('1 commit not pushed'), findsOneWidget);
     });
 
     testWidgets('a clean tree that is ahead has no arrow, only Push 2', (
@@ -213,23 +229,17 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Pull'), findsNothing);
-      expect(find.bySemanticsLabel('Push 2 commits'), findsNothing);
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is CarbonButton && w.semanticLabel == 'Push 2 commits',
-        ),
-        findsNothing,
-      );
+      expect(_notPushed('2 commits not pushed'), findsNothing);
     });
 
-    testWidgets('behind keeps the arrow but disables it', (tester) async {
+    testWidgets('behind keeps the count and holds Push back', (tester) async {
       final h = await pumpGitPanel(
         tester,
         files: [_file('a.dart', staged: true)],
         sync: _sync(ahead: 2, behind: 1),
       );
-      final arrow = tester.widget<CarbonButton>(h.action('Push 2 commits'));
-      expect(arrow.onPressed, isNull);
+      expect(_notPushed('2 commits not pushed'), findsOneWidget);
+      expect(h.action('2 commits not pushed'), findsNothing);
       await _openMenu(tester);
       await tester.tap(find.text('Push'), warnIfMissed: false);
       await tester.pumpAndSettle();

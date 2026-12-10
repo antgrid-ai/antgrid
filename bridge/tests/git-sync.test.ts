@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -142,6 +142,29 @@ describe("readSyncState", () => {
     const globalName = await capture(work, ["config", "--get", "user.name"]);
     const after = await readSyncState(work);
     if (!globalName) expect(after.userName).toBeUndefined();
+  });
+
+  it("does not re-read the identity while config is unchanged, and does when it changes", async () => {
+    const { work } = await makeRepoWithRemote(dir);
+    await readSyncState(work);
+    const real = Bun.spawn;
+    const configReads: string[][] = [];
+    const spy = spyOn(Bun, "spawn").mockImplementation(((cmd: string[], ...rest: unknown[]) => {
+      if (cmd.includes("config") && cmd.includes("--get") && cmd.some((a) => a.startsWith("user."))) configReads.push(cmd);
+      return (real as (...a: unknown[]) => unknown)(cmd, ...rest);
+    }) as typeof Bun.spawn);
+    try {
+      const again = await readSyncState(work);
+      expect(configReads).toEqual([]);
+      expect(again.userName).toBe("Test");
+
+      await run(work, ["config", "user.name", "Renamed"]);
+      const changed = await readSyncState(work);
+      expect(changed.userName).toBe("Renamed");
+      expect(configReads.length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("lists unpushed commits newest first when ahead", async () => {

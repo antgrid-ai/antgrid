@@ -29,6 +29,9 @@ void main() {
     List<String>? unstaged,
     List<String>? opened,
     Widget Function(Widget list)? wrap,
+    bool peekFirstRow = false,
+    VoidCallback? onPeeked,
+    bool reducedMotion = false,
   }) async {
     final list = AbCarbonScope(
       child: CustomScrollView(
@@ -41,13 +44,21 @@ void main() {
             onUnstage: (p) => unstaged?.add(p),
             onDiscard: (p) => discarded?.add(p),
             onResolve: (p) => resolved?.add(p),
+            peekFirstRow: peekFirstRow,
+            onPeeked: onPeeked,
           ),
         ],
       ),
     );
+    final body = Scaffold(body: wrap == null ? list : wrap(list));
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: wrap == null ? list : wrap(list)),
+        home: reducedMotion
+            ? MediaQuery(
+                data: const MediaQueryData(disableAnimations: true),
+                child: body,
+              )
+            : body,
       ),
     );
     await tester.pump();
@@ -569,6 +580,108 @@ void main() {
       await tester.tap(find.text('Stage'));
       await tester.pumpAndSettle();
       expect(staged, ['assets/']);
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('swipe peek', () {
+    const two = [
+      GitFileStatusEntry(path: 'a.dart', status: 'M', staged: false),
+      GitFileStatusEntry(path: 'b.dart', status: 'M', staged: false),
+    ];
+
+    testWidgets('opens the first row once, then closes itself', (tester) async {
+      var peeked = 0;
+      await pumpGroup(
+        tester,
+        two,
+        peekFirstRow: true,
+        onPeeked: () => peeked++,
+      );
+      await tester.pump();
+      await tester.pump(CarbonMotion.moderate01);
+
+      expect(find.text('Stage'), findsOneWidget);
+      expect(find.text('Discard'), findsOneWidget);
+      expect(peeked, 1);
+
+      await tester.pump(CarbonMotion.slow02 * 2);
+      await tester.pumpAndSettle();
+      expect(find.text('Stage'), findsNothing);
+      expect(find.text('Discard'), findsNothing);
+      expect(peeked, 1);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('shows no tray by default', (tester) async {
+      await pumpGroup(tester, two);
+      await tester.pump();
+      await tester.pump(CarbonMotion.moderate01);
+      expect(find.text('Stage'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a drag during the peek cancels the auto-close', (
+      tester,
+    ) async {
+      await pumpGroup(tester, two, peekFirstRow: true, onPeeked: () {});
+      await tester.pump();
+      await tester.pump(CarbonMotion.moderate01);
+      expect(find.text('Stage'), findsOneWidget);
+
+      final gesture = await tester.startGesture(tester.getCenter(find.text('a.dart')));
+      await gesture.moveBy(const Offset(-30, 0));
+      await tester.pump();
+      await tester.pump(CarbonMotion.slow02 * 3);
+      expect(find.text('Stage'), findsOneWidget);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('reduced motion neither peeks nor reports it', (tester) async {
+      var peeked = 0;
+      await pumpGroup(
+        tester,
+        two,
+        peekFirstRow: true,
+        onPeeked: () => peeked++,
+        reducedMotion: true,
+      );
+      await tester.pump();
+      await tester.pump(CarbonMotion.moderate01);
+      expect(find.text('Stage'), findsNothing);
+      expect(peeked, 0);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a rebuild with peek still set does not peek again', (
+      tester,
+    ) async {
+      var peeked = 0;
+      await pumpGroup(
+        tester,
+        two,
+        peekFirstRow: true,
+        onPeeked: () => peeked++,
+      );
+      await tester.pump();
+      await tester.pump(CarbonMotion.slow02 * 2);
+      await tester.pumpAndSettle();
+      expect(peeked, 1);
+
+      await pumpGroup(
+        tester,
+        two,
+        peekFirstRow: true,
+        onPeeked: () => peeked++,
+      );
+      await tester.pump();
+      await tester.pump(CarbonMotion.slow02 * 3);
+      await tester.pumpAndSettle();
+      expect(peeked, 1);
+      expect(find.text('Stage'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
   });
