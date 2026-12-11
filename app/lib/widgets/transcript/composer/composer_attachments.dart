@@ -3,9 +3,19 @@ import 'dart:typed_data';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
+import '../../../providers/upload_target.dart';
 import '../../attach_progress.dart';
+import '../../markup/image_markup_editor.dart';
 
-enum AttachmentStatus { uploading, done, error }
+/// [probing] and [held] precede any upload: the first while the bytes are
+/// being checked for an editable still image, the second while an editable
+/// image waits on the device for the user to send or edit it.
+enum AttachmentStatus { probing, held, uploading, done, error }
+
+/// Ceiling on the bytes held unuploaded per session. Held images sit in memory
+/// twice over once edited (original plus result), so beyond this new images go
+/// straight to the bridge rather than risk the process.
+const int kMaxHeldAttachmentBytes = 60 * 1024 * 1024;
 
 /// One file attached to the composer. Mutable: the owning widget updates
 /// status/progress in setState as the upload advances.
@@ -14,19 +24,63 @@ class ComposerAttachment {
     required this.fileName,
     required this.bytes,
     this.mimeType,
-  });
+    this.status = AttachmentStatus.uploading,
+    this.target,
+  }) : originalFileName = fileName,
+       originalMimeType = mimeType;
 
-  final String fileName;
+  /// Replaced by an edit, which renames the file to the PNG it produced.
+  String fileName;
 
   /// Sent with the upload so the bridge can record the type it was told; a
   /// picked file leaves it null (the name carries the extension).
-  final String? mimeType;
+  String? mimeType;
+
+  /// What the picker or clipboard supplied; the editor always starts from
+  /// these, never from an already-flattened result.
+  final String originalFileName;
+  final String? originalMimeType;
+
+  /// Where the upload goes, captured when the file arrived: focus can move to
+  /// another project before the user presses send.
+  final UploadTarget? target;
+
+  /// The unedited bytes of an editable image, kept while it can still be
+  /// edited or retried; null for anything else and once uploaded.
+  Uint8List? original;
+
+  /// Oriented pixel size of [original], from the probe.
+  Size? sourceSize;
+
+  ImageEditState editState = const ImageEditState();
+
+  /// Bumped by every upload start and by removal, so an upload that finishes
+  /// after its chip was retried or removed can tell it no longer owns it.
+  int uploadGeneration = 0;
+
+  /// Bytes this attachment keeps in memory only because it is not uploaded.
+  int get heldByteCount {
+    if (status != AttachmentStatus.held) return 0;
+    final current = bytes;
+    final source = original;
+    return (current?.length ?? 0) +
+        (source == null || identical(source, current) ? 0 : source.length);
+  }
+
+  /// Takes the editor's answer as the bytes to upload.
+  void applyEdit(ImageEditResult result) {
+    bytes = result.bytes;
+    fileName = result.fileName;
+    mimeType = result.mimeType;
+    editState = result.state;
+    thumbnail = null;
+  }
 
   /// Kept until the upload succeeds so an error chip can retry without
   /// re-picking; nulled on success to release up to 20 MB promptly.
   Uint8List? bytes;
 
-  AttachmentStatus status = AttachmentStatus.uploading;
+  AttachmentStatus status;
 
   /// Read only while [status] is uploading.
   late AttachProgress progress = AttachProgress.staging(fileName);
@@ -76,6 +130,7 @@ class ComposerAttachmentChips extends StatelessWidget {
     required this.onRemove,
     required this.onRetry,
     this.onPreview,
+    this.onEdit,
   });
 
   final List<ComposerAttachment> attachments;
@@ -86,6 +141,10 @@ class ComposerAttachmentChips extends StatelessWidget {
   /// can render ([ComposerAttachment.canPreview]) — an item with no viewer
   /// behind it stays inert rather than opening an error.
   final void Function(ComposerAttachment)? onPreview;
+
+  /// Opens the editor on an image that has not been uploaded. Null hides the
+  /// Edit button.
+  final void Function(ComposerAttachment)? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -100,6 +159,7 @@ class ComposerAttachmentChips extends StatelessWidget {
           onPreview: a.status == AttachmentStatus.done && a.canPreview
               ? onPreview
               : null,
+          onEdit: onEdit,
         ),
     ];
     return Padding(
@@ -138,12 +198,14 @@ class _AttachmentItem extends StatelessWidget {
     required this.onRemove,
     required this.onRetry,
     this.onPreview,
+    this.onEdit,
   });
 
   final ComposerAttachment attachment;
   final void Function(ComposerAttachment) onRemove;
   final void Function(ComposerAttachment) onRetry;
   final void Function(ComposerAttachment)? onPreview;
+  final void Function(ComposerAttachment)? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -152,10 +214,17 @@ class _AttachmentItem extends StatelessWidget {
     final a = attachment;
     final uploading = a.status == AttachmentStatus.uploading;
     final failed = a.status == AttachmentStatus.error;
+    final held = a.status == AttachmentStatus.held;
+    final probing = a.status == AttachmentStatus.probing;
     final level = (CarbonLayer.of(context) + 1).clamp(1, 3);
     final thumbnail = a.thumbnail;
     final code = theme.typography.code;
-    final nameColor = uploading ? colors.textSecondary : colors.textPrimary;
+    final nameColor = uploading || held || probing
+        ? colors.textSecondary
+        : colors.textPrimary;
+    final canEdit = onEdit != null && a.original != null;
+    final editable =
+        canEdit && (held || failed) && a.bytes != null;
 
     final Widget name = failed
         ? Text.rich(
@@ -216,11 +285,19 @@ class _AttachmentItem extends StatelessWidget {
       ),
     );
 
-    final Widget tappable = onPreview == null
+    // A held chip's body opens the editor, the one thing it can do before the
+    // upload; once sent it opens the bridge's preview instead.
+    final VoidCallback? onBodyPressed = held && editable
+        ? () => onEdit!(a)
+        : onPreview == null
+        ? null
+        : () => onPreview!(a);
+    final Widget tappable = onBodyPressed == null
         ? body
         : CarbonInteraction(
-            onPressed: () => onPreview!(a),
+            onPressed: onBodyPressed,
             label: a.fileName,
+            value: held ? 'Ready to send, not uploaded' : null,
             excludeChildSemantics: true,
             builder: (context, state, _) => CarbonFocusRing(
               visible: state.focusVisible,
@@ -248,6 +325,12 @@ class _AttachmentItem extends StatelessWidget {
                   icon: const CarbonIcon(CarbonIcons.renew),
                   semanticLabel: 'Retry upload',
                   onPressed: () => onRetry(a),
+                ),
+              if (canEdit)
+                CarbonButton.iconOnly(
+                  icon: const CarbonIcon(CarbonIcons.edit),
+                  semanticLabel: 'Edit image',
+                  onPressed: editable ? () => onEdit!(a) : null,
                 ),
               CarbonButton.iconOnly(
                 icon: const CarbonIcon(CarbonIcons.close),

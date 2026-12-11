@@ -28,6 +28,13 @@
 		<true/>
 		<key>NSLocalNetworkUsageDescription</key>
 		<string>Connect securely to your development machines on the same network.</string>
+		<!-- The attach menu's Photos choice (image_picker, pickUploadFile in
+		     lib/widgets/terminal_upload_button.dart) uses the system photo
+		     picker with requestFullMetadata false, which shows no prompt, but
+		     App Store review expects the key. Only ImageSource.gallery is used,
+		     so there is no camera key. No Dart test reads this file. -->
+		<key>NSPhotoLibraryUsageDescription</key>
+		<string>Attach screenshots and photos for your coding agent.</string>
 		<key>UIApplicationSceneManifest</key>
 		<dict>
 			<key>UIApplicationSupportsMultipleScenes</key>

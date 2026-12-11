@@ -28,7 +28,7 @@ Widget _harness({
           width: 412, // typical phone logical width
           child: AbCarbonScope(
             child: TerminalQuickActionsBar(
-              onPick: () async => null,
+              onPick: (_) async => null,
               onPicked: (_) async {},
               uploadBusy: false,
               onUploadError: (_) {},

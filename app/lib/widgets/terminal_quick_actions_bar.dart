@@ -55,9 +55,9 @@ class TerminalQuickActionsBar extends StatelessWidget {
   /// letter for an armed Ctrl or Alt to land on, no tab completion, no
   /// single-key TUI.
   final VoidCallback onDirectInput;
-  final Future<PickedUpload?> Function() onPick;
+  final Future<PickedUpload?> Function(AttachSource source) onPick;
   final Future<void> Function(PickedUpload picked) onPicked;
-  final Future<void> Function()? onAttach;
+  final Future<void> Function(AttachSource source)? onAttach;
 
   /// True while the shared attachment pipeline is busy with ANY gesture, so a
   /// paste or drop already in flight disables the bar's attach key too.

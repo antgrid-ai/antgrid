@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
@@ -360,5 +362,230 @@ void main() {
       );
       expect(out, isNull);
     });
+
+    test('lays a rect mark at the mapped output pixel', () async {
+      const source = Color(0xFF0000FF);
+      const markColor = Color(0xFFFF0000);
+      // 100x150 overlay over a 200x300 capture: every overlay pixel is two
+      // output pixels.
+      final screenshot = await _solidPng(200, 300, source);
+      final out = await compositePreviewMarks(
+        screenshot: screenshot,
+        marks: [
+          PreviewDrawMark(
+            tool: PreviewDrawTool.rect,
+            color: markColor,
+            points: const [Offset(20, 30), Offset(60, 80)],
+          ),
+        ],
+        overlaySize: const Size(100, 150),
+      );
+      expect(out, isNotNull);
+      final pixels = await _decodeRgba(out!);
+      expect((pixels.width, pixels.height), (200, 300));
+
+      // The rect's left edge is x = 20 * 2 = 40, drawn 6px wide around it.
+      expect(pixels.at(40, 110), markColor);
+      // Top edge: y = 30 * 2 = 60.
+      expect(pixels.at(80, 60), markColor);
+      // Just outside the stroke, and inside the unfilled rect, the source
+      // survives.
+      expect(pixels.at(30, 110), source);
+      expect(pixels.at(80, 110), source);
+      expect(pixels.at(150, 250), source);
+    });
   });
+
+  group('compositePreviewMarks notes', () {
+    test('a note tapped at the corner stays inside the capture, with light '
+        'ink on a dark pen', () async {
+      const source = Color(0xFF00FF00);
+      const pen = Color(0xFF000080);
+      final screenshot = await _solidPng(200, 300, source);
+      final out = await compositePreviewMarks(
+        screenshot: screenshot,
+        marks: [
+          PreviewDrawMark(
+            tool: PreviewDrawTool.note,
+            color: pen,
+            points: const [Offset(95, 145)],
+            text: 'edge',
+          ),
+        ],
+        overlaySize: const Size(100, 150),
+      );
+      final pixels = await _decodeRgba(out!);
+      expect(pixels.at(150, 290), pen);
+      expect(pixels.at(199, 290), CarbonColors.gray100.textPrimary);
+    });
+  });
+
+  group('PreviewDrawOverlay undo and clear', () {
+    Future<bool> closeAsks(WidgetTester tester) async {
+      await tester.tap(find.bySemanticsLabel('Close'));
+      await tester.pumpAndSettle();
+      return find.text('Discard drawing?').evaluate().isNotEmpty;
+    }
+
+    testWidgets('Undo and Clear are disabled with nothing drawn', (
+      tester,
+    ) async {
+      await _pumpOverlay(tester);
+
+      expect(_barButton('Undo').onPressed, isNull);
+      expect(_barButton('Clear').onPressed, isNull);
+
+      await _drawStroke(tester);
+
+      expect(_barButton('Undo').onPressed, isNotNull);
+      expect(_barButton('Clear').onPressed, isNotNull);
+    });
+
+    testWidgets('the Undo button removes the last mark', (tester) async {
+      final reported = await _pumpOverlay(tester);
+      await _drawStroke(tester);
+      await tester.drag(_canvas, const Offset(-40, 40));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Undo'));
+      await tester.pumpAndSettle();
+      // One of the two strokes is left to lose.
+      expect(await closeAsks(tester), isTrue);
+      await tester.tap(find.text('Keep drawing'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Undo'));
+      await tester.pumpAndSettle();
+      expect(await closeAsks(tester), isFalse);
+      expect(reported.closed, isTrue);
+    });
+
+    testWidgets('Clear removes every mark', (tester) async {
+      final reported = await _pumpOverlay(tester);
+      await _drawStroke(tester);
+      await tester.drag(_canvas, const Offset(-40, 40));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Clear'));
+      await tester.pumpAndSettle();
+
+      expect(_barButton('Undo').onPressed, isNull);
+      expect(await closeAsks(tester), isFalse);
+      expect(reported.closed, isTrue);
+    });
+
+    testWidgets(
+      'Ctrl+Z undoes the last mark',
+      (tester) async {
+        final reported = await _pumpOverlay(tester);
+        await _drawStroke(tester);
+
+        await _chord(tester, LogicalKeyboardKey.controlLeft);
+
+        expect(await closeAsks(tester), isFalse);
+        expect(reported.closed, isTrue);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+
+    testWidgets(
+      'Cmd+Z undoes the last mark',
+      (tester) async {
+        final reported = await _pumpOverlay(tester);
+        await _drawStroke(tester);
+
+        await _chord(tester, LogicalKeyboardKey.metaLeft);
+
+        expect(await closeAsks(tester), isFalse);
+        expect(reported.closed, isTrue);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets(
+      'Shift+Ctrl+Z leaves the marks alone',
+      (tester) async {
+        final reported = await _pumpOverlay(tester);
+        await _drawStroke(tester);
+
+        await _chord(
+          tester,
+          LogicalKeyboardKey.controlLeft,
+          shift: true,
+        );
+
+        expect(await closeAsks(tester), isTrue);
+        expect(reported.closed, isFalse);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.windows),
+    );
+  });
+}
+
+CarbonButton _barButton(String label) => find
+    .byWidgetPredicate((w) => w is CarbonButton && w.semanticLabel == label)
+    .evaluate()
+    .map((e) => e.widget as CarbonButton)
+    .first;
+
+/// Presses [modifier] (plus Shift when asked) around a Z key tap, on the
+/// platform the running variant simulates.
+Future<void> _chord(
+  WidgetTester tester,
+  LogicalKeyboardKey modifier, {
+  bool shift = false,
+}) async {
+  final platform = defaultTargetPlatform.name.toLowerCase();
+  await tester.sendKeyDownEvent(modifier, platform: platform);
+  if (shift) {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: platform);
+  }
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, platform: platform);
+  if (shift) {
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: platform);
+  }
+  await tester.sendKeyUpEvent(modifier, platform: platform);
+  await tester.pumpAndSettle();
+}
+
+Future<Uint8List> _solidPng(int width, int height, Color color) async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawRect(
+    Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+    Paint()..color = color,
+  );
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(width, height);
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  image.dispose();
+  picture.dispose();
+  return data!.buffer.asUint8List();
+}
+
+class _Pixels {
+  _Pixels(this.width, this.height, this._rgba);
+
+  final int width;
+  final int height;
+  final ByteData _rgba;
+
+  Color at(int x, int y) {
+    final i = (y * width + x) * 4;
+    return Color.fromARGB(
+      _rgba.getUint8(i + 3),
+      _rgba.getUint8(i),
+      _rgba.getUint8(i + 1),
+      _rgba.getUint8(i + 2),
+    );
+  }
+}
+
+Future<_Pixels> _decodeRgba(Uint8List png) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final image = (await codec.getNextFrame()).image;
+  final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final pixels = _Pixels(image.width, image.height, data!);
+  image.dispose();
+  codec.dispose();
+  return pixels;
 }
