@@ -28,6 +28,10 @@ import 'project_status.dart';
 
 enum ProjectSessionMode { local, relay }
 
+/// What this client has on screen for one project: the checkout it is showing
+/// and whether the Git tab is the visible workspace view.
+typedef ViewLease = ({String checkoutId, bool gitTab});
+
 /// Per-project aggregate. Composes the transport, message router, and status
 /// notifier. UI consumers will read via the Riverpod family in Task 7.
 ///
@@ -197,6 +201,12 @@ class ProjectSession {
           .where((e) => e.projectId == wireProjectId)
           .listen((e) {
             if (e.open) {
+              // The lease FIRST: the bridge reads a focus from a client with
+              // no lease on record as an older app's declaration that the
+              // focused checkout is on screen, and the stream close just
+              // wiped this client's lease. The hydrator replay restates it
+              // too, but only after a snapshot round trip.
+              _resendViewLease();
               _router.resyncFocusState();
               sessionsService.resyncFocus();
               _markUp();
@@ -499,6 +509,45 @@ class ProjectSession {
   /// See [AgentTransport.establishmentEpoch] — a service caching a
   /// server-issued revision records this beside it.
   int get establishmentEpoch => transport.establishmentEpoch;
+
+  ViewLease? _viewLease;
+
+  /// Whether [setViewLease] has run at all. Tracked apart from [_viewLease]
+  /// because the first null must still be sent: until a client declares a
+  /// lease, the bridge cannot tell it from an app that predates the message.
+  bool _viewLeaseDeclared = false;
+
+  /// Tells the bridge which checkout of this project this client is showing and
+  /// whether the Git tab is the visible view; null when none of it is on
+  /// screen. The bridge replaces this client's previous lease on every message,
+  /// so the current value is what a re-establish must resend — hence a
+  /// hydrator reading the field rather than a captured argument.
+  ///
+  /// Not [sendForCheckout]: the lease names its checkout itself, and the
+  /// message is deliberately outside the checkout-variable set.
+  void setViewLease(ViewLease? lease) {
+    if (_closed || (_viewLeaseDeclared && lease == _viewLease)) return;
+    _viewLeaseDeclared = true;
+    _viewLease = lease;
+    detached('project_session', 'send view lease', () async {
+      await hydrate('view:lease', _sendViewLease);
+    });
+  }
+
+  Future<void> _sendViewLease() {
+    final current = _viewLease;
+    return send(
+      createAbMessage('client:view-state', {
+        'checkoutId': current?.checkoutId,
+        'gitTab': current?.gitTab ?? false,
+      }),
+    );
+  }
+
+  void _resendViewLease() {
+    if (_closed || !_viewLeaseDeclared) return;
+    detached('project_session', 'restate view lease', _sendViewLease);
+  }
 
   Future<void> hydrateCheckout(
     String checkoutId,

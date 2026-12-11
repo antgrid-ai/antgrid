@@ -37,7 +37,6 @@ import 'composer/composer_attachments.dart';
 import 'composer/composer_controller.dart';
 import 'composer/rich_composer.dart';
 import 'composer_selectors.dart';
-import 'context_meter.dart';
 import 'file_mention_suggestions.dart';
 import 'slash_suggestions.dart';
 
@@ -921,6 +920,11 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   /// single bordered box whose border tracks hover/focus, a ❯ shell-prompt
   /// marker beside the field, and the controls (model/effort/mode pickers,
   /// context meter, Enter hint, send/stop key) docked inside it.
+  ///
+  /// On touch density it is the quiet form both phone composers share: no
+  /// border or marker, the settings and context folded into one summary that
+  /// opens a sheet, and the send key only once there is something to send, so
+  /// an idle composer is a field and two quiet controls.
   Widget _composerSurface(
     BuildContext context, {
     required bool isRunning,
@@ -930,9 +934,12 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     const gap = SizedBox(width: CarbonSpacing.spacing03);
+    final quiet = t.isTouch;
+    final hasText = !_input.isEmpty;
 
     return CarbonComposerFrame(
       focusNode: _inputFocus,
+      quiet: quiet,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -946,7 +953,8 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                CarbonPromptMarker(focused: _inputFocused, enabled: true),
+                if (!quiet)
+                  CarbonPromptMarker(focused: _inputFocused, enabled: true),
                 Expanded(
                   // Locked while held images upload, so the text that goes out
                   // is the text the user pressed send on.
@@ -957,7 +965,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                       child: RichComposer(
                         controller: _input,
                         focusNode: _inputFocus,
-                        hintText: 'Send a message…',
+                        hintText: quiet ? 'Message' : 'Send a message…',
                         keyEventPrelude: _onComposerKey,
                         onSend: _submit,
                         onImagePasted: _onImagePasted,
@@ -1003,11 +1011,13 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                             _pickAndAttach,
                           ),
                   ),
-                if (usage != null) ...[gap, ContextMeter(usage: usage)],
-                gap,
+                // The quiet summary's own padding spaces it from attach, as
+                // the launch pad's does.
+                if (!quiet) gap,
                 Expanded(
                   child: ComposerSelectors(
                     capabilities: capabilities,
+                    usage: usage,
                     onSetConfig: (key, value) => _service()?.setConfig(
                       widget.sessionId,
                       key,
@@ -1024,7 +1034,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                       context,
                       CarbonMotion.moderate01,
                     ),
-                    opacity: _inputFocused && !_input.isEmpty ? 1 : 0,
+                    opacity: _inputFocused && hasText ? 1 : 0,
                     child: Text(
                       'Enter to send',
                       maxLines: 1,
@@ -1034,16 +1044,22 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                     ),
                   ),
                 ],
-                gap,
-                isRunning
-                    ? CarbonComposerStopKey(
-                        semanticLabel: 'Stop',
-                        onPressed: () => _service()?.cancel(widget.sessionId),
-                      )
-                    : CarbonComposerSendKey(
-                        semanticLabel: 'Send message',
-                        onPressed: _canSubmit ? _submit : null,
-                      ),
+                // The quiet form keys the send key on content, not on
+                // _canSubmit: text typed while an attachment uploads keeps a
+                // disabled key in place rather than popping one in later.
+                if (isRunning) ...[
+                  gap,
+                  CarbonComposerStopKey(
+                    semanticLabel: 'Stop',
+                    onPressed: () => _service()?.cancel(widget.sessionId),
+                  ),
+                ] else if (!quiet || hasText || _attachments.isNotEmpty) ...[
+                  gap,
+                  CarbonComposerSendKey(
+                    semanticLabel: 'Send message',
+                    onPressed: _canSubmit ? _submit : null,
+                  ),
+                ],
               ],
             ),
           ),

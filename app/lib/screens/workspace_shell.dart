@@ -34,6 +34,7 @@ import '../providers/relay_error_banner.dart';
 import '../providers/session_search.dart';
 import '../providers/session_workspace_state.dart';
 import '../providers/session_setup.dart';
+import '../providers/session_start_hold.dart';
 import '../providers/sessions.dart';
 import '../providers/supervisor_status.dart';
 import '../providers/ui_attention_providers.dart';
@@ -603,7 +604,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         // see [pendingSessionStartSuppressedIdProvider].
         if (!startSuppressed &&
             !desired.running &&
-            !sessionStartQueued(desired.setup)) {
+            !sessionStartQueued(desired.setup) &&
+            !ref.read(sessionStartHoldProvider).contains(desired.id)) {
           // The cross-project half of a session-row / Recent-list tap, so a
           // refused start has to speak here too — otherwise the same tap reports
           // its failure only when the project happened to be focused already.
@@ -619,7 +621,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           }
           if (!isCurrent()) return;
         }
-        svc.focus(desired.id);
+        // The second half of a row, Recent, search, needs-you or notification
+        // tap, so this focus is the user opening the session.
+        svc.focus(desired.id, opened: true);
         return;
       }
       // Stale id (session deleted since cache write) — fall through to
@@ -660,10 +664,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       if (!isCurrent()) return;
       // Keep the session already focused when this project still has it. The
       // bridge orders by `lastUsedAt`, which records ACTIVITY (a keystroke, an
-      // agent notification) rather than what the user last opened — and
-      // `session:focus` does not bump it — so re-deriving from `active.first`
-      // discards a deliberate selection whenever a sibling session happened to
-      // be busy. Every remount runs this bootstrap (a surface swap unmounts the
+      // agent notification) rather than what the user last opened, so
+      // re-deriving from `active.first` discards a deliberate selection
+      // whenever a sibling session happened to be busy. Every remount runs this bootstrap (a surface swap unmounts the
       // whole shell), so `active.first` is for the case it is actually an
       // answer to: opening a project with nothing chosen yet.
       final current = ref.read(activeSessionIdProvider);
@@ -681,7 +684,8 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       if (opening &&
           !startSuppressed &&
           !session.running &&
-          !sessionStartQueued(session.setup)) {
+          !sessionStartQueued(session.setup) &&
+          !ref.read(sessionStartHoldProvider).contains(session.id)) {
         await _startBestEffort(svc, session.id);
         if (!isCurrent()) return;
       }
@@ -689,9 +693,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       // single per-session chokepoint), not here — see hydrateAttachedChatIfNeeded.
       // Announce the pick for parity with the manual tap in session_row.dart:
       // it is what clears this session's unread dot, and what keeps an answer
-      // landing while the user sits here from being called unseen. It does NOT
-      // move server-side recency (`SessionManager.focus` is still a no-op), so
-      // nothing here may depend on it reordering the list — see the pick above.
+      // landing while the user sits here from being called unseen. It is not
+      // flagged as an open: this pick is the app's default, not the user's
+      // gesture, so it must not move the session's user recency.
       svc.focus(session.id);
     }
   }
@@ -1253,7 +1257,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
             child: _HorizontalFlingDetector(
               towards: AxisDirection.right,
               onFling: _confirmExitFling,
-              child: const ProjectsDrawer(),
+              child: ProjectsDrawer(navOnly: isMobilePlatform),
             ),
           ),
         ),

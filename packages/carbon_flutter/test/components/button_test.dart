@@ -1093,6 +1093,46 @@ void main() {
     });
   });
 
+  group('trailing label', () {
+    Widget button({bool busy = false, String? trailing = '3'}) => _aligned(
+      CarbonButton(
+        key: _btn,
+        label: 'Commit',
+        trailingLabel: trailing,
+        busy: busy,
+        onPressed: () {},
+      ),
+    );
+
+    testWidgets('draws after the label in the label style and folds into the name', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpCarbon(tester, button());
+      final label = tester.getRect(find.text('Commit'));
+      final trailing = tester.getRect(find.text('3'));
+      expect(trailing.left, greaterThan(label.right));
+      final a = tester.widget<Text>(find.text('Commit')).style!;
+      final b = tester.widget<Text>(find.text('3')).style!;
+      expect(b.color, a.color);
+      expect(b.fontSize, a.fontSize);
+      expect(find.bySemanticsLabel('Commit, 3'), findsOneWidget);
+      handle.dispose();
+    });
+
+    testWidgets('busy shows the spinner, keeps the label and the footprint', (
+      tester,
+    ) async {
+      await pumpCarbon(tester, button());
+      final before = tester.getSize(find.byKey(_btn));
+      await pumpCarbon(tester, button(busy: true));
+      expect(find.byType(CarbonSpinner), findsOneWidget);
+      expect(find.text('Commit'), findsOneWidget);
+      expect(tester.getSize(find.byKey(_btn)).width, before.width);
+    });
+
+  });
+
   group('icon button badge', () {
     Widget button({int? count, bool disabled = false}) => _aligned(
       CarbonButton.iconOnly(

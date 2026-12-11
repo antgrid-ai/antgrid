@@ -86,9 +86,9 @@ async function bootCore(): Promise<{ bus: MessageBus; sent: AbMessage[] }> {
   core.onHandshakeComplete();
   await waitFor(() => sent.some((m) => m.type === "agent:status"), "the first agent:status");
   // Boot sends a git-less status IMMEDIATELY and re-sends once the background
-  // `refreshGitBranch`/`refreshGitStatus` pair lands, so a test that counts
-  // status frames races an emit it never asked for. `git:sync-state` is the
-  // last call in that same `.then()`, synchronously after the re-send, so it is
+  // read lands, so a test that counts status frames races an emit it never
+  // asked for. `git:sync-state` is the last frame `publishGitState` sends,
+  // synchronously after the re-send, so it is
   // the marker that the refresh is fully out — and it is emitted for a
   // non-repository too (an unresolvable branch reads back as EMPTY_SYNC_STATE).
   // Draining it here is also what makes the counts below MEAN something: the

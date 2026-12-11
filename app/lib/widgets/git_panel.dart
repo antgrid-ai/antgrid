@@ -1,5 +1,3 @@
-import 'dart:async' show unawaited;
-
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey, TextInputAction;
 import 'package:flutter/widgets.dart';
@@ -10,11 +8,13 @@ import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
 import '../models/ab_message.dart' show GitCommitFileEntry, GitLogEntry;
 import '../models/file_tree_models.dart';
+import '../models/git_primary_action.dart';
 import '../models/git_status_index.dart';
 import '../models/git_sync_state.dart';
 import '../navigation/back_intent.dart';
 import '../providers/analytics.dart';
 import '../providers/demo_mode.dart';
+import '../providers/git_swipe_peek_seen.dart';
 import '../providers/providers.dart';
 import '../providers/visible_surface.dart';
 import '../services/file_service.dart';
@@ -25,21 +25,25 @@ import '../widgets/diff_viewer.dart';
 import '../widgets/workspace_tab_bar.dart';
 import 'ab_status_helpers.dart' show caughtErrorCopy;
 import 'carbon_confirm.dart';
-import 'carbon_diff_stat.dart';
 import 'carbon_empty_state.dart';
+import 'carbon_status_dot.dart';
 import 'git_change_list.dart';
-import 'git_status_color.dart';
+import 'git_new_files_confirm.dart';
 import 'git_sync_failure_handoff.dart';
 import 'send_capture_to_agent.dart';
 
+part 'git_panel_actions.dart';
+part 'git_panel_groups.dart';
+part 'git_panel_history.dart';
+
 /// Standalone git-changes panel extracted from FileExplorerScreen.
 ///
-/// The branch bar (branch, inline commit box, Commit beside the remote action)
-/// tops the column at every width, so no commit control moves across the
-/// breakpoint. Wide enough, the Changes list and commit History follow as two
-/// foldable sections and the column docks beside the diff/file viewer;
-/// narrower, they become a Changes ⇄ History switch and the viewer replaces
-/// the column while a file is open.
+/// Wide enough, the column docks beside the diff/file viewer with the header
+/// and composer on top and the Changes list and commit History as two foldable
+/// sections. On a narrow touch screen the header stays on top, Changes and
+/// History become a switch, and the composer docks at the bottom; the viewer
+/// replaces the column while a file is open. A narrow mouse window keeps the
+/// stacked column.
 class GitPanel extends ConsumerStatefulWidget {
   const GitPanel({super.key});
 
@@ -81,14 +85,14 @@ class _GitPanelState extends ConsumerState<GitPanel> {
   /// The box empties only once the commit lands: a hook or git refusal leaves
   /// the message for the retry. Text typed while it was in flight is a new
   /// message and survives either way.
-  Future<void> _commitDraft(
-    FileService fileService,
+  Future<bool> _runCommit(
     TextEditingController draft,
+    Future<bool> Function(String message) send,
     String message,
   ) async {
-    final committed = await fileService.commit(message);
-    if (!committed || !mounted || draft.text.trim() != message) return;
-    draft.clear();
+    final committed = await send(message);
+    if (committed && mounted && draft.text.trim() == message) draft.clear();
+    return committed;
   }
 
   @override
@@ -107,8 +111,7 @@ class _GitPanelState extends ConsumerState<GitPanel> {
     final panel = _PanelContext(
       fileService: fileService,
       draft: draft,
-      onCommit: (message) =>
-          unawaited(_commitDraft(fileService, draft, message)),
+      runCommit: (send, message) => _runCommit(draft, send, message),
       draftFocus: _draftFocus,
       stagedCollapsed: _stagedCollapsed,
       changesCollapsed: _changesCollapsed,
@@ -126,7 +129,7 @@ class _GitPanelState extends ConsumerState<GitPanel> {
         ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.git;
     _maybeLoadHistory(fileService);
 
-    // Loading/error keep the same branch bar so the panel chrome doesn't jump
+    // Loading/error keep the same header and composer so the panel chrome doesn't jump
     // when data arrives; the data case lays out its own sections because only
     // it knows the active layout (see _GitPanelBody).
     return BackHandler(
@@ -206,6 +209,12 @@ class _GitPanelState extends ConsumerState<GitPanel> {
   }
 }
 
+/// Narrow AND touch: a narrow mouse window keeps the stacked desktop column,
+/// whose composer sits under the header, because the phone dock is a thumb
+/// affordance and a mouse user gains nothing from the Changes/History switch.
+bool _useCompactLayout(double width, bool touch) =>
+    width < kCompactBreakpoint && touch;
+
 /// A scope paints no background of its own, so the panel supplies the page
 /// colour the Carbon layers sit on.
 class _PanelSurface extends StatelessWidget {
@@ -228,7 +237,7 @@ class _PanelContext {
   const _PanelContext({
     required this.fileService,
     required this.draft,
-    required this.onCommit,
+    required this.runCommit,
     required this.draftFocus,
     required this.stagedCollapsed,
     required this.changesCollapsed,
@@ -238,7 +247,11 @@ class _PanelContext {
 
   final FileService fileService;
   final TextEditingController draft;
-  final ValueChanged<String> onCommit;
+  final Future<bool> Function(
+    Future<bool> Function(String message) send,
+    String message,
+  )
+  runCommit;
   final FocusNode draftFocus;
   final bool stagedCollapsed;
   final bool changesCollapsed;
@@ -246,542 +259,65 @@ class _PanelContext {
   final VoidCallback onToggleChanges;
 }
 
-/// The loading/error chrome: the branch bar over a placeholder body, so the
-/// bar is already in place when the data branch takes over.
+/// Where the scaffold puts the composer. [none] is for the compact data
+/// column, whose switcher owns the dock itself.
+enum _ComposerSlot { top, bottom, none }
+
+/// The panel chrome: the header and composer over a body, so the bar is already
+/// in place when the data branch takes over.
+///
+/// A null [composer] follows the layout, which is what the loading and error
+/// states want: on a phone the composer is already in the bottom dock, so it
+/// does not jump from top to bottom when data arrives.
 class _GitPanelScaffold extends StatelessWidget {
   const _GitPanelScaffold({
     required this.panel,
     required this.counts,
     required this.body,
+    this.composer,
     this.git = GitPaneState.empty,
   });
 
   final _PanelContext panel;
   final GitStatusIndex counts;
   final Widget body;
+  final _ComposerSlot? composer;
   final GitPaneState git;
 
   @override
   Widget build(BuildContext context) {
+    final slot = composer;
+    if (slot != null) return _column(slot);
+    return LayoutBuilder(
+      builder: (context, constraints) => _column(
+        _useCompactLayout(
+              constraints.maxWidth,
+              CarbonTheme.of(context).isTouch,
+            )
+            ? _ComposerSlot.bottom
+            : _ComposerSlot.top,
+      ),
+    );
+  }
+
+  Widget _column(_ComposerSlot slot) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _GitBranchBar(panel: panel, counts: counts, git: git),
+        _GitHeader(panel: panel, counts: counts, git: git),
+        if (slot == _ComposerSlot.top)
+          _GitComposer(panel: panel, counts: counts, git: git),
         if (git.lastSyncFailure case final failure?)
           _SyncFailureStrip(
             failure: failure,
             git: git,
             fileService: panel.fileService,
           ),
-        const GitSectionDivider(),
         Expanded(child: body),
-      ],
-    );
-  }
-}
-
-/// The top of the column: which branch this is and where it stands against
-/// its remote, the commit box, and the row that acts on both — Commit, and
-/// Publish or Pull/Push beside it.
-///
-/// The commit box and Commit only appear while something is changed; the
-/// remote action stays whenever there is a remote to act on, so a clean tree
-/// still offers the push it is usually waiting for.
-class _GitBranchBar extends StatelessWidget {
-  const _GitBranchBar({
-    required this.panel,
-    required this.counts,
-    required this.git,
-  });
-
-  final _PanelContext panel;
-  final GitStatusIndex counts;
-  final GitPaneState git;
-
-  FileService get _fileService => panel.fileService;
-
-  bool get _commitBlocked => counts.conflictPaths.isNotEmpty;
-
-  bool get _canCommit =>
-      !_commitBlocked &&
-      counts.stagedCount > 0 &&
-      !git.committing &&
-      git.syncing == null;
-
-  /// What gets committed is decided by staging, never re-asked here — the VS
-  /// Code contract. An empty message sends the user to the box rather than
-  /// letting git refuse it after the fact.
-  void _commit() {
-    if (!_canCommit) return;
-    final message = panel.draft.text.trim();
-    if (message.isEmpty) {
-      panel.draftFocus.requestFocus();
-      return;
-    }
-    panel.onCommit(message);
-  }
-
-  /// Re-pulls everything the panel shows: the file tree (which, server-side,
-  /// forces a fresh git-status read alongside it — see the bridge's
-  /// `file:tree:root:request` handler), the ahead/behind sync counts, and
-  /// the commit log. One button for all three: from here they read as one
-  /// picture of the repository, not three independently-stale ones.
-  void _refresh() {
-    _fileService.requestFullTree();
-    _fileService.refreshSyncState();
-    _fileService.loadHistory();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sync = git.sync;
-    final syncBusy = git.syncing != null;
-    // A commit and a push both move the same branch; neither may start while
-    // the other runs.
-    final busy = syncBusy || git.committing;
-    // Reading order: the primary action is last, which is also what lands it
-    // on top when the set stacks in a narrow pane.
-    final actions = <Widget>[
-      // A branch that has never been pushed has nothing to pull and no counts
-      // to show — one action, named for what it does, matching VS Code.
-      if (sync.canPublish)
-        CarbonButton(
-          label: syncBusy ? 'Publishing…' : 'Publish branch',
-          kind: CarbonButtonKind.secondary,
-          icon: const CarbonIcon(CarbonIcons.upload),
-          busy: syncBusy,
-          onPressed: busy ? null : _fileService.push,
-        )
-      else if (sync.hasUpstream) ...[
-        _syncButton(
-          label: 'Pull',
-          icon: CarbonIcons.arrowDown,
-          count: sync.behind,
-          running: git.syncing == GitSyncOp.pull,
-          onPressed: (busy || !sync.canPull) ? null : _fileService.pull,
-        ),
-        _syncButton(
-          label: 'Push',
-          icon: CarbonIcons.arrowUp,
-          count: sync.ahead,
-          running: git.syncing == GitSyncOp.push,
-          onPressed: (busy || !sync.canPush) ? null : _fileService.push,
-        ),
-      ],
-      if (counts.hasChanges) _commitButton(),
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _BranchLine(sync: sync, onRefresh: _refresh),
-          if (counts.hasChanges) ...[
-            const SizedBox(height: CarbonSpacing.spacing03),
-            _CommitMessageField(panel: panel, onCommit: _commit),
-          ],
-          // Above the button it explains, not down in the tree: a conflict is
-          // why Commit is dead, and a user who cannot see one without
-          // scrolling reads that button as broken.
-          if (_commitBlocked) ...[
-            const SizedBox(height: CarbonSpacing.spacing03),
-            _ConflictNotice(count: counts.conflictPaths.length),
-          ],
-          if (actions.isNotEmpty) ...[
-            const SizedBox(height: CarbonSpacing.spacing03),
-            CarbonButtonSet(
-              alignment: CarbonButtonSetAlignment.fill,
-              children: actions,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  /// Pull or Push. Both stay mounted whenever the branch tracks an upstream,
-  /// even when one of them has nothing to do — a control that vanishes the
-  /// moment its count reaches zero moves its neighbour under a finger already
-  /// travelling toward it.
-  ///
-  /// The counts are as fresh as the last fetch (see [GitSyncState]), which is
-  /// what Pull is for. Nothing here probes the network on its own.
-  Widget _syncButton({
-    required String label,
-    required CarbonIcons icon,
-    required int count,
-    required bool running,
-    required VoidCallback? onPressed,
-  }) {
-    return CarbonTooltip(
-      message: count > 0
-          ? '$label $count commit${count == 1 ? '' : 's'}'
-          : label,
-      child: CarbonButton(
-        label: count > 0 ? '$label $count' : label,
-        kind: CarbonButtonKind.secondary,
-        icon: CarbonIcon(icon),
-        busy: running,
-        onPressed: onPressed,
-        focusableWhenDisabled: true,
-      ),
-    );
-  }
-
-  /// Commit, refused while anything is unmerged and while nothing is staged.
-  ///
-  /// Git refuses an unmerged commit anyway, but only after the message has
-  /// been written. Disabling here moves the refusal to before the typing, and
-  /// the conflict notice above is what keeps a dead button from reading as a
-  /// broken one.
-  Widget _commitButton() {
-    final button = CarbonButton(
-      label: git.committing
-          ? 'Committing…'
-          : counts.stagedCount == 0
-          ? 'Commit'
-          : 'Commit (${counts.stagedCount})',
-      icon: const CarbonIcon(CarbonIcons.commit),
-      busy: git.committing,
-      onPressed: _canCommit ? _commit : null,
-      focusableWhenDisabled: true,
-    );
-    final String? why;
-    if (_commitBlocked) {
-      why = counts.conflictPaths.length == 1
-          ? 'Resolve the merge conflict before committing'
-          : 'Resolve ${counts.conflictPaths.length} merge conflicts before '
-                'committing';
-    } else if (counts.stagedCount == 0) {
-      why = 'Stage changes to commit them';
-    } else {
-      why = null;
-    }
-    if (why == null) return button;
-    return CarbonTooltip(message: why, child: button);
-  }
-}
-
-/// Branch name, where it stands against the remote, and Refresh.
-class _BranchLine extends StatelessWidget {
-  const _BranchLine({required this.sync, required this.onRefresh});
-
-  final GitSyncState sync;
-  final VoidCallback onRefresh;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    final colors = theme.colors;
-    final branch = sync.branch;
-    final remote = sync.remote;
-    // Null branch is both "not reported yet" and "detached"; neither is a
-    // branch that could be published, so no status is claimed for it.
-    final Widget? status;
-    if (branch == null) {
-      status = null;
-    } else if (!sync.hasUpstream) {
-      status = CarbonTooltip(
-        message: sync.hasRemote
-            ? 'Not published to the remote yet'
-            : 'This repository has no remote',
-        child: const CarbonTag(label: 'Local only', size: CarbonTagSize.small),
-      );
-    } else if (remote != null && remote.isNotEmpty) {
-      status = CarbonTooltip(
-        message: 'Tracking ${sync.remoteRefLabel ?? remote}',
-        child: Text(
-          '→ $remote',
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          style: theme.typography.code.copyWith(color: colors.textSecondary),
-        ),
-      );
-    } else {
-      status = null;
-    }
-    return Row(
-      children: [
-        CarbonIcon(CarbonIcons.branch, color: colors.iconSecondary),
-        const SizedBox(width: CarbonSpacing.spacing03),
-        Expanded(
-          child: Row(
-            children: [
-              if (branch != null)
-                Flexible(
-                  // The branch keeps most of a narrow row; the remote it
-                  // tracks gives way first.
-                  flex: 2,
-                  child: CarbonTooltip(
-                    message: branch,
-                    child: Text(
-                      branch,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.typography.code.copyWith(
-                        color: colors.textPrimary,
-                      ),
-                    ),
-                  ),
-                ),
-              if (status != null) ...[
-                const SizedBox(width: CarbonSpacing.spacing03),
-                Flexible(child: status),
-              ],
-            ],
-          ),
-        ),
-        GitIconAction(
-          icon: CarbonIcons.renew,
-          label: 'Refresh',
-          onPressed: onRefresh,
-        ),
-      ],
-    );
-  }
-}
-
-/// The inline commit box. Multi-line, so Enter is a newline and Ctrl/⌘+Enter
-/// commits — the binding every SCM commit box shares.
-class _CommitMessageField extends StatelessWidget {
-  const _CommitMessageField({required this.panel, required this.onCommit});
-
-  final _PanelContext panel;
-  final VoidCallback onCommit;
-
-  @override
-  Widget build(BuildContext context) {
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, control: true):
-            onCommit,
-        const SingleActivator(LogicalKeyboardKey.enter, meta: true): onCommit,
-      },
-      child: CarbonTextInput(
-        controller: panel.draft,
-        focusNode: panel.draftFocus,
-        variant: CarbonTextInputVariant.multiline,
-        placeholder: 'Commit message',
-        semanticLabel: 'Commit message',
-        minLines: 2,
-        maxLines: 6,
-        keyboardType: TextInputType.multiline,
-        textInputAction: TextInputAction.newline,
-      ),
-    );
-  }
-}
-
-class _ConflictNotice extends StatelessWidget {
-  const _ConflictNotice({required this.count});
-
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    return Row(
-      children: [
-        CarbonTag(
-          label: count == 1 ? '1 conflict' : '$count conflicts',
-          color: CarbonTagColor.red,
-          size: CarbonTagSize.small,
-        ),
-        const SizedBox(width: CarbonSpacing.spacing03),
-        Expanded(
-          child: Text(
-            'Resolve before committing',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.typography.helper.copyWith(
-              color: theme.colors.textSecondary,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// Staged Changes' one bulk action, Unstage All. Never destructive: the
-/// working tree keeps every edit, so it asks nothing first.
-class _StagedGroupHeader extends StatelessWidget {
-  const _StagedGroupHeader({
-    required this.staged,
-    required this.fileService,
-    required this.expanded,
-    required this.onToggle,
-  });
-
-  final GitStatusIndex staged;
-  final FileService fileService;
-  final bool expanded;
-  final VoidCallback onToggle;
-
-  @override
-  Widget build(BuildContext context) {
-    return GitSectionHeader(
-      label: 'Staged changes',
-      count: '${staged.changedCount}',
-      expanded: expanded,
-      onToggle: onToggle,
-      actions: [
-        GitIconAction(
-          icon: CarbonIcons.subtract,
-          label: 'Unstage all changes',
-          onPressed: () =>
-              fileService.unstageFiles(staged.byPath.keys.toList()),
-        ),
-      ],
-    );
-  }
-}
-
-/// Changes' bulk actions, in VS Code's order and vocabulary: Discard All,
-/// then Stage All.
-///
-/// Only Discard All is ever disabled: a group of nothing but conflicts has
-/// nothing safe to discard, and is exactly where Stage All is the way out.
-/// Stage All needs no gate — the group exists only while it holds a path.
-class _UnstagedGroupHeader extends StatelessWidget {
-  const _UnstagedGroupHeader({
-    required this.unstaged,
-    required this.fileService,
-    required this.expanded,
-    required this.onToggle,
-  });
-
-  /// This group's half of the status — its paths are what both actions take.
-  final GitStatusIndex unstaged;
-  final FileService fileService;
-  final bool expanded;
-  final VoidCallback onToggle;
-
-  /// Working-tree changes only, as VS Code's Discard All in this group does:
-  /// the bridge restores each path from the index, so whatever is staged
-  /// survives, and an untracked file is deleted.
-  Future<void> _discardAll(BuildContext context) async {
-    final paths = unstaged.revertablePaths;
-    if (paths.isEmpty) return;
-    final count = paths.length;
-    final confirmed = await showCarbonConfirm(
-      context,
-      title: 'Discard all changes',
-      body:
-          'Discard the unstaged changes in $count file${count == 1 ? '' : 's'}? '
-          'New files are deleted; staged changes are kept. '
-          'This cannot be undone.',
-      confirmLabel: 'Discard all',
-      danger: true,
-    );
-    if (confirmed) fileService.discard(paths);
-  }
-
-  /// Stage All, with the question VS Code asks before the same thing: an
-  /// unresolved conflict is staged only on the user's word, because staging IS
-  /// the resolution and a later `git reset` gives back a plain modified file
-  /// rather than the unmerged stages. Cancelling stages NOTHING — the pressed
-  /// action was "stage all of it", and quietly staging most of it instead is a
-  /// different action nobody asked for.
-  ///
-  /// A conflict with no markers left is not asked about, the same split VS
-  /// Code makes: the everyday "I fixed them all, now stage" stays one tap.
-  Future<void> _stageAll(BuildContext context) async {
-    final paths = unstaged.unstagedPaths;
-    if (paths.isEmpty) return;
-    final unresolved = unstaged.unresolvedConflictPaths;
-    if (unresolved.isNotEmpty) {
-      final confirmed = await showCarbonConfirm(
-        context,
-        title: 'Stage merge conflicts',
-        body: unresolved.length == 1
-            ? 'Stage all changes? "${unresolved.first}" is still an unresolved '
-                  'merge conflict — staging it marks it resolved, and git will '
-                  'commit whatever the file holds now.'
-            : 'Stage all changes? ${unresolved.length} of them are still '
-                  'unresolved merge conflicts — staging one marks it resolved, '
-                  'and git will commit whatever the file holds now.',
-        confirmLabel: 'Stage all',
-      );
-      if (!confirmed) return;
-    }
-    fileService.stageFiles(paths);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GitSectionHeader(
-      label: 'Changes',
-      count: '${unstaged.changedCount}',
-      expanded: expanded,
-      onToggle: onToggle,
-      actions: [
-        GitIconAction(
-          icon: CarbonIcons.undo,
-          label: 'Discard all changes',
-          onPressed: unstaged.revertablePaths.isEmpty
-              ? null
-              : () => detached(
-                  'GitPanel',
-                  'discard all confirm',
-                  () => _discardAll(context),
-                ),
-        ),
-        GitIconAction(
-          icon: CarbonIcons.add,
-          label: 'Stage all changes',
-          onPressed: () => detached(
-            'GitPanel',
-            'stage all confirm',
-            () => _stageAll(context),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The History section's header — its fold, and Collapse all for commits
-/// expanded in the list. No bulk "expand all": expanding a commit fetches its
-/// file list, so expanding every loaded commit at once would fire one request
-/// per row for a list the user hasn't scrolled to yet.
-class _GitHistorySectionHeader extends StatelessWidget {
-  const _GitHistorySectionHeader({
-    required this.fileService,
-    required this.history,
-    required this.collapsed,
-    required this.onToggleCollapsed,
-  });
-
-  final FileService fileService;
-  final GitHistoryState history;
-
-  /// Whether the WHOLE section is folded shut — see
-  /// [GitPaneState.historyCollapsed]. Distinct from
-  /// [GitHistoryState.expandedShas], which folds individual commits within an
-  /// already-visible list — "Collapse all" below acts on that, not on this.
-  final bool collapsed;
-
-  /// Null where History already has the whole column to itself (the compact
-  /// tab, or no working-tree changes there): folding it would hand the space
-  /// to nothing.
-  final VoidCallback? onToggleCollapsed;
-
-  @override
-  Widget build(BuildContext context) {
-    return GitSectionHeader(
-      label: 'History',
-      expanded: !collapsed,
-      onToggle: onToggleCollapsed,
-      actions: [
-        if (!collapsed && history.expandedShas.isNotEmpty)
-          GitIconAction(
-            icon: CarbonIcons.collapseAll,
-            label: 'Collapse all',
-            onPressed: fileService.collapseAllHistory,
+        if (slot == _ComposerSlot.bottom)
+          Padding(
+            padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
+            child: _GitComposer(panel: panel, counts: counts, git: git),
           ),
       ],
     );
@@ -936,6 +472,14 @@ class _GitPanelBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final touch = CarbonTheme.of(context).isTouch;
+    // A loading or failed flag counts as seen, so a slow read never plays the
+    // hint late.
+    final peek =
+        touch &&
+        ref.watch(visibleWorkspaceViewProvider) == WorkspaceView.git &&
+        counts.hasChanges &&
+        ref.watch(gitSwipePeekSeenProvider).value == false;
     return LayoutBuilder(
       builder: (context, constraints) {
         final showSideBySide = constraints.maxWidth >= kCompactBreakpoint;
@@ -944,14 +488,17 @@ class _GitPanelBody extends ConsumerWidget {
         if (showSideBySide) {
           return Row(
             children: [
-              SizedBox(width: _columnWidth, child: _buildColumn(context)),
+              SizedBox(
+                width: _columnWidth,
+                child: _buildColumn(context, ref, peek: peek),
+              ),
               const _VerticalDivider(),
               Expanded(child: _buildContentArea(context, ref)),
             ],
           );
         }
 
-        // Compact: the viewer replaces the column while a diff is open. A
+        // Narrow: the viewer replaces the column while a diff is open. A
         // loaded diff's own header carries the path and the way back; the bar
         // stands in only while there is no header to carry them.
         if (git.diffPath case final diffPath?) {
@@ -961,56 +508,64 @@ class _GitPanelBody extends ConsumerWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _CompactViewerBar(path: diffPath, onBack: fileService.clearDiff),
-              const GitSectionDivider(),
               Expanded(child: _buildContentArea(context, ref)),
             ],
           );
         }
-        return _buildCompactColumn(context);
+        return _useCompactLayout(constraints.maxWidth, touch)
+            ? _buildCompactColumn(context, ref, peek: peek)
+            : _buildColumn(context, ref, peek: peek);
       },
     );
   }
 
-  /// The phone-width counterpart to [_buildColumn]: the same branch bar, then
-  /// a Changes ⇄ History switch with each tab getting the full height. A
-  /// phone's short column left the 3:2 stack showing a commit or two in a
-  /// scroll region nested under the tree's own, fighting it for the gesture.
-  Widget _buildCompactColumn(BuildContext context) {
+  /// The phone counterpart to [_buildColumn]: the header, then a Changes ⇄
+  /// History switch with each tab getting the full height, then the composer
+  /// docked at the bottom where the thumb is. A phone's short column left the
+  /// 3:2 stack showing a commit or two in a scroll region nested under the
+  /// tree's own, fighting it for the gesture.
+  Widget _buildCompactColumn(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool peek,
+  }) {
     final git = state.git;
-    final history = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _GitHistorySectionHeader(
-          fileService: fileService,
-          history: git.history,
-          collapsed: false,
-          onToggleCollapsed: null,
-        ),
-        const GitSectionDivider(),
-        Expanded(
-          child: _HistoryList(git: git, fileService: fileService),
-        ),
-      ],
-    );
-
     return _GitPanelScaffold(
       panel: panel,
       counts: counts,
       git: git,
+      composer: _ComposerSlot.none,
       // Mounted with or without changes, so the change count crossing zero
       // keeps the chosen tab and History's scroll position.
       body: _ChangesHistorySwitcher(
         hasChanges: counts.hasChanges,
         changedCount: counts.changedCount,
-        changes: counts.hasChanges
-            ? _buildChangeGroups(context)
+        changes: (onScreen) => counts.hasChanges
+            ? _buildChangeGroups(context, ref, peek: peek && onScreen)
             : const SizedBox.shrink(),
-        history: history,
+        history: _HistoryList(git: git, fileService: fileService),
+        dock: (tab, showChanges) => Padding(
+          padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
+          child: _GitComposer(
+            panel: panel,
+            counts: counts,
+            git: git,
+            showMessage: tab == _GitCompactTab.changes,
+            // The box lives on Changes: land there, then focus once it has
+            // been built.
+            onNeedMessage: () {
+              showChanges();
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => panel.draftFocus.requestFocus(),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
 
-  /// The branch bar, then Changes over History. With both sections open they
+  /// The header and composer, then Changes over History. With both sections open they
   /// split the column 3:2 and scroll independently, so seeing what changed and
   /// seeing how it got there never costs a tap to switch between. A folded
   /// section shrinks to its header and the open one takes the rest; folding
@@ -1018,8 +573,12 @@ class _GitPanelBody extends ConsumerWidget {
   ///
   /// With no working-tree changes the Changes section is dropped entirely
   /// rather than showing an empty tree, and History attaches directly under
-  /// the branch bar.
-  Widget _buildColumn(BuildContext context) {
+  /// the header and composer.
+  Widget _buildColumn(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool peek,
+  }) {
     final git = state.git;
     final hasChanges = counts.hasChanges;
     final changesOpen = hasChanges && _anyChangeGroupOpen;
@@ -1029,6 +588,9 @@ class _GitPanelBody extends ConsumerWidget {
       panel: panel,
       counts: counts,
       git: git,
+      // The column is a fixed 300 wide beside the viewer, so the scaffold's own
+      // width test would read it as narrow and dock the composer at the bottom.
+      composer: _ComposerSlot.top,
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1036,20 +598,24 @@ class _GitPanelBody extends ConsumerWidget {
             if (changesOpen)
               Expanded(
                 flex: historyOpen ? 3 : 1,
-                child: _buildChangeGroups(context),
+                child: _buildChangeGroups(context, ref, peek: peek),
               )
             else
-              _buildChangeGroups(context),
-            const GitSectionDivider(),
+              _buildChangeGroups(context, ref, peek: peek),
           ],
-          _GitHistorySectionHeader(
-            fileService: fileService,
-            history: git.history,
-            collapsed: !historyOpen,
-            onToggleCollapsed: fileService.toggleHistoryCollapsed,
+          Padding(
+            padding: EdgeInsets.only(
+              top: hasChanges
+                  ? CarbonSpacing.spacing05
+                  : CarbonSpacing.spacing03,
+            ),
+            child: _GitHistorySectionHeader(
+              fileService: fileService,
+              history: git.history,
+              collapsed: !historyOpen,
+            ),
           ),
           if (historyOpen) ...[
-            const GitSectionDivider(),
             Expanded(
               flex: changesOpen ? 2 : 1,
               child: _HistoryList(git: git, fileService: fileService),
@@ -1065,7 +631,7 @@ class _GitPanelBody extends ConsumerWidget {
       (counts.staged.entries.isNotEmpty && !panel.stagedCollapsed) ||
       (counts.unstaged.entries.isNotEmpty && !panel.changesCollapsed);
 
-  /// VS Code's two groups, Staged Changes over Changes, each shown only while
+  /// VS Code's two groups, Staged over Changes, each shown only while
   /// it holds something; a partially staged file is listed in both. A row
   /// alone cannot say which side it is on — touch rows carry no Stage/Unstage
   /// buttons, and desktop's appear only on hover — so the group is what says.
@@ -1077,7 +643,11 @@ class _GitPanelBody extends ConsumerWidget {
   ///
   /// Keyed per group: when Staged appears ahead of Changes, matching by slot
   /// would hand it Changes' list state.
-  Widget _buildChangeGroups(BuildContext context) {
+  Widget _buildChangeGroups(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool peek,
+  }) {
     final staged = counts.staged;
     final unstaged = counts.unstaged;
     final groups = [
@@ -1111,16 +681,21 @@ class _GitPanelBody extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final (i, group) in groups.indexed) ...[
-            if (i > 0) GitSectionDivider(key: ValueKey('${group.key}-sep')),
+          for (final (i, group) in groups.indexed)
             KeyedSubtree(
               key: ValueKey('${group.key}-header'),
-              child: group.header,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: i == 0 ? CarbonSpacing.spacing03 : CarbonSpacing.spacing04,
+                ),
+                child: group.header,
+              ),
             ),
-          ],
         ],
       );
     }
+    // The hint belongs on the first row the user can see.
+    final peekKey = peek ? groups.firstWhere((g) => g.open).key : null;
     return CarbonPullToRefresh(
       onRefresh: () async {
         fileService.requestFullTree();
@@ -1136,11 +711,14 @@ class _GitPanelBody extends ConsumerWidget {
         child: CustomScrollView(
           slivers: [
             for (final (i, group) in groups.indexed) ...[
-              if (i > 0)
-                SliverToBoxAdapter(
-                  key: ValueKey('${group.key}-sep'),
-                  child: const GitSectionDivider(),
+              SliverToBoxAdapter(
+                key: ValueKey('${group.key}-sep'),
+                child: SizedBox(
+                  height: i == 0
+                      ? CarbonSpacing.spacing03
+                      : CarbonSpacing.spacing04,
                 ),
+              ),
               SliverToBoxAdapter(
                 key: ValueKey('${group.key}-header'),
                 child: group.header,
@@ -1151,6 +729,12 @@ class _GitPanelBody extends ConsumerWidget {
                   group.index,
                   key: ValueKey('${group.key}-list'),
                   staged: group.key == 'staged',
+                  peek: group.key == peekKey,
+                  onPeeked: () => detached(
+                    'GitPanel',
+                    'remember swipe hint',
+                    () => ref.read(gitSwipePeekSeenProvider.notifier).markSeen(),
+                  ),
                 ),
             ],
           ],
@@ -1164,10 +748,14 @@ class _GitPanelBody extends ConsumerWidget {
     GitStatusIndex gitStatus, {
     required Key key,
     required bool staged,
+    required bool peek,
+    required VoidCallback onPeeked,
   }) {
     return GitChangeGroupSliver(
       key: key,
       index: gitStatus,
+      peekFirstRow: peek,
+      onPeeked: onPeeked,
       selectedPath: state.git.diffPath,
       onOpen: fileService.requestDiff,
       onStage: (path) => fileService.stageFiles([path]),
@@ -1342,14 +930,21 @@ class _ChangesHistorySwitcher extends StatefulWidget {
     required this.changedCount,
     required this.changes,
     required this.history,
+    required this.dock,
   });
 
   /// Without changes there is nothing to switch to: the toggle hides and
   /// History takes the column.
   final bool hasChanges;
   final int changedCount;
-  final Widget changes;
+
+  /// Told whether Changes is the visible tab, which the swipe hint needs: an
+  /// [IndexedStack] keeps the hidden tab mounted, so mounting is no signal.
+  final Widget Function(bool onScreen) changes;
   final Widget history;
+
+  /// Below the tabs, so the commit controls stay under the thumb on either.
+  final Widget Function(_GitCompactTab tab, VoidCallback showChanges) dock;
 
   @override
   State<_ChangesHistorySwitcher> createState() =>
@@ -1390,7 +985,7 @@ class _ChangesHistorySwitcherState extends State<_ChangesHistorySwitcher> {
               options: [
                 CarbonOption(
                   value: _GitCompactTab.changes,
-                  label: 'Changes · ${widget.changedCount}',
+                  label: 'Changes ${widget.changedCount}',
                 ),
                 const CarbonOption(
                   value: _GitCompactTab.history,
@@ -1401,462 +996,23 @@ class _ChangesHistorySwitcherState extends State<_ChangesHistorySwitcher> {
               onChanged: (value) => setState(() => _tab = value),
             ),
           ),
-          const GitSectionDivider(),
         ],
         Expanded(
           // Keyed so the toggle row coming and going never re-parents History.
           key: const ValueKey('git-compact-body'),
           child: IndexedStack(
             index: _tab.index,
-            children: [widget.changes, widget.history],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// The History section's scrollable commit list, in its own [Expanded] slot
-/// under [_GitHistorySectionHeader]. Each commit can expand in place to a
-/// file list (more than one at once — see [GitHistoryState]); the list itself
-/// paginates via [FileService.loadMoreHistory] as the user scrolls near its
-/// end, the same "ask for more before you hit the wall" margin a fling can
-/// cover in one frame.
-class _HistoryList extends StatefulWidget {
-  const _HistoryList({required this.git, required this.fileService});
-
-  final GitPaneState git;
-  final FileService fileService;
-
-  @override
-  State<_HistoryList> createState() => _HistoryListState();
-}
-
-class _HistoryListState extends State<_HistoryList> {
-  final _scrollController = ScrollController();
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
-
-  @override
-  void dispose() {
-    _scrollController.removeListener(_onScroll);
-    _scrollController.dispose();
-    super.dispose();
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    final position = _scrollController.position;
-    if (position.pixels >= position.maxScrollExtent - 400) {
-      widget.fileService.loadMoreHistory();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final history = widget.git.history;
-    if (history.initialLoad && history.commits.isEmpty) {
-      return const Center(child: CarbonLoading(size: CarbonLoadingSize.small, message: 'Loading history…'));
-    }
-    if (history.error != null && history.commits.isEmpty) {
-      return CarbonEmptyState(
-        heading: 'Could not load history',
-        body: history.error,
-        error: true,
-        action: CarbonButton(
-          label: 'Retry',
-          kind: CarbonButtonKind.tertiary,
-          onPressed: widget.fileService.loadHistory,
-        ),
-      );
-    }
-    if (history.commits.isEmpty) {
-      return const CarbonEmptyState(
-        heading: 'No commits yet',
-        icon: CarbonIcons.commit,
-      );
-    }
-
-    return CarbonPullToRefresh(
-      onRefresh: () async {
-        widget.fileService.loadHistory();
-        await Future.delayed(const Duration(milliseconds: 500));
-      },
-      child: CustomScrollView(
-        controller: _scrollController,
-        slivers: [
-          CarbonContainedListSliver(
-            label: null,
-            variant: CarbonContainedListVariant.disclosed,
-            itemCount: history.commits.length,
-            itemBuilder: (context, index) {
-              final commit = history.commits[index];
-              final expanded = history.expandedShas.contains(commit.sha);
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _CommitHeaderRow(
-                    commit: commit,
-                    expanded: expanded,
-                    onTap: () =>
-                        widget.fileService.toggleCommitExpanded(commit.sha),
-                  ),
-                  if (expanded)
-                    _CommitFilesSection(
-                      sha: commit.sha,
-                      files: history.filesBySha[commit.sha],
-                      loading: history.filesLoadingShas.contains(commit.sha),
-                      error: history.filesErrorBySha[commit.sha],
-                      openPath: widget.git.diffCommitSha == commit.sha
-                          ? widget.git.diffPath
-                          : null,
-                      fileService: widget.fileService,
-                    ),
-                ],
-              );
-            },
-          ),
-          SliverToBoxAdapter(
-            child: _HistoryFooter(
-              history: history,
-              fileService: widget.fileService,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The trailing row of the history list: a spinner while the next page loads,
-/// a retry affordance if it failed, "No more commits" once [hasMore] is
-/// false, or nothing while there's more to scroll to but nothing is loading
-/// yet.
-class _HistoryFooter extends StatelessWidget {
-  const _HistoryFooter({required this.history, required this.fileService});
-
-  final GitHistoryState history;
-  final FileService fileService;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    if (history.loadingMore) {
-      return const Padding(
-        padding: EdgeInsets.all(CarbonSpacing.spacing05),
-        child: Center(
-          child: CarbonInlineLoading(status: CarbonInlineLoadingStatus.active),
-        ),
-      );
-    }
-    if (history.error != null) {
-      return Padding(
-        padding: const EdgeInsets.all(CarbonSpacing.spacing04),
-        child: CarbonInlineLoading(
-          status: CarbonInlineLoadingStatus.error,
-          description: history.error,
-          onRetry: fileService.loadMoreHistory,
-        ),
-      );
-    }
-    if (!history.hasMore) {
-      return Padding(
-        padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-        child: Center(
-          child: Text(
-            'No more commits',
-            style: theme.typography.helper.copyWith(
-              color: theme.colors.textSecondary,
-            ),
-          ),
-        ),
-      );
-    }
-    return const SizedBox.shrink();
-  }
-}
-
-/// One commit's row: a disclosure chevron, its subject, and the
-/// author/date/sha meta line. Tapping anywhere on the row toggles the file
-/// list beneath it; long-pressing (or right-clicking) opens a copy-SHA menu —
-/// the touch replacement for a desktop row's spare icon buttons, which a
-/// phone-width row has no room for.
-class _CommitHeaderRow extends StatelessWidget {
-  const _CommitHeaderRow({
-    required this.commit,
-    required this.expanded,
-    required this.onTap,
-  });
-
-  final GitLogEntry commit;
-  final bool expanded;
-  final VoidCallback onTap;
-
-  Future<void> _copy(BuildContext context, String text) async {
-    if (!context.mounted) return;
-    await copyTextWithToast(
-      context,
-      text,
-      copied: 'Copied to clipboard',
-      failed: 'Could not copy the SHA.',
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    final colors = theme.colors;
-    final type = theme.typography;
-    final when = DateTime.tryParse(commit.authorDate);
-    final subject = Text(
-      commit.subject,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
-      style: type.body.copyWith(color: colors.textPrimary),
-    );
-    final meta = type.helper.copyWith(color: colors.textSecondary);
-    final row = CarbonContainedListRow(
-      title: commit.subject,
-      onPressed: onTap,
-      leading: CarbonIcon(
-        expanded ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
-        color: colors.iconSecondary,
-      ),
-      content: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // A commit subject clips at 2 lines; the tooltip is the only way to
-          // read the rest of a longer one, matching VS Code's history hover.
-          theme.isTouch
-              ? subject
-              : CarbonTooltip(message: commit.subject, child: subject),
-          Row(
             children: [
-              // Author and time share one Expanded, not a Flexible beside a
-              // Spacer: two flex children split the free space evenly, the
-              // author leaves its half unused, and the sha landed mid-row at a
-              // spot set by the author's name length rather than at the edge.
-              Expanded(
-                child: Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        commit.authorName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: meta,
-                      ),
-                    ),
-                    const SizedBox(width: CarbonSpacing.spacing03),
-                    if (when != null)
-                      // A tooltip's own long-press timer would cancel the
-                      // pointer before the row's copy-SHA menu opens.
-                      theme.isTouch
-                          ? Text(relativeTime(when), style: meta)
-                          : CarbonTooltip(
-                              message: absoluteTime(when),
-                              child: Text(relativeTime(when), style: meta),
-                            ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: CarbonSpacing.spacing03),
-              Text(
-                commit.shortSha,
-                style: type.code.copyWith(color: colors.textSecondary),
-              ),
+              widget.changes(_tab == _GitCompactTab.changes),
+              widget.history,
             ],
           ),
-        ],
-      ),
-    );
-    return CarbonContextMenu(
-      entries: [
-        CarbonMenuGroup(
-          label: commit.shortSha,
-          children: [
-            CarbonMenuItem(
-              label: 'Copy full SHA',
-              icon: const CarbonIcon(CarbonIcons.copy),
-              // A void callback discards the future it starts — see
-              // util/detached.dart.
-              onPressed: () => detached(
-                'GitPanel',
-                'copy full sha',
-                () => _copy(context, commit.sha),
-              ),
-            ),
-            CarbonMenuItem(
-              label: 'Copy short SHA',
-              icon: const CarbonIcon(CarbonIcons.copy),
-              onPressed: () => detached(
-                'GitPanel',
-                'copy short sha',
-                () => _copy(context, commit.shortSha),
-              ),
-            ),
-          ],
+        ),
+        widget.dock(
+          _tab,
+          () => setState(() => _tab = _GitCompactTab.changes),
         ),
       ],
-      child: row,
-    );
-  }
-}
-
-/// One expanded commit's file list — loading, an error with retry, an empty
-/// result (a commit with no diff, e.g. an empty merge), or the files
-/// themselves. Indented under the commit row it belongs to.
-class _CommitFilesSection extends StatelessWidget {
-  const _CommitFilesSection({
-    required this.sha,
-    required this.files,
-    required this.loading,
-    required this.error,
-    required this.openPath,
-    required this.fileService,
-  });
-
-  final String sha;
-  final List<GitCommitFileEntry>? files;
-  final bool loading;
-  final String? error;
-  final String? openPath;
-  final FileService fileService;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    const inset = EdgeInsets.symmetric(
-      horizontal: CarbonSpacing.spacing05,
-      vertical: CarbonSpacing.spacing03,
-    );
-    if (loading) {
-      return const Padding(
-        padding: inset,
-        child: CarbonInlineLoading(status: CarbonInlineLoadingStatus.active),
-      );
-    }
-    if (error != null) {
-      return Padding(
-        padding: inset,
-        child: CarbonInlineLoading(
-          status: CarbonInlineLoadingStatus.error,
-          description: error,
-          onRetry: () => fileService.retryCommitFiles(sha),
-        ),
-      );
-    }
-    final entries = files ?? const <GitCommitFileEntry>[];
-    if (entries.isEmpty) {
-      return Padding(
-        padding: inset,
-        child: Text(
-          'No file changes',
-          style: theme.typography.helper.copyWith(
-            color: theme.colors.textSecondary,
-          ),
-        ),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final file in entries)
-          _CommitFileRow(
-            sha: sha,
-            file: file,
-            selected: file.path == openPath,
-            onTap: () => fileService.requestCommitDiff(sha, file.path),
-          ),
-      ],
-    );
-  }
-}
-
-/// One file within an expanded commit — status letter, path, and a diff stat.
-/// Tapping it opens that file's diff for this specific commit.
-class _CommitFileRow extends StatelessWidget {
-  const _CommitFileRow({
-    required this.sha,
-    required this.file,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String sha;
-  final GitCommitFileEntry file;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = CarbonTheme.of(context);
-    final colors = theme.colors;
-    final type = theme.typography;
-    final oldPath = file.oldPath;
-    final (:name, :folder) = gitPathParts(file.path);
-    // Name first, as the Changes list shows it: deep paths share their
-    // leading folders, so cutting the end hid the one part that differs.
-    final path = GitPathTitle(
-      name: name,
-      folder: folder,
-      deleted: file.status == 'D',
-    );
-    return Padding(
-      // Indented under the commit's own chevron so the file list reads as
-      // nested content.
-      padding: const EdgeInsets.only(left: CarbonSpacing.spacing05),
-      child: CarbonContainedListRow(
-        title: file.path,
-        selected: selected,
-        onPressed: onTap,
-        leading: SizedBox(
-          width: theme.iconSize,
-          child: Text(
-            file.status,
-            textAlign: TextAlign.center,
-            style: type.code.copyWith(
-              color: gitStatusColor(colors, file.status),
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        content: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // A long path clips to the row's width with no way to read
-                  // the rest of it — the hover tooltip is what VS Code's own
-                  // changed-files list shows in exactly this spot.
-                  theme.isTouch
-                      ? path
-                      : CarbonTooltip(message: file.path, child: path),
-                  if (oldPath != null)
-                    Text(
-                      oldPath,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type.helper.copyWith(color: colors.textSecondary),
-                    ),
-                ],
-              ),
-            ),
-            if (file.additions > 0 || file.deletions > 0) ...[
-              const SizedBox(width: CarbonSpacing.spacing03),
-              CarbonDiffStat(
-                additions: file.additions,
-                deletions: file.deletions,
-              ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 }

@@ -161,6 +161,18 @@ all: the `file:tree:snapshot:request` pull and the `buildTree` walk behind it ar
 removed, so an app that predates this protocol gets no tree rather than a large
 one.
 
+Git state is pushed, but only for what someone is looking at. Each client tells
+each open project's bridge what it shows with `client:view-state
+{checkoutId, gitTab}` (`bridge/src/protocol.ts`; null when the project is not
+on screen), and the bridge polls, watches the git dir and refreshes after agent
+turns only for checkouts some unpaused client names; with the Git tab up it also
+fetches in the background. A hidden checkout is read again when it next becomes
+visible, if it was marked dirty or its last read is stale. User git verbs
+bypass all of this and publish immediately. Each read
+publishes `git:status` and `git:sync-state`; the latter carries `head`, the
+HEAD commit (null on an unborn branch), beside branch and ahead/behind. The
+bridge-side invariants are in `bridge/AGENTS.md`.
+
 ## Terminal frames and history
 
 Local and relay viewers use the same demand policy. A visible terminal pane

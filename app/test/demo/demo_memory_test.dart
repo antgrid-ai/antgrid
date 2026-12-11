@@ -261,5 +261,9 @@ void main() {
     await tester.tap(row);
     await tester.pump();
     expect(container.read(workbenchSurfaceProvider), WorkbenchSurface.memory);
+    // The sidebar's midnight timer lives in the container, and flutter_test
+    // checks for pending timers before tearDown callbacks dispose it.
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
   });
 }

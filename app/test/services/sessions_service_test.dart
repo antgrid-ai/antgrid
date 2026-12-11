@@ -812,6 +812,46 @@ void main() {
     await session.close();
   });
 
+  group('focus opened flag', () {
+    Future<List<Map<String, dynamic>>> focusFramesAfter(
+      void Function(SessionsService svc) drive,
+    ) async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final cache = await CachedSessionsStore.open();
+      final svc = SessionsService.fromSession(session, cache: cache);
+
+      drive(svc);
+      await Future<void>.delayed(Duration.zero);
+
+      final frames = t.sent.where((m) => m['type'] == 'session:focus').toList();
+      await svc.dispose();
+      await session.close();
+      return frames;
+    }
+
+    test('an explicit open puts opened: true on the frame', () async {
+      final frames = await focusFramesAfter(
+        (svc) => svc.focus('sess-1', opened: true),
+      );
+      expect(frames.single['opened'], isTrue);
+    });
+
+    test('a plain focus carries no opened key', () async {
+      final frames = await focusFramesAfter((svc) => svc.focus('sess-1'));
+      expect(frames.single.containsKey('opened'), isFalse);
+    });
+
+    test('resyncFocus never restates an open', () async {
+      final frames = await focusFramesAfter((svc) {
+        svc.focus('sess-1', opened: true);
+        svc.resyncFocus();
+      });
+      expect(frames, hasLength(2));
+      expect(frames.last.containsKey('opened'), isFalse);
+    });
+  });
+
   // The bridge drops a client's focused session the moment its socket closes
   // (`clientGone` in work-status.ts) while leaving read tracking armed, and the
   // reconnect restates `client:focus-state` on its own — so without a matching

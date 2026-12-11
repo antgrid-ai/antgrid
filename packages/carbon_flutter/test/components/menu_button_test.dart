@@ -649,6 +649,116 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    group('expand, busy and trailing label', () {
+      testWidgets('defaults keep the capped, shrink-wrapped layout', (tester) async {
+        await _pump(
+          tester,
+          CarbonSplitButton(label: 'Run', onPressed: () {}, entries: _entries(<String>[])),
+        );
+        expect(tester.getSize(find.byType(CarbonSplitButton)).width, lessThan(240));
+      });
+
+      testWidgets('expand fills the width and the menu is as wide as the control', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          SizedBox(
+            width: 400,
+            child: CarbonSplitButton(
+              label: 'Commit',
+              expand: true,
+              onPressed: () {},
+              entries: _entries(<String>[]),
+            ),
+          ),
+        );
+        final control = tester.getRect(find.byType(CarbonSplitButton));
+        expect(control.width, 400);
+        await tester.tap(find.byType(CarbonButton).at(1));
+        await _settle(tester);
+        final item = tester.getRect(find.text('Rename'));
+        expect(item.left, greaterThanOrEqualTo(control.left));
+        expect(item.right, lessThanOrEqualTo(control.right));
+        // The item row spans the whole control: its label is at the start edge
+        // of a 400 px panel, not of a 160 px one anchored under the trigger.
+        expect(item.left, lessThan(control.left + 60));
+      });
+
+      testWidgets('busy disables the trigger, closes the menu and keeps the label', (
+        tester,
+      ) async {
+        Widget build(bool busy) => SizedBox(
+          width: 400,
+          child: CarbonSplitButton(
+            label: 'Commit',
+            trailingLabel: '3',
+            expand: true,
+            busy: busy,
+            onPressed: () {},
+            entries: _entries(<String>[]),
+          ),
+        );
+        await _pump(tester, build(false));
+        await tester.tap(find.byType(CarbonButton).at(1));
+        await _settle(tester);
+        expect(find.text('Rename'), findsOneWidget);
+        await _pump(tester, build(true));
+        await _settle(tester);
+        expect(find.text('Rename'), findsNothing);
+        expect(find.byType(CarbonSpinner), findsOneWidget);
+        expect(find.text('Commit'), findsOneWidget);
+        expect(tester.widget<CarbonButton>(find.byType(CarbonButton).at(1)).onPressed, isNull);
+        await tester.tap(find.byType(CarbonButton).at(1));
+        await _settle(tester);
+        expect(find.text('Rename'), findsNothing);
+      });
+
+      testWidgets('trailing label sits at the end of the action and in its name', (
+        tester,
+      ) async {
+        final handle = tester.ensureSemantics();
+        await _pump(
+          tester,
+          SizedBox(
+            width: 400,
+            child: CarbonSplitButton(
+              label: 'Commit',
+              trailingLabel: '3 files',
+              expand: true,
+              onPressed: () {},
+              entries: _entries(<String>[]),
+            ),
+          ),
+        );
+        final label = tester.getRect(find.text('Commit'));
+        final trailing = tester.getRect(find.text('3 files'));
+        expect(trailing.left, greaterThan(label.right));
+        expect(find.bySemanticsLabel('Commit, 3 files'), findsOneWidget);
+        handle.dispose();
+      });
+    });
+
+    testWidgets('a short label under the width floor keeps the count at the action end', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        Align(
+          alignment: Alignment.topLeft,
+          child: CarbonSplitButton(
+            label: 'Run',
+            trailingLabel: '3',
+            onPressed: () {},
+            entries: _entries(<String>[]),
+          ),
+        ),
+      );
+      final action = tester.getRect(find.byType(CarbonButton).at(0));
+      final trailing = tester.getRect(find.text('3'));
+      expect(trailing.right, greaterThan(action.right - 24));
+    });
+
     testWidgets('menu aligns to the end edge of the whole control', (tester) async {
       await _pump(
         tester,

@@ -5,7 +5,9 @@
 // sitting in their drawer after a relaunch.
 import 'package:antgrid/analytics/analytics_service.dart';
 import 'package:antgrid/demo/demo_identity.dart';
+import 'package:antgrid/config/storage_scope.dart';
 import 'package:antgrid/demo/fixtures/demo_workspace_fixtures.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/main.dart' show telemetryAllowed;
 import 'package:antgrid/models/preferences_models.dart';
 import 'package:antgrid/models/git_branch.dart';
@@ -41,6 +43,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/demo_harness.dart';
 import '../helpers/fake_webview_platform.dart';
@@ -545,6 +548,21 @@ void main() {
     }
 
     expect(askedForHost, isFalse);
+  });
+
+  test('the Git swipe hint never plays or persists in the demo', () async {
+    final container = await demoContainer();
+    enterDemoMode(container);
+
+    expect(await container.read(gitSwipePeekSeenProvider.future), isTrue);
+    await container.read(gitSwipePeekSeenProvider.notifier).markSeen();
+
+    expect(
+      await SharedPreferencesAsync(
+        options: desktopSharedPreferencesOptions,
+      ).getBool(gitSwipePeekSeenKey),
+      isNull,
+    );
   });
 }
 

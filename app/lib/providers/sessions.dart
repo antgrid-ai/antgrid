@@ -279,9 +279,9 @@ void reconcileActiveSession(WidgetRef ref, List<SessionEntry> available) {
   // Tell the bridge too. This advance re-points `focusedCheckoutIdProvider`,
   // and with it every checkout-scoped surface, without any tap — so without
   // this the bridge keeps naming the DELETED session as focused, resolves it
-  // to `main`, and treats the checkout now on screen as unattended. Anything
-  // keyed off focus (git poll cadence, work-status attribution) then answers
-  // for the wrong worktree until the user taps a row.
+  // to `main`. Anything keyed off focus (work-status attribution, the git
+  // freshness of a bridge too old for `client:view-state`) then answers for
+  // the wrong worktree until the user taps a row.
   if (next == null) return;
   // The two reads [focusedServiceOrNull] makes, inlined because that helper
   // takes a ProviderContainer and this callback holds a WidgetRef. Same reason

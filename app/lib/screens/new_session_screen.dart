@@ -215,7 +215,7 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
             backgroundColor: t.colors.background,
             shape: const RoundedRectangleBorder(),
             width: kDrawerTouchPaneWidth,
-            child: SafeArea(child: const ProjectsDrawer()),
+            child: SafeArea(child: ProjectsDrawer(navOnly: isMobilePlatform)),
           ),
           body: SafeArea(
             child:
@@ -228,7 +228,10 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
                     final v = details.primaryVelocity;
                     if (v != null && v > _kDrawerFlingVelocity) _openDrawer();
                   },
-                  child: NewSessionCanvas(onOpenDrawer: _toggleDrawer),
+                  child: NewSessionCanvas(
+                    onOpenDrawer: _toggleDrawer,
+                    phoneHome: true,
+                  ),
                 ),
           ),
         ),
@@ -406,16 +409,19 @@ class NewSessionCanvas extends ConsumerWidget {
     super.key,
     this.onOpenDrawer,
     this.showSearchButton = false,
+    this.phoneHome = false,
   });
 
   final VoidCallback? onOpenDrawer;
   final bool showSearchButton;
+  final bool phoneHome;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     return NewSessionContent(
       onOpenDrawer: onOpenDrawer,
       showSearchButton: showSearchButton,
+      phoneHome: phoneHome,
     );
   }
 }

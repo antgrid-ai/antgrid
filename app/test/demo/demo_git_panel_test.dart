@@ -1,6 +1,7 @@
 import 'package:antgrid/demo/demo_identity.dart';
 import 'package:antgrid/models/workspace_view.dart';
 import 'package:antgrid/providers/visible_surface.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,20 +38,29 @@ void reveal(ProviderContainer container, WorkspaceView view) {
   container.read(revealWorkspaceViewControlProvider)!.call(view);
 }
 
-/// Pull carries how far the branch is behind (`Pull 2`) once there is any.
-final _pull = find.textContaining(RegExp(r'^Pull\b'));
+Finder get _pullEntry => find.text('Pull');
+
+Future<void> openPullFromMenu(WidgetTester tester) async {
+  await tester.tap(
+    find
+        .descendant(
+          of: find.byType(CarbonSplitButton),
+          matching: find.byType(CarbonButton),
+        )
+        .last,
+  );
+  await settle(tester);
+  await tester.tap(_pullEntry);
+}
 
 void main() {
   testWidgets('the Git panel fits the iPad context pane', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
       await openGitOnIpad(tester);
-      // An overflowing Row reports itself as a test failure on its own; what
-      // is left to check is that the labels got a line each to be read on.
-      expect(
-        tester.getTopLeft(_pull).dy,
-        greaterThan(tester.getBottomLeft(find.text('Commit (1)')).dy),
-      );
+      // An overflowing Row reports itself as a test failure on its own.
+      expect(find.text('Commit'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
@@ -62,7 +72,7 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     try {
       await openGitOnIpad(tester);
-      await tester.tap(_pull);
+      await openPullFromMenu(tester);
       await settle(tester);
       expect(find.textContaining(kDemoRefusalText), findsOneWidget);
       expect(find.textContaining('Pull failed'), findsNothing);

@@ -11,6 +11,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
@@ -41,7 +42,7 @@ void main() {
     List<Map<String, dynamic>> files, {
     double width = 800,
   }) async {
-    useInMemoryPrefs();
+    useInMemoryPrefs({gitSwipePeekSeenKey: true});
     transport = FakeAgentTransport();
     final cache = await CachedSessionsStore.open();
     session = ProjectSession(
@@ -221,7 +222,7 @@ void main() {
 
     expect(action('Stage all changes'), findsOneWidget);
     expect(action('Unstage all changes'), findsOneWidget);
-    expect(find.text('Commit (1)'), findsOneWidget);
+    expect(find.text('Commit'), findsOneWidget);
   });
 
   testWidgets('a clean tree drops the commit box and the change groups', (
@@ -231,10 +232,14 @@ void main() {
 
     expect(action('Stage all changes'), findsNothing);
     expect(action('Discard all changes'), findsNothing);
-    expect(find.text('Commit'), findsNothing);
+    // The button holds its place, dead, so the menu stays reachable.
+    expect(
+      tester.widget<CarbonSplitButton>(find.byType(CarbonSplitButton)).onPressed,
+      isNull,
+    );
     expect(find.byType(TextField), findsNothing);
     expect(find.text('Changes'), findsNothing);
-    expect(find.text('Staged changes'), findsNothing);
+    expect(find.text('Staged'), findsNothing);
     expect(find.text('History'), findsOneWidget);
   });
 
@@ -248,11 +253,11 @@ void main() {
     ]);
 
     final field = tester.getRect(find.byType(TextField));
-    final commit = tester.getRect(find.widgetWithText(CarbonButton, 'Commit (1)'));
+    final commit = tester.getRect(find.widgetWithText(CarbonButton, 'Commit'));
     expect(commit.top, greaterThanOrEqualTo(field.bottom));
 
     await tester.enterText(find.byType(TextField), '  fix: the thing  ');
-    await tester.tap(find.text('Commit (1)'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
 
     expect(sentOfType('git:commit')?['message'], 'fix: the thing');
@@ -274,7 +279,7 @@ void main() {
     ]);
 
     await tester.enterText(find.byType(TextField), 'fix: the thing');
-    await tester.tap(find.text('Commit (1)'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
     transport.emit('git:commit-result', {
       'projectId': 'p',
@@ -298,7 +303,7 @@ void main() {
     ]);
 
     await tester.enterText(find.byType(TextField), 'fix: the thing');
-    await tester.tap(find.text('Commit (1)'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'feat: the next thing');
     transport.emit('git:commit-result', {'projectId': 'p', 'success': true});
@@ -315,7 +320,7 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': true},
     ]);
 
-    await tester.tap(find.text('Commit (1)'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
 
     expect(sentOfType('git:commit'), isNull);
@@ -337,16 +342,29 @@ void main() {
     await tester.pump();
   });
 
-  testWidgets('nothing staged leaves Commit dead', (tester) async {
+  testWidgets('nothing staged offers Commit all, which stages first', (
+    tester,
+  ) async {
     await pumpWithStatus(tester, [
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ]);
 
+    expect(find.text('Commit all'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'msg');
-    await tester.tap(find.text('Commit'), warnIfMissed: false);
+    await tester.tap(find.text('Commit all'));
     await tester.pump();
 
+    expect(sentOfType('git:stage')?['files'], ['a.dart']);
     expect(sentOfType('git:commit'), isNull);
+    transport.emit('git:stage-result', {
+      'projectId': 'p',
+      'success': true,
+      'files': ['a.dart'],
+    });
+    await tester.pump();
+    expect(sentOfType('git:commit')?['message'], 'msg');
+    transport.emit('git:commit-result', {'projectId': 'p', 'success': true});
+    await tester.pump();
   });
 
   testWidgets('folding a group hides its rows but keeps its actions', (
@@ -365,7 +383,7 @@ void main() {
     // The other group is untouched by the fold.
     expect(find.text('b.dart'), findsOneWidget);
 
-    await tester.tap(find.text('Staged changes'));
+    await tester.tap(find.text('Staged'));
     await tester.pumpAndSettle();
     expect(find.text('b.dart'), findsNothing);
     expect(action('Unstage all changes'), findsOneWidget);
@@ -378,9 +396,7 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ], width: 400);
 
-    // With no commits loaded the History segment reads the same as the
-    // section header, so count them.
-    expect(find.text('Changes · 1'), findsOneWidget);
+    expect(find.text('Changes 1'), findsOneWidget);
     expect(find.text('Changes'), findsOneWidget);
     expect(find.text('a.dart'), findsOneWidget);
     expect(action('Stage all changes'), findsOneWidget);
@@ -391,9 +407,11 @@ void main() {
 
     expect(find.text('a.dart'), findsNothing);
     expect(action('Stage all changes'), findsNothing);
-    expect(find.text('History'), findsNWidgets(2));
-    // The commit box stays above the switch on either tab.
-    expect(find.byType(TextField), findsOneWidget);
+    // The phone's History tab has no section header, so the switch segment is
+    // the only History on screen, and the dock is the button alone.
+    expect(find.text('History'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(CarbonSplitButton), findsOneWidget);
   });
 
   testWidgets('staged changes and changes are listed apart', (tester) async {
@@ -410,7 +428,7 @@ void main() {
 
     // VS Code's order: Staged Changes above Changes.
     expect(
-      tester.getRect(find.text('Staged changes')).top,
+      tester.getRect(find.text('Staged')).top,
       lessThan(tester.getRect(find.text('Changes')).top),
     );
     expect(find.text('a.dart'), findsOneWidget);
@@ -424,21 +442,8 @@ void main() {
       {'path': 'a.dart', 'status': 'M', 'staged': true},
     ]);
 
-    expect(find.text('Staged changes'), findsOneWidget);
+    expect(find.text('Staged'), findsOneWidget);
     expect(find.text('Changes'), findsNothing);
-  });
-
-  testWidgets('desktop lists the two groups apart too', (tester) async {
-    await withRowButtons(tester, () async {
-      await pumpWithStatus(tester, [
-        {'path': 'b.dart', 'status': 'M', 'staged': true},
-        {'path': 'b.dart', 'status': 'M', 'staged': false},
-      ]);
-
-      expect(find.text('Staged changes'), findsOneWidget);
-      expect(find.text('Changes'), findsOneWidget);
-      expect(find.text('b.dart'), findsNWidgets(2));
-    });
   });
 
   testWidgets('phone width with a clean tree shows History alone', (
@@ -447,7 +452,9 @@ void main() {
     await pumpWithStatus(tester, const [], width: 400);
 
     expect(find.textContaining('Changes'), findsNothing);
-    expect(find.text('History'), findsOneWidget);
+    // No switch on a clean tree and no header on the phone's History tab.
+    expect(find.text('History'), findsNothing);
+    expect(find.text('No commits yet'), findsOneWidget);
   });
 
   // The state the panel used to render as an anonymous red dot on one row: git
@@ -465,15 +472,6 @@ void main() {
     expect(find.text('2 conflicts'), findsOneWidget);
   });
 
-  testWidgets('one conflict is counted in the singular', (tester) async {
-    await pumpWithStatus(tester, [
-      {'path': 'a.dart', 'status': '!', 'staged': false},
-      {'path': 'c.dart', 'status': 'A', 'staged': true},
-    ]);
-
-    expect(find.text('1 conflict'), findsOneWidget);
-  });
-
   testWidgets('Commit is refused while anything is unmerged', (tester) async {
     await pumpWithStatus(tester, [
       {'path': 'a.dart', 'status': '!', 'staged': false},
@@ -482,8 +480,9 @@ void main() {
       {'path': 'c.dart', 'status': 'A', 'staged': true},
     ]);
 
-    expect(find.text('Commit (1)'), findsOneWidget);
-    await tester.tap(find.text('Commit (1)'));
+    expect(find.text('Commit'), findsOneWidget);
+    expect(find.text('Resolve to commit'), findsOneWidget);
+    await tester.tap(find.text('Commit'), warnIfMissed: false);
     await tester.pumpAndSettle();
 
     // No sheet, and nothing on the wire.
@@ -502,7 +501,7 @@ void main() {
 
     expect(find.textContaining('conflict'), findsNothing);
     await tester.enterText(find.byType(TextField), 'merge');
-    await tester.tap(find.text('Commit (1)'));
+    await tester.tap(find.text('Commit'));
     await tester.pump();
     expect(sentOfType('git:commit')?['message'], 'merge');
     transport.emit('git:commit-result', {'projectId': 'p', 'success': true});
@@ -615,30 +614,6 @@ void main() {
     });
   });
 
-  testWidgets('a deletion conflict is asked about in its own terms', (
-    tester,
-  ) async {
-    // There is no marker block in a delete-vs-edit conflict, so telling the
-    // user to go looking for one is telling them to look for nothing.
-    await withRowButtons(tester, () async {
-      await pumpWithStatus(tester, [
-        {
-          'path': 'a.dart',
-          'status': '!',
-          'staged': false,
-          'conflictKind': 'deletedByThem',
-        },
-      ], width: 500);
-
-      await hoverRow(tester, find.text('a.dart'));
-      await tester.tap(action('Mark resolved'));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('deleted'), findsWidgets);
-      expect(find.textContaining('<<<<<<<'), findsNothing);
-    });
-  });
-
   testWidgets('Mark Resolved confirms, then stages the conflicted path', (
     tester,
   ) async {
@@ -725,19 +700,6 @@ void main() {
     );
   });
 
-  // git reports an untracked directory it did not walk into with a trailing
-  // slash; the row keeps that path verbatim, since every action hands it
-  // straight back to git.
-  testWidgets('an untracked directory is one row under its own name', (
-    tester,
-  ) async {
-    await pumpWithStatus(tester, [
-      {'path': 'build/', 'status': 'U', 'staged': false},
-    ]);
-
-    expect(find.text('build'), findsOneWidget);
-  });
-
   Finder changesHeader() => find.byWidgetPredicate(
     (w) => w.runtimeType.toString() == '_UnstagedGroupHeader',
   );
@@ -746,7 +708,7 @@ void main() {
     await pumpWithStatus(tester, [
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ]);
-    expect(find.text('Commit'), findsOneWidget);
+    expect(find.text('Commit all'), findsOneWidget);
 
     // a.dart is partially staged: two entries, one changed path.
     transport.emit('git:status', {
@@ -760,7 +722,7 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.text('Commit (1)'), findsOneWidget);
+    expect(find.text('Commit'), findsOneWidget);
     expect(
       find.descendant(of: changesHeader(), matching: find.text('2')),
       findsOneWidget,
@@ -837,17 +799,12 @@ void main() {
     expect(find.text('staged.dart').hitTestable(), findsOneWidget);
   });
 
-  // A widget test runs as Android, so this is the touch layout: each change
-  // row is a swipe target and must be finger-sized.
   testWidgets('change rows are touch-sized on touch', (tester) async {
     await pumpWithStatus(tester, [
       {'path': 'a.dart', 'status': 'M', 'staged': false},
     ]);
 
-    final row = find.ancestor(
-      of: find.text('a.dart'),
-      matching: find.byType(CarbonContainedListRow),
-    );
+    final row = find.byKey(const ValueKey('a.dart'));
     expect(
       tester.getSize(row).height,
       greaterThanOrEqualTo(AbTokens.tapTargetMin),

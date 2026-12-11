@@ -2,6 +2,30 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/models/session_entry.dart';
 
 void main() {
+  test('lastUserAt round-trips, is omitted when null, and drives recency', () {
+    final base = {
+      'id': 'a',
+      'name': 'n',
+      'createdAt': 1,
+      'lastUsedAt': 5,
+      'archived': false,
+      'running': false,
+    };
+    final absent = SessionEntry.fromJson(base);
+    expect(absent.lastUserAt, isNull);
+    expect(absent.recency, 5);
+    expect(absent.toJson().containsKey('lastUserAt'), isFalse);
+
+    final e = SessionEntry.fromJson({...base, 'lastUserAt': 3});
+    expect(e.lastUserAt, 3);
+    expect(e.recency, 3);
+    expect(SessionEntry.fromJson(e.toJson()), e);
+    expect(e.copyWith(running: true).lastUserAt, 3);
+    expect(e.copyWith(lastUserAt: 9).recency, 9);
+    expect(e, isNot(absent));
+    expect(e.hashCode, isNot(absent.hashCode));
+  });
+
   test('handoffSupported and agentKey round-trip, copyWith and equality', () {
     final base = {
       'id': 'a',

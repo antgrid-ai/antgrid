@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show RpcException;
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -14,7 +15,10 @@ import '../../launcher/host_control_client.dart' show HostControlException;
 import '../../models/agent_descriptor.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/agent_setup.dart';
+import '../../providers/demo_mode.dart';
+import '../../providers/machine_directory.dart';
 import '../../providers/new_session_action.dart';
+import '../../providers/new_session_attachments.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
 import '../../services/sessions_service.dart' show SessionOperationException;
@@ -23,9 +27,14 @@ import '../../util/ab_log.dart';
 import '../../util/detached.dart';
 import '../ab_status_helpers.dart'
     show agentsCheckingCopy, agentsUnlistedCopy, sessionRefusalCopy;
+import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
+import '../composer/composer_summary.dart';
+import '../pending_file.dart';
+import 'attachment_chips.dart';
+import 'composer_drop_zone.dart';
 import 'new_session_agent_setup.dart';
 import 'branch_menu.dart';
 import 'branch_remote_advisory.dart';
@@ -49,8 +58,10 @@ bool newSessionCanStart({
   bool isolated = false,
   bool isolationReady = false,
   bool agentMissing = false,
+  bool hasTooLargeAttachment = false,
 }) =>
     !starting &&
+    !hasTooLargeAttachment &&
     hasValidTarget &&
     !agentMissing &&
     (!isCustom || customCmd.trim().isNotEmpty) &&
@@ -68,7 +79,11 @@ String _abortCopy(NewSessionStartAbort abort) {
   final left = switched == null
       ? ''
       : ' The folder was already switched to "$switched".';
-  return '${_abortReasonCopy(abort.reason)}$left';
+  final detail = abort.detail;
+  final why = detail == null
+      ? ''
+      : (detail.endsWith('.') ? ' $detail' : ' $detail.');
+  return '${_abortReasonCopy(abort.reason)}$why$left';
 }
 
 /// [NewSessionStartAbortReason.cancelled] is the user's own doing, so it reads
@@ -83,7 +98,7 @@ String _abortReasonCopy(NewSessionStartAbortReason reason) => switch (reason) {
   NewSessionStartAbortReason.startRefused =>
     'The session was created but did not start.',
   NewSessionStartAbortReason.isolationUnavailable =>
-    "This machine can't create isolated sessions — check that its Antgrid is "
+    "This machine can't create sessions with their own worktree — check that its Antgrid is "
         'up to date.',
   NewSessionStartAbortReason.abandonedAfterCreate =>
     'You switched projects while the session was starting, so it was created '
@@ -97,6 +112,8 @@ String _abortReasonCopy(NewSessionStartAbortReason reason) => switch (reason) {
   NewSessionStartAbortReason.sessionDown =>
     'The connection to the machine dropped while starting. Check that '
         "project's sessions before starting another one.",
+  NewSessionStartAbortReason.copyFailed =>
+    "Couldn't copy the attached files, so the session wasn't started.",
 };
 
 /// Minimum row slack (hint intrinsic width + trailing gap, with margin)
@@ -109,29 +126,15 @@ const double _enterHintMinWidth = 96;
 /// stage name, so this only has to leave room for the dot and a few characters.
 const double _statusLineMinWidth = 44;
 
-/// Row width below which the controls degrade. On the bottom row the agent
-/// selector's slot absorbs the row slack (ellipsizing its label) instead of
-/// the desktop Enter-hint slot, and the mode trigger drops to its glyph; the
-/// agent label never drops. On touch the context row scrolls below it.
-///
+/// Row width below which the controls degrade: attach and the mode trigger drop
+/// to their glyph, the desktop Enter hint goes, and the agent label ellipsizes
+/// in the slack rather than dropping.
 const double _composerRowRoomyMinWidth = 460;
 
 /// Row width from which the send key carries its "Start" label. The label
 /// needs a label's width more than the controls alone, so it has its own
 /// threshold instead of raising [_composerRowRoomyMinWidth] for everything.
 const double _composerRowLabelledSendMinWidth = 540;
-
-/// Flex the phase status line claims while a start runs, against the agent
-/// selector's 1. A phone's bottom row cannot seat both at their intrinsic
-/// widths, and a locked selector is the one of the two with nothing left to
-/// say — it gives up its slot, rather than pushing the phase off the line.
-const int _statusSlotFlex = 3;
-
-/// Share of the context row a single picker label may claim before it starts
-/// ellipsizing. Two of them cap out together at well under the full row, which
-/// is what keeps the isolation checkbox and a readable stub of the branch on
-/// the line no matter how pathological the machine and project names get.
-const double _chipLabelCapFraction = 0.3;
 
 /// Inset of the context and control rows. Ghost triggers carry their own
 /// spacing05 padding, so their glyphs land on [_textInset].
@@ -144,11 +147,174 @@ const double _textInset = CarbonSpacing.spacing03 + CarbonSpacing.spacing05;
 /// Lines the prompt grows to before it scrolls internally.
 const int _promptMaxLines = 7;
 
-/// Bottom-anchored composer for the New Session canvas.
+/// Gap between a chip and the word beside it in the where line's sentence.
+const double _whereWordGap = CarbonSpacing.spacing02;
+
+/// Gaps the one-line where line seats around "on" and "from": two beside each.
+const double _whereWordGapsWidth = _whereWordGap * 4;
+
+/// Gap before the worktree toggle.
+const double _whereToggleGap = CarbonSpacing.spacing03;
+
+/// Where "from" starts on the folded line's second row, so it sits under the
+/// project trigger's glyph rather than at the row's edge.
+const double _whereFoldIndent = CarbonSpacing.spacing05;
+
+/// The widest a ghost picker trigger grows, however long its label.
+const double _whereTriggerMaxWidth = CarbonSpacing.spacing13 * 2;
+
+/// What the where line decided: whether it folds at "from", whether the
+/// worktree toggle keeps its word, and the width each picker is capped to.
+class WhereLinePlan {
+  const WhereLinePlan({
+    required this.folded,
+    required this.showWord,
+    required this.capP,
+    required this.capM,
+    required this.capB,
+  });
+
+  final bool folded;
+  final bool showWord;
+  final double capP;
+  final double capM;
+  final double capB;
+}
+
+/// Shrinks [caps] in order, each no lower than its floor, until they fit
+/// [budget]. A budget below the floors squeezes them again, in the same order,
+/// down to [hardFloor] so the row never overflows; the pickers shed to their
+/// glyph there.
+List<double> _shrinkInOrder(
+  double budget,
+  List<double> caps,
+  List<double> floors,
+  double hardFloor,
+) {
+  final out = [...caps];
+  for (final lowest in [floors, List.filled(caps.length, hardFloor)]) {
+    var excess = out.fold<double>(0, (a, b) => a + b) - budget;
+    for (var i = 0; i < out.length && excess > 0; i++) {
+      final give = math.min(excess, out[i] - math.min(out[i], lowest[i]));
+      if (give > 0) {
+        out[i] -= give;
+        excess -= give;
+      }
+    }
+  }
+  return out;
+}
+
+/// Decides the where line's shape from widths alone.
 ///
-/// Assembles the context row ([EnvironmentChip], [ProjectChip], [BranchChip],
-/// isolation), a multiline prompt, and the bottom control row (mode, Session
-/// settings, agent selector, send button). Also owns the form listeners (target -> seed agent,
+/// Folding depends on [row] and the floors only, never on the labels, so the
+/// composer's height cannot jump while a branch loads or a name changes. When
+/// space is short the machine name shrinks first, then the branch, then the
+/// project, and the toggle's word goes before any name does. The project keeps
+/// its name longest because it is what the session is about.
+///
+/// [words] is "on" and "from" with their gaps and [gap] the one before the
+/// toggle; [onWidth] is "on" with its two gaps and [fromPrefix] the folded
+/// second row's indent, "from" and the gap after it. [box] is the toggle
+/// without its word, [fullMin] the narrowest labelled trigger and [nameFloor]
+/// the narrowest a project or branch is squeezed to. Every cap is at least
+/// [fullMin] so a short name never trips a picker's glyph shed, except when
+/// the row cannot hold even the floors: then they give way down to [box].
+///
+/// [projectValid] decides folding; [targetPresent] says the branch and toggle
+/// are drawn at all, which they are for any chosen target, valid or stale.
+@visibleForTesting
+WhereLinePlan planWhereLine({
+  required double row,
+  required double words,
+  required double gap,
+  required double box,
+  required double isoWord,
+  required double fullMin,
+  required double nameFloor,
+  required double natP,
+  required double natM,
+  required double natB,
+  required double onWidth,
+  required double fromPrefix,
+  required bool projectValid,
+  bool? targetPresent,
+}) {
+  final present = targetPresent ?? projectValid;
+  final p0 = math.max(natP, fullMin);
+  final m0 = math.max(natM, fullMin);
+  // The branch and toggle are absent until a project is chosen.
+  final b0 = present ? math.max(natB, fullMin) : 0.0;
+  // With no target the line is the folded first row's two pickers, so the
+  // project may give way as far as there, before the machine sheds its name.
+  final floorP = present
+      ? math.max(fullMin, math.min(natP, nameFloor))
+      : fullMin;
+  final floorB = present ? math.max(fullMin, math.min(natB, nameFloor)) : 0.0;
+  final floorM = fullMin;
+
+  final folded =
+      projectValid && row < words + gap + box + fullMin + 2 * nameFloor;
+
+  if (folded) {
+    // The first row holds only two pickers, so both may squeeze to the
+    // narrowest labelled trigger rather than stop at the unfolded floors.
+    final line1 = _shrinkInOrder(row - onWidth, [m0, p0], [fullMin, fullMin], box);
+    final showWord = b0 + fromPrefix + gap + isoWord <= row;
+    final toggle = showWord ? isoWord : box;
+    // Below the narrowest labelled trigger the branch sheds to its glyph,
+    // as the unfolded caps do, rather than overflow the row.
+    final roomB = row - fromPrefix - gap - toggle;
+    final capB = roomB >= fullMin ? math.min(b0, roomB) : box;
+    return WhereLinePlan(
+      folded: true,
+      showWord: showWord,
+      capP: line1[1],
+      capM: line1[0],
+      capB: capB,
+    );
+  }
+
+  final showWord = present && p0 + m0 + b0 + words + gap + isoWord <= row;
+  final toggle = !present ? 0.0 : (showWord ? isoWord : box);
+  // "from" and the toggle's gap are drawn only beside a branch.
+  final room = present ? row - words - gap - toggle : row - onWidth;
+  final caps = _shrinkInOrder(
+    room,
+    [m0, b0, p0],
+    [floorM, floorB, floorP],
+    box,
+  );
+  return WhereLinePlan(
+    folded: false,
+    showWord: showWord,
+    capP: caps[2],
+    capM: caps[0],
+    capB: caps[1],
+  );
+}
+
+/// Share of the toolbar the trailing slot (hint or phase line) may claim.
+const double _trailingSlotShare = 0.4;
+
+/// Prompt placeholder. The paste/drop sentence is appended only where the
+/// composer actually accepts those gestures.
+const String _promptPlaceholder = 'Describe a task or ask a question (optional)';
+const String _promptPlaceholderWithFiles =
+    '$_promptPlaceholder. Paste or drop files to attach them.';
+
+/// The phone's placeholder, short enough for one line. It drops the
+/// "(optional)" because Start is live without a prompt, which already says so.
+const String _compactPromptPlaceholder = 'Describe a task';
+
+/// Gap between the prompt text and the chips under it.
+const double _attachmentsGap = CarbonSpacing.spacing03;
+
+/// The New Session composer.
+///
+/// Assembles the where line ([ProjectChip], [EnvironmentChip], [BranchChip],
+/// worktree toggle), a multiline prompt, and the toolbar (attach, agent, mode,
+/// Session settings, send button). Also owns the form listeners (target -> seed agent,
 /// agent -> mode default, detection -> installed-agent snap) and the submit
 /// handler.
 class NewSessionComposer extends ConsumerStatefulWidget {
@@ -156,9 +322,22 @@ class NewSessionComposer extends ConsumerStatefulWidget {
     super.key,
     required this.onOpenFolder,
     this.submit = startNewSession,
+    this.pickFiles,
+    this.readClipboardFiles,
+    this.compact = false,
   });
 
   final VoidCallback onOpenFolder;
+
+  /// Phone layout: the prompt leads and every other choice collapses into one
+  /// summary line that opens a sheet, because the where line and the toolbar
+  /// together would otherwise bury the prompt under pickers on a narrow screen.
+  final bool compact;
+
+  /// Injectable seams for the native file dialog and the system clipboard;
+  /// production callers leave them null.
+  final Future<List<PendingFile>> Function()? pickFiles;
+  final Future<List<PendingFile>> Function()? readClipboardFiles;
 
   /// Injectable seam for tests; production callers never pass this — it
   /// defaults to the real [startNewSession].
@@ -173,10 +352,20 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
   late final FocusNode _promptFocus;
   bool _promptFocused = false;
   bool _restorePromptFocus = false;
+  // Scope node of the Start/Stop slot; it never takes focus itself.
+  final FocusNode _sendSlotFocus = FocusNode(debugLabel: 'new-session-send');
+  ({bool stop, bool labelled})? _sendSwap;
+  late final _FilePasteAction _pasteAction;
 
   @override
   void initState() {
     super.initState();
+    _pasteAction = _FilePasteAction(
+      attachEnabled: () => _desktopAttachEnabled,
+      read: _readClipboardFiles,
+      onFiles: _addFiles,
+      isMounted: () => mounted,
+    );
     _prompt = TextEditingController(text: ref.read(newSessionPromptProvider));
     _promptFocus = FocusNode();
     // Intercepts Enter/Shift+Enter before the field's own key handling —
@@ -199,6 +388,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     _promptFocus.onKeyEvent = null;
     _promptFocus.removeListener(_onPromptFocusChanged);
     _promptFocus.dispose();
+    _sendSlotFocus.dispose();
     _prompt.dispose();
     super.dispose();
   }
@@ -243,6 +433,48 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     );
     if (supports == true) return;
     ref.read(newSessionModeProvider.notifier).set('terminal');
+  }
+
+  /// Drop and paste are desktop gestures; a phone attaches from the picker.
+  /// All three are off in the demo, which has no bridge to copy to and must not
+  /// read the user's clipboard on its behalf.
+  bool get _desktopAttachEnabled =>
+      !ref.read(demoModeProvider) && !isMobilePlatform;
+
+  Future<List<PendingFile>> _readClipboardFiles() =>
+      widget.readClipboardFiles?.call() ??
+      readClipboardPendingFiles(
+        maxFiles: _attachRoom() + 1,
+        onError: (message) {
+          if (mounted) showAppToast(context, message, kind: ToastKind.warning);
+        },
+      );
+
+  /// How many more files the draft takes. Pick, paste and drop each read one
+  /// past it, so an oversized selection still trips the cap toast without
+  /// every extra file being read into memory first.
+  int _attachRoom() =>
+      kMaxNewSessionAttachments - ref.read(newSessionAttachmentsProvider).length;
+
+  void _pickFiles() {
+    detached('new-session', 'attach files', () async {
+      final room = _attachRoom();
+      final files = await (widget.pickFiles ??
+          () => pickPendingFiles(maxFiles: room + 1))();
+      if (!mounted) return;
+      _addFiles(files);
+    });
+  }
+
+  void _addFiles(List<PendingFile> files) {
+    if (ref.read(newSessionStartInFlightProvider)) return;
+    final attachments = ref.read(newSessionAttachmentsProvider.notifier);
+    for (final f in files) {
+      if (!attachments.add(f.name, f.size, f.bytes, f.mimeType)) {
+        showAppToast(context, kAttachmentCapMessage, kind: ToastKind.warning);
+        return;
+      }
+    }
   }
 
   /// Enter submits; Shift+Enter inserts a newline at the caret. Esc is left
@@ -307,6 +539,8 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     agentMissing:
         ref.read(newSessionNeedsAgentSetupProvider) ||
         ref.read(newSessionRemoteWaitingProvider),
+    hasTooLargeAttachment:
+        ref.read(newSessionAttachmentTooLargeProvider) != null,
   );
 
   /// The reason [_reportAbort] last consumed. The abort reason is consume-once
@@ -482,7 +716,9 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
         ref.read(newSessionBranchSelectionProvider.notifier).set(null);
       }
       seedNewSessionAgentForTarget(ref.container, next);
-      if (next != null) _promptFocus.requestFocus();
+      // Not on touch: focus raises the keyboard over the list being browsed,
+      // and a tap on the field is what asks for it.
+      if (next != null && !isMobilePlatform) _promptFocus.requestFocus();
     });
     ref.listen(newSessionAgentProvider, (_, next) => _applyModeDefault(next));
     ref.listen(newSessionBypassSupportProvider, (_, next) {
@@ -601,359 +837,624 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
       isolated: isolated,
       isolationReady: isolationReady,
       agentMissing: agentMissing || remoteWaiting,
+      hasTooLargeAttachment:
+          ref.watch(newSessionAttachmentTooLargeProvider) != null,
     );
 
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    // One "armed instrument" surface: context row, prompt and controls share a
+    final target = ref.watch(selectedTargetProjectProvider);
+    final projectLabel = projectChipLabel(hasValidTarget ? target?.name : null);
+    final machineLabel = machineChipLabel(
+      ref.watch(visiblePickerSourceProvider),
+      ref.watch(machineDirectoryProvider),
+    );
+    final branchLabel = branchChipLabel(
+      ref.watch(newSessionBranchCatalogProvider),
+      ref.watch(newSessionEffectiveBranchProvider),
+    );
+    // One "armed instrument" surface: where line, prompt and controls share a
     // single frame around a chromeless editable.
     const gap = SizedBox(width: CarbonSpacing.spacing03);
-
-    return CarbonComposerFrame(
-      focusNode: _promptFocus,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Context row: where the session will run. Docked inside the
-          // surface so environment/project read as part of the command,
-          // not as detached chrome floating above it.
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-              _rowInset,
-              _rowInset,
-              _rowInset,
-              0,
-            ),
-            // One line, always. The row is the session's target stated as
-            // a sentence, and a sentence that folds reads as two unrelated
-            // fragments. Every label here is data with an unbounded
-            // intrinsic width (a machine name carries a device-uuid
-            // suffix, a branch carries `Base: ` plus a generated name), so
-            // the row has to decide what gives:
-            //   - the branch takes the slack and ellipsizes, because it is
-            //     the one that is long in practice and the one that stays
-            //     legible truncated;
-            //   - machine and project are capped at a fraction of the row
-            //     so a pathological label cannot crowd the branch out, but
-            //     stay intrinsic below that cap so the branch keeps the
-            //     TRUE remainder — flexing all three instead would strand
-            //     each one's unused share and truncate the branch early;
-            //   - the isolation checkbox keeps its word until keeping it
-            //     would starve the branch, then shows only its box: the
-            //     word is a constant the tooltip repeats, the branch name
-            //     isn't.
-            // A phone cannot seat four touch-sized triggers with readable
-            // labels at all, so there the line scrolls instead of
-            // truncating every label to a letter.
-            child: LayoutBuilder(
-              builder: (context, rowConstraints) {
-                // Guards against Infinity - Infinity = NaN below: the only
-                // production ancestor bounds this row (see
-                // new_session_content.dart's ConstrainedBox), but an
-                // unbounded one must degrade the pickers to their
-                // narrowest state rather than poison every constraint
-                // downstream.
-                final row = rowConstraints.maxWidth.isFinite
-                    ? rowConstraints.maxWidth
-                    : 0.0;
-                final environment = EnvironmentChip(enabled: !starting);
-                final project = ProjectChip(
-                  onOpenFolder: widget.onOpenFolder,
-                  enabled: !starting,
-                );
-                final branch = BranchChip(enabled: !starting);
-                final isolation = _IsolationChip(enabled: !starting);
-                if (t.isTouch && row < _composerRowRoomyMinWidth) {
-                  // Unbounded inside the scroller, each picker caps its
-                  // own label.
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        environment,
-                        gap,
-                        project,
-                        gap,
-                        branch,
-                        gap,
-                        isolation,
-                      ],
-                    ),
-                  );
-                }
-                const gaps = CarbonSpacing.spacing03 * 3;
-                // Room the branch is guaranteed: a readable stub of the
-                // ref. A fraction-only cap can leave a remainder below the
-                // field's own chrome — which is a render overflow, not a
-                // truncation.
-                final branchFloor = contextPickerFullMinWidth(t);
-                // The cap is a fraction of the row, but never more than
-                // what is left once the branch holds its floor and the
-                // isolation checkbox its box. The fraction alone is not
-                // enough: two long labels claiming it left the branch a
-                // remainder below its own chrome.
-                final cap = math.max(
-                  0.0,
-                  math.min(
-                    row * _chipLabelCapFraction,
-                    (row - gaps - contextPickerGlyphWidth(t) - branchFloor) /
-                        2,
-                  ),
-                );
-                // Whatever the caps left above the branch's floor: enough
-                // for the isolation word, or it falls back to its box.
-                final isolationMax = math.max(
-                  0.0,
-                  row - gaps - cap * 2 - branchFloor,
-                );
-                final capBox = BoxConstraints(maxWidth: cap);
-                return Row(
-                  children: [
-                    ConstrainedBox(constraints: capBox, child: environment),
-                    gap,
-                    ConstrainedBox(constraints: capBox, child: project),
-                    gap,
-                    Flexible(child: branch),
-                    gap,
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: isolationMax),
-                      child: isolation,
-                    ),
+    final demo = ref.watch(demoModeProvider);
+    final attachments = ref.watch(newSessionAttachmentsProvider);
+    final copyProgress = ref.watch(newSessionCopyProgressProvider);
+    final tooLarge = ref.watch(newSessionAttachmentTooLargeProvider);
+    final filesByGesture = !demo && !isMobilePlatform;
+    final attachSlot = attachments.isEmpty
+        ? const SizedBox.shrink(key: Key('new-session-attachments-slot'))
+        : Padding(
+            key: const Key('new-session-attachments-slot'),
+            padding: const EdgeInsets.only(top: _attachmentsGap),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AttachmentChips(
+                  items: [
+                    for (final a in attachments)
+                      AttachmentChipData(
+                        id: a.id,
+                        name: a.fileName,
+                        sizeLabel: attachmentSizeLabel(a.sizeBytes),
+                        thumbnailBytes: _isImage(a) ? a.bytes : null,
+                        error: a.tooLarge,
+                        progress: copyProgress[a.id]?.fraction,
+                      ),
                   ],
-                );
-              },
+                  removable: !starting,
+                  onRemove: (id) => ref
+                      .read(newSessionAttachmentsProvider.notifier)
+                      .remove(id),
+                ),
+                if (tooLarge != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: _attachmentsGap),
+                    child: Text(
+                      attachmentTooLargeMessage(tooLarge),
+                      key: const Key('new-session-attachment-error'),
+                      style: t.typography.helper.copyWith(color: c.textError),
+                    ),
+                  ),
+              ],
             ),
-          ),
-          // Advisory about the branch named on the row above. Sits between
-          // the two because it explains that row, not the prompt; it is
-          // absent (zero height) in every state but a stale base. Inset to
-          // the pickers' glyph column, as the prompt below is.
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: _textInset),
-            child: BranchRemoteAdvisory(),
-          ),
-          Padding(
+          );
+
+    // Where line: the session's target stated as a sentence. Every label
+    // is data of unbounded width, so [planWhereLine] decides what gives:
+    // the worktree toggle sheds its word, then the machine, branch and
+    // project ellipsize in that order. When even their floors do not fit
+    // the sentence folds at "from"; it folds on width alone so the
+    // composer never changes height as labels load. Narrow windows fold too:
+    // folded, each row seats only two pickers, so every label stays
+    // readable where one line could only cut them to a letter.
+    final whereLine = widget.compact
+        ? const SizedBox.shrink()
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: t.borderSubtle(1),
+                  width: CarbonBorders.hairline,
+                ),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(_rowInset),
+              child: LayoutBuilder(
+                builder: (context, rowConstraints) {
+                  // Guards against Infinity - Infinity = NaN below: the only
+                  // production ancestor bounds this row (see
+                  // new_session_content.dart's ConstrainedBox), but an
+                  // unbounded one must degrade to the narrowest state rather
+                  // than poison every constraint downstream.
+                  final row = rowConstraints.maxWidth.isFinite
+                      ? rowConstraints.maxWidth
+                      : 0.0;
+                  final project = ProjectChip(
+                    onOpenFolder: widget.onOpenFolder,
+                    enabled: !starting,
+                  );
+                  final environment = EnvironmentChip(enabled: !starting);
+                  final branch = BranchChip(enabled: !starting);
+                  final isolation = _IsolationChip(enabled: !starting);
+                  final wordStyle = t.typography.body.copyWith(
+                    color: c.textSecondary,
+                  );
+                  final on = Text('on', maxLines: 1, style: wordStyle);
+                  final from = Text('from', maxLines: 1, style: wordStyle);
+                  const wordGap = SizedBox(width: _whereWordGap);
+                  final wordWidth = _isolationWordWidth(context, t);
+                  final boxWidth = contextPickerGlyphWidth(t);
+                  final fullMin = contextPickerFullMinWidth(t);
+                  final chrome = contextPickerWidth(t, 0);
+                  double nat(String label) => math.min(
+                    _whereTriggerMaxWidth,
+                    chrome +
+                        measureTextWidth(
+                          context,
+                          label,
+                          t.typography.control,
+                        ).ceilToDouble(),
+                  );
+                  final onWidth = measureTextWidth(context, 'on', wordStyle);
+                  final fromWidth = measureTextWidth(context, 'from', wordStyle);
+                  final plan = planWhereLine(
+                    row: row,
+                    words: onWidth + fromWidth + _whereWordGapsWidth,
+                    gap: _whereToggleGap,
+                    box: boxWidth,
+                    isoWord: wordWidth,
+                    fullMin: fullMin,
+                    nameFloor: chrome + CarbonSpacing.spacing10,
+                    natP: nat(projectLabel),
+                    natM: nat(machineLabel),
+                    natB: nat(branchLabel),
+                    onWidth: onWidth + _whereWordGap * 2,
+                    fromPrefix: _whereFoldIndent + fromWidth + _whereWordGap,
+                    projectValid: hasValidTarget,
+                    targetPresent: target != null,
+                  );
+                  Widget capped(double cap, Widget child) => ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: cap),
+                    child: child,
+                  );
+                  final toggle = capped(
+                    plan.showWord ? wordWidth : boxWidth,
+                    isolation,
+                  );
+                  if (plan.folded) {
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            capped(plan.capP, project),
+                            wordGap,
+                            on,
+                            wordGap,
+                            capped(plan.capM, environment),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            const SizedBox(width: _whereFoldIndent),
+                            from,
+                            wordGap,
+                            capped(plan.capB, branch),
+                            const Spacer(),
+                            gap,
+                            toggle,
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      capped(plan.capP, project),
+                      wordGap,
+                      on,
+                      wordGap,
+                      capped(plan.capM, environment),
+                      if (target != null) ...[
+                        wordGap,
+                        from,
+                        wordGap,
+                        capped(plan.capB, branch),
+                        const Spacer(),
+                        gap,
+                        toggle,
+                      ],
+                    ],
+                  );
+                },
+              ),
+            ),
+          );
+    // Advisory about the branch the session starts from. It explains the
+    // where line (or, compact, the summary), not the prompt; it is absent
+    // (zero height) in every state but a stale base. Inset to the chips'
+    // glyph column, as the prompt is.
+    const advisory = Padding(
+      padding: EdgeInsets.symmetric(horizontal: _textInset),
+      child: BranchRemoteAdvisory(),
+    );
+    final promptBlock = Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(
               _textInset,
               CarbonSpacing.spacing04,
               _textInset,
               0,
             ),
-            child: CarbonTextInput(
-              key: const Key('new-session-prompt-field'),
-              bare: true,
-              variant: CarbonTextInputVariant.multiline,
-              controller: _prompt,
-              focusNode: _promptFocus,
-              semanticLabel: 'Task prompt',
-              enabled: !isCustom,
-              readOnly: starting,
-              // Grows, then scrolls internally so a long prompt cannot
-              // squeeze the recents list above.
-              minLines: 3,
-              maxLines: _promptMaxLines,
-              placeholder: isCustom
-                  ? customCmd.trim().isEmpty
-                        ? 'Starts a terminal session — set the command in '
-                              'Session settings'
-                        : 'Starts a terminal session with your custom command'
-                  : 'Describe a task or ask a question (optional)',
-              prefix: CarbonPromptMarker(
-                focused: _promptFocused,
-                enabled: !isCustom,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Overrides the field's own paste so a clipboard holding files
+                // or an image attaches them; both the default shortcut and the
+                // Windows key fix reach the field through this Actions entry.
+                Actions(
+                  actions: <Type, Action<Intent>>{
+                    PasteTextIntent: _pasteAction,
+                  },
+                  child: CarbonTextInput(
+                    key: const Key('new-session-prompt-field'),
+                    bare: true,
+                    variant: CarbonTextInputVariant.multiline,
+                    controller: _prompt,
+                    focusNode: _promptFocus,
+                    semanticLabel: 'Task prompt',
+                    enabled: !isCustom,
+                    readOnly: starting,
+                    // Grows, then scrolls internally so a long prompt cannot
+                    // crowd out the region below the composer. The phone form
+                    // starts at one line, as the chat composer does.
+                    minLines: widget.compact ? 1 : 3,
+                    maxLines: _promptMaxLines,
+                    placeholder: isCustom
+                        ? customCmd.trim().isEmpty
+                              ? 'Starts a terminal session — set the command in '
+                                    'Session settings'
+                              : 'Starts a terminal session with your custom command'
+                        : widget.compact
+                        ? _compactPromptPlaceholder
+                        : filesByGesture
+                        ? _promptPlaceholderWithFiles
+                        : _promptPlaceholder,
+                    prefix: widget.compact
+                        ? null
+                        : CarbonPromptMarker(
+                            focused: _promptFocused,
+                            enabled: !isCustom,
+                          ),
+                    onChanged: (v) =>
+                        ref.read(newSessionPromptProvider.notifier).set(v),
+                  ),
+                ),
+                attachSlot,
+              ],
+            ),
+          );
+    final toolbar = DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: t.borderSubtle(1),
+                  width: CarbonBorders.hairline,
+                ),
               ),
-              onChanged: (v) =>
-                  ref.read(newSessionPromptProvider.notifier).set(v),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(_rowInset),
+              child: LayoutBuilder(
+                builder: (context, rowConstraints) {
+                  final width = rowConstraints.maxWidth.isFinite
+                      ? rowConstraints.maxWidth
+                      : 0.0;
+                  // Tight rows (phones, narrow desktop panes) degrade before
+                  // overflowing: attach and the mode trigger drop to their
+                  // glyph, and the agent label ellipsizes in the slack.
+                  final roomy = width >= _composerRowRoomyMinWidth;
+                  final labelledSend = width >= _composerRowLabelledSendMinWidth;
+                  // The Enter hint is desktop-only (a soft keyboard has no
+                  // meaningful Enter-to-send) but the phase line is not: a
+                  // cold remote start is a 30s wait, and a phone is where it
+                  // is most often watched.
+                  final showTrailingSlot =
+                      starting || (roomy && !isMobilePlatform);
+                  final glyph = contextPickerGlyphWidth(t);
+                  final sendWidth = labelledSend
+                      ? CarbonSpacing.spacing08 * 3
+                      : t.minTarget;
+                  // What the left cluster keeps no matter what the trailing
+                  // slot wants: the agent trigger's floor, the glyph-sized
+                  // mode trigger, the gear and the gaps between them. A
+                  // locked agent selector has nothing left to say, so while
+                  // starting it keeps no floor and the phase line, which a
+                  // phone is where a cold start is most often watched on,
+                  // takes its room.
+                  // Attach leaves with the agent selector while a start runs:
+                  // it is disabled then, and the phase line needs the room.
+                  final showAttach = !demo && !starting;
+                  final leftFloor =
+                      (starting ? 0 : _agentTriggerFloor(t)) +
+                      glyph +
+                      t.minTarget +
+                      (showAttach ? glyph + CarbonSpacing.spacing03 : 0) +
+                      CarbonSpacing.spacing03 * 4;
+                  final slotRoom = width - sendWidth - leftFloor;
+                  final slotMax = math.min(slotRoom, width * _trailingSlotShare);
+                  final slotVisible =
+                      showTrailingSlot &&
+                      slotMax >=
+                          (starting ? _statusLineMinWidth : _enterHintMinWidth);
+                  // Attach keeps its label only while half of the room the
+                  // agent trigger shares with it holds the label, so it never
+                  // squeezes the mode trigger or the phase line.
+                  final attachLabelled =
+                      showAttach &&
+                      !isMobilePlatform &&
+                      (width -
+                                      sendWidth -
+                                      leftFloor -
+                                      (slotVisible ? slotMax : 0)) /
+                                  2 +
+                              glyph >=
+                          _attachLabelledWidth(context, t);
+                  final slot = KeyedSubtree(
+                    key: const Key('new-session-trailing-slot'),
+                    child: _SlotFade(
+                      // Re-keyed on WHICH of the two the slot holds. The fade
+                      // animates one child, so without this the swap and the
+                      // visibility change land on the same frame and it is
+                      // the newly substituted child that plays the other
+                      // one's animation: a start ending with the prompt
+                      // unfocused faded the Enter hint out, text the user
+                      // never had. A new key mounts a fresh tween already
+                      // settled at its target.
+                      key: ValueKey(progress == null),
+                      visible: starting || (_promptFocused && canSend),
+                      child: progress == null
+                          ? Text(
+                              'Enter to start',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.typography.helper.copyWith(
+                                color: c.textHelper,
+                              ),
+                            )
+                          : _StatusLine(label: phaseLabel(progress)),
+                    ),
+                  );
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            if (showAttach) ...[
+                              // Flexible only in its labelled form: a loose
+                              // Flexible keeps its whole share even when the
+                              // glyph uses a sliver of it, which would starve
+                              // the agent trigger into scaling down.
+                              if (attachLabelled)
+                                Flexible(
+                                  child: CarbonButton(
+                                    key: const Key('new-session-attach-button'),
+                                    label: 'Attach files',
+                                    kind: CarbonButtonKind.ghost,
+                                    leading: const CarbonIcon(
+                                      CarbonIcons.attachment,
+                                    ),
+                                    onPressed: _pickFiles,
+                                  ),
+                                )
+                              else
+                                CarbonButton.iconOnly(
+                                  key: const Key('new-session-attach-button'),
+                                  icon: const CarbonIcon(
+                                    CarbonIcons.attachment,
+                                  ),
+                                  semanticLabel: 'Attach files',
+                                  onPressed: _pickFiles,
+                                ),
+                              gap,
+                            ],
+                            // The only flexible child of this cluster, so it
+                            // takes the true remainder and a long agent name
+                            // ellipsizes instead of overflowing.
+                            Flexible(
+                              child: LayoutBuilder(
+                                // A locked selector has nothing left to say,
+                                // so it gives way to the phase line instead of
+                                // holding a floor of its own.
+                                builder: (context, slot) =>
+                                    starting &&
+                                        slot.maxWidth < _agentTriggerFloor(t)
+                                    ? const SizedBox.shrink()
+                                    : _AgentSelector(enabled: !starting),
+                              ),
+                            ),
+                            gap,
+                            _ModeSelector(
+                              supportsChat: supportsChat,
+                              enabled: !starting,
+                              glyphOnly: !roomy,
+                            ),
+                            gap,
+                            CarbonButton.iconOnly(
+                              key: const Key('new-session-gear-button'),
+                              icon: const CarbonIcon(CarbonIcons.settings),
+                              semanticLabel: 'Session settings',
+                              onPressed: starting ? null : _openSessionSettings,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (slotVisible)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                            end: CarbonSpacing.spacing04,
+                          ),
+                          // The phase line needs a bounded slot; the hint
+                          // sizes to its text.
+                          child: starting
+                              ? SizedBox(
+                                  width: slotMax - CarbonSpacing.spacing04,
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerEnd,
+                                    child: slot,
+                                  ),
+                                )
+                              : ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: slotMax - CarbonSpacing.spacing04,
+                                  ),
+                                  child: slot,
+                                ),
+                        ),
+                      if (!slotVisible) gap,
+                      _sendKey(
+                        stop: progress != null && progress.isCancellable,
+                        labelled: labelledSend,
+                        starting: starting,
+                        canSend: canSend,
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          );
+    final compactRow = widget.compact
+        ? _compactRow(
+            progress: progress,
+            starting: starting,
+            canSend: canSend,
+            demo: demo,
+            projectLabel: projectLabel,
+            machineLabel: machineLabel,
+            branchLabel: target == null ? null : branchLabel,
+            isolated: isolated && target != null,
+            supportsChat: supportsChat,
+          )
+        : const SizedBox.shrink();
+
+    return _AttachDropZone(
+      enabled: !starting && filesByGesture,
+      onFiles: _addFiles,
+      child: CarbonComposerFrame(
+        focusNode: _promptFocus,
+        // The Custom agent's prompt cannot take input, so the frame offers none.
+        enabled: !isCustom,
+        quiet: widget.compact,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: widget.compact
+              ? [promptBlock, advisory, compactRow]
+              : [whereLine, advisory, promptBlock, toolbar],
+        ),
+      ),
+    );
+  }
+
+  /// Stop is the same key in the same slot, so the send affordance keeps its
+  /// test key across both; the outer key is what tells the two variants apart.
+  Widget _sendKey({
+    required bool stop,
+    required bool labelled,
+    required bool starting,
+    required bool canSend,
+  }) {
+    final swap = (stop: stop, labelled: labelled);
+    // A swap remounts the key, which drops the focus it held; build still
+    // sees the old tree, so this is the one moment that knows whether focus
+    // has to be handed to the new key.
+    if (swap != _sendSwap) {
+      final hadFocus = _sendSlotFocus.hasFocus;
+      _sendSwap = swap;
+      if (hadFocus) _restoreSendFocusAfterFrame();
+    }
+    return Focus(
+      focusNode: _sendSlotFocus,
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: stop
+          ? KeyedSubtree(
+              key: const Key('new-session-stop-button'),
+              child: CarbonComposerStopKey(
+                buttonKey: const Key('new-session-send-button'),
+                label: labelled ? 'Stop' : null,
+                semanticLabel: 'Stop starting session',
+                onPressed: () => ref
+                    .read(newSessionStartProgressProvider.notifier)
+                    .requestCancel(),
+              ),
+            )
+          : CarbonComposerSendKey(
+              buttonKey: const Key('new-session-send-button'),
+              label: labelled ? 'Start' : null,
+              semanticLabel: 'Start session',
+              busy: starting,
+              // Kept live while busy so the key keeps its primary fill —
+              // working, not off; `busy` swallows the press.
+              onPressed: canSend
+                  ? _onSendPressed
+                  : (starting ? _noop : null),
+            ),
+    );
+  }
+
+  /// The compact bottom row, laid out as the phone chat composer's is: attach,
+  /// the summary (or, while a start runs, its phase line — a cold remote start
+  /// is watched on a phone), and the key at the far edge.
+  Widget _compactRow({
+    required NewSessionStartProgress? progress,
+    required bool starting,
+    required bool canSend,
+    required bool demo,
+    required String projectLabel,
+    required String machineLabel,
+    required String? branchLabel,
+    required bool isolated,
+    required bool? supportsChat,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.all(_rowInset),
+      child: Row(
+        children: [
+          if (!demo && !starting)
+            CarbonButton.iconOnly(
+              key: const Key('new-session-attach-button'),
+              icon: const CarbonIcon(CarbonIcons.attachment),
+              semanticLabel: 'Attach files',
+              onPressed: _pickFiles,
+            ),
+          // No gap after attach: the summary's own padding spaces it, and a
+          // phone row has no width to spare for the summary's text. The
+          // summary hugs its text and ellipsizes only once the text outgrows
+          // the whole row, leaving the rest of the row empty.
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: progress == null
+                  ? _WhereSummaryButton(
+                      projectLabel: projectLabel,
+                      machineLabel: machineLabel,
+                      branchLabel: branchLabel,
+                      isolated: isolated,
+                      supportsChat: supportsChat,
+                      onPressed: _openSessionSheet,
+                    )
+                  : Padding(
+                      padding: const EdgeInsetsDirectional.only(
+                        start: CarbonSpacing.spacing03,
+                      ),
+                      child: _StatusLine(label: phaseLabel(progress)),
+                    ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.all(_rowInset),
-            child: LayoutBuilder(
-              builder: (context, rowConstraints) {
-                // Tight rows (phones, narrow desktop panes) degrade before
-                // overflowing: the mode trigger drops to its glyph and the
-                // agent selector's slot takes the row slack so its label
-                // ellipsizes (see _composerRowRoomyMinWidth).
-                final roomy =
-                    rowConstraints.maxWidth >= _composerRowRoomyMinWidth;
-                final labelledSend =
-                    rowConstraints.maxWidth >=
-                    _composerRowLabelledSendMinWidth;
-                // The Enter hint is desktop-only (a soft keyboard has no
-                // meaningful Enter-to-send) but the phase line is not: a
-                // cold remote start is a 30s wait, and a phone is where it
-                // is most often watched. So the slot is present whenever
-                // either of the two has something to say.
-                final showTrailingSlot =
-                    starting || (roomy && !isMobilePlatform);
-                return Row(
-                  children: [
-                    _ModeSelector(
-                      supportsChat: supportsChat,
-                      enabled: !starting,
-                      glyphOnly: !roomy,
-                    ),
-                    gap,
-                    CarbonButton.iconOnly(
-                      key: const Key('new-session-gear-button'),
-                      icon: const CarbonIcon(CarbonIcons.settings),
-                      semanticLabel: 'Session settings',
-                      onPressed: starting ? null : _openSessionSettings,
-                    ),
-                    if (showTrailingSlot) ...[
-                      // The slot fades on READINESS (focus, canSend) so
-                      // the row doesn't reflow; the hint-to-phase swap
-                      // inside it is a hard cut (see the key below). It
-                      // lives in the row's slack (not after a Spacer) so a
-                      // narrow pane drops its content instead of
-                      // overflowing — the invisible slot still occupies
-                      // layout space.
-                      Expanded(
-                        flex: starting ? _statusSlotFlex : 1,
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            if (constraints.maxWidth <
-                                (starting
-                                    ? _statusLineMinWidth
-                                    : _enterHintMinWidth)) {
-                              return const SizedBox.shrink();
-                            }
-                            return Align(
-                              alignment: AlignmentDirectional.centerEnd,
-                              child: Padding(
-                                padding: const EdgeInsetsDirectional.only(
-                                  end: CarbonSpacing.spacing04,
-                                ),
-                                child: KeyedSubtree(
-                                  key: const Key(
-                                    'new-session-trailing-slot',
-                                  ),
-                                  child: _SlotFade(
-                                    // Re-keyed on WHICH of the two the
-                                    // slot holds. The fade animates one
-                                    // child, so without this the swap and
-                                    // the visibility change land on the
-                                    // same frame and it is the newly
-                                    // substituted child that plays the
-                                    // other one's animation: a start
-                                    // ending with the prompt unfocused
-                                    // faded the Enter hint out, text the
-                                    // user never had. A new key mounts a
-                                    // fresh tween already settled at its
-                                    // target, so each child appears and
-                                    // leaves on its own terms. The trade
-                                    // is that the status line appears at
-                                    // once rather than fading in — the
-                                    // better half of it, on the frame
-                                    // Send was pressed.
-                                    key: ValueKey(progress == null),
-                                    visible:
-                                        starting ||
-                                        (_promptFocused && canSend),
-                                    child: progress == null
-                                        ? Text(
-                                            'Enter to start',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: t.typography.helper
-                                                .copyWith(
-                                                  color: c.textHelper,
-                                                ),
-                                          )
-                                        : _StatusLine(
-                                            label: phaseLabel(progress),
-                                          ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      if (starting)
-                        // A bounded slot rather than an intrinsic child:
-                        // the status line took the larger share. The
-                        // locked selector has nothing left to say, so a
-                        // slot too narrow for a readable trigger drops it
-                        // rather than push the row into an overflow.
-                        // Expanded + Align, not a loose Flexible — a
-                        // Flexible the trigger underfills leaves its slack
-                        // AFTER the last child, unpinning the send key
-                        // from the row's right edge.
-                        Expanded(
-                          child: LayoutBuilder(
-                            builder: (context, slot) =>
-                                slot.maxWidth <
-                                _agentTriggerFloor(t)
-                                ? const SizedBox.shrink()
-                                : const Align(
-                                    alignment:
-                                        AlignmentDirectional.centerEnd,
-                                    child: _AgentSelector(enabled: false),
-                                  ),
-                          ),
-                        )
-                      else
-                        // Shares the slack with the hint rather than
-                        // sizing to its label: a long agent name in a
-                        // pane just past the roomy width overflowed the
-                        // row. Aligned to the end so the send key stays
-                        // pinned to the row's right edge.
-                        const Expanded(
-                          child: Align(
-                            alignment: AlignmentDirectional.centerEnd,
-                            child: _AgentSelector(),
-                          ),
-                        ),
-                    ] else
-                      // No trailing slot: hand the slack to the selector
-                      // so a long agent label ellipsizes inside it instead
-                      // of overflowing.
-                      const Expanded(
-                        child: Align(
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: _AgentSelector(),
-                        ),
-                      ),
-                    gap,
-                    // Stop is the same key in the same slot, so the send
-                    // affordance keeps its test key across both; the
-                    // outer key is what tells the two variants apart.
-                    if (progress != null && progress.isCancellable)
-                      KeyedSubtree(
-                        key: const Key('new-session-stop-button'),
-                        child: CarbonComposerStopKey(
-                          buttonKey: const Key('new-session-send-button'),
-                          label: labelledSend ? 'Stop' : null,
-                          semanticLabel: 'Stop starting session',
-                          onPressed: () => ref
-                              .read(newSessionStartProgressProvider.notifier)
-                              .requestCancel(),
-                        ),
-                      )
-                    else
-                      CarbonComposerSendKey(
-                        buttonKey: const Key('new-session-send-button'),
-                        label: labelledSend ? 'Start' : null,
-                        semanticLabel: 'Start session',
-                        busy: starting,
-                        // Kept live while busy so the key keeps its
-                        // primary fill — working, not off; `busy`
-                        // swallows the press.
-                        onPressed: canSend
-                            ? _onSendPressed
-                            : (starting ? _noop : null),
-                      ),
-                  ],
-                );
-              },
-            ),
+          const SizedBox(width: CarbonSpacing.spacing03),
+          _sendKey(
+            stop: progress != null && progress.isCancellable,
+            labelled: false,
+            starting: starting,
+            canSend: canSend,
           ),
         ],
       ),
     );
+  }
+
+  void _openSessionSheet() {
+    detached('new-session', 'open session sheet', () async {
+      await showCarbonModal<void>(
+        context,
+        presentation: const CarbonBottomSheetPresentation(),
+        builder: (_) => _SessionSheet(
+          onOpenFolder: widget.onOpenFolder,
+          // The sheet's own context is gone once it pops, so the settings
+          // modal opens from the composer's.
+          onOpenSettings: () {
+            if (mounted) _openSessionSettings();
+          },
+        ),
+      );
+    });
+  }
+
+  void _restoreSendFocusAfterFrame() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _sendSlotFocus.hasFocus) return;
+      for (final node in _sendSlotFocus.traversalDescendants) {
+        if (node.canRequestFocus) {
+          node.requestFocus();
+          return;
+        }
+      }
+    });
   }
 
   void _onSendPressed() {
@@ -971,6 +1472,252 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
 }
 
 void _noop() {}
+
+/// The compact composer's one line for every choice but the prompt. It is a
+/// button, not text with pickers in it, so a phone gets one full-height target
+/// where the where line would have seated six small ones.
+///
+/// It names only what tells sessions apart at a glance (project, branch,
+/// agent) on a single line; the sheet it opens, and its semantics label,
+/// carry the rest.
+///
+/// It reads the agent and mode providers itself so the control plane's
+/// heartbeat-driven tool adverts rebuild this button and not the composer.
+class _WhereSummaryButton extends ConsumerWidget {
+  const _WhereSummaryButton({
+    required this.projectLabel,
+    required this.machineLabel,
+    required this.branchLabel,
+    required this.isolated,
+    required this.supportsChat,
+    required this.onPressed,
+  });
+
+  final String projectLabel;
+  final String machineLabel;
+  final String? branchLabel;
+  final bool isolated;
+  final bool? supportsChat;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final agentLabel = newSessionAgentLabel(
+      ref.watch(newSessionAgentProvider),
+      ref.watch(newSessionDetectedToolsProvider).value,
+      ref.watch(agentCatalogProvider),
+    );
+    // Same rule as [_ModeSelector]: the mode on show is Terminal whenever chat
+    // is not known to be supported, whatever the provider still carries.
+    final chat =
+        supportsChat == true && ref.watch(newSessionModeProvider) == 'chat';
+    final details = [
+      ?branchLabel,
+      if (isolated) 'Own worktree',
+      agentLabel,
+      chat ? 'Chat' : 'Terminal',
+    ].join(' · ');
+    return ComposerSummaryButton(
+      key: const Key('new-session-where-summary'),
+      onPressed: onPressed,
+      requestFocusOnTap: true,
+      label: 'Session target: $projectLabel on $machineLabel, $details',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CarbonIcon(CarbonIcons.folder, color: t.colors.iconSecondary),
+          const SizedBox(width: CarbonSpacing.spacing02),
+          Flexible(
+            child: Text(
+              [projectLabel, ?branchLabel, agentLabel].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: ComposerSummaryButton.textStyle(t),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The compact composer's sheet: every choice the summary line stands for,
+/// each as the same trigger the desktop where line and toolbar use, so their
+/// menus, keys and frozen states stay one implementation.
+class _SessionSheet extends ConsumerWidget {
+  const _SessionSheet({
+    required this.onOpenFolder,
+    required this.onOpenSettings,
+  });
+
+  final VoidCallback onOpenFolder;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final hasTarget = ref.watch(selectedTargetProjectProvider) != null;
+    final labelWidth = composerSheetLabelWidth(context, _sheetLabels);
+    Widget row(String label, Widget trigger) => ComposerSheetRow(
+      label: label,
+      labelWidth: labelWidth,
+      trigger: trigger,
+    );
+    return CarbonModal.informational(
+      title: 'New session',
+      size: CarbonModalSize.lg,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          row('Project', ProjectChip(onOpenFolder: onOpenFolder)),
+          row('Machine', const EnvironmentChip()),
+          if (hasTarget) ...[
+            row('Branch', const BranchChip()),
+            // The row label already says it; the chip keeps only its box so the
+            // words are not printed twice.
+            row(
+              'Own worktree',
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: contextPickerGlyphWidth(t),
+                ),
+                child: const _IsolationChip(),
+              ),
+            ),
+          ],
+          row('Agent', const _AgentSelector()),
+          row(
+            'Mode',
+            _ModeSelector(supportsChat: ref.watch(newSessionSupportsChatProvider)),
+          ),
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: t.minTarget),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              // A link, not a ghost button: its text sits flush under the
+              // left-aligned row labels instead of inside button padding.
+              child: CarbonLink(
+                key: const Key('new-session-sheet-settings'),
+                label: 'Session settings…',
+                button: true,
+                icon: const CarbonIcon(CarbonIcons.settings),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  onOpenSettings();
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _sheetLabels = [
+  'Project',
+  'Machine',
+  'Branch',
+  'Own worktree',
+  'Agent',
+  'Mode',
+];
+
+bool _isImage(NewSessionAttachment a) {
+  final mime = a.mimeType;
+  if (mime != null) return mime.startsWith('image/');
+  final dot = a.fileName.lastIndexOf('.');
+  if (dot < 0) return false;
+  return const {
+    'png',
+    'jpg',
+    'jpeg',
+    'gif',
+    'webp',
+    'bmp',
+  }.contains(a.fileName.substring(dot + 1).toLowerCase());
+}
+
+/// Wraps the composer in its drop target. Reads the project and machine here,
+/// not in the composer, so the heartbeat-driven machine directory never
+/// rebuilds the whole composer for a sentence only a drag ever shows.
+class _AttachDropZone extends ConsumerWidget {
+  const _AttachDropZone({
+    required this.enabled,
+    required this.onFiles,
+    required this.child,
+  });
+
+  final bool enabled;
+  final ValueChanged<List<PendingFile>> onFiles;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final target = ref.watch(selectedTargetProjectProvider);
+    final source = ref.watch(visiblePickerSourceProvider);
+    final directory = ref.watch(machineDirectoryProvider);
+    final machine = source == null || source.isLocal
+        ? directory.firstWhereOrNull((m) => m.isLocal)?.name ?? 'This machine'
+        : directory.firstWhereOrNull((m) => m.id == source.machineUuid)?.name ??
+              source.label;
+    return ComposerDropZone(
+      enabled: enabled,
+      hint: target == null
+          ? 'Copied when the session starts'
+          : 'Copied to ${target.name} on $machine when the session starts',
+      onFiles: onFiles,
+      maxFiles: () =>
+          kMaxNewSessionAttachments -
+          ref.read(newSessionAttachmentsProvider).length +
+          1,
+      child: child,
+    );
+  }
+}
+
+/// Paste that attaches files or an image from the clipboard and otherwise
+/// defers to the field's own text paste, keeping its undo and formatters.
+class _FilePasteAction extends Action<PasteTextIntent> {
+  _FilePasteAction({
+    required this.attachEnabled,
+    required this.read,
+    required this.onFiles,
+    required this.isMounted,
+  });
+
+  final bool Function() attachEnabled;
+  final Future<List<PendingFile>> Function() read;
+  final ValueChanged<List<PendingFile>> onFiles;
+  final bool Function() isMounted;
+
+  // Mirrors the field's own paste enablement: an overridable action takes its
+  // enabled flag from the nearest override, so reporting disabled here would
+  // disable text paste too.
+  @override
+  bool isEnabled(PasteTextIntent intent) =>
+      callingAction?.isEnabled(intent) ?? true;
+
+  @override
+  Object? invoke(PasteTextIntent intent) {
+    if (!attachEnabled()) return callingAction?.invoke(intent);
+    // Captured now: the dispatcher clears callingAction when invoke returns,
+    // and the clipboard read finishes later.
+    final fallback = callingAction;
+    detached('new-session', 'paste', () async {
+      final files = await read();
+      if (!isMounted()) return;
+      if (files.isNotEmpty) {
+        onFiles(files);
+      } else {
+        fallback?.invoke(intent);
+      }
+    });
+    return null;
+  }
+}
 
 /// The phase of a running start: a spinner and one ellipsized line, announced
 /// as it changes.
@@ -1030,34 +1777,36 @@ class _SlotFade extends StatelessWidget {
   }
 }
 
-const String _isolationWord = 'Isolated';
+const String _isolationWord = 'Own worktree';
+
+/// What the labelled Attach button needs: glyph, gap, label and its padding,
+/// with slack so a font that measures a little wide drops to the glyph rather
+/// than clipping the label.
+double _attachLabelledWidth(BuildContext context, CarbonThemeData t) =>
+    t.iconSize +
+    CarbonSpacing.spacing03 +
+    measureTextWidth(context, 'Attach files', t.typography.control) +
+    CarbonSpacing.spacing05 * 2 +
+    CarbonSpacing.spacing05;
 
 /// The width the isolation checkbox needs to keep its word.
 double _isolationWordWidth(BuildContext context, CarbonThemeData t) {
-  final painter = TextPainter(
-    text: TextSpan(text: _isolationWord, style: t.typography.control),
-    textDirection: Directionality.of(context),
-    textScaler: MediaQuery.textScalerOf(context),
-    maxLines: 1,
-  )..layout();
-  final width = painter.width;
-  painter.dispose();
   // The checkbox seats its box and the gap before its label in under
   // spacing07.
-  return CarbonSpacing.spacing07 + width;
+  return CarbonSpacing.spacing07 +
+      measureTextWidth(context, _isolationWord, t.typography.control);
 }
 
 /// Isolation opt-in, as the last term of the context row's sentence:
-/// `Local · my-repo · main · Isolated`.
+/// `Local · my-repo · main · Own worktree`.
 ///
 /// Last on purpose — it modifies the picker before it. Switching it on
 /// re-labels the branch to `Base: main`, which is the entire explanation of
 /// what isolation does to the current selection, delivered by the row itself.
 ///
-/// Labelled for the OUTCOME the user is choosing, not for the git mechanism
-/// that currently delivers it: the same switch is what a second isolation
-/// backend would ride in on, and a user who picked "worktree" could not be told
-/// afterwards that they had picked something else.
+/// Labelled "Own worktree" because that is the one term every surface uses for
+/// a session that works in its own copy of the project; the word hides first
+/// when the row is narrow, leaving the checkbox alone.
 class _IsolationChip extends ConsumerWidget {
   const _IsolationChip({this.enabled = true});
 
@@ -1095,7 +1844,7 @@ class _IsolationChip extends ConsumerWidget {
         // clear, and a bridge predating the capability field, which updating
         // is the only fix for (GitBranchCatalog reads it by exclusion). So it
         // may neither promise an update works nor read as permanent.
-        : 'This machine can\'t create isolated sessions — check that its '
+        : 'This machine can\'t create sessions with their own worktree — check that its '
               'Antgrid is up to date';
 
     return LayoutBuilder(
@@ -1108,15 +1857,21 @@ class _IsolationChip extends ConsumerWidget {
           key: const Key('new-session-worktree-chip'),
           child: CarbonTooltip(
             message: reason,
-            child: CarbonCheckbox(
-              value: isolated,
-              labelText: showWord ? _isolationWord : null,
-              semanticLabel: showWord ? null : _isolationWord,
-              onChanged: enabled && ready
-                  ? (next) => ref
-                        .read(newSessionIsolatedProvider.notifier)
-                        .set(next ?? false)
-                  : null,
+            // A disabled checkbox leaves the focus order, so the tooltip never
+            // shows for a keyboard or screen-reader user; the reason rides the
+            // semantics hint instead.
+            child: Semantics(
+              hint: enabled && ready ? null : reason,
+              child: CarbonCheckbox(
+                value: isolated,
+                labelText: showWord ? _isolationWord : null,
+                semanticLabel: showWord ? null : _isolationWord,
+                onChanged: enabled && ready
+                    ? (next) => ref
+                          .read(newSessionIsolatedProvider.notifier)
+                          .set(next ?? false)
+                    : null,
+              ),
             ),
           ),
         );
@@ -1265,7 +2020,7 @@ class _AgentSelector extends ConsumerWidget {
           toolKey: toolKey,
           label: label,
           size: t.iconSize,
-          color: t.colors.iconSecondary,
+          color: enabled ? t.colors.iconSecondary : t.colors.iconDisabled,
         ),
         CustomAgent() => null,
       },

@@ -13,6 +13,7 @@ import '../providers/checkout_readiness.dart' show checkoutReadinessProvider;
 import '../providers/new_session_picker.dart' show enterNewSession;
 import '../providers/providers.dart';
 import '../providers/session_setup.dart';
+import '../providers/session_start_hold.dart';
 import '../providers/sessions.dart';
 import '../services/pending_reply.dart' show SessionDownException;
 import '../services/sessions_service.dart' show SessionOperationException;
@@ -62,6 +63,13 @@ class TerminalScreen extends ConsumerWidget {
     // Empty-state branches — render BEFORE picking a tab so the legacy
     // type=='agent' fallback can't shadow a deliberate stopped state.
     if (activeSession != null && !activeSession.running) {
+      // A held session's create flow is still copying attachments and will send
+      // the one start that carries the prompt. No setup run exists to skip, so
+      // this is a wait with no button: a bare Start here would win the race and
+      // the prompt would be dropped as "already running".
+      if (ref.watch(sessionStartHoldProvider).contains(activeSession.id)) {
+        return const CarbonPaneWait(message: 'Copying files…');
+      }
       // A queued session reports `running: false` for the whole setup run, so
       // this branch is reached by one whose agent is on its way — calling it
       // stopped, over a Start button that only re-enters the same gate, is the
@@ -222,6 +230,10 @@ class _StoppedSessionEmptyStateState
     // while this runs, but a keyboard activation racing the first frame would
     // otherwise queue a second `session:start` behind the first.
     if (_starting) return;
+    if (ref.read(sessionStartHoldProvider).contains(widget.sessionId)) {
+      showAppToast(context, 'Still copying files for this session.');
+      return;
+    }
     setState(() => _starting = true);
     try {
       await _startInner();

@@ -70,6 +70,13 @@ void main() {
       );
     });
 
+    test('a failed delete claims no cause', () {
+      expect(
+        friendlyErrorCopy('WORKTREE_DELETE_FAILED'),
+        'Antgrid couldn\'t finish deleting this session.',
+      );
+    });
+
     test('neither a code nor a message falls back to the caller\'s copy', () {
       expect(
         sessionRefusalCopy(null, null, 'Could not do that'),

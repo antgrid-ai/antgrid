@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 /// Formats [when] as a short relative-time string ("just now", "2 mins ago",
 /// "3 weeks ago"). [now] is injectable so callers/tests are deterministic;
 /// it defaults to the wall clock.
@@ -27,6 +29,20 @@ String compactRelativeTime(DateTime when, {DateTime? now}) {
   if (d.inDays < 30) return '${d.inDays ~/ 7}w ago';
   if (d.inDays < 365) return '${d.inDays ~/ 30}mo ago';
   return '${d.inDays ~/ 365}y ago';
+}
+
+/// Shortest age label for the one-line history rows ("now", "5 min", "3 h",
+/// "2 d", "4 wk", "2 mo", "1 yr"). Months are 30 days; future timestamps
+/// clamp to "now" so a skewed clock never prints a negative age.
+String shortAge(DateTime when, {DateTime? now}) {
+  final d = (now ?? DateTime.now()).difference(when);
+  if (d.inMinutes < 1) return 'now';
+  if (d.inMinutes < 60) return '${d.inMinutes} min';
+  if (d.inHours < 24) return '${d.inHours} h';
+  if (d.inDays < 7) return '${d.inDays} d';
+  if (d.inDays < 35) return '${d.inDays ~/ 7} wk';
+  if (d.inDays < 360) return '${d.inDays ~/ 30} mo';
+  return '${math.max(1, d.inDays ~/ 365)} yr';
 }
 
 String _plural(int n, String unit) => '$n $unit${n == 1 ? '' : 's'} ago';

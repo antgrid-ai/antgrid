@@ -14,9 +14,9 @@ void main() {
       expect(copy, contains(friendlyErrorCopy('WORKTREE_MISSING')!));
       expect(copy, contains('Restore its folder'));
       expect(copy, contains('delete the session'));
-      // The badge, the composer chip and the shared error copy all refuse to
-      // name the backend; a remedy sentence must not be the one place that does.
-      expect(copy.toLowerCase(), isNot(contains('worktree')));
+      // "Own worktree" is the one user-facing term; the old "isolated" wording
+      // must not return in a remedy sentence.
+      expect(copy.toLowerCase(), isNot(contains('isolated')));
     });
 
     test('another coded refusal keeps its own copy and steers nowhere', () {

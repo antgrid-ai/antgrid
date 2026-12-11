@@ -104,6 +104,7 @@ import { SchedulerRequestSchemas } from "./scheduler/requests";
 import { SchedulerInvalidCronError, nextOccurrences, resolveRunAt, schedulerErrorCode } from "./scheduler/cron";
 import { MemoryError } from "antgrid-memory";
 import { HostMemory, memoryFailure, type SessionWithoutMemory } from "./memory";
+import { GitScheduler } from "./git-scheduler";
 
 const SessionsListParams = z.object({
   projectId: z.string(),
@@ -920,6 +921,10 @@ export class HostServer {
     () => this.sessionsWithoutMemory(),
   );
   private releaseMemoryGate: (() => void) | undefined;
+  /** Every warm core's background git — status reads and fetches — runs
+   *  through this one budget, so a dozen warm projects cannot spawn a dozen
+   *  concurrent `git status`es, and one repository is fetched once. */
+  private readonly gitScheduler = new GitScheduler();
 
   private sessionsWithoutMemory(): SessionWithoutMemory[] {
     const rows: SessionWithoutMemory[] = [];
@@ -989,6 +994,7 @@ export class HostServer {
     // project, and nothing the bus resumes is waiting on a repo key.
     void this.repoKeys
       .hydrate([...this.seenProjects].map(([id, seen]) => ({ id, path: seen.path })))
+      .then((changed) => { if (changed) this.readvertiseToControlPlane(); })
       .catch((err) => log.warn({ err }, "host: repo key hydrate failed"));
   }
 
@@ -1355,7 +1361,8 @@ export class HostServer {
         // Live work status + running-session count for warm cores only. Cold
         // projects omit both (their agent PTY isn't alive → nothing "working");
         // the app falls back to `running` for those, reading them as done/offline.
-        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, lastActiveAt: seen?.lastActiveAt };
+        const gitRemote = this.repoKeys.advertised(id);
+        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, sessionAttention: entry?.core.sessionAttention, lastActiveAt: seen?.lastActiveAt, gitRemote };
       });
   }
 
@@ -1564,7 +1571,7 @@ export class HostServer {
     if (!isSafeProjectId(projectId) || !seen || !existsSync(seen.path)) throw new Error("Project is unavailable; open it from the desktop first");
     const project = await resolveProject(seen.path);
     if (workspace === "worktree" && (!project.isGitRepository || !WORKTREE_SESSIONS_SUPPORTED)) {
-      throw new SchedulerRefusal("WORKTREE_UNSUPPORTED", "This project does not support isolated worktrees; choose the shared workspace");
+      throw new SchedulerRefusal("WORKTREE_UNSUPPORTED", "This project does not support sessions with their own worktree; choose the shared workspace");
     }
   }
 
@@ -3105,6 +3112,7 @@ export class HostServer {
       // session index rather than this core's own id.
       sessionBus: this.sessionBus,
       sessionDirectory: this.sessionDirectory,
+      gitScheduler: this.gitScheduler,
       // The same-machine wake: resolves the OWNING core exactly as
       // `deliverLocal` does, so it only ever starts a session this host
       // already holds warm — a cold project is not brought up over a notify.
@@ -3134,7 +3142,7 @@ export class HostServer {
     // start-time half only: what a session created LATER in this core needs is
     // the cold-edge refresh in noteColdSnapshot().
     this.sessionIndex.noteProject(core.projectId, basename(projectPath), core.listSessions(true));
-    void this.repoKeys.note(core.projectId, projectPath);
+    this.noteRepoKey(core.projectId, projectPath);
     // Re-advertise on a real work-status transition so the phone's Recent/sidebar
     // track activity (working/attention/error/done) without warming this core
     // themselves. Deduped inside the core, so this fires on transitions only.
@@ -3313,6 +3321,9 @@ export class HostServer {
       projectId, path: e.path, running: true, mode: e.mode,
       workStatus: e.core.workStatus,
       sessionStatuses: e.core.sessionWorkStatuses,
+      sessionAttention: e.core.sessionAttention,
+      lastActiveAt: this.seenProjects.get(projectId)?.lastActiveAt,
+      gitRemote: this.repoKeys.advertised(projectId),
     }));
   }
 
@@ -3328,7 +3339,17 @@ export class HostServer {
     const id = entry.core.projectId;
     if (!id) return;
     this.sessionIndex.noteProject(id, basename(entry.path), entry.core.listSessions(true));
-    void this.repoKeys.note(id, entry.path);
+    this.noteRepoKey(id, entry.path);
+  }
+
+  /** Refresh one project's repo key, re-advertising if it moved: the advert
+   *  carries it as `gitRemote`, and the advert a core start triggers goes out
+   *  before the git probe answers. */
+  private noteRepoKey(projectId: string, projectPath: string): void {
+    void this.repoKeys
+      .note(projectId, projectPath)
+      .then((changed) => { if (changed) this.readvertiseToControlPlane(); })
+      .catch((err) => log.warn({ err, projectId }, "host: repo key refresh failed"));
   }
 
   async stop(projectId: string): Promise<void> {
@@ -3492,6 +3513,7 @@ export class HostServer {
     // runs on a routine LRU eviction too and must not silence retries for
     // every OTHER project still warm on this machine.
     this.sessionBus.stop();
+    this.gitScheduler.dispose();
     // Always close the paired-phones fs.watch handle, even if the control plane
     // was never started, so tests don't leak handles (Windows EBUSY).
     this.stopPhonesWatch?.();
@@ -3623,7 +3645,7 @@ export class HostServer {
       return this.deleteColdSessionBusThenRow(projectId, sessionId);
     }
     if (options.removeCheckout === false) {
-      throw new WorktreeError("WORKTREE_CONFLICT", "An isolated session must remove its managed worktree when deleted.");
+      throw new WorktreeError("WORKTREE_CONFLICT", "A session with its own worktree must remove that worktree when deleted.");
     }
     const manager = new WorktreeManager({
       abDir: resolveAbDir(),

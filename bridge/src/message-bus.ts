@@ -100,6 +100,9 @@ const SESSION_REPLAY_TYPES: ReadonlySet<string> = new Set([
 interface CachedFrame {
   msg: AbMessage;
   channel: Channel;
+  /** [msg] without its envelope, serialized once at cache time so a dedup
+   *  check stringifies only the incoming frame. */
+  payload: string;
 }
 
 export class MessageBus {
@@ -164,10 +167,10 @@ export class MessageBus {
       const prev = this.replayCache.get(key);
       // Payload-equality dedup: identical re-publishes (token-refresh poll
       // returns the same auth) become no-ops to both existing subscribers and
-      // the replay cache. `createMessage` stamps a fresh `id`/`timestamp` per
-      // call, so we strip those before comparing.
-      if (!force && prev && payloadEquals(prev.msg, msg)) return;
-      this.replayCache.set(key, { msg, channel });
+      // the replay cache.
+      const payload = payloadOf(msg);
+      if (!force && prev && prev.payload === payload) return;
+      this.replayCache.set(key, { msg, channel, payload });
     }
     // A throwing deliver() propagates to the caller (the agent's primary send
     // path) so a genuine subscriber bug stays visible rather than vanishing into
@@ -259,10 +262,9 @@ export class MessageBus {
   }
 }
 
-function payloadEquals(a: AbMessage, b: AbMessage): boolean {
-  // Strip the envelope (id, timestamp — randomised per `createMessage`
-  // call) and compare only the semantic payload.
-  const { id: _ai, timestamp: _at, ...ap } = a;
-  const { id: _bi, timestamp: _bt, ...bp } = b;
-  return JSON.stringify(ap) === JSON.stringify(bp);
+/** The semantic payload: `createMessage` stamps a fresh `id`/`timestamp` per
+ *  call, so those are stripped. */
+function payloadOf(msg: AbMessage): string {
+  const { id: _id, timestamp: _ts, ...payload } = msg;
+  return JSON.stringify(payload);
 }

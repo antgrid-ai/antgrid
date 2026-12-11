@@ -566,6 +566,15 @@ const GitSyncStateMessage = BaseMessage.extend({
   behind: z.number().int().nonnegative(),
   hasUpstream: z.boolean(),
   hasRemote: z.boolean(),
+  /** Full sha of HEAD (null when unborn). The app reloads history when it
+   *  moves, which is how a commit made anywhere — terminal, agent, pull —
+   *  reaches the history list. Optional: older bridges omit it. */
+  head: z.string().nullable().optional(),
+  /** `git config user.name` / `user.email` of the checkout, when set. */
+  userName: z.string().optional(),
+  userEmail: z.string().optional(),
+  /** Full shas of commits no remote-tracking ref has (newest first, capped). */
+  unpushed: z.array(z.string()).optional(),
   /** Present only when a probe actually reached the remote; the same wire
    *  strings [BranchRemoteState] already uses. Absent means the counts are
    *  local-only — as fresh as the last fetch, which is what the up/down
@@ -656,7 +665,21 @@ const AgentProjectsMessage = BaseMessage.extend({
       // running", absent means an older bridge and the app falls back to
       // `status` for every session.
       sessionStatuses: z.record(z.string(), WorkStatusSchema).optional(),
+      // What each session in attention/error is waiting on, keyed like
+      // `sessionStatuses`; same presence semantics (`{}` warm and none, absent
+      // cold or older bridge). Travels only over the authorized peer link.
+      sessionAttention: z.record(z.string(), z.object({
+        message: z.string().optional(),
+        since: z.number(),
+      })).optional(),
       lastActiveAt: z.string().optional(),
+      // The project's normalized origin (`host/path`, credentials stripped —
+      // `normalizeRemoteUrl`), which is what lets the app show one repo held on
+      // several machines as one project: project ids hash the path and never
+      // match across machines. `null` = probed, no remote; ABSENT = not probed
+      // yet or an older bridge, and the app must keep those apart the way
+      // `SessionBusRepoKeys.probed` does.
+      gitRemote: z.string().nullable().optional(),
     }),
   ),
   // Machine-level: the remote-access switch's live state, stamped on every
@@ -1830,6 +1853,11 @@ const SessionEntrySchema = z.object({
   name: z.string(),
   createdAt: z.number(),
   lastUsedAt: z.number(),
+  // Last moment the USER acted on this session (opened it, sent a prompt,
+  // answered a request, submitted a terminal line). Unlike `lastUsedAt` it is
+  // untouched by agent output, scheduler runs and internal creates, so it is the
+  // ordering key for "what I last worked on". Absent from an older bridge.
+  lastUserAt: z.number().optional(),
   archived: z.boolean(),
   running: z.boolean(),
   // True only while this session's own delete is between its preflight and the
@@ -2047,6 +2075,9 @@ const SessionSetupMessage = BaseMessage.extend({
 const SessionFocusMessage = BaseMessage.extend({
   type: z.literal("session:focus"),
   sessionId: z.string(),
+  // True only when the user explicitly opened the session; a plain focus (tab
+  // restore, reconnect replay) must not count as user activity.
+  opened: z.boolean().optional(),
 });
 
 const SessionResultMessage = BaseMessage.extend({
@@ -2069,6 +2100,20 @@ const SessionUpdatedMessage = BaseMessage.extend({
 const ClientFocusStateMessage = BaseMessage.extend({
   type: z.literal("client:focus-state"),
   paused: z.boolean(),
+});
+
+/** This client's view lease for the project: the checkout it shows (null =
+ *  none) and whether the Git tab is the visible view. Replaces the sender's
+ *  previous lease. Background git — status polling, reads on watcher and
+ *  agent events, fetch — runs only for leased checkouts, and fetch only under
+ *  `gitTab`; an unleased checkout's watchers only mark it for a read when it
+ *  is next shown.
+ *  Deliberately NOT CheckoutScoped: it may name no checkout, and must not
+ *  prepare a runtime or be refused as UNKNOWN_CHECKOUT. */
+export const ClientViewStateMessage = BaseMessage.extend({
+  type: z.literal("client:view-state"),
+  checkoutId: z.string().max(256).nullable(),
+  gitTab: z.boolean(),
 });
 
 // The frame display protocol. These eight
@@ -2728,6 +2773,7 @@ export const AbMessageSchema = z.discriminatedUnion("type", [
   SessionResultMessage,
   SessionUpdatedMessage,
   ClientFocusStateMessage,
+  ClientViewStateMessage,
   TerminalSubscribeMessage,
   TerminalSubscribedMessage,
   TerminalFrameMessage,
@@ -2904,6 +2950,7 @@ export type SessionFocus = z.infer<typeof SessionFocusMessage>;
 export type SessionResult = z.infer<typeof SessionResultMessage>;
 export type SessionUpdated = z.infer<typeof SessionUpdatedMessage>;
 export type ClientFocusState = z.infer<typeof ClientFocusStateMessage>;
+export type ClientViewState = z.infer<typeof ClientViewStateMessage>;
 // The wire types for the frame display protocol. This file is their single
 // home — the same eight names are also exported from terminal-frames/protocol.ts
 // (whose envelopes predate registration and lack CheckoutScoped's `main`
@@ -3153,7 +3200,7 @@ const KNOWN_TYPES = new Set<string>([
   "session:rename", "session:archive", "session:unarchive",
   "session:delete", "session:set-mode", "session:restart", "session:setup", "session:focus",
   "session:result", "session:updated",
-  "client:focus-state",
+  "client:focus-state", "client:view-state",
   "terminal:subscribe", "terminal:subscribed", "terminal:frame", "terminal:ack",
   "terminal:unsubscribe", "terminal:history:request", "terminal:history:page", "terminal:display:status",
   "file:tree:unchanged",
