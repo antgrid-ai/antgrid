@@ -30,6 +30,8 @@ import 'package:antgrid/services/sessions_service.dart'
     show SessionOperationException;
 import 'package:antgrid/utils/platform_utils.dart';
 import 'package:antgrid/widgets/ab_status_helpers.dart' show friendlyErrorCopy;
+import 'package:antgrid/widgets/composer/carbon_composer_frame.dart';
+import 'package:antgrid/widgets/composer/composer_summary.dart';
 import 'package:antgrid/widgets/new_session/branch_menu.dart';
 import 'package:antgrid/widgets/new_session/branch_remote_advisory.dart';
 import 'package:antgrid/widgets/new_session/environment_menu.dart';
@@ -3178,15 +3180,22 @@ void main() {
       expect(find.byType(ProjectChip), findsNothing);
       expect(find.byType(EnvironmentChip), findsNothing);
       expect(find.byType(BranchChip), findsNothing);
+      // One line naming what tells sessions apart; the machine, worktree and
+      // mode stay in the sheet and the semantics label.
+      final line = tester.widget<Text>(
+        find.descendant(
+          of: summary,
+          matching: find.textContaining('my-repo · main · '),
+        ),
+      );
+      expect(line.maxLines, 1);
+      expect(line.data, isNot(contains(machine)));
+      expect(line.data, isNot(contains('Terminal')));
+      expect(line.data, isNot(contains('Own worktree')));
       expect(
-        find.descendant(of: summary, matching: find.text('my-repo on $machine')),
-        findsOneWidget,
+        tester.widget<ComposerSummaryButton>(summary).label,
+        allOf(contains('my-repo on $machine'), contains('Terminal')),
       );
-      final line2 = tester.widget<Text>(
-        find.descendant(of: summary, matching: find.textContaining('main · ')),
-      );
-      expect(line2.data, endsWith(' · Terminal'));
-      expect(line2.data, isNot(contains('Own worktree')));
     });
 
     testWidgets('puts the prompt above the summary row, which is a full '
@@ -3206,18 +3215,24 @@ void main() {
       );
     });
 
-    testWidgets('seats attach between the summary and send', (tester) async {
+    testWidgets('leads with attach, then the summary, with Start at the far '
+        'edge, as the chat composer lays them out', (tester) async {
       await mount(tester);
       final attach = find.byKey(const Key('new-session-attach-button'));
       final send = find.byKey(const Key('new-session-send-button'));
       expect(
-        tester.getTopRight(summary).dx,
-        lessThanOrEqualTo(tester.getTopLeft(attach).dx),
+        tester.getTopRight(attach).dx,
+        lessThanOrEqualTo(tester.getTopLeft(summary).dx),
       );
       expect(
-        tester.getTopRight(attach).dx,
-        lessThanOrEqualTo(tester.getTopLeft(send).dx),
+        tester.getTopRight(summary).dx,
+        lessThan(tester.getTopLeft(send).dx),
       );
+      // Start sits at the far edge, not wherever the summary happens to end.
+      final frameRight = tester
+          .getTopRight(find.byType(CarbonComposerFrame))
+          .dx;
+      expect(frameRight - tester.getTopRight(send).dx, lessThan(16));
     });
 
     testWidgets('opens a sheet holding every choice and reaches Session '
@@ -3299,7 +3314,7 @@ void main() {
       expect(
         find.descendant(
           of: summary,
-          matching: find.text('Select project… on $machine'),
+          matching: find.textContaining('Select project…'),
         ),
         findsOneWidget,
       );

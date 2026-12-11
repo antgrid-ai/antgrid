@@ -31,6 +31,7 @@ import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
+import '../composer/composer_summary.dart';
 import '../pending_file.dart';
 import 'attachment_chips.dart';
 import 'composer_drop_zone.dart';
@@ -301,6 +302,10 @@ const double _trailingSlotShare = 0.4;
 const String _promptPlaceholder = 'Describe a task or ask a question (optional)';
 const String _promptPlaceholderWithFiles =
     '$_promptPlaceholder. Paste or drop files to attach them.';
+
+/// The phone's placeholder, short enough for one line. It drops the
+/// "(optional)" because Start is live without a prompt, which already says so.
+const String _compactPromptPlaceholder = 'Describe a task';
 
 /// Gap between the prompt text and the chips under it.
 const double _attachmentsGap = CarbonSpacing.spacing03;
@@ -946,14 +951,14 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                   double nat(String label) => math.min(
                     _whereTriggerMaxWidth,
                     chrome +
-                        _textWidth(
+                        measureTextWidth(
                           context,
                           label,
                           t.typography.control,
                         ).ceilToDouble(),
                   );
-                  final onWidth = _textWidth(context, 'on', wordStyle);
-                  final fromWidth = _textWidth(context, 'from', wordStyle);
+                  final onWidth = measureTextWidth(context, 'on', wordStyle);
+                  final fromWidth = measureTextWidth(context, 'from', wordStyle);
                   final plan = planWhereLine(
                     row: row,
                     words: onWidth + fromWidth + _whereWordGapsWidth,
@@ -1064,21 +1069,26 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                     enabled: !isCustom,
                     readOnly: starting,
                     // Grows, then scrolls internally so a long prompt cannot
-                    // crowd out the region below the composer.
-                    minLines: 3,
+                    // crowd out the region below the composer. The phone form
+                    // starts at one line, as the chat composer does.
+                    minLines: widget.compact ? 1 : 3,
                     maxLines: _promptMaxLines,
                     placeholder: isCustom
                         ? customCmd.trim().isEmpty
                               ? 'Starts a terminal session — set the command in '
                                     'Session settings'
                               : 'Starts a terminal session with your custom command'
+                        : widget.compact
+                        ? _compactPromptPlaceholder
                         : filesByGesture
                         ? _promptPlaceholderWithFiles
                         : _promptPlaceholder,
-                    prefix: CarbonPromptMarker(
-                      focused: _promptFocused,
-                      enabled: !isCustom,
-                    ),
+                    prefix: widget.compact
+                        ? null
+                        : CarbonPromptMarker(
+                            focused: _promptFocused,
+                            enabled: !isCustom,
+                          ),
                     onChanged: (v) =>
                         ref.read(newSessionPromptProvider.notifier).set(v),
                   ),
@@ -1279,7 +1289,6 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
           );
     final compactRow = widget.compact
         ? _compactRow(
-            t: t,
             progress: progress,
             starting: starting,
             canSend: canSend,
@@ -1299,6 +1308,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
         focusNode: _promptFocus,
         // The Custom agent's prompt cannot take input, so the frame offers none.
         enabled: !isCustom,
+        quiet: widget.compact,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1357,10 +1367,10 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     );
   }
 
-  /// The compact bottom row: the summary (or, while a start runs, its phase
-  /// line — a cold remote start is watched on a phone), attach, and send.
+  /// The compact bottom row, laid out as the phone chat composer's is: attach,
+  /// the summary (or, while a start runs, its phase line — a cold remote start
+  /// is watched on a phone), and the key at the far edge.
   Widget _compactRow({
-    required CarbonThemeData t,
     required NewSessionStartProgress? progress,
     required bool starting,
     required bool canSend,
@@ -1371,21 +1381,24 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     required bool isolated,
     required bool? supportsChat,
   }) {
-    const gap = SizedBox(width: CarbonSpacing.spacing03);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: t.borderSubtle(1),
-            width: CarbonBorders.hairline,
-          ),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(_rowInset),
-        child: Row(
-          children: [
-            Expanded(
+    return Padding(
+      padding: const EdgeInsets.all(_rowInset),
+      child: Row(
+        children: [
+          if (!demo && !starting)
+            CarbonButton.iconOnly(
+              key: const Key('new-session-attach-button'),
+              icon: const CarbonIcon(CarbonIcons.attachment),
+              semanticLabel: 'Attach files',
+              onPressed: _pickFiles,
+            ),
+          // No gap after attach: the summary's own padding spaces it, and a
+          // phone row has no width to spare for the summary's text. The
+          // summary hugs its text and ellipsizes only once the text outgrows
+          // the whole row, leaving the rest of the row empty.
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
               child: progress == null
                   ? _WhereSummaryButton(
                       projectLabel: projectLabel,
@@ -1399,30 +1412,18 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                       padding: const EdgeInsetsDirectional.only(
                         start: CarbonSpacing.spacing03,
                       ),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: _StatusLine(label: phaseLabel(progress)),
-                      ),
+                      child: _StatusLine(label: phaseLabel(progress)),
                     ),
             ),
-            gap,
-            if (!demo && !starting) ...[
-              CarbonButton.iconOnly(
-                key: const Key('new-session-attach-button'),
-                icon: const CarbonIcon(CarbonIcons.attachment),
-                semanticLabel: 'Attach files',
-                onPressed: _pickFiles,
-              ),
-              gap,
-            ],
-            _sendKey(
-              stop: progress != null && progress.isCancellable,
-              labelled: false,
-              starting: starting,
-              canSend: canSend,
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(width: CarbonSpacing.spacing03),
+          _sendKey(
+            stop: progress != null && progress.isCancellable,
+            labelled: false,
+            starting: starting,
+            canSend: canSend,
+          ),
+        ],
       ),
     );
   }
@@ -1476,6 +1477,10 @@ void _noop() {}
 /// button, not text with pickers in it, so a phone gets one full-height target
 /// where the where line would have seated six small ones.
 ///
+/// It names only what tells sessions apart at a glance (project, branch,
+/// agent) on a single line; the sheet it opens, and its semantics label,
+/// carry the rest.
+///
 /// It reads the agent and mode providers itself so the control plane's
 /// heartbeat-driven tool adverts rebuild this button and not the composer.
 class _WhereSummaryButton extends ConsumerWidget {
@@ -1498,7 +1503,6 @@ class _WhereSummaryButton extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
-    final c = t.colors;
     final agentLabel = newSessionAgentLabel(
       ref.watch(newSessionAgentProvider),
       ref.watch(newSessionDetectedToolsProvider).value,
@@ -1508,68 +1512,31 @@ class _WhereSummaryButton extends ConsumerWidget {
     // is not known to be supported, whatever the provider still carries.
     final chat =
         supportsChat == true && ref.watch(newSessionModeProvider) == 'chat';
-    final line1 = '$projectLabel on $machineLabel';
-    final line2 = [
+    final details = [
       ?branchLabel,
       if (isolated) 'Own worktree',
       agentLabel,
       chat ? 'Chat' : 'Terminal',
     ].join(' · ');
-    return CarbonInteraction(
+    return ComposerSummaryButton(
       key: const Key('new-session-where-summary'),
       onPressed: onPressed,
       requestFocusOnTap: true,
-      label: 'Session target: $line1, $line2',
-      excludeChildSemantics: true,
-      builder: (context, state, _) => CarbonFocusRing(
-        visible: state.focusVisible,
-        child: ColoredBox(
-          color: state.pressed
-              ? c.backgroundActive
-              : state.hovered
-              ? c.backgroundHover
-              : const Color(0x00000000),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: t.minTarget),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: CarbonSpacing.spacing03,
-              ),
-              child: Row(
-                children: [
-                  CarbonIcon(CarbonIcons.folder, color: c.iconSecondary),
-                  const SizedBox(width: CarbonSpacing.spacing03),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          line1,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.body.copyWith(
-                            color: c.textPrimary,
-                          ),
-                        ),
-                        Text(
-                          line2,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.helper.copyWith(
-                            color: c.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: CarbonSpacing.spacing03),
-                  CarbonIcon(CarbonIcons.chevronDown, color: c.iconSecondary),
-                ],
-              ),
+      label: 'Session target: $projectLabel on $machineLabel, $details',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CarbonIcon(CarbonIcons.folder, color: t.colors.iconSecondary),
+          const SizedBox(width: CarbonSpacing.spacing02),
+          Flexible(
+            child: Text(
+              [projectLabel, ?branchLabel, agentLabel].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: ComposerSummaryButton.textStyle(t),
             ),
           ),
-        ),
+        ],
       ),
     );
   }
@@ -1591,19 +1558,12 @@ class _SessionSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final t = CarbonTheme.of(context);
     final hasTarget = ref.watch(selectedTargetProjectProvider) != null;
-    // Sized from the labels, not a constant: the body face and the user's text
-    // scale both change how wide "Own worktree" is, and a fixed column clipped
-    // it.
-    final labelStyle = t.typography.body;
-    var labelWidth = CarbonSpacing.spacing11 + CarbonSpacing.spacing05;
-    for (final label in _sheetLabels) {
-      labelWidth = math.max(
-        labelWidth,
-        _textWidth(context, label, labelStyle).ceilToDouble(),
-      );
-    }
-    Widget row(String label, Widget trigger) =>
-        _SheetRow(label: label, labelWidth: labelWidth, trigger: trigger);
+    final labelWidth = composerSheetLabelWidth(context, _sheetLabels);
+    Widget row(String label, Widget trigger) => ComposerSheetRow(
+      label: label,
+      labelWidth: labelWidth,
+      trigger: trigger,
+    );
     return CarbonModal.informational(
       title: 'New session',
       size: CarbonModalSize.lg,
@@ -1664,42 +1624,6 @@ const _sheetLabels = [
   'Agent',
   'Mode',
 ];
-
-class _SheetRow extends StatelessWidget {
-  const _SheetRow({
-    required this.label,
-    required this.labelWidth,
-    required this.trigger,
-  });
-
-  final String label;
-  final double labelWidth;
-  final Widget trigger;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = CarbonTheme.of(context);
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: t.minTarget),
-      child: Row(
-        children: [
-          SizedBox(
-            width: labelWidth,
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.typography.body.copyWith(color: t.colors.textSecondary),
-            ),
-          ),
-          Expanded(
-            child: Align(alignment: AlignmentDirectional.centerStart, child: trigger),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 bool _isImage(NewSessionAttachment a) {
   final mime = a.mimeType;
@@ -1861,28 +1785,16 @@ const String _isolationWord = 'Own worktree';
 double _attachLabelledWidth(BuildContext context, CarbonThemeData t) =>
     t.iconSize +
     CarbonSpacing.spacing03 +
-    _textWidth(context, 'Attach files', t.typography.control) +
+    measureTextWidth(context, 'Attach files', t.typography.control) +
     CarbonSpacing.spacing05 * 2 +
     CarbonSpacing.spacing05;
-
-double _textWidth(BuildContext context, String text, TextStyle style) {
-  final painter = TextPainter(
-    text: TextSpan(text: text, style: style),
-    textDirection: Directionality.of(context),
-    textScaler: MediaQuery.textScalerOf(context),
-    maxLines: 1,
-  )..layout();
-  final width = painter.width;
-  painter.dispose();
-  return width;
-}
 
 /// The width the isolation checkbox needs to keep its word.
 double _isolationWordWidth(BuildContext context, CarbonThemeData t) {
   // The checkbox seats its box and the gap before its label in under
   // spacing07.
   return CarbonSpacing.spacing07 +
-      _textWidth(context, _isolationWord, t.typography.control);
+      measureTextWidth(context, _isolationWord, t.typography.control);
 }
 
 /// Isolation opt-in, as the last term of the context row's sentence:

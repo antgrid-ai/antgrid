@@ -9,18 +9,24 @@ import '../../utils/platform_utils.dart';
 /// border at rest, strong on hover, Carbon's 2px focus colour while
 /// [focusNode] has focus. The border is painted in the foreground so the
 /// thicker focus edge never shifts the content.
+///
+/// [quiet] drops the border and hover entirely, leaving the layer fill alone:
+/// on a phone there is no pointer to hover with, and the caret and keyboard
+/// already say where typing goes, so the frame would only add chrome.
 class CarbonComposerFrame extends StatefulWidget {
   const CarbonComposerFrame({
     super.key,
     required this.focusNode,
     required this.child,
     this.enabled = true,
+    this.quiet = false,
   });
 
   final FocusNode focusNode;
 
   /// False when the prompt cannot take focus; the frame then shows no hover.
   final bool enabled;
+  final bool quiet;
   final Widget child;
 
   @override
@@ -83,9 +89,11 @@ class _CarbonComposerFrameState extends State<CarbonComposerFrame> {
         },
         child: Container(
           color: t.layer(1),
-          foregroundDecoration: BoxDecoration(
-            border: Border.all(color: frameColor, width: frameWidth),
-          ),
+          foregroundDecoration: widget.quiet
+              ? null
+              : BoxDecoration(
+                  border: Border.all(color: frameColor, width: frameWidth),
+                ),
           // The frame is a layer-1 surface, so what sits on it is one layer up.
           child: CarbonLayer(level: 2, child: widget.child),
         ),
