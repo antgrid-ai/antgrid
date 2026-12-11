@@ -274,7 +274,7 @@ void main() {
       expect(find.byType(MessageRow), findsNothing);
       expect(find.byType(ToolCallCard), findsNothing);
       // Composer is still present.
-      expect(_sendKey, findsOneWidget);
+      expect(find.byType(RichComposer), findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -299,7 +299,7 @@ void main() {
 
       expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
-      expect(_sendKey, findsOneWidget);
+      expect(find.byType(RichComposer), findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -313,7 +313,7 @@ void main() {
 
       expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
-      expect(_sendKey, findsOneWidget);
+      expect(find.byType(RichComposer), findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -590,33 +590,77 @@ void main() {
   group('composer capabilities', () {
     const stateWithCaps = AgentSessionState(capabilities: _capsFixture);
 
-    testWidgets('places context meter between upload and selector controls', (
-      tester,
-    ) async {
-      const state = AgentSessionState(
-        capabilities: _capsFixture,
-        usage: AgentUsage(
-          total: AgentTokenUsage(totalTokens: 6000),
-          contextWindow: 1000000,
-        ),
-      );
-      await _pumpWithService(tester, state);
+    const stateWithUsage = AgentSessionState(
+      capabilities: _capsFixture,
+      usage: AgentUsage(
+        total: AgentTokenUsage(totalTokens: 6000),
+        contextWindow: 1000000,
+      ),
+    );
 
-      final upload = _attachKey;
-      final meter = find.byType(ContextMeter);
-      final selectors = find.byType(ComposerSelectors);
+    testWidgets(
+      'on a desktop the context meter sits between upload and the selectors',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1200, 800);
+        addTearDown(tester.view.reset);
+        await _pumpWithService(tester, stateWithUsage);
 
-      expect(
-        tester.getBottomRight(upload).dx,
-        lessThanOrEqualTo(tester.getTopLeft(meter).dx),
-      );
-      expect(
-        tester.getBottomRight(meter).dx,
-        lessThanOrEqualTo(tester.getTopLeft(selectors).dx),
-      );
+        final upload = _attachKey;
+        final meter = find.byType(ContextMeter);
+        final firstPicker = find.byType(CarbonMenuButton).first;
 
-      await _disposeTree(tester);
-    });
+        expect(
+          tester.getBottomRight(upload).dx,
+          lessThanOrEqualTo(tester.getTopLeft(meter).dx),
+        );
+        expect(
+          tester.getBottomRight(meter).dx,
+          lessThanOrEqualTo(tester.getTopLeft(firstPicker).dx),
+        );
+
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    );
+
+    testWidgets(
+      'on a phone the context rides in the settings summary, after its label',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        await _pumpWithService(tester, stateWithUsage);
+
+        final meter = find.byType(ContextMeter);
+        expect(meter, findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ComposerSettingsSummary),
+            matching: meter,
+          ),
+          findsOneWidget,
+        );
+        // The summary's first text is its "model · effort" label.
+        final label = find
+            .descendant(
+              of: find.byType(ComposerSettingsSummary),
+              matching: find.byType(Text),
+            )
+            .first;
+        expect(
+          tester.getBottomRight(label).dx,
+          lessThanOrEqualTo(tester.getTopLeft(meter).dx),
+        );
+        expect(
+          tester.getBottomRight(_attachKey).dx,
+          lessThanOrEqualTo(tester.getTopLeft(meter).dx),
+        );
+
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.android}),
+    );
 
     testWidgets(
       'on a phone the send key shares the control row height and keeps one '
@@ -629,31 +673,28 @@ void main() {
         final t = await _pumpWithService(tester, stateWithCaps);
         final send = _sendKey;
         final attach = _attachKey;
-        // The row holding both keys, not a Row nested inside either button.
+        // The row holding the attach key, not a Row nested inside the button.
         final controlRow = find
-            .ancestor(
-              of: send,
-              matching: find.ancestor(
-                of: attach,
-                matching: find.byType(Row),
-              ),
-            )
+            .ancestor(of: attach, matching: find.byType(Row))
             .first;
+        final idleRow = tester.getRect(controlRow);
 
-        // Disabled with an empty draft: the footprint is already reserved, so
-        // typing the first character cannot reflow the row.
-        final idle = tester.getRect(send);
-        expect(idle.size, const Size.square(_touchMin));
+        // An empty draft has nothing to send, so the quiet composer shows no
+        // key at all until there is.
+        expect(send, findsNothing);
         expect(tester.getSize(attach).height, _touchMin);
-        expect(idle.center.dy, tester.getCenter(attach).dy);
-        // The send key adds no height of its own to the row it sits in.
-        expect(tester.getSize(controlRow).height, _touchMin);
+        expect(idleRow.height, _touchMin);
 
         await _typeIntoComposer(tester, 'hi');
-        expect(tester.getRect(send), idle);
+        final typing = tester.getRect(send);
+        expect(typing.size, const Size.square(_touchMin));
+        expect(typing.center.dy, tester.getCenter(attach).dy);
+        // The key arrives without moving the row it joins.
+        expect(tester.getRect(controlRow), idleRow);
+        expect(typing.right, idleRow.right);
 
         // A tap near the key's corner still lands on the key.
-        await tester.tapAt(idle.topLeft + const Offset(2, 2));
+        await tester.tapAt(typing.topLeft + const Offset(2, 2));
         await tester.pump();
         expect(t.sent.where((m) => m['type'] == 'agent:prompt'), isNotEmpty);
 
@@ -670,6 +711,7 @@ void main() {
         addTearDown(tester.view.reset);
 
         await _pumpWithService(tester, stateWithCaps);
+        await _typeIntoComposer(tester, 'hi');
         expect(tester.getSize(_sendKey), const Size.square(_touchMin));
 
         await _disposeTree(tester);

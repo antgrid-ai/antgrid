@@ -2,175 +2,342 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../models/agent_event.dart';
+import '../../util/detached.dart';
+import '../carbon_bottom_sheet.dart';
+import '../composer/composer_summary.dart';
+import 'context_meter.dart';
 
 typedef _SetConfig = void Function(String key, String value);
 
-/// MODEL / EFFORT / MODE controls for the transcript composer. On compact
-/// density each is a ghost menu trigger opening a Carbon menu of the advertised
-/// options with the current one ticked; on touch density one combined
-/// [ComposerSettingsMenuButton] carries all three. Picking one fires
-/// [onSetConfig]. Labels reflect only the bridge's echoed `current*` ids, with
-/// no optimistic state, so each control always shows what is actually applied.
+/// MODEL / EFFORT / MODE controls for the transcript composer, with the
+/// context gauge. On compact density each setting is a ghost menu trigger
+/// opening a Carbon menu of the advertised options with the current one
+/// ticked, beside the gauge; on touch density one [ComposerSettingsSummary]
+/// carries all of them. Picking one fires [onSetConfig]. Labels reflect only
+/// the bridge's echoed `current*` ids, with no optimistic state, so each
+/// control always shows what is actually applied.
 class ComposerSelectors extends StatelessWidget {
   const ComposerSelectors({
     super.key,
     this.capabilities,
+    this.usage,
     required this.onSetConfig,
   });
 
   final AgentCapabilities? capabilities;
+  final AgentUsage? usage;
   final void Function(String key, String value) onSetConfig;
 
   @override
   Widget build(BuildContext context) {
     final caps = capabilities;
+    final usage = this.usage;
     final t = CarbonTheme.of(context);
 
     // Discovery still in flight: the model/effort/mode lists aren't populated
     // yet, so show a placeholder instead of an empty row (or a partial one that
     // pops in a control at a time as claude's two frames arrive).
-    if (caps != null && !caps.ready) {
-      return SizedBox(
-        height: t.controlHeight,
-        child: const Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: CarbonInlineLoading(
-            status: CarbonInlineLoadingStatus.active,
-            description: 'loading models…',
-          ),
+    final loading = caps != null && !caps.ready;
+    final placeholder = SizedBox(
+      height: t.controlHeight,
+      child: const Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: CarbonInlineLoading(
+          status: CarbonInlineLoadingStatus.active,
+          description: 'loading models…',
         ),
-      );
-    }
-    if (caps == null || !_hasAnySetting(caps)) return const SizedBox.shrink();
-
+      ),
+    );
+    final settingCaps = caps != null && !loading && _hasAnySetting(caps)
+        ? caps
+        : null;
     // No outer padding: this row is docked inside the composer surface's
     // control strip, which owns the insets.
     if (t.isTouch) {
+      if (loading) return placeholder;
+      final hasContext = usage != null && ContextMeter.shows(usage);
+      if (settingCaps == null && !hasContext) return const SizedBox.shrink();
       return Align(
         alignment: AlignmentDirectional.centerStart,
         widthFactor: 1,
-        child: ComposerSettingsMenuButton(
-          capabilities: caps,
+        child: ComposerSettingsSummary(
+          capabilities: settingCaps,
+          usage: usage,
           onSetConfig: onSetConfig,
         ),
       );
     }
 
-    final efforts = _efforts(caps);
-    final currentEffort = _currentEffort(caps);
-    final currentMode = _currentMode(caps);
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Row(
       children: [
-        if (caps.models.isNotEmpty)
-          _picker(
-            label: caps.currentModel?.name ?? 'Model',
-            field: 'Model',
-            entries: [_modelGroup(caps, onSetConfig)],
-          ),
-        if (efforts.isNotEmpty)
-          _picker(
-            label: currentEffort == null
-                ? 'Effort'
-                : _displayLabel(currentEffort),
-            field: 'Effort',
-            entries: [_effortGroup(caps, onSetConfig)],
-          ),
-        if (caps.modes.isNotEmpty)
-          _picker(
-            label: currentMode == null ? 'Mode' : _displayLabel(currentMode.name),
-            field: 'Mode',
-            entries: [_modeGroup(caps, onSetConfig)],
-          ),
+        if (usage != null) ...[
+          ContextMeter(usage: usage),
+          const SizedBox(width: CarbonSpacing.spacing03),
+        ],
+        Expanded(
+          child: loading
+              ? placeholder
+              : settingCaps == null
+              ? const SizedBox.shrink()
+              : Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    // Opens above the control strip so the menu never covers
+                    // the transcript's newest rows or the editor.
+                    for (final (_, picker) in _settingPickers(
+                      settingCaps,
+                      onSetConfig,
+                      preferAbove: true,
+                    ))
+                      picker,
+                  ],
+                ),
+        ),
       ],
     );
   }
-
-  // Opens above the control strip so the menu never covers the transcript's
-  // newest rows or the editor.
-  Widget _picker({
-    required String label,
-    required String field,
-    required List<CarbonMenuEntry> entries,
-  }) => CarbonMenuButton(
-    label: label,
-    kind: CarbonButtonKind.ghost,
-    // A picked value reads as a value, not as a link.
-    neutral: true,
-    entries: entries,
-    maxLines: 1,
-    preferAbove: true,
-    semanticLabel: field,
-    triggerSemanticLabel: '$field: $label',
-  );
 }
 
-/// The phone form of the composer's pickers: one ghost trigger reading
-/// "model · effort" (the mode joins only when it is not the default), opening
-/// a menu with Model, Effort and Mode submenus. A submenu the capabilities do
-/// not offer is omitted. Ellipsizes rather than overflowing a narrow composer.
-class ComposerSettingsMenuButton extends StatelessWidget {
-  const ComposerSettingsMenuButton({
+/// The phone form of the composer's pickers: one quiet button reading
+/// "model · effort", then the context gauge, opening a [ComposerSettingsSheet]
+/// with a labelled row per setting. A sheet rather than a menu because three
+/// submenus nested under one trigger hid every value behind two taps, and a
+/// sheet lays them all out at once, as the New session sheet does.
+class ComposerSettingsSummary extends StatefulWidget {
+  const ComposerSettingsSummary({
     super.key,
     required this.capabilities,
+    required this.usage,
     required this.onSetConfig,
   });
 
-  final AgentCapabilities capabilities;
+  /// Null when the agent offers no setting and only the gauge is left.
+  final AgentCapabilities? capabilities;
+  final AgentUsage? usage;
   final void Function(String key, String value) onSetConfig;
 
-  /// The trigger's text for [caps]. The capabilities carry no explicit default
+  /// The button's text for [caps]. The capabilities carry no explicit default
   /// mode, so the first advertised mode counts as the default and is left out
   /// of the label.
   static String labelFor(AgentCapabilities caps) {
     final parts = <String>[];
     if (caps.models.isNotEmpty) parts.add(caps.currentModel?.name ?? 'Model');
-    if (_efforts(caps).isNotEmpty) {
-      final effort = _currentEffort(caps);
-      parts.add(effort == null ? 'Effort' : _displayLabel(effort));
-    }
+    if (_efforts(caps).isNotEmpty) parts.add(_effortLabel(caps));
     if (caps.modes.isNotEmpty) {
       final mode = _currentMode(caps);
       final isDefault = mode != null && mode.id == caps.modes.first.id;
       // A mode-only agent still needs something to read, default or not.
       if (parts.isEmpty || (mode != null && !isDefault)) {
-        parts.add(mode == null ? 'Mode' : _displayLabel(mode.name));
+        parts.add(_modeLabel(caps));
       }
     }
     return parts.join(' · ');
   }
 
   @override
+  State<ComposerSettingsSummary> createState() =>
+      _ComposerSettingsSummaryState();
+}
+
+typedef _SheetState = ({AgentCapabilities? capabilities, AgentUsage? usage});
+
+class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
+  // The open sheet lives on its own route, outside this subtree, so it reads
+  // the values through this rather than the props it was opened with: a pick
+  // only shows once the bridge echoes it back, and that arrives here.
+  late final _sheetState = ValueNotifier<_SheetState>(_current);
+  bool _sheetOpen = false;
+
+  _SheetState get _current =>
+      (capabilities: widget.capabilities, usage: widget.usage);
+
+  @override
+  void didUpdateWidget(ComposerSettingsSummary oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The composer rebuilds on every keystroke; only a changed value is news
+    // to an open sheet.
+    if (!_sheetOpen ||
+        (oldWidget.capabilities == widget.capabilities &&
+            oldWidget.usage == widget.usage)) {
+      return;
+    }
+    // Post-frame: notifying during this build would mark the sheet's route
+    // dirty mid-build, which the framework rejects.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sheetState.value = _current;
+    });
+  }
+
+  @override
+  void dispose() {
+    _sheetState.dispose();
+    super.dispose();
+  }
+
+  void _openSheet() {
+    _sheetState.value = _current;
+    _sheetOpen = true;
+    detached('ComposerSettingsSummary', 'open settings sheet', () async {
+      try {
+        await showCarbonModal<void>(
+          context,
+          presentation: const CarbonBottomSheetPresentation(),
+          builder: (_) => ValueListenableBuilder<_SheetState>(
+            valueListenable: _sheetState,
+            builder: (_, state, _) => ComposerSettingsSheet(
+              capabilities: state.capabilities,
+              usage: state.usage,
+              onSetConfig: widget.onSetConfig,
+            ),
+          ),
+        );
+      } finally {
+        _sheetOpen = false;
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final caps = capabilities;
-    final label = labelFor(caps);
-    return CarbonMenuButton(
-      label: label,
-      kind: CarbonButtonKind.ghost,
-      neutral: true,
-      maxLines: 1,
-      preferAbove: true,
-      semanticLabel: 'Session settings',
-      triggerSemanticLabel: 'Session settings: $label',
-      entries: [
-        if (caps.models.isNotEmpty)
-          CarbonMenuSubmenu(
-            label: 'Model',
-            entries: [_modelGroup(caps, onSetConfig)],
-          ),
-        if (_efforts(caps).isNotEmpty)
-          CarbonMenuSubmenu(
-            label: 'Effort',
-            entries: [_effortGroup(caps, onSetConfig)],
-          ),
-        if (caps.modes.isNotEmpty)
-          CarbonMenuSubmenu(
-            label: 'Mode',
-            entries: [_modeGroup(caps, onSetConfig)],
-          ),
-      ],
+    final t = CarbonTheme.of(context);
+    final caps = widget.capabilities;
+    final usage = widget.usage;
+    final label = caps == null ? '' : ComposerSettingsSummary.labelFor(caps);
+    final contextLine = usage == null ? null : ContextMeter.describe(usage);
+    final style = ComposerSummaryButton.textStyle(t);
+    return ComposerSummaryButton(
+      key: const Key('composer-settings-summary'),
+      onPressed: _openSheet,
+      label: [
+        'Session settings',
+        if (label.isNotEmpty) label,
+        if (contextLine != null) 'context $contextLine',
+      ].join(', '),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (label.isNotEmpty)
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+          if (label.isNotEmpty && contextLine != null)
+            Text(' · ', style: style.copyWith(color: t.colors.textHelper)),
+          if (contextLine != null) ContextMeter(usage: usage!, bare: true),
+        ],
+      ),
     );
   }
+}
+
+/// Every setting the phone summary stands for, one labelled row each, with the
+/// context window as a read-only row beneath them.
+class ComposerSettingsSheet extends StatelessWidget {
+  const ComposerSettingsSheet({
+    super.key,
+    required this.capabilities,
+    required this.usage,
+    required this.onSetConfig,
+  });
+
+  final AgentCapabilities? capabilities;
+  final AgentUsage? usage;
+  final void Function(String key, String value) onSetConfig;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final caps = capabilities;
+    final usage = this.usage;
+    final tokens = usage == null ? null : ContextMeter.tokensLine(usage);
+    final rows = <(String, Widget)>[
+      if (caps != null)
+        ..._settingPickers(caps, onSetConfig, preferAbove: false),
+      if (tokens != null)
+        (
+          'Context',
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ContextMeter(usage: usage!, bare: true),
+              const SizedBox(width: CarbonSpacing.spacing03),
+              Flexible(
+                child: Text(
+                  tokens,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.body.copyWith(
+                    color: t.colors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+    ];
+    final labelWidth = composerSheetLabelWidth(context, _sheetLabels);
+    return CarbonModal.informational(
+      title: 'Session settings',
+      size: CarbonModalSize.lg,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (label, trigger) in rows)
+            ComposerSheetRow(
+              label: label,
+              labelWidth: labelWidth,
+              trigger: trigger,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+const _sheetLabels = ['Model', 'Effort', 'Mode', 'Context'];
+
+/// A labelled trigger per setting [caps] advertises, shared by the desktop
+/// row and the phone sheet so their labels and fallbacks are one list.
+List<(String, Widget)> _settingPickers(
+  AgentCapabilities caps,
+  _SetConfig onSetConfig, {
+  required bool preferAbove,
+}) {
+  Widget picker(String field, String label, CarbonMenuEntry group) =>
+      CarbonMenuButton(
+        label: label,
+        kind: CarbonButtonKind.ghost,
+        // A picked value reads as a value, not as a link.
+        neutral: true,
+        entries: [group],
+        maxLines: 1,
+        preferAbove: preferAbove,
+        semanticLabel: field,
+        triggerSemanticLabel: '$field: $label',
+      );
+  return [
+    if (caps.models.isNotEmpty)
+      (
+        'Model',
+        picker(
+          'Model',
+          caps.currentModel?.name ?? 'Model',
+          _modelGroup(caps, onSetConfig),
+        ),
+      ),
+    if (_efforts(caps).isNotEmpty)
+      (
+        'Effort',
+        picker('Effort', _effortLabel(caps), _effortGroup(caps, onSetConfig)),
+      ),
+    if (caps.modes.isNotEmpty)
+      ('Mode', picker('Mode', _modeLabel(caps), _modeGroup(caps, onSetConfig))),
+  ];
 }
 
 bool _hasAnySetting(AgentCapabilities caps) =>
@@ -182,11 +349,21 @@ List<String> _efforts(AgentCapabilities caps) =>
 String? _currentEffort(AgentCapabilities caps) =>
     caps.currentEffortId ?? caps.currentModel?.defaultEffort;
 
+String _effortLabel(AgentCapabilities caps) {
+  final effort = _currentEffort(caps);
+  return effort == null ? 'Effort' : _displayLabel(effort);
+}
+
 AgentCapabilityMode? _currentMode(AgentCapabilities caps) {
   for (final m in caps.modes) {
     if (m.id == caps.currentModeId) return m;
   }
   return null;
+}
+
+String _modeLabel(AgentCapabilities caps) {
+  final mode = _currentMode(caps);
+  return mode == null ? 'Mode' : _displayLabel(mode.name);
 }
 
 CarbonMenuEntry _modelGroup(AgentCapabilities caps, _SetConfig onSetConfig) =>

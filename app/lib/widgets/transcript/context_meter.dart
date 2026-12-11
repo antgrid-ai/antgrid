@@ -11,9 +11,61 @@ import 'format.dart';
 /// is a tooltip: the meter has no choices to offer, so a menu would be an
 /// empty promise.
 class ContextMeter extends StatelessWidget {
-  const ContextMeter({super.key, required this.usage});
+  const ContextMeter({super.key, required this.usage, this.bare = false});
 
   final AgentUsage usage;
+
+  /// Just the gauge and percent, for a meter inside a larger tap target: no
+  /// tooltip to fight that target for the tap, no minimum height of its own,
+  /// and the percent takes the gauge's colour once usage is high enough to
+  /// warn about, since nothing else beside it does.
+  final bool bare;
+
+  /// The tokens the context window currently holds, or null while capacity
+  /// is known and occupancy is not.
+  ///
+  /// `total` accumulates across every API round-trip in the session (codex
+  /// sums each tool-call round-trip's full resent context), so it isn't the
+  /// current occupancy. `last` is the most recent turn's context size and is
+  /// what codex's own status bar keys off of; `total` is the fallback for
+  /// drivers (opencode) that only ever report that field.
+  static AgentTokenUsage activeOf(AgentUsage usage) => usage.last ?? usage.total;
+
+  /// Whether the meter shows at all: a non-positive window cannot produce a
+  /// meaningful finite fraction.
+  static bool shows(AgentUsage usage) => _window(usage) != null;
+
+  static int? _window(AgentUsage usage) {
+    final window = usage.contextWindow;
+    return window == null || window <= 0 ? null : window;
+  }
+
+  /// The share of the window in use, or null while occupancy is unknown.
+  static double? _fraction(AgentUsage usage) {
+    final window = _window(usage);
+    final used = activeOf(usage).totalTokens;
+    if (window == null || used == null) return null;
+    return (used / window).clamp(0.0, 1.0);
+  }
+
+  /// "92.0k of 200.0k tokens", or the window alone while occupancy is unknown.
+  /// Null when the meter is hidden.
+  static String? tokensLine(AgentUsage usage) {
+    final window = _window(usage);
+    if (window == null) return null;
+    final used = activeOf(usage).totalTokens;
+    if (used == null) return '${formatTokens(window)} tokens';
+    return '${formatTokens(used)} of ${formatTokens(window)} tokens';
+  }
+
+  /// One line for a summary: "46% · 92.0k of 200.0k tokens". Null when the meter
+  /// is hidden.
+  static String? describe(AgentUsage usage) {
+    final tokens = tokensLine(usage);
+    final fraction = _fraction(usage);
+    if (tokens == null || fraction == null) return tokens;
+    return '${(fraction * 100).round()}% · $tokens';
+  }
 
   // Fixed in both densities: a gauge that stays small beside the code-role
   // percent rather than growing with the touch icon size.
@@ -21,21 +73,44 @@ class ContextMeter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final window = usage.contextWindow;
-    // A non-positive window cannot produce a meaningful finite fraction.
-    if (window == null || window <= 0) return const SizedBox.shrink();
-    // `total` accumulates across every API round-trip in the session (codex
-    // sums each tool-call round-trip's full resent context), so it isn't the
-    // current context-window occupancy. `last` is the most recent turn's
-    // context size and is what codex's own status bar keys off of; fall back
-    // to `total` for drivers (opencode) that only ever report that field.
-    final active = usage.last ?? usage.total;
+    final window = _window(usage);
+    if (window == null) return const SizedBox.shrink();
+    final active = activeOf(usage);
     final used = active.totalTokens;
     // Capacity can arrive before occupancy. Keep the meter visible but avoid
     // presenting unknown usage as a false zero percent.
-    final fraction = used == null ? 0.0 : (used / window).clamp(0.0, 1.0);
+    final fraction = _fraction(usage);
     final t = CarbonTheme.of(context);
-    final percentLabel = used == null ? '–%' : '${(fraction * 100).round()}%';
+    final percentLabel = fraction == null
+        ? '–%'
+        : '${(fraction * 100).round()}%';
+    final painter = MeterPainter(
+      fraction: fraction ?? 0.0,
+      colors: t.colors,
+      track: t.borderSubtle(CarbonLayer.of(context)),
+    );
+    final gauge = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: _size,
+          height: _size,
+          child: CustomPaint(painter: painter),
+        ),
+        const SizedBox(width: CarbonSpacing.spacing02),
+        Text(
+          percentLabel,
+          style: t.typography.code.copyWith(
+            color: used == null
+                ? t.colors.textHelper
+                : bare && painter.warns
+                ? painter.color
+                : t.colors.textSecondary,
+          ),
+        ),
+      ],
+    );
+    if (bare) return gauge;
 
     return CarbonTooltip(
         message: _breakdown(used, window, active),
@@ -48,31 +123,7 @@ class ContextMeter extends StatelessWidget {
           excludeSemantics: true,
           child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: t.minTarget),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: _size,
-                height: _size,
-                child: CustomPaint(
-                  painter: MeterPainter(
-                    fraction: fraction,
-                    colors: t.colors,
-                    track: t.borderSubtle(CarbonLayer.of(context)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: CarbonSpacing.spacing02),
-              Text(
-                percentLabel,
-                style: t.typography.code.copyWith(
-                  color: used == null
-                      ? t.colors.textHelper
-                      : t.colors.textSecondary,
-                ),
-              ),
-            ],
-          ),
+          child: gauge,
         ),
       ),
     );
@@ -108,9 +159,12 @@ class MeterPainter extends CustomPainter {
   /// the layer the meter sits on.
   final Color track;
 
+  /// True once usage is high enough for the gauge to leave its neutral colour.
+  bool get warns => fraction > 0.5;
+
   Color get color {
     if (fraction > 0.9) return colors.supportError;
-    if (fraction > 0.5) return colors.supportWarning;
+    if (warns) return colors.supportWarning;
     return colors.interactive;
   }
 

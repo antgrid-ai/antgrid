@@ -9,20 +9,22 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/carbon_guard.dart';
 
+const _models = [
+  AgentCapabilityModel(
+    id: 'gpt-5.2',
+    name: 'GPT-5.2',
+    efforts: ['low', 'high'],
+  ),
+  AgentCapabilityModel(id: 'gpt-5.2-mini', name: 'GPT-5.2 Mini'),
+];
+const _modes = [
+  AgentCapabilityMode(id: ':workspace', name: ':workspace'),
+  AgentCapabilityMode(id: ':readonly', name: ':readonly'),
+];
 const _caps = AgentCapabilities(
   sessionId: 's1',
-  models: [
-    AgentCapabilityModel(
-      id: 'gpt-5.2',
-      name: 'GPT-5.2',
-      efforts: ['low', 'high'],
-    ),
-    AgentCapabilityModel(id: 'gpt-5.2-mini', name: 'GPT-5.2 Mini'),
-  ],
-  modes: [
-    AgentCapabilityMode(id: ':workspace', name: ':workspace'),
-    AgentCapabilityMode(id: ':readonly', name: ':readonly'),
-  ],
+  models: _models,
+  modes: _modes,
   currentModelId: 'gpt-5.2',
   currentEffortId: 'high',
   currentModeId: ':workspace',
@@ -62,7 +64,7 @@ void main() {
       expect(find.text('GPT-5.2'), findsOneWidget);
       expect(find.text('High'), findsOneWidget);
       expect(find.text('Workspace'), findsOneWidget);
-      expect(find.byType(ComposerSettingsMenuButton), findsNothing);
+      expect(find.byType(ComposerSettingsSummary), findsNothing);
       expect(abWidgetsInScope(tester), isEmpty);
     });
 
@@ -199,29 +201,43 @@ void main() {
   });
 
   group('touch density', () {
+    const usage = AgentUsage(
+      total: AgentTokenUsage(totalTokens: 92000),
+      contextWindow: 200000,
+    );
+    final summary = find.byKey(const Key('composer-settings-summary'));
+
     Future<void> pumpTouch(
       WidgetTester tester,
-      AgentCapabilities caps, {
+      AgentCapabilities? caps, {
+      AgentUsage? usage,
       double width = 320,
       void Function(String, String)? onSetConfig,
     }) => _pump(
       tester,
       ComposerSelectors(
         capabilities: caps,
+        usage: usage,
         onSetConfig: onSetConfig ?? (_, _) {},
       ),
       density: CarbonDensity.touch,
       width: width,
     );
 
-    testWidgets('renders one combined "model · effort" trigger', (
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('renders one "model · effort" summary with the context', (
       tester,
     ) async {
-      await pumpTouch(tester, _caps);
-      expect(find.byType(CarbonMenuButton), findsOneWidget);
-      expect(find.byType(ComposerSettingsMenuButton), findsOneWidget);
+      await pumpTouch(tester, _caps, usage: usage);
+      expect(find.byType(ComposerSettingsSummary), findsOneWidget);
+      expect(find.byType(CarbonMenuButton), findsNothing);
       // ':workspace' is the first mode, so it counts as the default.
       expect(find.text('GPT-5.2 · High'), findsOneWidget);
+      expect(find.text('46%'), findsOneWidget);
       expect(abWidgetsInScope(tester), isEmpty);
     });
 
@@ -245,12 +261,24 @@ void main() {
       expect(find.text('GPT-5.2 · High · Read Only'), findsOneWidget);
     });
 
+    testWidgets('shows the context alone when the agent offers no setting', (
+      tester,
+    ) async {
+      await pumpTouch(tester, null, usage: usage);
+      expect(summary, findsOneWidget);
+      expect(find.text('46%'), findsOneWidget);
+    });
+
+    testWidgets('renders nothing with neither settings nor context', (
+      tester,
+    ) async {
+      await pumpTouch(tester, null);
+      expect(summary, findsNothing);
+    });
+
     testWidgets('is at least the touch target high', (tester) async {
-      await pumpTouch(tester, _caps);
-      expect(
-        tester.getSize(find.byType(CarbonMenuButton)).height,
-        greaterThanOrEqualTo(44),
-      );
+      await pumpTouch(tester, _caps, usage: usage);
+      expect(tester.getSize(summary).height, greaterThanOrEqualTo(44));
     });
 
     testWidgets('ellipsizes instead of overflowing a 320px composer', (
@@ -276,15 +304,15 @@ void main() {
           currentEffortId: 'extra-high-reasoning',
           currentModeId: 'b',
         ),
+        usage: usage,
       );
       expect(tester.takeException(), isNull);
-      expect(
-        tester.getSize(find.byType(CarbonMenuButton)).width,
-        lessThanOrEqualTo(320),
-      );
+      expect(tester.getSize(summary).width, lessThanOrEqualTo(320));
+      // The gauge is what gets squeezed last: the label gives way first.
+      expect(find.text('46%'), findsOneWidget);
     });
 
-    testWidgets('omits the submenus the capabilities do not offer', (
+    testWidgets('opens a sheet with a labelled row per offered setting', (
       tester,
     ) async {
       await pumpTouch(
@@ -294,47 +322,63 @@ void main() {
           models: [AgentCapabilityModel(id: 'm1', name: 'Plain')],
           currentModelId: 'm1',
         ),
+        usage: usage,
       );
-      await tester.tap(find.byType(CarbonMenuButton));
-      await tester.pumpAndSettle();
+      await openSheet(tester);
+      expect(find.text('Session settings'), findsOneWidget);
       expect(find.text('Model'), findsOneWidget);
       expect(find.text('Effort'), findsNothing);
       expect(find.text('Mode'), findsNothing);
+      expect(find.text('Context'), findsOneWidget);
+      expect(find.text('92.0k of 200.0k tokens'), findsOneWidget);
     });
 
-    testWidgets('Model, Effort and Mode submenus fire onSetConfig', (
+    testWidgets("the sheet's Model, Effort and Mode rows fire onSetConfig", (
       tester,
     ) async {
       final calls = <(String, String)>[];
       await pumpTouch(tester, _caps, onSetConfig: (k, v) => calls.add((k, v)));
+      await openSheet(tester);
+      expect(find.byType(CarbonMenuButton), findsNWidgets(3));
 
-      await tester.tap(find.byType(CarbonMenuButton));
-      await tester.pumpAndSettle();
-      expect(find.text('Model'), findsOneWidget);
-      expect(find.text('Effort'), findsOneWidget);
-      expect(find.text('Mode'), findsOneWidget);
-
-      await tester.tap(find.text('Mode'));
+      await tester.tap(find.widgetWithText(CarbonMenuButton, 'Workspace'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Readonly'));
       await tester.pumpAndSettle();
       expect(calls, [('mode', ':readonly')]);
 
-      await tester.tap(find.byType(CarbonMenuButton));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Effort'));
+      await tester.tap(find.widgetWithText(CarbonMenuButton, 'High'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Low'));
       await tester.pumpAndSettle();
       expect(calls.last, ('effort', 'low'));
     });
 
-    testWidgets('a submenu ticks the current value', (tester) async {
+    testWidgets('an open sheet follows the applied values', (tester) async {
+      await pumpTouch(tester, _caps);
+      await openSheet(tester);
+      expect(find.widgetWithText(CarbonMenuButton, 'Workspace'), findsOneWidget);
+
+      await pumpTouch(
+        tester,
+        const AgentCapabilities(
+          sessionId: 's1',
+          models: _models,
+          modes: _modes,
+          currentModelId: 'gpt-5.2',
+          currentEffortId: 'high',
+          currentModeId: ':readonly',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(CarbonMenuButton, 'Readonly'), findsOneWidget);
+    });
+
+    testWidgets("a row's menu ticks the current value", (tester) async {
       final handle = tester.ensureSemantics();
       await pumpTouch(tester, _caps);
-      await tester.tap(find.byType(CarbonMenuButton));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Mode'));
+      await openSheet(tester);
+      await tester.tap(find.widgetWithText(CarbonMenuButton, 'Workspace'));
       await tester.pumpAndSettle();
 
       expect(
