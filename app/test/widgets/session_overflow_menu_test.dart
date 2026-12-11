@@ -133,7 +133,12 @@ Future<void> _pump(
 /// Never `pumpAndSettle`: the agent panel keeps a pulsing status animation up
 /// for the whole test, so settling never arrives.
 Future<void> _openKebab(WidgetTester tester) async {
-  await tester.tap(find.byType(CarbonOverflowMenu));
+  await tester.tap(
+    find.descendant(
+      of: find.byType(SessionOverflowButton),
+      matching: find.byType(CarbonOverflowMenu),
+    ),
+  );
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
 }
@@ -288,7 +293,13 @@ void main() {
 
       expect(calls, ['paste']);
       expect(find.byKey(const Key('pushed-page')), findsOneWidget);
-      expect(find.byType(CarbonOverflowMenu), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SessionOverflowButton),
+          matching: find.byType(CarbonOverflowMenu),
+        ),
+        findsOneWidget,
+      );
       expect(navigatorKey.currentState!.canPop(), isTrue);
     });
 

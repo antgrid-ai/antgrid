@@ -20,6 +20,8 @@ import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/attach_progress.dart';
 import 'package:antgrid/widgets/terminal_attachment_uploader.dart';
 import 'package:antgrid/widgets/terminal_drop_target.dart';
+import 'package:antgrid/widgets/terminal_quick_actions_bar.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/widgets/terminal_upload_button.dart';
 import 'package:antgrid/widgets/terminal_upload_strip.dart';
 import 'package:antgrid/widgets/terminal_view_wrapper.dart';
@@ -331,5 +333,44 @@ void main() {
       await pumpWrapper(tester, ProjectSessionMode.relay);
       expect(find.byType(TerminalDropTarget), findsOneWidget);
     });
+
+    // The menu's choice has to survive the wrapper's own `_pickAndUpload`
+    // plumbing: a wrapper that drops the argument would open the Files picker
+    // for a Photos tap while every widget-level test stays green.
+    for (final entry in {
+      'Photos': AttachSource.photos,
+      'Files': AttachSource.files,
+    }.entries) {
+      testWidgets(
+        'the touch bar hands "${entry.key}" through to the picker',
+        (tester) async {
+          debugHasPhysicalKeyboardOverride = false;
+          final sources = <AttachSource>[];
+          debugPickUploadFileOverride = (source) async {
+            sources.add(source);
+            return null;
+          };
+          addTearDown(() {
+            debugHasPhysicalKeyboardOverride = null;
+            debugPickUploadFileOverride = null;
+          });
+
+          await pumpWrapper(tester, ProjectSessionMode.relay);
+
+          await tester.tap(
+            find.descendant(
+              of: find.byType(TerminalQuickActionsBar),
+              matching: find.byType(CarbonOverflowMenu),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(entry.key));
+          await tester.pumpAndSettle();
+
+          expect(sources, [entry.value]);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+    }
   });
 }

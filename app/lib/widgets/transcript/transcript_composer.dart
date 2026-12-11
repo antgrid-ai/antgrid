@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,6 +29,7 @@ import '../attach_progress.dart';
 import '../attachment_preview_dialog.dart';
 import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
+import '../terminal_upload_button.dart';
 import 'composer/composer_attachments.dart';
 import 'composer/composer_controller.dart';
 import 'composer/rich_composer.dart';
@@ -209,62 +209,43 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     );
   }
 
-  // Best-effort size gate from the file's stat, so a huge pick is rejected
-  // before it's read into memory. If length() isn't supported (returns < 0 or
-  // throws on some platforms), fall back to the post-read byte-length check.
-  Future<bool> _isOverCap(XFile file) async {
-    try {
-      final len = await file.length();
-      return len > UploadService.kMaxUploadBytes;
-    } catch (_) {
-      return false;
-    }
-  }
+  // True from choosing a source until the picker has handed back its bytes. On
+  // iOS image_picker dismisses the sheet and then saves the photo for seconds
+  // with nothing on screen; a second pick in that window cancels the first
+  // call and delivers the first photo to the second, dropping the second.
+  // The upload itself is tracked by its chip, so it is not covered.
+  bool _picking = false;
 
-  Future<void> _pickAndAttach() async {
+  Future<void> _pickAndAttach([
+    AttachSource source = AttachSource.files,
+  ]) async {
+    if (_picking) return;
     final target = _uploadTarget();
     if (target == null) return;
-    final XFile? file;
+    // This call clears only its own hold: once onPicked releases it, a later
+    // pick may set it again while this upload is still running.
+    var holding = true;
+    void release() {
+      if (!holding) return;
+      holding = false;
+      if (mounted) setState(() => _picking = false);
+    }
+
+    setState(() => _picking = true);
     try {
-      file = await openFile();
-    } catch (_) {
-      if (mounted) {
-        showAppToast(
-          context,
-          'Could not open the file picker',
-          kind: ToastKind.error,
-        );
-      }
-      return;
+      await runFilePick(
+        pick: () => pickUploadFile(source),
+        onPicked: (p) {
+          release();
+          return _attachBytes(fileName: p.name, bytes: p.bytes, target: target);
+        },
+        onError: (m) {
+          if (mounted) showAppToast(context, m, kind: ToastKind.error);
+        },
+      );
+    } finally {
+      release();
     }
-    if (file == null) return;
-    // Reject oversized files by their stat length before reading — readAsBytes
-    // would otherwise pull the whole (potentially multi-GB) file into memory
-    // just to fail the cap.
-    if (await _isOverCap(file)) {
-      if (mounted) {
-        showAppToast(
-          context,
-          uploadErrorText(const UploadException('TOO_LARGE', ''), file.name),
-          kind: ToastKind.error,
-        );
-      }
-      return;
-    }
-    final Uint8List bytes;
-    try {
-      bytes = await file.readAsBytes();
-    } catch (e) {
-      if (mounted) {
-        showAppToast(
-          context,
-          uploadErrorText(e, file.name),
-          kind: ToastKind.error,
-        );
-      }
-      return;
-    }
-    await _attachBytes(fileName: file.name, bytes: bytes, target: target);
   }
 
   /// Shared tail of every attach route (file picker, clipboard paste): caps,
@@ -780,15 +761,27 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
             padding: const EdgeInsets.all(CarbonSpacing.spacing03),
             child: Row(
               children: [
-                CarbonButton.iconOnly(
-                  icon: const CarbonIcon(CarbonIcons.attachment),
-                  semanticLabel: 'Attach file',
-                  onPressed: () => detached(
-                    'TranscriptComposer',
-                    'attach file',
-                    _pickAndAttach,
+                if (isMobilePlatform)
+                  AttachSourceMenu(
+                    enabled: !_picking,
+                    onSelected: (source) => detached(
+                      'TranscriptComposer',
+                      'attach file',
+                      () => _pickAndAttach(source),
+                    ),
+                  )
+                else
+                  CarbonButton.iconOnly(
+                    icon: const CarbonIcon(CarbonIcons.attachment),
+                    semanticLabel: 'Attach file',
+                    onPressed: _picking
+                        ? null
+                        : () => detached(
+                            'TranscriptComposer',
+                            'attach file',
+                            _pickAndAttach,
+                          ),
                   ),
-                ),
                 if (usage != null) ...[gap, ContextMeter(usage: usage)],
                 gap,
                 Expanded(

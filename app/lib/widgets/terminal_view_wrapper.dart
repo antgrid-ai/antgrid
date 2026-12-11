@@ -898,7 +898,9 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   late String _boardKey;
   late ValueNotifier<AttachProgress?> _board;
 
-  Future<void> _pickAndUpload() async {
+  Future<void> _pickAndUpload([
+    AttachSource source = AttachSource.files,
+  ]) async {
     _attachmentToaster = AppToaster.maybeOf(context);
     _pickerTarget = UploadTarget(
       _container,
@@ -911,7 +913,7 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     try {
       await uploader.keepAliveDuring(
         () => runFilePick(
-          pick: pickUploadFile,
+          pick: () => pickUploadFile(source),
           onPicked: (picked) =>
               uploader.attach(bytes: picked.bytes, fileName: picked.name),
           onError: (message) =>

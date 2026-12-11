@@ -246,4 +246,21 @@ void main() {
     );
     expect(uploadErrorText(Exception('x'), 'a.bin'), contains('a.bin'));
   });
+
+  test('uploadErrorText names the file that could not be read', () {
+    expect(
+      uploadErrorText(const UploadException('READ_FAILED', 'a.bin'), 'a.bin'),
+      'Could not read "a.bin"',
+    );
+  });
+
+  test('uploadErrorText for an unloadable photo ignores the file name', () {
+    expect(
+      uploadErrorText(
+        const UploadException('PHOTO_UNAVAILABLE', 'Could not save'),
+        'ignored.png',
+      ),
+      'Could not load the selected photo',
+    );
+  });
 }
