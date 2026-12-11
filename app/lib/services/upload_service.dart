@@ -47,6 +47,8 @@ String uploadErrorText(Object error, String fileName) {
         return 'Upload of "$fileName" was cancelled';
       case 'BUSY':
         return 'Too many uploads in progress — try again in a moment';
+      case 'PENDING_REVIEW':
+        return 'Insert or discard the image waiting above the terminal first';
       case 'INVALID_NAME':
         return '"$fileName" has an unsupported file name';
       case 'READ_FAILED':

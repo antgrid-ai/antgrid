@@ -11,10 +11,12 @@ import '../models/terminal_models.dart';
 import '../providers/ad_hoc_terminals.dart';
 import '../providers/providers.dart';
 import '../providers/session_workspace_state.dart';
+import '../providers/terminal_compose_drafts.dart';
 import '../services/terminal_service.dart';
 import '../util/detached.dart';
 import 'carbon_empty_state.dart';
 import 'carbon_status_dot.dart';
+import 'terminal_attachment_uploader.dart';
 import 'terminal_view_wrapper.dart';
 
 /// The Terminals tab: the session's own shells, one at a time.
@@ -126,6 +128,18 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
       _select(service, rest[(index - 1).clamp(0, rest.length - 1)].terminalId);
     }
     service.deleteTerminal(id);
+    // The board outlives every view of the terminal on purpose (a reconnect
+    // rebuilds them), so only an explicit close can say a waiting image has
+    // nowhere left to go.
+    ref
+        .read(terminalAttachBoardProvider)
+        .close(
+          TerminalComposeDrafts.keyFor(
+            projectId: service.projectId,
+            checkoutId: service.checkoutId,
+            terminalId: id,
+          ),
+        );
   }
 
   @override

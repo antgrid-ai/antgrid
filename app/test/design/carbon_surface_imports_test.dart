@@ -8,6 +8,12 @@ import 'package:flutter_test/flutter_test.dart';
 const _migrated = <String>[
   'lib/widgets/terminal_elapsed.dart',
   'lib/widgets/preview_draw_overlay.dart',
+  'lib/widgets/markup/markup_marks.dart',
+  'lib/widgets/markup/markup_toolbar.dart',
+  'lib/widgets/markup/image_markup_editor.dart',
+  'lib/widgets/markup/crop_frame.dart',
+  'lib/widgets/terminal_pending_image_card.dart',
+  'lib/widgets/markup/markup_surface.dart',
   'lib/widgets/workspace_tab_bar.dart',
   'lib/widgets/handler/handler_layout.dart',
   'lib/widgets/agent_transcript_view.dart',

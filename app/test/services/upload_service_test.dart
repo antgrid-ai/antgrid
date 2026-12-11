@@ -263,4 +263,11 @@ void main() {
       'Could not load the selected photo',
     );
   });
+
+  test('uploadErrorText for a pending image points at the card', () {
+    expect(
+      uploadErrorText(const UploadException('PENDING_REVIEW', ''), 'a.png'),
+      'Insert or discard the image waiting above the terminal first',
+    );
+  });
 }

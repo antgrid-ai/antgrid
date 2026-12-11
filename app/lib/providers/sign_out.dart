@@ -8,6 +8,7 @@ import '../project/project_session_registry.dart';
 import '../services/devices_api.dart';
 import '../services/push_identity.dart';
 import '../services/sign_out_service.dart';
+import '../widgets/terminal_attachment_uploader.dart';
 import 'auth.dart';
 import 'chat_composer_drafts.dart';
 import 'scheduler_drafts.dart';
@@ -141,6 +142,7 @@ Future<void> _performHardSignOut(ProviderContainer ref) async {
   ref.read(signOutCleanupErrorProvider.notifier).set(null);
   ref.read(chatComposerDraftsProvider).clear();
   ref.read(terminalComposeDraftsProvider).clear();
+  ref.read(terminalAttachBoardProvider).clearAllPending();
   ref.invalidate(peerRuntimeProvider);
   ref.invalidate(peerRuntimeOwnerProvider);
   ref.invalidate(relayConnectionManagerProvider);
