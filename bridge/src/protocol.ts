@@ -2388,11 +2388,22 @@ const RpcErrorSchema = z.object({
   message: z.string(),
 });
 
+const RPC_DEADLINE_MAX_MS = 600_000;
+const IDEMPOTENCY_KEY_MAX_LENGTH = 128;
+
+// `deadlineMs` is the asker's remaining wait, counted from when its send was
+// accepted; receipt is never earlier, so a bridge that times it from receipt
+// never gives up before the asker has. `idempotencyKey` is separate from
+// `requestId` because RPC request ids are only unique per transport.
+// parseMessageFast admits a request on its type alone, so both bounds are
+// re-checked by `readRpcDeadlineMs` / `readIdempotencyKey`.
 const RequestMessage = BaseMessage.extend({
   type: z.literal("request"),
   requestId: z.string(),
   method: z.string(),
   params: z.unknown().optional(),
+  deadlineMs: z.number().int().min(1).max(RPC_DEADLINE_MAX_MS).optional(),
+  idempotencyKey: z.string().min(1).max(IDEMPOTENCY_KEY_MAX_LENGTH).optional(),
 });
 
 const ResponseMessage = BaseMessage.extend({
@@ -3237,4 +3248,21 @@ export function parseMessageFast(raw: string): AbMessage | null {
   } catch {
     return null;
   }
+}
+
+/** A request's `deadlineMs` when it is an integer in the schema's range, else
+ *  undefined (no deadline). By hand because parseMessageFast skips Zod. */
+export function readRpcDeadlineMs(msg: RpcRequest): number | undefined {
+  const raw: unknown = (msg as { deadlineMs?: unknown }).deadlineMs;
+  if (typeof raw !== "number" || !Number.isInteger(raw)) return undefined;
+  return raw >= 1 && raw <= RPC_DEADLINE_MAX_MS ? raw : undefined;
+}
+
+/** A message's `idempotencyKey` when it is a string within the schema's
+ *  length bounds, else undefined (run uncached). By hand for the same reason
+ *  as `readRpcDeadlineMs`. */
+export function readIdempotencyKey(msg: { idempotencyKey?: unknown }): string | undefined {
+  const raw = msg.idempotencyKey;
+  if (typeof raw !== "string") return undefined;
+  return raw.length >= 1 && raw.length <= IDEMPOTENCY_KEY_MAX_LENGTH ? raw : undefined;
 }

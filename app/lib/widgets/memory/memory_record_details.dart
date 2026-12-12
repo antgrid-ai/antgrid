@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../design/ab_carbon.dart';
 import '../../design/app_toast.dart';
 import '../../models/memory.dart';
+import '../../connection/supervisor_state.dart' show Climbing;
 import '../../providers/account_machines.dart';
+import '../../providers/supervisor_status.dart';
 import 'memory_detail_pane.dart';
 import 'memory_error.dart';
 import 'memory_header.dart';
@@ -44,6 +46,12 @@ class _MemoryRecordDetailsState extends ConsumerState<MemoryRecordDetails> {
         machineId != null &&
         name != null &&
         !ref.watch(machineConnectedProvider(machineId));
+    // Same rule as the list: only a machine still being dialled, not a blocked
+    // or known-offline one, is honestly "connecting".
+    final connecting =
+        offline &&
+        ref.watch(supervisorStatusProvider(machineId)).value is Climbing &&
+        !ref.watch(machineKnownOfflineProvider(machineId));
     // A pushed route sits outside the screen's scope, so it carries its own.
     return AbCarbonScope(
       child: Builder(
@@ -59,7 +67,9 @@ class _MemoryRecordDetailsState extends ConsumerState<MemoryRecordDetails> {
                 ),
                 if (offline)
                   CarbonNotification(
-                    subtitle: memoryOfflineBannerCopy(name),
+                    subtitle: connecting
+                        ? memoryConnectingBannerCopy(name)
+                        : memoryOfflineBannerCopy(name),
                   ),
                 Expanded(
                   child: MemoryDetailPane(

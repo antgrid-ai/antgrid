@@ -120,13 +120,26 @@ void main() {
   test('a send whose link write throws does not wedge the sends behind it', () async {
     final gate = Completer<void>();
     relay.sendGate = gate;
-    final first = session.sendOnSession({'type': 'project:list'}, 'control');
-    final second = session.sendOnSession({'type': 'agent:list'}, 'control');
+    final first = session.sendOnSessionWithOutcome({'type': 'project:list'}, 'control');
+    final second = session.sendOnSessionWithOutcome({'type': 'agent:list'}, 'control');
     gate.completeError(StateError('native write failed'));
 
-    await expectLater(first, throwsStateError);
-    await second.timeout(const Duration(seconds: 2));
+    expect(await first.timeout(const Duration(seconds: 2)), SendOutcome.failed);
+    expect(await second.timeout(const Duration(seconds: 2)), SendOutcome.accepted);
     expect(relay.sent, hasLength(1));
+    expect(relay.sent.single.json, {'type': 'agent:list'});
+  });
+
+  test('an unencodable message reports failed instead of throwing', () async {
+    expect(
+      await session.sendOnSessionWithOutcome({'type': 'x', 'v': Object()}, 'control'),
+      SendOutcome.failed,
+    );
+    await session.sendOnSession({'type': 'x', 'v': Object()}, 'control');
+    expect(
+      await session.sendOnSessionWithOutcome({'type': 'agent:list'}, 'control'),
+      SendOutcome.accepted,
+    );
     expect(relay.sent.single.json, {'type': 'agent:list'});
   });
 }

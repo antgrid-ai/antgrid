@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
@@ -11,39 +12,6 @@ import 'package:antgrid/services/terminal_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import '../helpers/fake_agent_transport.dart';
 import '../helpers/prefs_test_mock.dart';
-
-/// A transport whose sends stop leaving, without the socket reporting anything
-/// -- a relay stream that is connected but not yet established, where a frame
-/// is sealed against nothing and vanishes. The one failure mode a
-/// fire-and-forget verb cannot observe at its own call site.
-class _UndeliverableTransport extends FakeAgentTransport {
-  bool deliver = true;
-
-  @override
-  Future<void> send(
-    Map<String, dynamic> message, {
-    String channel = 'control',
-  }) async {
-    if (!deliver) return;
-    await super.send(message, channel: channel);
-  }
-}
-
-/// A transport that fails AT THE CALL: `send` is deliberately not `async`
-/// here, so the error escapes the verb that called it instead of becoming a
-/// rejected future. The shape a transport torn down under a live call takes.
-class _ThrowingTransport extends FakeAgentTransport {
-  bool throwOnSend = false;
-
-  @override
-  Future<void> send(
-    Map<String, dynamic> message, {
-    String channel = 'control',
-  }) {
-    if (throwOnSend) throw StateError('transport is gone');
-    return super.send(message, channel: channel);
-  }
-}
 
 /// One timer the service armed, captured at the zone's own factory.
 ///
@@ -91,6 +59,16 @@ void _captureBounds(List<_ArmedBound> into, void Function() body) {
       },
     ),
   );
+}
+
+/// [_captureBounds] for a body whose timers are armed after an awaited send,
+/// settled before the caller reads [into].
+Future<void> _captureBoundsAsync(
+  List<_ArmedBound> into,
+  void Function() body,
+) async {
+  _captureBounds(into, body);
+  await pumpEventQueue();
 }
 
 bool _hasNative() {
@@ -410,7 +388,7 @@ void main() {
       );
       expect(t.sent.where((m) => m['type'] == 'terminal:subscribe'), isEmpty);
       final startBounds = <_ArmedBound>[];
-      _captureBounds(startBounds, () => svc.requestStart('a'));
+      await _captureBoundsAsync(startBounds, () => svc.requestStart('a'));
       expect(
         svc.currentState.tabs['a']!.sessionState,
         TerminalSessionState.starting,
@@ -2145,7 +2123,7 @@ void main() {
 
       final model = svc.currentState.tabs['a']!.history;
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
       );
@@ -2187,7 +2165,7 @@ void main() {
 
       final model = svc.currentState.tabs['a']!.history;
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
       );
@@ -2282,7 +2260,7 @@ void main() {
         );
         final model = svc.currentState.tabs['a']!.history;
         final armed = <_ArmedBound>[];
-        _captureBounds(
+        await _captureBoundsAsync(
           armed,
           () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
         );
@@ -2364,7 +2342,7 @@ void main() {
       expect(model.canLoadMore, isFalse);
       t.clearSent();
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isFalse),
       );
@@ -2399,7 +2377,7 @@ void main() {
 
       final model = svc.currentState.tabs['a']!.history;
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
       );
@@ -2505,7 +2483,7 @@ void main() {
 
         final model = svc.currentState.tabs['a']!.history;
         final boundA = <_ArmedBound>[];
-        _captureBounds(
+        await _captureBoundsAsync(
           boundA,
           () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
         );
@@ -2515,7 +2493,7 @@ void main() {
         boundA.single.fire();
         expect(model.loading, isFalse);
         final boundB = <_ArmedBound>[];
-        _captureBounds(
+        await _captureBoundsAsync(
           boundB,
           () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
         );
@@ -2567,7 +2545,7 @@ void main() {
 
       final model = svc.currentState.tabs['a']!.history;
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
       );
@@ -2680,7 +2658,7 @@ void main() {
       // does. Intercepting the zone's timer factory is what makes the
       // retirement observable at all.
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
       );
@@ -2717,10 +2695,10 @@ void main() {
     });
 
     test(
-      'a request the transport silently drops is bounded, and retryable once '
-      'sends leave again',
+      'a request that never left frees the model without a failure copy, and '
+      'is retryable once sends leave again',
       () async {
-        final t = _UndeliverableTransport();
+        final t = FakeAgentTransport();
         final session = await newSession(t);
         final svc = TerminalService.fromSession(session);
         svc.setDisplayInterest('frame-test-pane', 'a');
@@ -2734,12 +2712,9 @@ void main() {
         );
 
         final model = svc.currentState.tabs['a']!.history;
-        t.deliver = false;
-        // The verb is fire-and-forget, so it cannot report the drop at the
-        // call site: what has to hold is that the bound it armed still ends
-        // the wait.
+        t.forcedSendOutcome = SendOutcome.notConnected;
         final armed = <_ArmedBound>[];
-        _captureBounds(
+        await _captureBoundsAsync(
           armed,
           () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
         );
@@ -2747,15 +2722,14 @@ void main() {
           t.sent.where((m) => m['type'] == 'terminal:history:request'),
           isEmpty,
         );
-        expect(model.loading, isTrue);
-
-        armed.single.fire();
+        expect(armed, isEmpty);
         expect(model.loading, isFalse);
-        expect(model.failure, isNotNull);
+        expect(model.failure, isNull);
         expect(model.canLoadMore, isTrue);
 
-        t.deliver = true;
+        t.forcedSendOutcome = null;
         expect(svc.requestTerminalHistoryPage('a'), isTrue);
+        await pumpEventQueue();
         final retry = t.sent.lastWhere(
           (m) => m['type'] == 'terminal:history:request',
         );
@@ -2767,9 +2741,10 @@ void main() {
     );
 
     test(
-      'a send that throws at the call still leaves the request bounded',
+      'a send that settles after its request was replaced leaves the newer '
+      'request outstanding and bounded',
       () async {
-        final t = _ThrowingTransport();
+        final t = FakeAgentTransport();
         final session = await newSession(t);
         final svc = TerminalService.fromSession(session);
         svc.setDisplayInterest('frame-test-pane', 'a');
@@ -2783,28 +2758,56 @@ void main() {
         );
 
         final model = svc.currentState.tabs['a']!.history;
-        t.throwOnSend = true;
-        // The verb does not swallow this -- the caller asked for a page and
-        // the transport refused at the call -- but the model was marked
-        // outstanding before the send, so the pane must not be left loading
-        // on a bound the throw jumped over.
         final armed = <_ArmedBound>[];
-        expect(
-          () =>
-              _captureBounds(armed, () => svc.requestTerminalHistoryPage('a')),
-          throwsStateError,
-        );
+        await _captureBoundsAsync(armed, () {
+          // The first send will not leave, but it settles only after a
+          // re-attach has dropped it and a second request has gone out.
+          t.forcedSendOutcome = SendOutcome.notConnected;
+          expect(svc.requestTerminalHistoryPage('a'), isTrue);
+          model.cancelRequest();
+          t.forcedSendOutcome = null;
+          expect(svc.requestTerminalHistoryPage('a'), isTrue);
+        });
+
         expect(model.loading, isTrue);
-        // Armed on the way out, despite the throw: without it nothing is left
-        // that could end the wait.
         expect(armed, hasLength(1));
 
+        await svc.dispose();
+        await session.close();
+      },
+    );
+
+    test(
+      'a bound that expires while the link is down names no failure',
+      () async {
+        final t = FakeAgentTransport();
+        final session = await newSession(t);
+        final svc = TerminalService.fromSession(session);
+        svc.setDisplayInterest('frame-test-pane', 'a');
+
+        await seedRunningTab(t, 'a');
+        await acceptSubscribe(t, 'a', runId: 'run-1', attachmentId: 'att-1');
+        await applyHistoryBoundary(
+          t,
+          'a',
+          history: _historyBoundary(firstRowId: 0, nextRowId: 50),
+        );
+
+        final model = svc.currentState.tabs['a']!.history;
+        final armed = <_ArmedBound>[];
+        await _captureBoundsAsync(
+          armed,
+          () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
+        );
+        expect(armed, hasLength(1));
+        expect(model.loading, isTrue);
+
+        t.setEstablishedQuietly(false);
         armed.single.fire();
         expect(model.loading, isFalse);
-        expect(model.failure, isNotNull);
+        expect(model.failure, isNull);
         expect(model.canLoadMore, isTrue);
 
-        t.throwOnSend = false;
         await svc.dispose();
         await session.close();
       },
@@ -2912,7 +2915,7 @@ void main() {
       // factory around the one call that arms one is what makes a leak
       // visible at all.
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
       );
@@ -2951,7 +2954,7 @@ void main() {
       );
 
       final armed = <_ArmedBound>[];
-      _captureBounds(
+      await _captureBoundsAsync(
         armed,
         () => expect(svc.requestTerminalHistoryPage('a'), isTrue),
       );

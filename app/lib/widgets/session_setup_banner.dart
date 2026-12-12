@@ -524,11 +524,7 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
           // has logged it either way, and a refusal narrated over a DIFFERENT
           // session's banner reads as that session having failed.
           if (container.read(activeSessionIdProvider) != sessionId) return;
-          showAppToast(
-            context,
-            '${sessionSetupFailureCopy(verb)} — ${result.error}',
-            kind: ToastKind.error,
-          );
+          reportSessionSetupFailure(AppToaster.maybeOf(context), verb, result);
         } finally {
           ui.setActing(sessionId, null);
         }

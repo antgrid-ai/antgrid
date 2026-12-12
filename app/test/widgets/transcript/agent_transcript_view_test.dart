@@ -9,6 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/models/agent_event.dart';
+import 'package:antgrid/models/fetch_status.dart';
+import 'package:antgrid/providers/link_status.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/models/session_entry.dart';
@@ -40,6 +42,8 @@ import 'package:antgrid/models/capability_catalog.dart';
 import 'package:antgrid/providers/capability_catalog.dart';
 import 'package:antgrid/services/capability_catalog_cache.dart';
 import 'package:antgrid/services/sessions_service.dart';
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show RpcException;
 
 const _sessionId = 'sess-1';
 
@@ -381,7 +385,7 @@ void main() {
 
     expect(t.requests, isNotEmpty);
     expect(t.requests.last.method, 'session.transcriptSnapshot');
-    expect(t.requests.last.params, {'sessionId': _sessionId});
+    expect(t.requests.last.params, {'sessionId': _sessionId, 'limitTurns': 30});
 
     await _disposeTree(tester);
   });
@@ -552,6 +556,536 @@ void main() {
         find.byType(CarbonInlineLoading),
       );
       expect(loading.description, 'Updating… pausing and restarting the session.');
+
+      await _disposeTree(tester);
+    });
+  });
+
+  group('connecting and retry', () {
+    final linkOverrides = <Override>[
+      focusedLinkPhaseProvider.overrideWithValue(LinkPhase.connectingMachine),
+      focusedConnectingLabelProvider.overrideWithValue('Connecting to Laptop…'),
+    ];
+
+    Future<void> pumpWith(WidgetTester tester, AgentSessionState state) =>
+        tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              agentSessionStateProvider.overrideWith(
+                (ref, sessionId) => Stream.value(state),
+              ),
+              ...linkOverrides,
+            ],
+            child: const MaterialApp(
+              home: Scaffold(body: AgentTranscriptView(sessionId: _sessionId)),
+            ),
+          ),
+        );
+
+    testWidgets('waiting for the connection names it and offers no Retry', (
+      tester,
+    ) async {
+      await pumpWith(
+        tester,
+        const AgentSessionState(
+          loading: true,
+          fetchStatus: FetchStatus.waitingForConnection,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Connecting to Laptop…'), findsOneWidget);
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text("Couldn't load earlier messages"), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a held error is not shown while waiting', (tester) async {
+      await pumpWith(
+        tester,
+        const AgentSessionState(
+          hydrationFailed: true,
+          fetchStatus: FetchStatus.waitingForConnection,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Connecting to Laptop…'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    for (final phase in [LinkPhase.offline, LinkPhase.blocked]) {
+      testWidgets('a machine that is ${phase.name} is not called connecting', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              agentSessionStateProvider.overrideWith(
+                (ref, sessionId) => Stream.value(
+                  const AgentSessionState(
+                    loading: true,
+                    fetchStatus: FetchStatus.waitingForConnection,
+                  ),
+                ),
+              ),
+              focusedLinkPhaseProvider.overrideWithValue(phase),
+              focusedConnectingLabelProvider.overrideWithValue(
+                'Connecting to Laptop…',
+              ),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(body: AgentTranscriptView(sessionId: _sessionId)),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(CarbonInlineLoading), findsOneWidget);
+        expect(find.text('Connecting to Laptop…'), findsNothing);
+        expect(find.text('Retry'), findsNothing);
+
+        await _disposeTree(tester);
+      });
+    }
+
+    testWidgets('a plain fetch shows a spinner without the connecting label', (
+      tester,
+    ) async {
+      await pumpWith(
+        tester,
+        const AgentSessionState(loading: true, fetchStatus: FetchStatus.fetching),
+      );
+      await tester.pump();
+
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
+      expect(find.text('Connecting to Laptop…'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('Retry appears for a failed fetch only', (tester) async {
+      await pumpWith(tester, const AgentSessionState(hydrationFailed: true));
+      await tester.pump();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await _disposeTree(tester);
+    });
+  });
+
+  group('load earlier', () {
+    List<Map<String, dynamic>> turnFrames(int n) => [
+      {
+        'id': 's$n',
+        'timestamp': 1,
+        'type': 'agent:turn-start',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+      },
+      {
+        'id': 'u$n',
+        'timestamp': 1,
+        'type': 'agent:item-added',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+        'itemId': 'u$n',
+        'item': {
+          'itemId': 'u$n',
+          'kind': 'message',
+          'role': 'user',
+          'text': 'prompt number $n',
+        },
+      },
+      {
+        'id': 'm$n',
+        'timestamp': 1,
+        'type': 'agent:item-added',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+        'itemId': 'm$n',
+        'item': {
+          'itemId': 'm$n',
+          'kind': 'message',
+          'role': 'assistant',
+          'text': 'reply number $n',
+        },
+      },
+      {
+        'id': 'e$n',
+        'timestamp': 1,
+        'type': 'agent:turn-end',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+        'stopReason': 'end_turn',
+      },
+    ];
+
+    List<Map<String, dynamic>> turns(int from, int to) => [
+      for (var n = from; n < to; n++) ...turnFrames(n),
+    ];
+
+    // The view over a real service, so a tap runs the real loadEarlier and the
+    // page it fetches arrives through the same state stream.
+    Future<(FakeAgentTransport, AgentSessionService)> pumpHistory(
+      WidgetTester tester,
+      Map<String, dynamic> Function(Map<String, dynamic>? params) reply,
+    ) async {
+      final (t, session, svc) = await _serviceFixture();
+      t.requestHandler = (method, params) => reply(params);
+      await svc.hydrateIfNeeded(_sessionId);
+      final container = ProviderContainer(
+        overrides: [
+          agentSessionStateProvider.overrideWith((ref, id) async* {
+            yield svc.stateFor(id);
+            yield* svc.stateStreamFor(id);
+          }),
+          selectedRegistrationIdProvider.overrideWithValue('p'),
+          projectSessionProvider.overrideWith((ref, id) async => session),
+          agentSessionServiceProvider.overrideWithValue(svc),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(projectSessionProvider('p').future);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: AgentTranscriptView(sessionId: _sessionId)),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      t.requests.clear();
+      return (t, svc);
+    }
+
+    Future<void> scrollToTop(WidgetTester tester) async {
+      final controller = tester.widget<ListView>(find.byType(ListView)).controller!;
+      controller.jumpTo(0);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    final loadEarlierButton = find.text('Load earlier messages');
+
+    testWidgets('is a header row only when there is more and rows exist', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: _tallState(turnCount: 3).turns,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+        ),
+      );
+      await tester.pump();
+      expect(loadEarlierButton, findsOneWidget);
+      await _disposeTree(tester);
+
+      await _pump(tester, _tallState(turnCount: 3));
+      await tester.pump();
+      expect(loadEarlierButton, findsNothing);
+      await _disposeTree(tester);
+
+      await _pump(
+        tester,
+        const AgentSessionState(hasEarlier: true, oldestTurnId: 't0'),
+      );
+      await tester.pump();
+      expect(loadEarlierButton, findsNothing);
+      await _disposeTree(tester);
+    });
+
+    testWidgets('shows progress while loading and a Retry once it failed', (
+      tester,
+    ) async {
+      final base = _tallState(turnCount: 3).turns;
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: base,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+          loadingEarlier: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
+      expect(loadEarlierButton, findsNothing);
+      await _disposeTree(tester);
+
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: base,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+          earlierFailed: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.text("Couldn't load earlier messages"), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      await _disposeTree(tester);
+    });
+
+    testWidgets('the real rows keep their order under the header', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: _tallState(turnCount: 3).turns,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+        ),
+      );
+      await tester.pump();
+      await scrollToTop(tester);
+
+      expect(
+        tester.getTopLeft(loadEarlierButton).dy,
+        lessThan(tester.getTopLeft(find.text('prompt number 0')).dy),
+      );
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('tapping it asks for the page before the oldest turn', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (t, svc) = await pumpHistory(
+        tester,
+        (params) => {
+          'frames': params?['beforeTurnId'] == null
+              ? turns(10, 30)
+              : turns(0, 10),
+          'hasEarlier': params?['beforeTurnId'] == null,
+          'oldestTurnId': params?['beforeTurnId'] == null ? 't10' : 't0',
+        },
+      );
+      await scrollToTop(tester);
+
+      await tester.tap(loadEarlierButton);
+      await tester.pump();
+      await tester.pump();
+
+      expect(t.requests.single.params, {
+        'sessionId': _sessionId,
+        'limitTurns': 30,
+        'beforeTurnId': 't10',
+      });
+      expect(t.requestOptions.last.viaOwnStream, isTrue);
+      expect(svc.stateFor(_sessionId).turns.first.turnId, 't0');
+      expect(svc.stateFor(_sessionId).hasEarlier, isFalse);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('earlier rows land above without moving what is on screen', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pumpHistory(
+        tester,
+        (params) => {
+          'frames': params?['beforeTurnId'] == null
+              ? turns(10, 30)
+              : turns(0, 10),
+          'hasEarlier': params?['beforeTurnId'] == null,
+          'oldestTurnId': params?['beforeTurnId'] == null ? 't10' : 't0',
+        },
+      );
+      await scrollToTop(tester);
+
+      // The first real row is the one the user is looking at.
+      final before = tester.getTopLeft(find.text('prompt number 10')).dy;
+
+      await tester.tap(loadEarlierButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('prompt number 10'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('prompt number 10')).dy,
+        closeTo(before, 2),
+      );
+      // And the pill did not claim the prepended rows as news.
+      expect(find.textContaining('New messages'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a re-hydrate keeps a scrolled-up reader on the same row', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (t, svc) = await pumpHistory(
+        tester,
+        (params) => {
+          'frames': params?['beforeTurnId'] == null
+              ? turns(30, 60)
+              : turns(0, 30),
+          'hasEarlier': params?['beforeTurnId'] == null,
+          'oldestTurnId': params?['beforeTurnId'] == null ? 't30' : 't0',
+        },
+      );
+      await scrollToTop(tester);
+      await tester.tap(loadEarlierButton);
+      await tester.pumpAndSettle();
+      await scrollToTop(tester);
+      final controller = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      controller.jumpTo(controller.position.maxScrollExtent / 2);
+      await tester.pump();
+      await tester.pump();
+      final shown = find.textContaining('prompt number').evaluate().first;
+      final label = (shown.widget as Text).data!;
+      final before = tester.getTopLeft(find.text(label)).dy;
+
+      t.requests.clear();
+      t.requestHandler = (_, params) => {
+        'frames': turns(0, 60),
+        'hasEarlier': false,
+      };
+      await svc.hydrateIfNeeded(_sessionId);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(t.requests.single.params?['limitTurns'], 60);
+      expect(find.text(label), findsOneWidget);
+      expect(tester.getTopLeft(find.text(label)).dy, closeTo(before, 2));
+
+      await _disposeTree(tester);
+    });
+
+    // The usual reconnect: the agent moved on while we were away, so the same
+    // number of turns now ends later. The oldest held turns fall off the top
+    // and a "Load earlier" header comes back, both above the reader.
+    testWidgets(
+      'a re-hydrate that drops the oldest turns keeps a scrolled-up reader on '
+      'the same row',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(400, 400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final (t, svc) = await pumpHistory(
+          tester,
+          (params) => {
+            'frames': params?['beforeTurnId'] == null
+                ? turns(30, 60)
+                : turns(0, 30),
+            'hasEarlier': params?['beforeTurnId'] == null,
+            'oldestTurnId': params?['beforeTurnId'] == null ? 't30' : 't0',
+          },
+        );
+        await scrollToTop(tester);
+        await tester.tap(loadEarlierButton);
+        await tester.pumpAndSettle();
+        final controller = tester
+            .widget<ListView>(find.byType(ListView))
+            .controller!;
+        controller.jumpTo(controller.position.maxScrollExtent / 2);
+        await tester.pump();
+        await tester.pump();
+        final shown = find.textContaining('prompt number').evaluate().first;
+        final label = (shown.widget as Text).data!;
+        final before = tester.getTopLeft(find.text(label)).dy;
+
+        t.requests.clear();
+        t.requestHandler = (_, params) => {
+          'frames': turns(4, 64),
+          'hasEarlier': true,
+          'oldestTurnId': 't4',
+        };
+        await svc.hydrateIfNeeded(_sessionId);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+
+        expect(t.requests.single.params?['limitTurns'], 60);
+        expect(svc.stateFor(_sessionId).turns.first.turnId, 't4');
+        expect(find.text(label), findsOneWidget);
+        expect(tester.getTopLeft(find.text(label)).dy, closeTo(before, 2));
+
+        await _disposeTree(tester);
+      },
+    );
+
+    testWidgets('a re-hydrate keeps a reader at the bottom at the bottom', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (t, svc) = await pumpHistory(
+        tester,
+        (params) => {
+          'frames': turns(30, 60),
+          'hasEarlier': true,
+          'oldestTurnId': 't30',
+        },
+      );
+      await tester.pumpAndSettle();
+      final controller = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+
+      t.requestHandler = (_, params) => {
+        'frames': turns(34, 64),
+        'hasEarlier': true,
+        'oldestTurnId': 't34',
+      };
+      await svc.hydrateIfNeeded(_sessionId);
+      await tester.pumpAndSettle();
+
+      expect(find.text('reply number 63'), findsOneWidget);
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a failed load keeps the history on screen', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pumpHistory(tester, (params) {
+        if (params?['beforeTurnId'] != null) {
+          throw RpcException('E_TIMEOUT', 'slow');
+        }
+        return {
+          'frames': turns(10, 30),
+          'hasEarlier': true,
+          'oldestTurnId': 't10',
+        };
+      });
+      await scrollToTop(tester);
+
+      await tester.tap(loadEarlierButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't load earlier messages"), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('prompt number 10'), findsOneWidget);
 
       await _disposeTree(tester);
     });

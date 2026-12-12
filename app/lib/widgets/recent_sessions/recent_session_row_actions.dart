@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/recent_session_row.dart';
 import '../../providers/recent_sessions.dart';
 import '../../providers/session_delete_pending.dart';
+import '../../services/pending_reply.dart' show NotConnectedException;
 import '../../services/sessions_service.dart' show SessionDeleteAck, SessionOperationException;
 import '../../util/detached.dart';
 import '../session_delete_flow.dart';
@@ -108,24 +109,22 @@ Future<void> _confirmDelete(
     // A Recent row is a cache entry, so this surface can't promise anything
     // about a process: the session may have no agent running to terminate.
     sharedBody: 'This permanently deletes "${row.session.name}".',
-    delete: ({force, deleteBranch}) async {
+    machine: row.origin.deviceName,
+    delete: ({force, deleteBranch, required requestId}) async {
       final outcome = await deleteRecentSession(
         container,
         row,
         force: force,
         deleteBranch: deleteBranch,
+        idempotencyKey: requestId,
       );
-      // The ladder reports a SessionOperationException and nothing else, so the
-      // two non-refusal outcomes are raised as one too — a bare `false` would
-      // leave the offline case, the only one a user can act on, unsaid.
+      // Raised rather than returned: a bare `false` would leave the offline
+      // case, the only one a user can act on, unsaid.
       return switch (outcome) {
         RecentSessionDeleteOutcome.deleted => SessionDeleteAck.deleted,
         RecentSessionDeleteOutcome.outcomeUnknown =>
           SessionDeleteAck.outcomeUnknown,
-        RecentSessionDeleteOutcome.offline => throw SessionOperationException(
-          null,
-          '${row.origin.deviceName} is offline — connect to delete.',
-        ),
+        RecentSessionDeleteOutcome.offline => throw const NotConnectedException(),
         RecentSessionDeleteOutcome.failed => throw SessionOperationException(
           null,
           'Could not delete "${row.session.name}".',
@@ -140,6 +139,7 @@ Future<void> _confirmDelete(
         marks.disarm(markKey);
       }
     },
+    onRetryDeleted: onDeleted,
   );
   if (result == SessionDeleteResult.deleted) onDeleted?.call();
 }

@@ -379,6 +379,14 @@ class LocalTransport extends BufferedAgentTransport {
     Map<String, dynamic> message, {
     String channel = 'control',
   }) async {
+    await trySend(message, channel: channel);
+  }
+
+  @override
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
+  }) async {
     final ch = _ch;
     if (ch == null) {
       // A send after teardown (or before connect) reaches no wire at all, so
@@ -392,7 +400,7 @@ class LocalTransport extends BufferedAgentTransport {
         msgType: message['type'] as String?,
         frameId: message['id'] as String?,
       );
-      return;
+      return SendOutcome.notConnected;
     }
     try {
       ch.sink.add(jsonEncode({'channel': channel, ...message}));
@@ -405,7 +413,27 @@ class LocalTransport extends BufferedAgentTransport {
         frameId: message['id'] as String?,
         detail: {'error': '${e.runtimeType}'},
       );
+      return SendOutcome.failed;
     }
+    return SendOutcome.accepted;
+  }
+
+  /// Without this row a failed request would be visible only as a thrown
+  /// error in the app, and the bridge, which saw nothing, cannot explain it.
+  @override
+  void noteRequestFailed(RequestFailure failure) {
+    _dropped(
+      'tx',
+      'request-failed',
+      msgType: 'request',
+      detail: {
+        'method': failure.method,
+        'failure': failure.kind.name,
+        'code': failure.code,
+        'sent': failure.sent,
+        'elapsedMs': failure.elapsedMs,
+      },
+    );
   }
 
   /// The bridge shares this machine's filesystem, so a loopback upload

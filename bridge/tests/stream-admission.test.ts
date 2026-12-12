@@ -2,16 +2,16 @@
 // stream. `PeerStreamAcceptor`'s connection-level order (stream-dispatch.ts)
 // and `ScopedStreamRegistry`'s project-scoped order (the same file) are each
 // exercised exactly once here, generically over every kind they serve —
-// terminal, tunnel-tcp and upload share one base class and one
+// terminal, tunnel-tcp, upload and rpc share one base class and one
 // admission order, so this file proves that shared order once instead of
-// four times. `project` is its own registry (it does not extend
+// once per kind. `project` is its own registry (it does not extend
 // `ScopedStreamRegistry` — it IS the binding the other four look up) and gets
 // its own block below, proving the same invariants against its own gate.
 //
 // What stays OUT of this file, by design: each kind's own head/body protocol
-// (subscribe/subscribed, the HTTP/WS exchange, the upload byte loop) — that
-// is terminal-streams.test.ts / tunnel-streams.test.ts / upload-streams.test.ts's
-// job, and native-host-connection.test.ts's job for how the real bridge wires
+// (subscribe/subscribed, the HTTP/WS exchange, the upload byte loop, the rpc
+// request/response) — that is terminal-streams.test.ts /
+// tunnel-streams.test.ts / upload-streams.test.ts / rpc-streams.test.ts's job, and native-host-connection.test.ts's job for how the real bridge wires
 // these registries together.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -20,6 +20,7 @@ import {
   decodeStreamRefused,
   encodeStreamOpen,
   StreamOpen as StreamOpenSchema,
+  STREAM_MAX_RPC_STREAMS_PER_PEER,
   STREAM_MAX_TERMINAL_ATTACHMENTS_PER_PEER,
   STREAM_MAX_TUNNEL_STREAMS_PER_PEER,
   STREAM_MAX_UPLOAD_STREAMS_PER_PEER,
@@ -64,6 +65,12 @@ import {
   STREAM_PRIORITY_UPLOAD,
   type UploadStreamRegistryOptions,
 } from "../src/peer/upload-streams";
+import {
+  RpcStreamRegistry,
+  STREAM_PRIORITY_RPC,
+  type RpcStreamRegistryOptions,
+} from "../src/peer/rpc-streams";
+import type { RpcStreamServer } from "../src/rpc/rpc-stream-server";
 import { TERMINAL_PROTOCOL_VERSION } from "../src/terminal-frames/protocol";
 import type { TunnelManager } from "../src/tunnel-manager";
 import type { FileUploadManager, StreamUpload, UploadResultFields, UploadStreamServer } from "../src/file-upload";
@@ -138,11 +145,17 @@ function realHandlerTable(): StreamHandlers {
     projectBinding: () => createFakeProjectBinding(),
     retirePeer: () => {},
   });
+  const rpc = new RpcStreamRegistry({
+    projectCataloged: () => true,
+    projectBinding: () => createFakeProjectBinding(),
+    retirePeer: () => {},
+  });
   return {
     project: project.handler,
     terminal: terminal.handlerFor("terminal"),
     "tunnel-tcp": tunnel.handlerFor("tunnel-tcp"),
     upload: upload.handlerFor("upload"),
+    rpc: rpc.handlerFor("rpc"),
   };
 }
 
@@ -165,6 +178,7 @@ const EVERY_KIND_OPEN: StreamOpen[] = [
   { kind: "terminal", projectId: PROJECT, requestId: crypto.randomUUID() },
   { kind: "tunnel-tcp", projectId: PROJECT, connId: crypto.randomUUID() },
   { kind: "upload", projectId: PROJECT, requestId: crypto.randomUUID(), fileName: "a.bin", size: 0 },
+  { kind: "rpc", projectId: PROJECT, requestId: `rpc-${crypto.randomUUID()}` },
 ];
 
 describe("PeerStreamAcceptor: shared admission order (every kind through the real handler table)", () => {
@@ -249,6 +263,30 @@ describe("PeerStreamAcceptor: shared admission order (every kind through the rea
     await flush();
     expect(handled).toBe(false);
     expect(fake.records()).toEqual([]);
+    acceptor.stop();
+  });
+
+  // What a new app sees from a bridge that predates rpc streams, so it can fall
+  // back to the project stream. A bridge whose acceptor lacks only the rpc
+  // handler refuses NOT_ALLOWED "stream kind not allowed", as below; a truly
+  // old bridge's wire schema has no `rpc` kind at all, so it refuses the same
+  // open INVALID "invalid stream open frame" before any handler is consulted.
+  // Either way the refusal precedes any read of the request record.
+  test("a handler table without rpc refuses an rpc open NOT_ALLOWED before reading the request", async () => {
+    const queue = connectionQueue();
+    const { rpc: _omitted, ...withoutRpc } = realHandlerTable();
+    const { acceptor } = createAcceptor({ connection: queue.connection, handlers: withoutRpc });
+    const fake = createFakeBiStream();
+    const requestId = `rpc-${crypto.randomUUID()}`;
+    fake.pushRaw(openFrame({ kind: "rpc", projectId: PROJECT, requestId }));
+    fake.pushRecord(createMessage("request", { requestId, method: "state.snapshot" }));
+    acceptor.start();
+    queue.push(fake.stream);
+    await until(() => fake.records().length > 0);
+    expect(refusalOf(fake)).toMatchObject({ code: "NOT_ALLOWED", message: "stream kind not allowed" });
+    await until(() => fake.isFinished());
+    await until(() => fake.stops.length > 0);
+    expect(fake.stops).toEqual([STREAM_STOP_REFUSED]);
     acceptor.stop();
   });
 
@@ -379,13 +417,14 @@ describe("PeerStreamAcceptor: shared admission order (every kind through the rea
     expect(streamLabelOf({ kind: "tunnel-tcp", projectId: "p1", connId: "c1" })).toEqual({ kind: "tunnel-tcp", id: "c1" });
     expect(streamLabelOf({ kind: "upload", projectId: "p1", requestId: "r1", fileName: "a.bin", size: 1 }))
       .toEqual({ kind: "upload", id: "r1" });
+    expect(streamLabelOf({ kind: "rpc", projectId: "p1", requestId: "rpc-1" })).toEqual({ kind: "rpc", id: "rpc-1" });
 
     const fixture = JSON.parse(
       readFileSync(join(import.meta.dir, "../../evals/fixtures/peer-transport-vectors.json"), "utf8"),
     ) as { streamOpen: { labels: Array<{ name: string; open: unknown; streamKind: string; streamId: string }> } };
     const labels = fixture.streamOpen.labels;
     expect(labels.map((l) => l.streamKind).sort()).toEqual(
-      ["project", "session", "terminal", "tunnel-tcp", "upload"],
+      ["project", "rpc", "session", "terminal", "tunnel-tcp", "upload"],
     );
     for (const row of labels) {
       const label = streamLabelOf(StreamOpenSchema.parse(row.open));
@@ -397,7 +436,7 @@ describe("PeerStreamAcceptor: shared admission order (every kind through the rea
 
 // ============================================================================
 // 2. Registry-level: ScopedStreamRegistry's shared order, generic over the
-//    three project-scoped kinds (terminal, tunnel-tcp, upload).
+//    project-scoped kinds (terminal, tunnel-tcp, upload, rpc).
 // ============================================================================
 
 // `ScopedStreamRegistry.admit` never actually returns a Promise (only a
@@ -437,14 +476,14 @@ interface MadeKind {
 }
 
 interface KindCase {
-  kind: "terminal" | "tunnel-tcp" | "upload";
+  kind: "terminal" | "tunnel-tcp" | "upload" | "rpc";
   cap: number;
   priority: number;
   resetCode: bigint;
   stopCode: bigint;
   /** `hasAvailability`: this kind's `available()` override can refuse
-   *  NOT_ALLOWED when its server is absent (tunnel, upload); terminal has
-   *  none. */
+   *  NOT_ALLOWED when its server is absent (tunnel, upload, rpc); terminal
+   *  has none. */
   hasAvailability: boolean;
   open(projectId: string, id: string): StreamOpen;
   make(): MadeKind;
@@ -634,13 +673,74 @@ function uploadCase(): KindCase {
   };
 }
 
-const SCOPED_KINDS: KindCase[] = [terminalCase(), tunnelCase(), uploadCase()];
+function rpcCase(): KindCase {
+  return {
+    kind: "rpc",
+    cap: STREAM_MAX_RPC_STREAMS_PER_PEER,
+    priority: STREAM_PRIORITY_RPC,
+    resetCode: STREAM_RESET_SCOPED,
+    stopCode: STREAM_STOP_SCOPED,
+    hasAvailability: true,
+    open: (projectId, id) => ({ kind: "rpc", projectId, requestId: id }),
+    make() {
+      const cataloged = new Set<string>();
+      const bindings = new Map<string, FakeProjectBinding>();
+      const lookups: string[] = [];
+      const retired: Array<{ peerId: string; reason: string }> = [];
+      const registry = new RpcStreamRegistry({
+        projectCataloged: (id) => cataloged.has(id),
+        projectBinding: (id) => { lookups.push(id); return bindings.get(id) ?? null; },
+        retirePeer: (peerId, reason) => retired.push({ peerId, reason }),
+      } satisfies RpcStreamRegistryOptions);
+      // Answers every request at once, so the response is the one outbound
+      // record `driveOneWrite` needs only to let settle.
+      let reached = 0;
+      let beforeWrite = () => {};
+      const server: RpcStreamServer = {
+        handle: async (_peerId, request) => {
+          reached++;
+          beforeWrite();
+          return createMessage("response", { requestId: request.requestId, ok: true, result: {} });
+        },
+      };
+      return {
+        handler: registry.handlerFor("rpc") as unknown as SyncAdmit,
+        cataloged, lookups, retired,
+        count: (peerId) => registry.streamCount(peerId),
+        reached: () => reached,
+        drop: (peerId) => registry.dropPeer(peerId),
+        detach: (projectId) => registry.projectDetached(projectId),
+        registerProject(projectId) {
+          const b = createFakeProjectBinding();
+          b.setRpc(server);
+          bindings.set(projectId, b);
+          cataloged.add(projectId);
+          return b;
+        },
+        pushFirstTraffic(fake, id) {
+          fake.pushRecord(createMessage("request", { requestId: id, method: "state.snapshot" }));
+        },
+        async driveOneWrite() { await flush(5); }, // read + parse + handle + deliver
+        setBeforeWrite(fn) { beforeWrite = fn; },
+        // No later traffic: the bridge stops reading after the one request.
+      };
+    },
+  };
+}
+
+const SCOPED_KINDS: KindCase[] = [terminalCase(), tunnelCase(), uploadCase(), rpcCase()];
+
+const UNAVAILABLE_MESSAGE: Record<string, string> = {
+  "tunnel-tcp": "tunnels not available",
+  upload: "uploads not available",
+  rpc: "rpc streams are not served by this project",
+};
 
 function open(kc: KindCase, peerId: string, projectId: string, id: string, stream: AcceptedBiStream, authorized: () => boolean = () => true) {
   return { peerId, open: kc.open(projectId, id), stream, authorized };
 }
 
-describe("ScopedStreamRegistry: shared admission order (generic over terminal, tunnel-tcp, upload)", () => {
+describe("ScopedStreamRegistry: shared admission order (generic over terminal, tunnel-tcp, upload, rpc)", () => {
   for (const kc of SCOPED_KINDS) {
     test(`${kc.kind}: an unsafe project id is refused NOT_ALLOWED even when catalogued and bound`, () => {
       const made = kc.make();
@@ -701,21 +801,28 @@ describe("ScopedStreamRegistry: shared admission order (generic over terminal, t
         const binding = made.registerProject(PROJECT);
         binding.setTunnels(null);
         binding.setUploads(null);
+        binding.setRpc(null);
         const fake = createFakeBiStream();
         const result = made.handler(open(kc, PEER, PROJECT, crypto.randomUUID(), fake.stream));
-        expect(result).toEqual({ code: "NOT_ALLOWED", message: kc.kind === "upload" ? "uploads not available" : "tunnels not available" });
+        expect(result).toEqual({ code: "NOT_ALLOWED", message: UNAVAILABLE_MESSAGE[kc.kind] });
       });
 
       test(`${kc.kind}: a refusal after admission is one stream:refused record, then FIN, and nothing else`, async () => {
         const made = kc.make();
         const binding = made.registerProject(PROJECT);
-        const refusal = { code: "NOT_ALLOWED" as const, message: "checkout is gone" };
+        // tunnel and upload refuse through their server's own admit; rpc has
+        // none, so its post-admission refusal is the server going away before
+        // the request record arrives.
+        const refusal = kc.kind === "rpc"
+          ? { code: "NOT_ALLOWED" as const, message: UNAVAILABLE_MESSAGE.rpc! }
+          : { code: "NOT_ALLOWED" as const, message: "checkout is gone" };
         const refusing = { admit: () => ({ ok: false as const, refusal }) };
         binding.setTunnels(refusing as never);
         binding.setUploads(refusing as never);
         const id = crypto.randomUUID();
         const fake = createFakeBiStream();
         expect(made.handler(open(kc, PEER, PROJECT, id, fake.stream))).toBeUndefined();
+        if (kc.kind === "rpc") binding.setRpc(null);
         made.pushFirstTraffic(fake, id);
         await flush(5);
         expect(refusalOf(fake)).toMatchObject(refusal);

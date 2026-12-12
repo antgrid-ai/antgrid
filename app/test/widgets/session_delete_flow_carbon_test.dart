@@ -40,7 +40,7 @@ void main() {
       sessionName: 'Fix auth bug',
       checkoutKind: 'main',
       sharedBody: 'Body.',
-      delete: ({force, deleteBranch}) async {
+      delete: ({force, deleteBranch, required requestId}) async {
         attempts.add((force: force, deleteBranch: deleteBranch));
         return SessionDeleteAck.deleted;
       },
@@ -69,7 +69,7 @@ void main() {
       sessionName: 'x',
       checkoutKind: 'main',
       sharedBody: 'Body.',
-      delete: ({force, deleteBranch}) async {
+      delete: ({force, deleteBranch, required requestId}) async {
         calls++;
         return SessionDeleteAck.deleted;
       },
@@ -92,7 +92,7 @@ void main() {
       sessionName: 'x',
       checkoutKind: 'managed-worktree',
       sharedBody: 'Body.',
-      delete: ({force, deleteBranch}) async {
+      delete: ({force, deleteBranch, required requestId}) async {
         attempts.add((force: force, deleteBranch: deleteBranch));
         if (force == null) {
           throw SessionOperationException('WORKTREE_UNPUSHED', 'unpushed');
@@ -130,7 +130,7 @@ void main() {
       sessionName: 'x',
       checkoutKind: 'managed-worktree',
       sharedBody: 'Body.',
-      delete: ({force, deleteBranch}) async {
+      delete: ({force, deleteBranch, required requestId}) async {
         if (force == null) {
           throw SessionOperationException('WORKTREE_DIRTY', 'dirty');
         }

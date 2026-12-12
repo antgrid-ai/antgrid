@@ -62,7 +62,7 @@ import { lineForEvent } from "./session-bus/deliver-event";
 import { isRefusal } from "./session-bus/errors";
 import { neutralizeFenced } from "./session-bus/delivery";
 import type { BusInjectOutcome, QueuedLine } from "./session-bus/delivery-queue";
-import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, HANDLER_HISTORY_RECORDS, HandlerAnswerWire, HandlerConfigureWire, HandlerDismissWire, HandlerHistoryRequestWire, HandlerInstructWire, HandlerUndoWire, PREVIEW_CHANNEL_MESSAGE_TYPES, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
+import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, HANDLER_HISTORY_RECORDS, HandlerAnswerWire, HandlerConfigureWire, HandlerDismissWire, HandlerHistoryRequestWire, HandlerInstructWire, HandlerUndoWire, PREVIEW_CHANNEL_MESSAGE_TYPES, readRpcDeadlineMs, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
 import { startApiServer, type ApiServerHandle } from "./api-server";
 import { resolveSchedulerCaller, type SchedulerCallerDeps } from "./scheduler-caller";
 import { SchedulerRefusal, type SchedulerForAgent } from "./scheduler/agent";
@@ -99,8 +99,11 @@ import { classifyTurnEndError } from "./handler/lifecycle-classify";
 import { createDispatchAdapter, createPtyAdapter } from "./handler/session-adapter";
 import { createStructuredAdapter } from "./handler/structured-adapter";
 import { dispatchRpc } from "./rpc/methods";
+import type { RpcStreamServer } from "./rpc/rpc-stream-server";
 import { snapshotAsksFor } from "./rpc/state-snapshot";
 import { StructuredAgentManager } from "./structured/structured-manager";
+import { pageTranscriptFrames } from "./structured/transcript-pages";
+import { IdempotencyCache, type IdempotencyClaim } from "./idempotency-cache";
 import { TOOL_UPDATE_SPECS, createToolUpdateChecker, execToolUpdate, execToolVersion, parseAgentVersion, runAgentUpdate, updateSpecFor } from "./update/specs";
 import { forgetGitScanMemos, getGitStatus, gitCommit, gitDiscard, gitStage, gitUnstage, type GitFileEntry } from "./git";
 import { runGit } from "./git-spawn";
@@ -371,6 +374,12 @@ export interface AgentCore {
    *  `attachTransport` runs for a `CHECKOUT_VARIABLE_MESSAGE_TYPES` frame —
    *  a stream open bypasses that bus-level machinery entirely. */
   readonly uploadStreams: UploadStreamServer;
+  /** Answers the one request an `rpc` QUIC stream carries, through the same
+   *  remote-access gate and deadline as a request on the project stream. It
+   *  does not join the client roster: admission requires an open project
+   *  stream, which registered this client already, and a stream that carries
+   *  no broadcasts must not count towards the delta filter. */
+  readonly rpcStreams: RpcStreamServer;
   /** Wire a lookup from an app session's route id to what this core may know
    *  about it: the verified pubkey behind it (the push registry's key) and the
    *  capabilities it declared. A machine holds one session per attached device,
@@ -1569,6 +1578,53 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     },
   };
 
+  /** Answers to the session verbs and commits a retry must not run twice,
+   *  keyed by the action's own requestId: a retry whose first answer was lost
+   *  gets that answer back instead of a second create or commit. Only
+   *  successes are kept, since a refusal or failure may well pass on a retry.
+   *  Lost with the core, which ends every action in flight anyway. */
+  const verbReplies = new IdempotencyCache<AbMessage>();
+  type VerbClaim = Extract<IdempotencyClaim<AbMessage>, { state: "new" }>;
+  const MAX_VERB_REQUEST_ID_LENGTH = 200;
+
+  /** The action's own parameters, so a reused requestId that asks for
+   *  something different runs instead of replaying an earlier success. Never
+   *  the stream or client: a retry arrives on a new connection. */
+  function verbParams(...params: unknown[]): string {
+    return JSON.stringify(params);
+  }
+
+  function verbKey(scope: string[], requestId: unknown): string | undefined {
+    if (typeof requestId !== "string" || requestId.length === 0 || requestId.length > MAX_VERB_REQUEST_ID_LENGTH) return undefined;
+    return [...scope, requestId].join("\0");
+  }
+
+  /** undefined: no usable key, so the verb runs uncached. null: this asker has
+   *  been answered already and the verb must not run. */
+  function claimVerb(key: string | undefined, label: string, client: ClientKey): VerbClaim | null | undefined {
+    if (key === undefined) return undefined;
+    const claim = verbReplies.claim(key);
+    if (claim.state === "new") return claim;
+    if (claim.state === "done") {
+      sendAbTo(claim.reply, client);
+    } else {
+      // The first attempt's result is broadcast to every attached client, the
+      // retrying one included, so a second copy would only be noise.
+      log.debug("Dropping a duplicate %s while the first attempt is still running", label);
+    }
+    return null;
+  }
+
+  /** Stores the result BEFORE it goes out, so a retry that races the
+   *  broadcast finds it rather than running the verb again. */
+  function finishVerb(claim: VerbClaim | null | undefined, result: AbMessage): void {
+    const succeeded = result.type === "session:result" ? result.ok
+      : result.type === "git:commit-result" ? result.success
+      : false;
+    if (succeeded) claim?.settle(result); else claim?.release();
+    sendAb(result);
+  }
+
   // [client] is who sent this frame — needed only by the work-status read state,
   // which tracks what each client has on screen separately. Everything else in
   // here is authorized at the bus handler and does not care.
@@ -2328,9 +2384,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         break;
       }
       case "git:commit": {
-        handleGitCommit(runtime, msg.projectId, msg.message, msg.requestId).catch((err) =>
+        const claim = claimVerb(verbKey([msg.type, project.id, runtime.checkout.id, verbParams(msg.message)], msg.requestId), msg.type, client);
+        if (claim === null) break;
+        handleGitCommit(runtime, msg.projectId, msg.message, msg.requestId, claim).catch((err) =>
           log.error("git:commit handler failed: %s", err)
-        );
+        ).finally(() => claim?.release());
         break;
       }
       case "git:discard": {
@@ -2556,6 +2614,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           }));
           break;
         }
+        const claim = claimVerb(verbKey([msg.type, project.id, verbParams(
+          msg.name, msg.tool, msg.command, msg.args, msg.mode, msg.approvalPolicy, msg.isolation, msg.baseBranch,
+        )], msg.requestId), msg.type, client);
+        if (claim === null) break;
         void (async () => {
           try {
             const created = await createSessionFromSpec(sessions, msg.name, {
@@ -2567,18 +2629,18 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
               isolation: msg.isolation,
               baseBranch: msg.baseBranch,
             });
-            sendAb(createMessage("session:result", {
+            finishVerb(claim, createMessage("session:result", {
               requestId: msg.requestId, ok: true, session: created, checkoutId: created.checkoutId,
             }));
           } catch (err) {
-            sendAb(createMessage("session:result", {
+            finishVerb(claim, createMessage("session:result", {
               requestId: msg.requestId,
               ok: false,
               error: err instanceof Error ? err.message : "Could not create the session.",
               ...(err instanceof WorktreeError ? { errorCode: err.code } : {}),
             }));
           }
-        })();
+        })().finally(() => claim?.release());
         break;
       }
       case "session:fork": {
@@ -2589,19 +2651,23 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           break;
         }
         const s = sessions;
+        const claim = claimVerb(verbKey([msg.type, project.id, verbParams(
+          msg.sourceSessionId, msg.workspace, msg.targetTool,
+        )], msg.requestId), msg.type, client);
+        if (claim === null) break;
         // The manager resolves the source session, transcript, native tool and
         // checkout. This handler intentionally forwards no path or native id.
         void s.fork(msg.sourceSessionId, msg.workspace, msg.targetTool).then(
-          (entry) => sendAb(createMessage("session:result", {
+          (entry) => finishVerb(claim, createMessage("session:result", {
             requestId: msg.requestId, ok: true, session: entry, checkoutId: entry.checkoutId,
           })),
-          (err) => sendAb(createMessage("session:result", {
+          (err) => finishVerb(claim, createMessage("session:result", {
             requestId: msg.requestId,
             ok: false,
             error: err instanceof Error ? err.message : "Could not fork the session.",
             ...(err instanceof WorktreeError ? { errorCode: err.code } : {}),
           })),
-        );
+        ).finally(() => claim?.release());
         break;
       }
       case "session:start":
@@ -2623,6 +2689,16 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           }));
           break;
         }
+        const claim = claimVerb(verbKey([verb.type, project.id, verb.sessionId, verbParams(
+          "initialPrompt" in verb ? verb.initialPrompt : undefined,
+          "name" in verb ? verb.name : undefined,
+          "mode" in verb ? verb.mode : undefined,
+          "action" in verb ? verb.action : undefined,
+          "force" in verb ? verb.force : undefined,
+          "removeCheckout" in verb ? verb.removeCheckout : undefined,
+          "deleteBranch" in verb ? verb.deleteBranch : undefined,
+        )], verb.requestId), verb.type, client);
+        if (claim === null) break;
         // Only set-mode and restart (they wait out the old runtime's teardown
         // before relaunching) and setup (a cancel waits out the setup
         // process tree) await. Every other verb still runs straight through to
@@ -2665,12 +2741,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             else if (verb.type === "session:restart") restarted = await s.restartForMemory(verb.sessionId);
             else if (verb.type === "session:setup") await s.applySetupAction(verb.sessionId, verb.action);
             const entry = s.get(verb.sessionId);
-            sendAb(createMessage("session:result", {
+            finishVerb(claim, createMessage("session:result", {
               requestId: verb.requestId, ok: true, session: entry, checkoutId,
               ...(restarted !== undefined ? { restarted } : {}),
             }));
           } catch (err) {
-            sendAb(createMessage("session:result", {
+            finishVerb(claim, createMessage("session:result", {
               requestId: verb.requestId,
               ok: false,
               error: err instanceof Error ? err.message : "Session operation failed.",
@@ -2678,7 +2754,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
               checkoutId,
             }));
           }
-        })();
+        })().finally(() => claim?.release());
         break;
       }
       case "session:focus": {
@@ -3778,15 +3854,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     }
   }
 
-  async function handleGitCommit(runtime: CheckoutRuntime, projectId: string, message: string, requestId?: string) {
+  async function handleGitCommit(runtime: CheckoutRuntime, projectId: string, message: string, requestId?: string, claim?: VerbClaim) {
     const result = await gitCommit(runtime.checkout.path, message);
-    sendFromRuntime(runtime, createMessage("git:commit-result", {
-      projectId,
-      success: result.success,
-      ...(result.sha ? { sha: result.sha } : {}),
-      ...(result.error ? { error: result.error } : {}),
-      ...(requestId ? { requestId } : {}),
-    }));
+    // Stamped as sendFromRuntime would, so a replay names the same checkout.
+    finishVerb(claim, {
+      ...createMessage("git:commit-result", {
+        projectId,
+        success: result.success,
+        ...(result.sha ? { sha: result.sha } : {}),
+        ...(result.error ? { error: result.error } : {}),
+        ...(requestId ? { requestId } : {}),
+      }),
+      checkoutId: runtime.checkout.id,
+    } as AbMessage);
     if (result.success) await refreshAndPublish(runtime);
   }
 
@@ -5450,14 +5530,49 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     hasOpenAgentPrompt: (terminalId, promptTool) => openAgentPrompts.has(terminalId, promptTool),
   });
 
-  const TranscriptSnapshotParams = z.object({ sessionId: z.string() });
+  const TranscriptSnapshotParams = z.object({
+    sessionId: z.string(),
+    limitTurns: z.number().int().min(1).max(200).optional(),
+    beforeTurnId: z.string().min(1).max(200).optional(),
+  }).refine((p) => p.beforeTurnId === undefined || p.limitTurns !== undefined, {
+    message: "beforeTurnId requires limitTurns",
+  });
+
+  type TranscriptRead = { liveBefore: string | null | undefined; frames: AbMessage[] };
+  /** One driver read per session at a time: a client that hydrates on every
+   *  reconnect can otherwise stack full transcript re-derivations behind each
+   *  other. Joiners share the leader's `liveBefore` as well as its frames,
+   *  because the liveBefore-then-read order below has to hold for whatever
+   *  frames a request is answered with. The shared array is never mutated. */
+  const transcriptReads = new Map<string, Promise<TranscriptRead>>();
+
+  function readTranscript(sessionId: string): Promise<TranscriptRead> {
+    const pending = transcriptReads.get(sessionId);
+    if (pending) return pending;
+    const read = (async (): Promise<TranscriptRead> => {
+      // Read before the snapshot, not after: a turn that ends during the read
+      // is then still reported live, so the client keeps the open turn its own
+      // turn-end will close, instead of dropping content the read may have
+      // missed.
+      const liveBefore = structured?.liveTurnId(sessionId);
+      const frames = (await structured?.getTranscriptSnapshot(sessionId)) ?? [];
+      return { liveBefore, frames };
+    })();
+    transcriptReads.set(sessionId, read);
+    // Not a `finally` inside the read: a synchronous throw would run it before
+    // the entry exists, and leave a rejected read cached for good.
+    const forget = () => {
+      if (transcriptReads.get(sessionId) === read) transcriptReads.delete(sessionId);
+    };
+    read.then(forget, forget);
+    return read;
+  }
 
   // Intercepted before the generic dispatchRpc registry — like sessions.list/
   // sessions.delete's own special-casing — because it needs `structured`
   // (StructuredAgentManager) in closure scope, which rpc/methods.ts's registry
-  // doesn't have access to. Runs through the SAME mobile-access gate as every
-  // other inbound verb (see the remoteFrameAllowed() check in attachTransport);
-  // no separate authz here.
+  // doesn't have access to. Authorization is `runRpcRequest`'s, as for every
+  // other request; no separate authz here.
   async function handleTranscriptSnapshotRequest(msg: RpcRequest): Promise<AbMessage> {
     const parsed = TranscriptSnapshotParams.safeParse(msg.params ?? {});
     if (!parsed.success) {
@@ -5470,36 +5585,140 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         },
       });
     }
-    // Read before the snapshot, not after: a turn that ends during the read is
-    // then still reported live, so the client keeps the open turn its own
-    // turn-end will close, instead of dropping content the read may have missed.
-    // A turn that STARTS during the read is re-read after it for the same
-    // reason: reporting idle would close the turn the client just received.
-    const { sessionId } = parsed.data;
-    const liveBefore = structured?.liveTurnId(sessionId);
-    const frames = (await structured?.getTranscriptSnapshot(sessionId)) ?? [];
-    const activeTurnId = liveBefore ?? structured?.liveTurnId(sessionId);
+    const { sessionId, limitTurns, beforeTurnId } = parsed.data;
+    const shared = await readTranscript(sessionId);
+    const page = pageTranscriptFrames(shared.frames, { limitTurns, beforeTurnId });
+    if (!page.ok) {
+      return createMessage("response", {
+        requestId: msg.requestId,
+        ok: false,
+        error: { code: "E_STALE_CURSOR", message: `no turn ${beforeTurnId} in the current transcript` },
+      });
+    }
+    const tool = agentKeyFor(sessionId);
+    const lastUpdate = tool === undefined ? undefined : lastUpdateResults.get(tool);
+    const update = {
+      running: tool !== undefined && (updatingTools.get(tool) ?? 0) > 0,
+      ...(lastUpdate ? { result: lastUpdate } : {}),
+    };
+    const paging = {
+      hasEarlier: page.hasEarlier,
+      ...(page.oldestTurnId === undefined ? {} : { oldestTurnId: page.oldestTurnId }),
+    };
+    // An earlier page carries none of the tail, so the tail's live turn and
+    // open prompts do not belong on it.
+    if (beforeTurnId !== undefined) {
+      return createMessage("response", {
+        requestId: msg.requestId,
+        ok: true,
+        result: { frames: page.frames, ...paging, update },
+      });
+    }
+    // A turn that STARTS during the read is re-read after it: reporting idle
+    // would close the turn the client just received.
+    const activeTurnId = shared.liveBefore ?? structured?.liveTurnId(sessionId);
     // Read after the await: a prompt answered or raised during the read must be
     // reported as it now stands, since the client replaces its cards with this.
     const live = structured?.liveFrames(sessionId);
-    const tool = agentKeyFor(sessionId);
-    const lastUpdate = tool === undefined ? undefined : lastUpdateResults.get(tool);
     return createMessage("response", {
       requestId: msg.requestId,
       ok: true,
       result: {
-        frames,
+        frames: page.frames,
+        ...paging,
         ...(activeTurnId === undefined ? {} : { activeTurnId }),
         ...(live === undefined ? {} : { live }),
-        update: {
-          running: tool !== undefined && (updatingTools.get(tool) ?? 0) > 0,
-          ...(lastUpdate ? { result: lastUpdate } : {}),
-        },
+        update,
       },
     });
   }
 
+  /** The bus `attachTransport` last wired, which `state.snapshot` reads. Null
+   *  until then, and an rpc stream that opens before it is left unanswered. */
+  let rpcBus: MessageBus | null = null;
+
+  /** Answers one `request`, from the project stream or from its own `rpc`
+   *  stream. Null means send nothing: the asker lost its authorization while
+   *  the handler ran, or the answer is past the `deadlineMs` the asker gave,
+   *  so it has stopped waiting and the bytes would only crowd live traffic.
+   *  Never rejects.
+   *
+   *  `ownStream` drops the client-generation half of the recheck. That
+   *  generation is bumped whenever the asker's project stream closes, which
+   *  the app does on purpose to recover a stalled stream; an `rpc` stream
+   *  outlives that, so tying it to the generation would throw away exactly
+   *  the heavy reads it exists to carry. The stream registry's `unbound`
+   *  (peer session gone) and `mayDeliverTo` stand in for it there. */
+  function runRpcRequest(msg: RpcRequest, source: InboundSource, peerId: string | undefined, ownStream = false): Promise<AbMessage | null> {
+    return answerRpcRequest(msg, source, peerId, ownStream).catch((err) => {
+      log.warn("Request %s failed before it was answered: %s", msg.method, err);
+      return null;
+    });
+  }
+
+  async function answerRpcRequest(msg: RpcRequest, source: InboundSource, peerId: string | undefined, ownStream: boolean): Promise<AbMessage | null> {
+    const bus = rpcBus;
+    if (!bus) return null;
+    const client = clientKeyOf(source, peerId);
+    const generation = clientGenerations.get(client) ?? 0;
+    const stillAuthorized = () =>
+      (ownStream || (clientGenerations.get(client) ?? 0) === generation) &&
+      remoteFrameAllowed(source);
+    if (!stillAuthorized()) {
+      log.warn(
+        "Dropping inbound %s: mobile access is disabled (project %s)",
+        msg.type,
+        project.id,
+      );
+      return null;
+    }
+    if (msg.method === "state.snapshot" && snapshotAsksFor(msg.params, ["agent:status"])) {
+      // The snapshot is the app's PULL, and for a relay app it is the only
+      // thing its per-checkout terminal tabs are ever built from:
+      // `terminal:started` is not a replay type, and a stream attach runs
+      // no `resyncState` — only a loopback owner connect does. Nothing
+      // else republishes a checkout's status when a PTY spawns, so the
+      // cache `dispatchRpc` is about to read can be arbitrarily old, and
+      // replaying a terminal-less status DELETES the tabs the app has.
+      // Recomputing here is what makes the answer no older than the pull.
+      // Same failure, same fix, as the machine control plane's own
+      // `state.snapshot` intercept (`host-server.ts`); an unchanged
+      // payload is a cheap no-op, since the bus dedups on it. Skipped for
+      // a pull that could not carry the status anyway — nothing there to
+      // keep fresh.
+      for (const runtime of checkoutRuntimes.values()) {
+        if (runtime.disposed) continue;
+        sendStatus(runtime);
+      }
+    }
+    const deadlineMs = readRpcDeadlineMs(msg);
+    const deadlineAt = deadlineMs === undefined ? undefined : Date.now() + deadlineMs;
+    let res: AbMessage;
+    try {
+      res = msg.method === "session.transcriptSnapshot"
+        ? await handleTranscriptSnapshotRequest(msg)
+        : await dispatchRpc(bus, msg);
+    } catch (err) {
+      res = createMessage("response", {
+        requestId: msg.requestId,
+        ok: false,
+        error: { code: "E_HANDLER", message: err instanceof Error ? err.message : String(err) },
+      });
+    }
+    if (!stillAuthorized()) return null;
+    if (deadlineAt !== undefined && Date.now() > deadlineAt) {
+      log.debug("skipping %s answer past its deadline", msg.method);
+      return null;
+    }
+    return res;
+  }
+
+  const rpcStreams: RpcStreamServer = {
+    handle: (peerId, request) => runRpcRequest(request, "relay", peerId, true),
+  };
+
   function attachTransport(bus: MessageBus) {
+    rpcBus = bus;
     sendAb = (m) => bus.publish(m, "control");
     republishAb = (m) => bus.republish(m, "control");
     sendAbTo = (m, only) => bus.publishOnly(m, "control", only === "loopback" ? "loopback" : "relay", only === "loopback" || only === "relay" ? undefined : only);
@@ -5511,9 +5730,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     bus.setInboundHandler((msg, channel, source, peerId) => {
       const client = clientKeyOf(source, peerId);
       const generation = clientGenerations.get(client) ?? 0;
-      const stillAuthorized = () =>
-        (clientGenerations.get(client) ?? 0) === generation &&
-        remoteFrameAllowed(source);
       // An RPC response belongs to the one asker who sent the request, never
       // to every device attached to this project — a loopback asker gets it
       // on the loopback queue alone, and a remote asker gets it addressed to
@@ -5565,31 +5781,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       attachedClients.add(clientKey);
       noteClientSeen(clientKey);
       if (msg.type === "request") {
-        if (msg.method === "state.snapshot" && snapshotAsksFor(msg.params, ["agent:status"])) {
-          // The snapshot is the app's PULL, and for a relay app it is the only
-          // thing its per-checkout terminal tabs are ever built from:
-          // `terminal:started` is not a replay type, and a stream attach runs
-          // no `resyncState` — only a loopback owner connect does. Nothing
-          // else republishes a checkout's status when a PTY spawns, so the
-          // cache `dispatchRpc` is about to read can be arbitrarily old, and
-          // replaying a terminal-less status DELETES the tabs the app has.
-          // Recomputing here is what makes the answer no older than the pull.
-          // Same failure, same fix, as the machine control plane's own
-          // `state.snapshot` intercept (`host-server.ts`); an unchanged
-          // payload is a cheap no-op, since the bus dedups on it. Skipped for
-          // a pull that could not carry the status anyway — nothing there to
-          // keep fresh.
-          for (const runtime of checkoutRuntimes.values()) {
-            if (runtime.disposed) continue;
-            sendStatus(runtime);
-          }
-        }
-        if (msg.method === "session.transcriptSnapshot") {
-          void handleTranscriptSnapshotRequest(msg).then(answerAsker);
-          return;
-        }
-        if (!stillAuthorized()) return;
-        void dispatchRpc(bus, msg).then(answerAsker);
+        void runRpcRequest(msg, source, peerId).then((res) => {
+          if (res) answerAsker(res);
+        }).catch((err) => log.warn("Could not answer %s: %s", msg.method, err));
         return;
       }
       // Explicit checkout IDs never fall back to main. The asynchronous store
@@ -5717,6 +5911,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     onHandshakeComplete,
     tunnelStreams,
     uploadStreams,
+    rpcStreams,
     setPeerSessionProvider,
     setTerminalStreamHooks,
     connState,

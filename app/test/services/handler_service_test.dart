@@ -1,4 +1,6 @@
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:antgrid/models/fetch_status.dart';
 import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/services/handler_service.dart';
@@ -1686,6 +1688,107 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(svc.currentState.activity.map((a) => a.recordId), ['r1']);
       expect(svc.currentState.activityHistoryError, isNull);
+
+      await sub.cancel();
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a link that comes up later is waited for, not asked or failed', () async {
+      final t = FakeAgentTransport()..setEstablishedQuietly(false);
+      final session = await _newSession(t);
+      final svc = HandlerService.fromSession(
+        session,
+        historyTimeout: const Duration(milliseconds: 20),
+      );
+      final sub = session.heavyStream.listen((_) {});
+
+      svc.activateHistory();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(
+        svc.currentState.activityFetchStatus,
+        FetchStatus.waitingForConnection,
+      );
+      expect(svc.currentState.activityHistoryError, isNull);
+      expect(
+        t.sent.where((m) => m['type'] == 'handler:history:request'),
+        isEmpty,
+      );
+
+      t.setEstablished(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        t.sent.where((m) => m['type'] == 'handler:history:request'),
+        hasLength(1),
+      );
+      expect(svc.currentState.activityFetchStatus, FetchStatus.fetching);
+
+      await sub.cancel();
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a link that drops after the ask waits instead of failing', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = HandlerService.fromSession(
+        session,
+        historyTimeout: const Duration(milliseconds: 20),
+      );
+      final sub = session.heavyStream.listen((_) {});
+
+      svc.activateHistory();
+      await Future<void>.delayed(Duration.zero);
+      expect(svc.currentState.activityFetchStatus, FetchStatus.fetching);
+
+      // The reply never lands and the link drops before the bound expires:
+      // that is a wait for the reconnect, not an agent that stopped answering.
+      t.setEstablishedQuietly(false);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(
+        svc.currentState.activityFetchStatus,
+        FetchStatus.waitingForConnection,
+      );
+      expect(svc.currentState.activityHistoryError, isNull);
+
+      await sub.cancel();
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a request that never left is named at once, not after the bound',
+        () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = HandlerService.fromSession(
+        session,
+        historyTimeout: const Duration(seconds: 30),
+      );
+      final sub = session.heavyStream.listen((_) {});
+      t.forcedSendOutcome = SendOutcome.failed;
+
+      svc.activateHistory();
+      await Future<void>.delayed(Duration.zero);
+      expect(svc.currentState.activityHistoryError, isNotNull);
+      expect(svc.currentState.activityFetchStatus, FetchStatus.idle);
+
+      await sub.cancel();
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a page landing returns the feed to idle', () async {
+      final t = FakeAgentTransport();
+      final session = await _newSession(t);
+      final svc = HandlerService.fromSession(session);
+      final sub = session.heavyStream.listen((_) {});
+
+      svc.activateHistory();
+      await Future<void>.delayed(Duration.zero);
+      expect(svc.currentState.activityFetchStatus, FetchStatus.fetching);
+      t.emit('handler:history:page', pageJson(requestId: lastRequestId(t)));
+      await Future<void>.delayed(Duration.zero);
+      expect(svc.currentState.activityFetchStatus, FetchStatus.idle);
 
       await sub.cancel();
       await svc.dispose();

@@ -5,9 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/session_entry.dart';
 import '../project/project_session_registry.dart';
 import '../services/sessions_service.dart';
+import '../util/device_id.dart';
+import 'account_agents.dart';
+import 'agent_coordinates.dart';
 import 'agent_transport.dart';
 import 'cached_sessions.dart';
 import 'providers.dart';
+import 'recent_agents.dart';
 import 'seeded_stream.dart';
 import 'value_controller.dart';
 
@@ -292,4 +296,27 @@ void reconcileActiveSession(WidgetRef ref, List<SessionEntry> available) {
   final registrationId = ref.read(selectedRegistrationIdProvider);
   if (registrationId == null) return;
   ref.read(projectSessionProvider(registrationId)).value?.sessionsService.focus(next);
+}
+
+/// The machine to name in a not-sent notice for an action on [entryId]'s
+/// project. A row or sheet can act on a project that is not in focus, often on
+/// another machine, so the focused machine's name would be the wrong one; when
+/// neither the inventory nor the recents know the project's machine this is
+/// null, which the copy reads as "the machine".
+String? sessionActionMachineName(ProviderContainer container, String? entryId) {
+  if (entryId == null) return null;
+  if (entryId == container.read(selectedRegistrationIdProvider)) {
+    return container.read(focusedMachineNameProvider);
+  }
+  // Guarded rather than read outright: either can be unbuilt here, and a
+  // notice must not be what first builds the account inventory.
+  return resolveMachineDisplay(
+    base: baseDeviceUuid(entryId),
+    inventory: container.exists(accountAgentsProvider)
+        ? container.read(accountAgentsProvider).value
+        : null,
+    recents: container.exists(recentAgentsProvider)
+        ? container.read(recentAgentsProvider)
+        : const [],
+  )?.name;
 }

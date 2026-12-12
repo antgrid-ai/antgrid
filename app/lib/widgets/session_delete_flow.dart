@@ -1,23 +1,36 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
-import 'package:antgrid_relay_client/antgrid_relay_client.dart'
-    show remoteCommandOutcomeUnknownMessage;
+import 'package:uuid/uuid.dart';
 
 import '../design/app_toast.dart';
+import '../services/pending_reply.dart' show NotConnectedException;
 import '../services/sessions_service.dart';
+import '../util/detached.dart';
 import 'ab_status_helpers.dart' show sessionRefusalCopy;
 import 'carbon_confirm.dart';
 
-/// Performs one delete attempt. Raises [SessionOperationException] for a typed
-/// refusal — that refusal is the confirm ladder's input, not a failure to
-/// report.
+/// Performs one delete attempt under [requestId]. Raises
+/// [SessionOperationException] for a typed refusal — that refusal is the
+/// confirm ladder's input, not a failure to report — and
+/// [NotConnectedException] for a request that never left.
+///
+/// The bridge answers a repeat of [requestId] from its record of the first
+/// attempt, so a deleter must send it unchanged rather than minting its own.
 typedef SessionDeleter =
-    Future<SessionDeleteAck> Function({bool? force, bool? deleteBranch});
+    Future<SessionDeleteAck> Function({
+      bool? force,
+      bool? deleteBranch,
+      required String requestId,
+    });
 
 /// [outcomeUnknown] means dispatch happened without an application result. The
-/// app neither claims failure nor repeats the mutation; it reports uncertainty
-/// and waits for a fresh user action.
+/// app neither claims failure nor repeats the mutation on its own; it reports
+/// uncertainty and offers Retry, which resends the same request.
 enum SessionDeleteResult { deleted, cancelled, failed, outcomeUnknown }
+
+/// Shown when a delete went out and no answer came back.
+const String sessionDeleteNoAnswerMessage =
+    "The machine didn't answer. The session may already be deleted.";
 
 /// The confirmation dialogs the delete ladder asks, so a surface chooses its
 /// own design system without forking the ladder's copy or branching.
@@ -147,6 +160,11 @@ const SessionDeleteDialogs carbonSessionDeleteDialogs =
 /// [dialogs] picks the design system the questions are asked in; the ladder's
 /// copy and branching are the same for every surface.
 ///
+/// [machine] names the machine in the notice for a delete that never left.
+/// [onRetryDeleted] runs when a Retry offered for an unanswered attempt comes
+/// back deleted, so the caller can finish what a confirmed first attempt would
+/// have — by then this function has long returned.
+///
 /// [context] governs the DIALOGS and TOASTS only, never the outcome. Once the
 /// user has confirmed, the delete runs and its result is reported whether or not
 /// the calling row survived the await — a row rebuilt away mid-dialog is the
@@ -159,9 +177,14 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
   required String sharedBody,
   required SessionDeleter delete,
   bool sharedWorkspace = false,
+  String? machine,
   void Function(bool inFlight)? onInFlight,
+  void Function()? onRetryDeleted,
   SessionDeleteDialogs dialogs = carbonSessionDeleteDialogs,
 }) async {
+  // Read while the caller's context is certainly alive: a Retry offered below
+  // has to work after the row that asked has gone.
+  final toaster = AppToaster.maybeOf(context);
   final (String title, String consequence) = switch (checkoutKind) {
     'main' => ('Delete session?', sharedBody),
     // A member of a shared workspace is detached, not reclaimed: the bridge
@@ -194,19 +217,18 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
   if (!confirmed) return SessionDeleteResult.cancelled;
 
   // Always attempted non-destructively first: the bridge checks both
-  // uncommitted and unpushed work before removing anything.
+  // uncommitted and unpushed work before removing anything. Each rung gets its
+  // own id, minted before its first attempt so a Retry can resend it.
+  final firstId = const Uuid().v4();
+  Future<SessionDeleteAck> first() => delete(requestId: firstId);
   final String blockedBy;
   try {
     onInFlight?.call(true);
-    final ack = await delete();
+    final ack = await first();
     onInFlight?.call(false);
     final result = _resultFor(ack);
-    if (result == SessionDeleteResult.outcomeUnknown && context.mounted) {
-      showAppToast(
-        context,
-        remoteCommandOutcomeUnknownMessage,
-        kind: ToastKind.error,
-      );
+    if (result == SessionDeleteResult.outcomeUnknown) {
+      _offerRetry(toaster, machine, first, onInFlight, onRetryDeleted);
     }
     return result;
   } on SessionOperationException catch (error) {
@@ -217,6 +239,12 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
       return SessionDeleteResult.failed;
     }
     blockedBy = code!;
+  } on NotConnectedException {
+    // Before the catch-all: nothing reached the machine, so there is nothing
+    // to doubt and nothing to retry under this id.
+    onInFlight?.call(false);
+    toaster?.showMessage(sessionNotSentCopy(machine), kind: ToastKind.error);
+    return SessionDeleteResult.failed;
   } catch (_) {
     // A disposed service or a dead transport. A lapsed reply does not land
     // here — it comes back as an ack. Neither a refusal to ask about nor
@@ -252,29 +280,92 @@ Future<SessionDeleteResult> confirmAndDeleteSession({
   );
   if (!choice.confirmed) return SessionDeleteResult.cancelled;
 
-  // Exactly one retry.
+  // Exactly one forced attempt.
+  final forcedId = const Uuid().v4();
+  final deleteBranch = choice.optionSelected;
+  Future<SessionDeleteAck> forced() =>
+      delete(force: true, deleteBranch: deleteBranch, requestId: forcedId);
   try {
     onInFlight?.call(true);
-    final ack = await delete(force: true, deleteBranch: choice.optionSelected);
+    final ack = await forced();
     onInFlight?.call(false);
     final result = _resultFor(ack);
-    if (result == SessionDeleteResult.outcomeUnknown && context.mounted) {
-      showAppToast(
-        context,
-        remoteCommandOutcomeUnknownMessage,
-        kind: ToastKind.error,
-      );
+    if (result == SessionDeleteResult.outcomeUnknown) {
+      _offerRetry(toaster, machine, forced, onInFlight, onRetryDeleted);
     }
     return result;
   } on SessionOperationException catch (error) {
     onInFlight?.call(false);
     if (context.mounted) _report(context, error.errorCode, error.message);
     return SessionDeleteResult.failed;
+  } on NotConnectedException {
+    onInFlight?.call(false);
+    toaster?.showMessage(sessionNotSentCopy(machine), kind: ToastKind.error);
+    return SessionDeleteResult.failed;
   } catch (_) {
     onInFlight?.call(false);
     if (context.mounted) _report(context, null, null);
     return SessionDeleteResult.failed;
   }
+}
+
+/// Says an attempt went unanswered and offers Retry, which resends [attempt]
+/// unchanged — the same id, force and branch choice. A Retry that is refused
+/// does not reopen the confirm ladder: the user asked to repeat what they
+/// already confirmed, and anything further is a fresh delete.
+void _offerRetry(
+  AppToaster? toaster,
+  String? machine,
+  Future<SessionDeleteAck> Function() attempt,
+  void Function(bool inFlight)? onInFlight,
+  void Function()? onDeleted,
+) {
+  if (toaster == null) return;
+  toaster.show(
+    AppToast(
+      title: sessionDeleteNoAnswerMessage,
+      kind: ToastKind.error,
+      actionLabel: 'Retry',
+      onAction: () => detached('SessionDelete', 'retry with the same id', () async {
+        final SessionDeleteAck ack;
+        try {
+          onInFlight?.call(true);
+          ack = await attempt();
+        } on SessionOperationException catch (error) {
+          toaster.showMessage(
+            sessionRefusalCopy(
+              error.errorCode,
+              error.message,
+              'Could not delete the session',
+            ),
+            kind: ToastKind.error,
+          );
+          return;
+        } on NotConnectedException {
+          toaster.showMessage(
+            sessionNotSentCopy(machine),
+            kind: ToastKind.error,
+          );
+          return;
+        } catch (_) {
+          toaster.showMessage(
+            'Could not delete the session',
+            kind: ToastKind.error,
+          );
+          return;
+        } finally {
+          onInFlight?.call(false);
+        }
+        switch (ack) {
+          case SessionDeleteAck.deleted:
+            onDeleted?.call();
+          case SessionDeleteAck.outcomeUnknown:
+            _offerRetry(toaster, machine, attempt, onInFlight, onDeleted);
+        }
+      }),
+    ),
+    duration: const Duration(seconds: 8),
+  );
 }
 
 SessionDeleteResult _resultFor(SessionDeleteAck ack) => switch (ack) {

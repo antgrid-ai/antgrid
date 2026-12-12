@@ -2206,6 +2206,116 @@ void main() {
     }
   });
 
+  group('an unanswered create', () {
+    // The draft's create id is kept across Sends, so the bridge answers a
+    // resend from the first attempt; Retry is that resend.
+    testWidgets('offers Retry, which sends the same draft again', (
+      tester,
+    ) async {
+      var submits = 0;
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(
+            target: _project,
+            detection: Future.value(_installed),
+          ),
+          submit: (ref, {allowActiveSessions = false}) async {
+            submits++;
+            if (submits == 1) {
+              ref
+                  .read(newSessionStartProgressProvider.notifier)
+                  .abort(
+                    NewSessionStartAbortReason.replyTimedOut,
+                    createUnanswered: true,
+                  );
+            }
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('new-session-send-button')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.text(
+          "The machine didn't answer in time. If the desktop app restarted, "
+          "check that project's sessions before retrying.",
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+      expect(submits, 2);
+      await tester.pumpAndSettle(const Duration(seconds: 9));
+    });
+
+    testWidgets('an unanswered start still says to check for the session', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(
+            target: _project,
+            detection: Future.value(_installed),
+          ),
+          submit: (ref, {allowActiveSessions = false}) async {
+            ref
+                .read(newSessionStartProgressProvider.notifier)
+                .abort(NewSessionStartAbortReason.replyTimedOut);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('new-session-send-button')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.text(
+          "The machine didn't answer in time. Check that project's sessions "
+          'before starting another one.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 9));
+    });
+
+    testWidgets('a create that never left says so, with no Retry', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          overrides: _baseOverrides(
+            target: _project,
+            detection: Future.value(_installed),
+          ),
+          submit: (ref, {allowActiveSessions = false}) async {
+            ref
+                .read(newSessionStartProgressProvider.notifier)
+                .abort(
+                  NewSessionStartAbortReason.notSent,
+                  detail: "Not sent — studio isn't connected.",
+                );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('new-session-send-button')));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text("Not sent — studio isn't connected."), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 9));
+    });
+  });
+
   group('start lock', () {
     void begin(
       ProviderContainer container, {

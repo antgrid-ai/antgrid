@@ -17,15 +17,14 @@ class UploadTarget {
   final ProviderContainer container;
   final String projectId;
   final String checkoutId;
-  static int _nextWait = 0;
 
   Future<UploadService> ready({
     Duration timeout = const Duration(seconds: 30),
   }) async {
     final done = Completer<UploadService>();
     StreamSubscription<TransportState>? transportSub;
+    StreamSubscription<bool>? establishedSub;
     ProjectSession? current;
-    final hydrateKey = 'upload-ready-${_nextWait++}';
     void check() {
       if (done.isCompleted) return;
       final state = WidgetsBinding.instance.lifecycleState;
@@ -48,27 +47,18 @@ class UploadTarget {
     );
     final sub = container.listen(projectSessionProvider(projectId), (_, next) {
       unawaited(transportSub?.cancel());
+      unawaited(establishedSub?.cancel());
       transportSub = null;
-      current?.transport.unhydrate(hydrateKey);
+      establishedSub = null;
       current = next.isLoading ? null : next.value;
       if (next.hasError && !next.isLoading) {
         if (!done.isCompleted) done.completeError(next.error!);
         return;
       }
       transportSub = current?.transport.stateChanges.listen((_) => check());
-      final transport = current?.transport;
-      if (transport != null) {
-        unawaited(
-          transport
-              .hydrate(hydrateKey, () {
-                check();
-                return Future<void>.value();
-              })
-              .catchError((Object error, StackTrace stack) {
-                if (!done.isCompleted) done.completeError(error, stack);
-              }),
-        );
-      }
+      establishedSub = current?.transport.establishedChanges.listen(
+        (_) => check(),
+      );
       scheduleMicrotask(check);
     }, fireImmediately: true);
     try {
@@ -81,8 +71,8 @@ class UploadTarget {
     } finally {
       lifecycle.dispose();
       sub.close();
-      current?.transport.unhydrate(hydrateKey);
       await transportSub?.cancel();
+      await establishedSub?.cancel();
     }
   }
 }

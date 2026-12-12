@@ -1,5 +1,9 @@
+import 'dart:async';
+
 import 'package:antgrid_relay_client/antgrid_relay_client.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'package:antgrid/connection/supervisor_state.dart';
 
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/project/project_session.dart';
@@ -442,6 +446,248 @@ void main() {
         pending.complete(7);
         expect(await pending.future, 7);
 
+        await session.close();
+      });
+    });
+
+    group('link signals', () {
+      Future<ProjectSession> build(
+        FakeAgentTransport t, {
+        Stream<SupervisorStatus?>? machineStatus,
+        ProjectSessionMode mode = ProjectSessionMode.local,
+        String projectId = 'p',
+      }) async => ProjectSession(
+        projectId: projectId,
+        transport: t,
+        mode: mode,
+        cachedSessionsStore: await CachedSessionsStore.open(),
+        onClose: t.dispose,
+        machineStatus: machineStatus,
+      );
+
+      test('trySend reports accepted and rewrites a compound projectId', () async {
+        final t = FakeAgentTransport();
+        final session = await build(
+          t,
+          mode: ProjectSessionMode.relay,
+          projectId: '6f05eb01-3b2b-4ffc-8a49-cd58d15c57ac.eec94f238a31d009',
+        );
+
+        final outcome = await session.trySend(
+          createAbMessage('file:read', {
+            'projectId': session.projectId,
+            'path': 'README.md',
+          }),
+        );
+
+        expect(outcome, SendOutcome.accepted);
+        expect(t.sent.last['projectId'], 'eec94f238a31d009');
+        await session.close();
+      });
+
+      test('trySend reports notConnected instead of dropping silently', () async {
+        final t = FakeAgentTransport()..setEstablished(false);
+        final session = await build(t);
+
+        expect(
+          await session.trySend(createAbMessage('file:read', {'path': 'a'})),
+          SendOutcome.notConnected,
+        );
+        expect(t.sent.where((m) => m['type'] == 'file:read'), isEmpty);
+        await session.close();
+      });
+
+      test('trySend on a closed session is notConnected', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+        await session.close();
+
+        expect(
+          await session.trySend(createAbMessage('file:read', {'path': 'a'})),
+          SendOutcome.notConnected,
+        );
+      });
+
+      test('trySendForCheckout stamps a checkout-variable message', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+
+        final outcome = await session.trySendForCheckout(
+          'wt-1',
+          createAbMessage('file:read', {'path': 'a'}),
+        );
+
+        expect(outcome, SendOutcome.accepted);
+        expect(t.sent.last['checkoutId'], 'wt-1');
+        await session.close();
+      });
+
+      test('isUp needs both the session and the transport', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+        expect(session.isUp, isTrue);
+
+        t.setEstablishedQuietly(false);
+        expect(session.isUp, isFalse);
+        t.setEstablishedQuietly(true);
+        expect(session.isUp, isTrue);
+
+        t.emitState(TransportState.disconnected);
+        await Future<void>.delayed(Duration.zero);
+        expect(session.isUp, isFalse);
+        await session.close();
+      });
+
+      test('upChanges is deduplicated across both sources', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+        final seen = <bool>[];
+        final sub = session.upChanges.listen(seen.add);
+
+        t.setEstablishedQuietly(false);
+        await Future<void>.delayed(Duration.zero);
+        // Already down on the transport: the session going down adds nothing.
+        t.emitState(TransportState.disconnected);
+        await Future<void>.delayed(Duration.zero);
+        t.emitState(TransportState.connected);
+        await Future<void>.delayed(Duration.zero);
+        // Session is back but the transport is not established yet.
+        expect(seen, [false]);
+        t.setEstablishedQuietly(true);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(seen, [false, true]);
+        await sub.cancel();
+        await session.close();
+      });
+
+      test('downEvents fires on each transition down and on close', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+        var downs = 0;
+        final sub = session.downEvents.listen((_) => downs++);
+
+        t.emitState(TransportState.disconnected);
+        t.emitState(TransportState.disconnected);
+        await Future<void>.delayed(Duration.zero);
+        expect(downs, 1);
+        t.emitState(TransportState.connected);
+        t.emitState(TransportState.error);
+        await Future<void>.delayed(Duration.zero);
+        expect(downs, 2);
+
+        await session.close();
+        expect(downs, 3, reason: 'close always wakes down-waiters');
+        await sub.cancel();
+      });
+
+      test('downEvents fires on close of an up session', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+        var downs = 0;
+        final sub = session.downEvents.listen((_) => downs++);
+
+        await session.close();
+
+        expect(downs, 1);
+        await sub.cancel();
+      });
+
+      test('awaitUp resolves up at once when up', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+
+        expect(
+          await session.awaitUp(const Duration(seconds: 5)),
+          isA<ConnectUp>(),
+        );
+        await session.close();
+      });
+
+      test('awaitUp resolves up on the next up edge', () async {
+        final t = FakeAgentTransport()..setEstablishedQuietly(false);
+        final session = await build(t);
+
+        final wait = session.awaitUp(const Duration(seconds: 5));
+        await Future<void>.delayed(Duration.zero);
+        t.setEstablishedQuietly(true);
+
+        expect(await wait, isA<ConnectUp>());
+        await session.close();
+      });
+
+      test('awaitUp times out when the machine never comes up', () async {
+        final t = FakeAgentTransport()..setEstablishedQuietly(false);
+        final session = await build(t);
+
+        expect(
+          await session.awaitUp(const Duration(milliseconds: 20)),
+          isA<ConnectTimedOut>(),
+        );
+        await session.close();
+      });
+
+      test('awaitUp returns blocked the moment the supervisor blocks', () async {
+        final t = FakeAgentTransport()..setEstablishedQuietly(false);
+        final status = StreamController<SupervisorStatus?>.broadcast();
+        final session = await build(t, machineStatus: status.stream);
+
+        final wait = session.awaitUp(const Duration(seconds: 5));
+        status.add(const Blocked(BlockReason.licenseExpired));
+
+        final result = await wait;
+        expect(result, isA<ConnectBlocked>());
+        expect((result as ConnectBlocked).reason, BlockReason.licenseExpired);
+        // Already blocked: a later wait returns without waiting.
+        expect(
+          await session.awaitUp(const Duration(seconds: 5)),
+          isA<ConnectBlocked>(),
+        );
+        await session.close();
+        await status.close();
+      });
+
+      test('a block that clears no longer short-circuits the wait', () async {
+        final t = FakeAgentTransport()..setEstablishedQuietly(false);
+        final status = StreamController<SupervisorStatus?>.broadcast();
+        final session = await build(t, machineStatus: status.stream);
+        status.add(const Blocked(BlockReason.handshakeFailing));
+        await Future<void>.delayed(Duration.zero);
+        status.add(const Climbing(ConnRung.coords));
+        await Future<void>.delayed(Duration.zero);
+
+        expect(
+          await session.awaitUp(const Duration(milliseconds: 20)),
+          isA<ConnectTimedOut>(),
+        );
+        await session.close();
+        await status.close();
+      });
+
+      test('awaitUp resolves closed when the session closes', () async {
+        final t = FakeAgentTransport()..setEstablishedQuietly(false);
+        final session = await build(t);
+
+        final wait = session.awaitUp(const Duration(seconds: 5));
+        await Future<void>.delayed(Duration.zero);
+        await session.close();
+
+        expect(await wait, isA<ConnectClosed>());
+      });
+
+      test('newPending armed:false holds its timer until arm', () async {
+        final t = FakeAgentTransport();
+        final session = await build(t);
+
+        final pending = session.newPending<int>(
+          timeout: const Duration(milliseconds: 30),
+          armed: false,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        expect(pending.isCompleted, isFalse);
+
+        pending.arm();
+        await expectLater(pending.future, throwsA(isA<TimeoutException>()));
         await session.close();
       });
     });
