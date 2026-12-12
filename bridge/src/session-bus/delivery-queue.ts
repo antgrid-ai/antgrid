@@ -67,7 +67,9 @@ export const QueuedLineSchema = z.object({
    *  frame the coordinator re-emits must not queue a second copy. */
   id: z.string().min(1).max(300),
   sessionId: z.string().min(1).max(200),
-  kind: DeliveryKindSchema,
+  /** A plain string so a second instance can carry its own kind set; every
+   *  queue checks it against its `kindSchema` on the way in and on load. */
+  kind: z.string(),
   text: z.string().max(MAX_DELIVERY_CHARS),
   queuedAt: z.number(),
   /** When this line was last handed to the adapter, on a session whose agent
@@ -97,7 +99,7 @@ export function emptyDeliveries(): DeliveryQueueState {
  *  to the enum without being added HERE is treated as load-bearing instead, and
  *  the eviction below then drops the oldest line outright — possibly another
  *  session's. The enum forces a type edit; this Set does not. */
-const EVICTABLE_KINDS: ReadonlySet<DeliveryKind> = new Set<DeliveryKind>(["notify", "reply"]);
+const EVICTABLE_KINDS: ReadonlySet<string> = new Set<string>(["notify", "reply"]);
 
 /** Append, or return the state unchanged when the id is already queued. The
  *  no-op is what makes a redelivered transition — the outbox retries until
@@ -171,6 +173,11 @@ function asUnsubmitted(s: DeliveryQueueState): DeliveryQueueState {
   };
 }
 
+/** The default admission: append under the bus's project-wide cap. */
+function admitBusLine(s: DeliveryQueueState, line: QueuedLine): { ok: true; next: DeliveryQueueState } {
+  return { ok: true, next: enqueueLine(s, line) };
+}
+
 export function saveDeliveries(abDir: string, projectId: string, s: DeliveryQueueState): void {
   withBusDb(
     abDir,
@@ -193,7 +200,23 @@ export interface DeliveryQueueDeps {
    *  head. See {@link BusInjectOutcome} for why the other two differ. */
   inject: (line: QueuedLine) => BusInjectOutcome;
   now?: () => number;
+  /** Every field below defaults to the session bus's own behaviour, so a second
+   *  instance differs only in what it passes. */
+  load?: () => DeliveryQueueState;
+  save?: (s: DeliveryQueueState) => void;
+  kindSchema?: z.ZodType<string>;
+  admit?: (
+    s: DeliveryQueueState,
+    line: QueuedLine,
+  ) => { ok: true; next: DeliveryQueueState } | { ok: false; code: "QUEUE_FULL" };
+  confirmTimeoutMs?: number;
+  /** Infinity means the line is never dropped for attempts. */
+  maxAttempts?: (line: QueuedLine) => number;
+  /** Called when a line is dropped for exhausting its attempts. */
+  onDrop?: (line: QueuedLine) => void;
 }
+
+export type QueueResult = { ok: true } | { ok: false; code: "QUEUE_FULL" | "BAD_KIND" };
 
 /**
  * The queue plus its disk copy and its drain.
@@ -204,6 +227,8 @@ export interface DeliveryQueueDeps {
 export class SessionBusDeliveryQueue {
   private state: DeliveryQueueState;
   private readonly now: () => number;
+  private readonly kindSchema: z.ZodType<string>;
+  private readonly confirmTimeoutMs: number;
   /** Injecting can reach the terminal, which can move the work status, which
    *  re-enters `commitWork`. Draining from inside a drain would submit the same
    *  head line twice before the first return removed it. */
@@ -216,7 +241,15 @@ export class SessionBusDeliveryQueue {
 
   constructor(private readonly deps: DeliveryQueueDeps) {
     this.now = deps.now ?? Date.now;
-    this.state = asUnsubmitted(loadDeliveries(deps.abDir, deps.projectId));
+    this.kindSchema = deps.kindSchema ?? DeliveryKindSchema;
+    this.confirmTimeoutMs = deps.confirmTimeoutMs ?? CONFIRM_TIMEOUT_MS;
+    const loaded = deps.load ? deps.load() : loadDeliveries(deps.abDir, deps.projectId);
+    const lines = loaded.lines.filter((l) => {
+      if (this.kindSchema.safeParse(l.kind).success) return true;
+      log.warn({ kind: l.kind }, "bus queue: skipped a persisted line of an unknown kind");
+      return false;
+    });
+    this.state = asUnsubmitted(lines.length === loaded.lines.length ? loaded : { lines });
   }
 
   /** What is currently held, for tests and for a caller reporting queue depth. */
@@ -232,12 +265,21 @@ export class SessionBusDeliveryQueue {
    * line, which the wrapper makes obvious and the agent can absorb, where
    * persisting after would cost the wake outright.
    */
-  queue(line: Omit<QueuedLine, "queuedAt">): void {
+  queue(line: Omit<QueuedLine, "queuedAt">): QueueResult {
+    if (!this.kindSchema.safeParse(line.kind).success) {
+      log.warn({ kind: line.kind, sessionId: line.sessionId }, "bus queue: refused a line of a kind this queue does not carry");
+      return { ok: false, code: "BAD_KIND" };
+    }
     // AHEAD of the dedup short-circuit below: an arrival that produced no queue
     // row is otherwise indistinguishable from one that never reached this
     // module.
     const key = lineKey(line.text);
-    const next = enqueueLine(this.state, { ...line, queuedAt: this.now() });
+    const admitted = (this.deps.admit ?? admitBusLine)(this.state, { ...line, queuedAt: this.now() });
+    if (!admitted.ok) {
+      log.warn({ id: line.id, sessionId: line.sessionId, kind: line.kind }, "bus queue: refused, queue full");
+      return admitted;
+    }
+    const next = admitted.next;
     if (next === this.state) {
       log.debug({ ...key, id: line.id, sessionId: line.sessionId, kind: line.kind }, "bus queue: already held, not queued again");
     } else {
@@ -248,6 +290,7 @@ export class SessionBusDeliveryQueue {
     // was submitted and never confirmed, and a redelivery is a chance to notice
     // that — the outbox retrying is often the only event this session gets.
     this.drain(line.sessionId);
+    return { ok: true };
   }
 
   /**
@@ -269,16 +312,21 @@ export class SessionBusDeliveryQueue {
     const key = lineKey(line.text);
     if (line.sentAt !== undefined) {
       const waitedMs = this.now() - line.sentAt;
-      if (waitedMs < CONFIRM_TIMEOUT_MS) {
+      if (waitedMs < this.confirmTimeoutMs) {
         log.debug({ ...key, id: line.id, sessionId, waitedMs }, "bus drain: skipped, the last submit has not opened its turn yet");
         return;
       }
-      if ((line.attempts ?? 0) >= MAX_SUBMIT_ATTEMPTS) {
+      if ((line.attempts ?? 0) >= (this.deps.maxAttempts?.(line) ?? MAX_SUBMIT_ATTEMPTS)) {
         // Dropped rather than retried forever: a line the agent never acts on
         // blocks every later arrival for this session, and re-injecting it
         // appends another copy behind the ones already sitting in the composer.
         log.warn({ ...key, id: line.id, sessionId, attempts: line.attempts }, "bus drain: dropped, submitted to no effect");
         this.commit(removeLine(this.state, line.id));
+        try {
+          this.deps.onDrop?.(line);
+        } catch (err) {
+          log.warn("bus queue: drop callback failed: %s", errorName(err));
+        }
         // The drop opens no turn and clears no block, so it produces none of the
         // edges that re-enter this drain. Without the re-entry the line behind it
         // waits for an unrelated event on a session that is already idle.
@@ -362,7 +410,7 @@ export class SessionBusDeliveryQueue {
     const timer = setTimeout(() => {
       this.confirmTimers.delete(sessionId);
       this.drain(sessionId);
-    }, CONFIRM_TIMEOUT_MS);
+    }, this.confirmTimeoutMs);
     timer.unref?.();
     this.confirmTimers.set(sessionId, timer);
   }
@@ -379,7 +427,8 @@ export class SessionBusDeliveryQueue {
       this.confirmTimers.delete(sessionId);
     }
     try {
-      saveDeliveries(this.deps.abDir, this.deps.projectId, next);
+      if (this.deps.save) this.deps.save(next);
+      else saveDeliveries(this.deps.abDir, this.deps.projectId, next);
     } catch (err) {
       // In memory the queue is still correct, and losing the file costs a
       // redelivery the sender's outbox already retries. Throwing here would

@@ -33,5 +33,6 @@ export function buildAgentCatalog(runtime: AgentRuntime = agentRuntime): AgentDe
       chat: spec.approvalPolicies.bypass?.chat ? ["default", "bypass"] : ["default"],
     },
     approvalPolicyRisk: spec.approvalPolicies.bypass?.risk,
+    leadCapable: false,
   }));
 }

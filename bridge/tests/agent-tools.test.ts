@@ -53,6 +53,7 @@ test("buildAgentCatalog describes the whole registry in declaration order", () =
     handler: { terminal: true, chat: true },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default", "bypass"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
   });
   // The agent the PATH probe can find but the Handler can never observe — the
   // distinction the descriptor exists to carry. Judge-capable and unobservable
@@ -67,6 +68,7 @@ test("buildAgentCatalog describes the whole registry in declaration order", () =
     handler: { terminal: false, chat: false },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
   });
   // Detectable and nameable, but not a judge: cursor-agent declares no headless
   // argv VERIFIED at any reach. The one it used to carry was written from its
@@ -81,6 +83,7 @@ test("buildAgentCatalog describes the whole registry in declaration order", () =
     handler: { terminal: false, chat: false },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
   });
   // The same verdict reached the other way: no headless block at all.
   expect(byKey["kimi"]).toEqual({
@@ -91,6 +94,7 @@ test("buildAgentCatalog describes the whole registry in declaration order", () =
     handler: { terminal: false, chat: false },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
   });
   expect(byKey["opencode"].handler).toEqual({ terminal: true, chat: true });
 });

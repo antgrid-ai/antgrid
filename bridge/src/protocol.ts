@@ -4,6 +4,7 @@ import * as agentPayloads from "antgrid-agents/payloads";
 import { z } from "zod";
 import { MemoryRequestRecordSchema, MemoryResultSchema } from "antgrid-memory";
 import { AbConfigSchema } from "./config";
+import { LeadActionSchema, LeadNoticeSchema, LeadStateWireSchema } from "./lead/contracts";
 import { KNOWN_TIERS } from "./entitlement";
 import {
   ARTIFACT_CHUNK_B64_MAX,
@@ -711,6 +712,9 @@ const AgentDescriptorSchema = z.object({
     chat: z.array(z.enum(["default", "bypass"])),
   }),
   approvalPolicyRisk: z.enum(["bypasses-approvals", "bypasses-approvals-and-sandbox"]).optional(),
+  // Always emitted by a bridge that knows the Lead; false for every tool while the Lead is off.
+  leadCapable: z.boolean(),
+  leadUnavailable: z.enum(["not_yet", "no_read_only"]).optional(),
 });
 export type AgentDescriptor = z.infer<typeof AgentDescriptorSchema>;
 
@@ -1948,6 +1952,10 @@ const SessionEntrySchema = z.object({
     startedAt: z.number(),
     finishedAt: z.number().optional(),
   }).optional(),
+  // Lead linkage. The wire schema is strict; the fail-closed read of a damaged
+  // value is on the persisted entry (session-manager.ts).
+  role: z.enum(["lead", "unreadable"]).optional(),
+  leadTaskId: z.string().min(1).max(64).optional(),
 });
 
 const SessionListMessage = BaseMessage.extend({
@@ -2666,9 +2674,42 @@ const MemoryResultMessage = BaseMessage.extend({
   error: z.object({ code: z.string(), message: z.string() }).optional(),
 });
 
+const LeadRequestMessage = BaseMessage.extend({
+  type: z.literal("lead:request"),
+  requestId: z.string().min(1).max(100),
+  action: LeadActionSchema,
+});
+
+const LeadResultMessage = BaseMessage.extend({
+  type: z.literal("lead:result"),
+  requestId: z.string(),
+  ok: z.boolean(),
+  result: z.record(z.string(), z.unknown()).optional(),
+  // `detail` is LeadRefusal.detail, for example ALREADY_ANSWERED { state }.
+  error: z.object({ code: z.string(), message: z.string(), detail: z.record(z.string(), z.unknown()).optional() }).optional(),
+});
+
+const LeadStateMessage = BaseMessage.extend({
+  type: z.literal("lead:state"),
+  ...LeadStateWireSchema.shape,
+});
+
+const LeadNoticeMessage = BaseMessage.extend({
+  type: z.literal("lead:notice"),
+  projectId: z.string(),
+  notice: LeadNoticeSchema,
+});
+
+/** `parseMessageFast` checks only the type, so the handler re-parses the action with this. */
+export const LeadRequestWire = LeadRequestMessage.pick({ requestId: true, action: true });
+
 export const AbMessageSchema = z.discriminatedUnion("type", [
   MemoryRequestMessage,
   MemoryResultMessage,
+  LeadRequestMessage,
+  LeadResultMessage,
+  LeadStateMessage,
+  LeadNoticeMessage,
   ...clipboardMessages,
   AgentHelloMessage,
   PortDetectedMessage,
@@ -2979,6 +3020,10 @@ export type PreviewUrlEntry = z.infer<typeof PreviewUrlEntrySchema>;
 export type RpcRequest = z.infer<typeof RequestMessage>;
 export type MemoryRequest = z.infer<typeof MemoryRequestMessage>;
 export type MemoryResult = z.infer<typeof MemoryResultMessage>;
+export type LeadRequest = z.infer<typeof LeadRequestMessage>;
+export type LeadResult = z.infer<typeof LeadResultMessage>;
+export type LeadStateFrame = z.infer<typeof LeadStateMessage>;
+export type LeadNoticeFrame = z.infer<typeof LeadNoticeMessage>;
 export type RpcResponse = z.infer<typeof ResponseMessage>;
 export type AgentItem = z.infer<typeof AgentItemSchema>;
 export type AgentError = z.infer<typeof AgentErrorSchema>;
@@ -3170,6 +3215,7 @@ export function parseMessage(raw: string): AbMessage | null {
  */
 const KNOWN_TYPES = new Set<string>([
   "memory:request", "memory:result",
+  "lead:request", "lead:result", "lead:state", "lead:notice",
   ...CLIPBOARD_MESSAGE_TYPES,
   "terminal:output", "terminal:input", "terminal:started", "terminal:exited", "terminal:notification", "terminal:bell",
   "terminal:start", "terminal:stop", "terminal:forget", "terminal:resize", "terminal:size", "agent:status",

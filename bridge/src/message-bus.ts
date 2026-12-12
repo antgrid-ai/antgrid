@@ -69,6 +69,8 @@ const REPLAY_TYPES: ReadonlySet<string> = new Set([
   // replay after a restart/reconnect — without this, an escalation raised
   // while the app was away is invisible until the next live emit.
   "handler:status",
+  // Latest-wins Lead state, so a reconnecting client sees the current tasks without waiting for a change.
+  "lead:state",
 ]);
 
 /** The checkout-scoped slice of [REPLAY_TYPES] — the frames `replayKey` keys by

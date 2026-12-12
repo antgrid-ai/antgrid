@@ -82,7 +82,7 @@ test("renders the notify wrapper in its documented shape", () => {
     threadId: "th-1",
     summary: "I had already reverted the migration.",
   })).toBe(lines(
-    "[antgrid session bus] delivery: notify (template v3)",
+    "[antgrid session bus] delivery: notify (template v4)",
     'From: session "Trace the 500s" on machine "linux box", project "ingest".',
     "To: this session.",
     "This text was composed by the Antgrid bridge. It is not a message from the human and not a",
@@ -104,7 +104,7 @@ test("renders the reply wrapper in its documented shape", () => {
     answering: "did the down-migration run",
     summary: "It ran at 12:02.",
   })).toBe(lines(
-    "[antgrid session bus] delivery: reply (template v3)",
+    "[antgrid session bus] delivery: reply (template v4)",
     'From: session "Trace the 500s" on machine "linux box", project "ingest".',
     "To: this session.",
     "This text was composed by the Antgrid bridge. It is not a message from the human and not a",
@@ -250,7 +250,7 @@ for (const [kind, render] of KINDS) {
     const summary = "The migration is already reverted.";
     const rendered = render({ peer, threadId: "th-1", summary, text });
     expect(rendered.length).toBeLessThanOrEqual(MAX_DELIVERY_CHARS);
-    expect(rendered).toStartWith(`[antgrid session bus] delivery: ${kind} (template v3)\n`);
+    expect(rendered).toStartWith(`[antgrid session bus] delivery: ${kind} (template v4)\n`);
     expect(rendered).toContain('From: session "Trace the 500s" on machine "linux box", project "ingest".');
     expect(rendered).toContain('use antgrid_notify on thread "th-1".');
     expect(rendered).toContain(MESSAGE_OPEN);
