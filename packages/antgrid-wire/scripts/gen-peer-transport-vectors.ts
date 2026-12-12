@@ -24,6 +24,7 @@ import {
   STREAM_MAX_BIDI_STREAMS_PER_CONNECTION,
   STREAM_MAX_PENDING_OPENS_PER_PEER,
   STREAM_MAX_PROJECTS_PER_PEER,
+  STREAM_MAX_RPC_STREAMS_PER_PEER,
   STREAM_MAX_TERMINAL_ATTACHMENTS_PER_PEER,
   STREAM_MAX_TUNNEL_STREAMS_PER_PEER,
   STREAM_MAX_UPLOAD_STREAMS_PER_PEER,
@@ -31,6 +32,8 @@ import {
   STREAM_OPEN_MAX_ID_LENGTH,
   STREAM_PROJECT_APP_RECORD_MAX_BYTES,
   STREAM_PROJECT_BRIDGE_RECORD_MAX_BYTES,
+  STREAM_RPC_APP_RECORD_MAX_BYTES,
+  STREAM_RPC_BRIDGE_RECORD_MAX_BYTES,
   STREAM_TERMINAL_APP_RECORD_MAX_BYTES,
   STREAM_TERMINAL_BRIDGE_RECORD_MAX_BYTES,
   STREAM_UPLOAD_BRIDGE_RECORD_MAX_BYTES,
@@ -51,6 +54,7 @@ function expectedLabel(open: StreamOpen): { kind: string; id: string } {
     case "terminal": return { kind: open.kind, id: open.requestId };
     case "tunnel-tcp": return { kind: open.kind, id: open.connId };
     case "upload": return { kind: open.kind, id: open.requestId };
+    case "rpc": return { kind: open.kind, id: open.requestId };
   }
 }
 
@@ -176,6 +180,10 @@ function buildStreamOpenVectors() {
         size: 0,
       },
     },
+    {
+      name: "rpc",
+      json: { kind: "rpc", projectId: "proj-1", requestId: "rpc-1" },
+    },
   ].map((sample) => {
     // Fails loudly at generation time if a sample and the schema drift,
     // rather than shipping a fixture neither language can actually parse.
@@ -235,6 +243,9 @@ function buildStreamOpenVectors() {
     { name: "upload-null-mime", json: { kind: "upload", projectId: "proj-1", requestId: "req-1", fileName: "a", size: 1, mimeType: null } },
     { name: "upload-empty-checkout", json: { kind: "upload", projectId: "proj-1", checkoutId: "", requestId: "req-1", fileName: "a", size: 1 } },
     { name: "upload-extra-field", json: { kind: "upload", projectId: "proj-1", requestId: "req-1", fileName: "a", size: 1, uploadId: "u" } },
+    { name: "rpc-missing-request", json: { kind: "rpc", projectId: "proj-1" } },
+    { name: "rpc-with-checkout", json: { kind: "rpc", projectId: "proj-1", checkoutId: "chk-1", requestId: "rpc-1" } },
+    { name: "rpc-overlong-id", json: { kind: "rpc", projectId: "proj-1", requestId: overlongId } },
   ].map((sample) => {
     if (StreamOpen.safeParse(sample.json).success) {
       throw new Error(`rejected open vector ${sample.name} parses`);
@@ -263,6 +274,7 @@ function buildStreamOpenVectors() {
     terminal: "terminal",
     "tunnel-tcp": "tunnel-tcp",
     upload: "upload",
+    rpc: "rpc",
   };
   const labels = Object.entries(labelSampleByKind).map(([kind, sampleName]) => {
     const sample = opens.find((o) => o.name === sampleName);
@@ -282,6 +294,7 @@ function buildStreamOpenVectors() {
       maxTunnelStreamsPerPeer: STREAM_MAX_TUNNEL_STREAMS_PER_PEER,
       maxPendingOpensPerPeer: STREAM_MAX_PENDING_OPENS_PER_PEER,
       maxUploadStreamsPerPeer: STREAM_MAX_UPLOAD_STREAMS_PER_PEER,
+      maxRpcStreamsPerPeer: STREAM_MAX_RPC_STREAMS_PER_PEER,
     },
     projectRecords: {
       appMaxRecordBytes: STREAM_PROJECT_APP_RECORD_MAX_BYTES,
@@ -299,6 +312,10 @@ function buildStreamOpenVectors() {
     },
     tunnelRecords: {
       maxRecordBytes: STREAM_TUNNEL_TCP_RECORD_MAX_BYTES,
+    },
+    rpcRecords: {
+      appMaxRecordBytes: STREAM_RPC_APP_RECORD_MAX_BYTES,
+      bridgeMaxRecordBytes: STREAM_RPC_BRIDGE_RECORD_MAX_BYTES,
     },
     opens,
     refusals,

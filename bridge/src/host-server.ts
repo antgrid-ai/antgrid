@@ -26,7 +26,8 @@ import { MessageBus, type Channel } from "./message-bus";
 import { dispatchRpc } from "./rpc/methods";
 import { snapshotAsksFor } from "./rpc/state-snapshot";
 import { joinRelayWsPath } from "./relay-url";
-import { AbMessageSchema, BusMessageBodySchema, createMessage } from "./protocol";
+import { AbMessageSchema, BusMessageBodySchema, createMessage, readIdempotencyKey } from "./protocol";
+import { IdempotencyCache } from "./idempotency-cache";
 import { armBodyCapture, armRemoteIngest } from "./netwatch";
 import { armContextCapture, armPromptCapture, isContextCaptureArmed, isPromptCaptureArmed } from "./modelwatch";
 import { mintUiTicket, TICKET_TTL_MS } from "./netwatch-ui-session";
@@ -34,7 +35,7 @@ import { detectAvailableTools, type DetectOptions } from "./tool-detector";
 import { isChatCapableTool } from "./agent-runtime";
 import { setMemoryLaunchGate } from "./agent-host";
 import { buildAgentCatalog } from "./agent-catalog";
-import type { AbMessage, ProjectAdvertEntry, RpcRequest, SessionEntry } from "./protocol";
+import type { AbMessage, ProjectAdvertEntry, RpcRequest, RpcResponse, SessionEntry } from "./protocol";
 import { z } from "zod";
 import { SessionManager } from "./session-manager";
 import { withTimeout } from "./with-timeout";
@@ -127,6 +128,13 @@ const GitRemoteStateParams = z.object({
   projectId: z.string(),
   branch: z.string().min(1),
 });
+
+/** A remembered reply answering a retry: the retry correlates by its own
+ *  requestId, and a fresh id keeps the replay distinct from the original frame. */
+function restampResponse(stored: RpcResponse, requestId: string): RpcResponse {
+  const { id: _id, timestamp: _timestamp, type: _type, ...payload } = stored;
+  return createMessage("response", { ...payload, requestId });
+}
 
 /** `detail` is the raw git stderr behind an `unreachable` verdict — the only
  *  record of WHY the advisory went quiet (offline, auth, timeout). The app
@@ -444,6 +452,11 @@ export class HostServer {
   // across exactly this window; with no core there is nowhere to put that, so
   // the host holds it instead.
   private readonly coldDeletes = new Map<string, Promise<unknown>>();
+  // Successful keyed control-plane deletes, so a phone retrying one whose
+  // answer was lost learns it succeeded instead of deleting again (or being
+  // told WORKTREE_DELETE_IN_PROGRESS by its own first attempt). Host-level:
+  // the cold path never reaches a core that could hold it.
+  private readonly controlPlaneReplies = new IdempotencyCache<RpcResponse>();
   private nowCounter = 0; // monotonic stand-in for focus ordering
   private remoteRuntime: RemoteRuntime | null = null;
   // In-flight build of the machine OAuth runtime. Concurrent first-remote-opens
@@ -2140,40 +2153,73 @@ export class HostServer {
    *  delete. A WARM core (promoted/open) is delegated to its live
    *  SessionManager so in-memory state and sessions.json stay consistent; a
    *  STOPPED project is mutated on disk via SessionManager.deletePersisted. Never
-   *  warms a stopped core just to delete. */
-  async handleSessionsDeleteRpc(req: RpcRequest): Promise<AbMessage> {
-    const parsed = SessionsDeleteParams.safeParse(req.params ?? {});
-    if (!parsed.success) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "E_BAD_PARAMS", message: parsed.error.issues.map((i) => i.message).join("; ") },
-      });
+   *  warms a stopped core just to delete.
+   *
+   *  With an `idempotencyKey`, a success is remembered and a retry is answered
+   *  from it (re-stamped with the retry's requestId) instead of deleting again.
+   *  The gates run first on every attempt, so a replay never outlives the
+   *  machine switch or the catalog entry that allowed the original. */
+  async handleSessionsDeleteRpc(req: RpcRequest): Promise<RpcResponse> {
+    const gate = this.gateSessionsDelete(req);
+    if (!gate.ok) return gate.refusal;
+    const key = readIdempotencyKey(req);
+    if (key === undefined) return this.runSessionsDelete(req, gate.params);
+
+    // Every param that changes what gets deleted is in the key: a retry that
+    // escalates the confirm ladder (force, deleteBranch) is a different action
+    // and must run, not be answered with the rung below's reply.
+    const { projectId, sessionId, force, removeCheckout, deleteBranch } = gate.params;
+    const cacheKey = [projectId, sessionId, force === true, removeCheckout === true, deleteBranch === true, key].join("\0");
+    const claim = this.controlPlaneReplies.claim(cacheKey);
+    if (claim.state === "done") return restampResponse(claim.reply, req.requestId);
+    if (claim.state === "inflight") {
+      const reply = await claim.reply;
+      // The leader cached nothing (it was refused or failed), so this attempt
+      // is its own action: gated and claimed afresh.
+      if (!reply) return this.handleSessionsDeleteRpc(req);
+      // The wait can span a switch flip or a forgotten project; a joiner is a
+      // replay too and must be refused exactly as a done hit would be.
+      const regate = this.gateSessionsDelete(req);
+      return regate.ok ? restampResponse(reply, req.requestId) : regate.refusal;
     }
-    const { projectId, sessionId, force, removeCheckout, deleteBranch } = parsed.data;
+    try {
+      const res = await this.runSessionsDelete(req, gate.params);
+      // Only a success is cached. A refusal (WORKTREE_DIRTY, ...) or a failure
+      // must reach the retry fresh, or the confirm ladder and a transient
+      // DELETE_FAILED would be replayed for ten minutes.
+      if (res.ok) claim.settle(res);
+      return res;
+    } finally {
+      // A no-op after settle; frees the key if the run was refused or threw.
+      claim.release();
+    }
+  }
+
+  private gateSessionsDelete(
+    req: RpcRequest,
+  ): { ok: true; params: z.infer<typeof SessionsDeleteParams> } | { ok: false; refusal: RpcResponse } {
+    const refuse = (code: string, message: string) =>
+      ({ ok: false, refusal: createMessage("response", { requestId: req.requestId, ok: false, error: { code, message } }) }) as const;
+    const parsed = SessionsDeleteParams.safeParse(req.params ?? {});
+    if (!parsed.success) return refuse("E_BAD_PARAMS", parsed.error.issues.map((i) => i.message).join("; "));
+    const { projectId } = parsed.data;
     // SECURITY: shape check only (no separators / dot dirs / hidden names) —
     // the catalog lookup below is what confines it to a real project.
-    if (!isSafeProjectId(projectId)) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "E_BAD_PARAMS", message: "invalid projectId" },
-      });
-    }
-    if (!this.remoteAccessPolicy.isEnabled()) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "NOT_ALLOWED", message: "mobile access is disabled on this machine" },
-      });
-    }
+    if (!isSafeProjectId(projectId)) return refuse("E_BAD_PARAMS", "invalid projectId");
+    if (!this.remoteAccessPolicy.isEnabled()) return refuse("NOT_ALLOWED", "mobile access is disabled on this machine");
     // SECURITY: load-bearing, and more so here than on the read path — this verb
     // DELETES. The machine switch says whether any project is reachable; only
     // the seen catalog says which ids exist, so without this an unknown
     // separator-free id would mutate `agents/<anything>/sessions.json`.
-    if (!this.seenProjects.has(projectId)) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "UNKNOWN_PROJECT", message: "no such project on this machine" },
-      });
-    }
+    if (!this.seenProjects.has(projectId)) return refuse("UNKNOWN_PROJECT", "no such project on this machine");
+    return { ok: true, params: parsed.data };
+  }
+
+  /** The delete itself; callers must have passed `gateSessionsDelete`. */
+  private async runSessionsDelete(
+    req: RpcRequest,
+    { projectId, sessionId, force, removeCheckout, deleteBranch }: z.infer<typeof SessionsDeleteParams>,
+  ): Promise<RpcResponse> {
     const entry = this.cores.get(projectId);
     let deleted: boolean;
     // BOTH branches sit inside the try: an isolated session refuses deletion

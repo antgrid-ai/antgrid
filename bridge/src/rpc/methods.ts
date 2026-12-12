@@ -13,6 +13,12 @@ const METHODS: Record<string, MethodDef> = {
     paramsSchema: StateSnapshotParams,
     handler: stateSnapshotHandler as MethodDef["handler"],
   },
+  // Reads no state: an answer proves only that the stream it rode carries
+  // requests end to end, which is all a client suspecting a wedged stream asks.
+  "stream.ping": {
+    paramsSchema: z.object({}),
+    handler: () => ({}),
+  },
 };
 
 /** Test seam — register an ad-hoc method. Do not use from production code. */

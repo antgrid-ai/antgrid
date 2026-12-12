@@ -59,8 +59,8 @@ stop codes (`STREAM_STOP_REFUSED`, `STREAM_RESET_OPEN_TIMEOUT`, `STREAM_RESET_RE
 stream never costs the connection; only an unauthorized peer or a first-stream protocol violation does.
 
 The handler table registers `{kind:"terminal"}` (§1b), `{kind:"tunnel-tcp"}`
-(§1c), `{kind:"project"}` (§1d — this is what replaces the session stream's old `{s,m}` mux entirely), and
-`{kind:"upload"}` (§1e); a well-formed kind with no registered handler is refused `NOT_ALLOWED`. The
+(§1c), `{kind:"project"}` (§1d — this is what replaces the session stream's old `{s,m}` mux entirely),
+`{kind:"upload"}` (§1e) and `{kind:"rpc"}` (§1f); a well-formed kind with no registered handler is refused `NOT_ALLOWED`. The
 QUIC-level cap (`STREAM_MAX_BIDI_STREAMS_PER_CONNECTION`) is set
 once per connection via `setMaxConcurrentBiStreams`, synchronously after the ALPN check. All caps are
 defined once in `packages/antgrid-wire/src/stream-open.ts` and hand-mirrored in
@@ -70,14 +70,14 @@ defined once in `packages/antgrid-wire/src/stream-open.ts` and hand-mirrored in
 
 A terminal attachment (§1a's `{kind:"terminal", projectId, checkoutId?, requestId}`) gets its own stream
 once admitted by `TerminalStreamRegistry` (`bridge/src/peer/terminal-streams.ts`), plugged into
-`PeerStreamAcceptor` as `handlerFor("terminal")`. Terminal, tunnel and upload streams share one admission
+`PeerStreamAcceptor` as `handlerFor("terminal")`. Terminal, tunnel, upload and rpc streams share one admission
 path, `ScopedStreamRegistry` (`bridge/src/peer/stream-dispatch.ts`), in this order, synchronous and before
 any read: the kind's per-peer cap (`CAP_EXCEEDED`); the kind's own open-frame check (terminal: a uuid
 `requestId`, `INVALID`); `isSafeProjectId` (`NOT_ALLOWED`); the project catalogued (`NOT_ALLOWED`); a live
 entry for the project (`ProjectStreamRegistry.projectBinding`, `NOT_READY`) — a lookup only; a stream open
 never opens or promotes a core; that peer holding the project's stream open (`NOT_ALLOWED`); the project's
 own `refusalFor`, masked to `NOT_ALLOWED`; a duplicate (peer, kind, id) (`INVALID`); and the kind's own
-server being available (tunnel, upload: `NOT_ALLOWED`). Past admission, refusal reuses §1a's in-band
+server being available (tunnel, upload, rpc: `NOT_ALLOWED`). Past admission, refusal reuses §1a's in-band
 `stream:refused` codes; a `NOT_READY` here means the project has no live mux entry yet, not that the open
 frame was malformed.
 
@@ -179,7 +179,7 @@ session stream (§1a) is left carrying only the machine control plane: the hello
 `session:ping` and its `session:pong`, and machine-scoped verbs such as `agent:projects`, `stream-ready`
 and `control:result`. Admitted
 and routed by `ProjectStreamRegistry` (`bridge/src/project-streams.ts`), plugged into `PeerStreamAcceptor`
-as `handlers.project`, and exposed to the terminal, tunnel and upload registries as
+as `handlers.project`, and exposed to the terminal, tunnel, upload and rpc registries as
 `projectBinding` — a lookup only; none of their opens ever opens or promotes a core.
 
 **Admission order**, synchronous and before any read: a per-peer cap (`STREAM_MAX_PROJECTS_PER_PEER`,
@@ -266,6 +266,60 @@ its own `upload` stream (above) instead. `FileUploadManager.copyLocal` stats `so
 `INVALID_SOURCE` if it is not an absolute path to a readable file, `TOO_LARGE` past the same cap a streamed
 upload enforces — then copies it through the same staging directory and finalizer a streamed upload uses.
 
+## 1f. RPC streams
+
+A `request` (§4's request/response pair, `bridge/src/protocol.ts`) may ride its own stream instead of
+the project stream, so one slow answer never queues behind another project's bulk traffic or a
+large reply. The open frame is `{kind:"rpc", projectId, requestId}`: no `checkoutId`, because a
+request names its own checkout in its params, exactly as it does on the project stream. Admitted by
+`RpcStreamRegistry` (`bridge/src/peer/rpc-streams.ts`), plugged into `PeerStreamAcceptor` as
+`handlers.rpc`, and exposed to it via `ProjectStreamRegistry.projectBinding` (`RpcProjectBinding`):
+a lookup only, like §1b-§1e; an rpc open never opens or promotes a core.
+
+**Admission order.** §1b's shared project-scoped steps, synchronous and before any read
+(`STREAM_MAX_RPC_STREAMS_PER_PEER`; the last step is the project declaring an `RpcStreamServer` at
+all, else `NOT_ALLOWED`). An app that holds no stream for the project is refused `NOT_ALLOWED` "open
+the project stream first": an rpc stream is an addition to a bound project, never a way in.
+
+**Record flow.** The app writes the open frame, then exactly one `request` record whose `requestId`
+equals the open's, then FINs its send half without waiting for an acknowledgement. The bridge reads
+that one record under the same 5s deadline as an open frame and answers with exactly one of:
+
+- `stream:refused` then FIN (§1a's in-band refusal);
+- one `response` record (`ok` or an application error, the same body the project stream would carry)
+  then FIN;
+- a bare FIN with no record: the core gated the request (remote access off), or answered it after its
+  `deadlineMs`, so nobody is waiting for it.
+
+Past admission, the request is decoded with the full Zod schema; one that is not a `request`, or names
+a different `requestId`, is refused `INVALID` and never executed. The peer is then re-checked
+(`stillAuthorized`, then the project's `refusalFor`): the read can land up to 5s after admission, and a
+peer refused in between gets a correlated `ok:false` response instead of a run. The request dispatches
+through `RpcStreamServer.handle`, the same core entry the project stream's request arm reaches, so the
+remote-access gate (`remoteFrameAllowed`) applies unchanged. The answer is checked against
+`mayDeliverTo` again before it is written; a peer no longer deliverable gets the stream reset with no
+record, as a project stream's gated frame would be dropped.
+
+**Refusal means fallback, never a retry of an executed request.** Every admission refusal (cap,
+`NOT_READY`, catalog, `refusalFor`, `NOT_ALLOWED`, a duplicate `requestId`) is written before the
+request record is read, so the request never ran; a malformed request is refused `INVALID` after the
+read and never ran either. The app therefore re-issues any refused request once on the project stream.
+An old bridge has no `rpc` kind in its schema and refuses the open `INVALID` "invalid stream open
+frame" (§1a step 4) before reading anything; the app remembers that one signature for the session and
+stops opening rpc streams. A bridge that parses the kind but registers no handler refuses
+`NOT_ALLOWED` "stream kind not allowed" (§1a step 6), which falls back for that call only.
+
+**Caps.** `STREAM_MAX_RPC_STREAMS_PER_PEER`, `STREAM_RPC_APP_RECORD_MAX_BYTES` (the one request
+record) and `STREAM_RPC_BRIDGE_RECORD_MAX_BYTES` (the one response record; equal to the project
+stream's, so any answer the project stream could carry fits) are defined once in
+`packages/antgrid-wire/src/stream-open.ts` beside every other stream cap (§1a), and their sum with the
+pending-open cap stays within `STREAM_MAX_BIDI_STREAMS_PER_CONNECTION`. A response that would still
+exceed the bridge cap is replaced by an `E_RESPONSE_TOO_LARGE` error response for the same
+`requestId`, so the app is never left waiting on a reply it cannot read. The writer's queue ceiling
+(`RPC_STREAM_MAX_QUEUED_BYTES`) and stream priority (`STREAM_PRIORITY_RPC`, the same as tunnel priority:
+a reply that could be large must not preempt a live terminal or the project stream) are side-local to
+`bridge/src/peer/rpc-streams.ts`.
+
 ## 2. The hello
 
 One plaintext hello establishes a session per connection:
@@ -311,8 +365,8 @@ bridge whose event loop is wedged while its QUIC stack still acks — QUIC idle 
 The bridge answers `session:ping` with `session:pong` and never pings.
 
 RPC timeouts never close the link. Three consecutive timeouts on one project stream reset and reopen
-that stream alone, rerunning the bind resync (§1d); every other project, terminal, tunnel and upload
-stream is untouched. The control plane's only connection-level escape is the app's ping.
+that stream alone, rerunning the bind resync (§1d); every other project, terminal, tunnel, upload and
+rpc stream is untouched, and a request already on its own rpc stream (§1f) is still answered. The control plane's only connection-level escape is the app's ping.
 
 Closing the link is still the whole recovery for the session, and the connection supervisor redials,
 going through admission (§1) and the hello (§2) again. One `MachineSession` per `PeerLink` establishes at
@@ -359,17 +413,17 @@ together with any change to the session-record or stream-open constants it pins.
 
 ## 5. Per-record caps, not per-channel flow control
 
-Every purpose-specific stream (§1a-§1e) carries its own records directly, so a per-record size cap is
+Every purpose-specific stream (§1a-§1f) carries its own records directly, so a per-record size cap is
 the whole bound: there is a cap per record, asymmetric by direction and defined once per stream kind in
 `packages/antgrid-wire` (session: `PEER_MAX_RECORD_BYTES`/`PEER_MAX_BRIDGE_RECORD_BYTES` in
-`peer-authorization.ts`; project, terminal, tunnel and upload: `stream-open.ts`, §1b-§1e) — the app only
+`peer-authorization.ts`; project, terminal, tunnel, upload and rpc: `stream-open.ts`, §1b-§1f) — the app only
 ever writes small control-plane records, so its cap is far below the bridge's, which is sized to
 `MAX_TRANSFER_BYTES`. An upload stream's own cap, `STREAM_UPLOAD_BRIDGE_RECORD_MAX_BYTES`, bounds only
 the one `file:upload-result`/`stream:refused` record it ever writes — the file's bytes carry no record
 cap at all, since a raw read/write has no length prefix to check against (§1e). An app record whose
 length prefix exceeds its stream's cap is a protocol violation and closes the connection. Backpressure is
 a bounded per-stream write queue ahead of the native binding (`StreamRecordWriter`,
-`bridge/src/peer/stream-records.ts`): a project, terminal, tunnel or upload
+`bridge/src/peer/stream-records.ts`): a project, terminal, tunnel, upload or rpc
 stream that fills its queue is reset — that stream alone — without stalling any other stream. The session stream is the one exception: it has nothing to
 reopen, so its overflow retires the connection (`queue-full`, `native-host-connection.ts`).
 
@@ -392,12 +446,12 @@ type declaration for the current set, since it is a poor fit for a frozen list h
 `NetwatchEvent.channel` is the loopback socket's own `control`/`preview` JSON label — the loopback wire was
 left unchanged when native traffic moved to per-kind QUIC streams, so this label stays meaningful there; on
 `transport: "iroh"` it carries no information: every native record source writes `"control"`.
-`NetwatchEvent.streamKind` (the open frame's `kind`, §1a-§1e) is what names a native record's stream
+`NetwatchEvent.streamKind` (the open frame's `kind`, §1a-§1f) is what names a native record's stream
 instead, and both ends now write it — the bridge from `streamLabelOf` (`bridge/src/peer/stream-dispatch.ts`),
 the app from the same lookup in `antgrid_relay_client` — for every stream kind, terminal and tunnel
 included; it is deliberately not part of the join key, since a hash-based pair (above) needs no extra key
 to match on. `streamId` is a per-connection stream LABEL, not a QUIC stream id (`"0"` for the session
-stream, the projectId for a project stream, the open frame's own `requestId` for a terminal or upload stream, `connId` for a
+stream, the projectId for a project stream, the open frame's own `requestId` for a terminal, upload or rpc stream, `connId` for a
 tunnel-tcp stream) — both ends write it for every stream kind, on the same terms as `streamKind`.
 
 ## 7. Lifecycle and interrupted commands
