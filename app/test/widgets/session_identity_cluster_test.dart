@@ -1,18 +1,22 @@
-// The agent bar's identity cluster on Carbon: project / session path, branch
-// tag, agent mark and the YOLO badge. Assertions read what is painted (colours
+// The agent bar's identity cluster on Carbon: project / session path, the
+// remote machine, agent mark and the YOLO badge. Assertions read what is painted (colours
 // resolved off the live Carbon theme, positions, tag labels), not constructor
 // arguments.
 import 'package:antgrid/demo/demo_identity.dart';
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/terminal_models.dart';
+import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/focused_tools.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/services/account_agents_api.dart';
 import 'package:antgrid/widgets/carbon_status_dot.dart';
+import 'package:antgrid/widgets/remote_host_label.dart';
 import 'package:antgrid/widgets/session_agent_mark.dart';
 import 'package:antgrid/widgets/session_approval_badge.dart';
 import 'package:antgrid/widgets/session_breadcrumb.dart';
@@ -21,10 +25,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/carbon_guard.dart';
-import '../helpers/clipboard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 import '../helpers/toast_host.dart';
@@ -60,9 +64,11 @@ Widget _host(
   String project = 'antgrid',
   String branch = 'main',
   String entryId = _projectId,
+  List<Override> extra = const [],
 }) => ProviderScope(
   overrides: [
     ..._stores.overrides,
+    ...extra,
     selectedRegistrationIdProvider.overrideWith((_) => entryId),
     activeSessionProvider.overrideWithValue(session ?? _session()),
     focusedMachineToolsProvider.overrideWith(
@@ -192,7 +198,7 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        _host(const TitleBarBreadcrumb(showBranchPill: false), width: 200),
+        _host(const TitleBarBreadcrumb(), width: 200),
       );
       await _settle(tester);
 
@@ -201,7 +207,7 @@ void main() {
       expect(find.byKey(const Key('breadcrumb-separator')), findsNothing);
 
       await tester.pumpWidget(
-        _host(const TitleBarBreadcrumb(showBranchPill: false), width: 700),
+        _host(const TitleBarBreadcrumb(), width: 700),
       );
       await _settle(tester);
 
@@ -209,26 +215,19 @@ void main() {
       expect(find.byKey(const Key('breadcrumb-separator')), findsOneWidget);
     });
 
-    testWidgets('showBranchPill false leaves the branch tag out', (
-      tester,
-    ) async {
+    testWidgets('leaves the branch to the session menu', (tester) async {
       await tester.pumpWidget(_host(const TitleBarBreadcrumb()));
       await _settle(tester);
-      expect(find.byType(CarbonTag), findsOneWidget);
 
-      await tester.pumpWidget(
-        _host(const TitleBarBreadcrumb(showBranchPill: false)),
-      );
-      await _settle(tester);
-
-      expect(find.byType(CarbonTag), findsNothing);
+      expect(find.byKey(const Key('breadcrumb-session')), findsOneWidget);
+      expect(find.textContaining('main'), findsNothing);
     });
 
     testWidgets('a long session name takes all the room a short project '
         'leaves, with no empty slack after it', (tester) async {
       await tester.pumpWidget(
         _host(
-          const TitleBarBreadcrumb(showBranchPill: false),
+          const TitleBarBreadcrumb(),
           session: _session(name: 'A very long session name ' * 12),
         ),
       );
@@ -248,7 +247,7 @@ void main() {
     ) async {
       await tester.pumpWidget(
         _host(
-          const TitleBarBreadcrumb(showBranchPill: false),
+          const TitleBarBreadcrumb(),
           width: 300,
           project: 'demo-shop (sample)',
           session: _session(name: 'Fix checkout'),
@@ -272,7 +271,7 @@ void main() {
       try {
         await tester.pumpWidget(
           _host(
-            const TitleBarBreadcrumb(showBranchPill: false),
+            const TitleBarBreadcrumb(),
             width: 400,
             entryId: kDemoProjectId,
             project: kDemoDisplayName,
@@ -320,132 +319,102 @@ void main() {
     });
   });
 
-  group('branch tag', () {
-    String label(WidgetTester tester) =>
-        tester.widget<CarbonTag>(find.byKey(const Key('session-branch-tag'))).label;
+  group('host machine', () {
+    const remoteUuid = 'remote-machine-uuid';
+    final hostOverrides = <Override>[
+      localDeviceUuidProvider.overrideWith((_) async => 'local-machine-uuid'),
+      accountAgentsProvider.overrideWith(
+        (_) async => [
+          InventoryAgent(
+            deviceUuid: remoteUuid,
+            displayName: 'someone',
+            platform: 'linux',
+            ed25519Pub: 'pub',
+            machineName: 'build-box',
+          ),
+        ],
+      ),
+    ];
 
-    testWidgets('folds behind then ahead into the label', (tester) async {
-      await tester.pumpWidget(_host(const SessionBranchPill()));
-      await _settle(tester);
-
-      expect(label(tester), 'main ↓2 ↑1');
-      expect(find.text('main ↓2 ↑1'), findsOneWidget);
-    });
-
-    testWidgets('shows an arrow only for a non-zero count', (tester) async {
-      await tester.pumpWidget(
-        _host(const SessionBranchPill(), ahead: 3, behind: 0),
-      );
-      await _settle(tester);
-      expect(find.text('main ↑3'), findsOneWidget);
-    });
-
-    testWidgets('behind alone shows only the down arrow', (tester) async {
-      await tester.pumpWidget(
-        _host(const SessionBranchPill(), ahead: 0, behind: 4),
-      );
-      await _settle(tester);
-      expect(find.text('main ↓4'), findsOneWidget);
-    });
-
-    testWidgets('a branch level with its upstream shows the name alone', (
+    testWidgets('a remote session names its machine after the session', (
       tester,
     ) async {
-      await tester.pumpWidget(
-        _host(const SessionBranchPill(), ahead: 0, behind: 0),
-      );
-      await _settle(tester);
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await tester.pumpWidget(
+          _host(
+            const TitleBarBreadcrumb(),
+            width: 900,
+            entryId: '$remoteUuid.proj',
+            extra: hostOverrides,
+          ),
+        );
+        await _settle(tester);
+        await _settle(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
 
-      expect(label(tester), 'main');
-    });
-
-    testWidgets('tapping copies the branch name and says so', (tester) async {
-      final copied = captureClipboard(tester);
-      await tester.pumpWidget(_host(const SessionBranchPill()));
-      await _settle(tester);
-
-      await tester.tap(find.byKey(const Key('session-branch-tag')));
-      await tester.pump();
-      await tester.pump();
-
-      expect(copied, ['main']);
-      expect(find.text('Copied "main"'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 3));
-    });
-
-    // A fixed 160 cap cut "feat/carbon-flutter" short with the rest of the
-    // header empty beside it. The name stays under Carbon's own 208 tag cap,
-    // which the test font (one em per glyph) reaches far sooner than Plex.
-    testWidgets('beside a short title the tag shows its whole name', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _host(
-          const TitleBarBreadcrumb(),
-          width: 780,
-          ahead: 0,
-          behind: 0,
-          branch: 'feat/carbon',
-        ),
-      );
-      await _settle(tester);
-
-      final text = find.descendant(
-        of: find.byKey(const Key('session-branch-tag')),
-        matching: find.text('feat/carbon'),
-      );
+      final machine = find.byType(RemoteHostLabel);
       expect(
-        tester.renderObject<RenderParagraph>(text).didExceedMaxLines,
-        isFalse,
+        find.descendant(of: machine, matching: find.text('build-box')),
+        findsOneWidget,
       );
-      expect(
-        tester.getSize(find.byKey(const Key('session-branch-tag'))).width,
-        greaterThan(160),
-      );
-    });
-
-    // Where the row is tight the session keeps the room and the tag gives way,
-    // but never below its floor.
-    testWidgets('a long session name leaves the tag its floor', (tester) async {
-      await tester.pumpWidget(
-        _host(
-          const TitleBarBreadcrumb(),
-          width: 780,
-          ahead: 0,
-          behind: 0,
-          branch: 'feat/a-very-long-branch-name-for-the-tag',
-          session: _session(name: 'A very long session name ' * 12),
-        ),
-      );
-      await _settle(tester);
-
-      final tag = tester.getRect(find.byKey(const Key('session-branch-tag')));
-      expect(tag.width, greaterThanOrEqualTo(150));
-      expect(tag.right, lessThanOrEqualTo(780.5));
       expect(
         tester.getRect(find.byKey(const Key('breadcrumb-session'))).right,
-        lessThanOrEqualTo(tag.left),
+        lessThanOrEqualTo(tester.getRect(machine).left),
+      );
+    });
+
+    // Where the row is tight the session keeps the room and the machine gives
+    // way, but never below its floor.
+    testWidgets('a long session name leaves the machine its floor', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await tester.pumpWidget(
+          _host(
+            const TitleBarBreadcrumb(),
+            width: 780,
+            entryId: '$remoteUuid.proj',
+            extra: hostOverrides,
+            session: _session(name: 'A very long session name ' * 12),
+          ),
+        );
+        await _settle(tester);
+        await _settle(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      final machine = tester.getRect(find.byType(RemoteHostLabel));
+      expect(machine.width, greaterThanOrEqualTo(150));
+      expect(machine.right, lessThanOrEqualTo(780.5));
+      expect(
+        tester.getRect(find.byKey(const Key('breadcrumb-session'))).right,
+        lessThanOrEqualTo(machine.left),
       );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a long name truncates inside maxWidth', (tester) async {
-      await tester.pumpWidget(
-        // Loose, so the cap is the only thing narrowing the tag.
-        _host(
-          const Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: SessionBranchPill(maxWidth: 120),
+    testWidgets('the phone header names no machine', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        await tester.pumpWidget(
+          _host(
+            const TitleBarBreadcrumb(),
+            entryId: '$remoteUuid.proj',
+            extra: hostOverrides,
           ),
-          width: 600,
-        ),
-      );
-      await _settle(tester);
+        );
+        await _settle(tester);
+        await _settle(tester);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
 
-      expect(
-        tester.getSize(find.byKey(const Key('session-branch-tag'))).width,
-        lessThanOrEqualTo(120),
-      );
+      expect(find.byType(RemoteHostLabel), findsNothing);
     });
   });
 

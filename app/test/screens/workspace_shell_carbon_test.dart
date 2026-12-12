@@ -3,7 +3,6 @@
 // A dark non-zinc palette is what makes that visible: Midnight's own deepest
 // background is navy, so any frame piece still reading AbColors shows up.
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/command_models.dart';
 import 'package:antgrid/models/file_tree_models.dart';
 import 'package:antgrid/models/preferences_models.dart';
@@ -53,8 +52,6 @@ class ShellEnv {
 const phoneEnv = ShellEnv('phone', Size(400, 800), TargetPlatform.android);
 const tabletEnv = ShellEnv('tablet', Size(1600, 1200), TargetPlatform.android);
 const desktopEnv = ShellEnv('desktop', Size(1400, 900), TargetPlatform.windows);
-
-final _midnight = kPresets[AbThemePreset.midnight]!;
 
 /// The Carbon colours a dark palette resolves to.
 CarbonColors get _dark => CarbonThemeData.forBrightness(Brightness.dark).colors;
@@ -144,7 +141,7 @@ Future<ProviderContainer> pumpMidnightApp(
         ...extraOverrides,
       ],
       child: MaterialApp(
-        theme: buildAbTheme(_midnight),
+        theme: buildAbTheme(),
         builder: appToastHostBuilder,
         home: const AppShell(),
       ),
@@ -242,7 +239,6 @@ void main() {
         expect(find.byType(AgentTranscriptView), findsOneWidget);
         final ground = _groundBehind(tester, find.byType(AgentTranscriptView));
         expect(ground, _dark.background);
-        expect(ground, isNot(_midnight.bgDeepest));
       });
 
       // A mouse desktop mounts no Scaffold of its own; the root ground above

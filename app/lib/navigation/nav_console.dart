@@ -1,16 +1,13 @@
 // app/lib/navigation/nav_console.dart
 import 'dart:convert';
 
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
-// Only the ancestor a TextField asserts on; the bar's own chrome is AbTokens.
-import 'package:flutter/material.dart' show Material, MaterialType;
 import 'package:flutter/services.dart' show TextInputAction;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_text_field.dart';
+import '../design/ab_carbon.dart';
 import '../providers/visible_surface.dart';
 import 'nav_controller.dart';
 import 'nav_serialization.dart';
@@ -68,7 +65,7 @@ class _NavConsoleBar extends ConsumerStatefulWidget {
 }
 
 class _NavConsoleBarState extends ConsumerState<_NavConsoleBar> {
-  /// Owned here so [_submit] can hand focus back; [AbTextField] only borrows it.
+  /// Owned here so [_submit] can hand focus back; the field only borrows it.
   final FocusNode _focusNode = FocusNode();
 
   /// Folded into the same payload as the location so ONE `get_text` answers both
@@ -108,67 +105,68 @@ class _NavConsoleBarState extends ConsumerState<_NavConsoleBar> {
       'canForward': nav.canForward,
       'last': _lastResult,
     });
-    final colors = context.antgrid;
+    // The bar mounts above every route, so it brings its own Carbon theme, and
+    // the ambient DefaultTextStyle out here is WidgetsApp's red-on-yellow error
+    // style, whose double underline survives `Text.style` merging.
+    return AbCarbonScope(
+      child: Builder(builder: (context) => _bar(context, payload)),
+    );
+  }
 
+  Widget _bar(BuildContext context, String payload) {
+    final t = CarbonTheme.of(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: colors.bgDeep,
-        border: Border(top: BorderSide(color: colors.borderDefault)),
+        color: t.colors.layer01,
+        border: Border(top: BorderSide(color: t.colors.borderSubtle01)),
       ),
       child: SafeArea(
         top: false,
-        // Both wrappers exist because the bar mounts above every route, outside
-        // any Material — the same bind as `window_title_bar.dart`. A TextField
-        // asserts outright on a missing Material ancestor, and out here the
-        // ambient DefaultTextStyle is WidgetsApp's red-on-yellow error style,
-        // whose double underline survives `Text.style` merging. Transparency, so
-        // the Material paints nothing of its own.
-        child: Material(
-          type: MaterialType.transparency,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AbTokens.space8,
-              vertical: AbTokens.space4,
-            ),
-            child: DefaultTextStyle(
-              style: AbTokens.monoStyle(color: colors.textSecondary),
-              // The command field is an EditableText, which builds its selection
-              // handles and context menu into an Overlay — and the app's other
-              // Overlays, the Navigator's and the toast host's, both live inside
-              // this bar's SIBLING.
-              // `wrap` sizes itself to the row here, since the console's height
-              // is unbounded inside the outer Column.
-              child: Overlay.wrap(
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 3,
-                      child: Text(
-                        payload,
-                        key: const ValueKey('ab.nav.state'),
-                        maxLines: 1,
-                        // Clipping is cosmetic: `get_text` reads the widget's
-                        // data, not the glyphs that fit.
-                        overflow: TextOverflow.ellipsis,
-                      ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: CarbonSpacing.spacing03,
+            vertical: CarbonSpacing.spacing02,
+          ),
+          child: DefaultTextStyle(
+            style: t.typography.code.copyWith(color: t.colors.textSecondary),
+            // The command field is an EditableText, which builds its selection
+            // handles and context menu into an Overlay — and the app's other
+            // Overlays, the Navigator's and the toast host's, both live inside
+            // this bar's SIBLING.
+            // `wrap` sizes itself to the row here, since the console's height
+            // is unbounded inside the outer Column.
+            child: Overlay.wrap(
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Text(
+                      payload,
+                      key: const ValueKey('ab.nav.state'),
+                      maxLines: 1,
+                      // Clipping is cosmetic: `get_text` reads the widget's
+                      // data, not the glyphs that fit.
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(width: AbTokens.space8),
-                    Expanded(
-                      flex: 2,
-                      child: AbTextField(
-                        key: const ValueKey('ab.nav.command'),
-                        focusNode: _focusNode,
-                        hintText: 'antgrid://nav/...',
-                        // A URI is not prose, and an IME rewriting it on the
-                        // way out would change the destination.
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: _submit,
-                      ),
+                  ),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  Expanded(
+                    flex: 2,
+                    child: CarbonTextInput(
+                      key: const ValueKey('ab.nav.command'),
+                      focusNode: _focusNode,
+                      size: CarbonFieldSize.small,
+                      semanticLabel: 'Navigation command',
+                      placeholder: 'antgrid://nav/...',
+                      // A URI is not prose, and an IME rewriting it on the
+                      // way out would change the destination.
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: _submit,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

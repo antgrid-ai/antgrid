@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/design/ansi_palette.dart';
-import 'package:antgrid/design/theme_presets.dart';
 
 /// WCAG 2.x relative luminance, implemented independently of
 /// [Color.computeLuminance] so the assertion doesn't inherit a framework
@@ -65,181 +64,96 @@ const _names = [
 ];
 String _name(int i) => '${i > 7 ? 'bright ' : ''}${_names[i % 8]}';
 
+/// The ANSI set tuned for each Carbon theme, written out rather than read
+/// from [ansiPaletteFor] so a wrong mapping there fails below instead of
+/// being measured against itself.
+const _sets = <CarbonThemeScheme, List<Color>>{
+  CarbonThemeScheme.white: kAnsiLight,
+  CarbonThemeScheme.gray10: kAnsiGray10,
+  CarbonThemeScheme.gray90: kAnsiGray90,
+  CarbonThemeScheme.gray100: kAnsiDark,
+};
+
 void main() {
-  // Every preset except light. The terminal background is the preset's
-  // bgDeepest (see terminal_view_wrapper.dart), so these are the backgrounds
-  // kAnsiDark has to serve.
-  // Carbon Gray 100 is the default terminal ground, so it joins the solve set.
-  final darkBackgrounds = <Object, Color>{
-    for (final e in kPresets.entries)
-      if (e.key != AbThemePreset.light) e.key: e.value.bgDeepest,
-    'Carbon Gray 100': const Color(0xFF161616),
-  };
+  for (final MapEntry(key: scheme, value: ansi) in _sets.entries) {
+    final ground = scheme.colors.background;
+    final dark = scheme.brightness == Brightness.dark;
+    // The background-role colors, exempt from the floor: ANSI 0 on a dark
+    // ground, 7 and 15 on a light one. The renderer's per-cell floor covers
+    // them when a TUI paints them as text.
+    final exempt = dark ? const {0} : const {7, 15};
 
-  group('kAnsiDark', () {
-    // Index 0 is exempt: it is the canonical background color, and the
-    // renderer's per-cell floor covers it when a TUI paints it as text.
-    test('every color but ANSI 0 clears 4.5:1 on every dark preset', () {
-      for (final entry in darkBackgrounds.entries) {
-        for (var i = 1; i < kAnsiDark.length; i++) {
-          final ratio = _contrast(kAnsiDark[i], entry.value);
+    group('${scheme.name} ANSI set', () {
+      test('every color but the background roles clears 4.5:1', () {
+        for (var i = 0; i < ansi.length; i++) {
+          if (exempt.contains(i)) continue;
+          final ratio = _contrast(ansi[i], ground);
           expect(
             ratio,
             greaterThanOrEqualTo(4.5),
             reason:
-                '${entry.key} ${_name(i)}: ${_hex(kAnsiDark[i])} on '
-                '${_hex(entry.value)} is ${ratio.toStringAsFixed(2)}:1, below '
-                'WCAG AA — the renderer floor would have to lift it, and '
-                'lifting is what collapses normal/bright pairs',
+                '${_name(i)}: ${_hex(ansi[i])} on ${_hex(ground)} is '
+                '${ratio.toStringAsFixed(2)}:1, below WCAG AA — the renderer '
+                'floor would have to lift it, and lifting is what collapses '
+                'normal/bright pairs',
           );
         }
-      }
-    });
+      });
 
-    // Same halation ceiling the chrome palette is held to. Onyx is the
-    // deliberate maximum-contrast escape hatch and is exempt there too.
-    test('no color exceeds 15:1 on any dark preset but onyx', () {
-      for (final entry in darkBackgrounds.entries) {
-        if (entry.key == AbThemePreset.onyx) continue;
-        for (var i = 0; i < kAnsiDark.length; i++) {
-          final ratio = _contrast(kAnsiDark[i], entry.value);
+      if (dark) {
+        test('no color exceeds the 15:1 halation ceiling', () {
+          for (var i = 0; i < ansi.length; i++) {
+            final ratio = _contrast(ansi[i], ground);
+            expect(
+              ratio,
+              lessThanOrEqualTo(15.0),
+              reason:
+                  '${_name(i)}: ${_hex(ansi[i])} on ${_hex(ground)} is '
+                  '${ratio.toStringAsFixed(2)}:1',
+            );
+          }
+        });
+      }
+
+      test('normal and bright stay distinguishable', () {
+        for (var i = 0; i < 8; i++) {
+          // White is squeezed on a dark ground: the ceiling caps bright white,
+          // and white cannot follow it down without diverging from the
+          // default foreground, which Campbell defines as the same color.
+          final floor = dark && i == 7 ? 8.0 : 12.0;
+          final d = _deltaE(ansi[i], ansi[i + 8]);
           expect(
-            ratio,
-            lessThanOrEqualTo(15.0),
+            d,
+            greaterThanOrEqualTo(floor),
             reason:
-                '${entry.key} ${_name(i)}: ${_hex(kAnsiDark[i])} on '
-                '${_hex(entry.value)} is ${ratio.toStringAsFixed(2)}:1, above '
-                'the 15:1 comfort ceiling',
+                '${_names[i]} vs bright ${_names[i]}: ${_hex(ansi[i])} vs '
+                '${_hex(ansi[i + 8])} is only ${d.toStringAsFixed(1)} dE '
+                'apart (2.3 is the just-noticeable threshold)',
           );
         }
-      }
-    });
+      });
 
-    test('normal and bright stay distinguishable', () {
-      for (var i = 0; i < 8; i++) {
-        // White is squeezed: the ceiling caps bright-white, and white cannot
-        // follow it down without diverging from the default foreground, which
-        // Campbell defines as the same color. See ansi_palette.dart.
-        final floor = i == 7 ? 8.0 : 12.0;
-        final d = _deltaE(kAnsiDark[i], kAnsiDark[i + 8]);
+      test('the default foreground is readable', () {
         expect(
-          d,
-          greaterThanOrEqualTo(floor),
-          reason:
-              '${_names[i]} vs bright ${_names[i]}: ${_hex(kAnsiDark[i])} vs '
-              '${_hex(kAnsiDark[i + 8])} is only ${d.toStringAsFixed(1)} dE '
-              'apart (2.3 is the just-noticeable threshold)',
+          _contrast(ansiForegroundFor(scheme), ground),
+          greaterThanOrEqualTo(7),
         );
-      }
-    });
+      });
 
-    test('default foreground is ANSI 7', () {
-      // Unstyled text and SGR 37 rendering at different brightnesses reads as
-      // a bug; Campbell defines them as one color.
-      expect(kAnsiForegroundDark, kAnsiDark[7]);
+      test('Carbon resolves the set tuned for this ground', () {
+        final colors = TerminalColors.carbon(CarbonThemeData(scheme: scheme));
+        expect(colors.palette, same(ansiPaletteFor(scheme)));
+        expect(colors.palette.ansi, same(ansi));
+        expect(colors.foreground, ansiForegroundFor(scheme));
+      });
     });
-  });
+  }
 
-  group('kAnsiLight', () {
-    final lightBg = kPresets[AbThemePreset.light]!.bgDeepest;
-    final lightBackgrounds = <Object, Color>{
-      AbThemePreset.light: lightBg,
-      'Carbon White': const Color(0xFFFFFFFF),
-    };
-
-    // Roles invert on a light background: 7 and 15 are the background colors
-    // there, exempt the way ANSI 0 is on dark.
-    test('every color but ANSI 7 and 15 clears 4.5:1 on every light ground', () {
-      for (final entry in lightBackgrounds.entries) {
-        for (var i = 0; i < kAnsiLight.length; i++) {
-          if (i == 7 || i == 15) continue;
-          final ratio = _contrast(kAnsiLight[i], entry.value);
-          expect(
-            ratio,
-            greaterThanOrEqualTo(4.5),
-            reason:
-                '${entry.key} ${_name(i)}: ${_hex(kAnsiLight[i])} on '
-                '${_hex(entry.value)} is ${ratio.toStringAsFixed(2)}:1, below '
-                'WCAG AA',
-          );
-        }
-      }
-    });
-
-    test('normal and bright stay distinguishable', () {
-      for (var i = 0; i < 8; i++) {
-        final d = _deltaE(kAnsiLight[i], kAnsiLight[i + 8]);
-        expect(
-          d,
-          greaterThanOrEqualTo(12.0),
-          reason:
-              '${_names[i]} vs bright ${_names[i]}: ${_hex(kAnsiLight[i])} vs '
-              '${_hex(kAnsiLight[i + 8])} is only ${d.toStringAsFixed(1)} dE '
-              'apart',
-        );
-      }
-    });
-
-    test('default foreground is readable and is not ANSI 7', () {
-      for (final bg in lightBackgrounds.values) {
-        expect(_contrast(kAnsiForegroundLight, bg), greaterThanOrEqualTo(7));
-      }
-    });
-  });
-
-  group('ansiPaletteFor', () {
-    test('picks the palette matching each preset background', () {
-      for (final entry in kPresets.entries) {
-        final bg = entry.value.bgDeepest;
-        final expected = entry.key == AbThemePreset.light
-            ? kAnsiPaletteLight
-            : kAnsiPaletteDark;
-        expect(
-          ansiPaletteFor(bg),
-          same(expected),
-          reason: '${entry.key} (${_hex(bg)}) resolved to the wrong palette',
-        );
-      }
-    });
-
-    test('foreground tracks the palette it is paired with', () {
-      for (final entry in kPresets.entries) {
-        final bg = entry.value.bgDeepest;
-        final fg = ansiForegroundFor(bg);
-        expect(
-          identical(ansiPaletteFor(bg), kAnsiPaletteLight)
-              ? fg == kAnsiForegroundLight
-              : fg == kAnsiForegroundDark,
-          isTrue,
-          reason: '${entry.key} paired a foreground from the other palette',
-        );
-      }
-    });
-
-    test('a mid-tone custom ground above middle gray takes the light table',
-        () {
-      // Past about 0.18 luminance light ink cannot reach the renderer's 4.5:1
-      // floor, so the tuned dark-ink table serves better than a floored one.
-      const bg = Color(0xFFB0B0B0);
-      expect(ansiPaletteFor(bg), same(kAnsiPaletteLight));
-      expect(ansiForegroundFor(bg), kAnsiForegroundLight);
-    });
-
-    test('the Carbon grounds resolve to the table of their own brightness', () {
-      for (final brightness in Brightness.values) {
-        final theme = CarbonThemeData.forBrightness(brightness);
-        final colors = TerminalColors.carbon(theme);
-        expect(colors.palette, same(ansiPaletteFor(theme.colors.background)));
-        expect(colors.foreground, ansiForegroundFor(theme.colors.background));
-        expect(
-          colors.palette,
-          same(
-            brightness == Brightness.light
-                ? kAnsiPaletteLight
-                : kAnsiPaletteDark,
-          ),
-        );
-      }
-    });
+  // Unstyled text and SGR 37 rendering at different brightnesses reads as a
+  // bug; Campbell defines them as one color. On a light ground index 7 is a
+  // background role, so the light foreground is its own color.
+  test('the dark foreground is ANSI 7 in both dark sets', () {
+    expect(kAnsiForegroundDark, kAnsiDark[7]);
+    expect(kAnsiForegroundDark, kAnsiGray90[7]);
   });
 }

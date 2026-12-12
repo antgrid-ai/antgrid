@@ -8,6 +8,7 @@ import '../design/widgets/pulsing_opacity.dart';
 import '../launcher/host_control_client.dart';
 import '../providers/auth.dart';
 import '../providers/remote_access.dart';
+import 'carbon_status_dot.dart';
 import 'remote_access_panel.dart';
 
 /// Machine-wide remote-access state in the desktop title bar: is THIS machine
@@ -15,8 +16,8 @@ import 'remote_access_panel.dart';
 /// device — every account-trusted device is admitted or none is.
 ///
 /// Reports the state; the switch lives one tap away in [RemoteAccessPanel].
-/// Splitting them is the point. A header chip labelled with the ACTION next to
-/// an on-coloured fill contradicts itself, and a one-tap grant of the whole
+/// Splitting them is the point. A header control labelled with the ACTION next
+/// to an on-coloured mark contradicts itself, and a one-tap grant of the whole
 /// machine — every project, to every device on the account — deserves a surface
 /// that can say so before it happens.
 ///
@@ -94,24 +95,46 @@ class _RemoteAccessControlState extends ConsumerState<RemoteAccessControl> {
         : enabled
         ? 'Any device signed in to your account can drive this machine'
         : 'This machine is not reachable from your other devices';
-    final tag = CarbonTag(
-      key: const Key('remote-access-chip'),
-      focusNode: _chipFocus,
-      icon: const CarbonIcon(CarbonIcons.cellTower),
-      // No value yet — first load, or an error that never resolved to one.
-      // The chip stays visible and still opens the panel: with the control
-      // gone the user has no affordance and no retry surface on a
-      // persistent host error, and a chip that looks decided while knowing
-      // nothing is worse than one that admits it doesn't know yet.
-      label: signedOut
-          ? 'Remote: sign in'
-          : policy == null
-          ? 'Remote'
-          : enabled
-          ? 'Remote on'
-          : 'Remote off',
-      color: enabled ? CarbonTagColor.green : CarbonTagColor.gray,
-      onPressed: _controller.toggle,
+    // No value yet — first load, or an error that never resolved to one. The
+    // button stays visible and still opens the panel: with the control gone
+    // the user has no affordance and no retry surface on a persistent host
+    // error, and a control that looks decided while knowing nothing is worse
+    // than one that admits it doesn't know yet.
+    final label = signedOut
+        ? 'Remote: sign in'
+        : policy == null
+        ? 'Remote'
+        : enabled
+        ? 'Remote on'
+        : 'Remote off';
+    // A ghost button, not a tag: it opens a panel, and Carbon gives header
+    // actions buttons. The label is the state and the green dot repeats it, so
+    // "on" never rests on colour alone.
+    final button = Builder(
+      builder: (context) => CarbonButton(
+        key: const Key('remote-access-chip'),
+        focusNode: _chipFocus,
+        kind: CarbonButtonKind.ghost,
+        size: CarbonButtonSize.small,
+        neutral: true,
+        label: label,
+        maxLines: 1,
+        expanded: _controller.isOpen,
+        leading: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: CarbonSpacing.spacing03,
+          children: [
+            const CarbonIcon(CarbonIcons.cellTower, size: 16),
+            if (enabled)
+              CarbonStatusDot(
+                key: const Key('remote-access-on-dot'),
+                color: CarbonTheme.of(context).colors.supportSuccess,
+                size: 8,
+              ),
+          ],
+        ),
+        onPressed: _controller.toggle,
+      ),
     );
     final chip = CarbonTooltip(
       message: tooltip,
@@ -128,9 +151,9 @@ class _RemoteAccessControlState extends ConsumerState<RemoteAccessControl> {
         ),
         // Dimming a control that reports state reads as "unavailable"; a flip
         // in flight is the opposite of unavailable, so it pulses instead. The
-        // pulse wraps the tag alone: swapping the widget above the popup would
-        // remount the open panel on every flip.
-        child: async.isLoading ? PulsingOpacity(child: tag) : tag,
+        // pulse wraps the button alone: swapping the widget above the popup
+        // would remount the open panel on every flip.
+        child: async.isLoading ? PulsingOpacity(child: button) : button,
       ),
     );
 

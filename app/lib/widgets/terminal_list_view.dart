@@ -206,12 +206,11 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
         active == null && attach != CheckoutAttachStatus.attaching;
 
     // One scope covers the host fill and every Carbon piece, so the backdrop
-    // is the same terminal ground the pane paints and a preset that colours the
-    // terminal shows no seam around it. The slots keep fixed positions so the
-    // pane below is never re-parented by the toolbar coming and going.
+    // is the same terminal ground the pane paints and shows no seam around
+    // it. The slots keep fixed positions so the pane below is never
+    // re-parented by the toolbar coming and going.
     return AbCarbonScope(
       child: TerminalColorsBuilder(
-        optIn: watchTerminalOptInColors(ref, context),
         builder: (_, colors) => ColoredBox(
           color: colors.background,
           child: Column(

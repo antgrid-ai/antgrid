@@ -6,22 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
-import '../models/ab_message.dart' show createAbMessage;
-import '../models/device_stats.dart';
-import '../project/project_session_registry.dart';
-import '../providers/account_agents.dart';
-import '../providers/agent_coordinates.dart';
-import '../providers/agent_transport.dart';
 import '../providers/demo_mode.dart';
 import '../providers/device_provisioning.dart';
-import '../providers/projects.dart';
 import '../providers/providers.dart';
-import '../providers/recent_agents.dart';
 import '../providers/session_mode.dart';
 import '../providers/sessions.dart';
 import '../screens/terminal_screen.dart';
-import '../util/device_id.dart';
-import '../util/detached.dart';
 import '../utils/platform_utils.dart';
 import 'agent_transcript_view.dart';
 import 'command_bar.dart';
@@ -31,7 +21,6 @@ import 'handler/handler_escalation_overlay.dart';
 import 'handler/handler_layout.dart';
 import 'handler/handler_pa_bar.dart';
 import 'remote_access_control.dart';
-import 'remote_host_chip.dart';
 import 'session_agent_mark.dart';
 import 'session_approval_badge.dart';
 import 'workspace_tab_bar.dart' show workspaceStripHeight;
@@ -97,9 +86,6 @@ class AgentPanel extends ConsumerWidget {
                 // Clears the work-status dot that overhangs the mark's corner
                 // and, with no badge, is the whole gap to the breadcrumb.
                 SizedBox(width: CarbonSpacing.spacing04),
-                // Branch pill folded into the overflow menu below: it lives
-                // inside the breadcrumb on desktop, but on a phone-width row it
-                // competes with the title for the one flexible slot.
                 Expanded(child: _TitleAndReadiness()),
                 SizedBox(width: CarbonSpacing.spacing03),
                 SessionOverflowButton(compact: true),
@@ -208,7 +194,7 @@ class _TitleAndReadiness extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) => Row(
       children: [
-        const Expanded(child: TitleBarBreadcrumb(showBranchPill: false)),
+        const Expanded(child: TitleBarBreadcrumb()),
         ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: math.max(box.maxWidth - _titleFloor, box.maxWidth / 2),
@@ -328,7 +314,7 @@ class AgentBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // The window title bar only mounts its contents on a non-touch desktop at
     // >= kMediumBreakpoint (app_shell.dart); below that, nothing else hosts
-    // its trailing project actions (Remote Access chip + remote host pill) —
+    // its trailing project actions (the Remote Access control) —
     // unlike the sidebar and context panel, which get forced-visible
     // fallbacks in that band. Without this, a narrow mouse-desktop window
     // (well above the 640px minimum window size) has no way to reach Remote
@@ -343,7 +329,7 @@ class AgentBar extends ConsumerWidget {
     final projectActions = titleBarMounted
         ? const <Widget>[]
         : titleBarProjectActions(ref);
-    return _AgentStrip(
+    Widget strip(double width) => _AgentStrip(
       children: [
         if (isMobilePlatform) ...[
           const _ProjectsButton(),
@@ -360,24 +346,37 @@ class AgentBar extends ConsumerWidget {
         const SessionOverflowButton(compact: false),
         if (projectActions.isNotEmpty) ...[
           const SizedBox(width: CarbonSpacing.spacing03),
-          ...projectActions,
+          // Capped rather than flexible: a loose flex share that goes unused
+          // is never handed back to the breadcrumb's Expanded, so a Flexible
+          // here would leave a gap beside the session name at every width.
+          // Past the cap the label ellipsizes; its tooltip says the rest.
+          for (final action in projectActions)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: width * _kFallbackActionShare,
+              ),
+              child: action,
+            ),
         ],
       ],
     );
+    if (projectActions.isEmpty) return strip(double.infinity);
+    return LayoutBuilder(builder: (context, box) => strip(box.maxWidth));
   }
 }
 
-/// Trailing actions for the desktop window title bar. The two have DIFFERENT
-/// scopes and are therefore derived independently:
-///  - [RemoteAccessControl] is machine-wide ("is this machine reachable from
-///    your other devices"), so it hangs off `localDeviceUuidProvider` alone and
-///    renders regardless of which project is focused. That provider mints an
-///    anonymous host uuid on desktop precisely so this affordance can show, and
-///    is null on mobile/web where there is no local host.
-///  - [RemoteHostChip] is focus-derived: it names the machine hosting the
-///    FOCUSED project. It may render next to the switch — a remote project in
-///    focus plus your own machine's switch is a coherent pair, since the switch
-///    governs your machine, not theirs.
+/// The share of a narrow window's agent bar the title-bar actions it hosts
+/// may take.
+const double _kFallbackActionShare = 0.35;
+
+/// Trailing actions for the desktop window title bar: [RemoteAccessControl],
+/// which is machine-wide ("is this machine reachable from your other
+/// devices"), so it hangs off `localDeviceUuidProvider` alone and renders
+/// regardless of which project is focused. That provider mints an anonymous
+/// host uuid on desktop precisely so this affordance can show, and is null on
+/// mobile/web where there is no local host. The machine hosting the FOCUSED
+/// project is named in the agent bar's breadcrumb instead, away from a control
+/// that is only ever about this computer.
 ///
 /// Desktop only: the mobile early return exists so a phone has no surface to
 /// grant itself the machine.
@@ -393,85 +392,10 @@ List<Widget> titleBarProjectActions(WidgetRef ref) {
   // guard also precedes the uuid read, which mints an anonymous host identity
   // on desktop purely so this affordance can render.
   if (ref.watch(demoModeProvider)) return const [];
-  final localUuid = ref.watch(localDeviceUuidProvider).value;
-  final remoteHost = _focusedRemoteHost(ref);
-
+  // Rendered even while the policy is unloaded — RemoteAccessControl reports
+  // "not known yet" rather than vanishing, deliberately (see its build()).
   return [
-    // Rendered even while the policy is unloaded — RemoteAccessControl reports
-    // "not known yet" rather than vanishing, deliberately (see its build()).
-    if (localUuid != null) const RemoteAccessControl(),
-    // The spacer belongs to the control it follows, and [_focusedRemoteHost]
-    // already withholds the chip until the uuid resolves.
-    if (localUuid != null && remoteHost != null)
-      const SizedBox(width: CarbonSpacing.spacing03),
-    if (remoteHost != null) _remoteHostChip(ref, remoteHost),
+    if (ref.watch(localDeviceUuidProvider).value != null)
+      const RemoteAccessControl(),
   ];
-}
-
-/// A cold project reads the status cache, which never holds the host figures,
-/// so its chip shows none.
-Widget _remoteHostChip(WidgetRef ref, ({String name, String? platform}) host) {
-  final selectedId = ref.watch(selectedRegistrationIdProvider);
-  final stats = selectedId == null
-      ? null
-      : ref.watch(
-          projectStatusProvider(
-            selectedId,
-          ).select((s) => s.value?.machineStats),
-        );
-  // Captured now: the hover fires long after this build, and a WidgetRef read
-  // on a disposed row throws.
-  final container = ref.container;
-  return RemoteHostChip(
-    hostMachineName: host.name,
-    platform: host.platform,
-    ram: stats == null
-        ? null
-        : ramLine(total: stats.ramTotalBytes, free: stats.ramAvailableBytes),
-    cpuPercent: stats?.cpuPercent,
-    // The host samples nothing until asked; the answer lands in machineStats.
-    // A passive hover, so a project with no live session is not warmed for it.
-    onRequestStats: () =>
-        detached('AgentPanel', 'machine:stats request failed', () async {
-          await focusedServiceOrNull(
-            container,
-            (s) => s.send(createAbMessage('machine:stats:request', const {})),
-          );
-        }),
-  );
-}
-
-/// The machine hosting the focused project, or null when it is this one (or
-/// undecidable yet).
-///
-/// Two sources, because a project reaches the focus by two routes. A LOCAL
-/// store record answers for a folder this app opened — including the legacy
-/// case of one recorded against another device. Everything else is a remote
-/// focus that was never upserted locally: a machine's advertised project, whose
-/// id is `<machineUuid>.<projectId>`, or a machine itself. Asking only the
-/// local store — what this used to do — meant the chip never rendered for the
-/// route that actually carries remote projects today, so driving another
-/// machine looked exactly like driving your own.
-({String name, String? platform})? _focusedRemoteHost(WidgetRef ref) {
-  final selectedId = ref.watch(selectedRegistrationIdProvider);
-  if (selectedId == null) return null;
-  // Until the local uuid resolves, local-vs-remote is undecidable — withhold
-  // the chip rather than flashing the wrong one.
-  final localUuid = ref.watch(localDeviceUuidProvider).value;
-  if (localUuid == null) return null;
-
-  for (final project in ref.watch(projectsProvider)) {
-    if (project.projectId != selectedId) continue;
-    return project.isLocalFor(localUuid)
-        ? null
-        : (name: project.hostMachineName, platform: null);
-  }
-
-  final base = baseDeviceUuid(selectedId);
-  if (base == localUuid) return null;
-  return resolveMachineDisplay(
-    base: base,
-    inventory: ref.watch(accountAgentsProvider).value,
-    recents: ref.watch(recentAgentsProvider),
-  );
 }

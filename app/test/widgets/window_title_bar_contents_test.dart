@@ -86,10 +86,10 @@ void main() {
         overrides: [
           ...stores.overrides,
           ...extraOverrides,
-          // The title bar renders RemoteHostChip off these two, and both are
-          // account/keychain-backed: the real inventory fetch reads the session
-          // cookie out of the keychain and the real uuid MINTS a host identity
-          // on desktop. Riverpod 3 asserts on a provider overridden twice in
+          // The title bar's remote-access control reads these two, and both
+          // are account/keychain-backed: the real inventory fetch reads the
+          // session cookie out of the keychain and the real uuid MINTS a host
+          // identity on desktop. Riverpod 3 asserts on a provider overridden twice in
           // one container, so a test wanting different values must not also
           // pass them in [extraOverrides].
           accountAgentsProvider.overrideWith((_) async => const []),
@@ -403,11 +403,11 @@ void main() {
     }
   });
 
-  // CarbonTag asserts under an IntrinsicWidth/IntrinsicHeight, and the bar
-  // measures its trailing cluster after layout instead, so the chip slot must
-  // lay out as a Carbon island at every width the bar mounts at.
+  // Carbon controls assert under an IntrinsicWidth/IntrinsicHeight, and the
+  // bar measures its trailing cluster after layout instead, so the chip slot
+  // must lay out as a Carbon island at every width the bar mounts at.
   for (final width in [kMediumBreakpoint, 1400.0]) {
-    testWidgets('the chip slot lays out Carbon tags at width $width', (
+    testWidgets('the chip slot lays out Carbon controls at width $width', (
       tester,
     ) async {
       try {
@@ -422,7 +422,7 @@ void main() {
           matching: find.byKey(const Key('remote-access-chip')),
         );
         expect(chip, findsOneWidget);
-        expect(tester.widget(chip), isA<CarbonTag>());
+        expect(tester.widget(chip), isA<CarbonButton>());
         expect(
           find.ancestor(
             of: chip,

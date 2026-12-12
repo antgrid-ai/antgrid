@@ -2,7 +2,7 @@
 // not the desktop's inline field with a hanging popup — the two surfaces differ
 // on purpose, so they are covered separately (see session_search_test.dart).
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/recent_sessions.dart';

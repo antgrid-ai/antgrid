@@ -16,8 +16,9 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:antgrid/design/ab_carbon_theme.dart';
 import 'package:antgrid/design/ansi_palette.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_history_model.dart';
 import 'package:antgrid/util/terminal_links.dart';
@@ -983,7 +984,12 @@ void main() {
       tester,
     ) async {
       if (_skipWithoutNative()) return;
-      final handed = TerminalColors.preset(kPresets[AbThemePreset.midnight]!);
+      final handed = TerminalColors.carbon(
+        CarbonThemeData(
+          scheme: CarbonThemeScheme.gray90,
+          colors: carbonColorsFor(CarbonThemeScheme.gray90, AbAccent.teal),
+        ),
+      );
 
       await tester.pumpWidget(
         _wrap(
