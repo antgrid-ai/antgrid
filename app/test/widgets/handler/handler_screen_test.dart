@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:antgrid/design/ab_carbon_theme.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
@@ -182,7 +184,11 @@ Future<FakeAgentTransport> pumpLiveHandlerScreen(WidgetTester tester) async {
   return transport;
 }
 
-Future<void> pumpHandlerScreen(WidgetTester tester, HandlerState state) async {
+Future<void> pumpHandlerScreen(
+  WidgetTester tester,
+  HandlerState state, {
+  ThemeData? theme,
+}) async {
   debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
   await tester.pumpWidget(
     ProviderScope(
@@ -190,7 +196,10 @@ Future<void> pumpHandlerScreen(WidgetTester tester, HandlerState state) async {
         handlerStateProvider.overrideWith((ref) => Stream.value(state)),
         activeSessionIdProvider.overrideWith(() => ValueController('t1')),
       ],
-      child: const MaterialApp(home: Scaffold(body: HandlerScreen())),
+      child: MaterialApp(
+        theme: theme,
+        home: const Scaffold(body: HandlerScreen()),
+      ),
     ),
   );
   await tester.pump();
@@ -549,9 +558,13 @@ void main() {
     'answered',
   ];
 
-  Future<void> pumpOneRow(WidgetTester tester, String decision) =>
-      pumpHandlerScreen(
+  Future<void> pumpOneRow(
+    WidgetTester tester,
+    String decision, {
+    ThemeData? theme,
+  }) => pumpHandlerScreen(
         tester,
+        theme: theme,
         stateWith(sessions: {'t1': sessionState('t1')}).copyWith(
           activity: [
             HandlerActivityRecord(
@@ -590,6 +603,27 @@ void main() {
         reason: decision,
       );
     }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('an accent glyph takes the picked accent, not info blue', (
+    tester,
+  ) async {
+    await pumpOneRow(
+      tester,
+      'armed',
+      theme: buildAbTheme(
+        scheme: CarbonThemeScheme.gray100,
+        accent: AbAccent.purple,
+      ),
+    );
+    final rail = tester
+        .widgetList<HandlerRail>(find.byType(HandlerRail))
+        .singleWhere((r) => r.icon != null);
+    expect(
+      rail.color,
+      carbonColorsFor(CarbonThemeScheme.gray100, AbAccent.purple).linkPrimary,
+    );
     debugDefaultTargetPlatformOverride = null;
   });
 

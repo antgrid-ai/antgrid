@@ -10,7 +10,7 @@ import '../utils/platform_utils.dart';
 /// **Color constants below are deprecated** — they bake in the dark-Zinc
 /// defaults at compile time and bypass the active [ThemeExtension] palette.
 /// Read live colors via `context.antgrid.<name>` instead. The constants remain
-/// only to keep `theme_presets.dart` / `ab_colors.dart` literal palettes
+/// only to keep the `ab_colors.dart` literal palette
 /// terse; widget code must never reach for them directly.
 abstract final class AbTokens {
   // ── Background layers (darkest → lightest) ──
@@ -309,8 +309,8 @@ abstract final class AbTokens {
   static const appleSignInInkOnDark = Color(0xFFFFFFFF);
 
   // Minimum interactive-target edge: Apple HIG's 44pt, used on every touch
-  // platform. Enforced on mobile only, via AbTapTarget — desktop pointers are
-  // precise and dense toolbars must stay compact.
+  // platform. Carbon's touch density applies it on mobile only — desktop
+  // pointers are precise and dense toolbars must stay compact.
   static const tapTargetMin = 44.0;
 
   /// The touch-density control height. Equal to [tapTargetMin]; a separate name

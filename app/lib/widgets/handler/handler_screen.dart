@@ -1163,10 +1163,12 @@ String _itemDecisionLabel(String decision) {
     };
 
 /// Glyph ink uses the support colours, which are legible as a shape in a way
-/// the same hues are not as small text.
+/// the same hues are not as small text. Accent is the exception: it is the
+/// user's picked accent, as on `handlerToneColor`'s text, and `supportInfo`
+/// stays blue whatever was picked.
 Color _glyphColor(CarbonColors c, HandlerTone tone) => switch (tone) {
   HandlerTone.quiet || HandlerTone.secondary => c.iconSecondary,
-  HandlerTone.accent => c.supportInfo,
+  HandlerTone.accent => c.linkPrimary,
   HandlerTone.success => c.supportSuccess,
   HandlerTone.warning => c.supportWarning,
   HandlerTone.error => c.supportError,

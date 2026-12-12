@@ -13,10 +13,8 @@ import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
 import '../design/ab_carbon.dart';
 import '../design/ab_tokens.dart';
-import '../design/ab_colors.dart';
 import '../design/ansi_palette.dart';
 import '../design/app_toast.dart';
-import '../design/theme_presets.dart';
 import '../models/terminal_models.dart';
 import '../models/ab_message.dart';
 import '../project/project_session.dart';
@@ -135,27 +133,6 @@ final Map<LogicalKeyboardKey, GhosttyKey> _numpadKeys =
 // to make it readable. The vendored Ghostty package's own default (misleadingly
 // named `xterm`, actually Tokyo Night) has pastel red/yellow/blue that read as
 // washed-out, and `campbellPalette` there is untuned — hence this override.
-
-/// The chrome palette of the preset that colours the terminal itself, or null
-/// when the terminal takes the Carbon theme (the zinc and light presets).
-///
-/// Read where a provider is already watched and passed down as a plain value,
-/// so the widgets that resolve [TerminalColors] below the Carbon scope need no
-/// `ref` of their own. [context] must sit under the app theme.
-AbColors? watchTerminalOptInColors(WidgetRef ref, BuildContext context) {
-  final preset = ref.watch(
-    appSettingsServiceProvider.select(
-      (s) => renderedPreset(
-        s,
-        MediaQuery.maybePlatformBrightnessOf(context) ?? Brightness.dark,
-      ),
-    ),
-  );
-  return switch (preset) {
-    AbThemePreset.zinc || AbThemePreset.light => null,
-    _ => context.antgrid,
-  };
-}
 
 class TerminalViewWrapper extends ConsumerStatefulWidget {
   final TerminalTab tab;
@@ -2256,11 +2233,9 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
         _reportedCellMatching(terminalFontSize, terminalFontWeight, dpr) ??
         _measureCellCached(terminalFontSize, terminalFontWeight, dpr);
 
-    final optInColors = watchTerminalOptInColors(ref, context);
     // Resolved below the scope, where CarbonTheme is the real one; this
     // method's own context sits above it. Nothing inside may ref.watch.
     return TerminalColorsBuilder(
-      optIn: optInColors,
       builder: (_, colors) {
         final terminalView = GhosttyTerminalView(
           interactionPolicy: _shiftScroll || _presentation.selecting

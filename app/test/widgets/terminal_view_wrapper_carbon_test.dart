@@ -9,15 +9,14 @@
 // prove nothing. All pumps are native-free except the scrollback status tag,
 // which needs rows and so a real engine; that one is skipped visibly.
 //
-// The terminal grid is Carbon's too: the zinc and light presets paint Carbon
-// tokens (and the ANSI table of the same brightness), while the presets that
-// colour the terminal themselves keep their own ground under Carbon chrome.
+// The terminal grid is Carbon's too: it paints the chosen Carbon theme's
+// tokens, its accent, and the ANSI set tuned for that theme's background.
 //
 // Never pumpAndSettle: the attaching strip owns a 1s periodic timer.
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_carbon_theme.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/design/ansi_palette.dart';
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/ab_message.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session.dart';
@@ -140,15 +139,18 @@ Future<void> _pumpPane(
   TerminalTab? agentTab,
   TerminalAttachBoard? board,
   Key? key,
-  AbThemePreset? preset,
+  CarbonThemeScheme? scheme,
+  AbAccent accent = AbAccent.blue,
 }) async {
   // The palette must match the brightness, or a light run renders the dark
-  // zinc chrome and ground under ThemeData.light().
-  final palette = preset != null
-      ? kPresets[preset]!
-      : brightness == Brightness.dark
-      ? kDefaultPalette
-      : kPresets[AbThemePreset.light]!;
+  // chrome and ground under ThemeData.light().
+  final palette = abColorsFor(
+    (brightness == Brightness.dark
+            ? CarbonThemeScheme.gray100
+            : CarbonThemeScheme.white)
+        .colors,
+    brightness,
+  );
   await tester.pumpWidget(
     ProviderScope(
       key: key,
@@ -156,22 +158,15 @@ Future<void> _pumpPane(
         clientIdProvider.overrideWith((ref) => Future.value(_me)),
         agentTerminalProvider.overrideWith((ref) => agentTab),
         appSettingsServiceProvider.overrideWith(
-          () => AppSettingsService(
-            _prefs,
-            preset == null
-                ? AppSettings.fromPrefs(_prefs)
-                : AppSettings.fromPrefs(
-                    _prefs,
-                  ).copyWith(preset: preset, followSystemBrightness: false),
-          ),
+          () => AppSettingsService(_prefs, AppSettings.fromPrefs(_prefs)),
         ),
         terminalStateProvider.overrideWith((ref) => Stream.value(state)),
         if (board != null) terminalAttachBoardProvider.overrideWithValue(board),
       ],
       child: MaterialApp(
         builder: appToastHostBuilder,
-        theme: preset != null
-            ? buildAbTheme(palette)
+        theme: scheme != null
+            ? buildAbTheme(scheme: scheme, accent: accent)
             : (brightness == Brightness.dark
                       ? ThemeData.dark()
                       : ThemeData.light())
@@ -591,8 +586,11 @@ void main() {
     expect(view.selectionColor, carbon.highlight);
     expect(view.hyperlinkColor, carbon.linkPrimary);
     expect(view.scrollbarThumbColor, carbon.borderStrong01);
-    expect(view.palette, same(ansiPaletteFor(carbon.background)));
-    expect(view.foregroundColor, ansiForegroundFor(carbon.background));
+    expect(view.foregroundColor, ansiForegroundFor(
+      brightness == Brightness.light
+          ? CarbonThemeScheme.white
+          : CarbonThemeScheme.gray100,
+    ));
     expect(
       view.palette,
       same(
@@ -647,49 +645,38 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets(
-    'a preset that colours the terminal keeps its ground under Carbon chrome',
-    (tester) async {
+  for (final scheme in CarbonThemeScheme.values) {
+    testWidgets('under ${scheme.name} the grid takes the theme and accent', (
+      tester,
+    ) async {
       debugHasPhysicalKeyboardOverride = true;
       addTearDown(() => debugHasPhysicalKeyboardOverride = null);
       final h = await _makeService(addTearDown);
-      final tab = _tab();
-      final midnight = kPresets[AbThemePreset.midnight]!;
       await _pumpPane(
         tester,
-        Brightness.dark,
-        tab,
+        scheme.brightness,
+        _tab(),
         h.service,
-        preset: AbThemePreset.midnight,
+        scheme: scheme,
+        accent: AbAccent.green,
       );
 
-      expect(midnight.bgDeepest, const Color(0xFF0A0E27));
+      final carbon = carbonColorsFor(scheme, AbAccent.green);
       final view = _liveView(tester);
-      expect(view.backgroundColor, const Color(0xFF0A0E27));
-      expect(view.cursorColor, midnight.accent);
-      expect(view.unfocusedCursorColor, midnight.textMuted);
-      expect(view.selectionColor, midnight.accent.withValues(alpha: 0.3));
-      expect(view.hyperlinkColor, midnight.accent);
-      expect(view.scrollbarThumbColor, midnight.borderStrong);
-      expect(view.palette, same(ansiPaletteFor(midnight.bgDeepest)));
+      expect(view.backgroundColor, scheme.colors.background);
+      expect(view.cursorColor, carbon.textPrimary);
+      expect(view.selectionColor, carbon.highlight);
+      expect(view.hyperlinkColor, carbon.linkPrimary);
+      expect(view.hyperlinkColor, isNot(scheme.colors.linkPrimary));
+      expect(view.palette, same(ansiPaletteFor(scheme)));
+      expect(view.foregroundColor, ansiForegroundFor(scheme));
       expect(
         tester.widget<ColoredBox>(find.byWidgetPredicate(_isHostFill)).color,
-        const Color(0xFF0A0E27),
+        scheme.colors.background,
       );
-
-      // The chrome is still Gray 100: only the grid took the preset's ground.
-      final carbon = CarbonTheme.of(
-        tester.element(find.byType(TerminalColorsBuilder)),
-      );
-      expect(carbon.brightness, Brightness.dark);
-      expect(
-        carbon.colors.background,
-        CarbonThemeData.forBrightness(Brightness.dark).colors.background,
-      );
-      expect(carbon.colors.background, isNot(view.backgroundColor));
       await _unmount(tester);
-    },
-  );
+    });
+  }
 
   _carbonTest('stopped before painting: Terminal stopped', (
     tester,

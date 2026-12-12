@@ -247,13 +247,13 @@ class _WindowTitleBarContentsState
     extends ConsumerState<WindowTitleBarContents> {
   final _trailingKey = GlobalKey();
 
-  /// Measured width of the trailing cluster (project-action chips like
-  /// [RemoteAccessControl]/[RemoteHostChip], the context-panel toggle, and
+  /// Measured width of the trailing cluster ([RemoteAccessControl], the
+  /// context-panel toggle, and
   /// the window controls) — the centred search box must never extend under
   /// it. Null before the first post-frame measurement, when
   /// [_analyticalReservedRight] stands in instead: it knows nothing about the
   /// CHIPS specifically (their width is text-dependent — "Remote on" vs
-  /// "Remote off" vs a machine name — so no formula can predict it the way
+  /// "Remote off" vs "Remote: sign in" — so no formula can predict it the way
   /// [_searchGutter] predicts the leading cluster's fixed icon slots), which
   /// is exactly what let the search box paint the chips over on a narrow
   /// window before this measurement existed: [reservedRight] used to cover

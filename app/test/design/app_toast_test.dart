@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:antgrid/design/app_toast.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -13,7 +13,7 @@ import 'test_harness.dart';
 // TargetPlatformVariant (not a manual debugDefaultTargetPlatformOverride)
 // because the test binding asserts the override is back to null before the
 // test body ends; the variant handles set/restore at the right lifecycle
-// points. See test/design/ab_tap_target_test.dart.
+// points.
 const _desktop = TargetPlatformVariant(<TargetPlatform>{
   TargetPlatform.windows,
 });

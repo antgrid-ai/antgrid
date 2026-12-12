@@ -19,7 +19,6 @@ import 'config/environment.dart';
 import 'design/ab_colors.dart';
 import 'design/ab_text_density.dart';
 import 'design/ab_theme.dart';
-import 'design/theme_presets.dart';
 import 'design/app_toast.dart';
 import 'launcher/host_teardown.dart';
 import 'project/limits.dart';
@@ -199,7 +198,7 @@ Future<void> main() async {
     PendingForgetsStore.open(),
     MachineScopeStore.open(),
   ).wait;
-  await settleFollowSystemDefault(
+  await settleThemeChoice(
     prefs,
     hasPriorUse: () =>
         projectStore.list().isNotEmpty || recentAgentsStore.list().isNotEmpty,
@@ -605,16 +604,18 @@ TextScaler composedTextScalerFor({
   return TextScaler.linear(composed.toDouble());
 }
 
-/// Palette rendered under [platformBrightness]: [chosen], unless follow-system
-/// substitutes a preset for it (see [renderedPreset]).
-@visibleForTesting
-AbColors effectivePaletteFor({
-  required AppSettings settings,
-  required AbColors chosen,
-  required Brightness platformBrightness,
-}) {
-  final rendered = renderedPreset(settings, platformBrightness);
-  return rendered == settings.preset ? chosen : kPresets[rendered]!;
+/// The app theme under an OS light and an OS dark mode. Only System differs
+/// between the two; any other pick is the same theme on both sides.
+({ThemeData light, ThemeData dark}) appThemesFor(AppSettings settings) {
+  final lightScheme = settings.theme.schemeUnder(Brightness.light);
+  final darkScheme = settings.theme.schemeUnder(Brightness.dark);
+  final light = buildAbTheme(scheme: lightScheme, accent: settings.accent);
+  return (
+    light: light,
+    dark: darkScheme == lightScheme
+        ? light
+        : buildAbTheme(scheme: darkScheme, accent: settings.accent),
+  );
 }
 
 class AbApp extends ConsumerWidget {
@@ -623,23 +624,7 @@ class AbApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(appSettingsServiceProvider);
-    final palette = paletteFor(
-      preset: settings.preset,
-      customBg: settings.customBg,
-      customPrimary: settings.customPrimary,
-      customAccent: settings.customAccent,
-    );
-    AbColors paletteUnder(Brightness b) => effectivePaletteFor(
-      settings: settings,
-      chosen: palette,
-      platformBrightness: b,
-    );
-    final lightPalette = paletteUnder(Brightness.light);
-    final darkPalette = paletteUnder(Brightness.dark);
-    final lightTheme = buildAbTheme(lightPalette);
-    final darkTheme = identical(darkPalette, lightPalette)
-        ? lightTheme
-        : buildAbTheme(darkPalette);
+    final themes = appThemesFor(settings);
     // Sign-in is optional on desktop. Mobile (iOS/Android) requires an account
     // for relay pairing. Splash only while session state is genuinely unknown
     // (cold start with no cached cookie).
@@ -648,11 +633,9 @@ class AbApp extends ConsumerWidget {
       title: 'Antgrid',
       navigatorKey: ref.watch(rootNavigatorKeyProvider),
       debugShowCheckedModeBanner: false,
-      // Follow-system is ThemeMode.system over the two resolved palettes; with
-      // following off both are the chosen one. The swap is instant, like the
-      // OS flip that triggers it, and like a preset pick always was.
-      theme: lightTheme,
-      darkTheme: darkTheme,
+      // The swap is instant, like the OS flip that triggers it.
+      theme: themes.light,
+      darkTheme: themes.dark,
       themeMode: ThemeMode.system,
       themeAnimationStyle: AnimationStyle.noAnimation,
       builder: (context, child) {
@@ -664,7 +647,7 @@ class AbApp extends ConsumerWidget {
         // DPI scaling still flows via devicePixelRatio at the engine layer —
         // the textScaler override is unaffected by it.
         // System bars follow the theme MaterialApp resolved above this
-        // builder, so a preset switch or OS flip restyles bar icons at once.
+        // builder, so a theme switch or OS flip restyles bar icons at once.
         return AnnotatedRegion<SystemUiOverlayStyle>(
           value: systemBarStyleFor(context.antgrid),
           child: MediaQuery(

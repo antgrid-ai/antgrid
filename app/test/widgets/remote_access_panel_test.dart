@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/models/device_stats.dart';
+import 'package:antgrid/providers/account_machines.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/services/devices_api.dart';
@@ -165,11 +166,13 @@ Future<void> _pumpPanel(
   RemoteAccessPolicyNotifier Function()? policy,
   AgentReachPolicyNotifier Function()? reach,
   Map<String, DeviceSummary>? accounts,
+  String? machineName,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         localDeviceUuidProvider.overrideWith((ref) async => null),
+        localMachineNameProvider.overrideWith((ref) => machineName),
         remoteDevicesProvider.overrideWith(devices),
         remoteAccessPolicyProvider.overrideWith(
           policy ?? () => _FakePolicyNotifier(false),
@@ -192,6 +195,34 @@ final _remoteSwitch = find.byKey(const Key('remote-access-switch'));
 final _reachSwitch = find.byKey(const Key('agent-reach-switch'));
 
 void main() {
+  testWidgets('the panel names the computer its switch governs', (
+    tester,
+  ) async {
+    await _pumpPanel(
+      tester,
+      devices: () => _FakeNotifier(),
+      machineName: 'studio-pc',
+    );
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('remote-access-machine-name'))).data,
+      'studio-pc',
+    );
+    expect(find.text('This computer'), findsOneWidget);
+  });
+
+  testWidgets('an unlisted computer is still named as this one', (
+    tester,
+  ) async {
+    await _pumpPanel(tester, devices: () => _FakeNotifier());
+
+    expect(
+      tester.widget<Text>(find.byKey(const Key('remote-access-machine-name'))).data,
+      'This computer',
+    );
+    expect(find.text('This computer'), findsOneWidget);
+  });
+
   testWidgets('a device still on the account offers sign-out, not forget', (
     tester,
   ) async {

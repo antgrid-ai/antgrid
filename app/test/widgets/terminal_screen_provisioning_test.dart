@@ -9,7 +9,7 @@
 import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/checkout_readiness.dart';
@@ -196,9 +196,7 @@ Future<FakeAgentTransport> pumpPaneWith(
   return transport;
 }
 
-/// The pane paints Carbon's background. On the default path that is also the
-/// live terminal's ground, so what these states must not show is the chrome
-/// palette's own deepest fill, which only the opt-in terminal presets paint.
+/// The pane paints Carbon's background, the live terminal's ground.
 void _expectCarbonBackdrop(WidgetTester tester, Finder inner) {
   final background = CarbonTheme.of(tester.element(inner)).colors.background;
   final colors = tester
@@ -208,7 +206,6 @@ void _expectCarbonBackdrop(WidgetTester tester, Finder inner) {
       .map((b) => b.color)
       .toList();
   expect(colors, contains(background));
-  expect(colors, isNot(contains(kDefaultPalette.bgDeepest)));
 }
 
 /// Every Carbon scope on screen, none of which may build an Ab widget.

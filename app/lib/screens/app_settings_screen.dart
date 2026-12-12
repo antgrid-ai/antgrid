@@ -6,9 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../billing/pricing_visibility.dart';
 import '../design/ab_carbon.dart';
-import '../design/ab_colors.dart' show AbColors;
-import '../design/ab_theme.dart' show paletteFor;
-import '../design/theme_presets.dart';
+import '../design/ab_carbon_theme.dart';
 import '../design/app_toast.dart';
 import '../models/pending_nav.dart';
 import '../models/settings_section.dart';
@@ -20,7 +18,6 @@ import '../services/app_settings_service.dart';
 import '../util/detached.dart';
 import '../widgets/carbon_choice_tile.dart';
 import '../widgets/carbon_confirm.dart';
-import '../widgets/color_swatch_button.dart';
 import '../widgets/delete_account_dialog.dart';
 import '../widgets/sign_out_action.dart';
 import 'upgrade_screen.dart';
@@ -201,13 +198,6 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
       _drainPendingSettingsSection();
     });
 
-    final palette = paletteFor(
-      preset: settings.preset,
-      customBg: settings.customBg,
-      customPrimary: settings.customPrimary,
-      customAccent: settings.customAccent,
-    );
-
     void run(String what, Future<void> Function() action) =>
         detached('AppSettingsScreen', what, action);
 
@@ -236,89 +226,47 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
               section: SettingsSection.appearance,
               children: [
                 _FieldGroup(
-                  label: 'Theme preset',
-                  helper:
-                      'Default and Light keep the terminal on the app theme. '
-                      'Antgrid, Slate, Onyx, Midnight and Custom give it their '
-                      'own colors.',
+                  label: 'Theme',
+                  helper: 'System follows your device: White in light mode, '
+                      'Gray 100 in dark mode.',
                   child: Wrap(
                     spacing: CarbonSpacing.spacing03,
                     runSpacing: CarbonSpacing.spacing03,
                     children: [
-                      for (final preset in AbThemePreset.values)
+                      for (final theme in AbAppTheme.values)
                         CarbonChoiceTile(
-                          label: preset.label,
-                          selected: settings.preset == preset,
-                          preview: _PreviewStrip(
-                            preset == AbThemePreset.custom
-                                ? palette
-                                : (kPresets[preset] ?? kDefaultPalette),
+                          label: theme.label,
+                          selected: settings.theme == theme,
+                          preview: _ThemePreview(
+                            theme: theme,
+                            accent: settings.accent,
                           ),
+                          onPressed: () =>
+                              run('set theme', () => service.setTheme(theme)),
+                        ),
+                    ],
+                  ),
+                ),
+                _FieldGroup(
+                  label: 'Accent',
+                  helper: 'Colors buttons, links, focus and selection.',
+                  child: Wrap(
+                    spacing: CarbonSpacing.spacing03,
+                    runSpacing: CarbonSpacing.spacing03,
+                    children: [
+                      for (final accent in AbAccent.values)
+                        CarbonChoiceTile(
+                          label: accent.label,
+                          selected: settings.accent == accent,
+                          preview: _Swatches([accent.swatchUnder(t.scheme)]),
                           onPressed: () => run(
-                            'set preset',
-                            () => preset == AbThemePreset.custom
-                                ? service.setCustomColors(
-                                    bg: settings.customBg ?? palette.bgDeepest,
-                                    primary:
-                                        settings.customPrimary ??
-                                        palette.signalMut,
-                                    accent:
-                                        settings.customAccent ??
-                                        palette.accent,
-                                  )
-                                : service.setPreset(preset),
+                            'set accent',
+                            () => service.setAccent(accent),
                           ),
                         ),
                     ],
                   ),
                 ),
-                _SettingToggle(
-                  title: 'Follow system light/dark',
-                  caption:
-                      'System light mode shows the Light preset; dark mode '
-                      'shows your chosen preset.',
-                  value: settings.followSystemBrightness,
-                  onChanged: (v) => run(
-                    'set follow system brightness',
-                    () => service.setFollowSystemBrightness(v),
-                  ),
-                ),
-                if (settings.preset == AbThemePreset.custom)
-                  _FieldGroup(
-                    label: 'Custom colors',
-                    helper:
-                        'Surface, border, and text are derived from these.',
-                    child: Wrap(
-                      spacing: CarbonSpacing.spacing03,
-                      runSpacing: CarbonSpacing.spacing03,
-                      children: [
-                        ColorSwatchButton(
-                          label: 'Background',
-                          color: settings.customBg ?? palette.bgDeepest,
-                          onChanged: (c) => run(
-                            'set custom background',
-                            () => service.setCustomColors(bg: c),
-                          ),
-                        ),
-                        ColorSwatchButton(
-                          label: 'Primary',
-                          color: settings.customPrimary ?? palette.signalMut,
-                          onChanged: (c) => run(
-                            'set custom primary',
-                            () => service.setCustomColors(primary: c),
-                          ),
-                        ),
-                        ColorSwatchButton(
-                          label: 'Accent',
-                          color: settings.customAccent ?? palette.accent,
-                          onChanged: (c) => run(
-                            'set custom accent',
-                            () => service.setCustomColors(accent: c),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 // Inside the section, so where it sits says what it resets.
                 Align(
                   alignment: AlignmentDirectional.centerStart,
@@ -637,29 +585,52 @@ class _SettingToggle extends StatelessWidget {
   );
 }
 
-/// The three colours that characterise a preset, side by side.
-class _PreviewStrip extends StatelessWidget {
-  const _PreviewStrip(this.colors);
+/// A theme's background, first layer and accent side by side; for System,
+/// White's and Gray 100's.
+class _ThemePreview extends StatelessWidget {
+  const _ThemePreview({required this.theme, required this.accent});
 
-  final AbColors colors;
+  final AbAppTheme theme;
+  final AbAccent accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final light = carbonColorsFor(theme.schemeUnder(Brightness.light), accent);
+    final dark = carbonColorsFor(theme.schemeUnder(Brightness.dark), accent);
+    if (light == dark) {
+      return _Swatches([light.background, light.layer01, light.interactive]);
+    }
+    return _Swatches([
+      light.background,
+      light.interactive,
+      dark.background,
+      dark.interactive,
+    ]);
+  }
+}
+
+/// Solid colour blocks in a row, each ruled so a swatch matching the tile
+/// behind it still shows its edge.
+class _Swatches extends StatelessWidget {
+  const _Swatches(this.colors);
+
+  final List<Color> colors;
 
   @override
   Widget build(BuildContext context) {
     final rule = CarbonTheme.of(context).borderSubtle(1);
-    Widget swatch(Color color) => Expanded(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color,
-          border: Border.all(color: rule),
-        ),
-        child: const SizedBox(height: CarbonSpacing.spacing05),
-      ),
-    );
     return Row(
       children: [
-        swatch(colors.bgSurface),
-        swatch(colors.accent),
-        swatch(colors.signalMut),
+        for (final color in colors)
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: color,
+                border: Border.all(color: rule),
+              ),
+              child: const SizedBox(height: CarbonSpacing.spacing05),
+            ),
+          ),
       ],
     );
   }

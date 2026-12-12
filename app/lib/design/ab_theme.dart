@@ -1,33 +1,42 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 
-import 'theme_presets.dart';
+import 'ab_carbon_theme.dart';
 import 'ab_colors.dart';
 import 'ab_tokens.dart';
 
-/// Build a [ThemeData] from a [AbColors] palette. The palette is also
-/// attached as a [ThemeExtension] so widgets can read live values via
-/// `context.antgrid.<name>`.
-ThemeData buildAbTheme([AbColors palette = kDefaultPalette]) {
-  final isLight = palette.bgDeepest.computeLuminance() > 0.5;
+/// Build the app's [ThemeData] from one Carbon theme and accent.
+///
+/// Both extensions come from the same Carbon palette: [AbCarbonPalette] themes
+/// every Carbon surface (through `AbCarbonScope`), and [AbColors] keeps the
+/// few pre-Carbon widgets and the Material fallbacks on the same colours, so
+/// no surface can be left on a different theme from its neighbours.
+ThemeData buildAbTheme({
+  CarbonThemeScheme scheme = CarbonThemeScheme.gray100,
+  AbAccent accent = AbAccent.blue,
+}) {
+  final carbon = carbonColorsFor(scheme, accent);
+  final palette = abColorsFor(carbon, scheme.brightness);
+  final isLight = scheme.brightness == Brightness.light;
   final colorScheme = ColorScheme(
-    brightness: isLight ? Brightness.light : Brightness.dark,
+    brightness: scheme.brightness,
     surface: palette.bgDeepest,
     onSurface: palette.textPrimary,
     primary: palette.accent,
-    onPrimary: isLight ? Colors.white : palette.bgDeepest,
+    onPrimary: palette.accentForeground,
     primaryContainer: palette.accentMuted,
-    onPrimaryContainer: palette.textPrimary,
+    onPrimaryContainer: palette.accentForeground,
     secondary: palette.textSecondary,
     onSecondary: palette.bgDeepest,
     error: palette.error,
-    onError: palette.bgDeepest,
+    onError: isLight ? Colors.white : palette.bgDeepest,
     outline: palette.borderDefault,
     outlineVariant: palette.borderSubtle,
   );
 
   return ThemeData(
     useMaterial3: true,
-    brightness: isLight ? Brightness.light : Brightness.dark,
+    brightness: scheme.brightness,
     colorScheme: colorScheme,
     // Design rule: no ripples. Kills the Material splash animation on every
     // InkWell/button app-wide; hover and highlight states are unaffected.
@@ -35,7 +44,10 @@ ThemeData buildAbTheme([AbColors palette = kDefaultPalette]) {
     scaffoldBackgroundColor: palette.bgDeepest,
     fontFamily: AbTokens.fontSans,
     fontFamilyFallback: AbTokens.fontSansFallbacks,
-    extensions: [palette],
+    extensions: [
+      palette,
+      AbCarbonPalette(scheme: scheme, colors: carbon),
+    ],
 
     appBarTheme: AppBarTheme(
       backgroundColor: palette.bgDeepest,
@@ -64,7 +76,7 @@ ThemeData buildAbTheme([AbColors palette = kDefaultPalette]) {
 
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: palette.accent,
-      selectionColor: palette.accent.withValues(alpha: 0.3),
+      selectionColor: carbon.highlight,
       selectionHandleColor: palette.accent,
     ),
 
@@ -87,28 +99,60 @@ ThemeData buildAbTheme([AbColors palette = kDefaultPalette]) {
         horizontal: AbTokens.space10,
         vertical: AbTokens.space8,
       ),
-      // Hints are readable guidance, not disabled chrome — muted keeps them
-      // de-emphasized while clearing WCAG AA.
       hintStyle: AbTokens.sansStyle(color: palette.textMuted),
     ),
   );
 }
 
-/// Resolve a [AbColors] from the current settings — preset lookup, or
-/// derived from custom colors (falling back to defaults for any unset
-/// custom slot).
-AbColors paletteFor({
-  required AbThemePreset preset,
-  Color? customBg,
-  Color? customPrimary,
-  Color? customAccent,
-}) {
-  if (preset == AbThemePreset.custom) {
-    return derivePalette(
-      bg: customBg ?? kDefaultPalette.bgDeepest,
-      primary: customPrimary ?? kDefaultPalette.signalMut,
-      accent: customAccent ?? kDefaultPalette.accent,
-    );
-  }
-  return kPresets[preset] ?? kDefaultPalette;
+/// The [AbColors] roles read off a Carbon palette.
+///
+/// Agent status, signal and git tones have no Carbon role, so they keep fixed
+/// values per brightness: they are label text on a 10% tint of themselves, and
+/// the dark set reads about 1.6:1 on a light surface.
+AbColors abColorsFor(CarbonColors c, Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  return AbColors(
+    bgDeepest: c.background,
+    bgDeep: c.background,
+    bgSurface: c.layer01,
+    bgElevated: c.layer02,
+    bgRaised: c.layer02,
+    bgHover: c.layerHover01,
+    bgPressed: c.layerActive01,
+    bgSelected: c.layerSelected01,
+    borderSubtle: c.borderSubtle00,
+    borderDefault: c.borderSubtle01,
+    borderStrong: c.borderStrong01,
+    textPrimary: c.textPrimary,
+    textSecondary: c.textSecondary,
+    textMuted: c.textHelper,
+    iconMuted: c.iconSecondary,
+    textDisabled: c.textDisabled,
+    // The pre-Carbon widgets draw the accent both as text on the ground and as
+    // a fill under text. Only the link step clears 4.5:1 as text on the dark
+    // grounds (the button step reads about 3.6:1 on Gray 100), and inverse
+    // text clears it on that fill under every theme.
+    accent: c.linkPrimary,
+    accentHighlight: c.linkPrimaryHover,
+    accentMuted: c.interactive,
+    accentForeground: c.textInverse,
+    statusIdle: const Color(0xFF61656D),
+    statusThinking: Color(dark ? 0xFFE2C792 : 0xFF7A5C00),
+    statusRunning: Color(dark ? 0xFF8FCFAE : 0xFF116932),
+    statusAttention: Color(dark ? 0xFFE7A660 : 0xFFAE3A0B),
+    success: c.supportSuccess,
+    error: c.supportError,
+    warning: c.supportWarning,
+    signalMut: Color(dark ? 0xFFC6C6C6 : 0xFF9333EA),
+    unread: Color(dark ? 0xFF38BDF8 : 0xFF0369A1),
+    gitUntracked: Color(dark ? 0xFF2DD4BF : 0xFF0F766E),
+    gitConflict: Color(dark ? 0xFFFB7B8E : 0xFFBE123C),
+  );
 }
+
+/// The palette of the default theme (Gray 100, blue), for code and tests that
+/// need [AbColors] outside a built theme.
+final AbColors kDefaultPalette = abColorsFor(
+  CarbonColors.gray100,
+  Brightness.dark,
+);

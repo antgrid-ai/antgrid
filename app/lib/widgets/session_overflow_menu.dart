@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:collection/collection.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
+import '../design/app_toast.dart';
 import '../models/handler_state.dart';
 import '../models/workspace_view.dart';
 import '../providers/agent_transport.dart';
@@ -13,6 +15,7 @@ import '../providers/handler_discovery.dart';
 import '../providers/providers.dart';
 import '../providers/sessions.dart';
 import '../providers/visible_surface.dart';
+import '../util/detached.dart';
 import 'handler/handler_arm_explainer.dart';
 import 'session_mode_control.dart';
 
@@ -117,22 +120,16 @@ CarbonMenuEntry? _otherSessionsEntry(WidgetRef ref) {
 }
 
 /// Overflow trigger for everything about the session that has no inline home:
-/// the terminal/chat mode switch, the Handler arm/disarm row and this session's
-/// controls. On a phone (see the comment above its call site in
-/// `AgentPanel.build`) it also takes the branch pill, which competes with the
-/// session title for the one flexible slot at that width; `AgentBar` has room
-/// to keep the pill inside
-/// [TitleBarBreadcrumb] instead, so the same kebab there opens a shorter menu.
-/// Mounted unconditionally on both breakpoints — the mode switch and Handler
-/// row are always present, so every session has a kebab.
+/// the git branch, the terminal/chat mode switch, the Handler arm/disarm row
+/// and this session's controls. The branch is here rather than beside the
+/// session title because the bar already names the machine, and two place
+/// names plus their glyphs crowd it. Mounted unconditionally on both
+/// breakpoints — the mode switch and Handler row are always present, so every
+/// session has a kebab.
 class SessionOverflowButton extends StatelessWidget {
   const SessionOverflowButton({super.key, required this.compact});
 
-  /// True for the phone header. Both breakpoints open the same menu with the
-  /// same rows; this only decides whether the branch also renders there as a
-  /// menu heading — on `AgentBar` the branch stays inline in
-  /// [TitleBarBreadcrumb], so restating it in the menu would give it two
-  /// homes.
+  /// True for the phone header, which owns its own spacing.
   final bool compact;
 
   @override
@@ -143,7 +140,7 @@ class SessionOverflowButton extends StatelessWidget {
     // knows it needs its own.
     child: Padding(
       padding: EdgeInsets.only(left: compact ? 0 : CarbonSpacing.spacing03),
-      child: _SessionOverflowMenu(compact: compact),
+      child: const _SessionOverflowMenu(),
     ),
   );
 }
@@ -157,12 +154,7 @@ class SessionOverflowButton extends StatelessWidget {
 /// the menu has closed, and the menu is an overlay rather than a route, so no
 /// row pops anything.
 class _SessionOverflowMenu extends ConsumerWidget {
-  const _SessionOverflowMenu({required this.compact});
-
-  /// See [SessionOverflowButton.compact]. Gates only the branch heading — every
-  /// row below it renders on both breakpoints, since none has an inline home on
-  /// `AgentBar` any more than on the phone header.
-  final bool compact;
+  const _SessionOverflowMenu();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -174,8 +166,10 @@ class _SessionOverflowMenu extends ConsumerWidget {
     // is blocked on the human, and a dot for it would ask for attention that
     // the exchange never needed.
     final waiting = ref.watch(_otherSessionEscalationsProvider).count;
-    final branch = ref.watch(terminalStateProvider).value?.gitBranch;
+    final terminalState = ref.watch(terminalStateProvider).value;
+    final branch = terminalState?.gitBranch;
     final rows = <CarbonMenuEntry>[
+      if (branch != null) _copyBranchEntry(context, branch),
       ?sessionModeMenuEntry(context, ref),
       ?_handlerEntry(context, ref),
       ?_otherSessionsEntry(ref),
@@ -187,14 +181,52 @@ class _SessionOverflowMenu extends ConsumerWidget {
       badgeCount: waiting > 0 ? 0 : null,
       badgeTone: CarbonBadgeTone.brand,
       entries: [
-        if (compact && branch != null)
-          CarbonMenuGroup(label: branch, children: rows)
+        if (branch != null)
+          CarbonMenuGroup(
+            label: branchStatusLabel(
+              branch,
+              behind: terminalState?.gitBehind ?? 0,
+              ahead: terminalState?.gitAhead ?? 0,
+            ),
+            children: rows,
+          )
         else
           ...rows,
       ],
     );
   }
 }
+
+/// The branch as the menu heading shows it, with how far it is behind and
+/// ahead of its upstream. Behind before ahead, the order every SCM status line
+/// uses.
+String branchStatusLabel(
+  String branch, {
+  required int behind,
+  required int ahead,
+}) => [
+  branch,
+  if (behind > 0) '\u2193$behind',
+  if (ahead > 0) '\u2191$ahead',
+].join(' ');
+
+/// Copies the branch the heading above it names. The toast presents from the
+/// kebab's context, which outlives the closed menu.
+CarbonMenuEntry _copyBranchEntry(BuildContext context, String branch) =>
+    CarbonMenuItem(
+      label: 'Copy branch name',
+      icon: const CarbonIcon(CarbonIcons.copy),
+      onPressed: () => detached('SessionOverflowMenu', 'copy branch name', () async {
+        await Clipboard.setData(ClipboardData(text: branch));
+        if (!context.mounted) return;
+        showAppToast(
+          context,
+          'Copied "$branch"',
+          kind: ToastKind.success,
+          duration: const Duration(seconds: 2),
+        );
+      }),
+    );
 
 /// Attach file, Select text, Paste and Copy host clipboard for the agent
 /// terminal. Absent when nothing is published, i.e. a session without a terminal

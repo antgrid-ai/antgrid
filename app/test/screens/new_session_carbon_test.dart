@@ -15,7 +15,6 @@ import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/screens/new_session_screen.dart';
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/widgets/drawer/drawer_metrics.dart';
 import 'package:antgrid/widgets/needs_you_card.dart';
 import 'package:antgrid/widgets/new_session/launch_pad_header.dart';
@@ -551,7 +550,6 @@ void main() {
         expect(find.byType(NewSessionScreen), findsOneWidget);
         final color = tester.widget<Scaffold>(scaffold).backgroundColor;
         expect(color, dark.background);
-        expect(color, isNot(kPresets[AbThemePreset.midnight]!.bgDeepest));
       });
     }
 

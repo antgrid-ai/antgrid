@@ -6,7 +6,7 @@ import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ansi_palette.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
@@ -37,7 +37,7 @@ Future<FakeAgentTransport> _pump(
   Brightness brightness = Brightness.dark,
   double textScale = 1,
   TargetPlatform platform = TargetPlatform.windows,
-  AbThemePreset? preset,
+  CarbonThemeScheme? scheme,
 }) async {
   debugDefaultTargetPlatformOverride = platform;
   useInMemoryPrefs();
@@ -55,14 +55,7 @@ Future<FakeAgentTransport> _pump(
         clientIdProvider.overrideWith((ref) async => 'this-install'),
         agentTerminalProvider.overrideWith((ref) => null),
         appSettingsServiceProvider.overrideWith(
-          () => AppSettingsService(
-            prefs,
-            preset == null
-                ? AppSettings.fromPrefs(prefs)
-                : AppSettings.fromPrefs(
-                    prefs,
-                  ).copyWith(preset: preset, followSystemBrightness: false),
-          ),
+          () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
         ),
         if (attach != null)
           terminalStateProvider.overrideWith(
@@ -70,13 +63,14 @@ Future<FakeAgentTransport> _pump(
           ),
       ],
       child: MaterialApp(
-        theme:
-            (brightness == Brightness.dark ? ThemeData.dark() : ThemeData.light())
-                .copyWith(
-                  extensions: <ThemeExtension<dynamic>>[
-                    preset == null ? kDefaultPalette : kPresets[preset]!,
-                  ],
-                ),
+        theme: scheme != null
+            ? buildAbTheme(scheme: scheme)
+            : (brightness == Brightness.dark
+                      ? ThemeData.dark()
+                      : ThemeData.light())
+                  .copyWith(
+                    extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
+                  ),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(
             context,
@@ -321,9 +315,9 @@ void main() {
     expect(find.byKey(const ValueKey('terminal-2')), findsOneWidget);
   });
 
-  // Midnight colours the terminal itself, so its ground differs from every
-  // Carbon token and a fill taken from the wrong source cannot pass by chance.
-  const midnightGround = Color(0xFF0A0E27);
+  // Under White no ground or layer matches a Gray 100 token, so a fill read
+  // from a fixed dark theme instead of the ambient one cannot pass by chance.
+  final white = CarbonThemeScheme.white.colors;
 
   Color? paintedBehind(Finder of) {
     final box = find
@@ -345,7 +339,7 @@ void main() {
   testWidgets('terminal strip band paints the Carbon layer01 colour', (
     tester,
   ) async {
-    await _pump(tester, preset: AbThemePreset.midnight);
+    await _pump(tester, scheme: CarbonThemeScheme.white);
 
     final band = find
         .descendant(
@@ -355,7 +349,7 @@ void main() {
         .first;
     expect(
       (tester.widget<DecoratedBox>(band).decoration as BoxDecoration).color,
-      CarbonThemeData.forBrightness(Brightness.dark).colors.layer01,
+      white.layer01,
     );
     expect(
       find.descendant(
@@ -369,7 +363,7 @@ void main() {
   testWidgets('selected terminal tab is filled with the terminal ground', (
     tester,
   ) async {
-    await _pump(tester, preset: AbThemePreset.midnight);
+    await _pump(tester, scheme: CarbonThemeScheme.white);
 
     final fills = find.descendant(
       of: find.byType(CarbonTabs<String>),
@@ -385,7 +379,7 @@ void main() {
     expect(fills, findsOneWidget);
     expect(
       (tester.widget<DecoratedBox>(fills).decoration as BoxDecoration).color,
-      midnightGround,
+      white.background,
     );
     expect(
       tester.getRect(fills).center.dx,
@@ -397,16 +391,16 @@ void main() {
   testWidgets('terminal toolbar row paints the terminal ground', (
     tester,
   ) async {
-    await _pump(tester, preset: AbThemePreset.midnight);
+    await _pump(tester, scheme: CarbonThemeScheme.white);
 
     expect(find.text('/home/dev/demo-shop'), findsOneWidget);
-    expect(paintedBehind(find.text('/home/dev/demo-shop')), midnightGround);
+    expect(paintedBehind(find.text('/home/dev/demo-shop')), white.background);
   });
 
   testWidgets('no hairline rule separates strip, toolbar and terminal', (
     tester,
   ) async {
-    await _pump(tester, preset: AbThemePreset.midnight);
+    await _pump(tester, scheme: CarbonThemeScheme.white);
 
     final ruled = find.descendant(
       of: find.byType(TerminalListView),

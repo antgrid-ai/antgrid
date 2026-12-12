@@ -2,7 +2,7 @@
 // and how long it has been going. "2 of 5" answers neither on a real block —
 // step 1 is a 10 ms `copy:` and the rest are the minutes.
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/widgets/session_setup_progress.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -28,7 +28,7 @@ SessionSetup _setup(
 Future<void> _pumpLedger(WidgetTester tester, SessionSetup setup) async {
   await tester.pumpWidget(
     MaterialApp(
-      theme: ThemeData(extensions: const [kDefaultPalette]),
+      theme: ThemeData(extensions: [kDefaultPalette]),
       home: Scaffold(body: SetupStepLedger(setup: setup)),
     ),
   );
@@ -167,7 +167,7 @@ void main() {
     ) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: ThemeData(extensions: const [kDefaultPalette]),
+          theme: ThemeData(extensions: [kDefaultPalette]),
           home: AbCarbonScope(
             child: SetupElapsed(
               startedAt:
