@@ -16,6 +16,18 @@ class FakeAgentTransport implements AgentTransport {
   final List<({String method, Map<String, dynamic>? params, Duration timeout})>
   requests = [];
 
+  /// The routing options of each [request], parallel to [requests], which keeps
+  /// its shape so existing assertions are unaffected.
+  final List<({String method, bool viaOwnStream, String? idempotencyKey})>
+  requestOptions = [];
+
+  /// How many times [noteNoAnswer] was called.
+  int noAnswerNotes = 0;
+
+  /// When set, [trySend] reports this instead of its established-based answer,
+  /// and records nothing in [sent] unless it is [SendOutcome.accepted].
+  SendOutcome? forcedSendOutcome;
+
   /// Optional responder for [request]. When null, `request` throws
   /// `UnimplementedError` (preserving the prior default). Set it to simulate a
   /// `state.snapshot` reply, e.g. `(_, __) => {'frames': [...]}`.
@@ -39,6 +51,10 @@ class FakeAgentTransport implements AgentTransport {
   TransportState _state = TransportState.connected;
   bool _established = true;
   bool _disposed = false;
+
+  final _establishedCtrl = StreamController<bool>.broadcast();
+  final List<Completer<void>> _establishedWaiters = [];
+  bool _lastEstablishedEmitted = true;
 
   /// Socket-path terminal attachments over this transport's own [send], so a
   /// subscribe still lands in [sent] exactly as it did before attachments
@@ -175,13 +191,51 @@ class FakeAgentTransport implements AgentTransport {
   /// each handshake.
   void setEstablished(bool value) {
     _established = value;
+    _noteEstablished();
     if (value) redriveHydrators();
   }
 
   /// Moves [isEstablished] WITHOUT the hydrator re-drive, so a test can prove
   /// a recovery path carries its own sync rather than inheriting one from the
   /// re-drive that usually accompanies it.
-  void setEstablishedQuietly(bool value) => _established = value;
+  void setEstablishedQuietly(bool value) {
+    _established = value;
+    _noteEstablished();
+  }
+
+  @override
+  Future<void> whenEstablished() {
+    if (_disposed) {
+      return Future<void>.error(
+        RpcException('E_DISPOSED', 'transport disposed'),
+      );
+    }
+    if (_established) return Future<void>.value();
+    final waiter = Completer<void>();
+    waiter.future.ignore();
+    _establishedWaiters.add(waiter);
+    return waiter.future;
+  }
+
+  @override
+  Stream<bool> get establishedChanges => _establishedCtrl.stream;
+
+  @override
+  void noteNoAnswer() => noAnswerNotes++;
+
+  void _noteEstablished() {
+    if (_disposed) return;
+    if (_established) {
+      final waiters = List.of(_establishedWaiters);
+      _establishedWaiters.clear();
+      for (final w in waiters) {
+        if (!w.isCompleted) w.complete();
+      }
+    }
+    if (_established == _lastEstablishedEmitted) return;
+    _lastEstablishedEmitted = _established;
+    _establishedCtrl.add(_established);
+  }
 
   /// Test control: drive the transport's lifecycle state directly — the
   /// signal `ProjectSession`'s pending-reply registry keys its down/up edges
@@ -191,6 +245,7 @@ class FakeAgentTransport implements AgentTransport {
   void emitState(TransportState value) {
     _state = value;
     _stateCtrl.add(value);
+    _noteEstablished();
   }
 
   final Map<String, Future<void> Function()> _hydrators = {};
@@ -242,12 +297,34 @@ class FakeAgentTransport implements AgentTransport {
   }
 
   @override
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
+  }) async {
+    final forced = forcedSendOutcome;
+    if (forced != null) {
+      if (forced == SendOutcome.accepted) sent.add(message);
+      return forced;
+    }
+    if (!_established) return SendOutcome.notConnected;
+    sent.add(message);
+    return SendOutcome.accepted;
+  }
+
+  @override
   Future<Map<String, dynamic>> request(
     String method, {
     Map<String, dynamic>? params,
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = RpcDeadline.fast,
+    bool viaOwnStream = false,
+    String? idempotencyKey,
   }) async {
     requests.add((method: method, params: params, timeout: timeout));
+    requestOptions.add((
+      method: method,
+      viaOwnStream: viaOwnStream,
+      idempotencyKey: idempotencyKey,
+    ));
     // Appended on the same ordinal as `send`, so an ordering assertion over
     // `sent` (e.g. a declaration that must precede every pull it triggers)
     // stays honest once a pull moves from a message to this RPC.
@@ -301,19 +378,32 @@ class FakeAgentTransport implements AgentTransport {
   Future<RemoteRequestResult<Map<String, dynamic>>> requestWithOutcome(
     String method, {
     Map<String, dynamic>? params,
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = RpcDeadline.fast,
+    bool viaOwnStream = false,
+    String? idempotencyKey,
   }) async {
     if (!isEstablished) {
       return const RemoteRequestResult.notSent();
     }
     try {
-      final value = await request(method, params: params, timeout: timeout);
+      final value = await request(
+        method,
+        params: params,
+        timeout: timeout,
+        viaOwnStream: viaOwnStream,
+        idempotencyKey: idempotencyKey,
+      );
       return RemoteRequestResult.confirmed(value);
-    } on RpcException catch (error) {
-      if (_transportFailureCodes.contains(error.code)) {
-        return const RemoteRequestResult.outcomeUnknown();
+    } catch (error) {
+      switch (classifyRpcFailure(error)) {
+        case RpcFailureKind.notSent:
+          return const RemoteRequestResult.notSent();
+        case RpcFailureKind.noAnswer:
+        case RpcFailureKind.lostAfterSend:
+          return const RemoteRequestResult.outcomeUnknown();
+        case RpcFailureKind.application:
+          rethrow;
       }
-      rethrow;
     }
   }
 
@@ -321,6 +411,13 @@ class FakeAgentTransport implements AgentTransport {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    for (final waiter in List.of(_establishedWaiters)) {
+      if (!waiter.isCompleted) {
+        waiter.completeError(RpcException('E_DISPOSED', 'transport disposed'));
+      }
+    }
+    _establishedWaiters.clear();
+    await _establishedCtrl.close();
     // Settle every outstanding RPC so its timer cannot outlive this test —
     // a test that holds a request in flight (via `requestHandler` returning a
     // Future nothing completes) would otherwise leave a live `Timer` running
@@ -358,15 +455,6 @@ class FakeAgentTransport implements AgentTransport {
 
   void clearSent() => sent.clear();
 }
-
-const _transportFailureCodes = <String>{
-  'E_TIMEOUT',
-  'E_SEND_FAILED',
-  'E_SESSION_DOWN',
-  'E_DISPOSED',
-  'E_SOCKET_CLOSED',
-  'E_SUPERSEDED',
-};
 
 /// Test double for [TunnelTcpChannel]. The test drives [completeReady] /
 /// [failReady] / [addIncoming] / [endFromBridge] to play the bridge, and reads

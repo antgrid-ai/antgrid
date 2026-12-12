@@ -364,9 +364,14 @@ closes the `PeerLink` after `kMaxMissedPongs` unanswered (`machine_session.dart`
 bridge whose event loop is wedged while its QUIC stack still acks — QUIC idle already covers a dead one.
 The bridge answers `session:ping` with `session:pong` and never pings.
 
-RPC timeouts never close the link. Three consecutive timeouts on one project stream reset and reopen
-that stream alone, rerunning the bind resync (§1d); every other project, terminal, tunnel, upload and
-rpc stream is untouched, and a request already on its own rpc stream (§1f) is still answered. The control plane's only connection-level escape is the app's ping.
+RPC timeouts never close the link. A fast-class RPC with no answer triggers one `stream.ping`
+(`RpcDeadline.probe`); only an unanswered ping resets and reopens that project stream alone, rerunning
+the bind resync (§1d). Every other project, terminal, tunnel, upload and rpc stream is untouched, and a
+request already on its own rpc stream (§1f) is still answered. A request that cannot be sent fails at
+once with `E_NOT_CONNECTED`; the transport never queues, and reply deadlines start when the send is
+accepted. The wait for that acceptance is bounded by the same deadline and fails `E_TIMEOUT`: a send
+settles only once its record is written, so a stream whose peer stopped reading still surfaces as no
+answer and is probed. The control plane's only connection-level escape is the app's ping.
 
 Closing the link is still the whole recovery for the session, and the connection supervisor redials,
 going through admission (§1) and the hello (§2) again. One `MachineSession` per `PeerLink` establishes at
