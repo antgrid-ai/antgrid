@@ -8,7 +8,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/widgets/preview_draw_overlay.dart';
 
 // A valid 8x8 opaque PNG — small enough to inline, real enough to decode.

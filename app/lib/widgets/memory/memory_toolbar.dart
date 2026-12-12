@@ -53,6 +53,9 @@ class MemoryToolbar extends StatelessWidget {
       ? 'All kinds'
       : memoryKindLabel(filter.memoryType!);
 
+  String get _versionsLabel =>
+      filter.versions == MemoryVersions.earlier ? 'Earlier versions' : 'Current';
+
   Widget _picker({
     required String field,
     required String current,
@@ -125,6 +128,25 @@ class MemoryToolbar extends StatelessWidget {
     ),
   );
 
+  Widget _versionsPicker() => _picker(
+    field: 'Show',
+    current: _versionsLabel,
+    selected: filter.versions.name,
+    options: [
+      CarbonOption<String>(
+        value: MemoryVersions.current.name,
+        label: 'Current',
+      ),
+      CarbonOption<String>(
+        value: MemoryVersions.earlier.name,
+        label: 'Earlier versions',
+      ),
+    ],
+    onPicked: (picked) => onChanged(
+      filter.copyWith(versions: MemoryVersions.values.byName(picked)),
+    ),
+  );
+
   Widget _search() {
     if (!searchReady) {
       // A disabled search paints its placeholder in the field colour, so the
@@ -187,22 +209,17 @@ class MemoryToolbar extends StatelessWidget {
             runSpacing: CarbonSpacing.spacing03,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              SizedBox(width: CarbonSpacing.spacing06 * 11, child: _search()),
-              CarbonContentSwitcher<MemoryVersions>(
-                size: CarbonContentSwitcherSize.small,
-                semanticLabel: 'Show',
-                options: const [
-                  CarbonOption(value: MemoryVersions.current, label: 'Current'),
-                  CarbonOption(
-                    value: MemoryVersions.earlier,
-                    label: 'Earlier versions',
-                  ),
-                ],
-                value: filter.versions,
-                onChanged: (v) => onChanged(filter.copyWith(versions: v)),
+              // Capped rather than fixed so a narrow pane lets it shrink
+              // instead of overflowing.
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: CarbonSpacing.spacing06 * 15,
+                ),
+                child: _search(),
               ),
               _field(context, 'Project', _projectPicker()),
               _field(context, 'Kind', _kindPicker()),
+              _field(context, 'Show', _versionsPicker()),
             ],
           ),
         ),

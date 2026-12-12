@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/session_target.dart';
+import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
@@ -18,7 +19,8 @@ import 'package:antgrid/providers/providers.dart'
     show
         TerminalClipboardActions,
         handlerStateProvider,
-        terminalClipboardActionsProvider;
+        terminalClipboardActionsProvider,
+        terminalStateProvider;
 import 'package:antgrid/providers/session_mode.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
@@ -31,8 +33,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/clipboard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
+import '../helpers/toast_host.dart';
 
 const _localUuid = 'local-device-uuid';
 const _peerUuid = 'peer-machine-uuid';
@@ -84,6 +88,7 @@ Future<void> _pump(
   TerminalClipboardActions? clipboard,
   HandlerState? handler,
   PendingSessionMode? pendingMode,
+  TerminalState? terminal,
   GlobalKey<NavigatorState>? navigatorKey,
   Widget home = const Scaffold(body: AgentPanel()),
 }) async {
@@ -118,9 +123,12 @@ Future<void> _pump(
           terminalClipboardActionsProvider.overrideWith(
             () => ValueController<TerminalClipboardActions?>(clipboard),
           ),
+        if (terminal != null)
+          terminalStateProvider.overrideWith((ref) => Stream.value(terminal)),
       ],
       child: MaterialApp(
         navigatorKey: navigatorKey,
+        builder: appToastHostBuilder,
         home: home,
       ),
     ),
@@ -494,6 +502,98 @@ void main() {
       expect(find.text('Arm Handler'), findsOneWidget);
       expect(find.text('Messages'), findsNothing);
     });
+  });
+
+  group('branch', () {
+    const onBranch = TerminalState(
+      gitBranch: 'feat/x',
+      gitBehind: 2,
+      gitAhead: 1,
+    );
+
+    for (final (form, size, platform) in [
+      ('desktop', const Size(1000, 800), TargetPlatform.macOS),
+      ('phone', const Size(400, 800), TargetPlatform.android),
+    ]) {
+      testWidgets('the $form kebab heads its rows with the branch, copy first', (
+        tester,
+      ) async {
+        await _pump(
+          tester,
+          session: _session(),
+          target: const LocalProject(_leadProjectId),
+          size: size,
+          platform: platform,
+          terminal: onBranch,
+        );
+        await _openKebab(tester);
+
+        final heading = find.text('feat/x \u21932 \u21911');
+        expect(heading, findsOneWidget);
+        final copy = tester.getTopLeft(find.text('Copy branch name')).dy;
+        expect(tester.getTopLeft(heading).dy, lessThan(copy));
+        expect(copy, lessThan(tester.getTopLeft(find.text('Switch to terminal')).dy));
+      });
+    }
+
+    testWidgets('the desktop bar itself no longer names the branch', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        session: _session(),
+        target: const LocalProject(_leadProjectId),
+        size: const Size(1000, 800),
+        platform: TargetPlatform.macOS,
+        terminal: onBranch,
+      );
+
+      expect(find.byType(AgentBar), findsOneWidget);
+      expect(find.textContaining('feat/x'), findsNothing);
+    });
+
+    testWidgets('Copy branch name copies it and says so', (tester) async {
+      final copied = captureClipboard(tester);
+      await _pump(
+        tester,
+        session: _session(),
+        target: const LocalProject(_leadProjectId),
+        size: const Size(1000, 800),
+        platform: TargetPlatform.macOS,
+        terminal: onBranch,
+      );
+      await _openKebab(tester);
+
+      await tester.tap(find.text('Copy branch name'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(copied, ['feat/x']);
+      expect(find.text('Copied "feat/x"'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+    });
+
+    testWidgets('no branch, no heading and no copy row', (tester) async {
+      await _pump(
+        tester,
+        session: _session(),
+        target: const LocalProject(_leadProjectId),
+        size: const Size(1000, 800),
+        platform: TargetPlatform.macOS,
+        terminal: const TerminalState(),
+      );
+      await _openKebab(tester);
+
+      expect(find.text('Copy branch name'), findsNothing);
+      expect(find.text('Switch to terminal'), findsOneWidget);
+    });
+  });
+
+  test('the heading puts behind before ahead and hides a zero count', () {
+    expect(branchStatusLabel('main', behind: 2, ahead: 1), 'main \u21932 \u21911');
+    expect(branchStatusLabel('main', behind: 0, ahead: 3), 'main \u21913');
+    expect(branchStatusLabel('main', behind: 4, ahead: 0), 'main \u21934');
+    expect(branchStatusLabel('main', behind: 0, ahead: 0), 'main');
   });
 
   group('mobile', () {

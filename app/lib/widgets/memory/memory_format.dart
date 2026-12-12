@@ -9,13 +9,31 @@ String memoryAgentName(MemoryRecord record, Map<String, String> labels) {
 
 String memoryMetaLine({
   required String project,
-  required String agent,
   required DateTime? created,
   DateTime? now,
 }) {
-  const sep = '  ·  ';
-  final age = created == null ? '' : '$sep${compactRelativeTime(created, now: now)}';
-  return '$project$sep$agent$age';
+  if (created == null) return project;
+  return '$project · ${compactAge(created, now: now)}';
+}
+
+/// "Note · Project memory · antgrid · Claude Code · 2h ago". The project reads
+/// "(removed)" when Antgrid no longer lists it, so the line still tells a
+/// reader why a memory's project has no home.
+String memoryDetailMetaLine(
+  MemoryRecord record, {
+  required String project,
+  required bool projectRemoved,
+  required String agent,
+  DateTime? now,
+}) {
+  final created = record.createdAt;
+  return [
+    record.kindLabel,
+    memoryScopeLabel(record),
+    projectRemoved ? '$project (removed)' : project,
+    agent,
+    if (created != null) compactRelativeTime(created, now: now),
+  ].join(' · ');
 }
 
 /// One tag per row, strongest state first: a replaced memory that also belongs
@@ -44,19 +62,6 @@ String memoryAppliesText(MemoryRecord record, {required String project}) {
   if (record.applicability.trim().isNotEmpty) return record.applicability;
   if (record.isTaskScope) return 'Only inside session ${record.shortSessionId}.';
   return 'Not stated. Agents treat it as a general note for $project.';
-}
-
-String memorySavedLine(
-  MemoryRecord record, {
-  required String agent,
-  required String project,
-  required bool projectRemoved,
-  DateTime? now,
-}) {
-  final created = record.createdAt;
-  final age = created == null ? '' : ', ${relativeTime(created, now: now)}';
-  final removed = projectRemoved ? ' (project removed from Antgrid)' : '';
-  return 'Saved by $agent$age, in $project$removed';
 }
 
 String memoryEarlierWhen(

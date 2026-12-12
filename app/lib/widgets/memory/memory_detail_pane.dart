@@ -1,5 +1,5 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/material.dart' show SelectableText;
+import 'package:flutter/material.dart' show SelectableText, SelectionArea;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +14,7 @@ import 'memory_edit_form.dart';
 import 'memory_empty_state.dart';
 import 'memory_error.dart';
 import 'memory_format.dart';
+import 'memory_markdown.dart';
 import 'memory_section_label.dart';
 import 'memory_tag.dart';
 
@@ -252,32 +253,35 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
     final t = CarbonTheme.of(context);
     final record = data.record;
     final compact = widget.compact;
-    final tagSize = compact
-        ? MemoryTagSize.detailCompact
-        : MemoryTagSize.detail;
     final lifecycle = memoryLifecycleLabel(record);
     final agent = memoryAgentName(record, labels);
     final body = t.typography.body.copyWith(color: t.colors.textPrimary);
 
-    final tags = Padding(
+    final meta = Padding(
       padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing05),
-      child: Wrap(
-        spacing: CarbonSpacing.spacing03,
-        runSpacing: CarbonSpacing.spacing03,
-        children: [
-          MemoryTag(label: record.kindLabel, size: tagSize),
-          MemoryTag(label: memoryScopeLabel(record), size: tagSize),
-          if (lifecycle != null)
-            MemoryTag(label: lifecycle, filled: true, size: tagSize),
-        ],
+      child: Text(
+        memoryDetailMetaLine(
+          record,
+          project: project,
+          projectRemoved: removed,
+          agent: agent,
+        ),
+        style: t.typography.helper.copyWith(color: t.colors.textSecondary),
       ),
     );
+    final lifecycleTag = lifecycle == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
+            child: MemoryTag(label: lifecycle, filled: true),
+          );
 
     if (_editing) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          tags,
+          ?lifecycleTag,
+          meta,
           MemoryEditForm(
             key: _formKey,
             target: widget.target,
@@ -296,8 +300,8 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        tags,
-        _recordText(record),
+        ?lifecycleTag,
+        _recordText(record, meta: meta),
         const MemorySectionLabel('Applies when', top: _sectionTop),
         Text(memoryAppliesText(record, project: project), style: body),
         const MemorySectionLabel('Sources', top: _sectionTop),
@@ -334,18 +338,6 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
                 ],
               ),
             ),
-        Padding(
-          padding: const EdgeInsets.only(top: CarbonSpacing.spacing06),
-          child: Text(
-            memorySavedLine(
-              record,
-              agent: agent,
-              project: project,
-              projectRemoved: removed,
-            ),
-            style: t.typography.helper.copyWith(color: t.colors.textSecondary),
-          ),
-        ),
         Container(
           width: double.infinity,
           margin: const EdgeInsets.only(top: CarbonSpacing.spacing05),
@@ -423,38 +415,61 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
     );
   }
 
-  Widget _recordText(MemoryRecord record, {bool earlier = false}) {
+  Widget _recordText(
+    MemoryRecord record, {
+    Widget? meta,
+    bool earlier = false,
+  }) {
     final t = CarbonTheme.of(context);
-    final secondary = t.colors.textSecondary;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (record.title case final title?) ...[
-          _selectable(
-            title,
-            (earlier ? t.typography.heading : t.typography.headingLarge)
-                .copyWith(color: t.colors.textPrimary),
-          ),
-          const SizedBox(height: CarbonSpacing.spacing03),
-        ],
-        if (record.description case final description?) ...[
-          _selectable(
-            description,
-            (earlier ? t.typography.helper : t.typography.body).copyWith(
-              color: secondary,
+    final description = record.description;
+    return SelectionArea(
+      contextMenuBuilder: (_, state) =>
+          CarbonSelectionMenu.region(host: context, state: state),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (record.title case final title?) ...[
+            Text(
+              title,
+              style: (earlier ? t.typography.heading : t.typography.title)
+                  .copyWith(color: t.colors.textPrimary),
             ),
-          ),
-          const SizedBox(height: CarbonSpacing.spacing03),
+            const SizedBox(height: CarbonSpacing.spacing03),
+          ],
+          ?meta,
+          if (description != null) ...[
+            Text(
+              description,
+              style: (earlier ? t.typography.helper : _leadRole(t)).copyWith(
+                color: t.colors.textSecondary,
+              ),
+            ),
+            // An earlier version is a compact entry in a list, where a full
+            // break between its summary and body would outweigh the list.
+            if (earlier)
+              const SizedBox(height: CarbonSpacing.spacing03)
+            else
+              Container(
+                key: const ValueKey('memory-lead-divider'),
+                height: CarbonBorders.hairline,
+                margin: const EdgeInsets.symmetric(
+                  vertical: CarbonSpacing.spacing06,
+                ),
+                color: t.colors.borderSubtle01,
+              ),
+          ],
+          MemoryMarkdown(data: record.content, compact: earlier),
         ],
-        _selectable(
-          record.content,
-          (earlier ? t.typography.helper : t.typography.body).copyWith(
-            color: earlier ? secondary : t.colors.textPrimary,
-          ),
-        ),
-      ],
+      ),
     );
   }
+
+  // One role above the body it introduces at either density (16/22 over 14/20
+  // compact, 20/28 over 16/24 touch), in regular weight so it reads as the
+  // opening of the text rather than a heading. The title takes the title role,
+  // the next one up, so it still outranks the lead.
+  TextStyle _leadRole(CarbonThemeData t) =>
+      t.typography.headingLarge.copyWith(fontWeight: FontWeight.w400);
 
   // The toolbar builds in the root overlay, above this pane's Carbon scope, so
   // the menu is handed this State's scoped context instead of finding its own.

@@ -333,12 +333,9 @@ void main() {
       const Size(390, 844),
       const MemoryScreen(target: _machine),
     );
-    // The row hides its content from semantics, so the project and agent
+    // The row hides its content from semantics, so the project and age
     // reach a screen reader only through its name.
-    expect(
-      find.bySemanticsLabel(RegExp(r'^Content of m1\n.*antgrid.*Claude Code')),
-      findsOne,
-    );
+    expect(find.bySemanticsLabel(RegExp(r'^Content of m1\nantgrid · 2d$')), findsOne);
     semantics.dispose();
   });
 }

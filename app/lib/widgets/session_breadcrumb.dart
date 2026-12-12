@@ -1,5 +1,4 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -19,22 +18,19 @@ import '../util/ab_log.dart';
 import '../util/detached.dart';
 import 'carbon_session_badges.dart';
 import 'carbon_session_rename_dialog.dart';
+import 'remote_host_label.dart';
 import 'session_action_notice.dart';
 import 'yielding_pair.dart';
 
-/// The agent name / session breadcrumb, with git branch pill.
+/// The agent name / session breadcrumb, followed by the computer the session
+/// runs on when it is not this one. The branch lives in the session's overflow
+/// menu instead, so the bar holds one place name rather than two.
 ///
 /// Named for the row it used to live in; both its surfaces are now in
 /// `agent_panel.dart` — the mobile header and the desktop `AgentBar` — kept as
 /// one widget so the two cannot drift apart.
 class TitleBarBreadcrumb extends ConsumerWidget {
-  const TitleBarBreadcrumb({super.key, this.showBranchPill = true});
-
-  /// False on the mobile agent-panel header (`AgentPanel`), which leaves the
-  /// branch to its overflow menu's header label — a phone-width row has no
-  /// space to spare for an unshrinkable sibling beside the title. Desktop's
-  /// `AgentBar` keeps the default, where the pill still sits inline.
-  final bool showBranchPill;
+  const TitleBarBreadcrumb({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -57,7 +53,7 @@ class TitleBarBreadcrumb extends ConsumerWidget {
         isDemoEntryId(activeId) && agentName == kDemoDisplayName
         ? kDemoBaseName
         : agentName;
-    final gitBranch = terminalState?.gitBranch;
+    final host = focusedRemoteHost(ref);
     final active = ref.watch(activeSessionProvider);
     final title = Row(
       mainAxisSize: MainAxisSize.min,
@@ -79,34 +75,48 @@ class TitleBarBreadcrumb extends ConsumerWidget {
       ],
     );
     return AbCarbonScope(
-      child: showBranchPill && gitBranch != null
-          ? YieldingPair(
+      child: host == null
+          ? title
+          : YieldingPair(
               leading: title,
-              trailing: const Padding(
-                padding: EdgeInsetsDirectional.only(
+              trailing: Padding(
+                padding: const EdgeInsetsDirectional.only(
                   start: CarbonSpacing.spacing03,
                 ),
-                // Uncapped: the pair hands it whatever the title leaves, and
-                // the tag's own tooltip carries the full name once it
-                // truncates.
-                child: SessionBranchPill(),
+                child: _ShownFrom(child: FocusedRemoteHostLabel(host: host)),
               ),
               yielding: YieldingSide.trailing,
-              keep: _kBranchKeepWidth + CarbonSpacing.spacing03,
-              // Capped on a narrow agent panel, so the tag's floor cannot
-              // squeeze the session name down to a stub. Over a third because
-              // the share includes the gap: at a third, a tight iPad agent bar
-              // left the tag narrower than its own padding and icon.
+              keep: _kMachineKeepWidth + CarbonSpacing.spacing03,
+              // Capped, so on a narrow bar the floor cannot squeeze the
+              // session name down to a stub.
               keepFraction: 0.4,
-            )
-          : title,
+            ),
     );
   }
 }
 
-/// How much of the branch tag survives before the title starts giving up its
-/// own width for it. Past this the tag truncates first; below it the title does.
-const double _kBranchKeepWidth = CarbonSpacing.spacing13;
+/// Below this the label shows its icon and padding with no text, which reads
+/// as a stray glyph, so it is left out instead.
+const double _kMachineFloor = CarbonSpacing.spacing10;
+
+/// Shows [child] only when it is offered at least [_kMachineFloor]: squeezed
+/// past its padding and icon, the label's row overflows rather than shrinks.
+class _ShownFrom extends StatelessWidget {
+  const _ShownFrom({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) =>
+        box.maxWidth < _kMachineFloor ? const SizedBox.shrink() : child,
+  );
+}
+
+/// How much of the machine name survives before the title starts giving up
+/// its own width for it. Past this it truncates first; below it the title
+/// does.
+const double _kMachineKeepWidth = CarbonSpacing.spacing13;
 
 /// Below this width per segment the path drops the project and keeps only the
 /// session, which is the part the user acts on.
@@ -179,63 +189,6 @@ class _Segment extends StatelessWidget {
         color: secondary ? t.colors.textSecondary : t.colors.textPrimary,
       ),
     );
-  }
-}
-
-/// The active session's git branch tag — tap to copy. Only the inline
-/// breadcrumb ([TitleBarBreadcrumb]) mounts it: the phone header drops the pill
-/// (`showBranchPill: false`) and its overflow menu names the branch as a plain
-/// header label, so a phone has no tap-to-copy branch. Renders nothing while
-/// there is no branch to show.
-class SessionBranchPill extends ConsumerWidget {
-  const SessionBranchPill({super.key, this.maxWidth});
-
-  /// A hard cap on the pill's width. Null renders it at up to its natural
-  /// width, shrinking only as far as its parent's constraints demand — the
-  /// breadcrumb relies on that and sizes the slot itself, since a fixed cap
-  /// truncates the branch beside empty header.
-  final double? maxWidth;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final terminalState = ref.watch(terminalStateProvider).value;
-    final gitBranch = terminalState?.gitBranch;
-    if (gitBranch == null) return const SizedBox.shrink();
-
-    final ahead = terminalState?.gitAhead ?? 0;
-    final behind = terminalState?.gitBehind ?? 0;
-    // Behind before ahead, the order every SCM status line uses.
-    final label = [
-      gitBranch,
-      if (behind > 0) '\u2193$behind',
-      if (ahead > 0) '\u2191$ahead',
-    ].join(' ');
-    final pill = AbCarbonScope(
-      child: CarbonTag(
-        key: const Key('session-branch-tag'),
-        label: label,
-        // Medium, not small: a small tag does not draw its leading glyph.
-        icon: const CarbonIcon(CarbonIcons.branch, size: 16),
-        onPressed: () =>
-            detached('WindowTitleBar', 'copy branch name', () async {
-              await Clipboard.setData(ClipboardData(text: gitBranch));
-              if (!context.mounted) return;
-              showAppToast(
-                context,
-                'Copied "$gitBranch"',
-                kind: ToastKind.success,
-                duration: const Duration(seconds: 2),
-              );
-            }),
-      ),
-    );
-    final width = maxWidth;
-    return width == null
-        ? pill
-        : ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width),
-            child: pill,
-          );
   }
 }
 

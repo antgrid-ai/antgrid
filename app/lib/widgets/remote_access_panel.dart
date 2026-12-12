@@ -8,6 +8,7 @@ import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart';
 import '../models/device_stats.dart';
+import '../providers/account_machines.dart' show localMachineNameProvider;
 import '../providers/device_provisioning.dart';
 import '../providers/first_run.dart';
 import '../providers/remote_access.dart';
@@ -177,12 +178,29 @@ class _AccessSection extends ConsumerWidget {
     // behind it would invite a tap that writes a value the user never saw.
     // Same reason a flip in flight locks it — one flip at a time.
     final live = policy != null && !async.isLoading;
+    final machineName = ref.watch(localMachineNameProvider);
 
     return Padding(
       padding: const EdgeInsets.all(CarbonSpacing.spacing05),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Named, because the agent bar can be showing a session on another
+          // computer while this switch only ever governs the one in front of
+          // the user.
+          Text(
+            machineName ?? 'This computer',
+            key: const Key('remote-access-machine-name'),
+            style: t.typography.heading.copyWith(color: t.colors.textPrimary),
+          ),
+          if (machineName != null)
+            Text(
+              'This computer',
+              style: t.typography.helper.copyWith(
+                color: t.colors.textSecondary,
+              ),
+            ),
+          const SizedBox(height: CarbonSpacing.spacing05),
           CarbonToggle(
             key: const Key('remote-access-switch'),
             labelText: 'Remote access',

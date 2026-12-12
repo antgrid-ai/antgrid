@@ -1,7 +1,8 @@
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_carbon_theme.dart';
+import 'package:antgrid/design/ab_colors.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/design/ab_tokens.dart';
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/cupertino.dart' show CupertinoTheme;
 import 'package:flutter/foundation.dart';
@@ -101,21 +102,19 @@ void main() {
     }
   });
 
-  for (final entry in {
-    'light': kPresets[AbThemePreset.light]!,
-    'dark': kDefaultPalette,
-  }.entries) {
-    testWidgets("selection chrome is Carbon's under a ${entry.key} palette", (
+  for (final scheme in CarbonThemeScheme.values) {
+    testWidgets("selection chrome is Carbon's under ${scheme.name}", (
       tester,
     ) async {
-      final palette = entry.value;
+      final app = buildAbTheme(scheme: scheme);
+      final palette = app.extension<AbColors>()!;
       late CarbonThemeData theme;
       late DefaultSelectionStyle style;
       late Color handle;
       late Color cupertinoHandle;
       await tester.pumpWidget(
         MaterialApp(
-          theme: buildAbTheme(palette),
+          theme: app,
           home: AbCarbonScope(
             child: Builder(
               builder: (context) {
@@ -137,6 +136,33 @@ void main() {
       expect(style.selectionColor, isNot(palette.accent));
       expect(style.selectionColor, isNot(palette.accent.withValues(alpha: 0.3)));
       expect(handle, isNot(palette.accent));
+    });
+  }
+
+  for (final scheme in CarbonThemeScheme.values) {
+    testWidgets('the scope carries ${scheme.name} and the chosen accent', (
+      tester,
+    ) async {
+      late CarbonThemeData theme;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAbTheme(scheme: scheme, accent: AbAccent.purple),
+          home: AbCarbonScope(
+            child: Builder(
+              builder: (context) {
+                theme = CarbonTheme.of(context);
+                return const SizedBox();
+              },
+            ),
+          ),
+        ),
+      );
+      final expected = carbonColorsFor(scheme, AbAccent.purple);
+      expect(theme.scheme, scheme);
+      expect(theme.colors.background, scheme.colors.background);
+      expect(theme.colors.interactive, expected.interactive);
+      expect(theme.colors.buttonPrimary, expected.buttonPrimary);
+      expect(theme.colors.interactive, isNot(scheme.colors.interactive));
     });
   }
 }

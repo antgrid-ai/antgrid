@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:shared_preferences/shared_preferences.dart'
+    show SharedPreferencesWithCache;
+import 'package:antgrid/design/ab_carbon_theme.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 
 import '../helpers/prefs_test_mock.dart';
@@ -140,18 +141,13 @@ void main() {
 
   Future<AppSettingsService> makeService({
     Map<String, Object> seed = const {},
-    Brightness Function()? platformBrightness,
   }) async {
     useInMemoryPrefs(seed);
     final prefs = await openAppSettingsPrefs();
     final container = ProviderContainer(
       overrides: [
         appSettingsServiceProvider.overrideWith(
-          () => AppSettingsService(
-            prefs,
-            AppSettings.fromPrefs(prefs),
-            platformBrightness: platformBrightness,
-          ),
+          () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
         ),
       ],
     );
@@ -198,126 +194,143 @@ void main() {
     });
   });
 
-  group('AppSettings.followSystemBrightness', () {
-    test('defaults to true when no key is set', () async {
+  group('AppSettings.theme and accent', () {
+    test('default to System and Blue when no key is set', () async {
       useInMemoryPrefs();
-      final prefs = await openAppSettingsPrefs();
+      final settings = AppSettings.fromPrefs(await openAppSettingsPrefs());
 
-      final settings = AppSettings.fromPrefs(prefs);
-
-      expect(settings.followSystemBrightness, isTrue);
+      expect(settings.theme, AbAppTheme.system);
+      expect(settings.accent, AbAccent.blue);
     });
 
-    test('round-trips an explicit opt-out through SharedPreferences', () async {
-      useInMemoryPrefs({'antgrid.follow_system_brightness.v1': false});
-      final prefs = await openAppSettingsPrefs();
+    test('an unknown stored name reads as the default', () async {
+      useInMemoryPrefs({
+        'antgrid.theme.v1': 'sepia',
+        'antgrid.theme_accent.v1': 'orange',
+      });
+      final settings = AppSettings.fromPrefs(await openAppSettingsPrefs());
 
-      final settings = AppSettings.fromPrefs(prefs);
-
-      expect(settings.followSystemBrightness, isFalse);
+      expect(settings.theme, AbAppTheme.system);
+      expect(settings.accent, AbAccent.blue);
     });
 
-    test('setFollowSystemBrightness persists the value', () async {
+    test('setTheme and setAccent persist', () async {
       final service = await makeService();
 
-      await service.setFollowSystemBrightness(false);
+      await service.setTheme(AbAppTheme.gray10);
+      await service.setAccent(AbAccent.purple);
 
-      expect(service.state.followSystemBrightness, isFalse);
+      final persisted = AppSettings.fromPrefs(await openAppSettingsPrefs());
+      for (final s in [service.state, persisted]) {
+        expect(s.theme, AbAppTheme.gray10);
+        expect(s.accent, AbAccent.purple);
+      }
     });
 
-    test('reset() restores and persists following on, even when used', () async {
+    test('reset() writes System back rather than removing the key', () async {
       final service = await makeService(
-        seed: {'antgrid.follow_system_brightness.v1': false},
+        seed: {'antgrid.theme.v1': 'gray90', 'antgrid.theme_accent.v1': 'teal'},
       );
-      expect(service.state.followSystemBrightness, isFalse);
 
       await service.reset();
-      expect(service.state.followSystemBrightness, isTrue);
+      expect(service.state.theme, AbAppTheme.system);
+      expect(service.state.accent, AbAccent.blue);
 
-      // Written rather than removed, so the next launch's settle on an install
-      // with prior use does not turn it back off.
+      // An absent key would let the next launch's settle, on an install with
+      // prior use, pick a fixed theme instead.
       final prefs = await openAppSettingsPrefs();
-      await settleFollowSystemDefault(prefs, hasPriorUse: () => true);
-      expect(AppSettings.fromPrefs(prefs).followSystemBrightness, isTrue);
+      await settleThemeChoice(prefs, hasPriorUse: () => true);
+      expect(AppSettings.fromPrefs(prefs).theme, AbAppTheme.system);
     });
   });
 
-  group('settleFollowSystemDefault', () {
-    Future<bool> settle({
+  group('settleThemeChoice', () {
+    Future<(AbAppTheme, SharedPreferencesWithCache)> settle({
       Map<String, Object> seed = const {},
       required bool hasPriorUse,
     }) async {
       useInMemoryPrefs(seed);
       final prefs = await openAppSettingsPrefs();
-      await settleFollowSystemDefault(prefs, hasPriorUse: () => hasPriorUse);
-      return AppSettings.fromPrefs(prefs).followSystemBrightness;
+      await settleThemeChoice(prefs, hasPriorUse: () => hasPriorUse);
+      return (AppSettings.fromPrefs(prefs).theme, prefs);
     }
 
-    test('a fresh install follows the OS', () async {
-      expect(await settle(hasPriorUse: false), isTrue);
+    test('a fresh install follows the system', () async {
+      expect((await settle(hasPriorUse: false)).$1, AbAppTheme.system);
     });
 
-    test('an upgraded install that never chose keeps its preset', () async {
-      expect(await settle(hasPriorUse: true), isFalse);
-    });
-
-    test('an explicit choice is never overwritten', () async {
+    test('an install from before follow-system keeps its brightness', () async {
+      expect((await settle(hasPriorUse: true)).$1, AbAppTheme.gray100);
       expect(
-        await settle(
-          seed: {'antgrid.follow_system_brightness.v1': true},
+        (await settle(
+          seed: {'app.theme.preset': 'light'},
           hasPriorUse: true,
-        ),
-        isTrue,
+        )).$1,
+        AbAppTheme.white,
       );
-      expect(
-        await settle(
-          seed: {'antgrid.follow_system_brightness.v1': false},
-          hasPriorUse: false,
-        ),
-        isFalse,
+    });
+
+    // (legacy preset, legacy follow-system, theme it becomes)
+    for (final (preset, follow, theme) in [
+      ('zinc', true, AbAppTheme.system),
+      ('light', true, AbAppTheme.system),
+      ('light', false, AbAppTheme.white),
+      ('midnight', false, AbAppTheme.gray100),
+      ('custom', false, AbAppTheme.gray100),
+    ]) {
+      test('$preset with follow-system $follow becomes ${theme.name}', () async {
+        final (settled, _) = await settle(
+          seed: {
+            'app.theme.preset': preset,
+            'antgrid.follow_system_brightness.v1': follow,
+          },
+          hasPriorUse: true,
+        );
+        expect(settled, theme);
+      });
+    }
+
+    test('converts once and deletes the preset keys', () async {
+      final (_, prefs) = await settle(
+        seed: {
+          'app.theme.preset': 'custom',
+          'app.theme.custom.bg': 0xFF202020,
+          'app.theme.custom.primary': 0xFF303030,
+          'app.theme.custom.accent': 0xFF404040,
+          'antgrid.follow_system_brightness.v1': false,
+        },
+        hasPriorUse: true,
       );
+      for (final key in [
+        'app.theme.preset',
+        'app.theme.custom.bg',
+        'app.theme.custom.primary',
+        'app.theme.custom.accent',
+        'antgrid.follow_system_brightness.v1',
+      ]) {
+        expect(prefs.containsKey(key), isFalse, reason: key);
+      }
+    });
+
+    test('a chosen theme is never overwritten', () async {
+      final (settled, _) = await settle(
+        seed: {
+          'antgrid.theme.v1': 'gray90',
+          'app.theme.preset': 'light',
+          'antgrid.follow_system_brightness.v1': true,
+        },
+        hasPriorUse: false,
+      );
+      expect(settled, AbAppTheme.gray90);
     });
 
     test('the fresh-install answer latches once prior use appears', () async {
       useInMemoryPrefs();
       final prefs = await openAppSettingsPrefs();
-      await settleFollowSystemDefault(prefs, hasPriorUse: () => false);
-      await settleFollowSystemDefault(prefs, hasPriorUse: () => true);
+      await settleThemeChoice(prefs, hasPriorUse: () => false);
+      await settleThemeChoice(prefs, hasPriorUse: () => true);
 
-      expect(AppSettings.fromPrefs(prefs).followSystemBrightness, isTrue);
-    });
-  });
-
-  group('theme pick under follow-system', () {
-    // (preset picked, OS brightness, following still on afterwards)
-    for (final (preset, os, stillFollows) in [
-      (AbThemePreset.slate, Brightness.light, false),
-      (AbThemePreset.light, Brightness.dark, false),
-      (AbThemePreset.slate, Brightness.dark, true),
-      (AbThemePreset.light, Brightness.light, true),
-    ]) {
-      test('${preset.name} under OS ${os.name} -> following '
-          '${stillFollows ? 'stays on' : 'switches off'}', () async {
-        final service = await makeService(platformBrightness: () => os);
-
-        await service.setPreset(preset);
-
-        expect(service.state.preset, preset);
-        expect(service.state.followSystemBrightness, stillFollows);
-        final persisted = AppSettings.fromPrefs(await openAppSettingsPrefs());
-        expect(persisted.followSystemBrightness, stillFollows);
-      });
-    }
-
-    test('custom colours under OS light switch following off', () async {
-      final service = await makeService(
-        platformBrightness: () => Brightness.light,
-      );
-
-      await service.setCustomColors(bg: const Color(0xFF202020));
-
-      expect(service.state.preset, AbThemePreset.custom);
-      expect(service.state.followSystemBrightness, isFalse);
+      expect(AppSettings.fromPrefs(prefs).theme, AbAppTheme.system);
     });
   });
 
@@ -438,11 +451,8 @@ void main() {
 
   group('resetAppearance', () {
     const seed = <String, Object>{
-      'app.theme.preset': 'custom',
-      'app.theme.custom.bg': 0xFF202020,
-      'app.theme.custom.primary': 0xFF303030,
-      'app.theme.custom.accent': 0xFF404040,
-      'antgrid.follow_system_brightness.v1': false,
+      'antgrid.theme.v1': 'gray10',
+      'antgrid.theme_accent.v1': 'magenta',
       'app.telemetry.enabled': false,
       'app.defaultRelayUrl': 'wss://relay.example.com',
       'antgrid.ui_scale.v1': 1.3,
@@ -453,7 +463,7 @@ void main() {
       'antgrid.hide_git_ignored_files.v1': true,
     };
 
-    test('restores the preset, custom colours and follow-system', () async {
+    test('restores the theme and accent', () async {
       final service = await makeService(seed: seed);
 
       await service.resetAppearance();
@@ -462,11 +472,8 @@ void main() {
         service.state,
         AppSettings.fromPrefs(await openAppSettingsPrefs()),
       ]) {
-        expect(s.preset, AppSettings.defaults.preset);
-        expect(s.customBg, isNull);
-        expect(s.customPrimary, isNull);
-        expect(s.customAccent, isNull);
-        expect(s.followSystemBrightness, isTrue);
+        expect(s.theme, AbAppTheme.system);
+        expect(s.accent, AbAccent.blue);
       }
     });
 

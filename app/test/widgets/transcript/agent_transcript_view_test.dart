@@ -36,7 +36,6 @@ import 'package:flutter/services.dart';
 import '../../helpers/carbon_guard.dart';
 import '../../helpers/prefs_test_mock.dart';
 import 'package:markdown_widget/markdown_widget.dart' show MarkdownBlock;
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/models/capability_catalog.dart';
@@ -1729,7 +1728,7 @@ void main() {
     );
 
     testWidgets('a theme switch restyles transcript rows', (tester) async {
-      var palette = kPresets[AbThemePreset.zinc]!;
+      var scheme = CarbonThemeScheme.gray100;
       late StateSetter setTheme;
       await tester.pumpWidget(
         ProviderScope(
@@ -1742,7 +1741,7 @@ void main() {
             builder: (context, setState) {
               setTheme = setState;
               return MaterialApp(
-                theme: buildAbTheme(palette),
+                theme: buildAbTheme(scheme: scheme),
                 themeAnimationDuration: Duration.zero,
                 home: const Scaffold(
                   body: AgentTranscriptView(sessionId: _sessionId),
@@ -1754,7 +1753,6 @@ void main() {
       );
       await tester.pump();
 
-      final light = kPresets[AbThemePreset.light]!;
       final carbonDark = CarbonThemeData.forBrightness(Brightness.dark);
       final carbonLight = CarbonThemeData.forBrightness(Brightness.light);
       expect(carbonDark.colors.textPrimary, isNot(carbonLight.colors.textPrimary));
@@ -1763,7 +1761,7 @@ void main() {
         carbonDark.colors.textPrimary,
       );
 
-      setTheme(() => palette = light);
+      setTheme(() => scheme = CarbonThemeScheme.white);
       await tester.pump();
       await tester.pump();
 

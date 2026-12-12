@@ -3,7 +3,7 @@
 // upstream dependencies (selectedTargetProvider, supervisorStatusProvider,
 // projectSessionProvider, terminalStateProvider) through a fake transport.
 
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/design/ab_status_tone.dart';
 import 'package:antgrid/widgets/carbon_status_dot.dart';
 import 'package:antgrid/project/checkout_readiness.dart';

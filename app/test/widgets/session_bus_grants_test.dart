@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:antgrid/launcher/host_control_client.dart';
+import 'package:antgrid/providers/account_machines.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/services/devices_api.dart';
@@ -68,6 +69,8 @@ Future<List<http.Request>> _pump(
     ProviderScope(
       overrides: [
         localDeviceUuidProvider.overrideWith((ref) async => 'me-uuid'),
+        // Never the real one: it reads the account inventory over the network.
+        localMachineNameProvider.overrideWith((ref) => null),
         accountDevicesByBridgeIdProvider.overrideWith(
           (ref) async => devicesFail
               ? throw http.ClientException('offline')
@@ -80,7 +83,8 @@ Future<List<http.Request>> _pump(
       ],
       child: const MaterialApp(
         builder: appToastHostBuilder,
-        home: Scaffold(body: RemoteAccessPanel()),
+        // Scrolls, as the title-bar popup that hosts it does.
+        home: Scaffold(body: SingleChildScrollView(child: RemoteAccessPanel())),
       ),
     ),
   );

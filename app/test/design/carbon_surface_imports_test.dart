@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 const _migrated = <String>[
+  'lib/dialogs/remote_upgrade_dialog.dart',
+  'lib/navigation/nav_console.dart',
   'lib/widgets/terminal_elapsed.dart',
   'lib/widgets/preview_draw_overlay.dart',
   'lib/widgets/markup/markup_marks.dart',
@@ -70,18 +72,14 @@ const _allowed = <String, Set<String>>{
     'ansi_palette.dart',
     'ab_tokens.dart',
   },
-  'lib/widgets/terminal_view_wrapper.dart': {
-    'ansi_palette.dart',
-    'ab_tokens.dart',
-    'ab_colors.dart',
-    'theme_presets.dart',
-  },
+  'lib/widgets/terminal_view_wrapper.dart': {'ansi_palette.dart', 'ab_tokens.dart'},
 };
 
-// Anything under design/ except the Carbon bridge, the agent mark and the
-// Carbon toast host, so a new Ab design file is caught without listing it.
+// Anything under design/ except the Carbon bridge and its theme choices, the
+// agent mark and the Carbon toast host, so a new Ab design file is caught
+// without listing it.
 final _forbidden = RegExp(
-  r'''import\s+['"][^'"]*design/(?!(ab_carbon|app_toast|widgets/ab_agent_mark)\.dart['"])[^'"]+['"]''',
+  r'''import\s+['"][^'"]*design/(?!(ab_carbon|ab_carbon_theme|app_toast|widgets/ab_agent_mark)\.dart['"])[^'"]+['"]''',
 );
 
 void main() {

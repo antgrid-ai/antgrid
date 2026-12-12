@@ -16,7 +16,6 @@
 // bottom exercises the unpinned (touch) default deliberately, to confirm
 // there is no platform-specific path left to regress.
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/widgets/ab_icon_button.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/widgets/carbon_diff_stat.dart';
@@ -534,7 +533,6 @@ void main() {
 
           final button = find.byKey(WorkspaceMenuButton.buttonKey);
           expect(tester.widget(button), isA<CarbonButton>());
-          expect(find.byType(AbIconButton), findsNothing);
           final size = tester.getSize(button);
           expect(size.width, size.height);
           expect(size.height, greaterThanOrEqualTo(32));

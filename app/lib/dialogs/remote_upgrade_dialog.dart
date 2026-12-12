@@ -1,10 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/widgets.dart';
 
-import '../design/ab_colors.dart';
-import '../design/ab_tokens.dart';
-import '../design/widgets/ab_button.dart';
-import '../design/widgets/ab_dialog.dart';
 import '../models/subscription_info.dart';
+import '../widgets/carbon_confirm.dart';
 
 /// Browser URL where subscription changes (cancel, resume, plan) are managed.
 String subscriptionManageUrl(String licenseApiUrl) {
@@ -22,8 +20,8 @@ Future<void> showCrossPlatformBillingDialog(
     provider: provider,
     licenseApiUrl: licenseApiUrl,
   );
-  return showDialog<void>(
-    context: context,
+  return showCarbonConfirmModal<void>(
+    context,
     builder: (_) => _CrossPlatformBillingDialog(
       title: crossPlatformDialogTitle(provider),
       manageUrl: manageUrl,
@@ -42,48 +40,34 @@ class _CrossPlatformBillingDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Dialog(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Padding(
-          padding: const EdgeInsets.all(AbTokens.space16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              abDialogTitle(title, onClose: () => Navigator.of(context).pop()),
-              const SizedBox(height: AbTokens.space16),
-              Text(
-                'You can\'t make changes to your subscription inside this app, '
-                'because you purchased this subscription on another platform.',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: context.antgrid.textSecondary,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: AbTokens.space12),
-              Text(
-                'Please visit $manageUrl in a browser to modify your subscription.',
-                style: AbTokens.sansStyle(
-                  fontSize: AbTokens.fontSm,
-                  color: context.antgrid.textSecondary,
-                  height: 1.45,
-                ),
-              ),
-              const SizedBox(height: AbTokens.space16),
-              Align(
-                alignment: Alignment.centerRight,
-                child: AbButton(
-                  label: 'OK',
-                  variant: AbButtonVariant.primary,
-                  onTap: () => Navigator.of(context).pop(),
-                ),
-              ),
-            ],
+    final t = CarbonTheme.of(context);
+    final body = t.typography.body.copyWith(color: t.colors.textPrimary);
+    return CarbonModal(
+      size: CarbonModalSize.xs,
+      title: title,
+      body: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'You can\'t make changes to your subscription inside this app, '
+            'because you purchased this subscription on another platform.',
+            style: body,
           ),
-        ),
+          const SizedBox(height: CarbonSpacing.spacing05),
+          Text(
+            'Please visit $manageUrl in a browser to modify your subscription.',
+            style: body,
+          ),
+        ],
       ),
+      actions: [
+        CarbonModalAction(
+          label: 'OK',
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
     );
   }
 }

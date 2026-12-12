@@ -9,6 +9,7 @@ import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/services/auth_service.dart';
+import 'package:antgrid/widgets/carbon_status_dot.dart';
 import 'package:antgrid/widgets/remote_access_control.dart';
 import 'package:antgrid/widgets/remote_access_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -199,17 +200,19 @@ void main() {
     expect(find.text('Remote on'), findsOneWidget);
   });
 
-  CarbonTag tag(WidgetTester tester) =>
-      tester.widget<CarbonTag>(find.byKey(const Key('remote-access-chip')));
+  CarbonButton button(WidgetTester tester) =>
+      tester.widget<CarbonButton>(find.byKey(const Key('remote-access-chip')));
+  final onDot = find.byKey(const Key('remote-access-on-dot'));
 
-  testWidgets('the trigger is a pressable Carbon tag, green only when on', (
+  testWidgets('the trigger is a ghost button, with a green dot only when on', (
     tester,
   ) async {
     await _pump(tester, () async => _fakeClient(<String, int>{}));
 
-    expect(tag(tester).label, 'Remote off');
-    expect(tag(tester).color, CarbonTagColor.gray);
-    expect(tag(tester).onPressed, isNotNull);
+    expect(button(tester).label, 'Remote off');
+    expect(button(tester).kind, CarbonButtonKind.ghost);
+    expect(onDot, findsNothing);
+    expect(button(tester).onPressed, isNotNull);
     expect(
       find.byWidgetPredicate(
         (w) =>
@@ -220,24 +223,25 @@ void main() {
     );
   });
 
-  testWidgets('an enabled machine reads as a green "Remote on" tag', (
+  testWidgets('an enabled machine reads "Remote on" beside a green dot', (
     tester,
   ) async {
     final client = _fakeClient(<String, int>{});
     await client.remoteAccessSet(true);
     await _pump(tester, () async => client);
 
-    expect(tag(tester).label, 'Remote on');
-    expect(tag(tester).color, CarbonTagColor.green);
+    expect(button(tester).label, 'Remote on');
+    final ink = CarbonTheme.of(tester.element(onDot)).colors.supportSuccess;
+    expect(tester.widget<CarbonStatusDot>(onDot).color, ink);
   });
 
-  testWidgets('an unknown policy is a gray "Remote" tag that still opens the '
-      'panel', (tester) async {
+  testWidgets('an unknown policy reads "Remote", with no dot, and still opens '
+      'the panel', (tester) async {
     final completer = Completer<HostControlClient>();
     await _pump(tester, () => completer.future);
 
-    expect(tag(tester).label, 'Remote');
-    expect(tag(tester).color, CarbonTagColor.gray);
+    expect(button(tester).label, 'Remote');
+    expect(onDot, findsNothing);
     await tester.tap(find.byKey(const Key('remote-access-chip')));
     await tester.pump();
     expect(find.byType(RemoteAccessPanel), findsOneWidget);
@@ -251,8 +255,8 @@ void main() {
     await _pump(tester, () async => client, signedIn: false);
 
     expect(find.text('Remote on'), findsNothing);
-    expect(tag(tester).label, 'Remote: sign in');
-    expect(tag(tester).color, CarbonTagColor.gray);
+    expect(button(tester).label, 'Remote: sign in');
+    expect(onDot, findsNothing);
     expect(
       find.byWidgetPredicate(
         (w) =>

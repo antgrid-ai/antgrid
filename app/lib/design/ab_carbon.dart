@@ -2,12 +2,13 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 
 import '../utils/platform_utils.dart';
+import 'ab_carbon_theme.dart';
 import 'ab_tokens.dart';
 
 /// The one place Antgrid chooses how a Carbon surface looks.
 ///
-/// Carbon White under a light palette and Gray 100 under a dark one, read from
-/// the live app theme so a palette switch reaches open Carbon surfaces too.
+/// The Carbon theme and accent come from the live app theme ([AbCarbonPalette],
+/// set by `buildAbTheme`), so a theme switch reaches open Carbon surfaces too.
 /// Phones and tablets get touch density; desktops get compact. Density is a
 /// platform decision, never a window-width one: a wide tablet stays touch.
 ///
@@ -70,22 +71,35 @@ class AbCarbonScope extends StatelessWidget {
   static final CarbonTypography _touchTypography = _appleTouchTypography();
 
   @override
-  Widget build(BuildContext context) => CarbonTheme(
-    data: CarbonThemeData.forBrightness(
-      Theme.of(context).brightness,
-      density: density ?? platformDensity,
-      touchTarget: touchTarget,
-    ).copyWith(touchTypography: _touchTypography),
-    // CupertinoTheme inside CarbonSelectionScope also installs its own
-    // IconTheme, which would reset the icon size and colour CarbonTheme set;
-    // re-apply CarbonTheme's so icons below keep Carbon's.
-    child: Builder(
-      builder: (themed) {
-        final icons = IconTheme.of(themed);
-        return CarbonSelectionScope(
-          child: IconTheme(data: icons, child: child),
-        );
-      },
-    ),
-  );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // A ThemeData built without buildAbTheme (a bare test harness) carries no
+    // palette; Carbon's default for its brightness stands in.
+    final palette = theme.extension<AbCarbonPalette>();
+    final scheme =
+        palette?.scheme ??
+        (theme.brightness == Brightness.dark
+            ? CarbonThemeScheme.gray100
+            : CarbonThemeScheme.white);
+    return CarbonTheme(
+      data: CarbonThemeData(
+        scheme: scheme,
+        colors: palette?.colors,
+        density: density ?? platformDensity,
+        touchTarget: touchTarget,
+        touchTypography: _touchTypography,
+      ),
+      // CupertinoTheme inside CarbonSelectionScope also installs its own
+      // IconTheme, which would reset the icon size and colour CarbonTheme set;
+      // re-apply CarbonTheme's so icons below keep Carbon's.
+      child: Builder(
+        builder: (themed) {
+          final icons = IconTheme.of(themed);
+          return CarbonSelectionScope(
+            child: IconTheme(data: icons, child: child),
+          );
+        },
+      ),
+    );
+  }
 }
