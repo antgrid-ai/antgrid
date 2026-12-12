@@ -614,8 +614,10 @@ String _draftKey(ProviderContainer ref) => [
 /// The draft is consumed here, as a confirmed start would consume it, because
 /// the session it made exists and its create id is spent: a draft left in the
 /// form would make a second session on its next Send. The prompt is not lost
-/// with it — the Retry carries it. A draft the user has since edited or
-/// replaced is theirs and stays. Nothing here or in the Retry moves the focus.
+/// with it — the Retry carries it, and once this toast is gone so does any
+/// other start of the session (`SessionsService.start`). A draft the user has
+/// since edited or replaced is theirs and stays. Nothing here or in the Retry
+/// moves the focus.
 void _settleUnconfirmedStart(
   ProviderContainer ref, {
   required PickerProject target,
