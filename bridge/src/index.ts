@@ -116,6 +116,16 @@ program
     await runMemoryMcpCli();
   });
 
+program
+  .command("lead", { hidden: true })
+  .description("Lead diagnostics")
+  .command("dump <projectId>")
+  .description("Print the lead store's shape with every text field reduced to its length")
+  .action(async (projectId: string) => {
+    const { runLeadDumpCli } = await import("./cli/lead-dump");
+    await runLeadDumpCli(projectId);
+  });
+
 // Single default action — reads bootstrap payload from stdin, branches on mode.
 program
   .option("--verbose", "Alias for --log-level debug")
