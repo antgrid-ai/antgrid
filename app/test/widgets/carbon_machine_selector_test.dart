@@ -6,6 +6,7 @@ import 'package:antgrid/widgets/carbon_machine_selector.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _machines = {'local': 'Local machine', 'm1': 'Laptop'};
@@ -113,30 +114,38 @@ void main() {
     expect(picked, ['local']);
   });
 
-  testWidgets('the dot sits inside the trigger, before the name', (
-    tester,
-  ) async {
+  testWidgets('no dot while connected', (tester) async {
     await _pump(tester);
+    expect(_dotFinder(), findsNothing);
+  });
+
+  testWidgets('offline shows a hollow ring inside the trigger, before the '
+      'name', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _pump(tester, connected: false);
+    final colors = CarbonTheme.of(tester.element(_dotFinder())).colors;
+    final ring =
+        tester.widget<DecoratedBox>(_dotFinder()).decoration as BoxDecoration;
+    expect(ring.color, isNull);
+    expect((ring.border! as Border).top.color, colors.iconSecondary);
+
     final button = tester.getRect(find.byType(CarbonButton));
     final dot = tester.getRect(_dotFinder());
     expect(button.contains(dot.center), isTrue);
     expect(dot.right, lessThan(tester.getRect(find.text('Laptop')).left));
+    expect(
+      tester.getSemantics(find.text('Laptop')),
+      isSemantics(label: 'Machine: Laptop, offline, change', isButton: true),
+    );
+    handle.dispose();
   });
 
-  testWidgets('dot is filled when connected, outlined when not', (
-    tester,
-  ) async {
+  testWidgets('the name paints in primary text, not link blue', (tester) async {
     await _pump(tester);
-    final colors = CarbonTheme.of(tester.element(_dotFinder())).colors;
-    final on =
-        tester.widget<DecoratedBox>(_dotFinder()).decoration as BoxDecoration;
-    expect(on.color, colors.supportSuccess);
-
-    await _pump(tester, connected: false);
-    final off =
-        tester.widget<DecoratedBox>(_dotFinder()).decoration as BoxDecoration;
-    expect(off.color, isNull);
-    expect((off.border! as Border).top.color, colors.iconSecondary);
+    final colors = CarbonTheme.of(tester.element(find.text('Laptop'))).colors;
+    final paragraph = tester.renderObject<RenderParagraph>(find.text('Laptop'));
+    expect(paragraph.text.style?.color, colors.textPrimary);
+    expect(paragraph.text.style?.color, isNot(colors.linkPrimary));
   });
 
   testWidgets('a long name stays within the width at 320 and 2x text', (

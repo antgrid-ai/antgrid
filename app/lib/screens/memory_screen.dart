@@ -3,7 +3,7 @@ import 'dart:async' show Timer, TimeoutException;
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show Scaffold;
 import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey;
+    show HardwareKeyboard, KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -470,14 +470,24 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
           ?.findAncestorWidgetOfExactType<EditableText>() !=
       null;
 
+  // The detail body's SelectionArea keeps focus after a click in it, and the
+  // pane it lives in remounts whenever the list moves.
+  bool get _selectionFocused =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorStateOfType<SelectableRegionState>() !=
+      null;
+
   void _select(String id) {
     setState(() {
       _selectedId = id;
       _pinned = false;
     });
     // A mouse click on a row takes no focus, which would leave the arrow keys
-    // dead.
-    if (!_textFieldFocused && !_paneFocus.hasFocus) _screenFocus.requestFocus();
+    // dead. A selection keeps its focus through a tap outside it, so a row
+    // click takes the arrows back from the body too.
+    if (!_textFieldFocused && (_selectionFocused || !_paneFocus.hasFocus)) {
+      _screenFocus.requestFocus();
+    }
   }
 
   void _moveSelection(int delta) {
@@ -817,8 +827,10 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
             child: Align(
               alignment: Alignment.topLeft,
               child: ConstrainedBox(
+                // About 75 characters of the body face, the longest line that
+                // still scans.
                 constraints: const BoxConstraints(
-                  maxWidth: CarbonSpacing.spacing06 * 28,
+                  maxWidth: CarbonSpacing.spacing06 * 25,
                 ),
                 child: MemoryDetailPane(
                   key: ValueKey((selected, _epoch)),
@@ -849,11 +861,26 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
             return KeyEventResult.ignored;
           }
           final key = event.logicalKey;
-          if (_textFieldFocused ||
-              (key != LogicalKeyboardKey.arrowDown &&
-                  key != LogicalKeyboardKey.arrowUp)) {
+          if (key != LogicalKeyboardKey.arrowDown &&
+              key != LogicalKeyboardKey.arrowUp) {
             return KeyEventResult.ignored;
           }
+          // A modified arrow is a selection or editing key (Shift+Down
+          // extends by a line), never a step through the list.
+          final keys = HardwareKeyboard.instance;
+          if (_textFieldFocused ||
+              keys.isShiftPressed ||
+              keys.isControlPressed ||
+              keys.isMetaPressed ||
+              keys.isAltPressed) {
+            return KeyEventResult.ignored;
+          }
+          // A selection does nothing with a plain arrow (SelectableRegion
+          // never collapses one), so the arrows step the list from the body
+          // too. The step remounts the pane, and a removed node's focus goes
+          // back to whatever held it before (the search field, say), so the
+          // screen takes focus first.
+          if (_selectionFocused) _screenFocus.requestFocus();
           _moveSelection(key == LogicalKeyboardKey.arrowDown ? 1 : -1);
           return KeyEventResult.handled;
         },
