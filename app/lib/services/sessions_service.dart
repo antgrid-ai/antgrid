@@ -9,6 +9,7 @@ import '../project/inbound_frame.dart';
 import '../project/project_session.dart';
 import '../storage/cached_sessions_store.dart';
 import 'pending_reply.dart';
+import 'opening_starts.dart';
 import 'remote_call.dart';
 import 'session_delete_policy.dart';
 
@@ -162,6 +163,7 @@ class SessionsService {
   final Map<String, PendingReply<SessionDeleteAck>> _pendingDeletes = {};
   final Map<String, PendingReply<SessionModeResult>> _pendingModeChanges = {};
   final Map<String, PendingReply<SessionRestartResult>> _pendingRestarts = {};
+  final OpeningStarts _openingStarts;
 
   Stream<SessionsState> get stateStream => _stateController.stream;
   Stream<SessionListing> get listings => _listingsController.stream;
@@ -169,8 +171,12 @@ class SessionsService {
   SessionsState get currentState => _state;
   String get projectId => session.projectId;
 
-  SessionsService.fromSession(this.session, {required this.cache})
-    : _state = SessionsState(projectId: session.projectId, sessions: const []) {
+  SessionsService.fromSession(
+    this.session, {
+    required this.cache,
+    OpeningStarts? openingStarts,
+  }) : _openingStarts = openingStarts ?? OpeningStarts(),
+       _state = SessionsState(projectId: session.projectId, sessions: const []) {
     _statusSub = session.statusStream.listen((f) => _onStatusJson(f.json));
     final cached = cache.get(session.projectId);
     if (cached.isNotEmpty) {
@@ -225,6 +231,7 @@ class SessionsService {
     final request = _listRequests[requestId];
     if (request != null && request.epoch != session.establishmentEpoch) return;
     final sessions = _parseSessions(j['sessions']);
+    _openingStarts.settleLaunched(projectId, sessions);
     final includeArchived =
         request?.includeArchived == true || sessions.any((s) => s.archived);
     if (request != null && !includeArchived) {
@@ -320,12 +327,17 @@ class SessionsService {
 
     // Only replies no typed caller holds reach here. Announced before the
     // completion so a caller resuming on the null finds the reason delivered.
-    if (!ok && error != null && !_disposed) _errorController.add(error);
+    if (!ok) _announceRefusal(error);
     _pendingMutations.remove(requestId)?.complete(ok ? entry : null);
+  }
+
+  void _announceRefusal(String? message) {
+    if (message != null && !_disposed) _errorController.add(message);
   }
 
   void _handleUpdated(Map<String, dynamic> j) {
     final sessions = _parseSessions(j['sessions']);
+    _openingStarts.settleLaunched(projectId, sessions);
     _listingsController.add((
       sessions: sessions,
       isReply: false,
@@ -534,6 +546,12 @@ class SessionsService {
   /// bootstrap's most-recent-session start and any other non-interactive start
   /// have nowhere to put an error, and a throw from there lands outside any
   /// `build()` as a fatal.
+  ///
+  /// A start carrying [initialPrompt] is remembered until the bridge answers
+  /// it, the session is seen to have launched, or the bridge would no longer
+  /// recognise its id, and a later bare start of the same
+  /// session sends that prompt under that start's id instead — see
+  /// [OpeningStart].
   Future<SessionEntry?> start(
     String id, {
     String? initialPrompt,
@@ -541,13 +559,67 @@ class SessionsService {
     String? requestId,
     Duration? connectWait,
   }) {
-    return _mutate(
+    var owed = _openingStarts.owed(projectId, id);
+    if (initialPrompt != null && owed?.prompt != initialPrompt) {
+      owed = OpeningStart(requestId ?? _newRequestId(), initialPrompt);
+      _openingStarts.remember(projectId, id, owed);
+    }
+    if (owed == null) {
+      return _mutate(
+        'session:start',
+        {'sessionId': id},
+        raiseRefusal: raiseRefusal,
+        requestId: requestId,
+        connectWait: connectWait,
+      );
+    }
+    final joined = owed.inflight;
+    final reply = joined ?? _sendOpeningStart(id, owed, connectWait);
+    if (raiseRefusal) return reply;
+    return reply.catchError(
+      (Object e) {
+        // A caller that joined is not owed the announcement: the start it
+        // joined has an owner who reports the refusal already.
+        if (joined == null) {
+          _announceRefusal((e as SessionOperationException).message);
+        }
+        return null;
+      },
+      test: (e) => e is SessionOperationException,
+    );
+  }
+
+  /// Always sent refusable, so one shared reply can serve a caller that wants
+  /// the refusal and one that wants null; [start] adapts it per caller.
+  Future<SessionEntry?> _sendOpeningStart(
+    String id,
+    OpeningStart owed,
+    Duration? connectWait,
+  ) {
+    final reply = _mutate(
       'session:start',
-      {'sessionId': id, 'initialPrompt': ?initialPrompt},
-      raiseRefusal: raiseRefusal,
-      requestId: requestId,
+      {'sessionId': id, 'initialPrompt': owed.prompt},
+      raiseRefusal: true,
+      requestId: owed.requestId,
       connectWait: connectWait,
     );
+    owed.inflight = reply;
+    unawaited(
+      reply.then<void>(
+        (_) => _openingStarts.settle(projectId, id, owed),
+        onError: (Object e) {
+          // Only the bridge's answer settles it. A timeout, a dropped link or
+          // this service being torn down by a redial says nothing about
+          // whether the agent got the prompt, so the next start still owes it.
+          if (e is SessionOperationException) {
+            _openingStarts.settle(projectId, id, owed);
+          } else if (identical(owed.inflight, reply)) {
+            owed.inflight = null;
+          }
+        },
+      ),
+    );
+    return reply;
   }
 
   bool _landingAutoStartTaken = false;

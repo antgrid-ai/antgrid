@@ -13,6 +13,7 @@ import '../services/config_service.dart';
 import '../services/file_service.dart';
 import '../services/agent_session_service.dart';
 import '../services/handler_service.dart';
+import '../services/opening_starts.dart';
 import '../services/preview_service.dart';
 import '../services/search_service.dart';
 import '../services/sessions_service.dart';
@@ -171,6 +172,7 @@ class ProjectSession {
     required this.cachedSessionsStore,
     required Future<void> Function() onClose,
     this.analytics,
+    OpeningStarts? openingStarts,
     Stream<SupervisorStatus?>? machineStatus,
     @visibleForTesting FrameParser? frameParser,
   }) : _onClose = onClose,
@@ -208,6 +210,7 @@ class ProjectSession {
     sessionsService = SessionsService.fromSession(
       this,
       cache: cachedSessionsStore,
+      openingStarts: openingStarts,
     );
     // Eager construction, not lazy-on-focus: the notification aggregators in
     // providers.dart fan in over [checkoutServiceBundles], so an isolated
