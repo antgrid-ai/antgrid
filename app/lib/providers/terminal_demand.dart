@@ -29,7 +29,7 @@ final terminalDemandBinderProvider = Provider<void>((ref) {
   final resumed =
       ref.watch(appLifecycleStateProvider) == AppLifecycleState.resumed;
   final workspace =
-      ref.watch(workbenchSurfaceProvider) == WorkbenchSurface.workspace;
+      ref.watch(paneSurfaceProvider) == WorkbenchSurface.workspace;
   final tabs = ref.watch(terminalStateProvider).value?.tabs;
   final setupIds = {
     for (final session in ref.watch(freshSessionsStateProvider)?.sessions ?? [])

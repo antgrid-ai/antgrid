@@ -1000,7 +1000,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     // sees it: an overlay surface replaces the panels entirely, and publishing a
     // tab it has unmounted is the same lie the mobile path already guards.
     final surfaceChild = _workbenchSurfaceChild(
-      ref.watch(workbenchSurfaceProvider),
+      ref.watch(paneSurfaceProvider),
     );
     // Desktop always shows the agent panel; mobile visibility is set by the
     // PageView's onPageChanged (and the mobile initializer), so only force-true
