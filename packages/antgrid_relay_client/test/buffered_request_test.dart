@@ -85,6 +85,21 @@ class _Plain extends BufferedAgentTransport {
   }
 }
 
+/// A transport whose request throws a fixed non-RPC error.
+class _Throwing extends _Transport {
+  _Throwing(this.error);
+  final Object error;
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String method, {
+    Map<String, dynamic>? params,
+    Duration timeout = RpcDeadline.fast,
+    bool viaOwnStream = false,
+    String? idempotencyKey,
+  }) async => throw error;
+}
+
 Future<void> _tick() => Future<void>.delayed(Duration.zero);
 
 void main() {
@@ -333,6 +348,33 @@ void main() {
         'm',
         timeout: const Duration(milliseconds: 30),
       );
+      expect(result.outcome, RemoteCommandOutcome.outcomeUnknown);
+    });
+
+    test('maps a disposal during the wait to outcomeUnknown', () async {
+      final future = transport.requestWithOutcome('m');
+      await _tick();
+      transport.failAllPending();
+      final result = await future;
+      expect(result.outcome, RemoteCommandOutcome.outcomeUnknown);
+    });
+
+    test('rethrows a programming error instead of calling it unknown', () async {
+      final bad = _Throwing(StateError('bad cast'));
+      addTearDown(bad.dispose);
+      await bad.connect();
+      await expectLater(
+        bad.requestWithOutcome('m'),
+        throwsA(isA<StateError>()),
+      );
+    });
+
+    test('maps a plain timeout from a rerouted call to outcomeUnknown',
+        () async {
+      final slow = _Throwing(TimeoutException('own wait limit'));
+      addTearDown(slow.dispose);
+      await slow.connect();
+      final result = await slow.requestWithOutcome('m');
       expect(result.outcome, RemoteCommandOutcome.outcomeUnknown);
     });
 

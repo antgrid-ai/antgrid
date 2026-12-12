@@ -143,6 +143,89 @@ test("a duplicate that arrives while the first attempt runs is dropped", async (
   expect(sessionResults(phoneA, "rid-2")[0]!.ok).toBe(true);
 });
 
+test("a retry from another peer that arrives while the first attempt runs gets the result without a second run", async () => {
+  const { bus, phoneA, phoneB } = await bootCore();
+  const original = SessionManager.prototype.create;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const create = spyOn(SessionManager.prototype, "create").mockImplementation(async function (this: SessionManager, ...args: Parameters<SessionManager["create"]>) {
+    await gate;
+    return original.apply(this, args);
+  } as SessionManager["create"]);
+
+  bus.dispatchInbound(createMessage("session:create", { requestId: "rid-f1", name: "slow" }), "control", "relay", "phone-a");
+  bus.dispatchInbound(createMessage("session:create", { requestId: "rid-f1", name: "slow" }), "control", "relay", "phone-b");
+  await sleep(50);
+  release();
+  await waitFor(() => sessionResults(phoneB, "rid-f1").length >= 1, "the retrying peer's result");
+  await sleep(100);
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(sessionResults(phoneB, "rid-f1")[0]!.ok).toBe(true);
+  expect(sessionResults(phoneA, "rid-f1")).toHaveLength(1);
+});
+
+test("a reused requestId on another session or with other material params runs instead of replaying", async () => {
+  const { bus, phoneA } = await bootCore();
+  for (const [rid, name] of [["s1", "one"], ["s2", "two"]] as const) {
+    bus.dispatchInbound(createMessage("session:create", { requestId: rid, name }), "control", "relay", "phone-a");
+    await waitFor(() => sessionResults(phoneA, rid).length === 1, `create ${rid}`);
+  }
+  const idOf = (rid: string) => sessionResults(phoneA, rid)[0]!.session!.id;
+  const rename = spyOn(SessionManager.prototype, "rename");
+  const send = (sessionId: string, name: string) =>
+    bus.dispatchInbound(createMessage("session:rename", { requestId: "shared", sessionId, name }), "control", "relay", "phone-a");
+
+  send(idOf("s1"), "a");
+  await waitFor(() => sessionResults(phoneA, "shared").length === 1, "first rename");
+  send(idOf("s2"), "b");
+  await waitFor(() => sessionResults(phoneA, "shared").length === 2, "second rename");
+  expect(rename).toHaveBeenCalledTimes(2);
+  send(idOf("s2"), "c");
+  await waitFor(() => sessionResults(phoneA, "shared").length === 3, "third rename");
+  expect(rename).toHaveBeenCalledTimes(3);
+  // Same session, same params: still a replay.
+  send(idOf("s2"), "c");
+  await waitFor(() => sessionResults(phoneA, "shared").length === 4, "replayed rename");
+  expect(rename).toHaveBeenCalledTimes(3);
+});
+
+test("a reused create requestId with another name makes a second session; the same name replays", async () => {
+  const { bus, phoneA } = await bootCore();
+  const create = spyOn(SessionManager.prototype, "create");
+  const send = (name: string) =>
+    bus.dispatchInbound(createMessage("session:create", { requestId: "rc", name }), "control", "relay", "phone-a");
+
+  send("one");
+  await waitFor(() => sessionResults(phoneA, "rc").length === 1, "first create");
+  send("two");
+  await waitFor(() => sessionResults(phoneA, "rc").length === 2, "second create");
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(sessionResults(phoneA, "rc")[1]!.session!.id).not.toBe(sessionResults(phoneA, "rc")[0]!.session!.id);
+  send("two");
+  await waitFor(() => sessionResults(phoneA, "rc").length === 3, "replayed create");
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(sessionResults(phoneA, "rc")[2]).toEqual(sessionResults(phoneA, "rc")[1]!);
+});
+
+test("a reused fork requestId naming another source or workspace forks again", async () => {
+  const { bus, phoneA } = await bootCore();
+  const fork = spyOn(SessionManager.prototype, "fork").mockImplementation(async (sourceSessionId: string) =>
+    ({ id: `fork-of-${sourceSessionId}`, checkoutId: "main" }) as Awaited<ReturnType<SessionManager["fork"]>>);
+  const send = (sourceSessionId: string, workspace: "copy" | "current") =>
+    bus.dispatchInbound(createMessage("session:fork", { requestId: "rf", sourceSessionId, workspace }), "control", "relay", "phone-a");
+
+  send("src-1", "current");
+  await waitFor(() => sessionResults(phoneA, "rf").length === 1, "first fork");
+  send("src-2", "current");
+  await waitFor(() => sessionResults(phoneA, "rf").length === 2, "fork of another source");
+  send("src-2", "copy");
+  await waitFor(() => sessionResults(phoneA, "rf").length === 3, "fork with another workspace");
+  expect(fork).toHaveBeenCalledTimes(3);
+  send("src-2", "copy");
+  await waitFor(() => sessionResults(phoneA, "rf").length === 4, "replayed fork");
+  expect(fork).toHaveBeenCalledTimes(3);
+});
+
 test("a failed verb is not stored, so its retry runs again", async () => {
   const { bus, phoneA } = await bootCore();
   const original = SessionManager.prototype.create;

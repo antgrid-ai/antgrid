@@ -510,9 +510,17 @@ Future<void> startNewSession(
         reportStartRefusal(ref.read(appToasterProvider), error);
         return;
       } on NotConnectedException {
-        abort(
-          NewSessionStartAbortReason.startRefused,
-          detail: sessionNotSentCopy(machineLabel),
+        // The session already exists, so this cannot abort back to a draft
+        // whose next Send would create a second one. Nothing was sent, which is
+        // why resending the same id is safe.
+        _settleUnconfirmedStart(
+          ref,
+          target: target,
+          machineLabel: machineLabel,
+          draftAtStart: draftAtStart,
+          sendStart: sendStart,
+          startId: startId,
+          notSent: true,
         );
         return;
       } on TimeoutException {
@@ -596,8 +604,8 @@ String _draftKey(ProviderContainer ref) => [
   ref.read(newSessionAttachmentsProvider).length,
 ].join('\u0000');
 
-/// Says the start of an already-created session went unconfirmed and offers to
-/// send it again under the same id.
+/// Says the start of an already-created session went unconfirmed (or never
+/// left, with [notSent]) and offers to send it again under the same id.
 ///
 /// Voiced through the app-wide toaster and never as an abort: the flow has
 /// already navigated to the new session, so the composer that would speak an
@@ -619,6 +627,7 @@ void _settleUnconfirmedStart(
   })
   sendStart,
   required String startId,
+  bool notSent = false,
 }) {
   if (_draftKey(ref) == draftAtStart) resetNewSessionForm(ref);
   final toaster = ref.read(appToasterProvider);
@@ -627,9 +636,12 @@ void _settleUnconfirmedStart(
     machine: machineLabel,
     // A remote machine's name is its owner's spelling; only the local stand-in
     // is a phrase that needs a capital to open the sentence.
-    unknownMessage:
-        "${target.isLocal ? 'This computer' : machineLabel} didn't confirm "
-        'the start.',
+    unknownMessage: notSent
+        ? 'Session created but not started — '
+              "${target.isLocal ? 'this computer' : machineLabel} isn't "
+              'connected.'
+        : "${target.isLocal ? 'This computer' : machineLabel} didn't confirm "
+              'the start.',
     run: (id) => sendStart(id, connectWait: kUserActionConnectWait),
     requestId: startId,
     onRefused: (error) => reportStartRefusal(toaster, error),

@@ -27,10 +27,13 @@ class SearchService {
   StreamSubscription<bool>? _upSub;
   bool _disposed = false;
 
-  /// A query whose send was refused while the machine was away. Its notice
-  /// promises it runs on reconnect, so the next up edge runs it, unless the
-  /// user has searched or cleared since.
+  /// A query cut off by the machine going away, before or after its send. Its
+  /// notice promises it runs on reconnect, so the next up edge runs it, unless
+  /// the user has searched or cleared since.
   String? _queryAwaitingUp;
+
+  static const _awaitingUpCopy =
+      'Not connected — search will run when the machine reconnects.';
 
   /// Idle-timeout for the in-flight search. A search that neither yields a
   /// result nor a `file:search-done` within this window has stranded (dropped
@@ -55,7 +58,13 @@ class SearchService {
     this.searchIdleTimeout = const Duration(seconds: 12),
   }) {
     _heavySub = session.checkoutHeavyStream(checkoutId).listen(_onHeavy);
-    _upSub = session.upChanges.listen((_) => _runQueryAwaitingUp());
+    _upSub = session.upChanges.listen((up) {
+      if (up) {
+        _runQueryAwaitingUp();
+      } else {
+        _strandStreamingSearch();
+      }
+    });
   }
 
   void _setState(SearchState state) {
@@ -87,6 +96,28 @@ class SearchService {
 
     session.analytics?.track(AnalyticsEvents.searchUsed);
     _start(query);
+  }
+
+  /// Results for a search already sent ride the link that just dropped, and a
+  /// reconnect does not carry them on, so waiting out the idle window would
+  /// only end in a "stalled" notice with nothing rerun. A search whose send is
+  /// still pending is left to its send outcome.
+  void _strandStreamingSearch() {
+    if (_disposed || _searchGuard == null || !_state.isSearching) return;
+    _searchGuard?.settle();
+    _searchGuard = null;
+    _awaitUp(_state.query);
+  }
+
+  void _awaitUp(String query) {
+    _queryAwaitingUp = query;
+    _setState(
+      _state.copyWith(
+        isSearching: false,
+        clearCurrentRequestId: true,
+        error: _awaitingUpCopy,
+      ),
+    );
   }
 
   void _runQueryAwaitingUp() {
@@ -134,17 +165,23 @@ class SearchService {
       if (outcome != SendOutcome.accepted) {
         // Refused with the session up (too large, a failed write) there is no
         // reconnect to run it on, so it reads as any other stalled search.
-        final up = session.isUp;
-        if (!up) _queryAwaitingUp = query;
+        if (!session.isUp) {
+          _awaitUp(query);
+          return;
+        }
         _setState(
           _state.copyWith(
             isSearching: false,
             clearCurrentRequestId: true,
-            error: up
-                ? 'Search stalled — no response from the agent'
-                : 'Not connected — search will run when the machine reconnects.',
+            error: 'Search stalled — no response from the agent',
           ),
         );
+        return;
+      }
+      // Accepted just before a drop whose edge has already passed: no down
+      // edge is left to end it, and its results cannot arrive.
+      if (!session.isUp) {
+        _awaitUp(query);
         return;
       }
       _armIdleGuard(requestId);
@@ -162,14 +199,19 @@ class SearchService {
       guard.done.catchError((_) {
         if (_disposed || _state.currentRequestId != requestId) return;
         // A drop under the search is the reason it went quiet, and "no
-        // response from the agent" would blame the wrong party.
-        final up = session.isUp;
+        // response from the agent" would blame the wrong party. The down edge
+        // normally ends it first; this covers the timer winning the race
+        // against that edge's delivery.
+        if (identical(_searchGuard, guard)) _searchGuard = null;
+        if (!session.isUp) {
+          _awaitUp(_state.query);
+          return;
+        }
         _setState(
           _state.copyWith(
             isSearching: false,
             clearCurrentRequestId: true,
-            error: up ? 'Search stalled — no response from the agent' : null,
-            clearError: !up,
+            error: 'Search stalled — no response from the agent',
           ),
         );
       }),

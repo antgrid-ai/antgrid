@@ -210,7 +210,23 @@ class RemoteCall {
     unawaited(
       done.then<void>(
         (_) => settle(const RemoteConfirmed<void>(null)),
-        onError: (Object e) => settle(RemoteRefused<void>(e)),
+        onError: (Object e) {
+          // Classified as [message] classifies a failed reply. A service torn
+          // down with the session fails its latch with its own error, which
+          // is a drop, not the agent's refusal.
+          if (e is SessionDownException || session.isDown || session.isClosed) {
+            if (accepted) {
+              settle(const RemoteLostAfterSend());
+            } else {
+              // Whether it went out is the send's to say, below.
+              downBeforeAcceptance = true;
+            }
+          } else if (e is TimeoutException) {
+            settle(_noAnswer<void>(deadline, e));
+          } else {
+            settle(RemoteRefused<void>(e));
+          }
+        },
       ),
     );
     final downSub = session.downEvents.listen((_) {

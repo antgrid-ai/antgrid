@@ -2498,6 +2498,83 @@ void main() {
         expect(s.oldestTurnId, 't4');
       });
 
+      Map<String, dynamic> lateItem(String turnId, String itemId) => {
+        'id': itemId,
+        'timestamp': 1,
+        'type': 'agent:item-added',
+        'sessionId': 'p',
+        'turnId': turnId,
+        'itemId': itemId,
+        'item': {
+          'itemId': itemId,
+          'kind': 'message',
+          'role': 'assistant',
+          'text': 'late $itemId',
+        },
+      };
+
+      test('an older turn wins over the stub its late group made', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        // t5 settles after t7, so its late group rides the newer page and
+        // leaves only a stub of it behind.
+        t.requestHandler = (m, p) => {
+          'frames': [
+            ...page('t6', 'six'),
+            ...page('t7', 'seven'),
+            lateItem('t5', 'bg'),
+          ],
+          'hasEarlier': true,
+          'oldestTurnId': 't6',
+        };
+        await svc.hydrateIfNeeded('p');
+        t.requestHandler = (m, p) => {
+          'frames': [...page('t4', 'four'), ...page('t5', 'five')],
+          'hasEarlier': false,
+        };
+
+        await svc.loadEarlier('p');
+
+        final s = svc.stateFor('p');
+        expect(s.turns.map((e) => e.turnId), ['t4', 't5', 't6', 't7']);
+        expect(s.turns[1].items.map((i) => i.itemId), ['t5-i', 'bg']);
+        expect(s.turns[1].stopReason, 'end_turn');
+      });
+
+      test('a late group on its own is not the running turn', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {
+          'frames': [
+            ...page('t6', 'six'),
+            ...page('t7', 'seven'),
+            lateItem('t5', 'bg'),
+          ],
+          'hasEarlier': true,
+          'oldestTurnId': 't6',
+          'activeTurnId': null,
+        };
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(svc.stateFor('p').isRunning, isFalse);
+      });
+
+      test('the live turn stays open behind a late group', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {
+          'frames': [...page('t6', 'six'), lateItem('t5', 'bg')],
+          'hasEarlier': true,
+          'oldestTurnId': 't6',
+          'activeTurnId': 't5',
+        };
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(svc.stateFor('p').openTurn?.turnId, 't5');
+      });
+
       test('is a no-op without an earlier page or while one is loading', () async {
         final (t, svc) = await withHistory();
         final reply = Completer<Map<String, dynamic>>();

@@ -1903,7 +1903,7 @@ export class HostServer {
         return;
       }
       if (msg.method === "sessions.delete") {
-        void this.handleSessionsDeleteRpc(msg)
+        void this.handleSessionsDeleteRpc(msg, peerId)
           .then((res) => this.answerAsker(res, channel, bus, peerId))
           .catch((err) => log.warn("sessions.delete handler threw: %s", err));
         return;
@@ -2159,7 +2159,7 @@ export class HostServer {
    *  from it (re-stamped with the retry's requestId) instead of deleting again.
    *  The gates run first on every attempt, so a replay never outlives the
    *  machine switch or the catalog entry that allowed the original. */
-  async handleSessionsDeleteRpc(req: RpcRequest): Promise<RpcResponse> {
+  async handleSessionsDeleteRpc(req: RpcRequest, peerId?: string): Promise<RpcResponse> {
     const gate = this.gateSessionsDelete(req);
     if (!gate.ok) return gate.refusal;
     const key = readIdempotencyKey(req);
@@ -2169,14 +2169,16 @@ export class HostServer {
     // escalates the confirm ladder (force, deleteBranch) is a different action
     // and must run, not be answered with the rung below's reply.
     const { projectId, sessionId, force, removeCheckout, deleteBranch } = gate.params;
-    const cacheKey = [projectId, sessionId, force === true, removeCheckout === true, deleteBranch === true, key].join("\0");
+    // The caller is in it too: another device that happens to pick the same
+    // key must not be answered from this one's reply.
+    const cacheKey = [peerId ?? "", projectId, sessionId, force === true, removeCheckout === true, deleteBranch === true, key].join("\0");
     const claim = this.controlPlaneReplies.claim(cacheKey);
     if (claim.state === "done") return restampResponse(claim.reply, req.requestId);
     if (claim.state === "inflight") {
       const reply = await claim.reply;
       // The leader cached nothing (it was refused or failed), so this attempt
       // is its own action: gated and claimed afresh.
-      if (!reply) return this.handleSessionsDeleteRpc(req);
+      if (!reply) return this.handleSessionsDeleteRpc(req, peerId);
       // The wait can span a switch flip or a forgotten project; a joiner is a
       // replay too and must be refused exactly as a done hit would be.
       const regate = this.gateSessionsDelete(req);

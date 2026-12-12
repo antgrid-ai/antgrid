@@ -2495,7 +2495,7 @@ class TerminalService {
         _gitFailureCopy(
           result,
           timedOut: 'Loading branches timed out — no response from the agent',
-          lost: NotConnectedException().toString(),
+          lost: 'The connection dropped. The branch list may not have loaded.',
         ),
       );
     });

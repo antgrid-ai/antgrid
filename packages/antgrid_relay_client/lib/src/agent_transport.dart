@@ -133,7 +133,8 @@ abstract class AgentTransport {
   /// mutation: not established short-circuits to [RemoteRequestResult.notSent],
   /// an application-level refusal ([RpcException] carrying the bridge's typed
   /// error) rethrows, and any other transport failure or timeout reports
-  /// [RemoteRequestResult.outcomeUnknown].
+  /// [RemoteRequestResult.outcomeUnknown]. Anything that is neither an
+  /// [RpcException] nor a timeout is a local fault and propagates.
   Future<RemoteRequestResult<Map<String, dynamic>>> requestWithOutcome(
     String method, {
     Map<String, dynamic>? params,

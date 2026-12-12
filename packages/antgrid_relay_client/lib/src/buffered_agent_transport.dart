@@ -183,7 +183,11 @@ abstract class BufferedAgentTransport implements AgentTransport {
         idempotencyKey: idempotencyKey,
       );
       return RemoteRequestResult.confirmed(value);
-    } catch (e) {
+    } on TimeoutException {
+      // A subclass that carries the call elsewhere may surface its own wait
+      // limit as a plain timeout; the frame was sent, so the outcome is unknown.
+      return const RemoteRequestResult.outcomeUnknown();
+    } on RpcException catch (e) {
       switch (classifyRpcFailure(e)) {
         case RpcFailureKind.notSent:
           return const RemoteRequestResult.notSent();

@@ -1259,12 +1259,16 @@ class AgentSessionService {
         final open = stateFor(sessionId).openTurn;
         final openIsNewer =
             open != null && rec.startedTurnIds.contains(open.turnId);
+        final reportsLiveTurn =
+            res.containsKey('activeTurnId') && !openIsNewer;
+        final liveTurnId = res['activeTurnId'] as String?;
         _applyFullTranscript(
           sessionId,
           (res['frames'] as List?) ?? const [],
-          reportsLiveTurn: res.containsKey('activeTurnId') && !openIsNewer,
-          liveTurnId: res['activeTurnId'] as String?,
+          reportsLiveTurn: reportsLiveTurn,
+          liveTurnId: liveTurnId,
         );
+        if (reportsLiveTurn) _settleStrayTail(sessionId, liveTurnId);
         final live = res['live'];
         if (live is List) _applyLive(sessionId, live);
         final update = res['update'];
@@ -1390,6 +1394,52 @@ class AgentSessionService {
     );
   }
 
+  // A page that holds only a recurring turn id's late group (a background
+  // task's settle, stamped with the turn that started it) installs it as a
+  // turn with no end, and when that group is the newest one the stub would
+  // read as the running turn. The bridge named the one turn that is live, so
+  // any other open tail is history. No end time: the turn's real end arrives
+  // with the older page that carries it.
+  void _settleStrayTail(String sessionId, String? liveTurnId) {
+    final tail = stateFor(sessionId).openTurn;
+    if (tail == null || tail.turnId == liveTurnId) return;
+    _setState(
+      sessionId,
+      stateFor(sessionId).copyWith(
+        turns: _replaceTurn(sessionId, tail.copyWith(stopReason: 'end_turn')),
+      ),
+    );
+  }
+
+  // A turn id the reader already holds may be only a stub: the bridge sends a
+  // background task's late group on the newer page, under the id of the turn
+  // that started it, so the real turn arrives later on an older page. The
+  // page's turn takes its own position, and what the held one gathered is
+  // folded in; where both carry an item, the held copy is the fresher read.
+  List<AgentTurn> _mergeEarlierPage(List<AgentTurn> page, List<AgentTurn> held) {
+    final pageIds = {for (final t in page) t.turnId};
+    final heldById = {for (final t in held) t.turnId: t};
+    return [
+      for (final t in page) _foldHeld(t, heldById[t.turnId]),
+      ...held.where((t) => !pageIds.contains(t.turnId)),
+    ];
+  }
+
+  AgentTurn _foldHeld(AgentTurn fromPage, AgentTurn? held) {
+    if (held == null) return fromPage;
+    final heldItems = {for (final i in held.items) i.itemId: i};
+    final pageItemIds = {for (final i in fromPage.items) i.itemId};
+    return fromPage.copyWith(
+      items: [
+        for (final i in fromPage.items) heldItems[i.itemId] ?? i,
+        ...held.items.where((i) => !pageItemIds.contains(i.itemId)),
+      ],
+      stopReason: fromPage.stopReason ?? held.stopReason,
+      error: fromPage.error ?? held.error,
+      endedAt: fromPage.endedAt ?? held.endedAt,
+    );
+  }
+
   /// Fetch the page of turns before the oldest one shown and put it in front of
   /// them. A no-op unless the bridge said there is more and no page is already
   /// on the way.
@@ -1430,7 +1480,6 @@ class AgentSessionService {
       }
       _folded(sessionId, () {
         final held = stateFor(sessionId).turns;
-        final heldIds = {for (final t in held) t.turnId};
         _setState(sessionId, stateFor(sessionId).copyWith(turns: const []));
         // The page's turn-ends are history: they must not stand in for the
         // live turn's end, which disarms the cancel fallback and the one-shot
@@ -1450,7 +1499,7 @@ class AgentSessionService {
         _setState(
           sessionId,
           stateFor(sessionId).copyWith(
-            turns: [...page.where((t) => !heldIds.contains(t.turnId)), ...held],
+            turns: _mergeEarlierPage(page, held),
             hasEarlier: res['hasEarlier'] == true,
             oldestTurnId: oldest is String ? oldest : null,
             clearOldestTurnId: oldest is! String,

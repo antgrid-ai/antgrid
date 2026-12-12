@@ -393,6 +393,29 @@ void main() {
       await session.close();
     });
 
+    test('branches whose link drops after the send do not claim nothing was '
+        'sent', () async {
+      final t = FakeAgentTransport();
+      final session = await newSession(t);
+      final svc = TerminalService.fromSession(
+        session,
+        gitActionTimeout: const Duration(seconds: 30),
+      );
+      final errors = <String>[];
+      svc.gitErrors.listen(errors.add);
+
+      svc.requestBranches();
+      await Future<void>.delayed(Duration.zero);
+      t.setEstablishedQuietly(false);
+      await session.close();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(errors.single, isNot(startsWith('Not sent')));
+      expect(errors.single, contains('dropped'));
+
+      await svc.dispose();
+    });
+
     test('a checkout whose link drops after the send says the outcome is '
         'unknown', () async {
       final t = FakeAgentTransport();

@@ -496,21 +496,95 @@ void main() {
       await session.close();
     });
 
-    test('going idle while disconnected is not reported as a stall', () async {
+    test('a search whose link drops ends at once and reruns on reconnect',
+        () async {
       final t = FakeAgentTransport();
       final session = await newSession(t);
       final svc = SearchService.fromSession(
         session,
-        searchIdleTimeout: const Duration(milliseconds: 60),
+        searchIdleTimeout: const Duration(seconds: 30),
+      );
+
+      svc.search('foo');
+      await Future<void>.delayed(Duration.zero);
+      expect(searches(t), hasLength(1));
+      t.setEstablishedQuietly(false);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.currentState.isSearching, isFalse);
+      expect(svc.currentState.error, contains('reconnects'));
+      expect(svc.currentState.error, isNot(contains('stalled')));
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(searches(t), hasLength(2));
+      expect(searches(t).last['query'], 'foo');
+      expect(
+        searches(t).last['requestId'],
+        isNot(searches(t).first['requestId']),
+      );
+      expect(svc.currentState.isSearching, isTrue);
+      expect(svc.currentState.error, isNull);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a search accepted just as the link drops reruns on reconnect',
+        () async {
+      final t = _HeldSendTransport();
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(
+        session,
+        searchIdleTimeout: const Duration(seconds: 30),
       );
 
       svc.search('foo');
       await Future<void>.delayed(Duration.zero);
       t.setEstablishedQuietly(false);
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await Future<void>.delayed(Duration.zero);
+      t.forcedSendOutcome = SendOutcome.accepted;
+      t.release();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
 
       expect(svc.currentState.isSearching, isFalse);
-      expect(svc.currentState.error, isNull);
+      expect(svc.currentState.error, contains('reconnects'));
+
+      t.forcedSendOutcome = null;
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(searches(t), hasLength(2));
+      expect(svc.currentState.isSearching, isTrue);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a search the user replaced while away is not rerun', () async {
+      final t = FakeAgentTransport();
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(
+        session,
+        searchIdleTimeout: const Duration(seconds: 30),
+      );
+
+      svc.search('foo');
+      await Future<void>.delayed(Duration.zero);
+      t.setEstablishedQuietly(false);
+      await Future<void>.delayed(Duration.zero);
+      svc.search('');
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(searches(t), hasLength(1));
+      expect(svc.currentState.query, isEmpty);
 
       await svc.dispose();
       await session.close();

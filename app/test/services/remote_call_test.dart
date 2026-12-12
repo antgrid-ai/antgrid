@@ -507,6 +507,107 @@ void main() {
       expect(((await future) as RemoteRefused<void>).error, same(refusal));
     });
 
+    test('a latch failed by a session drop after acceptance is LostAfterSend',
+        () async {
+      final t = FakeAgentTransport();
+      final session = build(t);
+      addTearDown(session.close);
+      final done = Completer<void>();
+
+      final future = RemoteCall(session).latched(
+        message: _msg,
+        done: done.future,
+        deadline: const Duration(seconds: 5),
+      );
+      await Future<void>.delayed(Duration.zero);
+      done.completeError(const SessionDownException());
+
+      expect(await future, isA<RemoteLostAfterSend<void>>());
+    });
+
+    test('a latch failed by a drop before acceptance is NotSent when the send '
+        'is then refused', () async {
+      final t = _GatedTransport();
+      final session = build(t);
+      addTearDown(session.close);
+      final done = Completer<void>();
+
+      final future = RemoteCall(session).latched(
+        message: _msg,
+        done: done.future,
+        deadline: const Duration(seconds: 5),
+      );
+      await Future<void>.delayed(Duration.zero);
+      done.completeError(const SessionDownException());
+      await Future<void>.delayed(Duration.zero);
+      t.forcedSendOutcome = SendOutcome.notConnected;
+      t.gate.complete();
+
+      expect(await future, isA<RemoteNotSent<void>>());
+    });
+
+    test('a latch its service fails on a drop before acceptance is NotSent '
+        'when the send is then refused', () async {
+      final t = _GatedTransport();
+      final session = build(t);
+      addTearDown(session.close);
+      final done = Completer<void>();
+
+      final future = RemoteCall(session).latched(
+        message: _msg,
+        done: done.future,
+        deadline: const Duration(seconds: 5),
+      );
+      await Future<void>.delayed(Duration.zero);
+      t.setEstablishedQuietly(false);
+      t.emitState(TransportState.disconnected);
+      await Future<void>.delayed(Duration.zero);
+      done.completeError(StateError('service disposed'));
+      await Future<void>.delayed(Duration.zero);
+      t.gate.complete();
+
+      expect(await future, isA<RemoteNotSent<void>>());
+    });
+
+    test('a latch its service fails on a drop before acceptance is '
+        'LostAfterSend when the send is then accepted', () async {
+      final t = _GatedTransport();
+      final session = build(t);
+      addTearDown(session.close);
+      final done = Completer<void>();
+
+      final future = RemoteCall(session).latched(
+        message: _msg,
+        done: done.future,
+        deadline: const Duration(seconds: 5),
+      );
+      await Future<void>.delayed(Duration.zero);
+      t.emitState(TransportState.disconnected);
+      await Future<void>.delayed(Duration.zero);
+      done.completeError(StateError('service disposed'));
+      await Future<void>.delayed(Duration.zero);
+      t.gate.complete();
+
+      expect(await future, isA<RemoteLostAfterSend<void>>());
+    });
+
+    test('a latch failed by a timeout is NoAnswer', () async {
+      final t = FakeAgentTransport();
+      final session = build(t);
+      addTearDown(session.close);
+      final done = Completer<void>();
+
+      final future = RemoteCall(session).latched(
+        message: _msg,
+        done: done.future,
+        deadline: const Duration(seconds: 5),
+      );
+      await Future<void>.delayed(Duration.zero);
+      done.completeError(TimeoutException('slow'));
+
+      expect(await future, isA<RemoteNoAnswer<void>>());
+    });
+
     test('the deadline starts at acceptance and ends as NoAnswer', () {
       final t = _GatedTransport();
       final session = build(t);

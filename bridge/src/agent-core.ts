@@ -1587,6 +1587,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   type VerbClaim = Extract<IdempotencyClaim<AbMessage>, { state: "new" }>;
   const MAX_VERB_REQUEST_ID_LENGTH = 200;
 
+  /** The action's own parameters, so a reused requestId that asks for
+   *  something different runs instead of replaying an earlier success. Never
+   *  the stream or client: a retry arrives on a new connection. */
+  function verbParams(...params: unknown[]): string {
+    return JSON.stringify(params);
+  }
+
   function verbKey(scope: string[], requestId: unknown): string | undefined {
     if (typeof requestId !== "string" || requestId.length === 0 || requestId.length > MAX_VERB_REQUEST_ID_LENGTH) return undefined;
     return [...scope, requestId].join("\0");
@@ -2377,7 +2384,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         break;
       }
       case "git:commit": {
-        const claim = claimVerb(verbKey([msg.type, runtime.checkout.id], msg.requestId), msg.type, client);
+        const claim = claimVerb(verbKey([msg.type, project.id, runtime.checkout.id, verbParams(msg.message)], msg.requestId), msg.type, client);
         if (claim === null) break;
         handleGitCommit(runtime, msg.projectId, msg.message, msg.requestId, claim).catch((err) =>
           log.error("git:commit handler failed: %s", err)
@@ -2607,7 +2614,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           }));
           break;
         }
-        const claim = claimVerb(verbKey([msg.type], msg.requestId), msg.type, client);
+        const claim = claimVerb(verbKey([msg.type, project.id, verbParams(
+          msg.name, msg.tool, msg.command, msg.args, msg.mode, msg.approvalPolicy, msg.isolation, msg.baseBranch,
+        )], msg.requestId), msg.type, client);
         if (claim === null) break;
         void (async () => {
           try {
@@ -2642,7 +2651,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           break;
         }
         const s = sessions;
-        const claim = claimVerb(verbKey([msg.type], msg.requestId), msg.type, client);
+        const claim = claimVerb(verbKey([msg.type, project.id, verbParams(
+          msg.sourceSessionId, msg.workspace, msg.targetTool,
+        )], msg.requestId), msg.type, client);
         if (claim === null) break;
         // The manager resolves the source session, transcript, native tool and
         // checkout. This handler intentionally forwards no path or native id.
@@ -2678,7 +2689,15 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           }));
           break;
         }
-        const claim = claimVerb(verbKey([verb.type], verb.requestId), verb.type, client);
+        const claim = claimVerb(verbKey([verb.type, project.id, verb.sessionId, verbParams(
+          "initialPrompt" in verb ? verb.initialPrompt : undefined,
+          "name" in verb ? verb.name : undefined,
+          "mode" in verb ? verb.mode : undefined,
+          "action" in verb ? verb.action : undefined,
+          "force" in verb ? verb.force : undefined,
+          "removeCheckout" in verb ? verb.removeCheckout : undefined,
+          "deleteBranch" in verb ? verb.deleteBranch : undefined,
+        )], verb.requestId), verb.type, client);
         if (claim === null) break;
         // Only set-mode and restart (they wait out the old runtime's teardown
         // before relaunching) and setup (a cancel waits out the setup

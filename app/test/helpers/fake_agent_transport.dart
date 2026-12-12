@@ -394,7 +394,9 @@ class FakeAgentTransport implements AgentTransport {
         idempotencyKey: idempotencyKey,
       );
       return RemoteRequestResult.confirmed(value);
-    } catch (error) {
+    } on TimeoutException {
+      return const RemoteRequestResult.outcomeUnknown();
+    } on RpcException catch (error) {
       switch (classifyRpcFailure(error)) {
         case RpcFailureKind.notSent:
           return const RemoteRequestResult.notSent();

@@ -465,3 +465,15 @@ test("escalating force or deleteBranch under the same key runs a new delete", as
   await h.handleSessionsDeleteRpc(keyedReq("rq3", "k1", { force: true, deleteBranch: true }));
   expect(calls.map((o) => [o.force, o.deleteBranch])).toEqual([[undefined, undefined], [true, undefined], [true, true]]);
 });
+
+test("the same idempotency key from another peer is its own action", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  const calls = warmCore(h);
+
+  await h.handleSessionsDeleteRpc(keyedReq("rq1", "k1"), "phone-a");
+  await h.handleSessionsDeleteRpc(keyedReq("rq2", "k1"), "phone-b");
+  expect(calls).toHaveLength(2);
+  await h.handleSessionsDeleteRpc(keyedReq("rq3", "k1"), "phone-b");
+  expect(calls).toHaveLength(2);
+});

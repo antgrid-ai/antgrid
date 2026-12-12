@@ -793,16 +793,33 @@ void main() {
         expect(h.container.read(newSessionStartAbortProvider), isNull);
       });
 
-      test('a start that never left says so and offers no Retry', () async {
+      // The create already landed, so the session exists: aborting would leave
+      // a draft whose next Send makes a second one.
+      test('a start that never left keeps the session and offers Retry',
+          () async {
         final toaster = _RecordingToaster();
         final h = await unconfirmed(toaster, [const NotConnectedException()]);
 
         await startNewSession(h.container);
 
-        expect(toaster.shown, isEmpty);
-        final abort = h.container.read(newSessionStartAbortProvider)!;
-        expect(abort.reason, NewSessionStartAbortReason.startRefused);
-        expect(abort.detail, "Not sent — this computer isn't connected.");
+        expect(h.container.read(newSessionStartAbortProvider), isNull);
+        expect(toaster.shown, hasLength(1));
+        expect(toaster.shown.single.actionLabel, 'Retry');
+        expect(toaster.shown.single.title, contains('created'));
+        expect(toaster.shown.single.title, contains('not started'));
+        expect(h.container.read(newSessionPromptProvider), '');
+
+        await startNewSession(h.container);
+        expect(h.service.created, 1);
+
+        toaster.shown.single.onAction!();
+        await pumpEventQueue();
+        expect(h.service.created, 1);
+        expect(h.service.startIds, hasLength(2));
+        expect(h.service.startIds[1], h.service.startIds[0]);
+        expect(h.service.started, ['s-new', 's-new']);
+        expect(h.service.prompts, ['fix the bug', 'fix the bug']);
+        expect(h.service.connectWaits[1], kUserActionConnectWait);
       });
 
       test('a refused Retry is reported like any start refusal', () async {
