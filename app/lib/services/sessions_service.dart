@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:uuid/uuid.dart';
 
 import '../models/session_entry.dart';
@@ -8,6 +9,8 @@ import '../project/inbound_frame.dart';
 import '../project/project_session.dart';
 import '../storage/cached_sessions_store.dart';
 import 'pending_reply.dart';
+import 'opening_starts.dart';
+import 'remote_call.dart';
 import 'session_delete_policy.dart';
 
 export 'session_delete_policy.dart' show SessionDeleteAck;
@@ -36,6 +39,11 @@ const _kRestartReplyTimeout = Duration(seconds: 30);
 /// creation, or the client gives up on a fork the bridge is still about to
 /// complete. A lapse means the outcome is unknown, never that the fork failed.
 const _kForkReplyTimeout = Duration(seconds: 90);
+
+/// What to tell the user when an action never left this device. [machine] is
+/// read before any await, as the focused machine can change while one runs.
+String sessionNotSentCopy(String? machine) =>
+    "Not sent — ${machine ?? 'the machine'} isn't connected.";
 
 /// What a `session:setup` request asks of an isolated session's provisioning
 /// run: [skip] releases the queued agent start and leaves setup running,
@@ -155,6 +163,7 @@ class SessionsService {
   final Map<String, PendingReply<SessionDeleteAck>> _pendingDeletes = {};
   final Map<String, PendingReply<SessionModeResult>> _pendingModeChanges = {};
   final Map<String, PendingReply<SessionRestartResult>> _pendingRestarts = {};
+  final OpeningStarts _openingStarts;
 
   Stream<SessionsState> get stateStream => _stateController.stream;
   Stream<SessionListing> get listings => _listingsController.stream;
@@ -162,8 +171,12 @@ class SessionsService {
   SessionsState get currentState => _state;
   String get projectId => session.projectId;
 
-  SessionsService.fromSession(this.session, {required this.cache})
-    : _state = SessionsState(projectId: session.projectId, sessions: const []) {
+  SessionsService.fromSession(
+    this.session, {
+    required this.cache,
+    OpeningStarts? openingStarts,
+  }) : _openingStarts = openingStarts ?? OpeningStarts(),
+       _state = SessionsState(projectId: session.projectId, sessions: const []) {
     _statusSub = session.statusStream.listen((f) => _onStatusJson(f.json));
     final cached = cache.get(session.projectId);
     if (cached.isNotEmpty) {
@@ -218,6 +231,7 @@ class SessionsService {
     final request = _listRequests[requestId];
     if (request != null && request.epoch != session.establishmentEpoch) return;
     final sessions = _parseSessions(j['sessions']);
+    _openingStarts.settleLaunched(projectId, sessions);
     final includeArchived =
         request?.includeArchived == true || sessions.any((s) => s.archived);
     if (request != null && !includeArchived) {
@@ -313,12 +327,17 @@ class SessionsService {
 
     // Only replies no typed caller holds reach here. Announced before the
     // completion so a caller resuming on the null finds the reason delivered.
-    if (!ok && error != null && !_disposed) _errorController.add(error);
+    if (!ok) _announceRefusal(error);
     _pendingMutations.remove(requestId)?.complete(ok ? entry : null);
+  }
+
+  void _announceRefusal(String? message) {
+    if (message != null && !_disposed) _errorController.add(message);
   }
 
   void _handleUpdated(Map<String, dynamic> j) {
     final sessions = _parseSessions(j['sessions']);
+    _openingStarts.settleLaunched(projectId, sessions);
     _listingsController.add((
       sessions: sessions,
       isReply: false,
@@ -365,33 +384,70 @@ class SessionsService {
     return id;
   }
 
-  PendingReply<T> _newPending<T>(
-    void Function() onAbandon, {
-    Duration timeout = _kPendingReplyTimeout,
-  }) => session.newPending<T>(
-    timeout: timeout,
-    onAbandon: onAbandon,
-    timeoutError: () => TimeoutException('session reply timed out'),
-  );
-
   Future<void> _send(Map<String, dynamic> msg) async {
     await session.send(msg);
   }
 
+  /// One request whose reply the router completes through [map]. The entry is
+  /// registered before the send so an answer cannot beat it, and the reply
+  /// timer starts only once the send is accepted. A request that never left
+  /// throws [NotConnectedException]; one that left and went unanswered throws
+  /// the timeout or [SessionDownException], so a caller can tell "not sent"
+  /// from "outcome unknown".
+  Future<T> _call<T>(
+    Map<String, dynamic> msg,
+    Map<String, PendingReply<T>> map,
+    String requestId,
+    Duration timeout, {
+    Duration? connectWait,
+    void Function()? onAbandoned,
+  }) async {
+    PendingReply<T>? mine;
+    final result = await RemoteCall(session).message<T>(
+      message: msg,
+      register: (reply) {
+        mine = reply;
+        map[requestId] = reply;
+      },
+      deadline: timeout,
+      connectWait: connectWait,
+      // Idempotent and identity-checked: a retry reuses the id, and a late
+      // abandon of the first attempt must not drop the second's entry.
+      onAbandon: () {
+        if (identical(map[requestId], mine)) map.remove(requestId);
+        onAbandoned?.call();
+      },
+      timeoutError: () => TimeoutException('session reply timed out'),
+    );
+    return result.valueOrThrow();
+  }
+
   // --- Public requests ---
 
+  /// Sent in the same turn as the call, not through [_call]: a caller (and the
+  /// loading flag it reads) must see the request on the wire as soon as it has
+  /// asked. A list is view state, so a project that is not up fails at once
+  /// with [NotConnectedException] and the hydrator refills it on the next
+  /// establishment.
   Future<List<SessionEntry>> requestList({bool includeArchived = false}) {
+    if (!session.isUp) return Future.error(const NotConnectedException());
     final requestId = _newListRequest(includeArchived);
-    final pending = _newPending<List<SessionEntry>>(() {
-      _pendingList.remove(requestId);
-      if (_pendingList.isEmpty) {
-        _setState(_state.copyWith(loading: false));
-      }
-    });
+    final pending = session.newPending<List<SessionEntry>>(
+      timeout: _kPendingReplyTimeout,
+      armed: false,
+      onAbandon: () {
+        _pendingList.remove(requestId);
+        if (_pendingList.isEmpty) {
+          _setState(_state.copyWith(loading: false));
+        }
+      },
+      timeoutError: () => TimeoutException('session reply timed out'),
+    );
     _pendingList[requestId] = pending;
     _setState(_state.copyWith(loading: true));
     unawaited(
-      _send(
+      _sendList(
+        pending,
         createAbMessage('session:list', {
           'requestId': requestId,
           if (includeArchived) 'includeArchived': true,
@@ -399,6 +455,28 @@ class SessionsService {
       ),
     );
     return pending.future;
+  }
+
+  /// Starts [pending]'s timer only once the list request is accepted. A send
+  /// that is dropped is not left to run out the reply timer as a "timed out"
+  /// banner: while the project is down it is not-sent, which callers treat as
+  /// nothing to report; while it still reads as up no reconnect will re-ask,
+  /// so it surfaces as the timeout the banner offers a way out of.
+  Future<void> _sendList(
+    PendingReply<List<SessionEntry>> pending,
+    Map<String, dynamic> msg,
+  ) async {
+    final outcome = await session
+        .trySend(msg)
+        .then<SendOutcome?>((o) => o)
+        .timeout(_kPendingReplyTimeout, onTimeout: () => null);
+    if (outcome == SendOutcome.accepted) {
+      pending.arm();
+    } else if (outcome == null || session.isUp) {
+      pending.fail(TimeoutException('session reply timed out'));
+    } else {
+      pending.fail(const NotConnectedException());
+    }
   }
 
   Future<SessionEntry?> create({
@@ -410,28 +488,26 @@ class SessionsService {
     String approvalPolicy = 'default',
     String isolation = 'shared',
     String? baseBranch,
+    String? requestId,
   }) {
-    final requestId = _newRequestId();
-    final pending = _newPending<SessionEntry?>(
-      () => _pendingCreates.remove(requestId),
+    final id = requestId ?? _newRequestId();
+    return _call<SessionEntry?>(
+      createAbMessage('session:create', {
+        'requestId': id,
+        'name': ?name,
+        'tool': ?tool,
+        'command': ?command,
+        'args': ?args,
+        'mode': ?mode,
+        'approvalPolicy': approvalPolicy,
+        'isolation': isolation,
+        'baseBranch': ?baseBranch,
+      }),
+      _pendingCreates,
+      id,
+      _kPendingReplyTimeout,
+      connectWait: kUserActionConnectWait,
     );
-    _pendingCreates[requestId] = pending;
-    unawaited(
-      _send(
-        createAbMessage('session:create', {
-          'requestId': requestId,
-          'name': ?name,
-          'tool': ?tool,
-          'command': ?command,
-          'args': ?args,
-          'mode': ?mode,
-          'approvalPolicy': approvalPolicy,
-          'isolation': isolation,
-          'baseBranch': ?baseBranch,
-        }),
-      ),
-    );
-    return pending.future;
   }
 
   /// Forks from bridge-owned transcript and workspace state. The app supplies
@@ -444,24 +520,21 @@ class SessionsService {
     String sourceSessionId, {
     required String workspace,
     String? targetTool,
+    String? requestId,
   }) {
-    final requestId = _newRequestId();
-    final pending = _newPending<SessionEntry?>(
-      () => _pendingCreates.remove(requestId),
-      timeout: _kForkReplyTimeout,
+    final id = requestId ?? _newRequestId();
+    return _call<SessionEntry?>(
+      createAbMessage('session:fork', {
+        'requestId': id,
+        'sourceSessionId': sourceSessionId,
+        'workspace': workspace,
+        'targetTool': ?targetTool,
+      }),
+      _pendingCreates,
+      id,
+      _kForkReplyTimeout,
+      connectWait: kUserActionConnectWait,
     );
-    _pendingCreates[requestId] = pending;
-    unawaited(
-      _send(
-        createAbMessage('session:fork', {
-          'requestId': requestId,
-          'sourceSessionId': sourceSessionId,
-          'workspace': workspace,
-          'targetTool': ?targetTool,
-        }),
-      ),
-    );
-    return pending.future;
   }
 
   /// Starts [id]. With [raiseRefusal], a typed bridge refusal — an isolated
@@ -473,15 +546,80 @@ class SessionsService {
   /// bootstrap's most-recent-session start and any other non-interactive start
   /// have nowhere to put an error, and a throw from there lands outside any
   /// `build()` as a fatal.
+  ///
+  /// A start carrying [initialPrompt] is remembered until the bridge answers
+  /// it, the session is seen to have launched, or the bridge would no longer
+  /// recognise its id, and a later bare start of the same
+  /// session sends that prompt under that start's id instead — see
+  /// [OpeningStart].
   Future<SessionEntry?> start(
     String id, {
     String? initialPrompt,
     bool raiseRefusal = false,
+    String? requestId,
+    Duration? connectWait,
   }) {
-    return _mutate('session:start', {
-      'sessionId': id,
-      'initialPrompt': ?initialPrompt,
-    }, raiseRefusal: raiseRefusal);
+    var owed = _openingStarts.owed(projectId, id);
+    if (initialPrompt != null && owed?.prompt != initialPrompt) {
+      owed = OpeningStart(requestId ?? _newRequestId(), initialPrompt);
+      _openingStarts.remember(projectId, id, owed);
+    }
+    if (owed == null) {
+      return _mutate(
+        'session:start',
+        {'sessionId': id},
+        raiseRefusal: raiseRefusal,
+        requestId: requestId,
+        connectWait: connectWait,
+      );
+    }
+    final joined = owed.inflight;
+    final reply = joined ?? _sendOpeningStart(id, owed, connectWait);
+    if (raiseRefusal) return reply;
+    return reply.catchError(
+      (Object e) {
+        // A caller that joined is not owed the announcement: the start it
+        // joined has an owner who reports the refusal already.
+        if (joined == null) {
+          _announceRefusal((e as SessionOperationException).message);
+        }
+        return null;
+      },
+      test: (e) => e is SessionOperationException,
+    );
+  }
+
+  /// Always sent refusable, so one shared reply can serve a caller that wants
+  /// the refusal and one that wants null; [start] adapts it per caller.
+  Future<SessionEntry?> _sendOpeningStart(
+    String id,
+    OpeningStart owed,
+    Duration? connectWait,
+  ) {
+    final reply = _mutate(
+      'session:start',
+      {'sessionId': id, 'initialPrompt': owed.prompt},
+      raiseRefusal: true,
+      requestId: owed.requestId,
+      connectWait: connectWait,
+    );
+    owed.inflight = reply;
+    unawaited(
+      reply.then<void>(
+        (_) => _openingStarts.settle(projectId, id, owed),
+        onError: (Object e) {
+          // Only the bridge's answer settles it. A timeout, a dropped link or
+          // this service being torn down by a redial says nothing about
+          // whether the agent got the prompt, so the next start still owes it.
+          if (e is SessionOperationException) {
+            _openingStarts.settle(projectId, id, owed);
+          } else if (identical(owed.inflight, reply)) {
+            owed.inflight = null;
+          }
+        },
+      ),
+    );
+    return reply;
   }
 
   bool _landingAutoStartTaken = false;
@@ -493,20 +631,40 @@ class SessionsService {
     return _landingAutoStartTaken = true;
   }
 
-  Future<SessionEntry?> stopSession(String id) {
-    return _mutate('session:stop', {'sessionId': id});
+  Future<SessionEntry?> stopSession(String id, {String? requestId}) {
+    return _mutate(
+      'session:stop',
+      {'sessionId': id},
+      requestId: requestId,
+      connectWait: kUserActionConnectWait,
+    );
   }
 
-  Future<SessionEntry?> rename(String id, String name) {
-    return _mutate('session:rename', {'sessionId': id, 'name': name});
+  Future<SessionEntry?> rename(String id, String name, {String? requestId}) {
+    return _mutate(
+      'session:rename',
+      {'sessionId': id, 'name': name},
+      requestId: requestId,
+      connectWait: kUserActionConnectWait,
+    );
   }
 
-  Future<SessionEntry?> archive(String id) {
-    return _mutate('session:archive', {'sessionId': id});
+  Future<SessionEntry?> archive(String id, {String? requestId}) {
+    return _mutate(
+      'session:archive',
+      {'sessionId': id},
+      requestId: requestId,
+      connectWait: kUserActionConnectWait,
+    );
   }
 
-  Future<SessionEntry?> unarchive(String id) {
-    return _mutate('session:unarchive', {'sessionId': id});
+  Future<SessionEntry?> unarchive(String id, {String? requestId}) {
+    return _mutate(
+      'session:unarchive',
+      {'sessionId': id},
+      requestId: requestId,
+      connectWait: kUserActionConnectWait,
+    );
   }
 
   /// Acts on [id]'s `worktree.setup` run.
@@ -520,96 +678,114 @@ class SessionsService {
   /// to null (a `rerun` asked for while the run is still going is the reachable
   /// one): the banner is the only surface this verb has, so it has to be able
   /// to name the reason.
-  Future<SessionEntry?> setup(String id, SessionSetupAction action) {
-    return _mutate('session:setup', {
-      'sessionId': id,
-      'action': action.wire,
-    }, raiseRefusal: true);
+  Future<SessionEntry?> setup(
+    String id,
+    SessionSetupAction action, {
+    String? requestId,
+  }) {
+    return _mutate(
+      'session:setup',
+      {'sessionId': id, 'action': action.wire},
+      raiseRefusal: true,
+      requestId: requestId,
+      connectWait: kUserActionConnectWait,
+    );
   }
 
-  Future<SessionModeResult> setMode(String id, String mode) {
-    final requestId = _newRequestId();
-    final pending = _newPending<SessionModeResult>(
-      () => _pendingModeChanges.remove(requestId),
-      timeout: _kModeReplyTimeout,
+  Future<SessionModeResult> setMode(
+    String id,
+    String mode, {
+    String? requestId,
+  }) {
+    final rid = requestId ?? _newRequestId();
+    return _call<SessionModeResult>(
+      createAbMessage('session:set-mode', {
+        'requestId': rid,
+        'sessionId': id,
+        'mode': mode,
+      }),
+      _pendingModeChanges,
+      rid,
+      _kModeReplyTimeout,
+      connectWait: kUserActionConnectWait,
     );
-    _pendingModeChanges[requestId] = pending;
-    unawaited(
-      _send(
-        createAbMessage('session:set-mode', {
-          'requestId': requestId,
-          'sessionId': id,
-          'mode': mode,
-        }),
-      ),
-    );
-    return pending.future;
   }
 
   /// Restarts [id] so its agent relaunches with Memory, resuming the same
   /// conversation. The bridge re-checks that a restart is still needed and
   /// answers `ok` with `restarted: false` when it is not, so a stale list never
   /// interrupts an agent.
-  Future<SessionRestartResult> restartForMemory(String id) {
-    final requestId = _newRequestId();
-    final pending = _newPending<SessionRestartResult>(
-      () => _pendingRestarts.remove(requestId),
-      timeout: _kRestartReplyTimeout,
+  Future<SessionRestartResult> restartForMemory(String id, {String? requestId}) {
+    final rid = requestId ?? _newRequestId();
+    return _call<SessionRestartResult>(
+      createAbMessage('session:restart', {
+        'requestId': rid,
+        'sessionId': id,
+        'reason': 'memory',
+      }),
+      _pendingRestarts,
+      rid,
+      _kRestartReplyTimeout,
+      connectWait: kUserActionConnectWait,
     );
-    _pendingRestarts[requestId] = pending;
-    unawaited(
-      _send(
-        createAbMessage('session:restart', {
-          'requestId': requestId,
-          'sessionId': id,
-          'reason': 'memory',
-        }),
-      ),
-    );
-    return pending.future;
   }
 
   /// Delete [id]. A bridge refusal raises [SessionOperationException]; no reply
   /// completes [SessionDeleteAck.outcomeUnknown]; silence cannot mean failure.
+  /// A request that never left raises [NotConnectedException] instead, since
+  /// nothing was attempted.
   Future<SessionDeleteAck> delete(
     String id, {
     bool? force,
     bool? removeCheckout,
     bool? deleteBranch,
-  }) {
-    final requestId = _newRequestId();
-    final pending = _newPending<SessionDeleteAck>(
-      () => _pendingDeletes.remove(requestId),
-      timeout: kSessionDeleteAckTimeout,
-    );
-    _pendingDeletes[requestId] = pending;
-    unawaited(
-      _send(
+    String? requestId,
+  }) async {
+    final rid = requestId ?? _newRequestId();
+    try {
+      return await _call<SessionDeleteAck>(
         createAbMessage('session:delete', {
-          'requestId': requestId,
+          'requestId': rid,
           'sessionId': id,
           'force': ?force,
           'removeCheckout': ?removeCheckout,
           'deleteBranch': ?deleteBranch,
         }),
-      ),
-    );
-    return pending.future.catchError(
-      (_) => SessionDeleteAck.outcomeUnknown,
+        _pendingDeletes,
+        rid,
+        kSessionDeleteAckTimeout,
+        connectWait: kUserActionConnectWait,
+      );
+    } on NotConnectedException {
+      rethrow;
+    } on Object catch (e) {
       // StateError alongside the lapse: `dispose()` fails everything pending,
       // and a project switch mid-delete would otherwise surface as a generic
       // "couldn't delete" toast for a removal the bridge is still running.
       // SessionDownException too: a reconnect landing inside the two-minute
       // delete window is silence, same as a lapsed timer.
-      test: (e) =>
-          e is TimeoutException || e is StateError || e is SessionDownException,
-    );
+      if (e is TimeoutException ||
+          e is StateError ||
+          e is SessionDownException) {
+        return SessionDeleteAck.outcomeUnknown;
+      }
+      rethrow;
+    }
   }
 
-  void focus(String id) {
+  /// Declares [id] as the session on screen. [opened] marks an explicit open
+  /// gesture (a row tap, a search or notification hit): the bridge counts only
+  /// those toward the session's user recency, so a focus the app re-sends on
+  /// its own must leave it false.
+  void focus(String id, {bool opened = false}) {
     // Fire-and-forget; no requestId, no reply.
     _focused = id;
-    _send(createAbMessage('session:focus', {'sessionId': id}));
+    _send(
+      createAbMessage('session:focus', {
+        'sessionId': id,
+        if (opened) 'opened': true,
+      }),
+    );
   }
 
   /// Re-declare the focused session to an agent that has just become reachable.
@@ -626,6 +802,9 @@ class SessionsService {
   /// Restores the state the bridge would still have had if the socket had never
   /// dropped, so it re-sends the last focus this app declared and nothing else;
   /// a client that has named no session stays silent.
+  ///
+  /// Never flagged as an open: a reconnect is not the user choosing the
+  /// session, and flagging it would bump its recency on every network blip.
   void resyncFocus() {
     final id = _focused;
     if (id != null) focus(id);
@@ -635,15 +814,18 @@ class SessionsService {
     String type,
     Map<String, dynamic> fields, {
     bool raiseRefusal = false,
+    String? requestId,
+    Duration? connectWait,
   }) {
-    final requestId = _newRequestId();
+    final id = requestId ?? _newRequestId();
     final map = raiseRefusal ? _pendingRefusableMutations : _pendingMutations;
-    final pending = _newPending<SessionEntry?>(() => map.remove(requestId));
-    map[requestId] = pending;
-    unawaited(
-      _send(createAbMessage(type, {'requestId': requestId, ...fields})),
+    return _call<SessionEntry?>(
+      createAbMessage(type, {'requestId': id, ...fields}),
+      map,
+      id,
+      _kPendingReplyTimeout,
+      connectWait: connectWait,
     );
-    return pending.future;
   }
 
   Future<void> dispose() async {

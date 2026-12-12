@@ -2,7 +2,6 @@
 // Ab widget, in either density or brightness, and neither may the trigger that
 // opens it, which scopes itself.
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/widgets/ab_icon_button.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/widgets/workspace_menu_button.dart';
@@ -71,7 +70,6 @@ void main() {
           expect(scope, findsOneWidget);
           expect(abWidgetsInScope(tester, scope: scope), isEmpty);
           // The trigger is Carbon too, under a scope of its own.
-          expect(find.byType(AbIconButton), findsNothing);
           expect(find.byType(CarbonButton), findsOneWidget);
           final triggerScope = find.ancestor(
             of: find.byKey(WorkspaceMenuButton.buttonKey),

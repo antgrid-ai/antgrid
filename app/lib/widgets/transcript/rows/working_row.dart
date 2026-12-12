@@ -62,12 +62,15 @@ class _WorkingRowState extends State<WorkingRow> {
               ),
             ),
           ),
-          CarbonButton(
-            label: 'Stop',
-            kind: CarbonButtonKind.dangerGhost,
-            size: CarbonButtonSize.small,
-            onPressed: widget.onStop,
-          ),
+          // A phone's composer swaps its send key for Stop while a turn runs,
+          // a thumb's reach from here, so a second Stop would only compete.
+          if (!theme.isTouch)
+            CarbonButton(
+              label: 'Stop',
+              kind: CarbonButtonKind.dangerGhost,
+              size: CarbonButtonSize.small,
+              onPressed: widget.onStop,
+            ),
         ],
       ),
     );

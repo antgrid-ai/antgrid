@@ -86,7 +86,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('list rows show metadata and older records retain their body', (
+  testWidgets('list rows show title and project meta, never the summary', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 700);
@@ -104,7 +104,6 @@ void main() {
                   record: MemoryRecord.fromJson(json),
                   projectLabel: 'Project',
                   projectRemoved: false,
-                  agentLabel: 'Codex',
                   selected: false,
                   compact: true,
                   onTap: () {},
@@ -115,8 +114,10 @@ void main() {
       ),
     );
     expect(find.text(_record['title'] as String), findsOneWidget);
-    expect(find.text(_record['description'] as String), findsOneWidget);
+    expect(find.text(_record['description'] as String), findsNothing);
     expect(find.text(_record['content'] as String), findsNothing);
+    expect(find.textContaining('Codex'), findsNothing);
+    expect(find.textContaining(RegExp(r'^Project · \S+$')), findsNWidgets(2));
     expect(
       find.text(memoryExportRecord('legacy')['content'] as String),
       findsOneWidget,
@@ -146,6 +147,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Old title'), findsOneWidget);
     expect(find.text('Old description'), findsOneWidget);
+    expect(find.byKey(const ValueKey('memory-lead-divider')), findsOneWidget);
     expect(
       find.text(memoryExportRecord('old')['content'] as String),
       findsOneWidget,

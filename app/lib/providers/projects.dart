@@ -3,9 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../launcher/host_control_client.dart';
 import '../models/ab_project.dart';
 import '../models/session_target.dart';
+import '../project/project_session.dart';
 import '../project/project_session_registry.dart';
+import '../services/pending_reply.dart' show NotConnectedException;
 import '../storage/pending_forgets_store.dart';
 import '../storage/project_store.dart';
+import '../util/ab_log.dart';
 import '../util/path_basename.dart';
 import 'agent_transport.dart';
 import 'control_plane.dart';
@@ -266,8 +269,10 @@ class ProjectsNotifier extends Notifier<List<AbProject>> {
     if (open.contains(id)) {
       try {
         await _stopProjectSessions(id).timeout(const Duration(seconds: 10));
-      } catch (_) {
-        // Agent unreachable, slow, or already gone — nothing live to stop.
+      } catch (e) {
+        // Agent unreachable, slow, or already gone. Logged because when it was
+        // merely unreachable its agent PTYs keep running after the removal.
+        AbLog.warn('Projects', 'could not stop sessions of removed $id: $e');
       }
     }
     // Evict the warm session so its services + transport are disposed and the
@@ -345,6 +350,10 @@ class ProjectsNotifier extends Notifier<List<AbProject>> {
   Future<void> _stopProjectSessions(String id) async {
     try {
       final session = await ref.read(projectSessionProvider(id).future);
+      // A warm project can still be re-establishing, and a list fails at once
+      // while the session is down; kept inside [remove]'s 10s bound.
+      final up = await session.awaitUp(const Duration(seconds: 8));
+      if (up is! ConnectUp) throw const NotConnectedException();
       final sessions = await session.sessionsService.requestList();
       await Future.wait([
         for (final s in sessions) session.sessionsService.stopSession(s.id),

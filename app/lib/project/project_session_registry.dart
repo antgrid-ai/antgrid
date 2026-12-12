@@ -8,7 +8,9 @@ import '../providers/agent_transport.dart';
 import '../providers/analytics.dart';
 import '../providers/cached_sessions.dart';
 import '../providers/provider_retry.dart';
+import '../providers/relay_connection.dart';
 import '../providers/registry_eviction.dart';
+import '../services/opening_starts.dart';
 import '../util/device_id.dart';
 import 'limits.dart';
 import 'lru_policy.dart';
@@ -228,6 +230,10 @@ final projectSessionRegistryProvider =
 typedef ProjectSessionFactory =
     Future<ProjectSession> Function(Ref ref, String projectId);
 
+/// Outlives every project session, which a redial rebuilds — see
+/// [OpeningStarts].
+final openingStartsProvider = Provider<OpeningStarts>((_) => OpeningStarts());
+
 final projectSessionFactoryProvider = Provider<ProjectSessionFactory>(
   (_) => defaultProjectSessionFactory,
 );
@@ -268,6 +274,15 @@ Future<ProjectSession> defaultProjectSessionFactory(
     transport: transport,
     mode: mode,
     cachedSessionsStore: cache,
+    openingStarts: ref.read(openingStartsProvider),
+    // Null in local mode: a loopback socket has no machine supervisor, and the
+    // transport's own state is the whole story.
+    machineStatus: mode == ProjectSessionMode.relay
+        ? ref
+              .read(relayConnectionManagerProvider)
+              .peek(baseDeviceUuid(projectId))
+              ?.statusStream
+        : null,
     // No sink for the sample project: every event it would emit describes
     // canned data, and the demo is reachable with no account behind it to
     // attribute anything to.

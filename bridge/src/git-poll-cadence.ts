@@ -1,30 +1,20 @@
 /**
  * Backoff policy for the periodic `git` backstop poll (`agent-core.ts`).
  *
- * Pure and timer-free on purpose. The whole behaviour is a 10s → 120s ladder,
- * so anything that had to WAIT for a tier to elapse could only be asserted by a
- * multi-minute test; expressed as skipped ticks of a fixed base interval it is
- * assertable synchronously, and agent-core's timers keep the shape teardown
- * already depends on (one `setInterval` per runtime, cleared in one place).
+ * The poll runs only while some client shows the checkout (see
+ * `visibleCheckouts` in agent-core.ts); a checkout nobody shows has no timer at
+ * all. While shown, watchers and agent turn-ends drive the reads, and the poll
+ * only catches what they miss — Windows' recursive watcher drops events under
+ * churn — so an unmoving checkout backs off from 10s to 30s.
  *
- * The ladder never reaches zero. Nothing sends `session:focus` in headless use
- * — an eval, a CLI-driven bridge, a desktop the user drives from its own
- * terminal — so a hard "nobody is looking ⇒ do not poll" would freeze the Git
- * view there with nothing able to thaw it.
+ * Pure and timer-free on purpose: expressed as skipped ticks of a fixed base
+ * interval, the ladder is assertable synchronously, and agent-core's timers
+ * keep one `setInterval` per runtime, cleared in one place.
  */
 
 /** Tick multipliers of the base poll period, slowest last. Against the 10s
- *  base these are 10s / 30s / 60s / 120s. */
-export const GIT_POLL_TIERS = [1, 3, 6, 12];
-
-/** An unattended, unchanging isolated checkout falls all the way to 120s: it is
- *  the O(worktrees) cost, and nobody is reading its Git view. */
-export const CHECKOUT_MAX_TIER_INDEX = GIT_POLL_TIERS.length - 1;
-
-/** Main stops at 30s. Its branch chip is the project header, shown before any
- *  session is focused, so its worst case has to stay short enough that an
- *  out-of-band commit on main is not a visible regression. */
-export const MAIN_MAX_TIER_INDEX = 1;
+ *  base these are 10s / 30s. */
+export const GIT_POLL_TIERS = [1, 3];
 
 export interface GitPollCadence {
   tierIndex: number;
@@ -46,16 +36,10 @@ export function shouldRunPollTick(cadence: GitPollCadence): boolean {
   return true;
 }
 
-/** Fold one completed poll into the cadence. A checkout that MOVED, or that
- *  somebody is looking at, goes straight back to the base period; everything
- *  else steps one tier slower, capped by the caller's own ceiling. */
-export function noteGitPollResult(
-  cadence: GitPollCadence,
-  opts: { changed: boolean; attended: boolean; maxTierIndex: number },
-): void {
-  cadence.tierIndex = opts.changed || opts.attended
-    ? 0
-    : Math.min(cadence.tierIndex + 1, opts.maxTierIndex);
+/** Fold one completed poll into the cadence. A checkout that MOVED goes
+ *  straight back to the base period; one that did not steps one tier slower. */
+export function noteGitPollResult(cadence: GitPollCadence, changed: boolean): void {
+  cadence.tierIndex = changed ? 0 : Math.min(cadence.tierIndex + 1, GIT_POLL_TIERS.length - 1);
   cadence.skipsLeft = GIT_POLL_TIERS[cadence.tierIndex]! - 1;
 }
 

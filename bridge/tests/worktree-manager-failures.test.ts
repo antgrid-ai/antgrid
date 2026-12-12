@@ -213,7 +213,7 @@ describe("WorktreeManager delete failures", () => {
             .remove({ checkoutId: record.id, force: true, deleteBranch: false }),
         ).rejects.toMatchObject({
           code: "WORKTREE_DELETE_FAILED",
-          message: "The isolated worktree's directory could not be removed.",
+          message: "This session's worktree directory could not be removed.",
         });
       } finally {
         __setRootForTest(process.stdout, "info");
@@ -234,7 +234,7 @@ describe("WorktreeManager delete failures", () => {
           .remove({ checkoutId: record.id, force: true, deleteBranch: false }),
       ).rejects.toMatchObject({
         code: "WORKTREE_DELETE_FAILED",
-        message: "The isolated worktree's directory could not be removed.",
+        message: "This session's worktree directory could not be removed.",
       });
     });
 

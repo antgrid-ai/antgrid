@@ -1,7 +1,7 @@
 // A reconnect swaps the agent pane for its "waiting for agent" placeholder and
 // mounts a fresh TerminalViewWrapper when the terminal comes back. The prompt
 // box's draft — and whether the box was up — must outlive that remount.
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/client_id.dart';
 import 'package:antgrid/providers/providers.dart';

@@ -2,14 +2,12 @@ import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart' show CarbonSpacing;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_tokens.dart';
-import 'package:antgrid/design/theme_presets.dart';
-import 'package:antgrid/design/widgets/ab_text_field.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/command_models.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/agent_transport.dart';
@@ -19,8 +17,6 @@ import 'package:antgrid/widgets/command_output_overlay.dart';
 import 'package:antgrid/widgets/diff_viewer.dart';
 import 'package:antgrid/widgets/carbon_choice_tile.dart';
 import 'package:antgrid/widgets/session_fork_dialog.dart';
-
-import 'test_harness.dart';
 
 const _android = TargetPlatformVariant(<TargetPlatform>{TargetPlatform.android});
 const _windows = TargetPlatformVariant(<TargetPlatform>{TargetPlatform.windows});
@@ -139,63 +135,6 @@ void main() {
       tester,
     ) async {
       expect(await _diffCodeFontSize(tester), 12);
-    }, variant: _windows);
-  });
-
-  group('single-line text fields', () {
-    Future<void> pumpFields(WidgetTester tester, double scale) async {
-      await pumpAntgrid(
-        tester,
-        MediaQuery(
-          data: MediaQueryData(
-            size: tester.view.physicalSize,
-            textScaler: TextScaler.linear(scale),
-          ),
-          child: const SizedBox(
-            width: 280,
-            child: AbTextField(key: Key('plain')),
-          ),
-        ),
-      );
-    }
-
-    testWidgets('phone: a field is a 44 target and never clips its line', (
-      tester,
-    ) async {
-      _phone(tester, width: 320);
-      for (final scale in [1.0, 1.5, 2.0]) {
-        await pumpFields(tester, scale);
-        for (final key in const [Key('plain')]) {
-          final box = tester.getSize(find.byKey(key));
-          expect(
-            box.height,
-            greaterThanOrEqualTo(AbTokens.tapTargetMin),
-            reason: '$key @$scale',
-          );
-          final editable = find.descendant(
-            of: find.byKey(key),
-            matching: find.byType(EditableText),
-          );
-          RenderEditable? render;
-          void visit(RenderObject r) {
-            if (r is RenderEditable) render = r;
-            r.visitChildren(visit);
-          }
-
-          visit(tester.renderObject(editable));
-          final line = render!.preferredLineHeight;
-          expect(
-            tester.getSize(editable).height,
-            greaterThanOrEqualTo(line),
-            reason: '$key clips its line @$scale',
-          );
-        }
-      }
-    }, variant: _android);
-
-    testWidgets('desktop: defaults are unchanged', (tester) async {
-      await pumpFields(tester, 1.0);
-      expect(tester.getSize(find.byKey(const Key('plain'))).height, 32);
     }, variant: _windows);
   });
 

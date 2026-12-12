@@ -1,10 +1,12 @@
-// Tests for the window title bar's trailing actions.
+// Tests for the window title bar's trailing actions and the focused project's
+// host.
 //
 // These exercise the real `titleBarProjectActions` seam (the production
-// `WindowTitleBarContents` delegates to it), covering the two independent
-// derivations: the machine-wide remote-access chip (RemoteAccessControl), which hangs
-// off `localDeviceUuidProvider` alone, and the focus-derived RemoteHostChip,
-// which comes from the selectedRegistrationIdProvider → projectsProvider lookup.
+// `WindowTitleBarContents` delegates to it) and the real `focusedRemoteHost`
+// derivation the agent bar's breadcrumb names the host from: the machine-wide
+// remote-access control (RemoteAccessControl), which hangs off
+// `localDeviceUuidProvider` alone, and the focus-derived RemoteHostLabel, which
+// comes from the selectedRegistrationIdProvider → projectsProvider lookup.
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/models/ab_project.dart';
 import 'package:antgrid/models/handler_state.dart';
@@ -24,7 +26,7 @@ import 'package:antgrid/widgets/agent_panel.dart';
 import 'package:antgrid/widgets/command_output_overlay.dart';
 import 'package:antgrid/widgets/handler/handler_escalation_overlay.dart';
 import 'package:antgrid/widgets/handler/handler_layout.dart';
-import 'package:antgrid/widgets/remote_host_chip.dart';
+import 'package:antgrid/widgets/remote_host_label.dart';
 import 'package:antgrid/widgets/session_breadcrumb.dart';
 import 'package:antgrid/widgets/session_overflow_menu.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -76,10 +78,20 @@ class _ActionsHarness extends ConsumerWidget {
   const _ActionsHarness();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: titleBarProjectActions(ref),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final host = focusedRemoteHost(ref);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          key: const Key('title-bar-actions'),
+          mainAxisSize: MainAxisSize.min,
+          children: titleBarProjectActions(ref),
+        ),
+        if (host != null) FocusedRemoteHostLabel(host: host),
+      ],
+    );
+  }
 }
 
 /// Pumps the harness with [project] seeded into the store and optionally
@@ -149,7 +161,7 @@ void main() {
 
     expect(find.byKey(const Key('remote-access-chip')), findsOneWidget);
     expect(find.text('Remote off'), findsOneWidget);
-    expect(find.byType(RemoteHostChip), findsNothing);
+    expect(find.byType(RemoteHostLabel), findsNothing);
   });
 
   testWidgets('remote access on reads "Remote on"', (tester) async {
@@ -167,7 +179,7 @@ void main() {
 
     expect(find.byKey(const Key('remote-access-chip')), findsOneWidget);
     expect(find.text('Remote on'), findsOneWidget);
-    expect(find.byType(RemoteHostChip), findsNothing);
+    expect(find.byType(RemoteHostLabel), findsNothing);
   });
 
   testWidgets(
@@ -186,8 +198,18 @@ void main() {
         selectedId: project.projectId,
       );
 
-      expect(find.byType(RemoteHostChip), findsOneWidget);
+      expect(find.byType(RemoteHostLabel), findsOneWidget);
       expect(find.byKey(const Key('remote-access-chip')), findsOneWidget);
+      // Named in the agent bar, never beside the switch: that control is
+      // about THIS computer, and the host's name next to "Remote off" read as
+      // the host being off.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('title-bar-actions')),
+          matching: find.byType(RemoteHostLabel),
+        ),
+        findsNothing,
+      );
     },
   );
 
@@ -217,10 +239,10 @@ void main() {
       ],
     );
 
-    expect(find.byType(RemoteHostChip), findsOneWidget);
+    expect(find.byType(RemoteHostLabel), findsOneWidget);
     expect(find.text('build-server'), findsOneWidget);
     expect(
-      tester.widget<RemoteHostChip>(find.byType(RemoteHostChip)).platform,
+      tester.widget<RemoteHostLabel>(find.byType(RemoteHostLabel)).platform,
       'linux',
     );
   });
@@ -248,7 +270,7 @@ void main() {
 
     expect(find.text('build-server'), findsOneWidget);
     expect(
-      tester.widget<RemoteHostChip>(find.byType(RemoteHostChip)).platform,
+      tester.widget<RemoteHostLabel>(find.byType(RemoteHostLabel)).platform,
       isNull,
     );
   });
@@ -278,7 +300,7 @@ void main() {
       ],
     );
 
-    expect(find.byType(RemoteHostChip), findsNothing);
+    expect(find.byType(RemoteHostLabel), findsNothing);
   });
 
   testWidgets(
@@ -295,7 +317,7 @@ void main() {
         selectedId: null,
       );
 
-      expect(find.byType(RemoteHostChip), findsNothing);
+      expect(find.byType(RemoteHostLabel), findsNothing);
       expect(find.byKey(const Key('remote-access-chip')), findsOneWidget);
     },
   );
@@ -334,7 +356,7 @@ void main() {
         platform: TargetPlatform.android,
       );
 
-      expect(find.byType(RemoteHostChip), findsNothing);
+      expect(find.byType(RemoteHostLabel), findsNothing);
       expect(find.byKey(const Key('remote-access-chip')), findsNothing);
     },
   );

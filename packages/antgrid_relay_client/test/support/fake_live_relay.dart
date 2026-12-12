@@ -225,12 +225,23 @@ class FakePeerStream implements PeerStream {
   /// — for a `SEND_FAILED`-shaped test. One-shot.
   void failNextSend(PeerSendOutcome outcome) => _failNextSendOutcome = outcome;
 
+  /// When set, every [send] awaits this before its record counts as written
+  /// — a peer that stopped reading, so flow control holds each write open.
+  /// Stays set until the test clears it; a [reset] settles the held writes
+  /// `closed`, as the native stream does.
+  Completer<void>? sendStall;
+
   @override
   Stream<Uint8List> get records => _records.stream;
 
   @override
   Future<PeerSendOutcome> send(Uint8List record) async {
     if (_ended) return PeerSendOutcome.closed;
+    final stall = sendStall;
+    if (stall != null) {
+      await stall.future;
+      if (resetCalled) return PeerSendOutcome.closed;
+    }
     sent.add(record);
     final failed = _failNextSendOutcome;
     if (failed != null) {
@@ -259,6 +270,8 @@ class FakePeerStream implements PeerStream {
   @override
   Future<void> reset() async {
     resetCalled = true;
+    final stall = sendStall;
+    if (stall != null && !stall.isCompleted) stall.complete();
   }
 
   @override

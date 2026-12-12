@@ -1,5 +1,10 @@
+import 'dart:async';
+
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show RpcDeadline, RpcException;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:antgrid/models/fetch_status.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/services/agent_session_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
@@ -582,7 +587,7 @@ void main() {
 
       t.requestHandler = (method, params) {
         expect(method, 'session.transcriptSnapshot');
-        expect(params, {'sessionId': 'p'});
+        expect(params, {'sessionId': 'p', 'limitTurns': 30});
         return {
           'frames': [
             {
@@ -1921,6 +1926,803 @@ void main() {
         delta(t, '!');
         async.elapse(kAgentDeltaFlushInterval);
         expect(textOf(svc), 'Hi!');
+      });
+    });
+  });
+
+  group('transcript hydrate over its own stream', () {
+    Map<String, dynamic> turnFrames(String turnId, String text, {int ts = 1}) => {
+      'id': turnId,
+      'timestamp': ts,
+      'type': 'agent:turn-start',
+      'sessionId': 'p',
+      'turnId': turnId,
+    };
+
+    List<Map<String, dynamic>> page(String turnId, String text) => [
+      turnFrames(turnId, text),
+      {
+        'id': '$turnId-i',
+        'timestamp': 1,
+        'type': 'agent:item-added',
+        'sessionId': 'p',
+        'turnId': turnId,
+        'itemId': '$turnId-i',
+        'item': {
+          'itemId': '$turnId-i',
+          'kind': 'message',
+          'role': 'assistant',
+          'text': text,
+        },
+      },
+      {
+        'id': '$turnId-e',
+        'timestamp': 1,
+        'type': 'agent:turn-end',
+        'sessionId': 'p',
+        'turnId': turnId,
+        'stopReason': 'end_turn',
+      },
+    ];
+
+    Future<void> tick() => Future<void>.delayed(Duration.zero);
+
+    test('asks for one page on its own stream with the heavy deadline', () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.requestHandler = (m, p) => {'frames': <dynamic>[]};
+
+      await svc.hydrateIfNeeded('p');
+
+      expect(t.requests.single.params, {'sessionId': 'p', 'limitTurns': 30});
+      expect(t.requests.single.timeout, RpcDeadline.heavy);
+      expect(t.requestOptions.single.viaOwnStream, isTrue);
+    });
+
+    test('records whether earlier turns exist', () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.requestHandler = (m, p) => {
+        'frames': page('t5', 'five'),
+        'hasEarlier': true,
+        'oldestTurnId': 't5',
+      };
+      await svc.hydrateIfNeeded('p');
+      expect(svc.stateFor('p').hasEarlier, isTrue);
+      expect(svc.stateFor('p').oldestTurnId, 't5');
+
+      t.requestHandler = (m, p) => {'frames': page('t5', 'five')};
+      await svc.hydrateIfNeeded('p');
+      expect(svc.stateFor('p').hasEarlier, isFalse);
+      expect(svc.stateFor('p').oldestTurnId, isNull);
+    });
+
+    test('a pushed replay leaves nothing earlier', () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.requestHandler = (m, p) => {
+        'frames': page('t5', 'five'),
+        'hasEarlier': true,
+        'oldestTurnId': 't5',
+      };
+      await svc.hydrateIfNeeded('p');
+
+      t.emit('agent:transcript-replay', {
+        'sessionId': 'p',
+        'frames': page('t1', 'one'),
+      });
+      await tick();
+
+      expect(svc.stateFor('p').hasEarlier, isFalse);
+      expect(svc.stateFor('p').oldestTurnId, isNull);
+    });
+
+    group('failure while the link is down or up', () {
+      test('not sent while down is a wait, not an error', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) {
+          t.setEstablishedQuietly(false);
+          throw RpcException('E_NOT_CONNECTED', 'not connected');
+        };
+
+        await svc.hydrateIfNeeded('p');
+
+        final s = svc.stateFor('p');
+        expect(s.hydrationFailed, isFalse);
+        expect(s.fetchStatus, FetchStatus.waitingForConnection);
+        expect(s.loading, isTrue);
+      });
+
+      test('the next establishment fetches again', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        var calls = 0;
+        t.requestHandler = (m, p) {
+          if (++calls == 1) {
+            t.setEstablishedQuietly(false);
+            throw RpcException('E_NOT_CONNECTED', 'not connected');
+          }
+          return {'frames': page('t1', 'one')};
+        };
+        await svc.hydrateIfNeeded('p');
+
+        t.setEstablished(true);
+        await tick();
+        await tick();
+
+        expect(svc.stateFor('p').turns.single.turnId, 't1');
+        expect(svc.stateFor('p').fetchStatus, FetchStatus.idle);
+      });
+
+      test('not sent while the session is up is an error', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) =>
+            throw RpcException('E_NOT_CONNECTED', 'not connected');
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(svc.stateFor('p').hydrationFailed, isTrue);
+        expect(svc.stateFor('p').fetchStatus, FetchStatus.idle);
+      });
+
+      test('no answer is an error even while down', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) {
+          t.setEstablishedQuietly(false);
+          throw RpcException('E_TIMEOUT', 'timed out');
+        };
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(svc.stateFor('p').hydrationFailed, isTrue);
+      });
+    });
+
+    group('live frames that raced the reply', () {
+      Future<void> startTurn(FakeAgentTransport t, String id) async {
+        t.emit('agent:turn-start', {'sessionId': 'p', 'turnId': id});
+        await tick();
+      }
+
+      test('a turn-end the reply predates still closes the turn', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        await startTurn(t, 'live-1');
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+
+        t.emit('agent:turn-end', {
+          'sessionId': 'p',
+          'turnId': 'live-1',
+          'stopReason': 'end_turn',
+        });
+        await tick();
+        reply.complete({'frames': <dynamic>[], 'activeTurnId': 'live-1'});
+        await hydrated;
+
+        final turn = svc.stateFor('p').turns.single;
+        expect(turn.turnId, 'live-1');
+        expect(turn.stopReason, 'end_turn');
+        expect(svc.stateFor('p').isRunning, isFalse);
+      });
+
+      test('a turn that started after the reply was read is kept', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+
+        await startTurn(t, 'live-2');
+        reply.complete({
+          'frames': page('old', 'before'),
+          'activeTurnId': null,
+        });
+        await hydrated;
+
+        final ids = svc.stateFor('p').turns.map((e) => e.turnId).toList();
+        expect(ids, ['old', 'live-2']);
+        expect(svc.stateFor('p').openTurn?.turnId, 'live-2');
+      });
+
+      test('a retraction the reply predates takes the card down', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        final permission = {
+          'id': 'perm',
+          'timestamp': 1,
+          'type': 'agent:permission-request',
+          'sessionId': 'p',
+          'permissionId': 'perm-0',
+          'title': 'Run?',
+          'options': [
+            {'optionId': 'ok', 'label': 'Allow', 'kind': 'allow_once'},
+          ],
+        };
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+
+        t.emit('agent:request-retracted', {
+          'sessionId': 'p',
+          'permissionId': 'perm-0',
+        });
+        await tick();
+        reply.complete({
+          'frames': page('t1', 'one'),
+          'live': [permission],
+        });
+        await hydrated;
+
+        expect(svc.stateFor('p').pendingPermissions, isEmpty);
+      });
+
+      test('a prompt answered here while the reply was out stays gone', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        final permission = {
+          'id': 'perm',
+          'timestamp': 1,
+          'type': 'agent:permission-request',
+          'sessionId': 'p',
+          'permissionId': 'perm-0',
+          'title': 'Run?',
+          'options': [
+            {'optionId': 'ok', 'label': 'Allow', 'kind': 'allow_once'},
+          ],
+        };
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+
+        svc.resolvePermission('p', 'perm-0', 'ok');
+        reply.complete({
+          'frames': page('t1', 'one'),
+          'live': [permission],
+        });
+        await hydrated;
+
+        expect(svc.stateFor('p').pendingPermissions, isEmpty);
+      });
+
+      test('a reset drops the stale reply and asks again', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        final first = Completer<Map<String, dynamic>>();
+        var calls = 0;
+        t.requestHandler = (m, p) {
+          calls++;
+          return calls == 1
+              ? first.future
+              : Future.value({'frames': page('fresh', 'new')});
+        };
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+        expect(calls, 1);
+
+        t.emit('agent:session-reset', {'sessionId': 'p'});
+        await tick();
+        await tick();
+        expect(calls, 2);
+
+        first.complete({'frames': page('stale', 'old')});
+        await hydrated;
+        await tick();
+
+        final ids = svc.stateFor('p').turns.map((e) => e.turnId).toList();
+        expect(ids, ['fresh']);
+        expect(svc.stateFor('p').loading, isFalse);
+      });
+
+      test('a turn begun after the read stays open over an empty reply', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+
+        await startTurn(t, 'live-3');
+        reply.complete({'frames': <dynamic>[], 'activeTurnId': null});
+        await hydrated;
+
+        final turn = svc.stateFor('p').turns.single;
+        expect(turn.turnId, 'live-3');
+        expect(turn.stopReason, isNull);
+        expect(svc.stateFor('p').isRunning, isTrue);
+      });
+
+      test('turns begun after the read keep the order they started in', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+
+        await startTurn(t, 'a');
+        t.emit('agent:turn-end', {
+          'sessionId': 'p',
+          'turnId': 'a',
+          'stopReason': 'end_turn',
+        });
+        await startTurn(t, 'b');
+        reply.complete({'frames': page('old', 'before'), 'activeTurnId': null});
+        await hydrated;
+
+        final s = svc.stateFor('p');
+        expect(s.turns.map((e) => e.turnId), ['old', 'a', 'b']);
+        expect(s.turns[1].stopReason, 'end_turn');
+        expect(s.openTurn?.turnId, 'b');
+      });
+
+      test('a prompt raised after the read is not dropped by the reply', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        Map<String, dynamic> permission(String id) => {
+          'id': id,
+          'timestamp': 1,
+          'type': 'agent:permission-request',
+          'sessionId': 'p',
+          'permissionId': id,
+          'title': 'Run?',
+          'options': [
+            {'optionId': 'ok', 'label': 'Allow', 'kind': 'allow_once'},
+          ],
+        };
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final hydrated = svc.hydrateIfNeeded('p');
+        await tick();
+
+        final p1 = permission('perm-1');
+        t.emit('agent:permission-request', p1);
+        t.emit('agent:permission-request', permission('perm-2'));
+        await tick();
+        // The read saw perm-1 but not perm-2.
+        reply.complete({
+          'frames': page('t1', 'one'),
+          'live': [p1],
+        });
+        await hydrated;
+
+        expect(
+          svc.stateFor('p').pendingPermissions.map((e) => e.permissionId),
+          ['perm-1', 'perm-2'],
+        );
+      });
+
+      test('a reset inside the reply does not ask again', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        var calls = 0;
+        t.requestHandler = (m, p) {
+          calls++;
+          return {
+            'frames': [
+              ...page('gone', 'before the reset'),
+              {
+                'id': 'r',
+                'timestamp': 1,
+                'type': 'agent:session-reset',
+                'sessionId': 'p',
+              },
+              ...page('t1', 'after the reset'),
+            ],
+          };
+        };
+
+        await svc.hydrateIfNeeded('p');
+        for (var i = 0; i < 5; i++) {
+          await tick();
+        }
+
+        expect(calls, 1);
+        expect(svc.stateFor('p').turns.map((e) => e.turnId), ['t1']);
+        expect(svc.stateFor('p').loading, isFalse);
+      });
+    });
+
+    test('a turn-end retry is skipped while the transport is unestablished', () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.requestHandler = (m, p) => {'frames': <dynamic>[]};
+      await svc.hydrateIfNeeded('p');
+      expect(t.requests, hasLength(1));
+
+      t.setEstablishedQuietly(false);
+      t.emit('agent:turn-start', {'sessionId': 'p', 'turnId': 'live-1'});
+      t.emit('agent:turn-end', {
+        'sessionId': 'p',
+        'turnId': 'live-1',
+        'stopReason': 'end_turn',
+      });
+      await tick();
+
+      expect(t.requests, hasLength(1));
+    });
+
+    group('a re-hydrate', () {
+      List<Map<String, dynamic>> turnRange(int from, int to) => [
+        for (var n = from; n < to; n++) ...page('t$n', 'text $n'),
+      ];
+
+      test('asks for as many turns as are held', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {
+          'frames': turnRange(30, 60),
+          'hasEarlier': true,
+          'oldestTurnId': 't30',
+        };
+        await svc.hydrateIfNeeded('p');
+        t.requestHandler = (m, p) => {
+          'frames': turnRange(0, 30),
+          'hasEarlier': false,
+        };
+        await svc.loadEarlier('p');
+        expect(svc.stateFor('p').turns, hasLength(60));
+        t.requests.clear();
+        t.requestHandler = (m, p) => {
+          'frames': turnRange(0, 60),
+          'hasEarlier': false,
+        };
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(t.requests.single.params, {'sessionId': 'p', 'limitTurns': 60});
+        expect(svc.stateFor('p').turns, hasLength(60));
+      });
+
+      test('a reconnect after one earlier page asks for both pages', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => p?['beforeTurnId'] == null
+            ? {
+                'frames': turnRange(30, 60),
+                'hasEarlier': true,
+                'oldestTurnId': 't30',
+              }
+            : {'frames': turnRange(0, 30), 'hasEarlier': false};
+        await svc.hydrateIfNeeded('p');
+        await svc.loadEarlier('p');
+        t.requests.clear();
+        // The agent moved on while the link was down: the same number of turns
+        // now ends two later.
+        t.requestHandler = (m, p) => {
+          'frames': turnRange(2, 62),
+          'hasEarlier': true,
+          'oldestTurnId': 't2',
+        };
+
+        t.setEstablished(false);
+        t.setEstablished(true);
+        await pumpEventQueue();
+
+        expect(t.requests.single.params, {'sessionId': 'p', 'limitTurns': 60});
+        final s = svc.stateFor('p');
+        expect(s.turns.first.turnId, 't2');
+        expect(s.turns.last.turnId, 't61');
+        expect(s.hasEarlier, isTrue);
+        expect(s.oldestTurnId, 't2');
+      });
+
+      test('never asks for more than the bridge allows', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {
+          'frames': turnRange(0, 250),
+          'hasEarlier': false,
+        };
+        await svc.hydrateIfNeeded('p');
+        expect(svc.stateFor('p').turns, hasLength(250));
+        t.requests.clear();
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(t.requests.single.params, {'sessionId': 'p', 'limitTurns': 200});
+      });
+
+      test('a short history still asks for one page', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {'frames': turnRange(0, 3)};
+        await svc.hydrateIfNeeded('p');
+        t.requests.clear();
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(t.requests.single.params, {'sessionId': 'p', 'limitTurns': 30});
+      });
+    });
+
+    group('loadEarlier', () {
+      Future<(FakeAgentTransport, AgentSessionService)> withHistory() async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {
+          'frames': [...page('t5', 'five'), ...page('t6', 'six')],
+          'hasEarlier': true,
+          'oldestTurnId': 't5',
+        };
+        await svc.hydrateIfNeeded('p');
+        t.requests.clear();
+        t.requestOptions.clear();
+        return (t, svc);
+      }
+
+      test('puts the older page in front and moves the cursor', () async {
+        final (t, svc) = await withHistory();
+        t.requestHandler = (m, p) => {
+          'frames': [...page('t3', 'three'), ...page('t4', 'four')],
+          'hasEarlier': false,
+        };
+
+        await svc.loadEarlier('p');
+
+        final s = svc.stateFor('p');
+        expect(s.turns.map((e) => e.turnId), ['t3', 't4', 't5', 't6']);
+        expect(s.hasEarlier, isFalse);
+        expect(s.oldestTurnId, isNull);
+        expect(s.loadingEarlier, isFalse);
+        expect(t.requests.single.params, {
+          'sessionId': 'p',
+          'limitTurns': 30,
+          'beforeTurnId': 't5',
+        });
+        expect(t.requests.single.timeout, RpcDeadline.heavy);
+        expect(t.requestOptions.single.viaOwnStream, isTrue);
+      });
+
+      test('keeps the turns it holds when the page overlaps them', () async {
+        final (t, svc) = await withHistory();
+        t.requestHandler = (m, p) => {
+          'frames': [...page('t4', 'four'), ...page('t5', 'stale five')],
+          'hasEarlier': true,
+          'oldestTurnId': 't4',
+        };
+
+        await svc.loadEarlier('p');
+
+        final s = svc.stateFor('p');
+        expect(s.turns.map((e) => e.turnId), ['t4', 't5', 't6']);
+        expect(s.turns[1].items.single.text, 'five');
+        expect(s.oldestTurnId, 't4');
+      });
+
+      Map<String, dynamic> lateItem(String turnId, String itemId) => {
+        'id': itemId,
+        'timestamp': 1,
+        'type': 'agent:item-added',
+        'sessionId': 'p',
+        'turnId': turnId,
+        'itemId': itemId,
+        'item': {
+          'itemId': itemId,
+          'kind': 'message',
+          'role': 'assistant',
+          'text': 'late $itemId',
+        },
+      };
+
+      test('an older turn wins over the stub its late group made', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        // t5 settles after t7, so its late group rides the newer page and
+        // leaves only a stub of it behind.
+        t.requestHandler = (m, p) => {
+          'frames': [
+            ...page('t6', 'six'),
+            ...page('t7', 'seven'),
+            lateItem('t5', 'bg'),
+          ],
+          'hasEarlier': true,
+          'oldestTurnId': 't6',
+        };
+        await svc.hydrateIfNeeded('p');
+        t.requestHandler = (m, p) => {
+          'frames': [...page('t4', 'four'), ...page('t5', 'five')],
+          'hasEarlier': false,
+        };
+
+        await svc.loadEarlier('p');
+
+        final s = svc.stateFor('p');
+        expect(s.turns.map((e) => e.turnId), ['t4', 't5', 't6', 't7']);
+        expect(s.turns[1].items.map((i) => i.itemId), ['t5-i', 'bg']);
+        expect(s.turns[1].stopReason, 'end_turn');
+      });
+
+      test('a late group on its own is not the running turn', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {
+          'frames': [
+            ...page('t6', 'six'),
+            ...page('t7', 'seven'),
+            lateItem('t5', 'bg'),
+          ],
+          'hasEarlier': true,
+          'oldestTurnId': 't6',
+          'activeTurnId': null,
+        };
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(svc.stateFor('p').isRunning, isFalse);
+      });
+
+      test('the live turn stays open behind a late group', () async {
+        final t = FakeAgentTransport();
+        final svc = AgentSessionService.fromSession(await newSession(t));
+        t.requestHandler = (m, p) => {
+          'frames': [...page('t6', 'six'), lateItem('t5', 'bg')],
+          'hasEarlier': true,
+          'oldestTurnId': 't6',
+          'activeTurnId': 't5',
+        };
+
+        await svc.hydrateIfNeeded('p');
+
+        expect(svc.stateFor('p').openTurn?.turnId, 't5');
+      });
+
+      test('is a no-op without an earlier page or while one is loading', () async {
+        final (t, svc) = await withHistory();
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+
+        final first = svc.loadEarlier('p');
+        await tick();
+        await svc.loadEarlier('p');
+        expect(t.requests, hasLength(1));
+        expect(svc.stateFor('p').loadingEarlier, isTrue);
+
+        reply.complete({'frames': page('t4', 'four')});
+        await first;
+        await svc.loadEarlier('p');
+        expect(t.requests, hasLength(1));
+      });
+
+      test('a stale cursor reloads the whole transcript', () async {
+        final (t, svc) = await withHistory();
+        var calls = 0;
+        t.requestHandler = (m, p) {
+          calls++;
+          if (calls == 1) throw RpcException('E_STALE_CURSOR', 'gone');
+          return {
+            'frames': page('n6', 'new six'),
+            'hasEarlier': true,
+            'oldestTurnId': 'n6',
+          };
+        };
+
+        await svc.loadEarlier('p');
+
+        final s = svc.stateFor('p');
+        expect(s.turns.map((e) => e.turnId), ['n6']);
+        expect(s.oldestTurnId, 'n6');
+        expect(s.earlierFailed, isFalse);
+        expect(t.requests.last.params, {'sessionId': 'p', 'limitTurns': 30});
+      });
+
+      test('a failure keeps the history and offers a retry', () async {
+        final (t, svc) = await withHistory();
+        t.requestHandler = (m, p) => throw RpcException('E_TIMEOUT', 'slow');
+
+        await svc.loadEarlier('p');
+
+        final s = svc.stateFor('p');
+        expect(s.turns.map((e) => e.turnId), ['t5', 't6']);
+        expect(s.earlierFailed, isTrue);
+        expect(s.loadingEarlier, isFalse);
+        expect(s.hasEarlier, isTrue);
+
+        t.requestHandler = (m, p) => {'frames': page('t4', 'four')};
+        await svc.loadEarlier('p');
+        expect(svc.stateFor('p').earlierFailed, isFalse);
+        expect(svc.stateFor('p').turns.first.turnId, 't4');
+      });
+
+      test('not sent while down is not an error', () async {
+        final (t, svc) = await withHistory();
+        t.requestHandler = (m, p) {
+          t.setEstablishedQuietly(false);
+          throw RpcException('E_NOT_CONNECTED', 'not connected');
+        };
+
+        await svc.loadEarlier('p');
+
+        expect(svc.stateFor('p').earlierFailed, isFalse);
+        expect(svc.stateFor('p').loadingEarlier, isFalse);
+        expect(svc.stateFor('p').turns, hasLength(2));
+      });
+
+      test('a page that lands after the list was replaced is dropped', () async {
+        final (t, svc) = await withHistory();
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final loading = svc.loadEarlier('p');
+        await tick();
+
+        t.emit('agent:transcript-replay', {
+          'sessionId': 'p',
+          'frames': page('r1', 'replayed'),
+        });
+        await tick();
+        reply.complete({'frames': page('t4', 'four')});
+        await loading;
+
+        expect(svc.stateFor('p').turns.map((e) => e.turnId), ['r1']);
+        expect(svc.stateFor('p').loadingEarlier, isFalse);
+      });
+
+      test('a page that lands after a reset is dropped', () async {
+        final (t, svc) = await withHistory();
+        final reply = Completer<Map<String, dynamic>>();
+        t.requestHandler = (m, p) => reply.future;
+        final loading = svc.loadEarlier('p');
+        await tick();
+
+        t.emit('agent:session-reset', {'sessionId': 'p'});
+        await tick();
+        reply.complete({
+          'frames': page('t4', 'four'),
+          'hasEarlier': true,
+          'oldestTurnId': 't4',
+        });
+        await loading;
+
+        final s = svc.stateFor('p');
+        expect(s.turns, isEmpty);
+        expect(s.hasEarlier, isFalse);
+        expect(s.loadingEarlier, isFalse);
+      });
+
+      test("a page's turn-ends leave the live turn's cancel fallback armed", () {
+        fakeAsync((async) {
+          final t = FakeAgentTransport();
+          late final AgentSessionService svc;
+          newSession(t).then((s) => svc = AgentSessionService.fromSession(s));
+          async.flushMicrotasks();
+          t.requestHandler = (m, p) => p?['beforeTurnId'] == null
+              ? {
+                  'frames': page('t5', 'five'),
+                  'hasEarlier': true,
+                  'oldestTurnId': 't5',
+                }
+              : {'frames': page('t4', 'four')};
+          unawaited(svc.hydrateIfNeeded('p'));
+          async.flushMicrotasks();
+          t.emit('agent:turn-start', {'sessionId': 'p', 'turnId': 'live-7'});
+          async.flushMicrotasks();
+
+          svc.cancel('p');
+          unawaited(svc.loadEarlier('p'));
+          async.flushMicrotasks();
+          expect(svc.stateFor('p').turns.map((e) => e.turnId), [
+            't4',
+            't5',
+            'live-7',
+          ]);
+          expect(svc.stateFor('p').isRunning, isTrue);
+
+          // The bridge never confirms the cancel; the fallback must still
+          // close the turn.
+          async.elapse(const Duration(seconds: 6));
+          expect(svc.stateFor('p').turns.last.stopReason, 'cancelled');
+
+          unawaited(svc.dispose());
+          async.flushMicrotasks();
+        });
       });
     });
   });

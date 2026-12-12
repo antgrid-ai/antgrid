@@ -13,7 +13,7 @@
 // "returning to a terminal shows blank regions" looked like from the user's
 // side.
 import 'package:antgrid/design/ab_tokens.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/providers/client_id.dart';

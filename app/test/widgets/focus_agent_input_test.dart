@@ -6,7 +6,7 @@
 // The registration is the load-bearing half: the workspace panel's terminal
 // list mounts several TerminalViewWrappers, and if one of those claimed the
 // hook a send would focus a terminal the agent never sees.
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/providers/client_id.dart';

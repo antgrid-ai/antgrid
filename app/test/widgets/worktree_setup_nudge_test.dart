@@ -1,15 +1,26 @@
+import 'dart:async';
+
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/project/project_session.dart';
+import 'package:antgrid/project/project_session_registry.dart';
+import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
+import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:antgrid/widgets/new_session/worktree_setup_nudge.dart';
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/fake_agent_transport.dart';
+import '../helpers/fake_project_session.dart';
+import '../helpers/toast_host.dart';
+
 const _message =
-    'Isolated sessions start from a clean checkout — ignored files '
+    'Sessions with their own worktree start from a clean checkout — ignored files '
     "like .env and node_modules aren't there.";
 
 const _target = PickerProject(
@@ -35,11 +46,39 @@ class _FakeSeen extends WorktreeSetupNudgeSeen {
   }
 }
 
+/// Answers `config:read` with an empty config and can refuse the write, as a
+/// link that dropped between the read and the write would.
+class _ConfigBridge extends FakeAgentTransport {
+  bool refuseWrites = false;
+
+  @override
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
+  }) async {
+    if (refuseWrites && message['type'] == 'config:write') {
+      return SendOutcome.notConnected;
+    }
+    final outcome = await super.trySend(message, channel: channel);
+    if (outcome == SendOutcome.accepted && message['type'] == 'config:read') {
+      Timer(
+        Duration.zero,
+        () => emit('config:read-result', {
+          'ok': true,
+          'config': {'terminals': const [], 'commands': const []},
+        }),
+      );
+    }
+    return outcome;
+  }
+}
+
 Widget _wrap({
   bool isolated = true,
   bool ready = true,
   PickerProject? target = _target,
   Set<String> seen = const {},
+  ProjectSession? session,
 }) => ProviderScope(
   overrides: [
     newSessionIsolatedProvider.overrideWith(() => ValueController(isolated)),
@@ -48,8 +87,14 @@ Widget _wrap({
       () => ValueController<PickerProject?>(target),
     ),
     worktreeSetupNudgeSeenProvider.overrideWith(() => _FakeSeen(seen)),
+    if (session != null) ...[
+      selectedRegistrationIdProvider.overrideWith((ref) => _target.id),
+      focusedMachineNameProvider.overrideWithValue('studio'),
+      projectSessionProvider(_target.id).overrideWith((ref) async => session),
+    ],
   ],
   child: const MaterialApp(
+    builder: appToastHostBuilder,
     home: Scaffold(body: AbCarbonScope(child: WorktreeSetupNudge())),
   ),
 );
@@ -129,5 +174,66 @@ void main() {
       tester.element(find.byType(Scaffold)),
     );
     expect(container.read(worktreeSetupNudgeSeenProvider).value, {'proj'});
+  });
+
+  group('a press that never reaches the machine', () {
+    Future<_ConfigBridge> pumpWired(WidgetTester tester) async {
+      final transport = _ConfigBridge();
+      final session = await newFakeProjectSession(
+        transport,
+        projectId: _target.id,
+      );
+      addTearDown(session.close);
+      await tester.pumpWidget(_wrap(session: session));
+      await tester.pump();
+      await tester.pump();
+      return transport;
+    }
+
+    testWidgets('says the read was not sent, not that the machine was silent', (
+      tester,
+    ) async {
+      final transport = await pumpWired(tester);
+      transport.setEstablished(false);
+
+      await tester.tap(find.text('Add setup steps'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text("Not sent — studio isn't connected."), findsOneWidget);
+      expect(transport.sent.where((m) => m['type'] == 'config:read'), isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('says the write was not sent and nothing changed', (
+      tester,
+    ) async {
+      final transport = await pumpWired(tester)
+        ..refuseWrites = true;
+
+      await tester.tap(find.text('Add setup steps'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 10));
+      // The starter block waits up to 10s for the project's file tree, then
+      // cancels its listener, whose future completes in the root zone: only a
+      // real turn of the event loop resumes the press after it.
+      await tester.pump(const Duration(seconds: 10));
+      await tester.runAsync(() async {});
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.text(
+          "Not sent — studio isn't connected. antgrid.yaml wasn't changed.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('may be unchanged'), findsNothing);
+      expect(transport.sent.where((m) => m['type'] == 'config:read'), isNotEmpty);
+      expect(transport.sent.where((m) => m['type'] == 'config:write'), isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
   });
 }

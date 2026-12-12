@@ -6,8 +6,16 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 const _migrated = <String>[
+  'lib/dialogs/remote_upgrade_dialog.dart',
+  'lib/navigation/nav_console.dart',
   'lib/widgets/terminal_elapsed.dart',
   'lib/widgets/preview_draw_overlay.dart',
+  'lib/widgets/markup/markup_marks.dart',
+  'lib/widgets/markup/markup_toolbar.dart',
+  'lib/widgets/markup/image_markup_editor.dart',
+  'lib/widgets/markup/crop_frame.dart',
+  'lib/widgets/terminal_pending_image_card.dart',
+  'lib/widgets/markup/markup_surface.dart',
   'lib/widgets/workspace_tab_bar.dart',
   'lib/widgets/handler/handler_layout.dart',
   'lib/widgets/agent_transcript_view.dart',
@@ -33,6 +41,25 @@ const _migrated = <String>[
   'lib/widgets/terminal_list_view.dart',
   'lib/widgets/terminal_history_view.dart',
   'lib/widgets/terminal_view_wrapper.dart',
+  'lib/widgets/machine_scope_menu.dart',
+  'lib/widgets/manage_machines_dialog.dart',
+  'lib/widgets/sidebar/sidebar_section_header.dart',
+  'lib/widgets/sidebar/sidebar_needs_you.dart',
+  'lib/widgets/sidebar/sidebar_sessions.dart',
+  'lib/widgets/sidebar/sidebar_group_by_menu.dart',
+  'lib/widgets/sidebar/project_group_row.dart',
+  'lib/widgets/needs_you_card.dart',
+  'lib/widgets/new_session/attachment_chips.dart',
+  'lib/widgets/new_session/composer_drop_zone.dart',
+  'lib/widgets/dashed_rule.dart',
+  'lib/widgets/picker_popup.dart',
+  'lib/widgets/new_session/launch_pad_header.dart',
+  'lib/widgets/new_session/where_line_picker.dart',
+  'lib/widgets/machine_scope_sheet.dart',
+  'lib/widgets/carbon_bottom_sheet.dart',
+  'lib/widgets/mobile_home.dart',
+  'lib/widgets/git_panel.dart',
+  'lib/widgets/git_change_list.dart',
 ];
 
 // Design files a migrated surface may still import, by file. The terminal grid
@@ -45,18 +72,14 @@ const _allowed = <String, Set<String>>{
     'ansi_palette.dart',
     'ab_tokens.dart',
   },
-  'lib/widgets/terminal_view_wrapper.dart': {
-    'ansi_palette.dart',
-    'ab_tokens.dart',
-    'ab_colors.dart',
-    'theme_presets.dart',
-  },
+  'lib/widgets/terminal_view_wrapper.dart': {'ansi_palette.dart', 'ab_tokens.dart'},
 };
 
-// Anything under design/ except the Carbon bridge, the agent mark and the
-// Carbon toast host, so a new Ab design file is caught without listing it.
+// Anything under design/ except the Carbon bridge and its theme choices, the
+// agent mark and the Carbon toast host, so a new Ab design file is caught
+// without listing it.
 final _forbidden = RegExp(
-  r'''import\s+['"][^'"]*design/(?!(ab_carbon|app_toast|widgets/ab_agent_mark)\.dart['"])[^'"]+['"]''',
+  r'''import\s+['"][^'"]*design/(?!(ab_carbon|ab_carbon_theme|app_toast|widgets/ab_agent_mark)\.dart['"])[^'"]+['"]''',
 );
 
 void main() {

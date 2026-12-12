@@ -1,7 +1,7 @@
 import 'dart:ui' show Tristate;
 
+import 'package:antgrid/design/ab_carbon_theme.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/settings_section.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/screens/app_settings_screen.dart';
@@ -74,12 +74,16 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
-/// Whether the UI size tile named [label] announces itself selected. Scoped
-/// to its section: the theme presets also have a 'Default' tile.
-Tristate _selected(WidgetTester tester, String label) => tester
+/// Whether the tile named [label] in [section] announces itself selected.
+/// Scoped to a section, so a label is never ambiguous across sections.
+Tristate _selected(
+  WidgetTester tester,
+  String label, {
+  SettingsSection section = SettingsSection.uiSize,
+}) => tester
     .getSemantics(
       find.descendant(
-        of: find.byKey(settingsSectionKey(SettingsSection.uiSize)),
+        of: find.byKey(settingsSectionKey(section)),
         matching: find.bySemanticsLabel(label),
       ),
     )
@@ -156,28 +160,33 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('the preset group says which presets colour the terminal', (
-    tester,
-  ) async {
+  testWidgets('a theme tile applies its Carbon theme', (tester) async {
+    final semantics = tester.ensureSemantics();
     await _withSettings(tester, (container) async {
+      expect(_selected(tester, 'System', section: SettingsSection.appearance), Tristate.isTrue);
+      await _tap(tester, find.text('Gray 90'));
       expect(
-        find.text(
-          'Default and Light keep the terminal on the app theme. '
-          'Antgrid, Slate, Onyx, Midnight and Custom give it their own colors.',
-        ),
-        findsOneWidget,
+        container.read(appSettingsServiceProvider).theme,
+        AbAppTheme.gray90,
       );
+      expect(_selected(tester, 'Gray 90', section: SettingsSection.appearance), Tristate.isTrue);
+      expect(_selected(tester, 'System', section: SettingsSection.appearance), Tristate.isFalse);
     });
+    semantics.dispose();
   });
 
-  testWidgets('a preset tile applies its preset', (tester) async {
+  testWidgets('an accent tile applies its accent', (tester) async {
+    final semantics = tester.ensureSemantics();
     await _withSettings(tester, (container) async {
-      await _tap(tester, find.text('Slate'));
+      expect(_selected(tester, 'Blue', section: SettingsSection.appearance), Tristate.isTrue);
+      await _tap(tester, find.text('Teal'));
       expect(
-        container.read(appSettingsServiceProvider).preset,
-        AbThemePreset.slate,
+        container.read(appSettingsServiceProvider).accent,
+        AbAccent.teal,
       );
+      expect(_selected(tester, 'Teal', section: SettingsSection.appearance), Tristate.isTrue);
     });
+    semantics.dispose();
   });
 
   testWidgets('every tile owns a focusable interaction of its own', (
@@ -185,36 +194,13 @@ void main() {
   ) async {
     await _withSettings(tester, (_) async {
       final tiles = find.byType(CarbonChoiceTile);
-      // Seven presets plus four sizes.
-      expect(tiles, findsNWidgets(11));
+      final count =
+          AbAppTheme.values.length + AbAccent.values.length + 4; // + UI sizes
+      expect(tiles, findsNWidgets(count));
       expect(
         find.descendant(of: tiles, matching: find.byType(CarbonInteraction)),
-        findsNWidgets(11),
+        findsNWidgets(count),
       );
-    });
-  });
-
-  testWidgets('the Custom tile reveals swatches that open a Carbon picker', (
-    tester,
-  ) async {
-    await _withSettings(tester, (container) async {
-      expect(find.text('Custom colors'), findsNothing);
-      await _tap(tester, find.text('Custom'));
-      expect(
-        container.read(appSettingsServiceProvider).preset,
-        AbThemePreset.custom,
-      );
-      expect(find.text('Custom colors'), findsOneWidget);
-
-      final before = container.read(appSettingsServiceProvider).customBg;
-      await _tap(tester, find.text('Background'));
-      expect(find.byType(CarbonModal), findsOneWidget);
-      expect(find.text('Pick background'), findsOneWidget);
-
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      expect(find.byType(CarbonModal), findsNothing);
-      expect(container.read(appSettingsServiceProvider).customBg, before);
     });
   });
 
@@ -225,15 +211,16 @@ void main() {
       tester,
       seed: {'app.telemetry.enabled': false, 'antgrid.reduce_motion.v1': true},
       (container) async {
-        await _tap(tester, find.text('Slate'));
-        expect(
-          container.read(appSettingsServiceProvider).preset,
-          AbThemePreset.slate,
-        );
+        await _tap(tester, find.text('Gray 10'));
+        await _tap(tester, find.text('Magenta'));
+        final before = container.read(appSettingsServiceProvider);
+        expect(before.theme, AbAppTheme.gray10);
+        expect(before.accent, AbAccent.magenta);
 
         await _tap(tester, find.text('Reset appearance'));
         final settings = container.read(appSettingsServiceProvider);
-        expect(settings.preset, AppSettings.defaults.preset);
+        expect(settings.theme, AppSettings.defaults.theme);
+        expect(settings.accent, AppSettings.defaults.accent);
         expect(settings.telemetryEnabled, isFalse);
         expect(settings.reduceMotion, isTrue);
       },

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:antgrid/connection/supervisor_state.dart';
 import 'package:antgrid/demo/demo_identity.dart' show kDemoProjectId;
 import 'package:antgrid/design/ab_theme.dart';
 
@@ -16,6 +17,7 @@ import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/providers/scheduler.dart';
 import 'package:antgrid/providers/scheduler_timezone.dart';
+import 'package:antgrid/providers/supervisor_status.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/services/control_plane_client.dart';
@@ -75,12 +77,14 @@ class _Host {
   bool offline = false;
   String? warning;
   bool activeRun = true;
+  Object? Function(String method)? fault;
   Future<Map<String, dynamic>> request(
     String method, [
     Map<String, dynamic> params = const {},
   ]) async {
     calls.add((method: method, params: params));
     if (offline) throw StateError('Disconnected');
+    if (fault?.call(method) case final error?) throw error;
     return switch (method) {
       'scheduler.capabilities' => {
         ..._capabilities,
@@ -303,6 +307,10 @@ void main() {
       );
       expect(linkOf('New session').current, isTrue);
       expect(linkOf('Scheduler').current, isFalse);
+      // The sidebar's midnight timer lives in the container, and flutter_test
+      // checks for pending timers before tearDown callbacks dispose it.
+      await tester.pumpWidget(const SizedBox());
+      container.dispose();
     },
   );
 
@@ -449,6 +457,136 @@ void main() {
       );
     },
   );
+
+  group('a change that fails', () {
+    Future<void> pause(WidgetTester tester, _Host host) async {
+      await pumpScreen(tester, host.request);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) =>
+              w is CarbonOverflowMenu &&
+              w.semanticLabel == 'Actions for Daily review',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pause'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('before it was sent says so', (tester) async {
+      final host = _Host()
+        ..activeRun = false
+        ..fault = (method) => method == 'scheduler.update'
+            ? RpcException('E_NOT_CONNECTED', 'x')
+            : null;
+      await pause(tester, host);
+      expect(find.text("Not sent — Local machine isn't connected."), findsOneWidget);
+    });
+
+    testWidgets('after it was sent leaves the outcome open', (tester) async {
+      final host = _Host()
+        ..activeRun = false
+        ..fault = (method) => method == 'scheduler.update'
+            ? RpcException('E_SESSION_DOWN', 'x')
+            : null;
+      await pause(tester, host);
+      expect(
+        find.text(schedulerOutcomeUnknownCopy('Local machine')),
+        findsOneWidget,
+      );
+      expect(find.textContaining("That didn't work"), findsNothing);
+    });
+  });
+
+  group('a remote machine', () {
+    Future<void> pumpRemote(
+      WidgetTester tester,
+      _Host host, {
+      required SupervisorStatus? status,
+      required bool connected,
+    }) async {
+      tester.view.physicalSize = const Size(1100, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            agentCatalogProvider.overrideWith(EmptyAgentCatalog.new),
+            currentUserProvider.overrideWith((ref) async => null),
+            schedulerLocalTimezoneProvider.overrideWith(
+              (ref) async => 'Asia/Kolkata',
+            ),
+            schedulerMachinesProvider.overrideWithValue(const {
+              'local': 'Local machine',
+              'remote': 'Laptop',
+            }),
+            schedulerTargetProvider.overrideWithValue('remote'),
+            schedulerConnectedProvider.overrideWithValue(connected),
+            supervisorStatusProvider(
+              'remote',
+            ).overrideWith((ref) => Stream.value(status)),
+            machineKnownOfflineProvider('remote').overrideWith((ref) => false),
+            schedulerRequestProvider.overrideWithValue(host.request),
+          ],
+          child: MaterialApp(
+            theme: buildAbTheme(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: child!,
+            ),
+            home: const Scaffold(body: SchedulerScreen()),
+          ),
+        ),
+      );
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    final anyError = find.byWidgetPredicate(
+      (w) => w is CarbonNotification && w.kind == CarbonNotificationKind.error,
+    );
+
+    testWidgets('still connecting shows that, not a failure', (tester) async {
+      final host = _Host()
+        ..fault = (_) => RpcException('E_NOT_CONNECTED', 'x');
+      await pumpRemote(
+        tester,
+        host,
+        status: const Climbing(ConnRung.payload),
+        connected: false,
+      );
+      expect(host.calls, isNotEmpty);
+      expect(find.text('Connecting to Laptop…'), findsOneWidget);
+      expect(anyError, findsNothing);
+      expect(find.textContaining('is offline'), findsNothing);
+    });
+
+    testWidgets('that is connected shows a dropped request', (tester) async {
+      final host = _Host()..fault = (_) => RpcException('E_SESSION_DOWN', 'x');
+      await pumpRemote(
+        tester,
+        host,
+        status: const Connected(),
+        connected: true,
+      );
+      expect(host.calls, isNotEmpty);
+      expect(find.text('Connecting to Laptop…'), findsNothing);
+      expect(anyError, findsOneWidget);
+    });
+
+    testWidgets('neither connected nor connecting still says why it is empty', (
+      tester,
+    ) async {
+      final host = _Host()
+        ..fault = (_) =>
+            StateError('Machine unavailable. Connect it to manage schedules.');
+      await pumpRemote(tester, host, status: null, connected: false);
+      expect(host.calls, isNotEmpty);
+      expect(find.text('Machine unavailable'), findsOneWidget);
+      expect(find.text('Connect Laptop to manage schedules.'), findsOneWidget);
+    });
+  });
 
   testWidgets('older bridges show an upgrade message', (tester) async {
     await pumpScreen(

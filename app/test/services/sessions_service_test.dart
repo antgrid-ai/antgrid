@@ -4,9 +4,11 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/services/session_delete_policy.dart';
 
 import 'package:antgrid/project/project_session.dart';
+import 'package:antgrid/services/opening_starts.dart';
 import 'package:antgrid/services/pending_reply.dart';
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
@@ -23,6 +25,7 @@ void main() {
   Future<ProjectSession> makeSession(
     FakeAgentTransport t, {
     String projectId = 'p',
+    OpeningStarts? openingStarts,
   }) async {
     final cache = await CachedSessionsStore.open();
     return ProjectSession(
@@ -30,6 +33,7 @@ void main() {
       transport: t,
       mode: ProjectSessionMode.local,
       cachedSessionsStore: cache,
+      openingStarts: openingStarts,
       onClose: () async => await t.dispose(),
     );
   }
@@ -812,6 +816,46 @@ void main() {
     await session.close();
   });
 
+  group('focus opened flag', () {
+    Future<List<Map<String, dynamic>>> focusFramesAfter(
+      void Function(SessionsService svc) drive,
+    ) async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final cache = await CachedSessionsStore.open();
+      final svc = SessionsService.fromSession(session, cache: cache);
+
+      drive(svc);
+      await Future<void>.delayed(Duration.zero);
+
+      final frames = t.sent.where((m) => m['type'] == 'session:focus').toList();
+      await svc.dispose();
+      await session.close();
+      return frames;
+    }
+
+    test('an explicit open puts opened: true on the frame', () async {
+      final frames = await focusFramesAfter(
+        (svc) => svc.focus('sess-1', opened: true),
+      );
+      expect(frames.single['opened'], isTrue);
+    });
+
+    test('a plain focus carries no opened key', () async {
+      final frames = await focusFramesAfter((svc) => svc.focus('sess-1'));
+      expect(frames.single.containsKey('opened'), isFalse);
+    });
+
+    test('resyncFocus never restates an open', () async {
+      final frames = await focusFramesAfter((svc) {
+        svc.focus('sess-1', opened: true);
+        svc.resyncFocus();
+      });
+      expect(frames, hasLength(2));
+      expect(frames.last.containsKey('opened'), isFalse);
+    });
+  });
+
   // The bridge drops a client's focused session the moment its socket closes
   // (`clientGone` in work-status.ts) while leaving read tracking armed, and the
   // reconnect restates `client:focus-state` on its own — so without a matching
@@ -1002,4 +1046,383 @@ void main() {
     await session.close();
   });
 
+
+  group('requests that cannot be sent', () {
+    test('delete while not connected is not-sent, never outcomeUnknown', () async {
+      final t = FakeAgentTransport()
+        ..forcedSendOutcome = SendOutcome.notConnected;
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+
+      await expectLater(
+        svc.delete('sess-1', requestId: 'r-1'),
+        throwsA(isA<NotConnectedException>()),
+      );
+      expect(t.sent.where((m) => m['type'] == 'session:delete'), isEmpty);
+      await session.close();
+    });
+
+    test('requestList while not connected fails at once', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      t.setEstablished(false);
+
+      await expectLater(
+        svc.requestList(),
+        throwsA(isA<NotConnectedException>()),
+      );
+      expect(svc.currentState.loading, isFalse);
+      await session.close();
+    });
+
+    test('a dropped list send while still up fails at once, not at 15s',
+        () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      t.forcedSendOutcome = SendOutcome.failed;
+
+      final list = svc.requestList();
+      expect(svc.currentState.loading, isTrue);
+      await expectLater(
+        list.timeout(const Duration(seconds: 1)),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'message',
+            'session reply timed out',
+          ),
+        ),
+      );
+      expect(svc.currentState.loading, isFalse);
+      await session.close();
+    });
+
+    test('a list send refused as the link drops is not-sent', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      final list = svc.requestList();
+      t.setEstablishedQuietly(false);
+      await expectLater(
+        list.timeout(const Duration(seconds: 1)),
+        throwsA(isA<NotConnectedException>()),
+      );
+      expect(svc.currentState.loading, isFalse);
+      await session.close();
+    });
+
+    test('a refused send fails the mutation as not-sent', () async {
+      final t = FakeAgentTransport()..forcedSendOutcome = SendOutcome.notConnected;
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+
+      await expectLater(
+        svc.archive('sess-1'),
+        throwsA(isA<NotConnectedException>()),
+      );
+      await session.close();
+    });
+  });
+
+  group('a repeat under the same requestId', () {
+    test('create, start and rename send the id they were given', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+
+      final create = svc.create(requestId: 'same-id');
+      final start = svc.start('s1', requestId: 'start-id');
+      final rename = svc.rename('s1', 'n', requestId: 'rename-id');
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        t.sent.where((m) => m['type'] == 'session:create').single['requestId'],
+        'same-id',
+      );
+      expect(
+        t.sent.where((m) => m['type'] == 'session:start').single['requestId'],
+        'start-id',
+      );
+      expect(
+        t.sent.where((m) => m['type'] == 'session:rename').single['requestId'],
+        'rename-id',
+      );
+      final expectations = [
+        expectLater(create, throwsA(isA<StateError>())),
+        expectLater(start, throwsA(isA<StateError>())),
+        expectLater(rename, throwsA(isA<StateError>())),
+      ];
+      await svc.dispose();
+      await Future.wait(expectations);
+      await session.close();
+    });
+
+    test('a retry after a lost reply completes under the same id', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      late Object failure;
+      fakeAsync((async) {
+        svc.setMode('s1', 'chat', requestId: 'mode-id').then<void>(
+          (_) {},
+          onError: (Object e) => failure = e,
+        );
+        async.elapse(const Duration(seconds: 26));
+        async.flushMicrotasks();
+      });
+      expect(failure, isA<TimeoutException>());
+
+      final retry = svc.setMode('s1', 'chat', requestId: 'mode-id');
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        t.sent.where((m) => m['type'] == 'session:set-mode').map(
+          (m) => m['requestId'],
+        ),
+        ['mode-id', 'mode-id'],
+      );
+      t.emit('session:result', {'requestId': 'mode-id', 'ok': true});
+      expect((await retry).ok, isTrue);
+      await svc.dispose();
+      await session.close();
+    });
+  });
+
+  group('an opening start the bridge has not answered', () {
+    List<Map<String, dynamic>> starts(FakeAgentTransport t) =>
+        t.sent.where((m) => m['type'] == 'session:start').toList();
+
+    Map<String, dynamic> entry({
+      required bool running,
+      String? agentSessionId,
+    }) => SessionEntry(
+      id: 's1',
+      name: 's1',
+      createdAt: 0,
+      lastUsedAt: 0,
+      archived: false,
+      running: running,
+      agentSessionId: agentSessionId,
+    ).toJson();
+
+    void answer(FakeAgentTransport t, String requestId) =>
+        t.emit('session:result', {
+          'requestId': requestId,
+          'ok': true,
+          'session': entry(running: true),
+        });
+
+    void refuse(FakeAgentTransport t, String requestId) =>
+        t.emit('session:result', {
+          'requestId': requestId,
+          'ok': false,
+          'errorCode': 'WORKTREE_MISSING',
+          'error': 'The isolated worktree is no longer available.',
+        });
+
+    void expectOwedResend(FakeAgentTransport t) {
+      expect(starts(t).last['requestId'], 'open-id');
+      expect(starts(t).last['initialPrompt'], 'fix the bug');
+    }
+
+    void expectBareStart(FakeAgentTransport t) {
+      expect(starts(t).last['requestId'], 'button-id');
+      expect(starts(t).last.containsKey('initialPrompt'), isFalse);
+    }
+
+    Future<SessionEntry?> sendOpeningStart(SessionsService svc) => svc.start(
+      's1',
+      initialPrompt: 'fix the bug',
+      raiseRefusal: true,
+      requestId: 'open-id',
+    );
+
+    /// Sends 'open-id' with the prompt and lets it time out unanswered.
+    void loseOpeningStart(SessionsService svc) {
+      late Object failure;
+      fakeAsync((async) {
+        sendOpeningStart(svc).then<void>((_) {}, onError: (Object e) => failure = e);
+        async.elapse(const Duration(seconds: 16));
+        async.flushMicrotasks();
+      });
+      expect(failure, isA<TimeoutException>());
+    }
+
+    test('a later bare start carries the prompt under the same id', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      loseOpeningStart(svc);
+
+      final again = svc.start('s1', raiseRefusal: true, requestId: 'button-id');
+      await Future<void>.delayed(Duration.zero);
+      expectOwedResend(t);
+      answer(t, 'open-id');
+      expect((await again)?.running, isTrue);
+      await session.close();
+    });
+
+    test('the prompt survives the redial that rebuilds the service', () async {
+      // A redial disposes the whole project session, so a store held by the
+      // service would lose the prompt exactly when starts go unanswered.
+      final store = OpeningStarts();
+      final before = FakeAgentTransport();
+      final dropped = await makeSession(before, openingStarts: store);
+      final first = expectLater(
+        sendOpeningStart(dropped.sessionsService),
+        throwsA(isA<SessionDownException>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await dropped.close();
+      await first;
+
+      final t = FakeAgentTransport();
+      final session = await makeSession(t, openingStarts: store);
+      session.sessionsService.start('s1', requestId: 'button-id').ignore();
+      await Future<void>.delayed(Duration.zero);
+      expectOwedResend(t);
+      await session.close();
+    });
+
+    test('an answered opening start is not resent', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      final first = sendOpeningStart(svc);
+      await Future<void>.delayed(Duration.zero);
+      answer(t, 'open-id');
+      await first;
+
+      svc.start('s1', requestId: 'button-id').ignore();
+      await Future<void>.delayed(Duration.zero);
+      expectBareStart(t);
+      await session.close();
+    });
+
+    test('seeing the session running drops the owed prompt', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      loseOpeningStart(svc);
+      t.emit('session:updated', {
+        'sessions': [entry(running: true)],
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      svc.start('s1', requestId: 'button-id').ignore();
+      await Future<void>.delayed(Duration.zero);
+      expectBareStart(t);
+      await session.close();
+    });
+
+    test('a session whose agent reported its conversation is not re-sent '
+        'the prompt', () async {
+      // It launched and has since stopped. Once the bridge forgets the id, a
+      // resend would hand the resumed agent its first task a second time.
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      loseOpeningStart(svc);
+      t.emit('session:list:result', {
+        'sessions': [entry(running: false, agentSessionId: 'thread-1')],
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      svc.start('s1', requestId: 'button-id').ignore();
+      await Future<void>.delayed(Duration.zero);
+      expectBareStart(t);
+      await session.close();
+    });
+
+    test('the prompt is dropped before the bridge would forget its id', () {
+      fakeAsync((async) {
+        final t = FakeAgentTransport();
+        late ProjectSession session;
+        makeSession(t).then((s) => session = s);
+        async.flushMicrotasks();
+        final svc = session.sessionsService;
+        sendOpeningStart(svc).ignore();
+        async.elapse(kOpeningStartReplayWindow);
+
+        svc.start('s1', requestId: 'button-id').ignore();
+        async.flushMicrotasks();
+        expectBareStart(t);
+        session.close();
+        async.flushMicrotasks();
+      });
+    });
+
+    test('a start made while it is in flight joins it', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      final first = sendOpeningStart(svc);
+      final joined = svc.start('s1', raiseRefusal: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(starts(t), hasLength(1));
+
+      answer(t, 'open-id');
+      expect((await first)?.id, 's1');
+      expect((await joined)?.id, 's1');
+      await session.close();
+    });
+
+    test('a joined caller without raiseRefusal gets null for a refusal',
+        () async {
+      // The project-open auto-start can join the create flow's start, and it
+      // has nowhere to put a thrown refusal.
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      final refusedFirst = expectLater(
+        sendOpeningStart(svc),
+        throwsA(isA<SessionOperationException>()),
+      );
+      final joined = svc.start('s1');
+      await Future<void>.delayed(Duration.zero);
+      refuse(t, 'open-id');
+      await refusedFirst;
+      expect(await joined, isNull);
+      await session.close();
+    });
+
+    test('a refused resend from a bare caller is still announced', () async {
+      // The project-open auto-start passes no raiseRefusal and relies on the
+      // errors stream to tell the user why the session did not start.
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      loseOpeningStart(svc);
+      final announced = <String>[];
+      final sub = svc.errors.listen(announced.add);
+
+      final again = svc.start('s1');
+      await Future<void>.delayed(Duration.zero);
+      refuse(t, 'open-id');
+      expect(await again, isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(announced, ['The isolated worktree is no longer available.']);
+      await sub.cancel();
+      await session.close();
+    });
+
+    test('a start that never left keeps the prompt owed', () async {
+      final t = FakeAgentTransport()
+        ..forcedSendOutcome = SendOutcome.notConnected;
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      await expectLater(
+        sendOpeningStart(svc),
+        throwsA(isA<NotConnectedException>()),
+      );
+
+      t.forcedSendOutcome = null;
+      svc.start('s1', requestId: 'button-id').ignore();
+      await Future<void>.delayed(Duration.zero);
+      expectOwedResend(t);
+      await session.close();
+    });
+  });
 }

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _OutcomeTransport extends BufferedAgentTransport {
   Future<void> Function(Map<String, dynamic> message)? onSend;
   final sentMethods = <String>[];
+  bool refuseSends = false;
 
   @override
   bool get isLocal => false;
@@ -43,6 +44,15 @@ class _OutcomeTransport extends BufferedAgentTransport {
   }
 
   @override
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
+  }) async {
+    if (refuseSends) return SendOutcome.notConnected;
+    return super.trySend(message, channel: channel);
+  }
+
+  @override
   Future<void> dispose() async {
     failAllPending();
     clearHydrators();
@@ -61,6 +71,30 @@ void main() {
 
     expect(result.outcome, RemoteCommandOutcome.notSent);
     expect(transport.sentMethods, isEmpty);
+  });
+
+  test('a refused send reports notSent', () async {
+    final transport = _OutcomeTransport();
+    addTearDown(transport.dispose);
+    await transport.connect();
+    transport.refuseSends = true;
+
+    final result = await transport.requestWithOutcome('session.create');
+
+    expect(result.outcome, RemoteCommandOutcome.notSent);
+  });
+
+  test('E_NOT_CONNECTED from the request path is notSent', () async {
+    final transport = _OutcomeTransport();
+    addTearDown(transport.dispose);
+    transport.disconnect();
+
+    await expectLater(
+      transport.request('session.create'),
+      throwsA(
+        isA<RpcException>().having((e) => e.code, 'code', 'E_NOT_CONNECTED'),
+      ),
+    );
   });
 
   test('disconnect during write reports outcomeUnknown', () async {

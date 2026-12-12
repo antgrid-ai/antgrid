@@ -4,6 +4,7 @@ import '../demo/demo_memory.dart';
 import '../launcher/host_control_client.dart';
 import '../launcher/host_controller.dart' show HostPhase;
 import '../models/memory.dart';
+import '../services/remote_call.dart';
 import '../utils/platform_utils.dart';
 import 'control_plane.dart';
 import 'demo_mode.dart';
@@ -44,11 +45,28 @@ final memoryRequestProvider = Provider.autoDispose
             );
           }
           // Matches the loopback path, since a first turn-on creates the store.
-          return client.transport.request(
+          final result = await remoteRequest(
+            client.transport,
             'memory.request',
             params: request,
-            timeout: const Duration(seconds: 15),
+            deadline: const Duration(seconds: 15),
           );
+          return switch (result) {
+            RemoteConfirmed(:final value) => value,
+            RemoteNotSent() => throw const MemoryException(
+              'NOT_CONNECTED',
+              'Connect this machine to inspect its memories.',
+            ),
+            RemoteNoAnswer() => throw const MemoryException(
+              'E_TIMEOUT',
+              'The machine did not answer.',
+            ),
+            RemoteLostAfterSend() => throw const MemoryException(
+              'TRANSPORT',
+              'The connection dropped before the machine answered.',
+            ),
+            RemoteRefused(:final error) => throw error,
+          };
         }
         if (isMobilePlatform) {
           throw const MemoryException(

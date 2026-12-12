@@ -6,7 +6,8 @@
 // None of the running-state tests may `pumpAndSettle`: the elapsed clock ticks
 // every second and never stops on its own, so a settle would hang the
 // suite rather than fail it.
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/terminal_models.dart';
@@ -673,6 +674,8 @@ void main() {
           brightness: brightness,
           extraOverrides: [
             selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+            // No recent-agents store in a widget test; the not-sent copy only needs a name.
+            focusedMachineNameProvider.overrideWithValue(null),
             projectSessionProvider(
               _projectId,
             ).overrideWith((ref) async => session),
@@ -821,6 +824,8 @@ void main() {
         mode: mode,
         extraOverrides: [
           selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+          // No recent-agents store in a widget test; the not-sent copy only needs a name.
+          focusedMachineNameProvider.overrideWithValue(null),
           projectSessionProvider(_projectId)
               .overrideWith((ref) async => session),
         ],
@@ -947,6 +952,59 @@ void main() {
         find.text("Couldn't start setup — Setup is already running"),
         findsOneWidget,
       );
+    });
+
+    // The verb may have run, so only a resend under the same id — which the
+    // bridge answers from its record — is a safe Retry.
+    testWidgets('an unanswered verb offers Retry under the same id', (
+      tester,
+    ) async {
+      final transport = await pumpWired(tester, _setup('failed'));
+
+      await tester.tap(find.text('Run setup again'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pump();
+
+      expect(find.text('Retry'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      final sent = transport.sent
+          .where((m) => m['type'] == 'session:setup')
+          .toList();
+      expect(sent, hasLength(2));
+      expect(sent[1]['requestId'], sent[0]['requestId']);
+      expect(sent[1]['action'], 'rerun');
+
+      transport.emit('session:result', {
+        'requestId': sent[1]['requestId'],
+        'ok': true,
+        'session': _entry(_setup('running')).toJson(),
+      });
+      await tester.pump();
+      await unmount(tester);
+    });
+
+    testWidgets('a verb that never left says so and offers no Retry', (
+      tester,
+    ) async {
+      final transport = await pumpWired(tester, _setup('failed'));
+      transport.forcedSendOutcome = SendOutcome.notConnected;
+
+      await tester.tap(find.text('Run setup again'));
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.textContaining("Not sent — the machine isn't connected."),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsNothing);
+      await unmount(tester);
     });
   });
 }

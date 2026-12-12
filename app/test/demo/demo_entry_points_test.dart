@@ -5,7 +5,6 @@
 import 'package:antgrid/demo/demo_identity.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/models/session_target.dart';
 import 'package:antgrid/navigation/nav_controller.dart';
 import 'package:antgrid/providers/account_agents.dart';
@@ -14,6 +13,7 @@ import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/providers/first_run.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
+import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/scheduler.dart';
 import 'package:antgrid/providers/scheduler_timezone.dart';
@@ -21,9 +21,9 @@ import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/screens/demo_home.dart';
 import 'package:antgrid/screens/scheduler_screen.dart';
 import 'package:antgrid/screens/sign_in_screen.dart';
-import 'package:antgrid/storage/first_run_store.dart';
+import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
-import 'package:antgrid/widgets/recent_sessions/recent_sessions_tab.dart';
+import 'package:antgrid/widgets/mobile_home.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -31,21 +31,26 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/demo_harness.dart';
 import '../helpers/prefs_test_mock.dart';
+import '../helpers/test_store_overrides.dart';
 
 const String _kDemoLink = 'Explore a sample project';
 const String _kDemoBanner =
     'Sample project. Connect your computer to work on your own code.';
 
-/// The empty Recent list, pumped on its own: the two affordances there sit
+/// The empty phone home, pumped on its own: the two affordances there sit
 /// behind provider state the full app would have to be talked into, and this
 /// is the same harness `first_run_checklist_test.dart` uses for the surface.
 Widget _wrapRecent(List<Override> overrides) => ProviderScope(
-  overrides: overrides,
+  overrides: [
+    sidebarGroupByProvider.overrideWithValue(SidebarGroupBy.date),
+    projectViewsProvider.overrideWithValue(const []),
+    ...overrides,
+  ],
   child: MaterialApp(
     theme: ThemeData.dark().copyWith(
       extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
     ),
-    home: const Scaffold(body: AbCarbonScope(child: RecentSessionsTab())),
+    home: const Scaffold(body: AbCarbonScope(child: MobileHome())),
   ),
 );
 
@@ -68,7 +73,7 @@ class _Recorder {
 }
 
 ProviderContainer _containerOf(WidgetTester tester) =>
-    ProviderScope.containerOf(tester.element(find.byType(RecentSessionsTab)));
+    ProviderScope.containerOf(tester.element(find.byType(MobileHome)));
 
 // No `debugDefaultTargetPlatformOverride` anywhere below, unlike the other
 // mobile-shaped suites: under FLUTTER_TEST `defaultTargetPlatform` already
@@ -105,16 +110,17 @@ void main() {
     });
   });
 
-  group('the empty Recent list', () {
+  group('the empty phone home', () {
     testWidgets('offers the sample project from the first-run checklist', (
       tester,
     ) async {
       useInMemoryPrefs();
-      final store = await FirstRunStore.open();
+      final stores = await buildTestStoreOverrides();
+      addTearDown(stores.close);
 
       await tester.pumpWidget(
         _wrapRecent([
-          firstRunStoreProvider.overrideWithValue(store),
+          ...stores.overrides,
           recentSessionsProvider.overrideWith((_) => const []),
           pickerSourcesProvider.overrideWithValue(const <PickerSource>[]),
           accountAgentsProvider.overrideWith((_) async => const []),
@@ -139,9 +145,12 @@ void main() {
       'offers it from the plain empty state while nothing is picked',
       (tester) async {
         useInMemoryPrefs();
+        final stores = await buildTestStoreOverrides();
+        addTearDown(stores.close);
 
         await tester.pumpWidget(
           _wrapRecent([
+            ...stores.overrides,
             recentSessionsProvider.overrideWith((_) => const []),
             firstRunChecklistVisibleProvider.overrideWithValue(false),
             newSessionHasValidTargetProvider.overrideWithValue(false),
@@ -149,7 +158,7 @@ void main() {
         );
         await tester.pump();
 
-        expect(find.text('No recent sessions'), findsOneWidget);
+        expect(find.text('No projects yet'), findsOneWidget);
         expect(find.text(_kDemoLink), findsOneWidget);
 
         final container = _containerOf(tester);
@@ -163,9 +172,12 @@ void main() {
 
     testWidgets('withholds it once a real project is picked', (tester) async {
       useInMemoryPrefs();
+      final stores = await buildTestStoreOverrides();
+      addTearDown(stores.close);
 
       await tester.pumpWidget(
         _wrapRecent([
+          ...stores.overrides,
           recentSessionsProvider.overrideWith((_) => const []),
           firstRunChecklistVisibleProvider.overrideWithValue(false),
           newSessionHasValidTargetProvider.overrideWithValue(true),
@@ -173,7 +185,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(find.text('No recent sessions'), findsOneWidget);
+      expect(find.text('No projects yet'), findsOneWidget);
       expect(find.text(_kDemoLink), findsNothing);
     });
   });

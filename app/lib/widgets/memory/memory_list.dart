@@ -5,7 +5,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../models/memory.dart';
-import '../../providers/agent_catalog.dart';
 import '../../providers/memory.dart';
 import 'memory_empty_state.dart';
 import 'memory_error.dart';
@@ -18,7 +17,6 @@ class MemoryListRow extends StatelessWidget {
     required this.record,
     required this.projectLabel,
     required this.projectRemoved,
-    required this.agentLabel,
     required this.selected,
     required this.onTap,
     this.compact = false,
@@ -27,7 +25,6 @@ class MemoryListRow extends StatelessWidget {
   final MemoryRecord record;
   final String projectLabel;
   final bool projectRemoved;
-  final String agentLabel;
   final bool selected;
   final VoidCallback onTap;
   final bool compact;
@@ -38,14 +35,13 @@ class MemoryListRow extends StatelessWidget {
     final tag = memoryRowTag(record, projectRemoved: projectRemoved);
     final meta = memoryMetaLine(
       project: projectLabel,
-      agent: agentLabel,
       created: record.createdAt,
     );
     return CarbonContainedListRow(
       // An activatable row hides its content from semantics, so the name has
       // to carry what the content shows: rows sharing a title differ only
       // there.
-      title: [record.displayTitle, ?record.description, meta, ?tag].join('\n'),
+      title: [record.displayTitle, meta, ?tag].join('\n'),
       // A compact row opens a page rather than selecting, so it carries no
       // selected state.
       selected: compact ? null : selected,
@@ -60,15 +56,6 @@ class MemoryListRow extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: t.typography.body.copyWith(color: t.colors.textPrimary),
           ),
-          if (record.description case final description?)
-            Text(
-              description,
-              maxLines: compact ? 3 : 2,
-              overflow: TextOverflow.ellipsis,
-              style: t.typography.helper.copyWith(
-                color: t.colors.textSecondary,
-              ),
-            ),
           Wrap(
             spacing: CarbonSpacing.spacing03,
             runSpacing: CarbonSpacing.spacing02,
@@ -179,7 +166,6 @@ class _MemoryListPaneState extends ConsumerState<MemoryListPane> {
   }
 
   List<Widget> _rows(int? total) {
-    final labels = ref.watch(agentLabelsProvider);
     // The count header is a sliver, so it scrolls with the rows and the wheel
     // works across the whole pane. A compact list shows the count in the
     // toolbar instead.
@@ -187,30 +173,29 @@ class _MemoryListPaneState extends ConsumerState<MemoryListPane> {
       if (widget.compact)
         SliverList.builder(
           itemCount: widget.visible.length,
-          itemBuilder: _row(labels),
+          itemBuilder: _row,
         )
       else
         CarbonContainedListSliver(
           label: memoryCountLabel(total ?? widget.visible.length),
           itemCount: widget.visible.length,
-          itemBuilder: _row(labels),
+          itemBuilder: _row,
         ),
       SliverToBoxAdapter(child: _footer()),
     ];
   }
 
-  IndexedWidgetBuilder _row(Map<String, String> labels) => (context, index) {
+  Widget _row(BuildContext context, int index) {
     final record = widget.visible[index];
     return MemoryListRow(
       record: record,
       projectLabel: widget.projects.labelFor(record.projectId),
       projectRemoved: widget.projects.isRemoved(record.projectId),
-      agentLabel: memoryAgentName(record, labels),
       selected: record.id == widget.selectedId,
       onTap: () => widget.onSelect(record.id),
       compact: widget.compact,
     );
-  };
+  }
 
   Widget _error(Object error) => Padding(
     padding: const EdgeInsets.all(CarbonSpacing.spacing05),

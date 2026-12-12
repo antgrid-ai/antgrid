@@ -13,7 +13,7 @@ typedef AgentSetupMachine = ({String? uuid, String label});
 
 final agentSetupMachineProvider = Provider<AgentSetupMachine>((ref) {
   final inComposer =
-      ref.watch(workbenchSurfaceProvider) == WorkbenchSurface.newSession;
+      ref.watch(paneSurfaceProvider) == WorkbenchSurface.newSession;
   final focused = inComposer ? null : ref.watch(selectedTargetProvider);
   final target =
       focused ?? sessionTargetOf(ref.watch(selectedTargetProjectProvider));
@@ -66,7 +66,7 @@ final newSessionRemoteWaitingProvider = Provider.autoDispose<bool>((ref) {
 
 final agentSetupToolsProvider =
     Provider.autoDispose<AsyncValue<Map<String, String?>?>>((ref) {
-      if (ref.watch(workbenchSurfaceProvider) == WorkbenchSurface.newSession) {
+      if (ref.watch(paneSurfaceProvider) == WorkbenchSurface.newSession) {
         return ref.watch(newSessionDetectedToolsProvider);
       }
       final machine = ref.watch(agentSetupMachineProvider);

@@ -10,9 +10,11 @@ import '../providers/agent_transport.dart';
 import '../providers/demo_mode.dart';
 import '../providers/providers.dart';
 import '../providers/sessions.dart';
+import '../providers/view_lease.dart';
 import '../providers/ui_attention_providers.dart';
 import '../widgets/agent_notification_surfacer.dart';
 import '../widgets/operational_error_toaster.dart';
+import 'app_settings_dialog.dart';
 import 'new_session_screen.dart';
 import 'workspace_shell.dart';
 
@@ -69,15 +71,17 @@ class _DemoHomeState extends ConsumerState<DemoHome> {
   @override
   Widget build(BuildContext context) {
     final id = ref.watch(selectedRegistrationIdProvider);
-    // The other two surfaces (appSettings, remoteDevices) are WorkspaceShell's
-    // own overlay children, so they need no branch here.
-    final surface = ref.watch(workbenchSurfaceProvider);
+    // remoteDevices, and appSettings on touch, are WorkspaceShell's own
+    // overlay children, and on desktop appSettings is the dialog host's
+    // route, so neither needs a branch here.
+    final surface = ref.watch(paneSurfaceProvider);
     // Same keep-alive chain AppShell holds for the same reason: this screen is
     // the only host that survives the New Session ↔ workspace swap, and an
     // unwatched binder goes stale and then flushes from inside the next
     // mount's build(), which throws. See the comment at AppShell's watch site.
     ref.watch(agentFocusBinderProvider);
     ref.watch(checkoutActivationBinderProvider);
+    ref.watch(viewLeaseBinderProvider);
     // `resolveBackIntent` runs the handler registry BEFORE its project/session
     // history step, so an always-active handler here would leave the demo on
     // the first press instead of stepping back through it — the opposite of
@@ -121,7 +125,9 @@ class _DemoHomeState extends ConsumerState<DemoHome> {
           return true;
         },
         child: OperationalErrorToaster(
-          child: AgentNotificationSurfacer(child: body),
+          child: AgentNotificationSurfacer(
+            child: withAppSettingsDialog(body),
+          ),
         ),
       ),
     );

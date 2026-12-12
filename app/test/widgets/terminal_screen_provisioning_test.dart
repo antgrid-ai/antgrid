@@ -9,7 +9,7 @@
 import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/project/checkout_readiness.dart';
@@ -19,6 +19,7 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/checkout_readiness.dart'
     show checkoutReadinessProvider;
 import 'package:antgrid/providers/providers.dart';
+import 'package:antgrid/providers/session_start_hold.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/screens/terminal_screen.dart';
@@ -85,6 +86,14 @@ SessionEntry _runningEntry() => SessionEntry(
   checkoutKind: 'main',
 );
 
+class _FixedHold extends SessionStartHold {
+  _FixedHold(this._ids);
+  final Set<String> _ids;
+
+  @override
+  Set<String> build() => _ids;
+}
+
 /// Records whether `retryAgentConnection` ran, without exercising its real
 /// body — the real body reaches into the relay connection manager, which this
 /// test's provider tree does not wire up.
@@ -125,6 +134,7 @@ Future<FakeAgentTransport> pumpPaneWith(
   required String? activeId,
   CheckoutReadiness readiness = CheckoutReadiness.ready,
   bool hangSession = false,
+  Set<String> held = const {},
   Size? size,
   double textScale = 1,
 }) async {
@@ -148,6 +158,8 @@ Future<FakeAgentTransport> pumpPaneWith(
     ProviderScope(
       overrides: [
         selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+        // No recent-agents store in a widget test; the not-sent copy only needs a name.
+        focusedMachineNameProvider.overrideWithValue(null),
         projectSessionProvider(_projectId).overrideWith(
           (ref) => hangSession ? Completer<ProjectSession>().future : Future.value(session),
         ),
@@ -161,6 +173,8 @@ Future<FakeAgentTransport> pumpPaneWith(
           (ref) => Stream.value(const TerminalState()),
         ),
         checkoutReadinessProvider.overrideWithValue(readiness),
+        if (held.isNotEmpty)
+          sessionStartHoldProvider.overrideWith(() => _FixedHold(held)),
       ],
       child: MaterialApp(
         builder: appToastHostBuilder,
@@ -184,9 +198,7 @@ Future<FakeAgentTransport> pumpPaneWith(
   return transport;
 }
 
-/// The pane paints Carbon's background. On the default path that is also the
-/// live terminal's ground, so what these states must not show is the chrome
-/// palette's own deepest fill, which only the opt-in terminal presets paint.
+/// The pane paints Carbon's background, the live terminal's ground.
 void _expectCarbonBackdrop(WidgetTester tester, Finder inner) {
   final background = CarbonTheme.of(tester.element(inner)).colors.background;
   final colors = tester
@@ -196,7 +208,6 @@ void _expectCarbonBackdrop(WidgetTester tester, Finder inner) {
       .map((b) => b.color)
       .toList();
   expect(colors, contains(background));
-  expect(colors, isNot(contains(kDefaultPalette.bgDeepest)));
 }
 
 /// Every Carbon scope on screen, none of which may build an Ab widget.
@@ -215,6 +226,23 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(useInMemoryPrefs);
+
+  testWidgets('a session held for its attachment copy offers no Start', (
+    tester,
+  ) async {
+    await pumpPaneWith(
+      tester,
+      sessions: [_entry(null)],
+      activeId: _sessionId,
+      held: {_sessionId},
+    );
+
+    expect(find.text('Session stopped'), findsNothing);
+    expect(find.text('Start'), findsNothing);
+    expect(find.text('Start now'), findsNothing);
+    expect(find.byType(CarbonButton), findsNothing);
+    expect(find.text('Copying files…'), findsOneWidget);
+  });
 
   testWidgets('a queued session is never called stopped', (tester) async {
     await pumpPane(tester, _setup(pendingStart: true));
@@ -501,6 +529,8 @@ void main() {
           overrides: [
             ...stores.overrides,
             selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+            // No recent-agents store in a widget test; the not-sent copy only needs a name.
+            focusedMachineNameProvider.overrideWithValue(null),
             projectSessionProvider(
               _projectId,
             ).overrideWith((ref) async => session),
@@ -695,6 +725,8 @@ void main() {
         ProviderScope(
           overrides: [
             selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+            // No recent-agents store in a widget test; the not-sent copy only needs a name.
+            focusedMachineNameProvider.overrideWithValue(null),
             projectSessionProvider(
               _projectId,
             ).overrideWith((ref) async => session),

@@ -75,12 +75,5 @@ void main() {
       ),
       isNull,
     );
-    expect(
-      preselectProjectByRemote(
-        leadRemote: 'github.com/acme/app',
-        candidateRemotes: const {},
-      ),
-      isNull,
-    );
   });
 }

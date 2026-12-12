@@ -26,7 +26,8 @@ import { MessageBus, type Channel } from "./message-bus";
 import { dispatchRpc } from "./rpc/methods";
 import { snapshotAsksFor } from "./rpc/state-snapshot";
 import { joinRelayWsPath } from "./relay-url";
-import { AbMessageSchema, BusMessageBodySchema, createMessage } from "./protocol";
+import { AbMessageSchema, BusMessageBodySchema, createMessage, readIdempotencyKey } from "./protocol";
+import { IdempotencyCache } from "./idempotency-cache";
 import { armBodyCapture, armRemoteIngest } from "./netwatch";
 import { armContextCapture, armPromptCapture, isContextCaptureArmed, isPromptCaptureArmed } from "./modelwatch";
 import { mintUiTicket, TICKET_TTL_MS } from "./netwatch-ui-session";
@@ -34,7 +35,7 @@ import { detectAvailableTools, type DetectOptions } from "./tool-detector";
 import { isChatCapableTool } from "./agent-runtime";
 import { setMemoryLaunchGate } from "./agent-host";
 import { buildAgentCatalog } from "./agent-catalog";
-import type { AbMessage, ProjectAdvertEntry, RpcRequest, SessionEntry } from "./protocol";
+import type { AbMessage, ProjectAdvertEntry, RpcRequest, RpcResponse, SessionEntry } from "./protocol";
 import { z } from "zod";
 import { SessionManager } from "./session-manager";
 import { withTimeout } from "./with-timeout";
@@ -104,6 +105,7 @@ import { SchedulerRequestSchemas } from "./scheduler/requests";
 import { SchedulerInvalidCronError, nextOccurrences, resolveRunAt, schedulerErrorCode } from "./scheduler/cron";
 import { MemoryError } from "antgrid-memory";
 import { HostMemory, memoryFailure, type SessionWithoutMemory } from "./memory";
+import { GitScheduler } from "./git-scheduler";
 
 const SessionsListParams = z.object({
   projectId: z.string(),
@@ -126,6 +128,13 @@ const GitRemoteStateParams = z.object({
   projectId: z.string(),
   branch: z.string().min(1),
 });
+
+/** A remembered reply answering a retry: the retry correlates by its own
+ *  requestId, and a fresh id keeps the replay distinct from the original frame. */
+function restampResponse(stored: RpcResponse, requestId: string): RpcResponse {
+  const { id: _id, timestamp: _timestamp, type: _type, ...payload } = stored;
+  return createMessage("response", { ...payload, requestId });
+}
 
 /** `detail` is the raw git stderr behind an `unreachable` verdict — the only
  *  record of WHY the advisory went quiet (offline, auth, timeout). The app
@@ -443,6 +452,11 @@ export class HostServer {
   // across exactly this window; with no core there is nowhere to put that, so
   // the host holds it instead.
   private readonly coldDeletes = new Map<string, Promise<unknown>>();
+  // Successful keyed control-plane deletes, so a phone retrying one whose
+  // answer was lost learns it succeeded instead of deleting again (or being
+  // told WORKTREE_DELETE_IN_PROGRESS by its own first attempt). Host-level:
+  // the cold path never reaches a core that could hold it.
+  private readonly controlPlaneReplies = new IdempotencyCache<RpcResponse>();
   private nowCounter = 0; // monotonic stand-in for focus ordering
   private remoteRuntime: RemoteRuntime | null = null;
   // In-flight build of the machine OAuth runtime. Concurrent first-remote-opens
@@ -920,6 +934,10 @@ export class HostServer {
     () => this.sessionsWithoutMemory(),
   );
   private releaseMemoryGate: (() => void) | undefined;
+  /** Every warm core's background git — status reads and fetches — runs
+   *  through this one budget, so a dozen warm projects cannot spawn a dozen
+   *  concurrent `git status`es, and one repository is fetched once. */
+  private readonly gitScheduler = new GitScheduler();
 
   private sessionsWithoutMemory(): SessionWithoutMemory[] {
     const rows: SessionWithoutMemory[] = [];
@@ -989,6 +1007,7 @@ export class HostServer {
     // project, and nothing the bus resumes is waiting on a repo key.
     void this.repoKeys
       .hydrate([...this.seenProjects].map(([id, seen]) => ({ id, path: seen.path })))
+      .then((changed) => { if (changed) this.readvertiseToControlPlane(); })
       .catch((err) => log.warn({ err }, "host: repo key hydrate failed"));
   }
 
@@ -1355,7 +1374,8 @@ export class HostServer {
         // Live work status + running-session count for warm cores only. Cold
         // projects omit both (their agent PTY isn't alive → nothing "working");
         // the app falls back to `running` for those, reading them as done/offline.
-        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, lastActiveAt: seen?.lastActiveAt };
+        const gitRemote = this.repoKeys.advertised(id);
+        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, sessionAttention: entry?.core.sessionAttention, lastActiveAt: seen?.lastActiveAt, gitRemote };
       });
   }
 
@@ -1564,7 +1584,7 @@ export class HostServer {
     if (!isSafeProjectId(projectId) || !seen || !existsSync(seen.path)) throw new Error("Project is unavailable; open it from the desktop first");
     const project = await resolveProject(seen.path);
     if (workspace === "worktree" && (!project.isGitRepository || !WORKTREE_SESSIONS_SUPPORTED)) {
-      throw new SchedulerRefusal("WORKTREE_UNSUPPORTED", "This project does not support isolated worktrees; choose the shared workspace");
+      throw new SchedulerRefusal("WORKTREE_UNSUPPORTED", "This project does not support sessions with their own worktree; choose the shared workspace");
     }
   }
 
@@ -1883,7 +1903,7 @@ export class HostServer {
         return;
       }
       if (msg.method === "sessions.delete") {
-        void this.handleSessionsDeleteRpc(msg)
+        void this.handleSessionsDeleteRpc(msg, peerId)
           .then((res) => this.answerAsker(res, channel, bus, peerId))
           .catch((err) => log.warn("sessions.delete handler threw: %s", err));
         return;
@@ -2133,40 +2153,75 @@ export class HostServer {
    *  delete. A WARM core (promoted/open) is delegated to its live
    *  SessionManager so in-memory state and sessions.json stay consistent; a
    *  STOPPED project is mutated on disk via SessionManager.deletePersisted. Never
-   *  warms a stopped core just to delete. */
-  async handleSessionsDeleteRpc(req: RpcRequest): Promise<AbMessage> {
-    const parsed = SessionsDeleteParams.safeParse(req.params ?? {});
-    if (!parsed.success) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "E_BAD_PARAMS", message: parsed.error.issues.map((i) => i.message).join("; ") },
-      });
+   *  warms a stopped core just to delete.
+   *
+   *  With an `idempotencyKey`, a success is remembered and a retry is answered
+   *  from it (re-stamped with the retry's requestId) instead of deleting again.
+   *  The gates run first on every attempt, so a replay never outlives the
+   *  machine switch or the catalog entry that allowed the original. */
+  async handleSessionsDeleteRpc(req: RpcRequest, peerId?: string): Promise<RpcResponse> {
+    const gate = this.gateSessionsDelete(req);
+    if (!gate.ok) return gate.refusal;
+    const key = readIdempotencyKey(req);
+    if (key === undefined) return this.runSessionsDelete(req, gate.params);
+
+    // Every param that changes what gets deleted is in the key: a retry that
+    // escalates the confirm ladder (force, deleteBranch) is a different action
+    // and must run, not be answered with the rung below's reply.
+    const { projectId, sessionId, force, removeCheckout, deleteBranch } = gate.params;
+    // The caller is in it too: another device that happens to pick the same
+    // key must not be answered from this one's reply.
+    const cacheKey = [peerId ?? "", projectId, sessionId, force === true, removeCheckout === true, deleteBranch === true, key].join("\0");
+    const claim = this.controlPlaneReplies.claim(cacheKey);
+    if (claim.state === "done") return restampResponse(claim.reply, req.requestId);
+    if (claim.state === "inflight") {
+      const reply = await claim.reply;
+      // The leader cached nothing (it was refused or failed), so this attempt
+      // is its own action: gated and claimed afresh.
+      if (!reply) return this.handleSessionsDeleteRpc(req, peerId);
+      // The wait can span a switch flip or a forgotten project; a joiner is a
+      // replay too and must be refused exactly as a done hit would be.
+      const regate = this.gateSessionsDelete(req);
+      return regate.ok ? restampResponse(reply, req.requestId) : regate.refusal;
     }
-    const { projectId, sessionId, force, removeCheckout, deleteBranch } = parsed.data;
+    try {
+      const res = await this.runSessionsDelete(req, gate.params);
+      // Only a success is cached. A refusal (WORKTREE_DIRTY, ...) or a failure
+      // must reach the retry fresh, or the confirm ladder and a transient
+      // DELETE_FAILED would be replayed for ten minutes.
+      if (res.ok) claim.settle(res);
+      return res;
+    } finally {
+      // A no-op after settle; frees the key if the run was refused or threw.
+      claim.release();
+    }
+  }
+
+  private gateSessionsDelete(
+    req: RpcRequest,
+  ): { ok: true; params: z.infer<typeof SessionsDeleteParams> } | { ok: false; refusal: RpcResponse } {
+    const refuse = (code: string, message: string) =>
+      ({ ok: false, refusal: createMessage("response", { requestId: req.requestId, ok: false, error: { code, message } }) }) as const;
+    const parsed = SessionsDeleteParams.safeParse(req.params ?? {});
+    if (!parsed.success) return refuse("E_BAD_PARAMS", parsed.error.issues.map((i) => i.message).join("; "));
+    const { projectId } = parsed.data;
     // SECURITY: shape check only (no separators / dot dirs / hidden names) —
     // the catalog lookup below is what confines it to a real project.
-    if (!isSafeProjectId(projectId)) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "E_BAD_PARAMS", message: "invalid projectId" },
-      });
-    }
-    if (!this.remoteAccessPolicy.isEnabled()) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "NOT_ALLOWED", message: "mobile access is disabled on this machine" },
-      });
-    }
+    if (!isSafeProjectId(projectId)) return refuse("E_BAD_PARAMS", "invalid projectId");
+    if (!this.remoteAccessPolicy.isEnabled()) return refuse("NOT_ALLOWED", "mobile access is disabled on this machine");
     // SECURITY: load-bearing, and more so here than on the read path — this verb
     // DELETES. The machine switch says whether any project is reachable; only
     // the seen catalog says which ids exist, so without this an unknown
     // separator-free id would mutate `agents/<anything>/sessions.json`.
-    if (!this.seenProjects.has(projectId)) {
-      return createMessage("response", {
-        requestId: req.requestId, ok: false,
-        error: { code: "UNKNOWN_PROJECT", message: "no such project on this machine" },
-      });
-    }
+    if (!this.seenProjects.has(projectId)) return refuse("UNKNOWN_PROJECT", "no such project on this machine");
+    return { ok: true, params: parsed.data };
+  }
+
+  /** The delete itself; callers must have passed `gateSessionsDelete`. */
+  private async runSessionsDelete(
+    req: RpcRequest,
+    { projectId, sessionId, force, removeCheckout, deleteBranch }: z.infer<typeof SessionsDeleteParams>,
+  ): Promise<RpcResponse> {
     const entry = this.cores.get(projectId);
     let deleted: boolean;
     // BOTH branches sit inside the try: an isolated session refuses deletion
@@ -3105,6 +3160,7 @@ export class HostServer {
       // session index rather than this core's own id.
       sessionBus: this.sessionBus,
       sessionDirectory: this.sessionDirectory,
+      gitScheduler: this.gitScheduler,
       // The same-machine wake: resolves the OWNING core exactly as
       // `deliverLocal` does, so it only ever starts a session this host
       // already holds warm — a cold project is not brought up over a notify.
@@ -3134,7 +3190,7 @@ export class HostServer {
     // start-time half only: what a session created LATER in this core needs is
     // the cold-edge refresh in noteColdSnapshot().
     this.sessionIndex.noteProject(core.projectId, basename(projectPath), core.listSessions(true));
-    void this.repoKeys.note(core.projectId, projectPath);
+    this.noteRepoKey(core.projectId, projectPath);
     // Re-advertise on a real work-status transition so the phone's Recent/sidebar
     // track activity (working/attention/error/done) without warming this core
     // themselves. Deduped inside the core, so this fires on transitions only.
@@ -3313,6 +3369,9 @@ export class HostServer {
       projectId, path: e.path, running: true, mode: e.mode,
       workStatus: e.core.workStatus,
       sessionStatuses: e.core.sessionWorkStatuses,
+      sessionAttention: e.core.sessionAttention,
+      lastActiveAt: this.seenProjects.get(projectId)?.lastActiveAt,
+      gitRemote: this.repoKeys.advertised(projectId),
     }));
   }
 
@@ -3328,7 +3387,17 @@ export class HostServer {
     const id = entry.core.projectId;
     if (!id) return;
     this.sessionIndex.noteProject(id, basename(entry.path), entry.core.listSessions(true));
-    void this.repoKeys.note(id, entry.path);
+    this.noteRepoKey(id, entry.path);
+  }
+
+  /** Refresh one project's repo key, re-advertising if it moved: the advert
+   *  carries it as `gitRemote`, and the advert a core start triggers goes out
+   *  before the git probe answers. */
+  private noteRepoKey(projectId: string, projectPath: string): void {
+    void this.repoKeys
+      .note(projectId, projectPath)
+      .then((changed) => { if (changed) this.readvertiseToControlPlane(); })
+      .catch((err) => log.warn({ err, projectId }, "host: repo key refresh failed"));
   }
 
   async stop(projectId: string): Promise<void> {
@@ -3492,6 +3561,7 @@ export class HostServer {
     // runs on a routine LRU eviction too and must not silence retries for
     // every OTHER project still warm on this machine.
     this.sessionBus.stop();
+    this.gitScheduler.dispose();
     // Always close the paired-phones fs.watch handle, even if the control plane
     // was never started, so tests don't leak handles (Windows EBUSY).
     this.stopPhonesWatch?.();
@@ -3623,7 +3693,7 @@ export class HostServer {
       return this.deleteColdSessionBusThenRow(projectId, sessionId);
     }
     if (options.removeCheckout === false) {
-      throw new WorktreeError("WORKTREE_CONFLICT", "An isolated session must remove its managed worktree when deleted.");
+      throw new WorktreeError("WORKTREE_CONFLICT", "A session with its own worktree must remove that worktree when deleted.");
     }
     const manager = new WorktreeManager({
       abDir: resolveAbDir(),

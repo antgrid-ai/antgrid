@@ -13,10 +13,8 @@ import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
 import '../design/ab_carbon.dart';
 import '../design/ab_tokens.dart';
-import '../design/ab_colors.dart';
 import '../design/ansi_palette.dart';
 import '../design/app_toast.dart';
-import '../design/theme_presets.dart';
 import '../models/terminal_models.dart';
 import '../models/ab_message.dart';
 import '../project/project_session.dart';
@@ -31,6 +29,8 @@ import '../services/terminal_service.dart';
 import '../services/upload_service.dart';
 import '../services/terminal_clipboard_coordinator.dart';
 import '../util/detached.dart';
+import '../util/image_probe.dart';
+import '../utils/platform_utils.dart';
 import '../util/wrapped_url.dart';
 import '../util/external_url.dart';
 import '../util/terminal_links.dart';
@@ -39,6 +39,7 @@ import 'carbon_empty_state.dart';
 import 'carbon_pane_surface.dart';
 import 'clipboard_image.dart';
 import 'clipboard_files.dart';
+import 'markup/image_markup_editor.dart';
 import 'send_capture_to_agent.dart';
 import 'send_to_agent_comment.dart';
 import 'terminal_attachment_uploader.dart';
@@ -46,6 +47,7 @@ import 'terminal_cell_metrics.dart';
 import 'terminal_drop_target.dart';
 import 'terminal_compose_box.dart';
 import 'terminal_modifier_keys.dart';
+import 'terminal_pending_image_card.dart';
 import 'terminal_history_view.dart';
 import 'terminal_history_capture.dart';
 import 'terminal_history_scrollbar.dart';
@@ -131,27 +133,6 @@ final Map<LogicalKeyboardKey, GhosttyKey> _numpadKeys =
 // to make it readable. The vendored Ghostty package's own default (misleadingly
 // named `xterm`, actually Tokyo Night) has pastel red/yellow/blue that read as
 // washed-out, and `campbellPalette` there is untuned — hence this override.
-
-/// The chrome palette of the preset that colours the terminal itself, or null
-/// when the terminal takes the Carbon theme (the zinc and light presets).
-///
-/// Read where a provider is already watched and passed down as a plain value,
-/// so the widgets that resolve [TerminalColors] below the Carbon scope need no
-/// `ref` of their own. [context] must sit under the app theme.
-AbColors? watchTerminalOptInColors(WidgetRef ref, BuildContext context) {
-  final preset = ref.watch(
-    appSettingsServiceProvider.select(
-      (s) => renderedPreset(
-        s,
-        MediaQuery.maybePlatformBrightnessOf(context) ?? Brightness.dark,
-      ),
-    ),
-  );
-  return switch (preset) {
-    AbThemePreset.zinc || AbThemePreset.light => null,
-    _ => context.antgrid,
-  };
-}
 
 class TerminalViewWrapper extends ConsumerStatefulWidget {
   final TerminalTab tab;
@@ -897,23 +878,45 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   late final _attachBoard = ref.read(terminalAttachBoardProvider);
   late String _boardKey;
   late ValueNotifier<AttachProgress?> _board;
+  late ValueListenable<PendingTerminalImage?> _pending;
+  bool _editingPending = false;
 
-  Future<void> _pickAndUpload() async {
+  Future<void> _pickAndUpload([
+    AttachSource source = AttachSource.files,
+  ]) async {
     _attachmentToaster = AppToaster.maybeOf(context);
-    _pickerTarget = UploadTarget(
+    final target = UploadTarget(
       _container,
       widget.terminalService.session.projectId,
       widget.terminalService.checkoutId,
     );
-    _pickerTerminalId = widget.tab.terminalId;
-    final uploader = _uploader;
+    final terminalId = widget.tab.terminalId;
     final toaster = _attachmentToaster;
+    final key = TerminalComposeDrafts.keyFor(
+      projectId: target.projectId,
+      checkoutId: target.checkoutId,
+      terminalId: terminalId,
+    );
+    // Before the picker rather than after it: the menu entry for attaching
+    // outside the quick-actions bar has no busy state of its own to disable.
+    if (_attachBoard.pendingOf(key) != null) {
+      showAppToast(
+        context,
+        uploadErrorText(const UploadException('PENDING_REVIEW', ''), ''),
+        kind: ToastKind.error,
+      );
+      return;
+    }
+    _pickerTarget = target;
+    _pickerTerminalId = terminalId;
+    final uploader = _uploader;
     try {
       await uploader.keepAliveDuring(
         () => runFilePick(
-          pick: pickUploadFile,
-          onPicked: (picked) =>
-              uploader.attach(bytes: picked.bytes, fileName: picked.name),
+          pick: () => pickUploadFile(source),
+          onPicked: (picked) => isMobilePlatform
+              ? _stageOrAttach(uploader, picked, target, terminalId, key)
+              : uploader.attach(bytes: picked.bytes, fileName: picked.name),
           onError: (message) =>
               toaster?.show(AppToast(kind: ToastKind.error, title: message)),
         ),
@@ -921,6 +924,72 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     } finally {
       _pickerTarget = null;
       _pickerTerminalId = null;
+    }
+  }
+
+  /// A still image waits for the user's say on a phone, because the typed path
+  /// cannot be taken back and a screenshot often shows more than was meant to
+  /// be shared. Anything the engine cannot show as one frame attaches at once.
+  Future<void> _stageOrAttach(
+    TerminalAttachmentUploader uploader,
+    PickedUpload picked,
+    UploadTarget target,
+    String terminalId,
+    String key,
+  ) async {
+    final size = await probeEditableImage(picked.bytes);
+    if (size == null) {
+      await uploader.attach(bytes: picked.bytes, fileName: picked.name);
+      return;
+    }
+    _attachBoard.stage(
+      key,
+      PendingTerminalImage(
+        original: picked.bytes,
+        originalName: picked.name,
+        bytes: picked.bytes,
+        fileName: picked.name,
+        sourceSize: size,
+        target: target,
+        terminalId: terminalId,
+      ),
+    );
+  }
+
+  Future<void> _editPending() async {
+    final key = _boardKey;
+    final image = _attachBoard.pendingOf(key);
+    if (image == null || _editingPending) return;
+    _editingPending = true;
+    try {
+      final result = await showImageMarkupEditor(
+        context,
+        original: image.original,
+        fileName: image.originalName,
+        mimeType: image.originalMimeType,
+        sourceSize: image.sourceSize,
+        initial: image.state,
+      );
+      if (result != null) {
+        _attachBoard.updatePending(key, (current) => current.withEdit(result));
+      }
+    } finally {
+      _editingPending = false;
+    }
+  }
+
+  Future<void> _insertPending() async {
+    final image = _attachBoard.pendingOf(_boardKey);
+    if (image == null) return;
+    final uploader = _createUploader(
+      fixedTarget: image.target,
+      fixedTerminalId: image.terminalId,
+      toaster: AppToaster.maybeOf(context),
+    );
+    try {
+      await uploader.insertPending();
+    } finally {
+      uploader.dispose();
     }
   }
 
@@ -1016,6 +1085,8 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
     _uploader = _createUploader();
     _boardKey = _terminalKey;
     _board = _attachBoard.acquire(_boardKey);
+    _pending = _attachBoard.pendingListenable(_boardKey);
+    _clearPendingIfExited();
     FocusManager.instance.addEarlyKeyEventHandler(_handleEarlyKey);
     _focusScope.addListener(_onFocusChange);
     _watchConnection();
@@ -1056,7 +1127,9 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
       _attachBoard.release(_boardKey);
       _boardKey = boardKey;
       _board = _attachBoard.acquire(boardKey);
+      _pending = _attachBoard.pendingListenable(boardKey);
     }
+    _clearPendingIfExited();
     if (!identical(oldWidget.tab.latestFrame, widget.tab.latestFrame) ||
         !identical(oldWidget.tab.ghostty, widget.tab.ghostty)) {
       oldWidget.terminalService.setClipboardForeground(this, null);
@@ -1151,6 +1224,19 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   }
 
   late final ProviderContainer _container;
+
+  /// A waiting image is typed into a terminal that no longer runs: Insert could
+  /// only fail, so the card goes with the run. A closed tab is cleared by
+  /// `TerminalListView`, which is where the user closes one.
+  void _clearPendingIfExited() {
+    if (widget.tab.sessionState != TerminalSessionState.exited) return;
+    if (_attachBoard.pendingOf(_boardKey) == null) return;
+    // Clearing notifies every view of the key, and this runs inside a build.
+    final key = _boardKey;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _attachBoard.clearPending(key),
+    );
+  }
 
   /// The exact callback published to [focusAgentInputProvider], held so dispose
   /// retracts ITS OWN and never the next view's — a session flipping to chat
@@ -1908,7 +1994,12 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
         if (!_hasPhysicalKeyboard && !showStoppedView)
           ValueListenableBuilder<AttachProgress?>(
             valueListenable: _board,
-            builder: (context, attach, _) => _buildQuickActions(attach != null),
+            builder: (context, attach, _) =>
+                ValueListenableBuilder<PendingTerminalImage?>(
+                  valueListenable: _pending,
+                  builder: (context, pending, _) =>
+                      _buildQuickActions(attach != null || pending != null),
+                ),
           ),
       ],
     );
@@ -1920,10 +2011,12 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
   Widget _buildAttachChrome() {
     final showAttachButton =
         !widget.isAgentSurface && _hasPhysicalKeyboard && _canAttachFromMenu;
-    return ValueListenableBuilder<AttachProgress?>(
-      valueListenable: _board,
-      builder: (context, attach, _) {
-        if (!showAttachButton && attach == null) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([_board, _pending]),
+      builder: (context, _) {
+        final attach = _board.value;
+        final pending = _pending.value;
+        if (!showAttachButton && attach == null && pending == null) {
           return const SizedBox.shrink();
         }
         return Padding(
@@ -1932,13 +2025,33 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // In this overlay, not the column holding the terminal: a card
+              // that took layout space would resize the PTY under the agent.
+              if (pending != null) ...[
+                TerminalPendingImageCard(
+                  image: pending,
+                  onInsert: () => detached(
+                    'TerminalView',
+                    'insert pending image failed',
+                    _insertPending,
+                  ),
+                  onEdit: () => detached(
+                    'TerminalView',
+                    'edit pending image failed',
+                    _editPending,
+                  ),
+                  onDiscard: () => _attachBoard.clearPending(_boardKey),
+                ),
+                if (showAttachButton || attach != null)
+                  const SizedBox(height: CarbonSpacing.spacing03),
+              ],
               if (showAttachButton)
                 TerminalAttachOverlayButton(
                   onAttach: _pickAndUpload,
                   pick: pickUploadFile,
                   onPicked: (picked) =>
                       _dropAttach(bytes: picked.bytes, fileName: picked.name),
-                  busy: attach != null,
+                  busy: attach != null || pending != null,
                   onError: (m) {
                     if (mounted) {
                       showAppToast(context, m, kind: ToastKind.error);
@@ -2120,11 +2233,9 @@ class _TerminalViewWrapperState extends ConsumerState<TerminalViewWrapper>
         _reportedCellMatching(terminalFontSize, terminalFontWeight, dpr) ??
         _measureCellCached(terminalFontSize, terminalFontWeight, dpr);
 
-    final optInColors = watchTerminalOptInColors(ref, context);
     // Resolved below the scope, where CarbonTheme is the real one; this
     // method's own context sits above it. Nothing inside may ref.watch.
     return TerminalColorsBuilder(
-      optIn: optInColors,
       builder: (_, colors) {
         final terminalView = GhosttyTerminalView(
           interactionPolicy: _shiftScroll || _presentation.selecting

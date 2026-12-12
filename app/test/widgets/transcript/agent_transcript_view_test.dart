@@ -9,6 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/models/agent_event.dart';
+import 'package:antgrid/models/fetch_status.dart';
+import 'package:antgrid/providers/link_status.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/models/session_entry.dart';
@@ -34,13 +36,14 @@ import 'package:flutter/services.dart';
 import '../../helpers/carbon_guard.dart';
 import '../../helpers/prefs_test_mock.dart';
 import 'package:markdown_widget/markdown_widget.dart' show MarkdownBlock;
-import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/models/capability_catalog.dart';
 import 'package:antgrid/providers/capability_catalog.dart';
 import 'package:antgrid/services/capability_catalog_cache.dart';
 import 'package:antgrid/services/sessions_service.dart';
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show RpcException;
 
 const _sessionId = 'sess-1';
 
@@ -274,7 +277,7 @@ void main() {
       expect(find.byType(MessageRow), findsNothing);
       expect(find.byType(ToolCallCard), findsNothing);
       // Composer is still present.
-      expect(_sendKey, findsOneWidget);
+      expect(find.byType(RichComposer), findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -299,7 +302,7 @@ void main() {
 
       expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
-      expect(_sendKey, findsOneWidget);
+      expect(find.byType(RichComposer), findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -313,7 +316,7 @@ void main() {
 
       expect(find.byType(CarbonInlineLoading), findsOneWidget);
       expect(find.text('Send a message to start'), findsNothing);
-      expect(_sendKey, findsOneWidget);
+      expect(find.byType(RichComposer), findsOneWidget);
 
       await _disposeTree(tester);
     },
@@ -382,7 +385,7 @@ void main() {
 
     expect(t.requests, isNotEmpty);
     expect(t.requests.last.method, 'session.transcriptSnapshot');
-    expect(t.requests.last.params, {'sessionId': _sessionId});
+    expect(t.requests.last.params, {'sessionId': _sessionId, 'limitTurns': 30});
 
     await _disposeTree(tester);
   });
@@ -558,6 +561,536 @@ void main() {
     });
   });
 
+  group('connecting and retry', () {
+    final linkOverrides = <Override>[
+      focusedLinkPhaseProvider.overrideWithValue(LinkPhase.connectingMachine),
+      focusedConnectingLabelProvider.overrideWithValue('Connecting to Laptop…'),
+    ];
+
+    Future<void> pumpWith(WidgetTester tester, AgentSessionState state) =>
+        tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              agentSessionStateProvider.overrideWith(
+                (ref, sessionId) => Stream.value(state),
+              ),
+              ...linkOverrides,
+            ],
+            child: const MaterialApp(
+              home: Scaffold(body: AgentTranscriptView(sessionId: _sessionId)),
+            ),
+          ),
+        );
+
+    testWidgets('waiting for the connection names it and offers no Retry', (
+      tester,
+    ) async {
+      await pumpWith(
+        tester,
+        const AgentSessionState(
+          loading: true,
+          fetchStatus: FetchStatus.waitingForConnection,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Connecting to Laptop…'), findsOneWidget);
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text("Couldn't load earlier messages"), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a held error is not shown while waiting', (tester) async {
+      await pumpWith(
+        tester,
+        const AgentSessionState(
+          hydrationFailed: true,
+          fetchStatus: FetchStatus.waitingForConnection,
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Connecting to Laptop…'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    for (final phase in [LinkPhase.offline, LinkPhase.blocked]) {
+      testWidgets('a machine that is ${phase.name} is not called connecting', (
+        tester,
+      ) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              agentSessionStateProvider.overrideWith(
+                (ref, sessionId) => Stream.value(
+                  const AgentSessionState(
+                    loading: true,
+                    fetchStatus: FetchStatus.waitingForConnection,
+                  ),
+                ),
+              ),
+              focusedLinkPhaseProvider.overrideWithValue(phase),
+              focusedConnectingLabelProvider.overrideWithValue(
+                'Connecting to Laptop…',
+              ),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(body: AgentTranscriptView(sessionId: _sessionId)),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(CarbonInlineLoading), findsOneWidget);
+        expect(find.text('Connecting to Laptop…'), findsNothing);
+        expect(find.text('Retry'), findsNothing);
+
+        await _disposeTree(tester);
+      });
+    }
+
+    testWidgets('a plain fetch shows a spinner without the connecting label', (
+      tester,
+    ) async {
+      await pumpWith(
+        tester,
+        const AgentSessionState(loading: true, fetchStatus: FetchStatus.fetching),
+      );
+      await tester.pump();
+
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
+      expect(find.text('Connecting to Laptop…'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('Retry appears for a failed fetch only', (tester) async {
+      await pumpWith(tester, const AgentSessionState(hydrationFailed: true));
+      await tester.pump();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await _disposeTree(tester);
+    });
+  });
+
+  group('load earlier', () {
+    List<Map<String, dynamic>> turnFrames(int n) => [
+      {
+        'id': 's$n',
+        'timestamp': 1,
+        'type': 'agent:turn-start',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+      },
+      {
+        'id': 'u$n',
+        'timestamp': 1,
+        'type': 'agent:item-added',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+        'itemId': 'u$n',
+        'item': {
+          'itemId': 'u$n',
+          'kind': 'message',
+          'role': 'user',
+          'text': 'prompt number $n',
+        },
+      },
+      {
+        'id': 'm$n',
+        'timestamp': 1,
+        'type': 'agent:item-added',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+        'itemId': 'm$n',
+        'item': {
+          'itemId': 'm$n',
+          'kind': 'message',
+          'role': 'assistant',
+          'text': 'reply number $n',
+        },
+      },
+      {
+        'id': 'e$n',
+        'timestamp': 1,
+        'type': 'agent:turn-end',
+        'sessionId': _sessionId,
+        'turnId': 't$n',
+        'stopReason': 'end_turn',
+      },
+    ];
+
+    List<Map<String, dynamic>> turns(int from, int to) => [
+      for (var n = from; n < to; n++) ...turnFrames(n),
+    ];
+
+    // The view over a real service, so a tap runs the real loadEarlier and the
+    // page it fetches arrives through the same state stream.
+    Future<(FakeAgentTransport, AgentSessionService)> pumpHistory(
+      WidgetTester tester,
+      Map<String, dynamic> Function(Map<String, dynamic>? params) reply,
+    ) async {
+      final (t, session, svc) = await _serviceFixture();
+      t.requestHandler = (method, params) => reply(params);
+      await svc.hydrateIfNeeded(_sessionId);
+      final container = ProviderContainer(
+        overrides: [
+          agentSessionStateProvider.overrideWith((ref, id) async* {
+            yield svc.stateFor(id);
+            yield* svc.stateStreamFor(id);
+          }),
+          selectedRegistrationIdProvider.overrideWithValue('p'),
+          projectSessionProvider.overrideWith((ref, id) async => session),
+          agentSessionServiceProvider.overrideWithValue(svc),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(projectSessionProvider('p').future);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(body: AgentTranscriptView(sessionId: _sessionId)),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      t.requests.clear();
+      return (t, svc);
+    }
+
+    Future<void> scrollToTop(WidgetTester tester) async {
+      final controller = tester.widget<ListView>(find.byType(ListView)).controller!;
+      controller.jumpTo(0);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    final loadEarlierButton = find.text('Load earlier messages');
+
+    testWidgets('is a header row only when there is more and rows exist', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: _tallState(turnCount: 3).turns,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+        ),
+      );
+      await tester.pump();
+      expect(loadEarlierButton, findsOneWidget);
+      await _disposeTree(tester);
+
+      await _pump(tester, _tallState(turnCount: 3));
+      await tester.pump();
+      expect(loadEarlierButton, findsNothing);
+      await _disposeTree(tester);
+
+      await _pump(
+        tester,
+        const AgentSessionState(hasEarlier: true, oldestTurnId: 't0'),
+      );
+      await tester.pump();
+      expect(loadEarlierButton, findsNothing);
+      await _disposeTree(tester);
+    });
+
+    testWidgets('shows progress while loading and a Retry once it failed', (
+      tester,
+    ) async {
+      final base = _tallState(turnCount: 3).turns;
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: base,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+          loadingEarlier: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(CarbonInlineLoading), findsOneWidget);
+      expect(loadEarlierButton, findsNothing);
+      await _disposeTree(tester);
+
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: base,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+          earlierFailed: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.text("Couldn't load earlier messages"), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      await _disposeTree(tester);
+    });
+
+    testWidgets('the real rows keep their order under the header', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: _tallState(turnCount: 3).turns,
+          hasEarlier: true,
+          oldestTurnId: 't0',
+        ),
+      );
+      await tester.pump();
+      await scrollToTop(tester);
+
+      expect(
+        tester.getTopLeft(loadEarlierButton).dy,
+        lessThan(tester.getTopLeft(find.text('prompt number 0')).dy),
+      );
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('tapping it asks for the page before the oldest turn', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (t, svc) = await pumpHistory(
+        tester,
+        (params) => {
+          'frames': params?['beforeTurnId'] == null
+              ? turns(10, 30)
+              : turns(0, 10),
+          'hasEarlier': params?['beforeTurnId'] == null,
+          'oldestTurnId': params?['beforeTurnId'] == null ? 't10' : 't0',
+        },
+      );
+      await scrollToTop(tester);
+
+      await tester.tap(loadEarlierButton);
+      await tester.pump();
+      await tester.pump();
+
+      expect(t.requests.single.params, {
+        'sessionId': _sessionId,
+        'limitTurns': 30,
+        'beforeTurnId': 't10',
+      });
+      expect(t.requestOptions.last.viaOwnStream, isTrue);
+      expect(svc.stateFor(_sessionId).turns.first.turnId, 't0');
+      expect(svc.stateFor(_sessionId).hasEarlier, isFalse);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('earlier rows land above without moving what is on screen', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pumpHistory(
+        tester,
+        (params) => {
+          'frames': params?['beforeTurnId'] == null
+              ? turns(10, 30)
+              : turns(0, 10),
+          'hasEarlier': params?['beforeTurnId'] == null,
+          'oldestTurnId': params?['beforeTurnId'] == null ? 't10' : 't0',
+        },
+      );
+      await scrollToTop(tester);
+
+      // The first real row is the one the user is looking at.
+      final before = tester.getTopLeft(find.text('prompt number 10')).dy;
+
+      await tester.tap(loadEarlierButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('prompt number 10'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('prompt number 10')).dy,
+        closeTo(before, 2),
+      );
+      // And the pill did not claim the prepended rows as news.
+      expect(find.textContaining('New messages'), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a re-hydrate keeps a scrolled-up reader on the same row', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (t, svc) = await pumpHistory(
+        tester,
+        (params) => {
+          'frames': params?['beforeTurnId'] == null
+              ? turns(30, 60)
+              : turns(0, 30),
+          'hasEarlier': params?['beforeTurnId'] == null,
+          'oldestTurnId': params?['beforeTurnId'] == null ? 't30' : 't0',
+        },
+      );
+      await scrollToTop(tester);
+      await tester.tap(loadEarlierButton);
+      await tester.pumpAndSettle();
+      await scrollToTop(tester);
+      final controller = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      controller.jumpTo(controller.position.maxScrollExtent / 2);
+      await tester.pump();
+      await tester.pump();
+      final shown = find.textContaining('prompt number').evaluate().first;
+      final label = (shown.widget as Text).data!;
+      final before = tester.getTopLeft(find.text(label)).dy;
+
+      t.requests.clear();
+      t.requestHandler = (_, params) => {
+        'frames': turns(0, 60),
+        'hasEarlier': false,
+      };
+      await svc.hydrateIfNeeded(_sessionId);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump();
+
+      expect(t.requests.single.params?['limitTurns'], 60);
+      expect(find.text(label), findsOneWidget);
+      expect(tester.getTopLeft(find.text(label)).dy, closeTo(before, 2));
+
+      await _disposeTree(tester);
+    });
+
+    // The usual reconnect: the agent moved on while we were away, so the same
+    // number of turns now ends later. The oldest held turns fall off the top
+    // and a "Load earlier" header comes back, both above the reader.
+    testWidgets(
+      'a re-hydrate that drops the oldest turns keeps a scrolled-up reader on '
+      'the same row',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(400, 400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final (t, svc) = await pumpHistory(
+          tester,
+          (params) => {
+            'frames': params?['beforeTurnId'] == null
+                ? turns(30, 60)
+                : turns(0, 30),
+            'hasEarlier': params?['beforeTurnId'] == null,
+            'oldestTurnId': params?['beforeTurnId'] == null ? 't30' : 't0',
+          },
+        );
+        await scrollToTop(tester);
+        await tester.tap(loadEarlierButton);
+        await tester.pumpAndSettle();
+        final controller = tester
+            .widget<ListView>(find.byType(ListView))
+            .controller!;
+        controller.jumpTo(controller.position.maxScrollExtent / 2);
+        await tester.pump();
+        await tester.pump();
+        final shown = find.textContaining('prompt number').evaluate().first;
+        final label = (shown.widget as Text).data!;
+        final before = tester.getTopLeft(find.text(label)).dy;
+
+        t.requests.clear();
+        t.requestHandler = (_, params) => {
+          'frames': turns(4, 64),
+          'hasEarlier': true,
+          'oldestTurnId': 't4',
+        };
+        await svc.hydrateIfNeeded(_sessionId);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+        await tester.pump();
+
+        expect(t.requests.single.params?['limitTurns'], 60);
+        expect(svc.stateFor(_sessionId).turns.first.turnId, 't4');
+        expect(find.text(label), findsOneWidget);
+        expect(tester.getTopLeft(find.text(label)).dy, closeTo(before, 2));
+
+        await _disposeTree(tester);
+      },
+    );
+
+    testWidgets('a re-hydrate keeps a reader at the bottom at the bottom', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final (t, svc) = await pumpHistory(
+        tester,
+        (params) => {
+          'frames': turns(30, 60),
+          'hasEarlier': true,
+          'oldestTurnId': 't30',
+        },
+      );
+      await tester.pumpAndSettle();
+      final controller = tester
+          .widget<ListView>(find.byType(ListView))
+          .controller!;
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+
+      t.requestHandler = (_, params) => {
+        'frames': turns(34, 64),
+        'hasEarlier': true,
+        'oldestTurnId': 't34',
+      };
+      await svc.hydrateIfNeeded(_sessionId);
+      await tester.pumpAndSettle();
+
+      expect(find.text('reply number 63'), findsOneWidget);
+      expect(
+        controller.offset,
+        closeTo(controller.position.maxScrollExtent, 1),
+      );
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('a failed load keeps the history on screen', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await pumpHistory(tester, (params) {
+        if (params?['beforeTurnId'] != null) {
+          throw RpcException('E_TIMEOUT', 'slow');
+        }
+        return {
+          'frames': turns(10, 30),
+          'hasEarlier': true,
+          'oldestTurnId': 't10',
+        };
+      });
+      await scrollToTop(tester);
+
+      await tester.tap(loadEarlierButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text("Couldn't load earlier messages"), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('prompt number 10'), findsOneWidget);
+
+      await _disposeTree(tester);
+    });
+  });
+
   group('jump to latest pill', () {
     testWidgets('appears when scrolled up and jumps to bottom on tap', (
       tester,
@@ -590,33 +1123,77 @@ void main() {
   group('composer capabilities', () {
     const stateWithCaps = AgentSessionState(capabilities: _capsFixture);
 
-    testWidgets('places context meter between upload and selector controls', (
-      tester,
-    ) async {
-      const state = AgentSessionState(
-        capabilities: _capsFixture,
-        usage: AgentUsage(
-          total: AgentTokenUsage(totalTokens: 6000),
-          contextWindow: 1000000,
-        ),
-      );
-      await _pumpWithService(tester, state);
+    const stateWithUsage = AgentSessionState(
+      capabilities: _capsFixture,
+      usage: AgentUsage(
+        total: AgentTokenUsage(totalTokens: 6000),
+        contextWindow: 1000000,
+      ),
+    );
 
-      final upload = _attachKey;
-      final meter = find.byType(ContextMeter);
-      final selectors = find.byType(ComposerSelectors);
+    testWidgets(
+      'on a desktop the context meter sits between upload and the selectors',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1200, 800);
+        addTearDown(tester.view.reset);
+        await _pumpWithService(tester, stateWithUsage);
 
-      expect(
-        tester.getBottomRight(upload).dx,
-        lessThanOrEqualTo(tester.getTopLeft(meter).dx),
-      );
-      expect(
-        tester.getBottomRight(meter).dx,
-        lessThanOrEqualTo(tester.getTopLeft(selectors).dx),
-      );
+        final upload = _attachKey;
+        final meter = find.byType(ContextMeter);
+        final firstPicker = find.byType(CarbonMenuButton).first;
 
-      await _disposeTree(tester);
-    });
+        expect(
+          tester.getBottomRight(upload).dx,
+          lessThanOrEqualTo(tester.getTopLeft(meter).dx),
+        );
+        expect(
+          tester.getBottomRight(meter).dx,
+          lessThanOrEqualTo(tester.getTopLeft(firstPicker).dx),
+        );
+
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.windows}),
+    );
+
+    testWidgets(
+      'on a phone the context rides in the settings summary, after its label',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        await _pumpWithService(tester, stateWithUsage);
+
+        final meter = find.byType(ContextMeter);
+        expect(meter, findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ComposerSettingsSummary),
+            matching: meter,
+          ),
+          findsOneWidget,
+        );
+        // The summary's first text is its "model · effort" label.
+        final label = find
+            .descendant(
+              of: find.byType(ComposerSettingsSummary),
+              matching: find.byType(Text),
+            )
+            .first;
+        expect(
+          tester.getBottomRight(label).dx,
+          lessThanOrEqualTo(tester.getTopLeft(meter).dx),
+        );
+        expect(
+          tester.getBottomRight(_attachKey).dx,
+          lessThanOrEqualTo(tester.getTopLeft(meter).dx),
+        );
+
+        await _disposeTree(tester);
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.android}),
+    );
 
     testWidgets(
       'on a phone the send key shares the control row height and keeps one '
@@ -629,31 +1206,28 @@ void main() {
         final t = await _pumpWithService(tester, stateWithCaps);
         final send = _sendKey;
         final attach = _attachKey;
-        // The row holding both keys, not a Row nested inside either button.
+        // The row holding the attach key, not a Row nested inside the button.
         final controlRow = find
-            .ancestor(
-              of: send,
-              matching: find.ancestor(
-                of: attach,
-                matching: find.byType(Row),
-              ),
-            )
+            .ancestor(of: attach, matching: find.byType(Row))
             .first;
+        final idleRow = tester.getRect(controlRow);
 
-        // Disabled with an empty draft: the footprint is already reserved, so
-        // typing the first character cannot reflow the row.
-        final idle = tester.getRect(send);
-        expect(idle.size, const Size.square(_touchMin));
+        // An empty draft has nothing to send, so the quiet composer shows no
+        // key at all until there is.
+        expect(send, findsNothing);
         expect(tester.getSize(attach).height, _touchMin);
-        expect(idle.center.dy, tester.getCenter(attach).dy);
-        // The send key adds no height of its own to the row it sits in.
-        expect(tester.getSize(controlRow).height, _touchMin);
+        expect(idleRow.height, _touchMin);
 
         await _typeIntoComposer(tester, 'hi');
-        expect(tester.getRect(send), idle);
+        final typing = tester.getRect(send);
+        expect(typing.size, const Size.square(_touchMin));
+        expect(typing.center.dy, tester.getCenter(attach).dy);
+        // The key arrives without moving the row it joins.
+        expect(tester.getRect(controlRow), idleRow);
+        expect(typing.right, idleRow.right);
 
         // A tap near the key's corner still lands on the key.
-        await tester.tapAt(idle.topLeft + const Offset(2, 2));
+        await tester.tapAt(typing.topLeft + const Offset(2, 2));
         await tester.pump();
         expect(t.sent.where((m) => m['type'] == 'agent:prompt'), isNotEmpty);
 
@@ -670,6 +1244,7 @@ void main() {
         addTearDown(tester.view.reset);
 
         await _pumpWithService(tester, stateWithCaps);
+        await _typeIntoComposer(tester, 'hi');
         expect(tester.getSize(_sendKey), const Size.square(_touchMin));
 
         await _disposeTree(tester);
@@ -1153,7 +1728,7 @@ void main() {
     );
 
     testWidgets('a theme switch restyles transcript rows', (tester) async {
-      var palette = kPresets[AbThemePreset.zinc]!;
+      var scheme = CarbonThemeScheme.gray100;
       late StateSetter setTheme;
       await tester.pumpWidget(
         ProviderScope(
@@ -1166,7 +1741,7 @@ void main() {
             builder: (context, setState) {
               setTheme = setState;
               return MaterialApp(
-                theme: buildAbTheme(palette),
+                theme: buildAbTheme(scheme: scheme),
                 themeAnimationDuration: Duration.zero,
                 home: const Scaffold(
                   body: AgentTranscriptView(sessionId: _sessionId),
@@ -1178,7 +1753,6 @@ void main() {
       );
       await tester.pump();
 
-      final light = kPresets[AbThemePreset.light]!;
       final carbonDark = CarbonThemeData.forBrightness(Brightness.dark);
       final carbonLight = CarbonThemeData.forBrightness(Brightness.light);
       expect(carbonDark.colors.textPrimary, isNot(carbonLight.colors.textPrimary));
@@ -1187,7 +1761,7 @@ void main() {
         carbonDark.colors.textPrimary,
       );
 
-      setTheme(() => palette = light);
+      setTheme(() => scheme = CarbonThemeScheme.white);
       await tester.pump();
       await tester.pump();
 

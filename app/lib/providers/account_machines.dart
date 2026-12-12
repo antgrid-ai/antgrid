@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../connection/supervisor_state.dart' show Connected;
 import '../launcher/host_controller.dart' show HostPhase;
+import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../util/device_id.dart';
 import '../utils/platform_utils.dart';
 import 'account_agents.dart';
@@ -13,7 +14,8 @@ import 'recent_agents.dart';
 import 'supervisor_status.dart';
 import 'value_controller.dart';
 
-const kLocalMachineKey = 'local';
+export '../models/project_catalog.dart' show kLocalMachineKey;
+
 const kLocalMachineName = 'Local machine';
 
 /// Shared so a phone's machine-wide surfaces open the machine last chosen.
@@ -86,4 +88,23 @@ final machineConnectedProvider = Provider.autoDispose.family<bool, String?>((
   }
   if (isMobilePlatform) return false;
   return ref.watch(hostStatusProvider).value?.phase == HostPhase.up;
+});
+
+/// This computer's name as the account inventory lists it, named the way any
+/// other machine is. Null until the inventory loads, in the demo, and when the
+/// inventory does not list it.
+final localMachineNameProvider = Provider<String?>((ref) {
+  if (ref.watch(demoModeProvider)) return null;
+  final own = ref.watch(localDeviceUuidProvider).value;
+  if (own == null) return null;
+  final inventory = ref.watch(accountAgentsProvider).value;
+  if (inventory == null || !inventory.any((a) => a.deviceUuid == own)) {
+    return null;
+  }
+  final name = resolveMachineDisplay(
+    base: own,
+    inventory: inventory,
+    recents: const [],
+  )?.name.trim();
+  return name == null || name.isEmpty ? null : name;
 });

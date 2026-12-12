@@ -7,9 +7,17 @@ import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:antgrid/widgets/transcript/rows/working_row.dart';
 import 'package:antgrid/widgets/transcript/transcript_rows.dart';
 
-Future<void> _pump(WidgetTester tester, Widget child) {
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  CarbonDensity? density,
+}) {
   return tester.pumpWidget(
-    MaterialApp(home: Scaffold(body: AbCarbonScope(child: child))),
+    MaterialApp(
+      home: Scaffold(
+        body: AbCarbonScope(density: density, child: child),
+      ),
+    ),
   );
 }
 
@@ -212,6 +220,7 @@ void main() {
         await _pump(
           tester,
           WorkingRow(data: data, onStop: () => stopped = true),
+          density: CarbonDensity.compact,
         );
 
         expect(find.textContaining('Working for'), findsOneWidget);
@@ -226,6 +235,27 @@ void main() {
         await tester.pump();
 
         expect(stopped, isTrue);
+
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'on touch density leaves Stop to the composer and keeps the readout',
+      (tester) async {
+        final data = WorkingRowData(
+          turnId: 't1',
+          startedAt: DateTime.now(),
+          waitingOnUser: false,
+        );
+        await _pump(
+          tester,
+          WorkingRow(data: data, onStop: () {}),
+          density: CarbonDensity.touch,
+        );
+
+        expect(find.textContaining('Working for'), findsOneWidget);
+        expect(find.text('Stop'), findsNothing);
 
         await tester.pumpWidget(const SizedBox());
       },

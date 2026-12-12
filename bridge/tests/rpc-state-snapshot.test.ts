@@ -94,3 +94,15 @@ describe("rpc: state.snapshot", () => {
     }
   });
 });
+
+describe("rpc: stream.ping", () => {
+  test("answers an empty result without reading any state", async () => {
+    const res = (await dispatchRpc(new MessageBus(), createMessage("request", {
+      requestId: "p1",
+      method: "stream.ping",
+    }))) as RpcResponse;
+    expect(res.ok).toBe(true);
+    expect(res.requestId).toBe("p1");
+    expect(res.result).toEqual({});
+  });
+});

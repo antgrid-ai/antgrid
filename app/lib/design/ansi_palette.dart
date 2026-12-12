@@ -4,7 +4,7 @@
 /// makes stock Campbell readable — but the floor sees one color at a time and
 /// only moves lightness, so any two colors that both fail get pushed into the
 /// same lightness band. On Campbell that collapsed normal/bright pairs: black
-/// and bright-black rendered as the *identical* value on every dark preset,
+/// and bright-black rendered as the *identical* value on every dark ground,
 /// and blue/bright-blue landed 2.2 apart in Lab (below the ~2.3 just-noticeable
 /// threshold). TUIs use that distinction as a semantic channel, so losing it
 /// costs real information.
@@ -14,13 +14,13 @@
 /// derived by holding each Campbell color's hue and saturation and solving for
 /// lightness against three bounds simultaneously:
 ///
-///  - >= 4.5:1 on the lightest background it must serve, which implies every
-///    darker one (contrast against a light-on-dark pairing only grows as the
-///    background darkens);
-///  - <= 15:1 on the darkest — past roughly that, high-luminance glyphs bloom
-///    into the surround on a dark background, the same ceiling the chrome
-///    palette is held to in theme_presets.dart;
+///  - >= 4.5:1 on the Carbon theme background the set serves;
+///  - <= 15:1 on a dark one — past roughly that, high-luminance glyphs bloom
+///    into the surround;
 ///  - >= 12 Lab distance between each normal/bright pair.
+///
+/// Hence one set per Carbon theme: Gray 90 and Gray 10 sit close enough to the
+/// middle that the Gray 100 and White sets fall to about 4:1 on them.
 ///
 /// The floor stays on regardless. TUIs paint their own cell backgrounds, and no
 /// static palette can guarantee contrast against an arbitrary one; a tuned
@@ -32,13 +32,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:ghostty_vte_flutter/ghostty_vte_flutter.dart';
 
-import 'ab_colors.dart';
-
-/// Dark-background ANSI colors. Solved against zinc (#1B1B1B, the lightest dark
-/// preset, which also clears Carbon Gray 100's #161616) for the floor and slate (#0B0F1A, the darkest non-exempt one) for the
-/// ceiling. Onyx is excluded from the ceiling solve on purpose: it is the
-/// deliberate maximum-contrast escape hatch, the same exemption the chrome
-/// palette test grants it.
+/// ANSI colors for Carbon Gray 100 (#161616).
 const List<Color> kAnsiDark = <Color>[
   // Index 0 keeps Campbell's near-black and is exempt from the floor solve: it
   // is the canonical *background* color (status bars, reverse video), and
@@ -74,8 +68,7 @@ const List<Color> kAnsiDark = <Color>[
 /// brightnesses reads as a bug.
 const Color kAnsiForegroundDark = Color(0xFFCCCCCC);
 
-/// Light-background ANSI colors, solved against the light preset (#FAFAFA);
-/// Carbon White (#FFFFFF) only raises every contrast ratio.
+/// ANSI colors for Carbon White (#FFFFFF).
 ///
 /// Roles invert. On a light background indices 7 and 15 are the canonical
 /// backgrounds, so they keep Campbell's values and are exempt from the floor
@@ -108,44 +101,76 @@ const List<Color> kAnsiLight = <Color>[
 /// white-as-background exemption above means index 7 is unreadable as text.
 const Color kAnsiForegroundLight = Color(0xFF1F2124);
 
+/// ANSI colors for Carbon Gray 90 (#262626): [kAnsiDark] lifted until every
+/// color but index 0 clears the floor there, with the same exemptions.
+const List<Color> kAnsiGray90 = <Color>[
+  Color(0xFF0C0C0C), // black
+  Color(0xFFF25965), // red
+  Color(0xFF13A50E), // green
+  Color(0xFFC19C00), // yellow
+  Color(0xFF5E88FF), // blue
+  Color(0xFFD45AE6), // magenta
+  Color(0xFF3A96DD), // cyan
+  Color(0xFFCCCCCC), // white
+  Color(0xFF8E8E8E), // bright black
+  Color(0xFFEC6D77), // bright red
+  Color(0xFF16C60C), // bright green
+  Color(0xFFF4E661), // bright yellow
+  Color(0xFF6A99FF), // bright blue
+  Color(0xFFFF0BE1), // bright magenta
+  Color(0xFF61D6D6), // bright cyan
+  Color(0xFFE3E3E3), // bright white
+];
+
+/// ANSI colors for Carbon Gray 10 (#F4F4F4): [kAnsiLight] darkened until every
+/// color but indices 7 and 15 clears the floor there. Where a bright twin had
+/// to darken, its normal one darkened too, so the bright stays the paler one.
+const List<Color> kAnsiGray10 = <Color>[
+  Color(0xFF0C0C0C), // black
+  Color(0xFFB20D1C), // red
+  Color(0xFF0D6B0A), // green
+  Color(0xFF6D5800), // yellow
+  Color(0xFF0037DA), // blue
+  Color(0xFF881798), // magenta
+  Color(0xFF1F72B2), // cyan
+  Color(0xFFCCCCCC), // white
+  Color(0xFF6E6E6E), // bright black
+  Color(0xFFD81C2D), // bright red
+  Color(0xFF0E8008), // bright green
+  Color(0xFF7A7009), // bright yellow
+  Color(0xFF185FFF), // bright blue
+  Color(0xFFB4009E), // bright magenta
+  Color(0xFF207A7A), // bright cyan
+  Color(0xFFF2F2F2), // bright white
+];
+
 const GhosttyTerminalPalette kAnsiPaletteDark = GhosttyTerminalPalette(
   ansi: kAnsiDark,
+);
+const GhosttyTerminalPalette kAnsiPaletteGray90 = GhosttyTerminalPalette(
+  ansi: kAnsiGray90,
 );
 const GhosttyTerminalPalette kAnsiPaletteLight = GhosttyTerminalPalette(
   ansi: kAnsiLight,
 );
+const GhosttyTerminalPalette kAnsiPaletteGray10 = GhosttyTerminalPalette(
+  ansi: kAnsiGray10,
+);
 
-/// Threshold on background luminance for picking between the two palettes.
-///
-/// Every shipped dark preset sits below 0.012 and the light preset above 0.95,
-/// so the exact value only matters for a custom palette with a mid-tone
-/// background. 0.18 is sRGB middle gray: above it, dark-on-light serves better.
-/// Mid-tone backgrounds are where neither palette is a good fit and the
-/// renderer floor does the work. It is deliberately lower than the chrome's
-/// 0.5: past about 0.18 light ink cannot reach the floor's 4.5:1, so the floor
-/// would turn it dark anyway.
-const double _lightBackgroundThreshold = 0.18;
-
-/// The ANSI palette to render for a [brightness].
-GhosttyTerminalPalette ansiPaletteForBrightness(Brightness brightness) =>
-    brightness == Brightness.light ? kAnsiPaletteLight : kAnsiPaletteDark;
-
-/// The default terminal foreground to pair with [ansiPaletteForBrightness].
-Color ansiForegroundForBrightness(Brightness brightness) =>
-    brightness == Brightness.light ? kAnsiForegroundLight : kAnsiForegroundDark;
-
-Brightness _brightnessOf(Color background) =>
-    background.computeLuminance() > _lightBackgroundThreshold
-    ? Brightness.light
-    : Brightness.dark;
-
-/// The ANSI palette to render against [background].
-GhosttyTerminalPalette ansiPaletteFor(Color background) =>
-    ansiPaletteForBrightness(_brightnessOf(background));
+/// The ANSI palette tuned for [scheme]'s background.
+GhosttyTerminalPalette ansiPaletteFor(CarbonThemeScheme scheme) =>
+    switch (scheme) {
+      CarbonThemeScheme.white => kAnsiPaletteLight,
+      CarbonThemeScheme.gray10 => kAnsiPaletteGray10,
+      CarbonThemeScheme.gray90 => kAnsiPaletteGray90,
+      CarbonThemeScheme.gray100 => kAnsiPaletteDark,
+    };
 
 /// The default terminal foreground to pair with [ansiPaletteFor]'s result.
-Color ansiForegroundFor(Color background) =>
-    ansiForegroundForBrightness(_brightnessOf(background));
+Color ansiForegroundFor(CarbonThemeScheme scheme) =>
+    scheme.brightness == Brightness.light
+    ? kAnsiForegroundLight
+    : kAnsiForegroundDark;
 
 /// Every colour the terminal grid paints with, resolved once so the live pane,
 /// its underlay, the letterboxes and the scrollback reader share one ground.
@@ -164,14 +189,15 @@ class TerminalColors {
     required this.scrollbarThumb,
   });
 
-  /// The default path: the terminal is part of the Carbon theme, and the ANSI
-  /// table follows the same brightness that picked White or Gray 100.
+  /// The terminal is part of the Carbon theme: its ground, cursor, selection
+  /// and links come from the theme and accent, and the ANSI set is the
+  /// one tuned for the theme's background.
   factory TerminalColors.carbon(CarbonThemeData theme) {
     final c = theme.colors;
     return TerminalColors(
       background: c.background,
-      foreground: ansiForegroundForBrightness(theme.brightness),
-      palette: ansiPaletteForBrightness(theme.brightness),
+      foreground: ansiForegroundFor(theme.scheme),
+      palette: ansiPaletteFor(theme.scheme),
       cursor: c.textPrimary,
       unfocusedCursor: c.textSecondary,
       selection: c.highlight,
@@ -179,18 +205,6 @@ class TerminalColors {
       scrollbarThumb: c.borderStrong01,
     );
   }
-
-  /// The opt-in path: a preset the user chose for its own terminal look.
-  factory TerminalColors.preset(AbColors colors) => TerminalColors(
-    background: colors.bgDeepest,
-    foreground: ansiForegroundFor(colors.bgDeepest),
-    palette: ansiPaletteFor(colors.bgDeepest),
-    cursor: colors.accent,
-    unfocusedCursor: colors.textMuted,
-    selection: colors.accent.withValues(alpha: 0.3),
-    hyperlink: colors.accent,
-    scrollbarThumb: colors.borderStrong,
-  );
 
   final Color background;
   final Color foreground;
@@ -228,28 +242,14 @@ class TerminalColors {
 
 /// Resolves [TerminalColors] below an `AbCarbonScope`.
 ///
-/// [optIn] is the chrome palette of a preset that colours the terminal itself;
-/// null means the Carbon default. Kept free of any provider read so it can sit
-/// beneath the scope, where `CarbonTheme.of` sees the real theme and the
-/// caller's own context does not.
+/// Kept free of any provider read so it can sit beneath the scope, where
+/// `CarbonTheme.of` sees the real theme and the caller's own context does not.
 class TerminalColorsBuilder extends StatelessWidget {
-  const TerminalColorsBuilder({
-    super.key,
-    required this.optIn,
-    required this.builder,
-  });
+  const TerminalColorsBuilder({super.key, required this.builder});
 
-  final AbColors? optIn;
   final Widget Function(BuildContext context, TerminalColors colors) builder;
 
   @override
-  Widget build(BuildContext context) {
-    final optIn = this.optIn;
-    return builder(
-      context,
-      optIn == null
-          ? TerminalColors.carbon(CarbonTheme.of(context))
-          : TerminalColors.preset(optIn),
-    );
-  }
+  Widget build(BuildContext context) =>
+      builder(context, TerminalColors.carbon(CarbonTheme.of(context)));
 }

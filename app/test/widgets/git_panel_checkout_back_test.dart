@@ -7,6 +7,7 @@ import 'package:antgrid/navigation/back_intent.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/git_swipe_peek_seen.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/services/file_service.dart';
@@ -35,7 +36,7 @@ const _worktreeSession = SessionEntry(
 );
 
 Future<ProjectSession> _buildFakeSession() async {
-  useInMemoryPrefs();
+  useInMemoryPrefs({gitSwipePeekSeenKey: true});
   final t = FakeAgentTransport();
   final cache = await CachedSessionsStore.open();
   return ProjectSession(

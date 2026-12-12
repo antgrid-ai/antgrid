@@ -2,14 +2,16 @@ import 'dart:async';
 
 import 'package:antgrid/demo/demo_identity.dart';
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/design/theme_presets.dart';
+import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/first_run.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
+import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
+import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/storage/first_run_store.dart';
 import 'package:antgrid/widgets/first_run_checklist.dart';
-import 'package:antgrid/widgets/recent_sessions/recent_sessions_tab.dart';
+import 'package:antgrid/widgets/mobile_home.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
@@ -20,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/carbon_guard.dart';
 import '../helpers/prefs_test_mock.dart';
+import '../helpers/test_store_overrides.dart';
 
 // Carbon icon-only buttons carry their label as semantics, not a Tooltip.
 final _dismiss = find.byWidgetPredicate(
@@ -393,7 +396,8 @@ void main() {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       addTearDown(() => debugDefaultTargetPlatformOverride = null);
       useInMemoryPrefs();
-      final store = await FirstRunStore.open();
+      final stores = await buildTestStoreOverrides();
+      addTearDown(stores.close);
       await tester.pumpWidget(
         _wrap(
           MediaQuery(
@@ -403,13 +407,15 @@ void main() {
               child: SizedBox(
                 width: 390,
                 height: 180,
-                child: RecentSessionsTab(),
+                child: MobileHome(),
               ),
             ),
           ),
           overrides: [
-            firstRunStoreProvider.overrideWithValue(store),
             recentSessionsProvider.overrideWith((_) => const []),
+            projectViewsProvider.overrideWithValue(const []),
+            ...stores.overrides,
+            sidebarGroupByProvider.overrideWithValue(SidebarGroupBy.date),
             pickerSourcesProvider.overrideWithValue(const <PickerSource>[]),
             accountAgentsProvider.overrideWith((_) async => const []),
           ],
@@ -418,7 +424,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       final scrollable = find.descendant(
-        of: find.byType(RecentSessionsTab),
+        of: find.byType(MobileHome),
         matching: find.byType(Scrollable),
       );
       await tester.scrollUntilVisible(
@@ -433,18 +439,21 @@ void main() {
     });
   }
 
-  testWidgets('mobile checklist renders in the empty Recent slot for a '
+  testWidgets('mobile checklist renders in the empty home for a '
       'no-machine account', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     useInMemoryPrefs();
-    final store = await FirstRunStore.open();
+    final stores = await buildTestStoreOverrides();
+    addTearDown(stores.close);
     await tester.pumpWidget(
       _wrap(
-        const RecentSessionsTab(),
+        const MobileHome(),
         carbon: true,
         overrides: [
-          firstRunStoreProvider.overrideWithValue(store),
           recentSessionsProvider.overrideWith((_) => const []),
+          projectViewsProvider.overrideWithValue(const []),
+          ...stores.overrides,
+          sidebarGroupByProvider.overrideWithValue(SidebarGroupBy.date),
           pickerSourcesProvider.overrideWithValue(const <PickerSource>[]),
           // No machines on the account → step 1 unchecked, no network.
           accountAgentsProvider.overrideWith((_) async => const []),
@@ -476,7 +485,7 @@ void main() {
       find.text("Pull down to refresh once you've done a step."),
       findsOneWidget,
     );
-    expect(find.textContaining('No recent sessions'), findsNothing);
+    expect(find.text('No projects yet'), findsNothing);
 
     // Dismissing swaps to the plain empty state and persists.
     await tester.tap(
@@ -487,8 +496,14 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Connect a machine'), findsNothing);
-    expect(find.textContaining('No recent sessions'), findsOneWidget);
-    expect(store.read().checklistDismissed, isTrue);
+    expect(find.text('No projects yet'), findsOneWidget);
+    expect(
+      ProviderScope.containerOf(tester.element(find.byType(MobileHome)))
+          .read(firstRunStoreProvider)
+          .read()
+          .checklistDismissed,
+      isTrue,
+    );
     debugDefaultTargetPlatformOverride = null;
   });
 }

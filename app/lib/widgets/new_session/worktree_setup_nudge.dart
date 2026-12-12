@@ -14,7 +14,10 @@ import '../../project/project_session_registry.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/providers.dart';
 import '../../services/file_service.dart';
-import '../../services/pending_reply.dart' show SessionDownException;
+import '../../providers/sessions.dart' show sessionActionMachineName;
+import '../../services/pending_reply.dart'
+    show NotConnectedException, SessionDownException;
+import '../../services/sessions_service.dart' show sessionNotSentCopy;
 import '../../util/detached.dart';
 
 /// Copy sources a starter block seeds when the project shows evidence of env
@@ -164,7 +167,7 @@ class WorktreeSetupNudge extends ConsumerWidget {
       ),
       child: CarbonNotification(
         subtitle:
-            'Isolated sessions start from a clean checkout — ignored files '
+            'Sessions with their own worktree start from a clean checkout — ignored files '
             "like .env and node_modules aren't there.",
         action: CarbonNotificationAction(
           label: 'Add setup steps',
@@ -206,6 +209,7 @@ Future<void> _applyStarterSetup(
     if (context.mounted) showAppToast(context, message, kind: kind);
   }
 
+  final machine = sessionActionMachineName(container, entryId);
   final session = await warmServiceFor<ProjectSession>(
     container,
     entryId,
@@ -244,6 +248,9 @@ Future<void> _applyStarterSetup(
   } on TimeoutException {
     say("The machine didn't answer. Try again.");
     return;
+  } on NotConnectedException {
+    say(sessionNotSentCopy(machine));
+    return;
   } on SessionDownException catch (e) {
     say('${e.toString()} Try again.');
     return;
@@ -278,6 +285,10 @@ Future<void> _applyStarterSetup(
   } on TimeoutException {
     say("The machine didn't answer. antgrid.yaml may be unchanged.");
     return;
+  } on NotConnectedException {
+    // Never sent, so unlike the arms around it this one is certain.
+    say("${sessionNotSentCopy(machine)} antgrid.yaml wasn't changed.");
+    return;
   } on SessionDownException catch (e) {
     say('${e.toString()} antgrid.yaml may be unchanged.');
     return;
@@ -307,8 +318,8 @@ Future<void> _applyStarterSetup(
         ? 'Added an empty worktree.setup block to antgrid.yaml — fill in the '
               'steps your checkout needs, then commit it.'
         : 'Added $steps setup ${steps == 1 ? 'step' : 'steps'} to '
-              'antgrid.yaml. Commit it on your base branch — an isolated '
-              'checkout only sees committed config.',
+              'antgrid.yaml. Commit it on your base branch — a session\'s own '
+              'worktree only sees committed config.',
     kind: ToastKind.success,
   );
 }

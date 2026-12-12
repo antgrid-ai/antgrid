@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:antgrid/connection/supervisor_state.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/memory.dart';
+import 'package:antgrid/providers/account_machines.dart';
 import 'package:antgrid/providers/control_plane.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/supervisor_status.dart';
@@ -216,6 +217,169 @@ void main() {
       );
     },
   );
+
+  testWidgets('a machine being reached shows Connecting, not an error', (
+    tester,
+  ) async {
+    _size(tester, const Size(1280, 820));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          memoryRequestProvider(_remote).overrideWithValue(
+            (request) async =>
+                throw const MemoryException('NOT_CONNECTED', 'offline'),
+          ),
+        ],
+        retry: (_, _) => null,
+        child: MaterialApp(
+          theme: buildAbTheme(),
+          home: const MemoryScreen(
+            target: _remote,
+            machineName: 'Laptop',
+            connected: false,
+            connecting: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Connecting to Laptop…'), findsOneWidget);
+    expect(find.text('Laptop is offline'), findsNothing);
+    expect(find.text('Reconnect and retry'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets('a loaded machine that is reconnecting gets a neutral notice', (
+    tester,
+  ) async {
+    _size(tester, const Size(1280, 820));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          memoryRequestProvider(
+            _remote,
+          ).overrideWithValue((request) async => _answer(request)),
+        ],
+        child: MaterialApp(
+          theme: buildAbTheme(),
+          home: const MemoryScreen(
+            target: _remote,
+            machineName: 'Laptop',
+            connected: false,
+            connecting: true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text("Connecting to Laptop… Changes can't be saved until it's connected."),
+      findsOneWidget,
+    );
+    expect(find.textContaining('is offline'), findsNothing);
+  });
+
+  testWidgets('a machine known offline keeps the offline copy and Reconnect', (
+    tester,
+  ) async {
+    _size(tester, const Size(1280, 820));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          memoryRequestProvider(_remote).overrideWithValue(
+            (request) async =>
+                throw const MemoryException('NOT_CONNECTED', 'offline'),
+          ),
+        ],
+        retry: (_, _) => null,
+        child: MaterialApp(
+          theme: buildAbTheme(),
+          home: const MemoryScreen(
+            target: _remote,
+            machineName: 'Laptop',
+            connected: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpUntil(
+      () => find.text('Laptop is offline').evaluate().isNotEmpty,
+      reason: 'the offline copy',
+    );
+    expect(find.text('Reconnect and retry'), findsOneWidget);
+    expect(find.textContaining('Connecting to'), findsNothing);
+  });
+
+  for (final (label, climbing, knownOffline, expected) in [
+    (
+      'a record page for a machine still connecting says so',
+      true,
+      false,
+      "Connecting to Laptop… Changes can't be saved until it's connected.",
+    ),
+    (
+      'a record page for a machine known offline keeps the offline notice',
+      true,
+      true,
+      "Laptop is offline. Changes can't be saved until it reconnects.",
+    ),
+  ]) {
+    testWidgets(label, (tester) async {
+      _size(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            memoryRequestProvider(
+              _remote,
+            ).overrideWithValue((request) async => _answer(request)),
+            machineConnectedProvider('m').overrideWithValue(false),
+            supervisorStatusProvider('m').overrideWith(
+              (ref) => Stream.value(
+                climbing ? const Climbing(ConnRung.coords) : null,
+              ),
+            ),
+            machineKnownOfflineProvider('m').overrideWithValue(knownOffline),
+          ],
+          child: MaterialApp(
+            theme: buildAbTheme(),
+            builder: appToastHostBuilder,
+            home: const MemoryRecordDetails(
+              target: _remote,
+              id: 'memory-1',
+              machineName: 'Laptop',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(expected), findsOneWidget);
+    });
+  }
+
+  testWidgets('a failure on a connected machine offers Retry', (tester) async {
+    _size(tester, const Size(1280, 820));
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          memoryRequestProvider(_remote).overrideWithValue(
+            (request) async => throw const MemoryException('BUSY', 'busy'),
+          ),
+        ],
+        retry: (_, _) => null,
+        child: MaterialApp(
+          theme: buildAbTheme(),
+          home: const MemoryScreen(target: _remote, machineName: 'Laptop'),
+        ),
+      ),
+    );
+    await tester.pumpUntil(
+      () => find.text('Retry').evaluate().isNotEmpty,
+      reason: 'the Retry action',
+    );
+    expect(find.text('Reconnect and retry'), findsNothing);
+    expect(find.textContaining('Connecting to'), findsNothing);
+  });
 
   testWidgets('a conflicting save explains itself and retries with one key', (
     tester,

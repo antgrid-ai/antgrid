@@ -23,7 +23,7 @@ import 'recent_sessions_summary.dart' show RecentGroupBy;
 ///
 /// Two lines at every width: the name, badges and time, then where it ran.
 ///
-/// Mounted under a Carbon scope by the tab.
+/// Mounted under a Carbon scope by the list that renders it.
 class CarbonRecentSessionRow extends ConsumerWidget {
   const CarbonRecentSessionRow({
     super.key,

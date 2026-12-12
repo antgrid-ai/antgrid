@@ -1,14 +1,13 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../billing/pricing_visibility.dart';
 import '../design/ab_carbon.dart';
-import '../design/ab_colors.dart' show AbColors;
-import '../design/ab_theme.dart' show paletteFor;
-import '../design/theme_presets.dart';
+import '../design/ab_carbon_theme.dart';
 import '../design/app_toast.dart';
 import '../models/pending_nav.dart';
 import '../models/settings_section.dart';
@@ -20,7 +19,6 @@ import '../services/app_settings_service.dart';
 import '../util/detached.dart';
 import '../widgets/carbon_choice_tile.dart';
 import '../widgets/carbon_confirm.dart';
-import '../widgets/color_swatch_button.dart';
 import '../widgets/delete_account_dialog.dart';
 import '../widgets/sign_out_action.dart';
 import 'upgrade_screen.dart';
@@ -39,17 +37,67 @@ const _uiScaleSteps = <_UiScaleStep>[
   _UiScaleStep('Large', 1.30),
 ];
 
+// Each rendered string is declared once and feeds both its widget and the
+// section's search keywords, so a query matches exactly what is on screen.
+const _kBillingLink = 'Pricing';
+const _kThemeLabel = 'Theme';
+const _kThemeHelper =
+    'System follows your device: White in light mode, Gray 100 in dark mode.';
+const _kAccentLabel = 'Accent';
+const _kAccentHelper = 'Colors buttons, links, focus and selection.';
+const _kResetAppearance = 'Reset appearance';
+const _kUiSizeDescription =
+    'Scales text across the app. Spacing and row heights stay constant.';
+const _kReduceMotionTitle = 'Reduce motion';
+const _kReduceMotionCaption =
+    'Stops pulsing status dots and loading animations. '
+    'Indicators hold a static "busy" state instead.';
+const _kHideIgnoredTitle = 'Hide git-ignored files';
+const _kHideIgnoredCaption =
+    'Applies to the file tree and its filter box — '
+    '@-mentions always skip ignored files, whatever this is set to.';
+const _kMemoryLink = 'Manage machine memory';
+const _kTerminalCopyTitle = 'Allow terminal programs to copy text';
+const _kTerminalCopyCaption =
+    'Applies to this device. Explicit copy and paste remain available.';
+const _kTelemetryTitle = 'Anonymous usage analytics';
+const _kTelemetryCaption =
+    'No code, files, or prompts — ever. Opt out anytime.';
+const _kPasswordLink = 'Manage password';
+const _kPasswordHelper =
+    'Set or change your password on the web, where a password change can '
+    're-check who you are and sign out your other sessions.';
+const _kDeleteAccountButton = 'Delete account';
+const _kDeleteAccountHelper =
+    'Permanently delete your account and all associated data. '
+    'This cannot be undone.';
+
+String _scaleDetail(_UiScaleStep step) =>
+    '${step.value.toStringAsFixed(2)}×';
+
 /// The widest the settings column grows; a form line longer than this stops
 /// reading as one.
 const double _kSettingsMaxWidth = 672;
+
+const double _kSectionListWidth = 200;
+
+/// What the dialog spends outside its body: title bar, the modal's own body
+/// padding and its margin to the window edge.
+const double _kDialogChromeHeight = 200;
+const double _kDialogMinBodyHeight = 320;
+const double _kDialogMaxBodyHeight = 560;
+
+/// How far below the content's top edge a section header may sit and still
+/// count as the one being read.
+const double _kSpyTolerance = CarbonSpacing.spacing03;
 
 /// The key [section]'s frame carries, and the handle a navigation scrolls to.
 ///
 /// A [GlobalObjectKey] rather than a `GlobalKey` map held by the screen's
 /// State, so the target can be named from outside that State — the enum value
 /// IS the identity, so the same section yields an equal key on every rebuild.
-/// Uniqueness holds because only one settings screen is ever mounted: AppShell
-/// picks exactly one of the two routes that host it.
+/// Uniqueness holds because only one settings screen is ever mounted: on
+/// desktop only the dialog is, on mobile only the page.
 GlobalObjectKey settingsSectionKey(SettingsSection section) =>
     GlobalObjectKey(section);
 
@@ -70,10 +118,26 @@ extension SettingsSectionUI on SettingsSection {
   };
 }
 
-class AppSettingsScreen extends ConsumerStatefulWidget {
-  const AppSettingsScreen({super.key, this.onClose});
+/// How [AppSettingsScreen] presents its sections.
+enum AppSettingsPresentation {
+  /// A full-screen page with its own header.
+  page,
 
+  /// A large Carbon modal with a section list beside the content; the host
+  /// presents it with `showCarbonModal`.
+  dialog,
+}
+
+class AppSettingsScreen extends ConsumerStatefulWidget {
+  const AppSettingsScreen({
+    super.key,
+    this.onClose,
+    this.presentation = AppSettingsPresentation.page,
+  });
+
+  /// Null closes the dialog through its route, or pops the page.
   final VoidCallback? onClose;
+  final AppSettingsPresentation presentation;
 
   @override
   ConsumerState<AppSettingsScreen> createState() => _AppSettingsScreenState();
@@ -84,9 +148,40 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
   // must use: the State's own context sits above it.
   BuildContext? _scoped;
 
+  // The page uses only the controller; the rest is the dialog's, which has a
+  // section list to keep in step.
+  final _contentController = ScrollController();
+  final _searchController = TextEditingController();
+  String _query = '';
+  // A notifier, not State: the scroll spy moves it mid-scroll, and only the
+  // section list shows it.
+  final _current = ValueNotifier<SettingsSection?>(null);
+  List<SettingsSection> _shownSections = const [];
+
+  /// Every section the build offers, before the query filters them.
+  List<SettingsSection> _builtSections = const [];
+
+  /// True while a click or a link is scrolling the content, so the scroll spy
+  /// does not fight the section that was just chosen.
+  bool _scrollingToSection = false;
+  int _scrollTicket = 0;
+
+  bool get _isDialog => widget.presentation == AppSettingsPresentation.dialog;
+
+  @override
+  void dispose() {
+    _contentController
+      ..removeListener(_syncCurrentToScroll)
+      ..dispose();
+    _searchController.dispose();
+    _current.dispose();
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    _contentController.addListener(_syncCurrentToScroll);
     // A link naming a section writes it before this screen exists — the surface
     // it also names is what mounts us — so the first frame is the first chance
     // to honour it. Post-frame: the sections need to be laid out before one can
@@ -108,19 +203,95 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
     if (pending == null) return;
     ref.read(pendingSettingsSectionProvider.notifier).set(null);
     if (pending.target != ref.read(selectedTargetProvider)) return;
-    // Absent sections retain the codec's degrade-rather-than-reject contract,
-    // including the old Help address now served by the account menu.
-    final ctx = settingsSectionKey(pending.value).currentContext;
-    if (ctx == null) return;
-    unawaited(
-      Scrollable.ensureVisible(
-        ctx,
-        duration: CarbonMotion.resolve(ctx, CarbonMotion.moderate02),
-        // Header to the top of the viewport: a section is a block, and landing
-        // on its first row reads as "here it is" where centring it does not.
-        alignment: 0,
-      ),
-    );
+    _scrollToSection(pending.value);
+  }
+
+  /// Brings [section]'s header to the top of the content.
+  ///
+  /// An absent section is dropped, retaining the codec's
+  /// degrade-rather-than-reject contract, including the old Help address now
+  /// served by the account menu. One the search is hiding is not absent: the
+  /// query is cleared and the scroll waits for the section to be built.
+  void _scrollToSection(SettingsSection section) {
+    final ctx = settingsSectionKey(section).currentContext;
+    if (ctx == null) {
+      if (_query.isNotEmpty && _builtSections.contains(section)) {
+        _searchController.clear();
+        _setQuery('');
+        _current.value = section;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _scrollToSection(section);
+        });
+      }
+      return;
+    }
+    final target = ctx.findRenderObject();
+    if (target == null || !_contentController.hasClients) return;
+    _current.value = section;
+    // This view's own position rather than Scrollable.ensureVisible, which
+    // would also drag the modal's body scroller that a short window leaves
+    // scrollable. A zero duration (reduced motion) jumps; animateTo asserts.
+    final position = _contentController.position;
+    final ticket = ++_scrollTicket;
+    _scrollingToSection = true;
+    _run('scroll to section', () async {
+      try {
+        await position.ensureVisible(
+          target,
+          // Header to the top of the viewport: a section is a block, and
+          // landing on its first row reads as "here it is" where centring it
+          // does not.
+          alignment: 0,
+          duration: CarbonMotion.resolve(ctx, CarbonMotion.moderate02),
+          curve: CarbonMotion.standard,
+        );
+      } finally {
+        if (ticket == _scrollTicket) _scrollingToSection = false;
+      }
+    });
+  }
+
+  /// How far [section]'s top sits below the content viewport's top edge, or
+  /// null while it is not laid out.
+  double? _offsetBelowViewportTop(SettingsSection section) {
+    final box = settingsSectionKey(section).currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached) return null;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    if (viewport == null) return null;
+    return box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+  }
+
+  /// Marks as current the last section whose header has reached the top, or
+  /// the last section once the content cannot scroll further, where the final
+  /// short sections could never otherwise reach the top.
+  void _syncCurrentToScroll() {
+    if (_scrollingToSection || _shownSections.isEmpty) return;
+    if (!_contentController.hasClients) return;
+    SettingsSection? found;
+    for (final section in _shownSections) {
+      final top = _offsetBelowViewportTop(section);
+      if (top == null) continue;
+      // Sections are laid out in order, so none after this one has arrived.
+      if (top > _kSpyTolerance) break;
+      found = section;
+    }
+    final position = _contentController.position;
+    if (position.maxScrollExtent > 0 &&
+        position.pixels >= position.maxScrollExtent - 1) {
+      found = _shownSections.last;
+    }
+    _current.value = found ?? _shownSections.first;
+  }
+
+  void _setQuery(String query) {
+    if (query == _query) return;
+    setState(() => _query = query);
+    _current.value = null;
+    if (_contentController.hasClients) {
+      _scrollingToSection = true;
+      _contentController.jumpTo(0);
+      _scrollingToSection = false;
+    }
   }
 
   Future<void> _deleteAccount() async {
@@ -128,15 +299,21 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
     if (scoped == null) return;
     final confirmed = await DeleteAccountDialog.show(scoped);
     if (!confirmed || !mounted || !scoped.mounted) return;
-    final (:result, :message) = await ref
+    // Captured before the await: Escape or a scrim click can close the dialog
+    // while the server is deleting, and the local sign-out must still follow.
+    final container = ref.container;
+    final toaster = AppToaster.maybeOf(scoped);
+    final (:result, :message) = await container
         .read(accountApiProvider)
         .deleteAccount();
-    if (!mounted || !scoped.mounted) return;
+    if (result != DeleteAccountResult.ok && (!mounted || !scoped.mounted)) {
+      return;
+    }
     switch (result) {
       case DeleteAccountResult.ok:
         // Full local teardown + provider invalidation; the root re-renders in
         // its signed-out state (sign-in screen on mobile).
-        await hardSignOutFromUi(ref.container, AppToaster.maybeOf(scoped));
+        await hardSignOutFromUi(container, toaster);
       case DeleteAccountResult.blockedBySubscription:
         final go = await showCarbonConfirm(
           scoped,
@@ -190,6 +367,8 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsServiceProvider);
     final service = ref.read(appSettingsServiceProvider.notifier);
+    final signedIn = ref.watch(currentUserProvider).value != null;
+    final nativeUpgrade = ref.watch(nativeUpgradePlatformProvider);
 
     // Links that land while this screen is already up (and back/forward over
     // them) drain here; the initState post-frame callback covers the mount.
@@ -201,304 +380,394 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
       _drainPendingSettingsSection();
     });
 
-    final palette = paletteFor(
-      preset: settings.preset,
-      customBg: settings.customBg,
-      customPrimary: settings.customPrimary,
-      customAccent: settings.customAccent,
+    final content = Builder(
+      builder: (scoped) {
+        _scoped = scoped;
+        final sections = _buildSections(
+          scoped,
+          settings,
+          service,
+          signedIn,
+          nativeUpgrade,
+        );
+        return _isDialog
+            ? _buildDialogBody(scoped, sections)
+            : _buildPage(scoped, sections);
+      },
     );
+    return _isDialog
+        // The route already carries the presenting context's Carbon theme, so
+        // no scope of our own is needed here.
+        ? CarbonModal(
+            title: 'Settings',
+            size: CarbonModalSize.lg,
+            onClose: widget.onClose,
+            body: content,
+          )
+        : AbCarbonScope(child: content);
+  }
 
-    void run(String what, Future<void> Function() action) =>
-        detached('AppSettingsScreen', what, action);
+  void _run(String what, Future<void> Function() action) =>
+      detached('AppSettingsScreen', what, action);
 
-    return AbCarbonScope(
-      child: Builder(
-        builder: (scoped) {
-          _scoped = scoped;
-          final t = CarbonTheme.of(scoped);
-          final signedIn = ref.watch(currentUserProvider).value != null;
-          final sections = <Widget>[
-            if (kPricingSurfacesEnabled && defaultNativeUpgradePlatformCheck())
-              _Section(
-                section: SettingsSection.billing,
-                children: [
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: CarbonLink(
-                      label: 'Pricing',
-                      icon: const CarbonIcon(CarbonIcons.arrowRight),
-                      onPressed: () => openUpgrade(scoped, ref.container),
-                    ),
-                  ),
-                ],
+  /// Every section this build shows, in display order. Both presentations lay
+  /// out this one list, and the dialog's section list is derived from it, so a
+  /// section gated out here never appears in either.
+  List<_Section> _buildSections(
+    BuildContext scoped,
+    AppSettings settings,
+    AppSettingsService service,
+    bool signedIn,
+    bool nativeUpgrade,
+  ) {
+    final t = CarbonTheme.of(scoped);
+    return <_Section>[
+      if (kPricingSurfacesEnabled && nativeUpgrade)
+        _Section(
+          section: SettingsSection.billing,
+          keywords: _kBillingLink,
+          children: [
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: CarbonLink(
+                label: _kBillingLink,
+                icon: const CarbonIcon(CarbonIcons.arrowRight),
+                onPressed: () => openUpgrade(scoped, ref.container),
               ),
-            _Section(
-              section: SettingsSection.appearance,
+            ),
+          ],
+        ),
+      _Section(
+        section: SettingsSection.appearance,
+        keywords:
+            '$_kThemeLabel $_kThemeHelper $_kAccentLabel $_kAccentHelper '
+            '$_kResetAppearance '
+            '${AbAppTheme.values.map((theme) => theme.label).join(' ')} '
+            '${AbAccent.values.map((accent) => accent.label).join(' ')}',
+        children: [
+          _FieldGroup(
+            label: _kThemeLabel,
+            helper: _kThemeHelper,
+            child: Wrap(
+              spacing: CarbonSpacing.spacing03,
+              runSpacing: CarbonSpacing.spacing03,
               children: [
-                _FieldGroup(
-                  label: 'Theme preset',
-                  helper:
-                      'Default and Light keep the terminal on the app theme. '
-                      'Antgrid, Slate, Onyx, Midnight and Custom give it their '
-                      'own colors.',
-                  child: Wrap(
-                    spacing: CarbonSpacing.spacing03,
-                    runSpacing: CarbonSpacing.spacing03,
-                    children: [
-                      for (final preset in AbThemePreset.values)
-                        CarbonChoiceTile(
-                          label: preset.label,
-                          selected: settings.preset == preset,
-                          preview: _PreviewStrip(
-                            preset == AbThemePreset.custom
-                                ? palette
-                                : (kPresets[preset] ?? kDefaultPalette),
-                          ),
-                          onPressed: () => run(
-                            'set preset',
-                            () => preset == AbThemePreset.custom
-                                ? service.setCustomColors(
-                                    bg: settings.customBg ?? palette.bgDeepest,
-                                    primary:
-                                        settings.customPrimary ??
-                                        palette.signalMut,
-                                    accent:
-                                        settings.customAccent ??
-                                        palette.accent,
-                                  )
-                                : service.setPreset(preset),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                _SettingToggle(
-                  title: 'Follow system light/dark',
-                  caption:
-                      'System light mode shows the Light preset; dark mode '
-                      'shows your chosen preset.',
-                  value: settings.followSystemBrightness,
-                  onChanged: (v) => run(
-                    'set follow system brightness',
-                    () => service.setFollowSystemBrightness(v),
-                  ),
-                ),
-                if (settings.preset == AbThemePreset.custom)
-                  _FieldGroup(
-                    label: 'Custom colors',
-                    helper:
-                        'Surface, border, and text are derived from these.',
-                    child: Wrap(
-                      spacing: CarbonSpacing.spacing03,
-                      runSpacing: CarbonSpacing.spacing03,
-                      children: [
-                        ColorSwatchButton(
-                          label: 'Background',
-                          color: settings.customBg ?? palette.bgDeepest,
-                          onChanged: (c) => run(
-                            'set custom background',
-                            () => service.setCustomColors(bg: c),
-                          ),
-                        ),
-                        ColorSwatchButton(
-                          label: 'Primary',
-                          color: settings.customPrimary ?? palette.signalMut,
-                          onChanged: (c) => run(
-                            'set custom primary',
-                            () => service.setCustomColors(primary: c),
-                          ),
-                        ),
-                        ColorSwatchButton(
-                          label: 'Accent',
-                          color: settings.customAccent ?? palette.accent,
-                          onChanged: (c) => run(
-                            'set custom accent',
-                            () => service.setCustomColors(accent: c),
-                          ),
-                        ),
-                      ],
+                for (final theme in AbAppTheme.values)
+                  CarbonChoiceTile(
+                    label: theme.label,
+                    selected: settings.theme == theme,
+                    preview: _ThemePreview(
+                      theme: theme,
+                      accent: settings.accent,
                     ),
-                  ),
-                // Inside the section, so where it sits says what it resets.
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: CarbonButton(
-                    label: 'Reset appearance',
-                    kind: CarbonButtonKind.tertiary,
                     onPressed: () =>
-                        run('reset appearance', service.resetAppearance),
+                        _run('set theme', () => service.setTheme(theme)),
                   ),
-                ),
               ],
             ),
-            _Section(
-              section: SettingsSection.uiSize,
-              description:
-                  'Scales text across the app. Spacing and row heights stay constant.',
+          ),
+          _FieldGroup(
+            label: _kAccentLabel,
+            helper: _kAccentHelper,
+            child: Wrap(
+              spacing: CarbonSpacing.spacing03,
+              runSpacing: CarbonSpacing.spacing03,
               children: [
-                Wrap(
-                  spacing: CarbonSpacing.spacing03,
-                  runSpacing: CarbonSpacing.spacing03,
-                  children: [
-                    for (final step in _uiScaleSteps)
-                      CarbonChoiceTile(
-                        label: step.label,
-                        detail: '${step.value.toStringAsFixed(2)}×',
-                        selected: settings.uiScale == step.value,
-                        onPressed: () => run(
-                          'set ui scale',
-                          () => service.setUiScale(step.value),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-            _Section(
-              section: SettingsSection.accessibility,
-              children: [
-                _SettingToggle(
-                  title: 'Reduce motion',
-                  caption:
-                      'Stops pulsing status dots and loading animations. '
-                      'Indicators hold a static "busy" state instead.',
-                  value: settings.reduceMotion,
-                  onChanged: (v) => run(
-                    'set reduce motion',
-                    () => service.setReduceMotion(v),
-                  ),
-                ),
-              ],
-            ),
-            _Section(
-              section: SettingsSection.files,
-              children: [
-                _SettingToggle(
-                  title: 'Hide git-ignored files',
-                  caption:
-                      'Applies to the file tree and its filter box — '
-                      '@-mentions always skip ignored files, whatever '
-                      'this is set to.',
-                  value: settings.hideGitIgnoredFiles,
-                  onChanged: (v) => run(
-                    'set hide git-ignored files',
-                    () => service.setHideGitIgnoredFiles(v),
-                  ),
-                ),
-              ],
-            ),
-            _Section(
-              section: SettingsSection.privacy,
-              children: [
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: CarbonLink(
-                    label: 'Manage machine memory',
-                    icon: const CarbonIcon(CarbonIcons.arrowRight),
-                    onPressed: () => openMemoryScreen(scoped, null),
-                  ),
-                ),
-                _SettingToggle(
-                  title: 'Allow terminal programs to copy text',
-                  caption:
-                      'Applies to this device. Explicit copy and paste remain available.',
-                  value: settings.terminalProgramCopies,
-                  onChanged: (v) => run(
-                    'set terminal program copies',
-                    () => service.setTerminalProgramCopies(v),
-                  ),
-                ),
-                _SettingToggle(
-                  title: 'Anonymous usage analytics',
-                  caption: 'No code, files, or prompts — ever. Opt out anytime.',
-                  value: settings.telemetryEnabled,
-                  onChanged: (v) => run(
-                    'set telemetry',
-                    () => service.setTelemetryEnabled(v),
-                  ),
-                ),
-              ],
-            ),
-            // Everything here acts on an account, so with none there is nothing
-            // to show — not even a header over an empty block.
-            if (signedIn)
-              _Section(
-                section: SettingsSection.account,
-                children: [
-                  _FieldGroup(
-                    helper:
-                        'Set or change your password on the web, where a '
-                        'password change can re-check who you are and sign out '
-                        'your other sessions.',
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: CarbonLink(
-                        label: 'Manage password',
-                        icon: const CarbonIcon(CarbonIcons.launch),
-                        onPressed: () => run(
-                          'open account page',
-                          () => openAccountInBrowser(ref.container),
-                        ),
-                      ),
+                for (final accent in AbAccent.values)
+                  CarbonChoiceTile(
+                    label: accent.label,
+                    selected: settings.accent == accent,
+                    preview: _Swatches([accent.swatchUnder(t.scheme)]),
+                    onPressed: () => _run(
+                      'set accent',
+                      () => service.setAccent(accent),
                     ),
                   ),
-                  _FieldGroup(
-                    helper:
-                        'Permanently delete your account and all associated '
-                        'data. This cannot be undone.',
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: CarbonButton(
-                        label: 'Delete account',
-                        kind: CarbonButtonKind.dangerTertiary,
-                        onPressed: () => run('delete account', _deleteAccount),
-                      ),
-                    ),
+              ],
+            ),
+          ),
+          // Inside the section, so where it sits says what it resets.
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: CarbonButton(
+              label: _kResetAppearance,
+              kind: CarbonButtonKind.tertiary,
+              onPressed: () =>
+                  _run('reset appearance', service.resetAppearance),
+            ),
+          ),
+        ],
+      ),
+      _Section(
+        section: SettingsSection.uiSize,
+        keywords: _uiScaleSteps
+            .map((step) => '${step.label} ${_scaleDetail(step)}')
+            .join(' '),
+        description: _kUiSizeDescription,
+        children: [
+          Wrap(
+            spacing: CarbonSpacing.spacing03,
+            runSpacing: CarbonSpacing.spacing03,
+            children: [
+              for (final step in _uiScaleSteps)
+                CarbonChoiceTile(
+                  label: step.label,
+                  detail: _scaleDetail(step),
+                  selected: settings.uiScale == step.value,
+                  onPressed: () => _run(
+                    'set ui scale',
+                    () => service.setUiScale(step.value),
                   ),
-                ],
+                ),
+            ],
+          ),
+        ],
+      ),
+      _Section(
+        section: SettingsSection.accessibility,
+        keywords: '$_kReduceMotionTitle $_kReduceMotionCaption',
+        children: [
+          _SettingToggle(
+            title: _kReduceMotionTitle,
+            caption: _kReduceMotionCaption,
+            value: settings.reduceMotion,
+            onChanged: (v) => _run(
+              'set reduce motion',
+              () => service.setReduceMotion(v),
+            ),
+          ),
+        ],
+      ),
+      _Section(
+        section: SettingsSection.files,
+        keywords: '$_kHideIgnoredTitle $_kHideIgnoredCaption',
+        children: [
+          _SettingToggle(
+            title: _kHideIgnoredTitle,
+            caption: _kHideIgnoredCaption,
+            value: settings.hideGitIgnoredFiles,
+            onChanged: (v) => _run(
+              'set hide git-ignored files',
+              () => service.setHideGitIgnoredFiles(v),
+            ),
+          ),
+        ],
+      ),
+      _Section(
+        section: SettingsSection.privacy,
+        keywords:
+            '$_kMemoryLink $_kTerminalCopyTitle $_kTerminalCopyCaption '
+            '$_kTelemetryTitle $_kTelemetryCaption',
+        children: [
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: CarbonLink(
+              label: _kMemoryLink,
+              icon: const CarbonIcon(CarbonIcons.arrowRight),
+              onPressed: () => openMemoryScreen(scoped, null),
+            ),
+          ),
+          _SettingToggle(
+            title: _kTerminalCopyTitle,
+            caption: _kTerminalCopyCaption,
+            value: settings.terminalProgramCopies,
+            onChanged: (v) => _run(
+              'set terminal program copies',
+              () => service.setTerminalProgramCopies(v),
+            ),
+          ),
+          _SettingToggle(
+            title: _kTelemetryTitle,
+            caption: _kTelemetryCaption,
+            value: settings.telemetryEnabled,
+            onChanged: (v) => _run(
+              'set telemetry',
+              () => service.setTelemetryEnabled(v),
+            ),
+          ),
+        ],
+      ),
+      // Everything here acts on an account, so with none there is nothing
+      // to show — not even a header over an empty block.
+      if (signedIn)
+        _Section(
+          section: SettingsSection.account,
+          keywords:
+              '$_kPasswordLink $_kPasswordHelper $_kDeleteAccountButton '
+              '$_kDeleteAccountHelper',
+          children: [
+            _FieldGroup(
+              helper: _kPasswordHelper,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: CarbonLink(
+                  label: _kPasswordLink,
+                  icon: const CarbonIcon(CarbonIcons.launch),
+                  onPressed: () => _run(
+                    'open account page',
+                    () => openAccountInBrowser(ref.container),
+                  ),
+                ),
               ),
-          ];
-          return ColoredBox(
-            color: t.colors.background,
-            child: Column(
+            ),
+            _FieldGroup(
+              helper: _kDeleteAccountHelper,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: CarbonButton(
+                  label: _kDeleteAccountButton,
+                  kind: CarbonButtonKind.dangerTertiary,
+                  onPressed: () => _run('delete account', _deleteAccount),
+                ),
+              ),
+            ),
+          ],
+        ),
+    ];
+  }
+
+  Widget _buildPage(BuildContext scoped, List<_Section> sections) {
+    final t = CarbonTheme.of(scoped);
+    return ColoredBox(
+      color: t.colors.background,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _SettingsHeader(
+            onClose: widget.onClose ?? () => Navigator.of(scoped).pop(),
+          ),
+          Expanded(
+            child: _scrollingContent(
+              sections,
+              padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Not a ListView: scroll-to-section resolves its target through the
+  // section's key context, and a lazy sliver has built no element for a
+  // section below the fold — null exactly for the sections a link is most
+  // useful for. A handful of cheap blocks is affordable eagerly.
+  Widget _scrollingContent(
+    List<_Section> sections, {
+    required EdgeInsets padding,
+  }) => SingleChildScrollView(
+    controller: _contentController,
+    padding: padding,
+    child: Align(
+      alignment: AlignmentDirectional.topStart,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: _kSettingsMaxWidth),
+        child: CarbonForm(children: sections),
+      ),
+    ),
+  );
+
+  Widget _buildDialogBody(BuildContext scoped, List<_Section> sections) {
+    final t = CarbonTheme.of(scoped);
+    final query = _query.trim().toLowerCase();
+    final shown = [
+      for (final section in sections)
+        if (section.matches(query)) section,
+    ];
+    _builtSections = [for (final section in sections) section.section];
+    _shownSections = [for (final section in shown) section.section];
+    // CarbonModal scrolls its body, so a child that fills the dialog needs a
+    // height of its own; the floor lets a very short window fall back to that
+    // outer scroll instead of overflowing.
+    final height = (MediaQuery.sizeOf(scoped).height - _kDialogChromeHeight)
+        .clamp(_kDialogMinBodyHeight, _kDialogMaxBodyHeight)
+        .toDouble();
+    return SizedBox(
+      height: height,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CarbonSearch(
+            controller: _searchController,
+            placeholder: 'Search settings',
+            semanticLabel: 'Search settings',
+            autofocus: true,
+            onChanged: _setQuery,
+          ),
+          const SizedBox(height: CarbonSpacing.spacing05),
+          Expanded(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _SettingsHeader(
-                  onClose:
-                      widget.onClose ?? () => Navigator.of(scoped).pop(),
-                ),
-                Expanded(
-                  // Not a ListView: scroll-to-section resolves its target
-                  // through the section's key context, and a lazy sliver has
-                  // built no element for a section below the fold — null
-                  // exactly for the sections a link is most useful for. A
-                  // handful of cheap blocks is affordable eagerly.
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-                    child: Align(
-                      alignment: AlignmentDirectional.topStart,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: _kSettingsMaxWidth,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (var i = 0; i < sections.length; i++) ...[
-                              if (i > 0)
-                                const SizedBox(height: CarbonSpacing.spacing07),
-                              sections[i],
-                            ],
-                          ],
+                // Each pane is its own traversal group so Tab runs search, then
+                // the whole list, then the content, rather than interleaving
+                // the two by position.
+                SizedBox(
+                  width: _kSectionListWidth,
+                  child: FocusTraversalGroup(
+                    child: Semantics(
+                      container: true,
+                      role: SemanticsRole.navigation,
+                      label: 'Settings sections',
+                      // CarbonSideNav itself paints the background token,
+                      // which would show as a darker well on the modal's layer.
+                      child: CarbonSideNavScope(
+                        child: SingleChildScrollView(
+                          child: ValueListenableBuilder(
+                            valueListenable: _current,
+                            builder: (context, chosen, _) {
+                              final current = _shownSections.contains(chosen)
+                                  ? chosen
+                                  : _shownSections.firstOrNull;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  for (final section in _shownSections)
+                                    CarbonSideNavLink(
+                                      label: section.title,
+                                      large: true,
+                                      current: section == current,
+                                      onPressed: () =>
+                                          _scrollToSection(section),
+                                    ),
+                                ],
+                              );
+                            },
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
+                SizedBox(
+                  width: CarbonBorders.hairline,
+                  child: ColoredBox(color: t.borderSubtle(1)),
+                ),
+                Expanded(
+                  child: shown.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                            start: CarbonSpacing.spacing05,
+                          ),
+                          child: Text(
+                            'No settings match "${_query.trim()}".',
+                            style: t.typography.body.copyWith(
+                              color: t.colors.textSecondary,
+                            ),
+                          ),
+                        )
+                      : FocusTraversalGroup(
+                          child: _scrollingContent(
+                            shown,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: CarbonSpacing.spacing05,
+                            ),
+                          ),
+                        ),
+                ),
               ],
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
@@ -557,12 +826,29 @@ class _SettingsHeader extends StatelessWidget {
 /// pass one. The key sits on this outermost widget, which is what a scroll to
 /// the section measures.
 class _Section extends StatelessWidget {
-  _Section({required this.section, this.description, required this.children})
-    : super(key: settingsSectionKey(section));
+  _Section({
+    required this.section,
+    this.description,
+    required this.keywords,
+    required this.children,
+  }) : super(key: settingsSectionKey(section));
 
   final SettingsSection section;
   final String? description;
+
+  /// The text the section shows beyond its title and [description], which
+  /// the dialog's search matches. Declared beside the section rather than
+  /// read off the built widgets, so a search never depends on what is laid
+  /// out.
+  final String keywords;
   final List<Widget> children;
+
+  /// Whether this section answers [query], already trimmed and lower-cased.
+  bool matches(String query) =>
+      query.isEmpty ||
+      '${section.title} ${description ?? ''} $keywords'.toLowerCase().contains(
+        query,
+      );
 
   @override
   Widget build(BuildContext context) => CarbonFormSection(
@@ -637,29 +923,52 @@ class _SettingToggle extends StatelessWidget {
   );
 }
 
-/// The three colours that characterise a preset, side by side.
-class _PreviewStrip extends StatelessWidget {
-  const _PreviewStrip(this.colors);
+/// A theme's background, first layer and accent side by side; for System,
+/// White's and Gray 100's.
+class _ThemePreview extends StatelessWidget {
+  const _ThemePreview({required this.theme, required this.accent});
 
-  final AbColors colors;
+  final AbAppTheme theme;
+  final AbAccent accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final light = carbonColorsFor(theme.schemeUnder(Brightness.light), accent);
+    final dark = carbonColorsFor(theme.schemeUnder(Brightness.dark), accent);
+    if (light == dark) {
+      return _Swatches([light.background, light.layer01, light.interactive]);
+    }
+    return _Swatches([
+      light.background,
+      light.interactive,
+      dark.background,
+      dark.interactive,
+    ]);
+  }
+}
+
+/// Solid colour blocks in a row, each ruled so a swatch matching the tile
+/// behind it still shows its edge.
+class _Swatches extends StatelessWidget {
+  const _Swatches(this.colors);
+
+  final List<Color> colors;
 
   @override
   Widget build(BuildContext context) {
     final rule = CarbonTheme.of(context).borderSubtle(1);
-    Widget swatch(Color color) => Expanded(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color,
-          border: Border.all(color: rule),
-        ),
-        child: const SizedBox(height: CarbonSpacing.spacing05),
-      ),
-    );
     return Row(
       children: [
-        swatch(colors.bgSurface),
-        swatch(colors.accent),
-        swatch(colors.signalMut),
+        for (final color in colors)
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: color,
+                border: Border.all(color: rule),
+              ),
+              child: const SizedBox(height: CarbonSpacing.spacing05),
+            ),
+          ),
       ],
     );
   }

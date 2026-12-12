@@ -459,6 +459,38 @@ test("core.tunnelStreams.admit refuses NOT_ALLOWED while mobile access is off, a
   expect(admitted.ok).toBe(true);
 });
 
+// An rpc stream carries its request straight to `core.rpcStreams.handle`, past
+// the bus inbound handler, so the switch has to hold there as well.
+test("core.rpcStreams.handle answers nothing while mobile access is off, and answers once it is on", async () => {
+  const folder = tempFolder();
+  let mobileAccess = false;
+
+  core = await buildAgentCore({
+    folder,
+    mode: "remote",
+    identity: { deviceId: "agent-dev", deviceName: "agent-dev", createdAt: new Date().toISOString() },
+    remoteAccessEnabled: () => mobileAccess,
+  });
+
+  const bus = new MessageBus();
+  const sent: AbMessage[] = [];
+  bus.subscribe({ deliver: (m) => sent.push(m) });
+  core.attachTransport(bus);
+  core.setPeerSessionProvider(() => session("phone-pubkey-rpc-base64"));
+
+  core.onHandshakeComplete();
+  await waitForServices(sent);
+
+  const ping = (requestId: string) =>
+    createMessage("request", { requestId, method: "stream.ping", params: {} });
+
+  expect(await core.rpcStreams.handle("app-dev#machine-dev", ping("off"))).toBeNull();
+
+  mobileAccess = true;
+  expect(await core.rpcStreams.handle("app-dev#machine-dev", ping("on")))
+    .toMatchObject({ type: "response", requestId: "on", ok: true, result: {} });
+});
+
 async function gitIn(folder: string, args: string[]): Promise<void> {
   const proc = Bun.spawn(["git", ...args], { cwd: folder, stdout: "ignore", stderr: "pipe" });
   const code = await proc.exited;

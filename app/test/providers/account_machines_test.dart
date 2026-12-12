@@ -271,4 +271,37 @@ void main() {
       expect(sub.read(), isTrue);
     });
   });
+
+  group('localMachineNameProvider', () {
+    test('names this computer by its machine name, never the account', () async {
+      final c = _container(
+        own: 'me',
+        accounts: [
+          _account('me', 'someone@example.com', machine: 'studio-pc'),
+          _account('other', 'other', machine: 'build-box'),
+        ],
+      );
+      await _settled(c);
+      expect(c.read(localMachineNameProvider), 'studio-pc');
+    });
+
+    test('is null when the inventory does not list this computer', () async {
+      final c = _container(
+        own: 'me',
+        accounts: [_account('other', 'other', machine: 'build-box')],
+      );
+      await _settled(c);
+      expect(c.read(localMachineNameProvider), isNull);
+    });
+
+    test('is null in the demo', () async {
+      final c = _container(
+        own: 'me',
+        accounts: [_account('me', 'me', machine: 'studio-pc')],
+      );
+      await _settled(c);
+      c.read(demoModeProvider.notifier).set(true);
+      expect(c.read(localMachineNameProvider), isNull);
+    });
+  });
 }

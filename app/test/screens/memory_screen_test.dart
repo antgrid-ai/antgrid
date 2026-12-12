@@ -9,7 +9,10 @@ import 'package:antgrid/providers/agent_catalog.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/screens/memory_screen.dart';
+import 'package:antgrid/widgets/memory/memory_detail_pane.dart';
 import 'package:antgrid/widgets/memory/memory_edit_form.dart';
+import 'package:antgrid/widgets/memory/memory_list.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -200,8 +203,13 @@ Future<void> mount(
   await tester.pumpAndSettle();
 }
 
-// The wide switcher and the compact tag both show this label as written.
-Finder get earlierVersions => find.text('Earlier versions');
+/// Picks Earlier versions from the wide toolbar's Show field.
+Future<void> showEarlierVersions(WidgetTester tester) async {
+  await tester.tap(find.bySemanticsLabel('Show: Current, change'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Earlier versions').last);
+  await tester.pumpAndSettle();
+}
 
 // byTooltip matches Material tooltips only; Carbon buttons carry their name
 // as a semantic label.
@@ -302,7 +310,13 @@ void main() {
       final fake = Fake();
       await mount(tester, fake);
       expect(find.text('3 memories'), findsOneWidget);
-      expect(find.text('antgrid  ·  Claude Code  ·  2d ago'), findsNWidgets(3));
+      expect(find.text('antgrid · 2d'), findsNWidgets(3));
+      // A 1280 window leaves the pane wider than the reading column, so the
+      // column sits exactly at its cap of about 75 characters.
+      expect(
+        tester.getSize(find.byType(MemoryDetailPane)).width,
+        moreOrLessEquals(CarbonSpacing.spacing06 * 25, epsilon: 0.5),
+      );
       expect(find.text('Applies when'), findsOneWidget);
       expect(fake.ops('get').single['id'], 'm1');
       expect(find.text('Saving on'), findsOneWidget);
@@ -311,6 +325,30 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.ops('get').map((c) => c['id']), contains('m2'));
       expect(find.text('Applies when'), findsOneWidget);
+    });
+
+    testWidgets('a labelled Show field switches the list to earlier versions', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      useWide(tester);
+      final fake = Fake();
+      await mount(tester, fake);
+      expect(find.byType(CarbonContentSwitcher<MemoryVersions>), findsNothing);
+      expect(find.text('Show'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Show')).dy,
+        moreOrLessEquals(tester.getTopLeft(find.text('Kind')).dy, epsilon: 4),
+      );
+      expect(fake.ops('list').last['versions'], 'current');
+
+      await showEarlierVersions(tester);
+      expect(fake.ops('list').last['versions'], 'earlier');
+      expect(
+        find.bySemanticsLabel('Show: Earlier versions, change'),
+        findsOneWidget,
+      );
+      semantics.dispose();
     });
 
     testWidgets('search as you type sends the debounced query', (tester) async {
@@ -343,8 +381,7 @@ void main() {
       await mount(tester, fake, projectId: 'p1', viaOpen: true);
       expect(fake.ops('list').first['project_id'], 'p1');
 
-      await tester.tap(earlierVersions);
-      await tester.pumpAndSettle();
+      await showEarlierVersions(tester);
       expect(fake.ops('list').last['versions'], 'earlier');
       expect(fake.ops('list').last['project_id'], 'p1');
 
@@ -408,8 +445,7 @@ void main() {
       final fake = Fake()
         ..hook = (r) => r['op'] == 'search' ? pageJson(const []) : null;
       await mount(tester, fake, projectId: 'p1');
-      await tester.tap(earlierVersions);
-      await tester.pumpAndSettle();
+      await showEarlierVersions(tester);
       await tester.enterText(searchInput, 'cmake');
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle();
@@ -790,6 +826,117 @@ void main() {
       await tester.pumpAndSettle();
       expect(fake.ops('get').map((c) => c['id']), isNot(contains('m2')));
       expect(tester.widget<EditableText>(searchInput).focusNode.hasFocus, true);
+    });
+
+    Finder detailSelection() => find.descendant(
+      of: find.byType(MemoryDetailPane),
+      matching: find.byType(SelectableRegion),
+    );
+
+    bool selectionFocused(WidgetTester tester) =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorStateOfType<SelectableRegionState>() ==
+        tester.state<SelectableRegionState>(detailSelection());
+
+    // The search field is focused first because a remount hands a removed
+    // node's focus to whatever held it before: without the screen taking it
+    // back, the arrows would land in the search field.
+    Future<void> selectInBody(WidgetTester tester) async {
+      await tester.tap(searchInput);
+      await tester.pumpAndSettle();
+      final body = tester.getRect(detailSelection());
+      final drag = await tester.startGesture(
+        body.topLeft,
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveTo(body.center);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(selectionFocused(tester), true);
+    }
+
+    Future<void> pressDown(WidgetTester tester) async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('Shift+ArrowDown in a body selection keeps the memory', (
+      tester,
+    ) async {
+      useWide(tester);
+      final fake = Fake();
+      await mount(tester, fake);
+      await selectInBody(tester);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(fake.ops('get').map((c) => c['id']), isNot(contains('m2')));
+      expect(selectionFocused(tester), true);
+    });
+
+    testWidgets('a plain arrow steps the list from a body selection', (
+      tester,
+    ) async {
+      useWide(tester);
+      final fake = Fake();
+      await mount(tester, fake);
+      await selectInBody(tester);
+
+      await pressDown(tester);
+      expect(fake.ops('get').last['id'], 'm2');
+      // The step remounted the pane the focused selection lived in.
+      await pressDown(tester);
+      expect(fake.ops('get').last['id'], 'm3');
+    });
+
+    testWidgets('a row click takes the arrows back from a body selection', (
+      tester,
+    ) async {
+      useWide(tester);
+      final fake = Fake();
+      await mount(tester, fake);
+      await selectInBody(tester);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MemoryListRow),
+          matching: find.text('Content of m2'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(fake.ops('get').last['id'], 'm2');
+      await pressDown(tester);
+      expect(fake.ops('get').last['id'], 'm3');
+    });
+
+    testWidgets('a modified arrow does not step through the list', (
+      tester,
+    ) async {
+      useWide(tester);
+      final fake = Fake();
+      await mount(tester, fake);
+      for (final modifier in [
+        LogicalKeyboardKey.shiftLeft,
+        LogicalKeyboardKey.controlLeft,
+        LogicalKeyboardKey.altLeft,
+        LogicalKeyboardKey.metaLeft,
+      ]) {
+        await tester.sendKeyDownEvent(modifier);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.sendKeyUpEvent(modifier);
+        await tester.pumpAndSettle();
+        expect(
+          fake.ops('get').map((c) => c['id']),
+          isNot(contains('m2')),
+          reason: '$modifier+ArrowDown',
+        );
+      }
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(fake.ops('get').last['id'], 'm2');
     });
   });
 

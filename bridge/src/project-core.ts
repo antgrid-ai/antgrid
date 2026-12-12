@@ -73,6 +73,8 @@ export interface PromotionHandle {
   firstRegister: Promise<void>;
 }
 
+const ATTENTION_TEXT_MAX = 280;
+
 function sameStatuses(a: ReadonlyMap<string, WorkStatus>, b: ReadonlyMap<string, WorkStatus>): boolean {
   if (a.size !== b.size) return false;
   for (const [id, s] of a) if (b.get(id) !== s) return false;
@@ -115,6 +117,11 @@ export class ProjectCore {
    *  {@link shutdown}. */
   private expireInterval: ReturnType<typeof setInterval> | null = null;
   private readonly provisionalTimers = new Set<ReturnType<typeof setTimeout>>();
+  private _attention = new Map<string, { message?: string; since: number }>();
+  /** Latest blocking text seen per session, held until the session's status
+   *  says it is actually blocked (the frame can land in the same fold that
+   *  flips the status) and dropped once it is not. */
+  private readonly _attentionText = new Map<string, string>();
   private _onWorkStatusChange: (() => void) | null = null;
   private _onSessionsChange: (() => void) | null = null;
   /** Identity signature (id/name/archived, sorted) of the last `session:updated`
@@ -160,6 +167,17 @@ export class ProjectCore {
     return Object.fromEntries(this._work.sessionStatuses);
   }
 
+  /** What each session reading attention/error is waiting on, for the advert's
+   *  "needs you" line. Same presence rule as {@link sessionWorkStatuses}: `{}`
+   *  when none, so a warm core is distinguishable from a cold one. Lives here
+   *  rather than in the pure work-status reduction because the text comes from
+   *  frames the reduction deliberately ignores. */
+  get sessionAttention(): Record<string, { message?: string; since: number }> {
+    const out: Record<string, { message?: string; since: number }> = {};
+    for (const [id, a] of this._attention) out[id] = a.message === undefined ? { since: a.since } : { since: a.since, message: a.message };
+    return out;
+  }
+
   /** {@link sessionWorkStatuses} restricted to sessions a main-checkout branch
    *  switch would actually disturb. An isolated session works in its own
    *  worktree, so counting it would block a switch it cannot be affected by.
@@ -189,13 +207,14 @@ export class ProjectCore {
 
   /** Diff an observed `session:updated` against {@link _sessionsSignature},
    *  firing {@link onSessionsChange} only when the session set's identity
-   *  actually moved. `workStatus`/`agentSessionResumable`/etc. are deliberately
+   *  actually moved — including user recency (`lastUserAt`), which reorders the
+   *  list. `workStatus`/`agentSessionResumable`/etc. are deliberately
    *  excluded from the signature — those churn on ordinary turn boundaries via
    *  {@link SessionManager.refreshWorkStatus}, which re-emits the exact same
    *  `session:updated` message type with an unchanged list. */
   private observeSessionsIdentity(sessions: readonly SessionEntry[]): void {
     const signature = sessions
-      .map((s) => JSON.stringify([s.id, s.name, s.archived]))
+      .map((s) => JSON.stringify([s.id, s.name, s.archived, s.lastUserAt]))
       .sort()
       .join(",");
     const prev = this._sessionsSignature;
@@ -232,6 +251,7 @@ export class ProjectCore {
       }
     }
     this._work = next;
+    const attentionChanged = this.syncAttention();
     for (const sessionId of opened) this.deliveries?.confirm(sessionId);
     for (const sessionId of released) {
       // An agent with no per-session turn reporting closes the UNATTRIBUTED_TURN
@@ -242,7 +262,7 @@ export class ProjectCore {
       if (sessionId === UNATTRIBUTED_TURN) this.deliveries?.drainAll();
       else this.deliveries?.drain(sessionId);
     }
-    if (changed) this._onWorkStatusChange?.();
+    if (changed || attentionChanged) this._onWorkStatusChange?.();
     // The advert is not the only consumer: `session:updated` stamps each entry's
     // status from this same reduction, and the session list is otherwise only
     // re-emitted when the sessions themselves change. Gated on the per-session
@@ -254,6 +274,7 @@ export class ProjectCore {
    *  throw — the bus lets subscriber throws propagate, and this rides the same
    *  publish() as the live native-stream subscriber (reduceWorkStatus is pure/total). */
   private observeWorkStatus(msg: AbMessage): void {
+    this.recordAttentionText(msg);
     const next = reduceWorkStatus(this._work, msg);
     // Redundant = the notification told us nothing new (exact repeat on the same
     // session, or the awaiting_input-after-task_complete stale nudge). Keyed on
@@ -265,6 +286,56 @@ export class ProjectCore {
     this._lastNotificationRedundant = msg.type === "notification:push"
       && next.notifications === this._work.notifications;
     this.commitWork(next);
+    // A reduction that returned the same state object skips commitWork's own
+    // sync, yet a repeat notification on a session already blocked can carry
+    // new text the advert must show.
+    if (this.syncAttention()) this._onWorkStatusChange?.();
+  }
+
+  /** Remember the text a blocking frame carries, normalised and capped. Never
+   *  throws: it runs inside the bus publish alongside the live subscribers. */
+  private recordAttentionText(msg: AbMessage): void {
+    const sessionId = (msg as { sessionId?: unknown }).sessionId;
+    if (typeof sessionId !== "string") return;
+    let raw: unknown;
+    switch (msg.type) {
+      case "notification:push": raw = msg.message; break;
+      case "agent:permission-request": raw = msg.reason ? `${msg.title}: ${msg.reason}` : msg.title; break;
+      case "agent:question": raw = msg.prompt; break;
+      case "agent:error": raw = msg.error?.message; break;
+      default: return;
+    }
+    if (typeof raw !== "string") return;
+    const text = raw.replace(/\s+/g, " ").trim().slice(0, ATTENTION_TEXT_MAX);
+    if (text) this._attentionText.set(sessionId, text);
+  }
+
+  /** Rebuild {@link _attention} from the committed per-session statuses and the
+   *  recorded text. `since` survives while a session stays blocked and is lost
+   *  the moment it leaves. Returns whether the map changed by value. */
+  private syncAttention(): boolean {
+    const next = new Map<string, { message?: string; since: number }>();
+    for (const [id, status] of this._work.sessionStatuses) {
+      if (status !== "attention" && status !== "error") {
+        this._attentionText.delete(id);
+        continue;
+      }
+      const message = this._attentionText.get(id);
+      const since = this._attention.get(id)?.since ?? Date.now();
+      next.set(id, message === undefined ? { since } : { since, message });
+    }
+    for (const id of [...this._attentionText.keys()]) {
+      if (!this._work.sessionStatuses.has(id)) this._attentionText.delete(id);
+    }
+    let changed = next.size !== this._attention.size;
+    if (!changed) {
+      for (const [id, a] of next) {
+        const was = this._attention.get(id);
+        if (!was || was.since !== a.since || was.message !== a.message) { changed = true; break; }
+      }
+    }
+    this._attention = next;
+    return changed;
   }
 
   /** A turn-start hook fired (user submitted a prompt), or the user answered
@@ -520,6 +591,9 @@ export class ProjectCore {
       ...(this.deps.schedulerForAgent ? { schedulerForAgent: this.deps.schedulerForAgent } : {}),
       ...(this.deps.memoryForAgent ? { memoryForAgent: this.deps.memoryForAgent } : {}),
       ...(this.deps.memoryForApp ? { memoryForApp: this.deps.memoryForApp } : {}),
+      // Dropped here, each core would make its own scheduler: no shared
+      // concurrency cap, and two cores on one repository fetching it twice.
+      ...(this.deps.gitScheduler ? { gitScheduler: this.deps.gitScheduler } : {}),
       queueBusLine: (line: Omit<QueuedLine, "queuedAt">) => this.deliveries?.queue(line),
       forgetBusLines: (sessionId: string) => this.deliveries?.forget(sessionId),
       relayUrl: this.deps.relayUrl,
@@ -705,6 +779,7 @@ export class ProjectCore {
       onPeerStreamClosed: (peerId) => this.noteClientGone(peerId),
       tunnels: core.tunnelStreams,
       uploads: core.uploadStreams,
+      rpc: core.rpcStreams,
     });
 
     // Mark this connection as REMOTE for the core's mobile-access gate, and let

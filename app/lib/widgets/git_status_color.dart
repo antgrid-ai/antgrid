@@ -5,6 +5,9 @@ import 'package:flutter/widgets.dart';
 // Yellow 60 clears AA there.
 const Color _modifiedOnLight = Color(0xFF8E6A00);
 
+// supportSuccess is 3.35:1 on White; Green 60 clears AA.
+const Color _addedOnLight = Color(0xFF198038);
+
 bool _isLight(CarbonColors colors) => colors.background.computeLuminance() > 0.5;
 
 /// Maps a git status letter (M/A/D/R/U/!) to its Carbon role colour.
@@ -16,10 +19,10 @@ bool _isLight(CarbonColors colors) => colors.background.computeLuminance() > 0.5
 Color gitStatusColor(CarbonColors colors, String status) {
   return switch (status) {
     'M' => _isLight(colors) ? _modifiedOnLight : colors.supportWarning,
-    'A' => colors.supportSuccess,
+    'A' => _isLight(colors) ? _addedOnLight : colors.supportSuccess,
     'D' => colors.supportError,
     'R' => colors.supportInfo,
-    'U' => colors.supportInfo,
+    'U' => _isLight(colors) ? _addedOnLight : colors.supportSuccess,
     '!' => colors.supportCautionMajor,
     _ => colors.iconSecondary,
   };

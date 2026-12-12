@@ -3,15 +3,19 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart'
 import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../demo/demo_identity.dart';
 import '../design/app_toast.dart';
+import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/recent_session_row.dart';
 import '../services/account_agents_api.dart';
 import '../services/control_plane_client.dart';
 import '../services/session_delete_policy.dart';
+import '../services/pending_reply.dart' show NotConnectedException;
 import '../services/sessions_service.dart' show SessionOperationException;
 import '../util/detached.dart';
+import '../utils/platform_utils.dart' show isMobilePlatform;
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
 import '../project/project_session_registry.dart';
@@ -22,12 +26,14 @@ import 'chat_composer_drafts.dart';
 import 'control_plane.dart';
 import 'demo_mode.dart';
 import 'device_provisioning.dart';
+import 'machine_directory.dart' show scopedMachineIdsProvider;
 import 'projects.dart';
 import 'recent_agents.dart';
 import 'sessions.dart';
 import 'session_workspace_state.dart';
 import 'ui_attention_providers.dart';
 import 'agent_transport.dart';
+import 'open_target_session.dart' show focusSessionInFocusedProject;
 
 /// Human-readable project labels for the Recent list, keyed by
 /// `"<machineUuid>.<projectId>"`. Seeded from the persisted cache (survives
@@ -359,6 +365,14 @@ Future<void> openRecentSession(
   ProviderContainer ref,
   RecentSessionRow row,
 ) async {
+  // The only consumer of the queued id is the workspace's project-switch
+  // bootstrap, which never runs when the project is already focused; seeding
+  // there would leave the id stuck and the tap inert.
+  if (ref.read(selectedRegistrationIdProvider) == row.origin.registrationId) {
+    if (!focusSessionInFocusedProject(ref, row.session.id)) return;
+    _showSessionInWorkspace(ref, row.session.id);
+    return;
+  }
   // Seed the desired active session BEFORE activation; clear it if the switch
   // fails — whether it returns false OR throws (cold-remote pairing/promotion
   // can throw) — so it cannot leak into a future unrelated project open.
@@ -386,8 +400,12 @@ Future<void> openRecentSession(
     }
     return;
   }
-  // Mirror session_row.dart's `_showFocusedSessionSurface`: workspace surface
-  // and the precise nav entry. The New Session draft survives this navigation.
+  _showSessionInWorkspace(ref, row.session.id);
+}
+
+/// Mirrors session_row.dart's `_showFocusedSessionSurface`: workspace surface
+/// and the precise nav entry. The New Session draft survives this navigation.
+void _showSessionInWorkspace(ProviderContainer ref, String sessionId) {
   ref.read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.workspace);
   ref
       .read(navControllerProvider.notifier)
@@ -395,7 +413,7 @@ Future<void> openRecentSession(
         NavLocation(
           target: ref.read(selectedTargetProvider),
           surface: WorkbenchSurface.workspace,
-          sessionId: row.session.id,
+          sessionId: sessionId,
         ),
       );
 }
@@ -445,11 +463,18 @@ const _kTransportRpcCodes = {
 /// refusal is raised as [SessionOperationException] on BOTH paths rather than
 /// collapsed to [RecentSessionDeleteOutcome.failed]: the refusal is what tells
 /// the caller which second question to ask, and the enum has no room for it.
+///
+/// [idempotencyKey] lets the bridge answer a repeat from the first attempt
+/// instead of running it again: a caller that may retry an
+/// [RecentSessionDeleteOutcome.outcomeUnknown] delete mints the key itself and
+/// passes the same one to every attempt. Without one each call gets a fresh
+/// key.
 Future<RecentSessionDeleteOutcome> deleteRecentSession(
   ProviderContainer ref,
   RecentSessionRow row, {
   bool? force,
   bool? deleteBranch,
+  String? idempotencyKey,
 }) async {
   final o = row.origin;
   final store = ref.read(cachedSessionsStoreProvider);
@@ -469,6 +494,7 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
         row.session.id,
         force: force,
         deleteBranch: deleteBranch,
+        requestId: idempotencyKey,
       );
       // Only a CONFIRMED removal drops the draft. An outcome-unknown
       // delete can still fail at the bridge, and a draft discarded for a
@@ -485,6 +511,10 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
       };
     } on SessionOperationException {
       rethrow;
+    } on NotConnectedException {
+      // Never sent: the same answer as a remote machine that could not be
+      // reached, not a failure of the delete.
+      return RecentSessionDeleteOutcome.offline;
     } catch (_) {
       return RecentSessionDeleteOutcome.failed;
     }
@@ -501,6 +531,7 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
       row.session.id,
       force: force,
       deleteBranch: deleteBranch,
+      idempotencyKey: idempotencyKey ?? const Uuid().v4(),
     );
   } on RpcException catch (e) {
     // Transport failures carry no bridge code and their message is a developer
@@ -521,8 +552,9 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
     return RecentSessionDeleteOutcome.offline;
   }
   if (result.outcome == RemoteCommandOutcome.outcomeUnknown) {
-    // Reconcile through a fresh read. The mutation itself is never replayed:
-    // only the bridge's authoritative session list may decide whether the row
+    // Reconcile through a fresh read. The mutation is never replayed here — only
+    // a Retry the user presses, under the same key, repeats it — and only the
+    // bridge's authoritative session list may decide whether the row
     // disappears.
     _repeekRemoteSessions(ref, o.machineUuid!, o.projectId, o.registrationId);
     return RecentSessionDeleteOutcome.outcomeUnknown;
@@ -601,7 +633,7 @@ Future<void> refreshRecentSessions(WidgetRef ref) async {
 
 /// The New Session canvas's pull-to-refresh: the ONLY place that dials the
 /// relay for machines behind cached rows. Landing there shows the cache as-is
-/// (no auto-connect — see [RecentSessionsTab]); the user explicitly asks to
+/// (no auto-connect — see [MobileHome]); the user explicitly asks to
 /// connect and sync by pulling down.
 ///
 /// Connects every distinct remote machine represented in the current cache
@@ -630,6 +662,11 @@ Future<void> pullToRefreshRecentSessions(
     ...extraMachineUuids,
     for (final r in rows)
       if (!r.origin.isLocal) r.origin.machineUuid!,
+    // The phone home lists every in-scope machine's projects, and a machine
+    // with no cached row yet would otherwise never be refreshed.
+    if (isMobilePlatform)
+      for (final id in ref.read(scopedMachineIdsProvider))
+        if (id != kLocalMachineKey) id,
   };
   final refreshRef = RefreshRef.of(ref);
   await refreshMachineInventoryAndControlPlanes(refreshRef, uuids);

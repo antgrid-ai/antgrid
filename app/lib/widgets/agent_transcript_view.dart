@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart'
     show SelectionArea, SelectableRegionState;
 import 'package:flutter/rendering.dart';
@@ -10,13 +8,16 @@ import 'package:collection/collection.dart';
 
 import '../design/ab_carbon.dart';
 import '../models/agent_event.dart';
+import '../models/fetch_status.dart';
 import '../models/workspace_view.dart';
+import '../providers/link_status.dart';
 import '../providers/providers.dart';
 import '../providers/sessions.dart';
 import '../providers/visible_surface.dart';
 import '../services/agent_session_service.dart';
 import '../services/attach_hydration.dart';
 import '../util/ab_log.dart';
+import '../util/detached.dart';
 import 'carbon_confirm.dart';
 import 'carbon_empty_state.dart';
 import 'transcript/background_tasks_strip.dart';
@@ -71,6 +72,14 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   bool _following = true;
   bool _newSinceScroll = false;
   int _lastRowCount = 0;
+
+  // Set when a "Load earlier" tap starts, so the rows that land above the
+  // viewport do not move what the user is reading. See [_settleEarlierAnchor].
+  _EarlierAnchor? _earlierAnchor;
+
+  // Set when a reload replaces the rows under a reader who has scrolled away
+  // from the bottom. See [_captureReloadAnchor].
+  _ReloadAnchor? _reloadAnchor;
 
   // The service the transcript hydrator was registered on, pinned so dispose can
   // deregister the exact instance without ref.watch (illegal there). See
@@ -202,11 +211,184 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     fileService.selectFile(path);
   }
 
+  void _loadEarlier() {
+    final svc = _service();
+    if (svc == null) return;
+    if (_scroll.hasClients) {
+      final p = _scroll.position;
+      // The oldest row is the one just under the header the user tapped, so it
+      // is built and on screen to measure.
+      final firstKey = _cachedRows?.firstOrNull?.rowKey;
+      _earlierAnchor = _EarlierAnchor(
+        distFromBottom: p.maxScrollExtent - p.pixels,
+        rowCount: _lastRowCount,
+        rowKey: firstKey,
+        rowTop: firstKey == null ? null : _rowTop(firstKey),
+      );
+    }
+    if (_following) setState(() => _following = false);
+    detached(
+      'AgentTranscript',
+      'load earlier',
+      () => svc.loadEarlier(widget.sessionId),
+    );
+  }
+
+  /// Global top of the built row keyed [rowKey], or null when it is not built.
+  double? _rowTop(String rowKey) => _builtRowTops({rowKey})[rowKey];
+
+  /// Global tops of the built rows among [rowKeys], in list order.
+  Map<String, double> _builtRowTops(Set<String> rowKeys) {
+    final tops = <String, double>{};
+    void visit(Element e) {
+      if (tops.length == rowKeys.length) return;
+      final key = e.widget.key;
+      if (e.widget is KeyedSubtree &&
+          key is ValueKey<String> &&
+          rowKeys.contains(key.value)) {
+        final ro = e.renderObject;
+        if (ro is RenderBox && ro.attached) {
+          tops[key.value] = ro.localToGlobal(Offset.zero).dy;
+        }
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    (context as Element).visitChildren(visit);
+    return tops;
+  }
+
+  // A reload replaces the whole list, and it usually ends later than the one
+  // it replaces: the agent moved on while we were away, so turns drop off the
+  // top and the "Load earlier" header can come and go. The list keeps its
+  // offset, not its content, so the rows the reader was looking at are
+  // remembered here, from the layout still on screen, and put back after.
+  void _captureReloadAnchor(
+    List<TranscriptRow> oldRows,
+    bool oldShowEarlier,
+  ) {
+    if (!_scroll.hasClients) return;
+    final viewport = _scroll.position.context.notificationContext
+        ?.findRenderObject();
+    if (viewport is! RenderBox || !viewport.attached) return;
+    final viewportTop = viewport.localToGlobal(Offset.zero).dy;
+    final tops = _builtRowTops({for (final r in oldRows) r.rowKey});
+    if (tops.isEmpty) return;
+    // The first rows fully on screen first, then anything else built: an
+    // earlier one may be among the turns the reload drops.
+    final candidates = [
+      for (final e in tops.entries)
+        if (e.value >= viewportTop - 0.5) (e.key, e.value),
+      for (final e in tops.entries)
+        if (e.value < viewportTop - 0.5) (e.key, e.value),
+    ];
+    final header = oldShowEarlier ? 1 : 0;
+    _reloadAnchor = _ReloadAnchor(candidates, {
+      for (final (i, r) in oldRows.indexed) r.rowKey: i + header,
+    });
+  }
+
+  // The list only estimates the extent of rows it has not laid out, so a row
+  // pushed out of the built range is first brought near by its index and then
+  // measured; a built one is measured straight away. A few frames at most.
+  void _settleReloadAnchor(List<TranscriptRow> rows, bool showEarlier) {
+    final anchor = _reloadAnchor;
+    if (anchor == null) return;
+    final header = showEarlier ? 1 : 0;
+    final newIndex = {
+      for (final (i, r) in rows.indexed) r.rowKey: i + header,
+    };
+    final itemCount = rows.length + header;
+    var attempts = 0;
+    void settle() {
+      if (!mounted || !identical(_reloadAnchor, anchor)) return;
+      if (!_scroll.hasClients || _following) {
+        _reloadAnchor = null;
+        return;
+      }
+      final survivor = anchor.candidates
+          .where((c) => newIndex.containsKey(c.$1))
+          .firstOrNull;
+      if (survivor == null) {
+        _reloadAnchor = null;
+        return;
+      }
+      final (key, was) = survivor;
+      final p = _scroll.position;
+      final now = _rowTop(key);
+      double target;
+      if (now != null) {
+        if ((now - was).abs() < 0.5) {
+          _reloadAnchor = null;
+          return;
+        }
+        target = p.pixels + now - was;
+      } else {
+        final perItem = (p.maxScrollExtent + p.viewportDimension) / itemCount;
+        target = p.pixels + (newIndex[key]! - anchor.oldIndex[key]!) * perItem;
+      }
+      _scroll.jumpTo(target.clamp(0.0, p.maxScrollExtent));
+      if (++attempts < 4) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => settle());
+      } else {
+        _reloadAnchor = null;
+      }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) => settle());
+  }
+
+  // Keeps what the user was reading where it was once earlier rows have landed
+  // above the viewport. The list only estimates the extent of rows it has not
+  // laid out, so a distance from the bottom is good for getting the old first
+  // row built and no better; the frames after that measure that row itself and
+  // close the remaining gap.
+  void _settleEarlierAnchor(AgentSessionState state, int rowCount) {
+    final anchor = _earlierAnchor;
+    if (anchor == null) return;
+    if (state.loadingEarlier) {
+      anchor.sawLoading = true;
+      return;
+    }
+    final grew = rowCount > anchor.rowCount;
+    if (!grew && !anchor.sawLoading) return;
+    _earlierAnchor = null;
+    if (!grew) return;
+    void restore() {
+      if (!mounted || !_scroll.hasClients) return;
+      final max = _scroll.position.maxScrollExtent;
+      _scroll.jumpTo((max - anchor.distFromBottom).clamp(0.0, max));
+    }
+
+    void refine() {
+      final key = anchor.rowKey;
+      final was = anchor.rowTop;
+      if (!mounted || !_scroll.hasClients || key == null || was == null) return;
+      final now = _rowTop(key);
+      if (now == null || (now - was).abs() < 0.5) return;
+      final p = _scroll.position;
+      _scroll.jumpTo((p.pixels + now - was).clamp(0.0, p.maxScrollExtent));
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      restore();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        refine();
+        WidgetsBinding.instance.addPostFrameCallback((_) => refine());
+      });
+    });
+  }
+
   void _retryHydration() {
     final svc = _service();
     _hydratedOn = svc ?? _hydratedOn;
-    final f = svc?.hydrateIfNeeded(widget.sessionId);
-    if (f != null) unawaited(f);
+    if (svc == null) return;
+    detached(
+      'AgentTranscript',
+      'retry hydration',
+      () => svc.hydrateIfNeeded(widget.sessionId),
+    );
   }
 
   // Confirm the upgrade, then run it in-app via the gated agent:update verb:
@@ -243,6 +425,20 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     }
   }
 
+  // Twice, a frame apart, for the reason [_onComposerResized] gives: the first
+  // jump lands on an estimated extent that the relayout it causes refines. The
+  // second only if nothing has moved the list in between.
+  void _followBottom() {
+    if (!mounted || !_following || !_scroll.hasClients) return;
+    _scroll.jumpTo(_scroll.position.maxScrollExtent);
+    final landed = _scroll.position.pixels;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scroll.hasClients && _scroll.position.pixels == landed) {
+        _stickToBottom();
+      }
+    });
+  }
+
   // The composer resizes on its own (a draft gaining a line, a suggestion panel
   // opening) without this State rebuilding, and the viewport shrinks with it:
   // keeping the newest row in view while following is this jump's whole job.
@@ -273,8 +469,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           ? const CarbonEmptyState.compact(
               heading: 'Could not load this session',
             )
-          : const _BodyLoading();
+          : const _BodyLoading(connectingAware: true);
     } else {
+      final prev = _cachedState;
+      final prevRows = _cachedRows;
       if (!identical(state, _cachedState) ||
           _cachedVersion != _ephemeralVersion ||
           _cachedRows == null) {
@@ -289,23 +487,44 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       }
       final rows = _cachedRows!;
 
+      // What sits above the reader changed: the list was replaced (a reload,
+      // or a pushed history) rather than grown at the bottom. "Load earlier"
+      // has its own anchor. A fetch that finishes is counted too, for rows it
+      // reshaped in place; one that failed changed nothing, and the anchor then
+      // finds every row where it was.
+      final reloaded =
+          !_following &&
+          _earlierAnchor == null &&
+          prev != null &&
+          !identical(prev, state) &&
+          prevRows != null &&
+          prevRows.isNotEmpty &&
+          rows.isNotEmpty &&
+          (prevRows.first.rowKey != rows.first.rowKey ||
+              prev.hasEarlier != state.hasEarlier ||
+              (prev.loading && !state.loading));
+      if (reloaded) _captureReloadAnchor(prevRows, prev.hasEarlier);
+
       // Stick-to-bottom: jump after the frame that laid out any new rows, but
       // only while the user hasn't scrolled away to read earlier history. Only
       // register the callback when following so we don't schedule a closure
       // every build; the inner guard still re-checks in case state changed.
       if (_following) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_following && _scroll.hasClients) {
-            _scroll.jumpTo(_scroll.position.maxScrollExtent);
-          }
-        });
+        WidgetsBinding.instance.addPostFrameCallback((_) => _followBottom());
+      } else if (reloaded) {
+        _settleReloadAnchor(rows, state.hasEarlier);
       }
 
       // Read, not setState: this runs during build, and the pill below reads
       // the same field in this build pass. `_lastRowCount` is the prior
       // build's count, so growth here means new rows arrived while scrolled
       // away.
-      if (!_following && rows.length > _lastRowCount) {
+      // Rows prepended by "Load earlier" are not news, so the anchor claims
+      // them first.
+      final hadAnchor = _earlierAnchor != null;
+      _settleEarlierAnchor(state, rows.length);
+      final prepended = hadAnchor && _earlierAnchor == null;
+      if (!_following && !prepended && rows.length > _lastRowCount) {
         _newSinceScroll = true;
       }
       _lastRowCount = rows.length;
@@ -315,7 +534,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       // that already has rows, and a spinner must never replace history the user
       // is reading. It only ever stands in for an empty body.
       body = rows.isEmpty
-          ? (state.loading
+          ? (state.fetchStatus == FetchStatus.waitingForConnection
+                ? const _BodyLoading(connectingAware: true)
+                : state.loading
                 ? const _BodyLoading()
                 : state.hydrationFailed
                 ? _HydrationRetryRow(onRetry: _retryHydration)
@@ -525,13 +746,18 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           // The menu opens from the list's own context: the toolbar overlay
           // sits above AbCarbonScope.
           contextMenuBuilder: (_, s) => _selectionMenu(scoped, s),
-          child: _listBody(rows, backgroundItemIds),
+          child: _listBody(state, rows, backgroundItemIds),
         );
       },
     );
   }
 
-  Widget _listBody(List<TranscriptRow> rows, Set<String> backgroundItemIds) {
+  Widget _listBody(
+    AgentSessionState state,
+    List<TranscriptRow> rows,
+    Set<String> backgroundItemIds,
+  ) {
+    final showEarlier = state.hasEarlier && rows.isNotEmpty;
     return NotificationListener<UserScrollNotification>(
         onNotification: (notification) {
           if (notification.direction == ScrollDirection.forward) {
@@ -551,8 +777,20 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         child: ListView.builder(
           controller: _scroll,
           padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
-          itemCount: rows.length,
-          itemBuilder: (context, i) {
+          itemCount: rows.length + (showEarlier ? 1 : 0),
+          itemBuilder: (context, index) {
+            if (showEarlier && index == 0) {
+              return SelectionContainer.disabled(
+                child: _LoadEarlierRow(
+                  loading: state.loadingEarlier,
+                  failed: state.earlierFailed,
+                  onLoad: _loadEarlier,
+                ),
+              );
+            }
+            // Rows keep their own index: it feeds selection order and the
+            // row memo, and the header is not one of them.
+            final i = showEarlier ? index - 1 : index;
             final row = rows[i];
             return _rowWidgets.widgetFor(
               row,
@@ -663,13 +901,107 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   };
 }
 
-class _BodyLoading extends StatelessWidget {
-  const _BodyLoading();
+class _EarlierAnchor {
+  _EarlierAnchor({
+    required this.distFromBottom,
+    required this.rowCount,
+    required this.rowKey,
+    required this.rowTop,
+  });
+
+  final double distFromBottom;
+  final int rowCount;
+  final String? rowKey;
+  final double? rowTop;
+  bool sawLoading = false;
+}
+
+class _ReloadAnchor {
+  _ReloadAnchor(this.candidates, this.oldIndex);
+
+  /// Row keys with their global tops before the reload, best first.
+  final List<(String, double)> candidates;
+
+  /// Each old row's list index, the "Load earlier" header counted.
+  final Map<String, int> oldIndex;
+}
+
+class _BodyLoading extends ConsumerWidget {
+  const _BodyLoading({this.connectingAware = false});
+
+  /// Names the link being waited on instead of a bare spinner, but only while
+  /// it is actually coming up: a session that is merely resolving is not
+  /// "connecting", and a machine that is offline or blocked is not either;
+  /// those have their own surfaces.
+  final bool connectingAware;
 
   @override
-  Widget build(BuildContext context) => const Center(
-    child: CarbonInlineLoading(status: CarbonInlineLoadingStatus.active),
-  );
+  Widget build(BuildContext context, WidgetRef ref) {
+    final phase = connectingAware ? ref.watch(focusedLinkPhaseProvider) : null;
+    final label =
+        phase == LinkPhase.connectingMachine ||
+            phase == LinkPhase.startingProject
+        ? ref.watch(focusedConnectingLabelProvider)
+        : null;
+    return Center(
+      child: CarbonInlineLoading(
+        status: CarbonInlineLoadingStatus.active,
+        description: label,
+      ),
+    );
+  }
+}
+
+class _LoadEarlierRow extends StatelessWidget {
+  const _LoadEarlierRow({
+    required this.loading,
+    required this.failed,
+    required this.onLoad,
+  });
+
+  final bool loading;
+  final bool failed;
+  final VoidCallback onLoad;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final Widget child;
+    if (loading) {
+      child = const CarbonInlineLoading(
+        status: CarbonInlineLoadingStatus.active,
+        description: 'Loading earlier messages…',
+      );
+    } else if (failed) {
+      child = Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: CarbonSpacing.spacing03,
+        children: [
+          Text(
+            "Couldn't load earlier messages",
+            style: t.typography.helper.copyWith(color: t.colors.textHelper),
+          ),
+          CarbonButton(
+            label: 'Retry',
+            kind: CarbonButtonKind.tertiary,
+            size: CarbonButtonSize.small,
+            onPressed: onLoad,
+          ),
+        ],
+      );
+    } else {
+      child = CarbonButton(
+        label: 'Load earlier messages',
+        kind: CarbonButtonKind.tertiary,
+        size: CarbonButtonSize.small,
+        onPressed: onLoad,
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
+      child: Center(child: child),
+    );
+  }
 }
 
 class _HydrationRetryRow extends StatelessWidget {

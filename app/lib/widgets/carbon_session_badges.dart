@@ -29,10 +29,10 @@ bool _preparing(SessionCheckoutHealth health, SessionSetup? setup) =>
 String? sessionIsolationSpoken(SessionEntry session, SessionSetup? setup) {
   if (!sessionIsIsolated(session)) return null;
   final health = sessionCheckoutHealth(session.checkoutState);
-  if (_preparing(health, setup)) return 'isolated, preparing its workspace';
+  if (_preparing(health, setup)) return 'own worktree, preparing its workspace';
   return health == SessionCheckoutHealth.unavailable
-      ? 'isolated, workspace unavailable'
-      : 'isolated';
+      ? 'own worktree, workspace unavailable'
+      : 'own worktree';
 }
 
 /// Marks a session that runs somewhere other than the project root. A

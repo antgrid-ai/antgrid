@@ -5,26 +5,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/control_plane.dart';
 import '../../providers/demo_mode.dart';
 import '../../providers/new_session_picker.dart';
-import '../../providers/now_ticker.dart';
+import '../../providers/project_composer.dart';
+import '../../providers/project_index.dart';
 import '../../providers/supervisor_status.dart';
-import '../../util/relative_time.dart';
+import '../../utils/platform_utils.dart';
 import '../ab_status_helpers.dart' show emptyAdvertHint;
-import 'context_picker.dart';
-import 'picker_sources.dart';
+import '../picker_popup.dart';
+import 'where_line_picker.dart';
+
+/// The label [ProjectChip] draws: the project's [name], or the prompt to pick
+/// one when there is none.
+String projectChipLabel(String? name) => name ?? 'Select project…';
 
 /// Project picker for the New Session composer.
 ///
-/// The menu lists the VISIBLE source's projects:
-///   - Local source: local folders, then an "Open folder…" row (delegates to
-///     [onOpenFolder], which runs the OS picker + upsert + select — logic
-///     stays in NewSessionContent).
-///   - Remote source: rows from the machine's live control-plane advert
-///     (buildRemoteProjectRows over controlPlaneStateProvider(uuid)), with a
-///     "Connecting…" row while the advert is loading.
+/// One row per merged project in the machine scope, so a repo that lives on
+/// three machines is one choice; the machine is picked on the Environment chip
+/// beside it. A pick points the composer at the machine the project was last
+/// used on (see [pointComposerAtProject]).
 ///
-/// The advert and the clock are watched only while the menu is open: the
-/// composer is on screen all the time, and watching the advert there would
-/// dial a machine the user has not asked about.
+/// The advert is watched only while the menu is open, and only to explain an
+/// empty list: the composer is on screen all the time, and watching the advert
+/// there would dial a machine the user has not asked about.
 class ProjectChip extends ConsumerStatefulWidget {
   const ProjectChip({
     super.key,
@@ -53,146 +55,126 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
   Widget build(BuildContext context) {
     final target = ref.watch(selectedTargetProjectProvider);
     final valid = ref.watch(newSessionHasValidTargetProvider);
-    final selectedId = target?.id;
-    return ContextPicker(
+    // Hidden in the demo: the folder picker upserts into ProjectStore, which
+    // registers a REAL project (and mints a host device uuid to hold it) from
+    // inside a sample project that promises nothing is connected. A phone has
+    // no folders of its own to offer.
+    final canOpenFolder = !ref.watch(demoModeProvider) && !isMobilePlatform;
+    final container = ref.container;
+    final content = _open ? _content() : null;
+
+    return WhereLinePicker<ProjectView>(
       icon: CarbonIcons.folder,
-      label: valid ? target!.name : 'Select project…',
+      label: projectChipLabel(valid ? target!.name : null),
       field: 'Project',
       attention: !valid,
       enabled: widget.enabled,
       onOpenChanged: _setOpen,
-      entries: _open ? _entries(selectedId) : const [],
+      filterPlaceholder: 'Filter projects',
+      sections: content?.sections ?? const [],
+      loading: content?.loading ?? false,
+      errorText: content?.errorText,
+      emptyText: content?.emptyText,
+      actions: canOpenFolder
+          ? const [PickerPopupRow<Object?>(value: 'open', label: 'Open folder…')]
+          : const [],
+      onAction: (_) => widget.onOpenFolder(),
+      onSelected: (view) => pointComposerAtProject(container, view),
     );
   }
 
-  List<CarbonMenuEntry> _entries(String? selectedId) {
-    final source = ref.watch(visiblePickerSourceProvider);
-    final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
-
-    void select(PickerProject p) =>
-        ref.read(selectedTargetProjectProvider.notifier).set(p);
-
-    List<CarbonMenuEntry> projectRows(
-      List<PickerProject> rows,
-      String? Function(PickerProject) describe,
-    ) {
-      final byId = {for (final p in rows) p.id: p};
-      return [
-        CarbonMenuRadioGroup<String>(
-          value: selectedId,
-          options: [
-            for (final p in rows)
-              CarbonOption(
-                value: p.id,
-                label: p.name,
-                description: describe(p),
-              ),
-          ],
-          onChanged: (id) {
-            final p = byId[id];
-            if (p != null) select(p);
-          },
-        ),
-      ];
-    }
-
-    if (source == null) {
-      return const [CarbonMenuItem(label: 'No sources available')];
-    }
-
-    // No source heading: the Environment chip beside this one already names
-    // the source.
-    if (source.isLocal) {
-      return [
-        if (source.projects.isEmpty)
-          const CarbonMenuItem(label: 'No local projects yet')
-        else
-          ...projectRows(_byRecency(source.projects), (p) => _lastActive(p, now)),
-        // Hidden in the demo: this runs the OS folder picker and upserts what
-        // it finds into ProjectStore, which registers a REAL project — and
-        // mints a host device uuid to hold it — from inside a sample project
-        // that promises nothing is connected.
-        // Below the list and without an icon: Carbon's menu reserves an icon
-        // column on every row once any row has one, which pushed every project
-        // name a column further in under the tick column.
-        if (!ref.watch(demoModeProvider)) ...[
-          const CarbonMenuDivider(),
-          CarbonMenuItem(label: 'Open folder…', onPressed: widget.onOpenFolder),
+  _ProjectMenuContent _content() {
+    final views = ref.watch(inScopeProjectViewsProvider);
+    if (views.isNotEmpty) {
+      final current = ref.watch(composerProjectViewProvider)?.group.key;
+      // Naming the machine on every row says nothing when they all share one.
+      final showWhere =
+          {for (final v in views) ...v.machines.map((m) => m.id)}.length > 1;
+      return _ProjectMenuContent(
+        sections: [
+          PickerPopupSection(
+            rows: [
+              for (final v in views)
+                PickerPopupRow<ProjectView>(
+                  value: v,
+                  label: v.group.name,
+                  secondary: _secondary(v, showWhere: showWhere),
+                  selected: v.group.key == current,
+                  enabled: !v.allOffline,
+                  disabledReason: v.allOffline ? 'Offline' : null,
+                ),
+            ],
+          ),
         ],
-      ];
+      );
     }
 
-    // The mobile "no machines yet" fallback source ('machine:none') carries a
-    // null uuid; surface a hint rather than force-unwrap it.
-    final uuid = source.machineUuid;
-    if (uuid == null) {
-      return const [CarbonMenuItem(label: 'No machines on this account')];
+    // The scope can hide projects that exist: say so, rather than reading as
+    // an account with none.
+    if (ref.watch(projectViewsProvider).isNotEmpty) {
+      return const _ProjectMenuContent(
+        emptyText: 'No projects on the machines in scope.',
+      );
+    }
+
+    final source = ref.watch(visiblePickerSourceProvider);
+    final uuid = source?.machineUuid;
+    if (source == null || source.isLocal || uuid == null) {
+      return const _ProjectMenuContent(emptyText: 'No projects yet');
     }
 
     final cp = ref.watch(controlPlaneStateProvider(uuid));
-    final rows = cp.value == null
-        ? const <PickerProject>[]
-        : buildRemoteProjectRows(uuid, cp.value!.projects);
-    return [
-      if (cp.isLoading && rows.isEmpty)
-        CarbonMenuItem(
-          // Loading lasts as long as the dial climbs, up to 90 s against a
-          // machine the relay already says is gone.
-          label: ref.watch(machineKnownOfflineProvider(uuid))
-              ? 'Machine offline'
-              : 'Connecting…',
-        )
-      // Error BEFORE the advert's tri-state: Riverpod retains the previous
-      // value alongside an error, and a stale advert must not claim the
-      // switch is off (or the catalog empty) for a machine that is
-      // actually unreachable — same ordering as the drawer's error arm.
-      else if (cp.hasError)
-        const CarbonMenuItem(label: 'Machine offline')
-      // The advert said WHY it is empty (switch off / genuinely no
-      // projects / flag-less older bridge reads as offline) — shared copy
-      // with the projects drawer.
-      else if (rows.isEmpty)
-        CarbonMenuItem(label: emptyAdvertHint(cp.value?.remoteAccessEnabled))
-      else
-        ...projectRows(_byRecency(rows), (p) => _remoteStatus(p, now)),
-    ];
+    if (cp.isLoading && cp.value == null) {
+      // Loading lasts as long as the dial climbs, up to 90 s against a machine
+      // the relay already says is gone.
+      return ref.watch(machineKnownOfflineProvider(uuid))
+          ? const _ProjectMenuContent(errorText: 'Machine offline')
+          : const _ProjectMenuContent(loading: true);
+    }
+    // Error before the advert's tri-state: Riverpod retains the previous value
+    // alongside an error, and a stale advert must not claim the switch is off
+    // for a machine that is actually unreachable.
+    if (cp.hasError) {
+      return const _ProjectMenuContent(errorText: 'Machine offline');
+    }
+    return _ProjectMenuContent(
+      emptyText: emptyAdvertHint(cp.value?.remoteAccessEnabled),
+    );
   }
 }
 
-/// Newest first, so the times down the trailing column read in order; a
-/// project with no recorded activity sinks to the end. Running rows lead
-/// because their description carries no time to sort by. Ties keep their
-/// source order.
-List<PickerProject> _byRecency(List<PickerProject> rows) {
-  final indexed = rows.indexed.toList()
-    ..sort((a, b) {
-      final (ai, ap) = a;
-      final (bi, bp) = b;
-      if (ap.running != bp.running) return ap.running ? -1 : 1;
-      final at = ap.lastActiveAt;
-      final bt = bp.lastActiveAt;
-      if (at != null && bt != null && at != bt) return bt.compareTo(at);
-      if ((at == null) != (bt == null)) return at == null ? 1 : -1;
-      return ai.compareTo(bi);
-    });
-  return [for (final (_, p) in indexed) p];
+class _ProjectMenuContent {
+  const _ProjectMenuContent({
+    this.sections = const [],
+    this.loading = false,
+    this.errorText,
+    this.emptyText,
+  });
+
+  final List<PickerPopupSection<ProjectView>> sections;
+  final bool loading;
+  final String? errorText;
+  final String? emptyText;
 }
 
-/// Local rows carry no running/stopped state (always openable), so recency is
-/// their only secondary text. Terse because Carbon's menu row has no second
-/// line: the description sits beside the name and every character it takes
-/// is one the name loses to truncation.
-String? _lastActive(PickerProject p, DateTime now) {
-  final last = p.lastActiveAt;
-  return last == null ? null : compactRelativeTime(last, now: now);
-}
-
-/// A stopped project still carries its own `lastActiveAt` from the advert, so
-/// users can tell which stopped project to reopen.
-String _remoteStatus(PickerProject p, DateTime now) {
-  if (p.running) return 'Running';
-  final last = p.lastActiveAt;
-  return last == null
-      ? 'Stopped'
-      : 'Stopped · ${compactRelativeTime(last, now: now)}';
+/// "3 machines · 1 running", "This machine", or the one machine's name; an
+/// all-offline project says so instead of counting what ran there.
+String? _secondary(ProjectView v, {required bool showWhere}) {
+  final machines = v.machines;
+  final where = !showWhere
+      ? null
+      : machines.length > 1
+      ? '${machines.length} machines'
+      : machines.isEmpty
+      ? null
+      : machines.single.isLocal
+      ? 'This machine'
+      : machines.single.name;
+  final state = v.allOffline
+      ? 'offline'
+      : v.liveCount > 0
+      ? '${v.liveCount} running'
+      : null;
+  final parts = [?where, ?state];
+  return parts.isEmpty ? null : parts.join(' · ');
 }

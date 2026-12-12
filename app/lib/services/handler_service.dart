@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:uuid/uuid.dart';
 
 import '../models/ab_message.dart';
+import '../models/fetch_status.dart';
 import '../models/handler_state.dart';
 import '../project/inbound_frame.dart';
 import '../project/project_session.dart';
+import '../util/detached.dart';
 
 /// What became of a call to [HandlerService.instruct]. A bool could not tell
 /// the two refusals apart, and they are owed different answers: a blank field
@@ -580,6 +583,9 @@ class HandlerService {
       return;
     }
     _historyActive = true;
+    // A transport that is not established registers the hydrator without
+    // running it, so nothing else would say the feed is waiting.
+    if (!session.isUp) _noteWaitingForConnection();
     unawaited(session.hydrate(_historyHydratorKey, _runHistoryHydrator));
   }
 
@@ -612,33 +618,73 @@ class HandlerService {
 
   void _requestActivityHistory() {
     if (_disposed || _historyRequestId != null) return;
+    // Nothing to ask while the link is down; the hydrator re-runs on the next
+    // establishment, so a wait is neither an error nor a counted failure.
+    if (!session.isUp) {
+      _noteWaitingForConnection();
+      return;
+    }
     final requestId = const Uuid().v4();
     _historyRequestId = requestId;
-    // Armed BEFORE the send: the request reads as outstanding from the line
-    // above, so a send that throws would otherwise leave the pane waiting on a
-    // bound that was never armed.
-    _historyDeadline?.cancel();
-    _historyDeadline = Timer(historyTimeout, () {
-      if (_disposed || _historyRequestId != requestId) return;
-      _historyRequestId = null;
-      _timedOutRequestId = requestId;
-      _historyFailures++;
-      _historyDeadline = null;
-      // Named rather than left silent: an unanswered fetch and a project that
-      // has never armed Handler both render as no rows, so without this the
-      // feed reports a stalled request as the settled fact that nothing
-      // happened.
-      _emit(
-        _state.copyWith(
-          activityHistoryError: "The agent didn't answer this history request.",
-        ),
-      );
-    });
-    session.send(
+    detached(
+      'HandlerService',
+      'request activity history',
+      () => _sendHistoryRequest(requestId),
+    );
+  }
+
+  void _noteWaitingForConnection() {
+    _emit(
+      _state.copyWith(
+        activityFetchStatus: FetchStatus.waitingForConnection,
+        clearActivityHistoryError: true,
+      ),
+    );
+  }
+
+  /// The request is registered before the send so an answer cannot beat it, but
+  /// its timer starts only once the send is accepted: a slow hand-off is not
+  /// the agent's time to answer.
+  Future<void> _sendHistoryRequest(String requestId) async {
+    final outcome = await session.trySend(
       createAbMessage('handler:history:request', {
         'projectId': session.projectId,
         'requestId': requestId,
       }),
+    );
+    if (_disposed || _historyRequestId != requestId) return;
+    if (outcome != SendOutcome.accepted) {
+      _historyRequestId = null;
+      _onHistoryUnanswered(requestId, sent: false);
+      return;
+    }
+    _emit(_state.copyWith(activityFetchStatus: FetchStatus.fetching));
+    _historyDeadline?.cancel();
+    _historyDeadline = Timer(historyTimeout, () {
+      if (_disposed || _historyRequestId != requestId) return;
+      _historyRequestId = null;
+      _historyDeadline = null;
+      _onHistoryUnanswered(requestId, sent: true);
+    });
+  }
+
+  void _onHistoryUnanswered(String requestId, {required bool sent}) {
+    // A page for a request that did go out may still land late.
+    if (sent) _timedOutRequestId = requestId;
+    if (!session.isUp) {
+      _noteWaitingForConnection();
+      return;
+    }
+    _historyFailures++;
+    // Named rather than left silent: an unanswered fetch and a project that
+    // has never armed Handler both render as no rows, so without this the
+    // feed reports a stalled request as the settled fact that nothing
+    // happened.
+    _emit(
+      _state.copyWith(
+        activityFetchStatus: FetchStatus.idle,
+        activityHistoryError: "The agent didn't answer this history request.",
+      ),
     );
   }
 
@@ -704,6 +750,7 @@ class HandlerService {
             msg.truncated ||
             next.length > _activityCap,
         clearActivityHistoryError: true,
+        activityFetchStatus: FetchStatus.idle,
       ),
     );
   }

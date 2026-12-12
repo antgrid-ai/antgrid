@@ -128,12 +128,18 @@ dependencies:
   # dart:ffi ships no allocator of its own.
   ffi: ^2.2.0
   sign_in_with_apple: ^8.2.0
+  # Attach from the photo library on phones and tablets: file_selector opens
+  # the Files picker on iOS, which cannot reach Photos (where screenshots live).
+  image_picker: ^1.2.4
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_secure_storage_platform_interface: ^2.0.1
   shared_preferences_platform_interface: ^2.4.0
+  # Faked in test/widgets/pick_upload_file_test.dart to observe the picker calls.
+  image_picker_platform_interface: ^2.11.2
+  file_selector_platform_interface: ^2.7.0
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
@@ -207,17 +213,17 @@ dependency_overrides:
     git:
       url: https://github.com/antgrid-ai/dart_terminal.git
       path: pkgs/vte/ghostty_vte_flutter
-      ref: 2a12634238e025a7d5096e2cfbe4401a03f96c65
+      ref: b5b54d2532718112ea9e109c20b60987e3ead84f
   ghostty_vte:
     git:
       url: https://github.com/antgrid-ai/dart_terminal.git
       path: pkgs/vte/ghostty_vte
-      ref: 2a12634238e025a7d5096e2cfbe4401a03f96c65
+      ref: b5b54d2532718112ea9e109c20b60987e3ead84f
   portable_pty:
     git:
       url: https://github.com/antgrid-ai/dart_terminal.git
       path: pkgs/pty/portable_pty
-      ref: 2a12634238e025a7d5096e2cfbe4401a03f96c65
+      ref: b5b54d2532718112ea9e109c20b60987e3ead84f
 
 # Microsoft Store packaging (MSIX). The Store signs the package itself, so no
 # code-signing cert is used on this path (unlike the Inno Setup installer in

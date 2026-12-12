@@ -5,6 +5,7 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart';
 import 'package:flutter/foundation.dart';
 
 import '../analytics/analytics_service.dart';
+import '../connection/supervisor_state.dart';
 import '../models/ab_message.dart';
 import '../providers/seeded_stream.dart';
 import '../services/command_service.dart';
@@ -12,6 +13,7 @@ import '../services/config_service.dart';
 import '../services/file_service.dart';
 import '../services/agent_session_service.dart';
 import '../services/handler_service.dart';
+import '../services/opening_starts.dart';
 import '../services/preview_service.dart';
 import '../services/search_service.dart';
 import '../services/sessions_service.dart';
@@ -27,6 +29,36 @@ import 'project_message_classification.dart';
 import 'project_status.dart';
 
 enum ProjectSessionMode { local, relay }
+
+/// How [ProjectSession.awaitUp] ended.
+sealed class ConnectWaitResult {
+  const ConnectWaitResult();
+}
+
+/// The session is up and a send can be accepted.
+final class ConnectUp extends ConnectWaitResult {
+  const ConnectUp();
+}
+
+/// The wait ran out while the machine was still coming up.
+final class ConnectTimedOut extends ConnectWaitResult {
+  const ConnectTimedOut();
+}
+
+/// The supervisor stopped climbing; waiting longer cannot help.
+final class ConnectBlocked extends ConnectWaitResult {
+  const ConnectBlocked(this.reason);
+  final BlockReason reason;
+}
+
+/// The session closed while waiting.
+final class ConnectClosed extends ConnectWaitResult {
+  const ConnectClosed();
+}
+
+/// What this client has on screen for one project: the checkout it is showing
+/// and whether the Git tab is the visible workspace view.
+typedef ViewLease = ({String checkoutId, bool gitTab});
 
 /// Per-project aggregate. Composes the transport, message router, and status
 /// notifier. UI consumers will read via the Riverpod family in Task 7.
@@ -85,7 +117,16 @@ class ProjectSession {
   StreamSubscription<TransportState>? _transportStateSub;
   StreamSubscription? _checkoutSessionSub;
   StreamSubscription? _checkoutRefusalSub;
+  StreamSubscription<bool>? _establishedSub;
+  StreamSubscription<SupervisorStatus?>? _machineStatusSub;
   bool _closed = false;
+
+  final StreamController<bool> _upController = StreamController<bool>.broadcast();
+  final StreamController<void> _downController =
+      StreamController<void>.broadcast();
+  final Set<Completer<ConnectWaitResult>> _upWaiters = {};
+  late bool _lastUp;
+  BlockReason? _blockedReason;
 
   /// Tracked replies registered via [newPending]. Untyped so one registry can
   /// hold every service's `PendingReply<T>` regardless of `T` — Dart's
@@ -104,6 +145,20 @@ class ProjectSession {
   /// See [_down].
   bool get isDown => _down;
 
+  /// Whether a send made now can be accepted: the session has not dropped and
+  /// the transport is established. [isDown] alone misses a project stream that
+  /// is reopening onto a live machine session.
+  bool get isUp => !_down && transport.isEstablished;
+
+  /// Every change of [isUp], deduplicated; broadcast with no replay, so seed
+  /// from [isUp].
+  Stream<bool> get upChanges => _upController.stream;
+
+  /// Fires on each transition to down and once on [close]. A waiter that sent a
+  /// message and expects a pushed reply uses it to stop waiting for an answer
+  /// the dropped channel can no longer carry.
+  Stream<void> get downEvents => _downController.stream;
+
   /// Set while this project's stream is down (relay mode only) so the next
   /// rebind knows to re-issue the in-flight requests every [FileService] in
   /// [checkoutServiceBundles] dropped mid-flight, instead of on every ordinary
@@ -117,6 +172,8 @@ class ProjectSession {
     required this.cachedSessionsStore,
     required Future<void> Function() onClose,
     this.analytics,
+    OpeningStarts? openingStarts,
+    Stream<SupervisorStatus?>? machineStatus,
     @visibleForTesting FrameParser? frameParser,
   }) : _onClose = onClose,
        wireProjectId = mode == ProjectSessionMode.relay
@@ -130,6 +187,12 @@ class ProjectSession {
            ? !transport.isEstablished
            : (transport.currentState == TransportState.disconnected ||
                  transport.currentState == TransportState.error) {
+    _lastUp = isUp;
+    _establishedSub = transport.establishedChanges.listen((_) => _noteUp());
+    _machineStatusSub = machineStatus?.listen((status) {
+      _blockedReason = status is Blocked ? status.reason : null;
+      _settleUpWaiters();
+    });
     _router = MessageRouter(transport: transport, parser: frameParser ?? parseAbMessage);
     // Main's SLICE, not the whole tier. This notifier is the PROJECT's
     // status, and an isolated session's worktree runs its own copy of
@@ -147,6 +210,7 @@ class ProjectSession {
     sessionsService = SessionsService.fromSession(
       this,
       cache: cachedSessionsStore,
+      openingStarts: openingStarts,
     );
     // Eager construction, not lazy-on-focus: the notification aggregators in
     // providers.dart fan in over [checkoutServiceBundles], so an isolated
@@ -197,6 +261,12 @@ class ProjectSession {
           .where((e) => e.projectId == wireProjectId)
           .listen((e) {
             if (e.open) {
+              // The lease FIRST: the bridge reads a focus from a client with
+              // no lease on record as an older app's declaration that the
+              // focused checkout is on screen, and the stream close just
+              // wiped this client's lease. The hydrator replay restates it
+              // too, but only after a snapshot round trip.
+              _resendViewLease();
               _router.resyncFocusState();
               sessionsService.resyncFocus();
               _markUp();
@@ -249,17 +319,22 @@ class ProjectSession {
   /// here would race ahead of, leaving a dead entry the owner never recorded.
   /// The fail is deferred to a microtask instead, so it reaches the reply only
   /// once the caller has finished registering it — see [_pendingReplies].
+  ///
+  /// [armed] false leaves the timeout unstarted until `PendingReply.arm`, for a
+  /// caller that must not count the wait for a send to be accepted.
   PendingReply<T> newPending<T>({
     required Duration timeout,
     void Function()? onTimeout,
     void Function()? onAbandon,
     Object Function()? timeoutError,
+    bool armed = true,
   }) {
     final pending = PendingReply<T>(
       timeout: timeout,
       onTimeout: onTimeout,
       onAbandon: onAbandon,
       timeoutError: timeoutError,
+      armed: armed,
     );
     _pendingReplies.add(pending);
     pending.future.whenComplete(() => _pendingReplies.remove(pending)).ignore();
@@ -277,10 +352,56 @@ class ProjectSession {
       bundle.terminalService.suspendDisplay();
     }
     _failAllPending(const SessionDownException());
+    if (!_downController.isClosed) _downController.add(null);
+    _noteUp();
   }
 
   void _markUp() {
     _down = false;
+    _noteUp();
+  }
+
+  void _noteUp() {
+    final up = isUp;
+    if (up != _lastUp) {
+      _lastUp = up;
+      if (!_upController.isClosed) _upController.add(up);
+    }
+    _settleUpWaiters();
+  }
+
+  ConnectWaitResult? _settledWait() {
+    if (_closed) return const ConnectClosed();
+    if (isUp) return const ConnectUp();
+    final blocked = _blockedReason;
+    if (blocked != null) return ConnectBlocked(blocked);
+    return null;
+  }
+
+  void _settleUpWaiters() {
+    final result = _settledWait();
+    if (result == null || _upWaiters.isEmpty) return;
+    final waiters = _upWaiters.toList();
+    _upWaiters.clear();
+    for (final w in waiters) {
+      if (!w.isCompleted) w.complete(result);
+    }
+  }
+
+  /// Resolves [ConnectUp] as soon as [isUp], [ConnectBlocked] the moment the
+  /// machine's supervisor reports a block, [ConnectClosed] when the session
+  /// closes, and [ConnectTimedOut] after [wait]. Never throws.
+  Future<ConnectWaitResult> awaitUp(Duration wait) {
+    final settled = _settledWait();
+    if (settled != null) return Future<ConnectWaitResult>.value(settled);
+    final waiter = Completer<ConnectWaitResult>();
+    _upWaiters.add(waiter);
+    final timer = Timer(wait, () {
+      if (_upWaiters.remove(waiter) && !waiter.isCompleted) {
+        waiter.complete(const ConnectTimedOut());
+      }
+    });
+    return waiter.future.whenComplete(timer.cancel);
   }
 
   void _failAllPending(SessionDownException error) {
@@ -372,11 +493,21 @@ class ProjectSession {
   /// a compound one as "unknown projectId" (no `file:content` ever returns).
   /// No-op for local sessions and for messages without a `projectId` (e.g. the
   /// high-frequency terminal:input, keyed by terminalId).
-  Future<void> send(Map<String, dynamic> message) {
+  Future<void> send(Map<String, dynamic> message) =>
+      transport.send(_stampProjectId(message));
+
+  /// Like [send], but reports whether the frame was handed off and never
+  /// throws. Only [SendOutcome.accepted] means it left this process.
+  Future<SendOutcome> trySend(Map<String, dynamic> message) {
+    if (_closed) return Future.value(SendOutcome.notConnected);
+    return transport.trySend(_stampProjectId(message));
+  }
+
+  Map<String, dynamic> _stampProjectId(Map<String, dynamic> message) {
     if (mode == ProjectSessionMode.relay && message.containsKey('projectId')) {
-      message = {...message, 'projectId': wireProjectId};
+      return {...message, 'projectId': wireProjectId};
     }
-    return transport.send(message);
+    return message;
   }
 
   CheckoutServices servicesForCheckout(String checkoutId) {
@@ -479,12 +610,22 @@ class ProjectSession {
   Future<void> sendForCheckout(
     String checkoutId,
     Map<String, dynamic> message,
+  ) => send(_stampCheckoutId(checkoutId, message));
+
+  Future<SendOutcome> trySendForCheckout(
+    String checkoutId,
+    Map<String, dynamic> message,
+  ) => trySend(_stampCheckoutId(checkoutId, message));
+
+  Map<String, dynamic> _stampCheckoutId(
+    String checkoutId,
+    Map<String, dynamic> message,
   ) {
     final type = message['type'];
     if (type is String && kCheckoutVariableMessageTypes.contains(type)) {
-      message = {...message, 'checkoutId': checkoutId};
+      return {...message, 'checkoutId': checkoutId};
     }
-    return send(message);
+    return message;
   }
 
   /// Tier-3 re-drive registration. Registers [run] as the hydrator for [key] on
@@ -499,6 +640,45 @@ class ProjectSession {
   /// See [AgentTransport.establishmentEpoch] — a service caching a
   /// server-issued revision records this beside it.
   int get establishmentEpoch => transport.establishmentEpoch;
+
+  ViewLease? _viewLease;
+
+  /// Whether [setViewLease] has run at all. Tracked apart from [_viewLease]
+  /// because the first null must still be sent: until a client declares a
+  /// lease, the bridge cannot tell it from an app that predates the message.
+  bool _viewLeaseDeclared = false;
+
+  /// Tells the bridge which checkout of this project this client is showing and
+  /// whether the Git tab is the visible view; null when none of it is on
+  /// screen. The bridge replaces this client's previous lease on every message,
+  /// so the current value is what a re-establish must resend — hence a
+  /// hydrator reading the field rather than a captured argument.
+  ///
+  /// Not [sendForCheckout]: the lease names its checkout itself, and the
+  /// message is deliberately outside the checkout-variable set.
+  void setViewLease(ViewLease? lease) {
+    if (_closed || (_viewLeaseDeclared && lease == _viewLease)) return;
+    _viewLeaseDeclared = true;
+    _viewLease = lease;
+    detached('project_session', 'send view lease', () async {
+      await hydrate('view:lease', _sendViewLease);
+    });
+  }
+
+  Future<void> _sendViewLease() {
+    final current = _viewLease;
+    return send(
+      createAbMessage('client:view-state', {
+        'checkoutId': current?.checkoutId,
+        'gitTab': current?.gitTab ?? false,
+      }),
+    );
+  }
+
+  void _resendViewLease() {
+    if (_closed || !_viewLeaseDeclared) return;
+    detached('project_session', 'restate view lease', _sendViewLease);
+  }
 
   Future<void> hydrateCheckout(
     String checkoutId,
@@ -519,6 +699,8 @@ class ProjectSession {
     // mid-teardown) must fail immediately through the down path rather than
     // arming a live timer against a session nothing will ever reconnect.
     _down = true;
+    if (!_downController.isClosed) _downController.add(null);
+    _noteUp();
     // Services own disjoint state; dispose them concurrently so focus-switch
     // teardown latency is bounded by the slowest, not the sum. Each already
     // fails its own in-flight replies with its own dispose-specific message
@@ -532,6 +714,8 @@ class ProjectSession {
       if (_transportStateSub != null) _transportStateSub!.cancel(),
       if (_checkoutSessionSub != null) _checkoutSessionSub!.cancel(),
       if (_checkoutRefusalSub != null) _checkoutRefusalSub!.cancel(),
+      if (_establishedSub != null) _establishedSub!.cancel(),
+      if (_machineStatusSub != null) _machineStatusSub!.cancel(),
       sessionsService.dispose(),
       handlerService.dispose(),
       agentSessionService.dispose(),
@@ -545,6 +729,8 @@ class ProjectSession {
     _failAllPending(const SessionDownException());
     status.dispose();
     await _checkoutBundlesController.close();
+    await _upController.close();
+    await _downController.close();
     await _router.dispose();
     await _onClose();
   }

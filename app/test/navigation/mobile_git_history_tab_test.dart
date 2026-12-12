@@ -39,11 +39,11 @@ void main() {
       // A commit empties the tree, then the agent's next edit refills it.
       states.add(const FileTreeState());
       await settleShell(tester);
-      expect(find.textContaining('Changes ·'), findsNothing);
+      expect(find.textContaining('Changes '), findsNothing);
       states.add(oneChangeTree());
       await settleShell(tester);
 
-      expect(find.textContaining('Changes ·'), findsOneWidget);
+      expect(find.textContaining('Changes '), findsOneWidget);
       expect(find.text('a.dart').hitTestable(), findsNothing);
     } finally {
       debugDefaultTargetPlatformOverride = null;

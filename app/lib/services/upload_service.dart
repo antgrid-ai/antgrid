@@ -47,8 +47,15 @@ String uploadErrorText(Object error, String fileName) {
         return 'Upload of "$fileName" was cancelled';
       case 'BUSY':
         return 'Too many uploads in progress — try again in a moment';
+      case 'PENDING_REVIEW':
+        return 'Insert or discard the image waiting above the terminal first';
       case 'INVALID_NAME':
         return '"$fileName" has an unsupported file name';
+      case 'READ_FAILED':
+        return 'Could not read "$fileName"';
+      // The picker reports no usable name for a photo it failed to load.
+      case 'PHOTO_UNAVAILABLE':
+        return 'Could not load the selected photo';
       // The message is the staged path: re-attaching re-uploads into the same
       // dead terminal, so the user is handed the path to type instead.
       case 'NOT_TYPED':

@@ -5,8 +5,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/ab_carbon.dart';
+import '../../models/fetch_status.dart';
 import '../../models/handler_state.dart';
 import '../../models/workspace_view.dart';
+import '../../providers/link_status.dart';
 import '../../providers/providers.dart';
 import '../../providers/visible_surface.dart';
 import '../../util/detached.dart';
@@ -302,9 +304,21 @@ class _HandlerBody extends ConsumerWidget {
             // An unanswered history request and a project that has never armed
             // Handler both render as no rows. Said plainly, so a fetch that
             // stalled is not read as the settled fact that nothing happened.
-            status: state.activityHistoryError != null
+            status:
+                state.activityFetchStatus == FetchStatus.waitingForConnection &&
+                    state.activity.isEmpty
+                ? CarbonContainedListStatus.loading
+                : state.activityHistoryError != null
                 ? CarbonContainedListStatus.error
                 : CarbonContainedListStatus.content,
+            // Watched inside the loading branch only: the label reads the link
+            // phase, which nothing else on this screen depends on.
+            loadingContent: Consumer(
+              builder: (context, ref, _) => CarbonInlineLoading(
+                status: CarbonInlineLoadingStatus.active,
+                description: ref.watch(focusedConnectingLabelProvider),
+              ),
+            ),
             errorContent: state.activityHistoryError == null
                 ? null
                 : _NoteLine(state.activityHistoryError!, HandlerTone.warning),
@@ -347,6 +361,7 @@ class _HandlerBody extends ConsumerWidget {
     required IndexedWidgetBuilder itemBuilder,
     CarbonContainedListStatus status = CarbonContainedListStatus.content,
     Widget? errorContent,
+    Widget? loadingContent,
     Widget? emptyContent,
   }) => CarbonContainedListSliver(
     label: label,
@@ -368,6 +383,7 @@ class _HandlerBody extends ConsumerWidget {
     itemBuilder: itemBuilder,
     status: status,
     errorContent: errorContent,
+    loadingContent: loadingContent,
     emptyContent: emptyContent,
   );
 }
@@ -1163,10 +1179,12 @@ String _itemDecisionLabel(String decision) {
     };
 
 /// Glyph ink uses the support colours, which are legible as a shape in a way
-/// the same hues are not as small text.
+/// the same hues are not as small text. Accent is the exception: it is the
+/// user's picked accent, as on `handlerToneColor`'s text, and `supportInfo`
+/// stays blue whatever was picked.
 Color _glyphColor(CarbonColors c, HandlerTone tone) => switch (tone) {
   HandlerTone.quiet || HandlerTone.secondary => c.iconSecondary,
-  HandlerTone.accent => c.supportInfo,
+  HandlerTone.accent => c.linkPrimary,
   HandlerTone.success => c.supportSuccess,
   HandlerTone.warning => c.supportWarning,
   HandlerTone.error => c.supportError,

@@ -1,9 +1,12 @@
+import 'dart:async' show TimeoutException;
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import 'carbon_confirm.dart';
-import '../design/app_toast.dart' show ToastKind;
+import '../design/app_toast.dart' show AppToast, AppToaster, ToastKind;
 import '../models/agent_work_status.dart';
 import '../models/session_entry.dart';
 import '../project/project_session_registry.dart';
@@ -12,8 +15,11 @@ import '../providers/agent_transport.dart';
 import '../providers/app_toaster.dart';
 import '../providers/focused_tools.dart';
 import '../providers/new_session_picker.dart';
+import '../providers/providers.dart' show focusedMachineNameProvider;
 import '../providers/session_mode.dart';
 import '../providers/sessions.dart';
+import '../services/pending_reply.dart'
+    show NotConnectedException, SessionDownException;
 import '../services/sessions_service.dart';
 import '../util/detached.dart';
 
@@ -139,6 +145,7 @@ Future<void> _switchMode(
   final agent =
       container.read(focusedMachineToolsProvider).value?.labels[session.tool] ??
       sessionAgentDisplayLabel(session, container.read(agentCatalogProvider));
+  final machine = container.read(focusedMachineNameProvider);
 
   final warning = _modeSwitchWarning(session.workStatus, agent);
   final confirmed = await showCarbonConfirm(
@@ -183,12 +190,54 @@ Future<void> _switchMode(
     return;
   }
 
+  await _sendMode(
+    container,
+    service,
+    toaster,
+    machine,
+    agent,
+    session,
+    target,
+    const Uuid().v4(),
+  );
+}
+
+/// Sends the flip and reports it. A repeat after an unanswered attempt reuses
+/// [requestId], so the bridge replays its answer rather than tearing the
+/// runtime down a second time.
+Future<void> _sendMode(
+  ProviderContainer container,
+  SessionsService service,
+  AppToaster toaster,
+  String? machine,
+  String agent,
+  SessionEntry session,
+  String target,
+  String requestId,
+) async {
   final pending = container.read(pendingSessionModeProvider.notifier);
   final ours = PendingSessionMode(sessionId: session.id, mode: target);
   pending.set(ours);
   SessionModeResult result;
   try {
-    result = await service.setMode(session.id, target);
+    result = await service.setMode(session.id, target, requestId: requestId);
+  } on NotConnectedException {
+    toaster.showMessage(
+      sessionNotSentCopy(machine),
+      kind: ToastKind.error,
+      duration: const Duration(seconds: 8),
+    );
+    return;
+  } on TimeoutException {
+    _offerModeRetry(
+      container, service, toaster, machine, agent, session, target, requestId,
+    );
+    return;
+  } on SessionDownException {
+    _offerModeRetry(
+      container, service, toaster, machine, agent, session, target, requestId,
+    );
+    return;
   } catch (e) {
     result = (ok: false, error: '$e');
   } finally {
@@ -221,6 +270,41 @@ Future<void> _switchMode(
   toaster.showMessage(
     body,
     kind: ToastKind.error,
+    duration: const Duration(seconds: 8),
+  );
+}
+
+void _offerModeRetry(
+  ProviderContainer container,
+  SessionsService service,
+  AppToaster toaster,
+  String? machine,
+  String agent,
+  SessionEntry session,
+  String target,
+  String requestId,
+) {
+  toaster.show(
+    AppToast(
+      title: "$agent didn't confirm the switch to $target. It may still go "
+          'through.',
+      kind: ToastKind.error,
+      actionLabel: 'Retry',
+      onAction: () => detached(
+        'SessionModeMenuItem',
+        'retry session mode switch',
+        () => _sendMode(
+          container,
+          service,
+          toaster,
+          machine,
+          agent,
+          session,
+          target,
+          requestId,
+        ),
+      ),
+    ),
     duration: const Duration(seconds: 8),
   );
 }

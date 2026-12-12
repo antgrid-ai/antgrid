@@ -416,7 +416,9 @@ void main() {
           'type': 'project:start',
           'projectId': 'proj-overflow',
         }, timeout: const Duration(milliseconds: 300)),
-        throwsA(isA<TimeoutException>()),
+        throwsA(
+          isA<ProjectBindException>().having((e) => e.code, 'code', 'E_TIMEOUT'),
+        ),
       );
 
       // Settle the fillers before the test ends. The expectations attach
@@ -504,5 +506,214 @@ void main() {
         await sub.cancel();
       },
     );
+  });
+
+  group('request and send outcomes', () {
+    Future<StreamTransport> bound(String pid) async {
+      await establishReady(pid);
+      final opening = session.openProject(pid, {
+        'type': 'project:start',
+        'projectId': pid,
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      relay.openedStreams.single.injectStreamReady(pid);
+      return opening;
+    }
+
+    test('a request while unbound fails E_NOT_CONNECTED in under 50 ms',
+        () async {
+      await establishReady('proj-a');
+      final transport = (await (() async {
+        final opening = session.openProject('proj-a', {
+          'type': 'project:start',
+          'projectId': 'proj-a',
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        relay.openedStreams.single.injectStreamReady('proj-a');
+        return opening;
+      })());
+      relay.openedStreams.single.end();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final sw = Stopwatch()..start();
+      await expectLater(
+        transport.request('m'),
+        throwsA(
+          isA<RpcException>().having((e) => e.code, 'code', 'E_NOT_CONNECTED'),
+        ),
+      );
+      expect(sw.elapsedMilliseconds, lessThan(50));
+      expect(await transport.trySend({'type': 'x'}), SendOutcome.notConnected);
+    });
+
+    test('session sends report their outcome', () async {
+      session = MachineSession(
+        relay: relay,
+        machineDeviceId: 'm1',
+        handshaker: FakeHandshaker(),
+      )..start();
+      expect(
+        await session.sendOnSessionWithOutcome({'type': 'x'}, 'control'),
+        SendOutcome.notConnected,
+      );
+      await session.ensureEstablished();
+      expect(
+        await session.sendOnSessionWithOutcome({'type': 'x'}, 'control'),
+        SendOutcome.accepted,
+      );
+      expect(
+        await session.sendOnSessionWithOutcome({
+          'type': 'x',
+          'blob': 'y' * (kStreamProjectAppRecordMaxBytes + 1),
+        }, 'control'),
+        SendOutcome.tooLarge,
+      );
+      final gate = Completer<void>();
+      relay.sendGate = gate;
+      final failing = session.sendOnSessionWithOutcome({'type': 'x'}, 'control');
+      gate.completeError(StateError('native write failed'));
+      expect(await failing, SendOutcome.failed);
+    });
+
+    test('project sends report their outcome', () async {
+      final transport = await bound('proj-a');
+      final stream = relay.openedStreams.single;
+      expect(await transport.trySend({'type': 'x'}), SendOutcome.accepted);
+      expect(
+        await transport.trySend({
+          'type': 'x',
+          'blob': 'y' * (kStreamProjectAppRecordMaxBytes + 1),
+        }),
+        SendOutcome.tooLarge,
+      );
+      stream.failNextSend(PeerSendOutcome.backpressured);
+      expect(await transport.trySend({'type': 'x'}), SendOutcome.failed);
+      expect(stream.resetCalled, isTrue);
+    });
+
+    test('an unencodable project message reports failed and wedges nothing',
+        () async {
+      final transport = await bound('proj-a');
+      final stream = relay.openedStreams.single;
+      expect(
+        await transport.trySend({'type': 'x', 'v': Object()}),
+        SendOutcome.failed,
+      );
+      await transport.send({'type': 'x', 'v': Object()});
+      expect(await transport.trySend({'type': 'y'}), SendOutcome.accepted);
+      final types = [
+        for (final r in stream.sent) (jsonDecode(utf8.decode(r)) as Map)['type'],
+      ];
+      expect(types, isNot(contains('x')));
+      expect(types.last, 'y');
+      expect(stream.resetCalled, isFalse);
+    });
+  });
+
+  group('release and orphaned transports', () {
+    Future<StreamTransport> open(String pid) async {
+      final opening = session.openProject(pid, {
+        'type': 'project:start',
+        'projectId': pid,
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final stream = relay.openedStreams.lastWhere(
+        (s) => s.open == ProjectStreamOpen(pid),
+      );
+      if (!(session.projectTransport(pid)?.isProjectBound ?? false)) {
+        stream.injectStreamReady(pid);
+      }
+      return opening;
+    }
+
+    test('the last of two holders disposes only that project transport',
+        () async {
+      await establishReady('proj-a');
+      final a = await open('proj-a');
+      expect(identical(await open('proj-a'), a), isTrue);
+      injectReadyNotice('proj-b');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final b = await open('proj-b');
+      final aStream = relay.openedStreams.firstWhere(
+        (s) => s.open == ProjectStreamOpen('proj-a'),
+      );
+
+      await a.release();
+      expect(identical(session.projectTransport('proj-a'), a), isTrue);
+      expect(a.isProjectBound, isTrue);
+      expect(aStream.finishCalled, isFalse);
+
+      final releasing = a.release();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(aStream.finishCalled, isTrue);
+      aStream.end();
+      await releasing.timeout(const Duration(seconds: 2));
+
+      expect(session.projectTransport('proj-a'), isNull);
+      expect(identical(session.projectTransport('proj-b'), b), isTrue);
+      expect(b.isProjectBound, isTrue);
+      expect(session.isEstablished, isTrue);
+      expect(session.control.isEstablished, isTrue);
+      expect(
+        await session.sendOnSessionWithOutcome({'type': 'x'}, 'control'),
+        SendOutcome.accepted,
+      );
+    });
+
+    test('a release while an open of the same project is in flight does not '
+        'dispose', () async {
+      await establishReady('proj-a');
+      final opening = session.openProject('proj-a', {
+        'type': 'project:start',
+        'projectId': 'proj-a',
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final pendingTransport = session.projectTransport('proj-a')!;
+      // A superseded holder gives back its hold before the open it raced
+      // has handed the transport to anyone.
+      await pendingTransport.release();
+      relay.openedStreams.single.injectStreamReady('proj-a');
+      final transport = await opening;
+      expect(identical(transport, pendingTransport), isTrue);
+      expect(transport.isProjectBound, isTrue);
+      expect(relay.openedStreams.single.finishCalled, isFalse);
+    });
+
+    test('a release on the control transport is a no-op', () async {
+      session = await establishSession(relay, handshaker: FakeHandshaker());
+      final control = session.control;
+      await control.release();
+      expect(identical(session.control, control), isTrue);
+      expect(control.isEstablished, isTrue);
+    });
+
+    test('a bind timeout leaves a transport whose dispose completes', () async {
+      await establishReady('proj-a');
+      final opening = session.openProject('proj-a', {
+        'type': 'project:start',
+        'projectId': 'proj-a',
+      }, timeout: const Duration(milliseconds: 200));
+      await expectLater(
+        opening,
+        throwsA(
+          isA<ProjectBindException>().having((e) => e.code, 'code', 'E_TIMEOUT'),
+        ),
+      );
+      await session.dispose().timeout(const Duration(seconds: 2));
+    });
+
+    test('a ready-wait timeout is a ProjectBindException', () async {
+      session = await establishSession(relay, handshaker: FakeHandshaker());
+      await expectLater(
+        session.openProject('proj-a', {
+          'type': 'project:start',
+          'projectId': 'proj-a',
+        }, timeout: const Duration(milliseconds: 100)),
+        throwsA(
+          isA<ProjectBindException>()
+              .having((e) => e.code, 'code', 'E_TIMEOUT')
+              .having((e) => e.message, 'message', 'project did not start in time'),
+        ),
+      );
+    });
   });
 }

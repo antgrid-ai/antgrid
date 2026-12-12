@@ -3,7 +3,7 @@ import 'dart:async' show Timer, TimeoutException;
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart' show Scaffold;
 import 'package:flutter/services.dart'
-    show KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey;
+    show HardwareKeyboard, KeyDownEvent, KeyRepeatEvent, LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,6 +20,8 @@ import '../navigation/nav_location.dart';
 import '../providers/demo_mode.dart';
 import '../providers/memory.dart';
 import '../providers/memory_surface.dart';
+import '../providers/supervisor_status.dart';
+import '../connection/supervisor_state.dart' show Climbing;
 import '../providers/ui_attention_providers.dart';
 import '../services/memory_service.dart';
 import '../util/detached.dart';
@@ -107,6 +109,14 @@ class MemorySurface extends ConsumerWidget {
     final connected =
         target.machineId == null ||
         ref.watch(machineConnectedProvider(target.machineId));
+    // Climbing, not merely disconnected: a blocked or known-offline machine has
+    // no connection coming that a "Connecting" label could honestly promise.
+    final connecting =
+        !connected &&
+        target.machineId != null &&
+        ref.watch(supervisorStatusProvider(target.machineId!)).value
+            is Climbing &&
+        !ref.watch(machineKnownOfflineProvider(target.machineId!));
     if (view.target == null && isMobilePlatform && target.machineId != null) {
       final pick = ref.watch(machinePickProvider);
       if (pick == null || !machines.containsKey(pick)) {
@@ -152,6 +162,7 @@ class MemorySurface extends ConsumerWidget {
           // The sample is named so its copy never claims to be this device.
           machineName: target.machineId == null && !demo ? null : name,
           connected: connected,
+          connecting: connecting,
           machineSelector: selector,
           initialProjectId: view.projectId,
           onOpenDrawer: onOpenDrawer,
@@ -194,6 +205,7 @@ class MemoryScreen extends ConsumerStatefulWidget {
     required this.target,
     this.machineName,
     this.connected = true,
+    this.connecting = false,
     this.machineSelector,
     this.initialProjectId,
     this.onOpenDrawer,
@@ -203,6 +215,10 @@ class MemoryScreen extends ConsumerStatefulWidget {
   /// Null names the local machine, which keeps the machine-less copy.
   final String? machineName;
   final bool connected;
+
+  /// The machine is being reached right now, which reads as progress rather
+  /// than as a failure.
+  final bool connecting;
   final Widget? machineSelector;
   final String? initialProjectId;
 
@@ -470,14 +486,24 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
           ?.findAncestorWidgetOfExactType<EditableText>() !=
       null;
 
+  // The detail body's SelectionArea keeps focus after a click in it, and the
+  // pane it lives in remounts whenever the list moves.
+  bool get _selectionFocused =>
+      FocusManager.instance.primaryFocus?.context
+          ?.findAncestorStateOfType<SelectableRegionState>() !=
+      null;
+
   void _select(String id) {
     setState(() {
       _selectedId = id;
       _pinned = false;
     });
     // A mouse click on a row takes no focus, which would leave the arrow keys
-    // dead.
-    if (!_textFieldFocused && !_paneFocus.hasFocus) _screenFocus.requestFocus();
+    // dead. A selection keeps its focus through a tap outside it, so a row
+    // click takes the arrows back from the body too.
+    if (!_textFieldFocused && (_selectionFocused || !_paneFocus.hasFocus)) {
+      _screenFocus.requestFocus();
+    }
   }
 
   void _moveSelection(int delta) {
@@ -579,11 +605,17 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
   // Subtitle only: with a title the card renders one combined run of text.
   List<Widget> _banners(MemoryStatus? status) {
     final name = widget.machineName;
-    final offline = status != null && !widget.connected && name != null;
-    if (offline) _offlineShown = true;
+    final down = status != null && !widget.connected && name != null;
+    if (down) _offlineShown = true;
     return [
-      if (offline)
-        _notice(CarbonNotification(subtitle: memoryOfflineBannerCopy(name))),
+      if (down)
+        _notice(
+          CarbonNotification(
+            subtitle: widget.connecting
+                ? memoryConnectingBannerCopy(name)
+                : memoryOfflineBannerCopy(name),
+          ),
+        ),
       if (_exporting)
         _notice(
           CarbonNotification(
@@ -638,8 +670,15 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
                             'TRANSPORT',
                             'TRANSPORT_ERROR',
                           }.contains(code));
-                  body = statusAsync.isLoading
-                      ? const Center(child: CarbonLoading())
+                  final waiting = widget.connecting && widget.machineName != null;
+                  body = statusAsync.isLoading || waiting
+                      ? Center(
+                          child: CarbonLoading(
+                            message: waiting
+                                ? 'Connecting to ${widget.machineName}…'
+                                : null,
+                          ),
+                        )
                       : MemoryEmptyState(
                           error: true,
                           title: offline
@@ -817,8 +856,10 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
             child: Align(
               alignment: Alignment.topLeft,
               child: ConstrainedBox(
+                // About 75 characters of the body face, the longest line that
+                // still scans.
                 constraints: const BoxConstraints(
-                  maxWidth: CarbonSpacing.spacing06 * 28,
+                  maxWidth: CarbonSpacing.spacing06 * 25,
                 ),
                 child: MemoryDetailPane(
                   key: ValueKey((selected, _epoch)),
@@ -849,11 +890,26 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
             return KeyEventResult.ignored;
           }
           final key = event.logicalKey;
-          if (_textFieldFocused ||
-              (key != LogicalKeyboardKey.arrowDown &&
-                  key != LogicalKeyboardKey.arrowUp)) {
+          if (key != LogicalKeyboardKey.arrowDown &&
+              key != LogicalKeyboardKey.arrowUp) {
             return KeyEventResult.ignored;
           }
+          // A modified arrow is a selection or editing key (Shift+Down
+          // extends by a line), never a step through the list.
+          final keys = HardwareKeyboard.instance;
+          if (_textFieldFocused ||
+              keys.isShiftPressed ||
+              keys.isControlPressed ||
+              keys.isMetaPressed ||
+              keys.isAltPressed) {
+            return KeyEventResult.ignored;
+          }
+          // A selection does nothing with a plain arrow (SelectableRegion
+          // never collapses one), so the arrows step the list from the body
+          // too. The step remounts the pane, and a removed node's focus goes
+          // back to whatever held it before (the search field, say), so the
+          // screen takes focus first.
+          if (_selectionFocused) _screenFocus.requestFocus();
           _moveSelection(key == LogicalKeyboardKey.arrowDown ? 1 : -1);
           return KeyEventResult.handled;
         },

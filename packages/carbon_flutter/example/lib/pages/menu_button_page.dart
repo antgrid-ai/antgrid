@@ -198,6 +198,19 @@ class _MenuButtonPageState extends State<MenuButtonPage> {
                   ),
                 ),
                 GalleryStateCell(
+                  'expand + trailing label',
+                  SizedBox(
+                    width: 320,
+                    child: CarbonSplitButton(
+                      label: 'Commit',
+                      trailingLabel: '3',
+                      expand: true,
+                      onPressed: () => _report('Commit'),
+                      entries: _entries(_report),
+                    ),
+                  ),
+                ),
+                GalleryStateCell(
                   'long label',
                   CarbonSplitButton(
                     label: 'Run the whole workspace test suite',

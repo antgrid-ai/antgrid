@@ -15,6 +15,7 @@ import '../project/limits.dart';
 import '../project/project_session_registry.dart';
 import '../providers/agent_transport.dart';
 import '../providers/chat_composer_drafts.dart';
+import '../providers/drawer_entries.dart' show drawerEntriesProvider;
 import '../providers/new_session_picker.dart'
     show handoffSourceFor, handoffTargetsFor;
 import '../providers/open_checkout.dart';
@@ -23,10 +24,11 @@ import '../providers/providers.dart';
 import '../providers/session_delete_pending.dart';
 import '../providers/session_workspace_state.dart';
 import '../providers/session_setup.dart';
+import '../providers/session_start_hold.dart';
 import '../providers/sessions.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/control_plane_client.dart';
-import '../services/pending_reply.dart' show SessionDownException;
+import '../services/remote_call.dart' show kUserActionConnectWait;
 import '../services/sessions_service.dart';
 import '../util/detached.dart';
 import '../util/external_open_target.dart';
@@ -36,6 +38,7 @@ import 'carbon_session_rename_dialog.dart';
 import 'carbon_status_dot.dart';
 import 'drawer/drawer_metrics.dart' show kDrawerPanelWidth;
 import 'drawer_entry_row.dart' show activateDrawerEntryById, ensureRemoteOnline;
+import 'session_action_notice.dart';
 import 'session_delete_flow.dart';
 import 'session_fork_dialog.dart';
 import 'session_badge_rules.dart' show sessionIsIsolated;
@@ -57,9 +60,19 @@ const String _startNoAnswerMessage =
     'again.';
 
 /// Shown when a `session:fork` gets no reply: the bridge may still be staging
-/// the conversation, so the fork may yet appear.
+/// the conversation, so the fork may yet appear. Retry reuses the request id,
+/// but the bridge remembers ids only in memory and for a few minutes, and an
+/// older desktop not at all, so a restart in between can still fork twice.
 const String _forkNoAnswerMessage =
-    'The fork may still be in progress. Check the session list.';
+    'The fork may still be in progress. If the desktop app restarted, check '
+    'the session list before retrying.';
+
+/// Shown when a stop, rename or archive gets no reply. The bridge may have
+/// applied it, so this is not a claim of failure.
+const String _actionNoAnswerMessage =
+    "The agent didn't answer. Check the connection and try again.";
+
+const String _startHeldMessage = 'Still copying files for this session.';
 
 const String _forkInFlightMessage =
     'A fork of this session is still being prepared.';
@@ -81,7 +94,26 @@ final Set<String> _forksInFlight = <String>{};
 class SessionRow extends ConsumerStatefulWidget {
   final String entryId;
   final SessionEntry session;
-  const SessionRow({super.key, required this.entryId, required this.session});
+
+  /// Non-null selects the two-line row: the name over its project, for a list
+  /// that mixes projects (the date-grouped sidebar).
+  final String? projectName;
+
+  /// Short tag naming the machine, shown only where the project spans more than
+  /// one machine in scope.
+  final String? machineTag;
+
+  /// The machine's full name, for the spoken label; the tag alone is cryptic.
+  final String? machineName;
+
+  const SessionRow({
+    super.key,
+    required this.entryId,
+    required this.session,
+    this.projectName,
+    this.machineTag,
+    this.machineName,
+  });
 
   @override
   ConsumerState<SessionRow> createState() => _SessionRowState();
@@ -170,8 +202,10 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     final changed = name.isNotEmpty && name != session.name;
     final entryId = widget.entryId;
     final sessionId = session.id;
+    final toaster = AppToaster.maybeOf(context);
     _exitEdit();
     if (!changed) return;
+    final machine = sessionActionMachineName(ref.container, entryId);
     final svc = await warmServiceFor(
       ref.container,
       entryId,
@@ -182,7 +216,13 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // rejection would have nothing to land on but the top-level error handler.
     // The row keeps showing the old name, which is the truth until the bridge
     // confirms otherwise.
-    await svc?.rename(sessionId, name);
+    if (svc == null) return;
+    await runSessionAction<SessionEntry?>(
+      toaster,
+      machine: machine,
+      unknownMessage: _actionNoAnswerMessage,
+      run: (id) => svc.rename(sessionId, name, requestId: id),
+    );
   }
 
   /// Both commit triggers (Enter, blur) are `void` callbacks, so the rename's
@@ -262,7 +302,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     final t = CarbonTheme.of(context);
     final activeId = ref.watch(activeSessionIdProvider);
     final selected =
-        ref.watch(workbenchSurfaceProvider) == WorkbenchSurface.workspace &&
+        ref.watch(paneSurfaceProvider) == WorkbenchSurface.workspace &&
         activeId == session.id;
     final work = ref.watch(
       sessionWorkStatusProvider((
@@ -329,12 +369,18 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       extras: [
         if (handlerPending > 0) 'Handler waiting on $handlerPending',
         if (lacksMemory) 'started without Memory',
+        if (widget.projectName != null) widget.projectName!,
+        if ((widget.machineName ?? widget.machineTag) != null)
+          'on ${widget.machineName ?? widget.machineTag}',
       ],
     );
 
+    final twoLine = widget.projectName != null;
+    final machineTag = widget.machineTag;
+
     return CarbonSideNavLink(
       label: spoken,
-      leading: leading,
+      leading: twoLine ? null : leading,
       current: selected,
       // A session being removed is neither focusable nor activatable: opening
       // it would attach the workspace to a checkout that is going away.
@@ -354,10 +400,15 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       onDoublePressed: (isMobilePlatform || deleting || !canRename)
           ? null
           : _enterEdit,
-      content: Text(session.name),
+      content: twoLine
+          ? _twoLineContent(t, leading, widget.projectName!, machineTag)
+          : Text(session.name),
       // The badges are the row's status marks: they sit in the trailing slot the
       // session menu swaps into on hover, as every other drawer row's marks do.
       trailing: [
+        // A project-grouped row has no second line to carry the tag.
+        if (!twoLine && machineTag != null)
+          CarbonTag(label: machineTag, size: CarbonTagSize.small),
         CarbonBadgeStrip(
           maxWidth: _badgeMaxWidth,
           children: [
@@ -395,6 +446,77 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     );
   }
 
+  /// The name over its project. The status dot sits here rather than in the
+  /// link's leading slot, which centres on the whole row and would float the dot
+  /// between the lines; it belongs to the name's line.
+  Widget _twoLineContent(
+    CarbonThemeData t,
+    Widget dot,
+    String projectName,
+    String? machineTag,
+  ) {
+    final nameStyle = t.typography.control.copyWith(
+      color: t.colors.textPrimary,
+    );
+    // Scaled like the text it sits beside, or the dot drifts off the name's
+    // line under a larger system text size.
+    final lineHeight =
+        MediaQuery.textScalerOf(context).scale(nameStyle.fontSize!) *
+        nameStyle.height!;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: t.iconSize,
+          height: lineHeight,
+          child: Center(child: dot),
+        ),
+        const SizedBox(width: CarbonSpacing.spacing03),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                session.name,
+                style: nameStyle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              // At least as tall as the tag whether or not one shows, so a row
+              // does not change height with the machine tag, and the compact row
+              // lands on 44 rather than the 42 two bare lines give. A floor, not
+              // a fixed height, so larger text is not clipped.
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: CarbonTagSize.small.height,
+                ),
+                child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      projectName,
+                      style: t.typography.helper.copyWith(
+                        color: t.colors.textSecondary,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (machineTag != null) ...[
+                    const SizedBox(width: CarbonSpacing.spacing03),
+                    CarbonTag(label: machineTag, size: CarbonTagSize.small),
+                  ],
+                ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   /// Takes the [ProviderContainer], never this row's `ref`: activating a cold
   /// remote project can run for ~30s, and the switch it triggers rebuilds the
   /// drawer (and pops it on mobile) — this row is routinely disposed before the
@@ -418,6 +540,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // activate rebuilds it), and a refusal the user asked for must not vanish
     // with it.
     final toaster = AppToaster.maybeOf(context);
+    final machine = sessionActionMachineName(ref, widget.entryId);
 
     final liveId = ref.read(selectedRegistrationIdProvider);
     if (widget.entryId == liveId) {
@@ -446,34 +569,37 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       // create flow's own, prompt and all, and a bare re-start here is a second
       // one the user never asked for. Read live where the list has landed, and
       // fall back to the row's own copy where it has not.
-      final queued = sessionStartQueued(
-        ref.read(sessionSetupProvider(session.id)) ?? session.setup,
-      );
+      final queued =
+          sessionStartQueued(
+            ref.read(sessionSetupProvider(session.id)) ?? session.setup,
+          ) ||
+          ref.read(sessionStartHoldProvider).contains(session.id);
       if (!session.running && !queued) {
-        // The two failures end differently, and that is the whole point of
-        // catching them separately: a refusal is the bridge's answer that this
-        // session did NOT start, while a timeout is no answer at all.
-        try {
-          await svc.start(session.id, raiseRefusal: true);
-        } on SessionOperationException catch (error) {
-          // A refused start is the only signal this row has that its isolated
-          // checkout is gone — the tap was otherwise a silent no-op. Returning
-          // is part of the answer: focusing the workspace onto a session that
-          // never spawned reads as the app having lost the output.
-          reportStartRefusal(toaster, error);
-          return;
-        } on TimeoutException {
-          // A dropped reply must not abandon the focus + surface + nav writes
-          // below: the user asked for THIS session, and the bridge may have
-          // spawned the PTY anyway (`session:updated` then reconciles the row).
-          // Leaving the activeSessionId set while the surface never switches is
-          // the worst of both — a tap that visibly did nothing.
-          reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-        } on SessionDownException {
-          // Same "may still be coming up" shape as the timeout above — the
-          // machine went away, not the bridge refusing.
-          reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-        }
+        // A refusal is the bridge's answer that this session did NOT start,
+        // while a missing answer is not one. A refusal returns (focusing the
+        // workspace onto a session that never spawned reads as the app having
+        // lost the output); a missing answer must not abandon the focus +
+        // surface + nav writes below, because the bridge may have spawned the
+        // PTY anyway and `session:updated` then reconciles the row. A refused
+        // start is also the only signal this row has that its isolated
+        // checkout is gone — the tap was otherwise a silent no-op.
+        var refused = false;
+        await runSessionAction<SessionEntry?>(
+          toaster,
+          machine: machine,
+          unknownMessage: _startNoAnswerMessage,
+          run: (id) => svc.start(
+            session.id,
+            raiseRefusal: true,
+            requestId: id,
+            connectWait: kUserActionConnectWait,
+          ),
+          onRefused: (error) {
+            refused = true;
+            reportStartRefusal(toaster, error);
+          },
+        );
+        if (refused) return;
         // A different project can be activated while start() is in flight. The
         // writes below (focus, surface, nav entry) all belong to THIS project,
         // so drop them rather than commit them against the new focus.
@@ -481,7 +607,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       }
       // Transcript hydration is driven by AgentTranscriptView.initState (the
       // single per-session chokepoint), not here — see hydrateAttachedChatIfNeeded.
-      svc.focus(session.id);
+      svc.focus(session.id, opened: true);
       _showFocusedSessionSurface(ref);
       return;
     }
@@ -490,6 +616,26 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // pending must be cleared so it doesn't leak into a future unrelated
     // project open.
     ref.read(pendingActiveSessionIdProvider.notifier).set(session.id);
+    // Resolved here rather than from activateDrawerEntryById's result: it
+    // returns false for a re-tap on a machine already being dialled and for
+    // failures that raise their own toast, and neither means the project is
+    // gone. A compound id is a project under a machine entry, which the cold
+    // open path resolves.
+    final resolvable =
+        widget.entryId.contains('.') ||
+        ref.read(drawerEntriesProvider).any((e) => e.id == widget.entryId);
+    if (!resolvable) {
+      ref.read(pendingActiveSessionIdProvider.notifier).set(null);
+      // The date list mounts this row for projects that may have left the
+      // list since it rendered; without the toast that tap does nothing.
+      reportSessionNotice(
+        toaster,
+        'Could not open "${session.name}" — its project is no longer '
+        'available.',
+        kind: ToastKind.error,
+      );
+      return;
+    }
     final ok = await activateDrawerEntryById(context, ref, widget.entryId);
     if (!ok) {
       ref.read(pendingActiveSessionIdProvider.notifier).set(null);
@@ -512,24 +658,30 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     Widget leading,
   ) {
     final scope = CarbonSideNavScope.of(context);
-    return ColoredBox(
-      color: t.colors.backgroundSelected,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: t.minTarget),
-        child: Padding(
-          padding: EdgeInsetsDirectional.only(
-            start: scope.inset + scope.depth * scope.stepFor(t),
-            end: scope.endInset,
-          ),
-          child: Row(
-            children: [
-              SizedBox.square(
-                dimension: t.iconSize,
-                child: Center(child: leading),
-              ),
-              const SizedBox(width: CarbonSpacing.spacing03),
-              Expanded(child: _buildEditor()),
-            ],
+    // The editor is bare, so the ring is the only thing marking it as a field
+    // rather than a selected row. It holds focus for as long as this row is
+    // mounted: a blur commits and leaves edit mode.
+    return CarbonFocusRing(
+      visible: true,
+      child: ColoredBox(
+        color: t.colors.backgroundSelected,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: t.minTarget),
+          child: Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: scope.inset + scope.depth * scope.stepFor(t),
+              end: scope.endInset,
+            ),
+            child: Row(
+              children: [
+                SizedBox.square(
+                  dimension: t.iconSize,
+                  child: Center(child: leading),
+                ),
+                const SizedBox(width: CarbonSpacing.spacing03),
+                Expanded(child: _buildEditor()),
+              ],
+            ),
           ),
         ),
       ),
@@ -769,6 +921,7 @@ class _SessionMenu extends ConsumerWidget {
     _SessionAction action,
   ) async {
     final toaster = AppToaster.maybeOf(anchor);
+    final machine = sessionActionMachineName(ref, entryId);
     final svc = await warmServiceFor(ref, entryId, (s) => s.sessionsService);
     if (svc == null || !anchor.mounted) return;
     // Every branch here is an explicit menu pick, so a dropped reply owes the
@@ -782,14 +935,31 @@ class _SessionMenu extends ConsumerWidget {
       switch (action) {
         case _SessionAction.start:
           // The kebab's explicit Start is the same intent as the row tap and
-          // must not answer differently.
-          try {
-            await svc.start(session.id, raiseRefusal: true);
-          } on SessionOperationException catch (error) {
-            reportStartRefusal(toaster, error);
+          // must not answer differently. A held session's own start is still
+          // to come, carrying the prompt; a bare one here would replace it.
+          if (ref.read(sessionStartHoldProvider).contains(session.id)) {
+            reportSessionNotice(toaster, _startHeldMessage);
+            return;
           }
+          await runSessionAction<SessionEntry?>(
+            toaster,
+            machine: machine,
+            unknownMessage: _startNoAnswerMessage,
+            run: (id) => svc.start(
+              session.id,
+              raiseRefusal: true,
+              requestId: id,
+              connectWait: kUserActionConnectWait,
+            ),
+            onRefused: (error) => reportStartRefusal(toaster, error),
+          );
         case _SessionAction.stop:
-          await svc.stopSession(session.id);
+          await runSessionAction<SessionEntry?>(
+            toaster,
+            machine: machine,
+            unknownMessage: _actionNoAnswerMessage,
+            run: (id) => svc.stopSession(session.id, requestId: id),
+          );
         case _SessionAction.fork:
           final forkKey = '$entryId/${session.id}';
           if (_forksInFlight.contains(forkKey)) {
@@ -834,60 +1004,42 @@ class _SessionMenu extends ConsumerWidget {
           // arrives as a typed exception carrying the bridge's own sentence,
           // and without this the menu item just appears to do nothing.
           try {
-            final fork = await svc.fork(
-              session.id,
-              workspace: workspace,
-              targetTool: targetTool,
-            );
-            // An `ok` carrying no session: there is nothing to start and
-            // nothing to land in, so say so rather than returning as though the
-            // fork had happened. The same answer the New Session canvas treats
-            // as a refused create.
-            if (fork == null) {
-              reportSessionNotice(toaster, sessionForkRefusalCopy(null, null), kind: ToastKind.error);
-              return;
-            }
-            // Started before the focus switch, not after: focusing another
-            // project's row remounts the shell, whose bootstrap re-lists the
-            // sessions and auto-starts the one it adopts. Issuing the start
-            // first puts it ahead of that list on the same stream — the
-            // ordering the New Session canvas keeps, for the same reason.
-            //
-            // Neither failure abandons the focus below. The fork EXISTS by
-            // here and is the user's; a start that was refused is a session to
-            // land in and read the reason from, and one that never answered may
-            // still be coming up.
-            try {
-              final started = await svc.start(fork.id, raiseRefusal: true);
-              if (started == null) {
-                reportSessionNotice(
-                  toaster,
-                  sessionStartRefusalCopy(null, null),
-                  kind: ToastKind.error,
-                );
-              }
-            } on SessionOperationException catch (error) {
-              reportStartRefusal(toaster, error);
-            } on TimeoutException {
-              reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-            } on SessionDownException {
-              reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-            }
-            if (anchor.mounted) await _focusSession(anchor, ref, svc, fork.id);
-          } on SessionOperationException catch (error) {
-            reportSessionNotice(
+            final outcome = await runSessionAction<SessionEntry?>(
               toaster,
-              sessionForkRefusalCopy(error.errorCode, error.message),
-              kind: ToastKind.error,
+              machine: machine,
+              // Not a failure: staging a long conversation can outlast even
+              // the extended wait, and the fork may still land. Retry resends
+              // the same id, so it cannot stage a second copy.
+              unknownMessage: _forkNoAnswerMessage,
+              unknownKind: ToastKind.warning,
+              run: (id) => svc.fork(
+                session.id,
+                workspace: workspace,
+                targetTool: targetTool,
+                requestId: id,
+              ),
+              onRetried: (fork) => detached(
+                'SessionRow',
+                'open a retried fork',
+                () => _openFork(anchor, ref, svc, toaster, machine, fork),
+              ),
+              onRefused: (error) => reportSessionNotice(
+                toaster,
+                sessionForkRefusalCopy(error.errorCode, error.message),
+                kind: ToastKind.error,
+              ),
             );
-          } on TimeoutException {
-            // Not a failure: staging a long conversation can outlast even the
-            // extended wait, and the fork may still land. Never retried here,
-            // since a second request would duplicate a large fork.
-            reportSessionNotice(toaster, _forkNoAnswerMessage, kind: ToastKind.warning);
-            detached('SessionRow', 'refresh after fork timeout', () async {
-              await svc.requestList();
-            });
+            if (outcome.completed) {
+              // The row can be gone by the time a slow fork lands; the fork
+              // still exists and shows in the list, there is just no row to
+              // navigate from.
+              if (!anchor.mounted) return;
+              await _openFork(anchor, ref, svc, toaster, machine, outcome.value);
+            } else if (outcome.unknown) {
+              detached('SessionRow', 'refresh after fork timeout', () async {
+                await svc.requestList();
+              });
+            }
           } on StateError {
             // dispose() fails every pending reply: the project was evicted or
             // demoted in the background while the bridge was still staging,
@@ -900,26 +1052,94 @@ class _SessionMenu extends ConsumerWidget {
         case _SessionAction.rename:
           final name = await showCarbonSessionRename(anchor, session.name);
           if (name != null && name.trim().isNotEmpty) {
-            await svc.rename(session.id, name.trim());
+            await runSessionAction<SessionEntry?>(
+              toaster,
+              machine: machine,
+              unknownMessage: _actionNoAnswerMessage,
+              run: (id) => svc.rename(session.id, name.trim(), requestId: id),
+            );
           }
         case _SessionAction.archive:
-          final archived = await svc.archive(session.id);
-          if (archived != null) {
-            clearChatComposerDraft(ref, session.id);
-            clearSessionWorkspaceState(ref, entryId, session.id);
+          final capturedId = session.id;
+          void clearArchived(SessionEntry? entry) {
+            if (entry == null) return;
+            clearChatComposerDraft(ref, capturedId);
+            clearSessionWorkspaceState(ref, entryId, capturedId);
           }
+
+          final outcome = await runSessionAction<SessionEntry?>(
+            toaster,
+            machine: machine,
+            unknownMessage: _actionNoAnswerMessage,
+            run: (id) => svc.archive(capturedId, requestId: id),
+            onRetried: (entry) {
+              clearArchived(entry);
+              _disconnectIfEmpty(ref);
+            },
+          );
+          if (outcome.completed) clearArchived(outcome.value);
           _disconnectIfEmpty(ref);
         case _SessionAction.delete:
           if (rowContext.mounted) await _deleteSession(rowContext, ref, svc);
       }
     } on TimeoutException {
-      toaster?.showMessage(
-        "The agent didn't answer. Check the connection and try again.",
+      toaster?.showMessage(_actionNoAnswerMessage, kind: ToastKind.error);
+    }
+  }
+
+  /// What follows a fork that exists: start it, then land the user in it.
+  Future<void> _openFork(
+    BuildContext anchor,
+    ProviderContainer ref,
+    SessionsService svc,
+    AppToaster? toaster,
+    String? machine,
+    SessionEntry? fork,
+  ) async {
+    // An `ok` carrying no session: there is nothing to start and nothing to
+    // land in, so say so rather than returning as though the fork had happened.
+    // The same answer the New Session canvas treats as a refused create.
+    if (fork == null) {
+      reportSessionNotice(
+        toaster,
+        sessionForkRefusalCopy(null, null),
         kind: ToastKind.error,
       );
-    } on SessionDownException catch (e) {
-      toaster?.showMessage(e.toString(), kind: ToastKind.error);
+      return;
     }
+    void reportBareRefusal(SessionEntry? started) {
+      if (started != null) return;
+      reportSessionNotice(
+        toaster,
+        sessionStartRefusalCopy(null, null),
+        kind: ToastKind.error,
+      );
+    }
+
+    // Started before the focus switch, not after: focusing another project's
+    // row remounts the shell, whose bootstrap re-lists the sessions and
+    // auto-starts the one it adopts. Issuing the start first puts it ahead of
+    // that list on the same stream — the ordering the New Session canvas keeps,
+    // for the same reason.
+    //
+    // No failure abandons the focus below. The fork EXISTS by here and is the
+    // user's; a start that was refused is a session to land in and read the
+    // reason from, and one that never answered may still be coming up.
+    final started = await runSessionAction<SessionEntry?>(
+      toaster,
+      machine: machine,
+      unknownMessage: _startNoAnswerMessage,
+      run: (id) => svc.start(
+        fork.id,
+        raiseRefusal: true,
+        requestId: id,
+        connectWait: kUserActionConnectWait,
+      ),
+      onRetried: reportBareRefusal,
+      onRefused: (error) => reportStartRefusal(toaster, error),
+    );
+    if (started.completed) reportBareRefusal(started.value);
+    if (anchor.mounted) await _focusSession(anchor, ref, svc, fork.id);
   }
 
   /// Moves the user into [sessionId] in THIS row's project — the same
@@ -935,7 +1155,7 @@ class _SessionMenu extends ConsumerWidget {
   ) async {
     if (ref.read(selectedRegistrationIdProvider) == entryId) {
       ref.read(activeSessionIdProvider.notifier).set(sessionId);
-      svc.focus(sessionId);
+      svc.focus(sessionId, opened: true);
       _showSessionSurface(ref, sessionId);
       return;
     }
@@ -954,6 +1174,13 @@ class _SessionMenu extends ConsumerWidget {
   ) async {
     final capturedId = session.id;
     final markKey = sessionDeleteKey(entryId, capturedId);
+    final machine = sessionActionMachineName(ref, entryId);
+    void finishDeleted() {
+      clearChatComposerDraft(ref, capturedId);
+      clearSessionWorkspaceState(ref, entryId, capturedId);
+      _disconnectIfEmpty(ref);
+    }
+
     final result = await confirmAndDeleteSession(
       context: context,
       dialogs: carbonSessionDeleteDialogs,
@@ -962,22 +1189,44 @@ class _SessionMenu extends ConsumerWidget {
       sharedWorkspace: session.sharedWorkspace,
       sharedBody:
           'This permanently deletes "${session.name}" and terminates its agent process.',
-      delete: ({force, deleteBranch}) =>
-          service.delete(capturedId, force: force, deleteBranch: deleteBranch),
+      machine: machine,
+      delete: ({force, deleteBranch, required requestId}) => service.delete(
+        capturedId,
+        force: force,
+        deleteBranch: deleteBranch,
+        requestId: requestId,
+      ),
       onInFlight: (inFlight) {
         final marks = ref.read(sessionDeleteRequestsProvider.notifier);
         if (inFlight) {
+          _moveFocusOffRow(context);
           marks.arm(markKey);
         } else {
           marks.disarm(markKey);
         }
       },
+      onRetryDeleted: finishDeleted,
     );
-    if (result == SessionDeleteResult.deleted) {
-      clearChatComposerDraft(ref, capturedId);
-      clearSessionWorkspaceState(ref, entryId, capturedId);
-      _disconnectIfEmpty(ref);
-    }
+    if (result == SessionDeleteResult.deleted) finishDeleted();
+  }
+
+  /// Arming the delete mark unmounts the kebab and makes the row unfocusable, so
+  /// focus left inside it would fall to nothing and the next Tab would restart
+  /// from the top of the window. The confirm dialog has already popped but still
+  /// owns the primary focus here; what it will hand focus back to is the
+  /// enclosing scope's remembered child, so that is the node to move.
+  void _moveFocusOffRow(BuildContext row) {
+    if (!row.mounted) return;
+    final remembered = FocusScope.of(row).focusedChild;
+    final focusContext = remembered?.context;
+    if (remembered == null || focusContext == null) return;
+    var inside = false;
+    focusContext.visitAncestorElements((e) {
+      inside = identical(e, row);
+      return !inside;
+    });
+    if (!inside) return;
+    if (!remembered.nextFocus()) remembered.previousFocus();
   }
 
   /// Wired here (call site) instead of as a listener on
