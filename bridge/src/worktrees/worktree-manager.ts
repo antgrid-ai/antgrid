@@ -180,6 +180,10 @@ export interface PrepareWorktreeArgs {
   repoPath: string;
   sessionId: string;
   scheduleOwnerId?: string;
+  /** Host-internal: marks the checkout as a lead worker's copy. */
+  leadOwnerTaskId?: string;
+  /** An exact branch to create instead of a generated one. Only the lead passes it. */
+  branch?: string;
   sessionName?: string;
   baseBranch?: string;
   /** A bridge-resolved immutable commit. Never accepted from a client. */
@@ -285,7 +289,9 @@ export class WorktreeManager {
         throw new WorktreeError("WORKTREE_CONFLICT", "The managed worktree path already exists.");
       }
 
-      const branch = await this.nextBranch(repoPath, branchSlug(args.sessionName), sessionWords(args.sessionId));
+      const branch = args.branch !== undefined
+        ? await this.requireFreeBranch(repoPath, args.branch)
+        : await this.nextBranch(repoPath, branchSlug(args.sessionName), sessionWords(args.sessionId));
       const add = await this.git(["worktree", "add", "--no-track", "-b", branch, worktreePath, base.commit], repoPath);
       if (add.exitCode !== 0) {
         throw new WorktreeError("WORKTREE_CREATE_FAILED", "Git could not create the session's worktree.");
@@ -294,7 +300,7 @@ export class WorktreeManager {
       const record: CheckoutRecord = {
         id: checkoutId, projectId: args.projectId, kind: "managed-worktree",
         path: canonical(worktreePath), branch, baseRef: base.ref, managed: true,
-        sessionId: args.sessionId, scheduleOwnerId: args.scheduleOwnerId, createdAt: this.now(),
+        sessionId: args.sessionId, scheduleOwnerId: args.scheduleOwnerId, leadOwnerTaskId: args.leadOwnerTaskId, createdAt: this.now(),
       };
       try {
         await this.verifyCreated(repoPath, record, base.commit);
@@ -714,7 +720,7 @@ export class WorktreeManager {
     const registered = await this.registeredPaths(repoPath);
     const live = new Set<string>();
     for (const record of state.records) {
-      if (record.scheduleOwnerId) {
+      if (record.scheduleOwnerId || record.leadOwnerTaskId) {
         live.add(canonical(record.path));
         continue;
       }
@@ -942,6 +948,14 @@ export class WorktreeManager {
    * — measured at ~3.6 minutes, holding the project lock — before failing a
    * session whose name merely contained `..`. The fallback needs no second
    * check: a word pair is letters and one hyphen. */
+  private async requireFreeBranch(repoPath: string, branch: string): Promise<string> {
+    const valid = await this.git(["check-ref-format", "--branch", branch], repoPath);
+    if (valid.exitCode !== 0) throw new WorktreeError("WORKTREE_CONFLICT", "That branch name is not valid.");
+    const exists = await this.git(["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], repoPath);
+    if (exists.exitCode === 0) throw new WorktreeError("WORKTREE_CONFLICT", "That branch already exists.");
+    return branch;
+  }
+
   private async nextBranch(repoPath: string, slug: string, words: string): Promise<string> {
     const preferred = slug ? `antgrid/${slug}-${words}` : `antgrid/${words}`;
     const valid = await this.git(["check-ref-format", "--branch", preferred], repoPath);

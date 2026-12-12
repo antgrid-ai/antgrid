@@ -79,6 +79,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     label: "Claude Code",
     lead: { capable: true },
     leadWorker: true,
+    leadWorkerChatMode: "acceptEdits",
     installUrl: "https://code.claude.com/docs/en/quickstart",
     defaultApprovalGated: true,
     chatPermissionModes: CLAUDE_PERMISSION_MODES,

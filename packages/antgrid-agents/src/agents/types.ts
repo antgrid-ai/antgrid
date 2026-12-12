@@ -680,6 +680,8 @@ export interface AgentSpec {
   lead?: { capable: true } | { capable: false; reason: "not_yet" | "no_read_only" };
   /** The Lead may start this agent as a worker. */
   leadWorker?: true;
+  /** Chat permission mode a lead worker starts in when its edits are confined to its own checkout. */
+  leadWorkerChatMode?: string;
   cli?: AgentCliSpec;
   conversations?: { terminal?: readonly ("fresh" | "resume" | "fork")[]; chat?: readonly ("fresh" | "resume")[] };
   platformIntegration?: {

@@ -55,6 +55,7 @@ import {
   EXCERPT_FILE, materializeHandoff, readPlacedHandoff, readPredecessorTask, removeHandoff, stageHandoff, stageLegacyText, sweepHandoffs,
 } from "./handoff/handoff-dir";
 import { handoffPrompt } from "./handoff/handoff-prompt";
+import { LeadRefusal, PersistedLeadRoleSchema, PersistedLeadTaskIdSchema, type LeadErrorCode } from "./lead/contracts";
 
 export interface AgentSpec {
   command: string;
@@ -82,6 +83,12 @@ export interface SessionLaunchSpec {
   /** Host-internal: start from the backend's default permission mode rather
    *  than the last-used one, for a session another machine asked for. */
   withoutInheritedChatMode?: boolean;
+  /** Host-internal: this row is the project's lead. Never accepted by the session message schema. */
+  leadRole?: "lead";
+  /** Host-internal: this row is a worker the lead started for a task. Never
+   *  accepted by the session message schema. `checkoutId` reuses the task's
+   *  existing copy instead of cutting a new one. */
+  leadWorker?: { taskId: string; branch: string; checkoutId?: string };
 }
 
 export interface ScheduledSessionSpec {
@@ -181,6 +188,9 @@ export interface SessionManagerOpts {
    *  caller that restarts this slot on another runtime must be able to await
    *  it — a void-returning implementation stays valid. */
   onStopChat?: (sessionId: string) => void | Promise<void>;
+  /** Consulted at the top of start(), so it also covers internal starts
+   *  (memory restart, update restart) that never pass the message handler. */
+  startGuard?: (entry: PersistedEntry) => { code: string; message: string } | null;
   /** False until every checkout-variable workspace service is routed. */
   worktreeSessionsSupported?: boolean;
   /** Resolved lazily, never at construction: answering it costs a `git` spawn,
@@ -249,7 +259,7 @@ export interface PersistedForkHandoff {
   root?: string;
 }
 
-interface PersistedEntry {
+export interface PersistedEntry {
   id: string;
   name: string;
   createdAt: number;
@@ -319,6 +329,11 @@ interface PersistedEntry {
    *  parses as malformed is kept as a non-empty marker, so damage reads as
    *  "scheduled" rather than quietly lifting the restriction. */
   launchedByScheduleId?: string;
+  /** Set on the lead's own row. A damaged value is kept as "unreadable" so the
+   *  row stays contained instead of reading as an ordinary one. */
+  role?: "lead" | "unreadable";
+  /** Set on a row the lead started for a task; damage is kept as "unreadable". */
+  leadTaskId?: string;
 }
 
 /** On-disk shape written by `flush()`; validated on read by PersistedFileSchema. */
@@ -373,6 +388,8 @@ const PersistedEntrySchema = z
     // Deliberately no `.catch(undefined)`: that would turn a damaged marker into
     // "not scheduled". The transform below decides what a bad value means.
     launchedByScheduleId: z.unknown().optional(),
+    role: PersistedLeadRoleSchema,
+    leadTaskId: PersistedLeadTaskIdSchema,
   })
   .transform((s): PersistedEntry => {
     const createdAt = s.createdAt ?? Date.now();
@@ -423,6 +440,8 @@ const PersistedEntrySchema = z
       launchedByScheduleId: s.launchedByScheduleId === undefined ? undefined
         : typeof s.launchedByScheduleId === "string" && s.launchedByScheduleId.length > 0
           ? s.launchedByScheduleId : UNREADABLE_SCHEDULE_MARKER,
+      role: s.role,
+      leadTaskId: s.leadTaskId,
     };
   });
 
@@ -1071,7 +1090,9 @@ export class SessionManager {
     if (spec?.baseBranch && spec.isolation !== "worktree") {
       throw new Error("baseBranch is only valid for a session with its own worktree");
     }
+    if (spec?.leadWorker?.checkoutId) return this.createInLeadCheckout(name, spec);
     if (spec?.isolation === "worktree") return this.createWorktree(name, spec);
+    if (spec?.leadWorker) throw new Error("A lead worker needs its own worktree.");
     const entry = this.buildEntry(name, spec);
     this.entries.set(entry.id, entry);
     this.changed();
@@ -1397,6 +1418,7 @@ export class SessionManager {
   }
 
   private buildEntry(name: string | undefined, spec: SessionLaunchSpec | undefined): PersistedEntry {
+    if (spec?.leadRole && spec.leadWorker) throw new Error("A session cannot be both the lead and a lead worker.");
     let finalName: string;
     if (name === undefined) {
       finalName = this.nextDefaultName();
@@ -1435,6 +1457,8 @@ export class SessionManager {
       checkoutKind: "main",
       checkoutState: "ready",
       conversationStart: "fresh",
+      ...(spec?.leadRole ? { role: spec.leadRole } : {}),
+      ...(spec?.leadWorker ? { leadTaskId: spec.leadWorker.taskId } : {}),
     };
     // A new chat session inherits the last-used selection for its tool so it
     // opens on the model/mode/effort the user actually works with, not the
@@ -1444,8 +1468,13 @@ export class SessionManager {
       // A schedule's permission mode is its own explicit setting. The last-used `mode` is whatever the user picked in
       // an unrelated chat (auto, acceptEdits), and replaying it would loosen a gated schedule's runs, or hand another
       // machine's prompt a session that never asks before running tools.
-      if (inherited && (spec?.scheduleOwnerId || spec?.withoutInheritedChatMode)) delete inherited.mode;
-      const config = spec?.scheduleOwnerId && spec.scheduledChatMode ? { ...inherited, mode: spec.scheduledChatMode } : inherited;
+      if (inherited && (spec?.scheduleOwnerId || spec?.withoutInheritedChatMode || spec?.leadRole || spec?.leadWorker)) delete inherited.mode;
+      // A lead worker's edits are confined to its own copy, so an agent that names a
+      // chat mode for that case runs in it; shell commands still prompt and reach the bridge's own check.
+      const workerMode = spec?.leadWorker ? agentSpec(entry.tool)?.leadWorkerChatMode : undefined;
+      const config = spec?.scheduleOwnerId && spec.scheduledChatMode ? { ...inherited, mode: spec.scheduledChatMode }
+        : workerMode ? { ...inherited, mode: workerMode }
+        : inherited;
       if (config && Object.keys(config).length > 0) entry.config = config;
     }
     return entry;
@@ -1506,6 +1535,8 @@ export class SessionManager {
         repoPath: this.projectPath,
         sessionId: entry.id,
         scheduleOwnerId: spec.scheduleOwnerId,
+        leadOwnerTaskId: spec.leadWorker?.taskId,
+        branch: spec.leadWorker?.branch,
         sessionName: undefined, // new session won't have a name
         baseBranch: spec.baseBranch,
         baseCommit,
@@ -1571,6 +1602,42 @@ export class SessionManager {
       }
       throw error;
     }
+  }
+
+  /** A lead worker that continues in its task's existing copy (a replacement for
+   *  an exited one). The record must be the managed copy of this same task:
+   *  otherwise one task could attach to, and later write into, another's work. */
+  private async createInLeadCheckout(name: string | undefined, spec: SessionLaunchSpec): Promise<SessionEntry> {
+    const lead = spec.leadWorker!;
+    const checkoutId = lead.checkoutId!;
+    const entry = this.buildEntry(name, spec);
+    return this.withCheckoutMembership(checkoutId, async () => {
+      const state = await this.checkoutStore().read();
+      if (!state.healthy) throw new Error("Checkout storage could not be read completely");
+      const checkout = state.records.find((record) => record.id === checkoutId);
+      if (!checkout) throw new WorktreeError("WORKTREE_MISSING", "This copy is no longer available.");
+      if (!checkout.managed || checkout.leadOwnerTaskId !== lead.taskId) {
+        throw new WorktreeError("WORKTREE_CONFLICT", "This copy belongs to another task.");
+      }
+      if (!existsSync(checkout.path)) throw new WorktreeError("WORKTREE_MISSING", "This copy is no longer available.");
+      if (this.isCheckoutDeleting(checkout.id)) throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This copy is being deleted.");
+      await this.opts.prepareCheckoutRuntime?.(checkout);
+      const checkoutSpec = await this.opts.resolveAgentSpec?.(checkout.id) ?? this.agentSpec;
+      this.assertSafeWorkingDir(checkout.path, checkoutSpec.workingDir);
+      entry.checkoutId = checkout.id;
+      entry.checkoutKind = checkout.kind;
+      entry.checkoutBranch = checkout.branch;
+      this.entries.set(entry.id, entry);
+      try {
+        await this.flushNowOrThrow();
+      } catch (error) {
+        this.entries.delete(entry.id);
+        throw error;
+      }
+      this.notifyObservers();
+      this.reannounceCheckout(checkout.id);
+      return this.toWire(entry);
+    });
   }
 
   rename(id: string, name: string): void {
@@ -1831,7 +1898,10 @@ export class SessionManager {
         const state = await this.checkoutStore().read();
         if (!state.healthy) throw new Error("Checkout storage could not be read completely");
         const checkout = state.records.find((record) => record.id === entry.checkoutId);
-        return this.membersForCheckout(entry.checkoutId).length > 1 || !!checkout?.scheduleOwnerId
+        // A lead worker's copy outlives its row (a replacement reuses it); only the
+        // lead's own cleanup passes removeCheckout to take it down.
+        const keepsCopy = !!checkout?.leadOwnerTaskId && options.removeCheckout !== true;
+        return this.membersForCheckout(entry.checkoutId).length > 1 || !!checkout?.scheduleOwnerId || keepsCopy
           ? this.deleteAttachedMemberLocked(entry)
           : this.deleteManaged(entry, options);
       });
@@ -2141,6 +2211,8 @@ export class SessionManager {
 
   start(id: string, initialPrompt?: string): void | Promise<void> {
     const entry = this.entries.get(id);
+    const refusal = entry && this.opts.startGuard?.(entry);
+    if (refusal) throw new LeadRefusal(refusal.code as LeadErrorCode, refusal.message);
     const scheduled = this.scheduledLaunches.get(id);
     if (scheduled && !scheduled.launched && !scheduled.terminal) {
       return Promise.reject(new Error("The schedule is still preparing this session."));
@@ -3020,7 +3092,8 @@ export class SessionManager {
           Number(a.archived) - Number(b.archived)
           || b.lastUsedAt - a.lastUsedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
       const successor = survivors[0];
-      if (!successor && !(await this.checkoutStore().get(entry.checkoutId))?.scheduleOwnerId) {
+      const retained = await this.checkoutStore().get(entry.checkoutId);
+      if (!successor && !retained?.scheduleOwnerId && !retained?.leadOwnerTaskId) {
         throw new Error("No checkout member remains to own this workspace.");
       }
       await this.checkoutStore().update(entry.checkoutId, (record) =>
@@ -3523,6 +3596,8 @@ export class SessionManager {
       archived: e.archived,
       running: this.isRunning(e),
       deleting: this.deleting.has(e.id),
+      ...(e.role ? { role: e.role } : {}),
+      ...(e.leadTaskId ? { leadTaskId: e.leadTaskId } : {}),
       ...(this.startedWithoutMemory(e) ? { startedWithoutMemory: true } : {}),
       tool: e.tool,
       command: e.command,
