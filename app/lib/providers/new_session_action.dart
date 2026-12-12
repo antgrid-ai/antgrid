@@ -153,6 +153,11 @@ Future<void> startNewSession(
   // recorded" from "recorded, and already said" — and the `finally` below
   // would answer a Stop that was reported a second time.
   var aborted = false;
+  // A hand-off deferred until a settings dialog over this canvas closes. A
+  // refused start drops it: the canvas keeps the draft and says why. An
+  // unconfirmed one keeps it, as the hand-off on the canvas itself stands.
+  ProviderSubscription<WorkbenchSurface>? deferredHandOff;
+  var refused = false;
   void abort(
     NewSessionStartAbortReason reason, {
     String? detail,
@@ -479,9 +484,12 @@ Future<void> startNewSession(
       // the yank, and by the time the reply lands the user has either been
       // moved or deliberately left behind. After a long copy the user may be on
       // New Session for a different project, whose canvas this must not yank.
-      if (ref.read(workbenchSurfaceProvider) == WorkbenchSurface.newSession &&
-          ref.read(selectedRegistrationIdProvider) == pid) {
-        ref.read(activeSessionIdProvider.notifier).set(created.id);
+      final createdId = created.id;
+      bool onThisCanvas() =>
+          ref.read(workbenchSurfaceProvider) == WorkbenchSurface.newSession &&
+          ref.read(selectedRegistrationIdProvider) == pid;
+      void handOff() {
+        ref.read(activeSessionIdProvider.notifier).set(createdId);
         ref
             .read(analyticsServiceProvider)
             ?.track(
@@ -495,8 +503,42 @@ Future<void> startNewSession(
         // measures ACTIVITY, so a keystroke or an agent notification in another
         // session between `session:start` and the list reply outranks this one
         // and steals the focus the user just asked for.
-        ref.read(pendingActiveSessionIdProvider.notifier).set(created.id);
+        ref.read(pendingActiveSessionIdProvider.notifier).set(createdId);
         leaveNewSession(ref);
+      }
+
+      if (onThisCanvas()) {
+        handOff();
+      } else if (ref.read(workbenchSurfaceProvider) ==
+              WorkbenchSurface.appSettings &&
+          ref.read(paneSurfaceProvider) == WorkbenchSurface.newSession &&
+          ref.read(selectedRegistrationIdProvider) == pid) {
+        // Settings as a dialog leaves the canvas showing beneath it, so the
+        // user has not walked away. Handing off now would close the dialog
+        // under them; wait for it to close instead.
+        //
+        // Closing may land on this project's workspace rather than the canvas:
+        // focusing the project for this start recorded a workspace entry,
+        // which is where settings backs out to. That is still this hand-off's
+        // destination. Anywhere else, or a session chosen meanwhile by a link
+        // or a notification, is walking away, and drops it.
+        final activeAtDefer = ref.read(activeSessionIdProvider);
+        deferredHandOff = ref.listen(workbenchSurfaceProvider, (_, next) {
+          if (next == WorkbenchSurface.appSettings) return;
+          deferredHandOff?.close();
+          deferredHandOff = null;
+          // Out of the surface's own notification before writing it again.
+          scheduleMicrotask(() {
+            final surface = ref.read(workbenchSurfaceProvider);
+            if ((surface == WorkbenchSurface.newSession ||
+                    surface == WorkbenchSurface.workspace) &&
+                ref.read(selectedRegistrationIdProvider) == pid &&
+                ref.read(activeSessionIdProvider) == activeAtDefer &&
+                ref.read(pendingActiveSessionIdProvider) == null) {
+              handOff();
+            }
+          });
+        });
       }
 
       // 5. A queued start is a SUCCESS; only a bare rejection leaves the draft
@@ -505,6 +547,7 @@ Future<void> startNewSession(
       try {
         started = await starting;
       } on SessionOperationException catch (error) {
+        refused = true;
         // Voiced only here, not rethrown: the composer may still be mounted and
         // would toast the same refusal twice.
         reportStartRefusal(ref.read(appToasterProvider), error);
@@ -545,6 +588,7 @@ Future<void> startNewSession(
         return;
       }
       if (started == null) {
+        refused = true;
         abort(NewSessionStartAbortReason.startRefused);
         return;
       }
@@ -582,6 +626,7 @@ Future<void> startNewSession(
     if (!aborted && ref.read(newSessionStartCancelRequestedProvider)) {
       abort(NewSessionStartAbortReason.cancelled);
     }
+    if (refused) deferredHandOff?.close();
     start.end();
     final held = heldSessionId;
     if (held != null) ref.read(sessionStartHoldProvider.notifier).release(held);

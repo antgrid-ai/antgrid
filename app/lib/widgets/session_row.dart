@@ -302,7 +302,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     final t = CarbonTheme.of(context);
     final activeId = ref.watch(activeSessionIdProvider);
     final selected =
-        ref.watch(workbenchSurfaceProvider) == WorkbenchSurface.workspace &&
+        ref.watch(paneSurfaceProvider) == WorkbenchSurface.workspace &&
         activeId == session.id;
     final work = ref.watch(
       sessionWorkStatusProvider((

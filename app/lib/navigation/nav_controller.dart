@@ -318,21 +318,24 @@ void recordProjectFocus(ProviderContainer ref) {
 /// Closes App settings back to the place it was opened over — Memory, the
 /// Scheduler, a session — via [NavController.backOutOf].
 ///
-/// The fallback, for settings that history cannot see past, records the surface
-/// actually landed on: AppShell's reconciler forces newSession straight back on
-/// when no project is focused. Without a commit there `current` would still
-/// name settings, and the next back press would be a silent no-op.
+/// The fallback, for settings that history cannot see past, writes and records
+/// the surface it lands on. It must not leave New Session to AppShell's landing
+/// reconciler: where settings is a dialog that reconciler runs only when the
+/// pane behind it changes, which closing onto the same pane does not. Without
+/// a commit `current` would still name settings, and the next back press would
+/// be a silent no-op.
 void closeAppSettings(ProviderContainer ref) {
   final nav = ref.read(navControllerProvider.notifier);
   if (nav.backOutOf(WorkbenchSurface.appSettings)) return;
-  ref.read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.workspace);
   final target = ref.read(selectedTargetProvider);
+  final surface = target == null
+      ? WorkbenchSurface.newSession
+      : WorkbenchSurface.workspace;
+  ref.read(workbenchSurfaceProvider.notifier).set(surface);
   nav.commit(
     NavLocation(
       target: target,
-      surface: target == null
-          ? WorkbenchSurface.newSession
-          : WorkbenchSurface.workspace,
+      surface: surface,
       sessionId: ref.read(activeSessionIdProvider),
     ),
   );

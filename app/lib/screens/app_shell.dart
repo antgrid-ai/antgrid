@@ -48,6 +48,7 @@ import '../widgets/carbon_window_controls.dart';
 import '../widgets/operational_error_toaster.dart';
 import '../widgets/window_title_bar.dart';
 import '../window/window_capabilities.dart';
+import 'app_settings_dialog.dart';
 import 'new_session_screen.dart';
 import 'workspace_shell.dart';
 
@@ -279,7 +280,12 @@ class _AppShellState extends ConsumerState<AppShell> {
   Widget build(BuildContext context) {
     return AppBackScope(
       child: OperationalErrorToaster(
-        child: AgentNotificationSurfacer(child: _buildShell(context)),
+        // Above _buildShell's width branches, which reparent the route: a host
+        // below them would be rebuilt, and its open dialog torn down and
+        // pushed again, whenever the window crosses the breakpoint.
+        child: AgentNotificationSurfacer(
+          child: withAppSettingsDialog(_buildShell(context)),
+        ),
       ),
     );
   }
@@ -362,7 +368,7 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   Widget _buildAgentRouting() {
     final id = ref.watch(selectedRegistrationIdProvider);
-    final surface = ref.watch(workbenchSurfaceProvider);
+    final surface = ref.watch(paneSurfaceProvider);
     final Widget body;
     if (id == null ||
         surface == WorkbenchSurface.newSession ||

@@ -7,6 +7,8 @@ import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/design/app_toast.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/navigation/nav_controller.dart';
+import 'package:antgrid/navigation/nav_location.dart';
 import 'package:antgrid/providers/app_toaster.dart';
 import 'package:antgrid/providers/control_plane.dart';
 import 'dart:typed_data';
@@ -32,6 +34,8 @@ import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/storage/recent_agents_store.dart';
 import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -527,6 +531,123 @@ void main() {
         expect(h.container.read(pendingActiveSessionIdProvider), isNull);
       },
     );
+
+    group('with settings as a dialog over the canvas', () {
+      setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.windows);
+      tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      Future<_Harness> startUnderSettings({
+        List<Object?> startOutcomes = const [],
+      }) async {
+        final h = await harness(
+          startOutcomes: startOutcomes,
+          // Opened the way the account menu opens it, after this start focused
+          // the project and so recorded its workspace in history.
+          onStart: (container) async {
+            container
+                .read(workbenchSurfaceProvider.notifier)
+                .set(WorkbenchSurface.appSettings);
+            container
+                .read(navControllerProvider.notifier)
+                .commit(
+                  NavLocation(
+                    target: container.read(selectedTargetProvider),
+                    surface: WorkbenchSurface.appSettings,
+                  ),
+                );
+          },
+        );
+        h.container.listen(paneSurfaceProvider, (_, _) {});
+        h.container
+            .read(workbenchSurfaceProvider.notifier)
+            .set(WorkbenchSurface.newSession);
+        // The canvas on screen is AppShell having read the pane.
+        expect(
+          h.container.read(paneSurfaceProvider),
+          WorkbenchSurface.newSession,
+        );
+        await startNewSession(h.container);
+        // Handing off now would close the dialog the user is reading.
+        expect(h.container.read(activeSessionIdProvider), isNull);
+        expect(
+          h.container.read(workbenchSurfaceProvider),
+          WorkbenchSurface.appSettings,
+        );
+        return h;
+      }
+
+      test('closing it opens the new session', () async {
+        final h = await startUnderSettings();
+
+        closeAppSettings(h.container);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(h.container.read(activeSessionIdProvider), 's-new');
+        expect(h.container.read(pendingActiveSessionIdProvider), 's-new');
+        expect(
+          h.container.read(workbenchSurfaceProvider),
+          WorkbenchSurface.workspace,
+        );
+      });
+
+      test('an unconfirmed start still opens on close', () async {
+        final h = await startUnderSettings(
+          startOutcomes: [TimeoutException('no reply')],
+        );
+
+        closeAppSettings(h.container);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(h.container.read(activeSessionIdProvider), 's-new');
+      });
+
+      test('a refused start leaves the user on the canvas', () async {
+        final h = await startUnderSettings(
+          startOutcomes: [const SessionOperationException('CAP', 'too many')],
+        );
+
+        h.container
+            .read(workbenchSurfaceProvider.notifier)
+            .set(WorkbenchSurface.newSession);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(h.container.read(activeSessionIdProvider), isNull);
+        expect(
+          h.container.read(workbenchSurfaceProvider),
+          WorkbenchSurface.newSession,
+        );
+      });
+
+      test('leaving it for anywhere else drops the hand-off', () async {
+        final h = await startUnderSettings();
+
+        h.container
+            .read(workbenchSurfaceProvider.notifier)
+            .set(WorkbenchSurface.memory);
+        await Future<void>.delayed(Duration.zero);
+        h.container
+            .read(workbenchSurfaceProvider.notifier)
+            .set(WorkbenchSurface.newSession);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(h.container.read(activeSessionIdProvider), isNull);
+        expect(
+          h.container.read(workbenchSurfaceProvider),
+          WorkbenchSurface.newSession,
+        );
+      });
+
+      test('a session a link chose meanwhile is not overridden', () async {
+        final h = await startUnderSettings();
+
+        h.container.read(activeSessionIdProvider.notifier).set('s-other');
+        closeAppSettings(h.container);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(h.container.read(activeSessionIdProvider), 's-other');
+        expect(h.container.read(pendingActiveSessionIdProvider), isNull);
+      });
+    });
 
     test(
       'a project switch after session:create says the session was orphaned',

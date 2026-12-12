@@ -478,7 +478,7 @@ final controlPlaneAliveTargetsProvider = Provider<Set<String>>((ref) {
   // promotion/data-plane setup can settle. This also keeps a focused remote's
   // control plane available for retry and status operations after an open error.
   final focusedTarget = ref.watch(selectedTargetProvider);
-  final surface = ref.watch(workbenchSurfaceProvider);
+  final surface = ref.watch(paneSurfaceProvider);
   // A machine-wide surface reads its machine over the control plane, which
   // nothing else pins once that machine's drawer row is collapsed.
   final surfaceMachine = switch (surface) {

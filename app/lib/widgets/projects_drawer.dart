@@ -189,7 +189,7 @@ class _NavActions extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final surface = ref.watch(workbenchSurfaceProvider);
+    final surface = ref.watch(paneSurfaceProvider);
     void openScheduler() {
       ref
           .read(workbenchSurfaceProvider.notifier)
