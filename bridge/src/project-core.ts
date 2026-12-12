@@ -253,14 +253,17 @@ export class ProjectCore {
     this._work = next;
     const attentionChanged = this.syncAttention();
     for (const sessionId of opened) this.deliveries?.confirm(sessionId);
+    this.core?.leadDeliveryEdges(released, opened);
     for (const sessionId of released) {
       // An agent with no per-session turn reporting closes the UNATTRIBUTED_TURN
       // key instead of its own id (see work-status.ts), and that close is a real
       // boundary for every session in the project — the same reading `statusFor`
       // already takes. Draining only the literal id would leave those agents'
       // deliveries waiting for an edge that never comes.
-      if (sessionId === UNATTRIBUTED_TURN) this.deliveries?.drainAll();
-      else this.deliveries?.drain(sessionId);
+      if (sessionId === UNATTRIBUTED_TURN) {
+        this.deliveries?.drainAll();
+        this.core?.leadDrain();
+      } else this.deliveries?.drain(sessionId);
     }
     if (changed || attentionChanged) this._onWorkStatusChange?.();
     // The advert is not the only consumer: `session:updated` stamps each entry's
@@ -468,12 +471,12 @@ export class ProjectCore {
 
   /** Forward a session start to the live AgentCore. A no-op if not started —
    *  the host only calls this for a project it already found warm. */
-  startSession(id: string): boolean | void {
-    return this.core?.startSession(id);
+  startSession(id: string): boolean {
+    return this.core?.startSession(id) ?? false;
   }
 
   /** Whether this core must outlive host eviction. */
-  get leadKeepsWarm(): boolean { return false; }
+  get leadKeepsWarm(): boolean { return this.core?.leadKeepsWarm() ?? false; }
 
   /** The bus request seams, forwarded to the live AgentCore. A core that is not
    *  started answers `AGENT_NOT_READY` rather than throwing. */
@@ -597,6 +600,7 @@ export class ProjectCore {
       // Dropped here, each core would make its own scheduler: no shared
       // concurrency cap, and two cores on one repository fetching it twice.
       ...(this.deps.gitScheduler ? { gitScheduler: this.deps.gitScheduler } : {}),
+      leadCanDeliver: (sessionId) => busDeliverable(this._work, sessionId),
       queueBusLine: (line: Omit<QueuedLine, "queuedAt">) => this.deliveries?.queue(line),
       forgetBusLines: (sessionId: string) => this.deliveries?.forget(sessionId),
       relayUrl: this.deps.relayUrl,
@@ -628,6 +632,7 @@ export class ProjectCore {
         // or stops — is the edge that gets it delivered. A no-op on an empty
         // queue, which is every ordinary project.
         this.deliveries?.drainAll();
+        this.core?.leadDrain();
       }
     } });
     if (this.deps.mode === "local") {

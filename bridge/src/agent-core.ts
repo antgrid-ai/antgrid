@@ -1,5 +1,19 @@
 import "./agent-host";
-import { isLeadRow, leadOwned } from "./lead/contracts";
+import {
+  isCurrentLead, isLeadRow, leadOwned, LeadRefusal, LEAD_TOOL_SPECS,
+  type LeadGuardContext, type LeadServiceHost, type WorkerPermissionInfo,
+} from "./lead/contracts";
+import { leadEnabled } from "./lead/enabled";
+import { createLeadService, type LeadService } from "./lead/service";
+import { leadVerbRefusal } from "./lead/session-guards";
+import { leadInstructions } from "./lead/instructions";
+import {
+  createLeadStateEmitter, FAIL_CLOSED_GUARD_CONTEXT, guardVerbOf, lastAssistantReport, LeadRequestReplay, permissionInfoFrom,
+  refusalReply, runningTransitions, type LeadResultBody,
+} from "./lead/core-binding";
+import { evalLeadScriptPath, scriptedLeadDriverFor, type ScriptedDriverRole } from "./lead/eval-drivers";
+import { leadViolationCode } from "antgrid-agents/lead-profile";
+import { resolveMcpCommand } from "./hook-command";
 import { TerminalClipboardRouter, type ClipboardOwner } from "./terminal-clipboard/router";
 import { TerminalClipboardMessageSchema, CLIPBOARD_INBOUND_TYPES, type ClipboardContext } from "./terminal-clipboard/protocol";
 import { readHostClipboard } from "./terminal-clipboard/host-reader";
@@ -10,6 +24,7 @@ import { VERSION } from "./version";
 import { join } from "node:path";
 import { spawn, type ChildProcess } from "node:child_process";
 import { logger } from "./logger";
+import { captureBridgeError } from "./crash-reporting";
 import { errorName, lineKey } from "./line-key";
 import { selfMachineLabel, selfMachineName } from "./machine-label";
 const log = logger.child({ component: "agent-core" });
@@ -63,7 +78,7 @@ import { lineForEvent } from "./session-bus/deliver-event";
 import { isRefusal } from "./session-bus/errors";
 import { neutralizeFenced } from "./session-bus/delivery";
 import type { BusInjectOutcome, QueuedLine } from "./session-bus/delivery-queue";
-import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, HANDLER_HISTORY_RECORDS, HandlerAnswerWire, HandlerConfigureWire, HandlerDismissWire, HandlerHistoryRequestWire, HandlerInstructWire, HandlerUndoWire, PREVIEW_CHANNEL_MESSAGE_TYPES, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
+import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, HANDLER_HISTORY_RECORDS, LeadRequestWire, HandlerAnswerWire, HandlerConfigureWire, HandlerDismissWire, HandlerHistoryRequestWire, HandlerInstructWire, HandlerUndoWire, PREVIEW_CHANNEL_MESSAGE_TYPES, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
 import { startApiServer, type ApiServerHandle } from "./api-server";
 import { resolveSchedulerCaller, type SchedulerCallerDeps } from "./scheduler-caller";
 import { SchedulerRefusal, type SchedulerForAgent } from "./scheduler/agent";
@@ -98,7 +113,7 @@ import { HandlerEngine, type HandlerEvent } from "./handler/engine";
 import { createEntitlementReader, type TierClaimSource } from "./entitlement";
 import { classifyTurnEndError } from "./turn-end-classify";
 import { createDispatchAdapter, createPtyAdapter } from "./session-inject/session-adapter";
-import { createStructuredAdapter } from "./session-inject/structured-adapter";
+import { createStructuredAdapter, renderSnapshotText } from "./session-inject/structured-adapter";
 import { dispatchRpc } from "./rpc/methods";
 import { snapshotAsksFor } from "./rpc/state-snapshot";
 import { StructuredAgentManager } from "./structured/structured-manager";
@@ -277,6 +292,7 @@ export function buildChatSpawnAugment(
   apiPort: number | null,
   abDir?: string,
   runId?: string,
+  opts?: { leadWorker?: boolean },
 ): { args: string[]; env: Record<string, string>; memoryWithheld: boolean; memoryRegistered: boolean } {
   const aug = augmentAgentLaunch(tool, { abDir, mode: "chat" });
   return {
@@ -288,6 +304,33 @@ export function buildChatSpawnAugment(
       ANTGRID_TERMINAL_ID: slotId,
       ...(runId ? { ANTGRID_RUN_ID: runId } : {}),
       ...(apiPort != null ? { ANTGRID_API_PORT: String(apiPort) } : {}),
+      // Read by the `mcp` subcommand to hide the tools a lead-made worker must not hold.
+      ...(opts?.leadWorker ? { ANTGRID_MCP_PROFILE: "lead-worker" } : {}),
+    },
+  };
+}
+
+/**
+ * Launch facts of the project's lead. It carries no hook or memory plugin and
+ * no run id: the tool secret, minted per run, is what binds its tool calls to
+ * this run. Takes the service as a parameter so the binding is testable alone.
+ */
+export function buildLeadSpawnAugment(
+  lead: Pick<LeadServiceHost, "mintToolSecret">,
+  slotId: string,
+  apiPort: number | null,
+  runId: string | undefined,
+): { args: []; env: Record<string, string>; memoryWithheld: true; memoryRegistered: false } {
+  if (apiPort == null || !runId) throw new LeadRefusal("LEAD_NOT_OPEN", "The lead's tools are not available yet.");
+  return {
+    args: [],
+    memoryWithheld: true,
+    memoryRegistered: false,
+    env: {
+      ANTGRID_TERMINAL_ID: slotId,
+      ANTGRID_API_PORT: String(apiPort),
+      ANTGRID_LEAD_SECRET: lead.mintToolSecret(slotId, runId),
+      ANTGRID_MCP_PROFILE: "lead",
     },
   };
 }
@@ -399,6 +442,14 @@ export interface AgentCore {
   /** Stream-gating state. The transport's peer-online/offline callbacks flip
    *  `peerOnline` to suppress the heavy stream while the paired phone is gone. */
   readonly connState: ConnState;
+  /** The lead service, or null while the lead is off. Wave-6 push planning subscribes through it. */
+  readonly lead: LeadServiceHost | null;
+  /** The work-status edges `commitWork` computed, handed on so the lead's own
+   *  queue releases and confirms exactly when the bus queue does. */
+  leadDeliveryEdges(released: readonly string[], opened: readonly string[]): void;
+  leadDrain(): void;
+  /** Forwarded to the lead service; false with no lead. */
+  leadKeepsWarm(): boolean;
   /** Delete a session via the live SessionManager (kills its PTY, flushes
    *  sessions.json, emits session:updated). Returns false if sessions aren't
    *  initialized yet (pre-handshake). The control-plane delete RPC calls this
@@ -411,8 +462,9 @@ export interface AgentCore {
    *  running. Exists for the session-bus wake path's same-machine carve-out —
    *  `host-server.ts` resolves the owning core by session id and
    *  calls through here, since only that core's own `SessionManager` can start
-   *  a session it persists. */
-  startSession(id: string): void;
+   *  a session it persists. `false` means the start was refused outright (a
+   *  row the lead owns), not that it failed to launch. */
+  startSession(id: string): boolean;
   /** The session-bus request seams. They return their outcome instead of
    *  broadcasting `session:result`, because the asker is another machine and not
    *  an attached app. `createSessionForBus` takes no command, args or approval
@@ -651,6 +703,13 @@ export interface BuildAgentCoreOptions {
   /** Test-only release-gate override. Production callers omit this and use the
    * central capability constant. */
   worktreeSessionsSupported?: boolean;
+  /** Environment the lead's flag and the eval script path are read from. Tests
+   *  inject it so none has to write `process.env`. */
+  env?: Record<string, string | undefined>;
+  /** Whether the work-status reduction would let a line into this session now.
+   *  The lead's own queue asks the same question the bus queue does. Absent
+   *  reads as never deliverable. */
+  leadCanDeliver?: (sessionId: string) => boolean;
   /** Base period of the per-runtime git backstop poll, in ms. The seam a test
    *  needs: the backoff ladder is expressed in MULTIPLES of this (see
    *  git-poll-cadence.ts), so at the production default a single tier costs
@@ -892,6 +951,101 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       const runtime = checkoutRuntimes.runtime(id);
       return runtime !== undefined && !runtime.disposed && sessions?.isCheckoutDeleting(id) !== true;
     },
+  };
+  // Ids whose next running-to-stopped flip was asked for (by the lead service or a
+  // person), so the exit observer below reports only the flips nobody asked for.
+  const expectedStops = new Set<string>();
+  /** The delete both the control-plane verb and the lead service's own cleanup run through. */
+  function deleteRow(id: string, options?: DeleteSessionOptions): boolean | Promise<boolean> {
+    if (!sessions) return false;
+    // The control-plane `sessions.delete` RPC (a phone's own delete) reaches
+    // a warm core through the public method, never through the session:delete
+    // AbMessage arm — so the bus sweep has to live here too, or that
+    // route leaks the message log, held store and artifact bytes forever.
+    // Only after a confirmed delete: a refused delete (dirty worktree) leaves a
+    // live session with an exchange still open.
+    const sweep = (deleted: boolean): boolean => {
+      if (deleted) {
+        sessionBus.forget(id);
+        opts.forgetBusLines?.(id);
+        try {
+          removeSessionBusSession(abDir, project.id, id);
+        } catch (err) {
+          log.warn("could not remove the session-bus store for %s: %s", id, err);
+        }
+      }
+      return deleted;
+    };
+    expectedStops.add(id);
+    const result = sessions.delete(id, options);
+    return result instanceof Promise ? result.then(sweep) : sweep(result);
+  }
+  const env = opts.env ?? process.env;
+  // Built before the session manager and closed over it lazily: the manager's
+  // start guard asks the service which row is the current lead.
+  const lead: LeadService | null = leadEnabled(env)
+    ? createLeadService({
+        projectId: project.id,
+        projectPath: project.path,
+        abDir,
+        sessions: {
+          get: (id) => sessions?.get(id),
+          list: () => sessions?.list(true) ?? [],
+          create: (name, spec) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.create(name, spec);
+          },
+          start: (id, initialPrompt) => sessions?.start(id, initialPrompt),
+          stop: (id) => {
+            expectedStops.add(id);
+            return sessions?.stop(id);
+          },
+          archive: (id) => sessions?.archive(id),
+          delete: (id, options) => deleteRow(id, options),
+          isRunning: (id) => sessions?.get(id)?.running === true,
+          isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
+        },
+        worktrees: worktreeManager,
+        delivery: { busDeliverable: (id) => opts.leadCanDeliver?.(id) ?? false },
+        inject: (line) => injectBusLine(line.sessionId, line.text),
+        answerPermission: (sessionId, permissionId, optionId) => {
+          // A bridge-made answer still has to unblock the work-status reduction
+          // the way an app-sent resolve does.
+          opts.onAnswer?.(sessionId, permissionId);
+          void structured?.handleAgentMessage(
+            createMessage("agent:permission-resolve", { sessionId, permissionId, optionId }),
+          );
+        },
+        reportError: (err, context) => {
+          log.error({ component: "lead", context, errorName: errorName(err) }, "lead_unexpected");
+          captureBridgeError(err, context);
+        },
+        gatedChatMode: (tool, modeId) =>
+          agentSpec(tool ?? "")?.chatPermissionModes?.some((m) => m.id === modeId && m.gated) === true,
+        workerLaunchMode: (id) => agentSpec(sessions?.get(id)?.tool ?? "")?.leadWorkerChatMode,
+      })
+    : null;
+  const leadStateEmitter = lead
+    ? createLeadStateEmitter((w) => sendAb(createMessage("lead:state", w)))
+    : null;
+  lead?.onChange(() => leadStateEmitter?.schedule(() => lead.wire()));
+  lead?.onNotice((n) => sendAb(createMessage("lead:notice", { projectId: project.id, notice: n })));
+  const leadReplay = new LeadRequestReplay();
+  /** Options of each open lead-made worker prompt, so a direct resolve can be judged by its option's kind. */
+  const workerPromptOptions = new Map<string, Map<string, WorkerPermissionInfo["options"]>>();
+  const leadGuardContext = (): LeadGuardContext => {
+    const base = lead?.guardContext() ?? FAIL_CLOSED_GUARD_CONTEXT;
+    return {
+      ...base,
+      permissionOptionKind: (sessionId, permissionId, optionId) =>
+        workerPromptOptions.get(sessionId)?.get(permissionId)?.find((o) => o.optionId === optionId)?.kind
+          ?? base.permissionOptionKind(sessionId, permissionId, optionId),
+    };
+  };
+  /** Rows the Handler must never arm or instruct: the lead and what it made. */
+  const leadContained = (id: string): boolean => {
+    const row = sessions?.get(id);
+    return row !== undefined && (isLeadRow(row) || leadOwned(row));
   };
   const connState: ConnState = createConnState();
   let configWatchStarted = false;
@@ -1615,7 +1769,72 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       }
       return;
     }
+    // Every frame that acts on a session row passes the lead's row table first,
+    // before any handler below can see it. It runs with the lead off too: a lead
+    // row or a lead-made worker that outlives a flag flip stays contained.
+    const guarded = guardVerbOf(msg);
+    if (guarded) {
+      const row = sessions?.get(guarded.sessionId);
+      if (row && (isLeadRow(row) || leadOwned(row))) {
+        const refusal = leadVerbRefusal(
+          row, guarded.verb, guarded.detail, { local: client === "loopback" }, leadGuardContext(),
+        );
+        if (refusal) {
+          log.warn({ component: "lead", verb: guarded.verb, code: refusal.code }, "lead_row_verb_refused");
+          const reply = refusalReply(msg, refusal);
+          if (reply) sendAbTo(reply, client);
+          return;
+        }
+        if (guarded.verb === "session:stop" || guarded.verb === "terminal:stop") expectedStops.add(guarded.sessionId);
+        else if (guarded.verb === "agent:permission-resolve" && guarded.detail?.permissionId) {
+          workerPromptOptions.get(guarded.sessionId)?.delete(guarded.detail.permissionId);
+        } else if (guarded.verb === "agent:prompt" && leadOwned(row) && msg.type === "agent:prompt") {
+          lead?.onUserPromptToWorker(guarded.sessionId, msg.text);
+        }
+      }
+    }
     switch (msg.type) {
+      case "lead:request": {
+        const stillAttached = () =>
+          (clientGenerations.get(client) ?? 0) === clientGeneration
+          && (client === "loopback" || (remoteFrameAllowed("relay") && !!peerId && !!peerSessionProvider?.(peerId)));
+        if (!stillAttached()) break;
+        const requestId = typeof msg.requestId === "string" ? msg.requestId : "";
+        const reply = (body: LeadResultBody) => {
+          if (!stillAttached()) return;
+          sendAbTo(createMessage("lead:result", { requestId, ...body }), client);
+        };
+        if (!lead) {
+          reply({ ok: false, error: { code: "LEAD_DISABLED", message: "The lead is turned off on this computer." } });
+          break;
+        }
+        const request = LeadRequestWire.safeParse(msg);
+        if (!request.success) {
+          reply({ ok: false, error: { code: "INVALID_ARGUMENT", message: "That request is not valid." } });
+          break;
+        }
+        const { action } = request.data;
+        void leadReplay
+          .run(client, request.data.requestId, async (): Promise<LeadResultBody> => {
+            try {
+              return { ok: true, result: await lead.request(action, { clientId: client, local: client === "loopback" }) };
+            } catch (err) {
+              if (err instanceof LeadRefusal) {
+                return { ok: false, error: { code: err.code, message: err.message, ...(err.detail ? { detail: err.detail } : {}) } };
+              }
+              captureBridgeError(err, "lead:request");
+              log.error({ component: "lead", errorName: errorName(err) }, "lead_request_failed");
+              return { ok: false, error: { code: "INTERNAL", message: "The lead request failed." } };
+            }
+          })
+          .then(reply);
+        break;
+      }
+      // Outbound only; one arriving from a client is not applied.
+      case "lead:result":
+      case "lead:state":
+      case "lead:notice":
+        break;
       case "memory:request": {
         const validate = () => {
           if ((clientGenerations.get(client) ?? 0) !== clientGeneration
@@ -1972,7 +2191,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // item is unreachable by every transition, leaving a session that can
         // never wrap up.
         const parsed = HandlerConfigureWire.safeParse(msg);
-        if (parsed.success && parsed.data.armed) {
+        if (parsed.success && parsed.data.armed && leadContained(parsed.data.terminalId)) {
+          // The lead's own session and what it made answer to the lead, never to a Handler. Nothing is disarmed.
+          log.warn({ component: "lead", sessionId: parsed.data.terminalId }, "handler_refused_on_lead_row");
+          handlerEngine.emitStatus();
+        } else if (parsed.success && parsed.data.armed) {
           const { terminalId, goal, backlog, judgeTool, judgeModel, role, brief, personality } = parsed.data;
           handlerEngine.arm({ terminalId, goal, backlog, judgeTool, judgeModel, role, brief, personality });
         } else if (parsed.success) {
@@ -1991,7 +2214,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // validated the type and nothing else, and this text is interpolated into
         // the extraction prompt.
         const parsed = HandlerInstructWire.safeParse(msg);
-        if (parsed.success) {
+        if (parsed.success && leadContained(parsed.data.terminalId)) {
+          log.warn({ component: "lead", sessionId: parsed.data.terminalId }, "handler_refused_on_lead_row");
+          handlerEngine.emitStatus();
+        } else if (parsed.success) {
           handlerEngine.instruct({
             terminalId: parsed.data.terminalId, text: parsed.data.text,
             // Forwarded rather than dropped: present, it turns this frame into the
@@ -4636,6 +4862,61 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         handlerEngine.handleEvent(evt).catch((err) => logger.error("Handler chat event failed: %s", err));
       }
     };
+    // The Lead's view of the same funnel. It only reads frames, and the frame is
+    // always forwarded afterwards, so what the app sees is the same with the lead off.
+    const observeChatFrameForLead = (msg: AbMessage) => {
+      if (!lead) return;
+      switch (msg.type) {
+        case "agent:turn-end": {
+          workerPromptOptions.delete(msg.sessionId);
+          if (!lead.isLeadOwned(msg.sessionId)) return;
+          const sessionId = msg.sessionId;
+          const info = { stopReason: msg.stopReason, ...(msg.error ? { error: msg.error } : {}), at: Date.now() };
+          // The report is read after the turn closes, so the service is told once it has the text.
+          void (async () => {
+            let reportTail = "";
+            try {
+              reportTail = lastAssistantReport((await structured?.getTranscriptSnapshot(sessionId)) ?? []);
+            } catch (err) {
+              log.warn({ component: "lead", errorName: errorName(err) }, "lead_report_unreadable");
+            }
+            lead.onWorkerTurnEnd(sessionId, { ...info, reportTail });
+          })();
+          return;
+        }
+        case "agent:item-added":
+        case "agent:item-updated":
+        case "agent:item-delta":
+          if (lead.isLeadOwned(msg.sessionId)) lead.onWorkerItem(msg.sessionId, Date.now());
+          return;
+        case "agent:permission-request": {
+          if (!lead.isLeadOwned(msg.sessionId)) return;
+          const info = permissionInfoFrom(msg);
+          const open = workerPromptOptions.get(msg.sessionId) ?? new Map();
+          open.set(msg.permissionId, info.options);
+          workerPromptOptions.set(msg.sessionId, open);
+          if (lead.onWorkerPermissionRequest(msg.sessionId, info) !== "auto_allowed") return;
+          const once = info.options.find((o) => o.kind === "allow_once");
+          if (!once) return;
+          // After the request frame has been forwarded: the driver retracts the
+          // prompt the moment it is answered, and the retraction must not
+          // overtake the request it retires.
+          queueMicrotask(() => {
+            workerPromptOptions.get(msg.sessionId)?.delete(msg.permissionId);
+            opts.onAnswer?.(msg.sessionId, msg.permissionId);
+            void structured?.handleAgentMessage(createMessage("agent:permission-resolve", {
+              sessionId: msg.sessionId, permissionId: msg.permissionId, optionId: once.optionId,
+            }));
+          });
+          return;
+        }
+        case "agent:request-retracted":
+          if (!msg.permissionId || !lead.isLeadOwned(msg.sessionId)) return;
+          workerPromptOptions.get(msg.sessionId)?.delete(msg.permissionId);
+          lead.onWorkerRequestRetracted(msg.sessionId, msg.permissionId);
+          return;
+      }
+    };
     structured = new StructuredAgentManager({
       sendMessage: (msg) => {
         if ("sessionId" in msg && typeof msg.sessionId === "string") {
@@ -4648,6 +4929,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             state === "failed" ? "Agent reported a turn failure" : state === "interrupted" ? "Agent turn was cancelled" : undefined);
         }
         observeChatFrameForHandler(msg);
+        observeChatFrameForLead(msg);
         sendAb(msg);
       },
       dropSessionReplay: (sessionId) => dropSessionReplay(sessionId),
@@ -4677,6 +4959,15 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const hookRunId = sessions?.hookRunId(sessionId);
         const memoryForAgent = opts.memoryForAgent;
         let chatMemoryRegistered = false;
+        const row = sessions?.get(sessionId);
+        const isLeadSession = lead !== null && row !== undefined && isCurrentLead(row, lead.state());
+        const isWorker = lead !== null && lead.isLeadOwned(sessionId);
+        const leadAugment = () => buildLeadSpawnAugment(lead!, sessionId, apiServer?.port ?? null, hookRunId);
+        const scriptRole: ScriptedDriverRole | undefined = isLeadSession
+          ? { kind: "lead", augment: leadAugment }
+          : isWorker ? { kind: "worker", checkoutPath: sessionRuntime.checkout.path } : undefined;
+        const scripted = scriptedLeadDriverFor(sessionId, send, evalLeadScriptPath(env), scriptRole);
+        if (scripted) return scripted;
         return agentRuntime.createDriver(tool, {
           scope: run!.scope,
           sessionId,
@@ -4684,15 +4975,37 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           projectPath: sessionRuntime.checkout.path,
           projectId: project.id,
           approvalPolicy,
-          chatAugment: () => {
-            const aug = buildChatSpawnAugment(tool, sessionId, apiServer?.port ?? null, abDir, hookRunId);
-            chatMemoryRegistered = aug.memoryRegistered;
-            if (hookRunId) sessions?.noteChatRunMemory(sessionId, hookRunId, aug.memoryWithheld);
-            return aug;
-          },
+          chatAugment: isLeadSession
+            ? leadAugment
+            : () => {
+                const aug = buildChatSpawnAugment(tool, sessionId, apiServer?.port ?? null, abDir, hookRunId, {
+                  leadWorker: leadOwned(sessions?.get(sessionId) ?? {}),
+                });
+                chatMemoryRegistered = aug.memoryRegistered;
+                if (hookRunId) sessions?.noteChatRunMemory(sessionId, hookRunId, aug.memoryWithheld);
+                return aug;
+              },
+          // The lead gets no memory guidance: it has no memory tools to point at.
+          ...(isLeadSession && lead
+            ? {
+                lead: {
+                  instructions: leadInstructions(),
+                  mcp: {
+                    command: resolveMcpCommand(),
+                    toolNames: LEAD_TOOL_SPECS.map((spec) => spec.name),
+                    claudeConfigPath: join(abDir, "mcp", "claude-lead.json"),
+                  },
+                  onReadOnlyViolation: (detail) => {
+                    log.warn({ component: "lead", code: leadViolationCode(detail) }, "lead_read_only_violation");
+                    lead.onLeadExited({ exitCode: null });
+                  },
+                },
+              }
+            : {}),
+          ...(isWorker && lead ? { worker: lead.workerProfile(sessionId) } : {}),
           // Gated here, not in each driver, so no driver can offer guidance for
           // a server its launch was not handed.
-          memoryGuidance: hookRunId && memoryForAgent
+          memoryGuidance: !isLeadSession && hookRunId && memoryForAgent
             ? async () => chatMemoryRegistered
               ? chatMemoryGuidance(memoryForAgent, () => resolveMemoryCaller(memoryCallerDeps, sessionId, hookRunId))
               : undefined
@@ -4719,6 +5032,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     await checkoutRuntimes.prepare(mainCheckout, config, agentSpecFromConfig(), mainRuntime);
     sessions = new SessionManager({
       agentRuntime,
+      // Passed with the lead off too: a lead row that survives a flag flip must
+      // not be startable as an ordinary session.
+      startGuard: (e) => isLeadRow(e) && !(lead?.isCurrentLeadRow(e.id) ?? false)
+        ? { code: "LEAD_ROW_LOCKED", message: "This is the lead's own session." }
+        : null,
       onScheduledObservation: (observation) => {
         for (const observer of scheduledObservers) {
           try { observer({ ...observation, projectId: project.id }); }
@@ -4866,8 +5184,24 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       return observer ? [observer] : [];
     });
 
+    let runningBefore: ReadonlyMap<string, boolean> = new Map();
     sessions.onChange(() => {
       if (!sessions) return;
+      if (lead) {
+        const { stopped, next } = runningTransitions(
+          runningBefore,
+          sessions.list(true).map((e) => ({ id: e.id, running: e.running === true })),
+        );
+        runningBefore = next;
+        // A row that is running again is no longer waiting for its asked-for stop.
+        for (const [id, running] of next) if (running) expectedStops.delete(id);
+        for (const id of stopped) {
+          // A restart or mode swap stops the old run on purpose.
+          if (expectedStops.delete(id) || sessions.isFlipping(id)) continue;
+          if (lead.isLeadOwned(id)) lead.onWorkerExited(id, { exitCode: null });
+          else if (lead.isCurrentLeadRow(id)) lead.onLeadExited({ exitCode: null });
+        }
+      }
       handlerEngine.emitStatus();
       sendAb(createMessage("session:updated", {
         sessions: sessions.list(true),
@@ -5066,6 +5400,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       [abDir],
       () => fw.currentSeq(),
     );
+    // Last: recovery resumes workers, which needs the session manager, the API
+    // port and the structured manager all in place.
+    void lead?.start().catch((err) => log.error({ component: "lead", errorName: errorName(err) }, "lead_start_failed"));
   }
 
   // Emit current config validity as a config:read-result. Mirrors the
@@ -5097,6 +5434,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     // nothing is armed — arming is one tap and carries no payload, so it arms
     // with whatever this snapshot seeded.
     handlerEngine.emitStatus();
+    if (lead) leadStateEmitter?.schedule(() => lead.wire());
     // Sessions are no longer auto-created on connect; the app routes the user
     // to the New Session page when the list is empty so they pick an agent.
     // Existing sessions are still restored + listed by session:list.
@@ -5251,6 +5589,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     sendAb: (msg) => sendNotifying(msg),
     sessionName: (terminalId) => sessions?.get(terminalId)?.name,
     sessionBus: sessionBusApi,
+    ...(lead
+      ? {
+          lead: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown }) =>
+            lead.tool(
+              { terminalId: call.terminalId, secret: typeof call.secret === "string" ? call.secret : undefined },
+              call.name,
+              call.args,
+            ),
+        }
+      : {}),
+    leadOwned: (id) => leadOwned(sessions?.get(id) ?? {}),
+    leadRow: (id) => isLeadRow(sessions?.get(id) ?? {}),
+    isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
     memory: async ({ terminalId, runId, request }) => {
       const caller = () => resolveMemoryCaller(memoryCallerDeps, terminalId, runId);
       caller();
@@ -5661,6 +6012,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     async shutdown() {
       if (isShuttingDown) return 0;
       isShuttingDown = true;
+      // First, so no outcome of the teardown below (every row about to stop) is read as the lead's.
+      lead?.beginShutdown();
 
       // Stops the hub's own setInterval (see `TerminalFrameHub.dispose`) and
       // retires every connection's attachments; nothing else on this core's
@@ -5693,6 +6046,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // that kill and abandoning it leaves the real command holding a checkout
       // directory with nothing left to sweep it.
       await teardownServices();
+      lead?.dispose();
+      leadStateEmitter?.dispose();
       // After the timers are cleared, so nothing new can be scheduled behind
       // this — see [trackGitRefresh] for why an in-flight one has to be
       // waited out rather than abandoned, and [drainGitRefreshes] for why the
@@ -5715,6 +6070,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       busEventListener = fn;
     },
     injectBusLine,
+    get lead() { return lead; },
+    leadDeliveryEdges(released, opened) { lead?.deliveryEdges(released, opened); },
+    leadDrain() { lead?.drainOutbox(); },
+    leadKeepsWarm() { return lead?.keepsWarm() ?? false; },
     refreshSessionWork(): void {
       sessions?.refreshWorkStatus();
       statusShadow?.reconcile();
@@ -5730,29 +6089,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     connState,
     deleteSession(id: string, options?: DeleteSessionOptions): boolean | Promise<boolean> {
       if (!sessions) return false;
-      // The control-plane `sessions.delete` RPC (a phone's own delete) reaches
-      // a warm core through THIS method, never through the session:delete
-      // AbMessage arm above — so the bus sweep has to live here too, or that
-      // route leaks the message log, held store and artifact bytes forever.
-      // Same ordering as the AbMessage arm: only after a confirmed delete,
-      // since a refused delete (dirty worktree) leaves a live session with an
-      // exchange still open.
-      const sweep = (deleted: boolean): boolean => {
-        if (deleted) {
-          sessionBus.forget(id);
-          opts.forgetBusLines?.(id);
-          try {
-            removeSessionBusSession(abDir, project.id, id);
-          } catch (err) {
-            log.warn("could not remove the session-bus store for %s: %s", id, err);
-          }
-        }
-        return deleted;
-      };
-      const result = sessions.delete(id, options);
-      return result instanceof Promise ? result.then(sweep) : sweep(result);
+      const entry = sessions.get(id);
+      if (entry) {
+        // The control-plane delete is a person's act, so it meets the same table
+        // the app's delete does; only the lead service's own cleanup skips it.
+        const refusal = leadVerbRefusal(entry, "session:delete", undefined, { local: true }, leadGuardContext());
+        if (refusal) throw new LeadRefusal(refusal.code, refusal.message);
+      }
+      return deleteRow(id, options);
     },
-    startSession(id: string): void {
+    startSession(id: string): boolean {
+      // The bus wake path must never start a row the lead manages.
+      const entry = sessions?.get(id);
+      if (entry && leadVerbRefusal(entry, "bus:start", undefined, { local: true }, leadGuardContext())) return false;
       // Swallowed rather than surfaced: the caller (the session-bus wake path)
       // has already answered its own caller before this settles, matching
       // `runAgentUpdate`'s "one dead restart must not sink the rest" — a start
@@ -5762,6 +6111,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const result = sessions?.start(id);
         if (result instanceof Promise) result.catch(() => {});
       } catch { /* fire-and-forget */ }
+      return true;
     },
     async createSessionForBus(spec) {
       if (!sessions) return { ok: false, code: "AGENT_NOT_READY" };
@@ -5781,6 +6131,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       if (!s) return { ok: false, code: "AGENT_NOT_READY" };
       const entry = s.get(sessionId);
       if (!entry) return { ok: false, code: "UNKNOWN_SESSION" };
+      if (isLeadRow(entry) || leadOwned(entry)) return { ok: false, code: "SESSION_NOT_BUS_ELIGIBLE" };
       // Checked in the same synchronous step as the start below, so no edit can
       // land between the look and the launch: a person's bypass, custom-command
       // or ungated-chat-mode session is never woken by another machine. A chat

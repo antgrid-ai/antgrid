@@ -3,6 +3,7 @@
 // knowledge of its own.
 
 import { AGENTS, handlerObservable, judgeCapable } from "./agent-runtime";
+import { leadEnabled } from "./lead/enabled";
 import type { AgentKey, AgentSpec } from "antgrid-agents/contracts";
 import type { AgentDescriptor } from "./protocol";
 import { agentRuntime } from "./agent-runtime";
@@ -17,7 +18,11 @@ import type { AgentRuntime } from "antgrid-agents/runtime";
  * carries: the app's first-installed-agent pick reads position, so the two
  * arrays must agree.
  */
-export function buildAgentCatalog(runtime: AgentRuntime = agentRuntime): AgentDescriptor[] {
+export function buildAgentCatalog(
+  runtime: AgentRuntime = agentRuntime,
+  opts: { leadOn?: boolean } = {},
+): AgentDescriptor[] {
+  const leadOn = opts.leadOn ?? leadEnabled();
   return Object.entries(runtime.agents).map(([tool, spec]) => ({
     tool,
     label: spec.label,
@@ -33,6 +38,8 @@ export function buildAgentCatalog(runtime: AgentRuntime = agentRuntime): AgentDe
       chat: spec.approvalPolicies.bypass?.chat ? ["default", "bypass"] : ["default"],
     },
     approvalPolicyRisk: spec.approvalPolicies.bypass?.risk,
-    leadCapable: false,
+    ...(leadOn && runtime.leadCapable(tool)
+      ? { leadCapable: true }
+      : { leadCapable: false, leadUnavailable: runtime.leadUnavailable(tool) ?? "no_read_only" }),
   }));
 }
