@@ -28,6 +28,11 @@ export function allowedToolsArg(args: string[]): string[] | undefined {
   return tools?.length ? tools : undefined;
 }
 
+function withoutBashRules(tools: string[] | undefined): string[] | undefined {
+  const kept = tools?.filter((t) => t !== "Bash" && !t.startsWith("Bash("));
+  return kept?.length ? kept : undefined;
+}
+
 /** The value of a `--flag=value` token, the form the augmentation uses for flags
  *  whose separated form would swallow the user's next word. */
 function joinedFlagValue(args: string[], flag: string): string | undefined {
@@ -52,19 +57,42 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
     }
   };
   const chatAug = ctx.chatAugment();
-  const pluginDir = pluginDirArg(chatAug.args);
-  const mcpConfig = joinedFlagValue(chatAug.args, "--mcp-config");
-  const allowedTools = allowedToolsArg(chatAug.args);
   // `claude update` is install-method-sensitive, but this is detection
   // only; the run itself is fail-soft (see the agent:update handler).
   ctx.emitUpdateCheck();
+  const lead = ctx.lead;
+  if (lead) {
+    // The Lead's launch is built entirely from its profile: the shared plugin,
+    // MCP config and allow rules would widen what it may touch.
+    return new ClaudeDriver({
+      sessionId: ctx.sessionId,
+      sendMessage: ctx.send,
+      cwd: ctx.projectPath,
+      lead: { toolNames: lead.mcp.toolNames, onReadOnlyViolation: lead.onReadOnlyViolation },
+      spawn: ({ canUseTool, onElicitation, abort, resume }) =>
+        spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume,
+          onStderr: pushStderr, abortController: abort, extraEnv: chatAug.env,
+          lead }),
+      onSessionId: ctx.onAgentSession,
+      stderrTail: () => stderrLines.join("\n"),
+    });
+  }
+  const pluginDir = pluginDirArg(chatAug.args);
+  const mcpConfig = joinedFlagValue(chatAug.args, "--mcp-config");
+  const augAllowed = allowedToolsArg(chatAug.args);
+  // A lead-made worker never bypasses approvals and never holds a standing
+  // Bash allowance; shell commands reach the bridge's own prompt handling.
+  const allowedTools = ctx.worker ? withoutBashRules(augAllowed) : augAllowed;
+  const approvalPolicy = ctx.worker ? "default" : ctx.approvalPolicy;
   return new ClaudeDriver({
     sessionId: ctx.sessionId,
     sendMessage: ctx.send,
     cwd: ctx.projectPath,
+    ...(ctx.worker ? { worker: true } : {}),
     spawn: ({ canUseTool, onElicitation, abort, resume }) =>
       spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume,
-        approvalPolicy: ctx.approvalPolicy,
+        approvalPolicy,
+        ...(ctx.worker ? { worker: true } : {}),
         ...(allowedTools ? { allowedTools } : {}),
         onStderr: pushStderr, abortController: abort,
         extraArgs: {

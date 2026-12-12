@@ -3,7 +3,9 @@ import type { SDKMessage, SDKUserMessage, CanUseTool, OnElicitation } from "@ant
 import { spawn } from "node:child_process";
 import { stripInheritedCertOverrides } from "../../host";
 import { stripParentClaudeSession } from "./parent-session";
-import type { ApprovalPolicy } from "../types";
+import type { ApprovalPolicy, DriverLeadProfile } from "../types";
+import { LEAD_MCP_SERVER, LEAD_READ_TOOLS } from "../lead-profile";
+import { LEAD_MCP_ENV_VARS } from "../codex/mcp";
 
 // The slice of the SDK Query object the driver needs (injectable for tests —
 // same rationale as CodexEndpoint). The SDK does not export Query cleanly.
@@ -55,6 +57,10 @@ export interface SpawnClaudeOpts {
   extraEnv?: Record<string, string>;
   approvalPolicy?: ApprovalPolicy;
   allowedTools?: string[];
+  /** A lead-made worker: its permission mode is pinned and every Bash call is forced to canUseTool. */
+  worker?: boolean;
+  /** Read-only Lead profile. When set, every other permission input on this object is ignored. */
+  lead?: DriverLeadProfile;
 }
 
 export interface SpawnedClaude {
@@ -116,8 +122,43 @@ export function createPersistentPromptStream(initial?: SDKUserMessage): {
   };
 }
 
+// The bridge's own state (host token, run ids) lives here; the Lead never needs it.
+const LEAD_READ_DENY = ["Read(~/.antgrid/**)", "Read(~/.antgrid-dev/**)"] as const;
+
+// Settings `permissions.allow` rules (a user's or a repo's blanket Bash allow) skip canUseTool, so a
+// worker's shell prompts would never reach the bridge. A PreToolUse "ask" overrides them. Windows
+// sessions get a PowerShell tool beside Bash, and a PowerShell(*) allow rule skips the prompt too.
+const WORKER_BASH_ASK_HOOKS = [{
+  matcher: "^(Bash|PowerShell)$",
+  hooks: [async () => ({
+    hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "ask" as const },
+  })],
+}];
+
+function leadOptions(lead: DriverLeadProfile) {
+  return {
+    tools: [...LEAD_READ_TOOLS],
+    allowedTools: [...LEAD_READ_TOOLS, ...lead.mcp.toolNames.map((n) => `mcp__${LEAD_MCP_SERVER}__${n}`)],
+    disallowedTools: [...LEAD_READ_DENY],
+    // Placeholders only: Claude expands ${VAR} from its own environment, so the
+    // secret never appears in argv or in this object.
+    mcpServers: {
+      [LEAD_MCP_SERVER]: {
+        type: "stdio" as const,
+        command: lead.mcp.command.binary,
+        args: [...lead.mcp.command.preargs],
+        env: Object.fromEntries(LEAD_MCP_ENV_VARS.map((v) => [v, `\${${v}}`])),
+      },
+    },
+    strictMcpConfig: true,
+    permissionMode: "dontAsk" as const,
+    systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: lead.instructions },
+  };
+}
+
 export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = query): SpawnedClaude {
   const { iterable, controller } = createPersistentPromptStream();
+  const lead = opts.lead;
   const q = sdkQuery({
     prompt: iterable,
     options: {
@@ -125,8 +166,13 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       cwd: opts.cwd,
       settingSources: ["user", "project", "local"],
       systemPrompt: { type: "preset", preset: "claude_code" },
-      ...(opts.approvalPolicy === "bypass"
+      ...(!lead && !opts.worker && opts.approvalPolicy === "bypass"
         ? { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true }
+        : {}),
+      // Explicit, because the SDK's `default` is stripped by nativeClaudeArgs and a native
+      // `permissions.defaultMode` of auto or bypass would then answer Bash without the bridge.
+      ...(!lead && opts.worker
+        ? { permissionMode: "acceptEdits", hooks: { PreToolUse: WORKER_BASH_ASK_HOOKS } }
         : {}),
       // Owning the spawn is the only way to drop the SDK's forced default mode
       // (see nativeClaudeArgs). It also turns the SDK's `stderr` option inert,
@@ -143,11 +189,12 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       abortController: opts.abortController,
       ...(opts.model ? { model: opts.model } : {}),
       ...(opts.resume ? { resume: opts.resume } : {}),
-      ...(opts.extraArgs ? { extraArgs: opts.extraArgs } : {}),
+      ...(!lead && opts.extraArgs ? { extraArgs: opts.extraArgs } : {}),
       // Allow rules, not canUseTool: the user's deny rules still outrank them. The SDK
       // warns (CLAUDE_SDK_CAN_USE_TOOL_SHADOWED) that canUseTool is skipped for these
       // tools on every query; that is the intent, not a misconfiguration.
-      ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
+      ...(!lead && opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
+      ...(lead ? leadOptions(lead) : {}),
     },
   }) as unknown as ClaudeQueryLike;
   return { query: q, controller };
@@ -159,6 +206,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
 export function nativeClaudeArgs(args: string[]): string[] {
   const result = [...args];
   const at = result.indexOf("--permission-mode");
+  // Only `default` is stripped. An explicit `dontAsk` must reach the CLI; without the flag, project settings would pick the mode.
   if (at >= 0 && result[at + 1] === "default") result.splice(at, 2);
   return result;
 }

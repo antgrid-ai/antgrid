@@ -165,6 +165,27 @@ export interface McpProfile {
   inject: (ctx: McpInjectCtx) => LaunchAugmentation;
 }
 
+/** Launch facts of the project's Lead. */
+export interface DriverLeadProfile {
+  instructions: string;
+  mcp: {
+    /** The bridge's own `mcp` subcommand; the `lead` profile is chosen by ANTGRID_MCP_PROFILE in the env. */
+    command: BridgeCommand;
+    toolNames: readonly string[];
+    /** Only the Lead-only config-file transport reads it; the bridge always fills it. */
+    claudeConfigPath?: string;
+  };
+  onReadOnlyViolation: (detail: string) => void;
+}
+
+/** Launch facts of a lead-made worker. Each driver renders only what its vendor needs. */
+export interface DriverWorkerProfile {
+  allowedCommands: string[];
+  routineGitBase: string;
+  checkoutPath: string;
+  gitRoots: { common: string; worktreeId: string; branchFamily: string };
+}
+
 /**
  * Everything a chat driver needs that StructuredAgentManager does not carry:
  * the project it runs in, and the bridge-side sinks it writes back into. The
@@ -185,6 +206,10 @@ export interface DriverCtx {
    *  time. Same gate as the hook path, so a driver that injects guidance itself
    *  honours a pause the way terminal agents do. Call after `chatAugment`. */
   memoryGuidance?: () => Promise<string | undefined>;
+  /** Set only for the project's current Lead row; selects the read-only profile. */
+  lead?: DriverLeadProfile;
+  /** Set for every lead-made worker; never bypasses approvals. */
+  worker?: DriverWorkerProfile;
   /** Persist the agent-native resume id for this slot (overwrite-latest). */
   onAgentSession: (agentSessionId: string) => void;
   /** Report that the provider stopped serving this session (limit or outage) so
@@ -651,6 +676,10 @@ export interface NamingModelProbe {
 }
 
 export interface AgentSpec {
+  /** Whether this agent can run as a read-only Lead. Absent means it has no read-only mode. */
+  lead?: { capable: true } | { capable: false; reason: "not_yet" | "no_read_only" };
+  /** The Lead may start this agent as a worker. */
+  leadWorker?: true;
   cli?: AgentCliSpec;
   conversations?: { terminal?: readonly ("fresh" | "resume" | "fork")[]; chat?: readonly ("fresh" | "resume")[] };
   platformIntegration?: {

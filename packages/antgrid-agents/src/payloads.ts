@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PERMISSION_COMMAND_MAX, PERMISSION_CWD_MAX } from "./structured/permission-command";
 
 export const AgentErrorSchema = z.object({
   category: z.enum([
@@ -202,6 +203,9 @@ export const AgentPermissionRequestMessage = z.object({
   itemId: z.string().optional(),
   title: z.string(),
   reason: z.string().optional(),
+  command: z.string().max(PERMISSION_COMMAND_MAX).optional(),
+  commandExact: z.boolean().optional(),
+  cwd: z.string().max(PERMISSION_CWD_MAX).optional(),
   options: z.array(z.object({
     optionId: z.string(),
     label: z.string(),

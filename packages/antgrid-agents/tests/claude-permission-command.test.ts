@@ -1,0 +1,56 @@
+import { expect, test } from "bun:test";
+import { ClaudeDriver } from "../src/agents/claude-code/chat-backend";
+
+function make(lead?: boolean) {
+  const sent: any[] = [];
+  let canUseTool!: any;
+  const q: any = Object.assign((async function* () {})(), {
+    close() {}, supportedModels: async () => [], supportedCommands: async () => [], initializationResult: async () => ({}),
+  });
+  const driver = new ClaudeDriver({
+    sessionId: "s1",
+    sendMessage: (m) => sent.push(m),
+    ...(lead ? { lead: { toolNames: [], onReadOnlyViolation: () => {} } } : {}),
+    spawn: (a) => { canUseTool = a.canUseTool; return { query: q, controller: { push: () => {}, end: () => {}, isEnded: () => false } }; },
+  });
+  return { driver, sent, call: (...a: unknown[]) => canUseTool(...a) };
+}
+
+const permissionFrame = (sent: any[]) => sent.find((m) => m.type === "agent:permission-request");
+
+test("claude Bash prompt carries the command", async () => {
+  const h = make();
+  await h.driver.start();
+  void h.call("Bash", { command: "bun test" }, { toolUseID: "t1" });
+  const req = permissionFrame(h.sent);
+  expect(req.command).toBe("bun test");
+  expect(req.commandExact).toBe(true);
+  expect("cwd" in req).toBe(false);
+  await h.driver.dispose();
+});
+
+test("claude multi-line Bash is not exact", async () => {
+  const h = make();
+  await h.driver.start();
+  void h.call("Bash", { command: "a\nb" }, { toolUseID: "t2" });
+  expect(permissionFrame(h.sent).commandExact).toBe(false);
+  await h.driver.dispose();
+});
+
+test("claude Edit prompt carries no command", async () => {
+  const h = make();
+  await h.driver.start();
+  void h.call("Edit", { file_path: "x" }, { toolUseID: "t3" });
+  const req = permissionFrame(h.sent);
+  expect(req).toBeDefined();
+  expect("command" in req).toBe(false);
+  await h.driver.dispose();
+});
+
+test("lead denies every canUseTool call", async () => {
+  const h = make(true);
+  await h.driver.start();
+  await expect(h.call("Bash", { command: "ls" }, { toolUseID: "t4" })).resolves.toEqual({ behavior: "deny", message: "The lead cannot use this tool." });
+  expect(permissionFrame(h.sent)).toBeUndefined();
+  await h.driver.dispose();
+});

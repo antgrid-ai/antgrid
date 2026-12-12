@@ -12,6 +12,9 @@ import {
   mapAssistantContent, mapToolKind, mapUsage, addUsage, mapResultError, mapFailureError,
   type ClaudeUsageTotals, type ClaudeRateLimit,
 } from "./mapping";
+import { LEAD_MCP_SERVER, LEAD_READ_TOOLS, leadViolation } from "../lead-profile";
+import { agentError } from "../../structured/agent-error";
+import { shellCommandText } from "../../structured/permission-command";
 import { adoptLiveTurn, claudeResumeReplay } from "./resume-replay";
 import { readClaudeTranscript } from "./transcript-read";
 import { logger } from "../../host";
@@ -54,7 +57,7 @@ type CatalogModel = { id: string; name: string; efforts?: string[] };
 // ModelInfo = { value, displayName, resolvedModel, supportsEffort, supportedEffortLevels, ... }
 // — `value` is the id setModel takes; shared by initializationResult().models
 // and supportedModels() (identical shape, see spawn.ts's ClaudeQueryLike).
-function mapModelInfos(models: any[]): CatalogModel[] {
+function mapModelInfos(models: any[], opts: { ultracode: boolean }): CatalogModel[] {
   return models
     .filter((m: any) => m?.value)
     .map((m: any) => {
@@ -66,7 +69,7 @@ function mapModelInfos(models: any[]): CatalogModel[] {
       // orchestration), not a catalog effort level, but Claude Code surfaces it
       // as the top rung of the effort selector — mirror that. The SDK gates it
       // on an xhigh-capable model, so only offer it where xhigh is present.
-      const efforts = base.includes("xhigh") ? [...base, "ultracode"] : base;
+      const efforts = opts.ultracode && base.includes("xhigh") ? [...base, "ultracode"] : base;
       // Supported levels do not reveal the user's effective effort setting.
       return {
         id: String(m.value), name: prettyModelName(m.displayName ?? m.value, m.resolvedModel),
@@ -123,6 +126,9 @@ const RECENTLY_SETTLED_CAP = 20;
 // wedged control channel can't stall teardown.
 const BACKGROUND_REAP_GRACE_MS = 1_000;
 
+// `auto` lets a classifier answer Bash prompts, so a worker never reaches it.
+const WORKER_MODE_IDS: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan"]);
+
 export interface ClaudeDriverOpts {
   sessionId: string;
   sendMessage: (m: AbMessage) => void;
@@ -133,6 +139,10 @@ export interface ClaudeDriverOpts {
   // cold-resume backfill (getTranscriptSnapshot). Omitted by tests that don't
   // exercise disk backfill (then the in-memory fallback is used).
   cwd?: string;
+  /** Read-only Lead: no mode list, no ultracode, and an init that must prove the tool set. */
+  lead?: { toolNames: readonly string[]; onReadOnlyViolation(detail: string): void };
+  /** Lead-made worker: only modes that still route Bash through the bridge are offered or applied. */
+  worker?: boolean;
   // Injected transcript reader (tests supply a fake; agent-core omits it to use
   // the real on-disk reader). Returns claudeResumeReplay-shaped history entries.
   readTranscript?: (cwd: string, agentSessionId: string) => Promise<any[]> | any[];
@@ -232,6 +242,9 @@ export class ClaudeDriver extends ChatSession {
   private readonly onSessionId?: (agentSessionId: string) => void;
   private readonly stderrTail?: () => string;
   private readonly cwd?: string;
+  private readonly lead?: ClaudeDriverOpts["lead"];
+  private readonly worker: boolean;
+  private leadFailed = false;
   private readonly readTranscript: (cwd: string, agentSessionId: string) => Promise<any[]> | any[];
   private resumeRequested?: string;
   // The Claude session id whose on-disk transcript backfills a cold resume.
@@ -244,7 +257,11 @@ export class ClaudeDriver extends ChatSession {
     this.spawnFn = opts.spawn;
     this.selModel = opts.model;
     this.modelExplicit = !!opts.model;
-    this.capModes = PERMISSION_MODES.map(({ gated: _gated, ...mode }) => mode);
+    this.lead = opts.lead;
+    this.worker = !!opts.worker;
+    this.capModes = this.lead ? [] : PERMISSION_MODES
+      .filter((mode) => !this.worker || WORKER_MODE_IDS.has(mode.id))
+      .map(({ gated: _gated, ...mode }) => mode);
     this.onSessionId = opts.onSessionId;
     this.stderrTail = opts.stderrTail;
     this.cwd = opts.cwd;
@@ -317,7 +334,7 @@ export class ClaudeDriver extends ChatSession {
     } catch (err) {
       // dispose() closes the query/aborts the controller, which the SDK
       // surfaces as an iterator error — not a real failure, so stay silent.
-      if (this.disposed) return;
+      if (this.disposed || this.leadFailed) return;
       log.warn("claude consume loop ended for session %s: %s", this.sessionId, err);
       const tail = this.stderrTail?.() ?? "";
       const message = tail
@@ -408,13 +425,31 @@ export class ClaudeDriver extends ChatSession {
   // stays pinned to whatever system:init reported and drifts from the real
   // session state until the next reconnect. Only re-emit on an actual change.
   private onStatus(c: any): void {
+    if (this.lead) return;
     if (typeof c.permissionMode === "string" && c.permissionMode !== this.selMode) {
       this.selMode = c.permissionMode;
       this.emitCapabilities();
     }
   }
 
+  private failLeadClosed(detail: string): void {
+    if (this.leadFailed) return;
+    this.leadFailed = true;
+    log.error("claude lead %s stopped: %s", this.sessionId, detail);
+    try { this.lead?.onReadOnlyViolation(detail); } catch (err) { log.warn("lead violation hook threw: %s", err); }
+    const error = agentError({ category: "unknown", message: "The lead stopped because its read-only setup could not be confirmed.", retryable: false });
+    this.emitError(error);
+    if (this.activeTurnId) this.closeTurn({ stopReason: "error", error });
+    this.controller?.end("lead-read-only-violation");
+    this.abort.abort();
+    try { this.q?.close(); } catch { /* already closing */ }
+  }
+
   private async onInit(c: any): Promise<void> {
+    if (this.lead) {
+      const violation = leadInitViolation(c, this.lead.toolNames);
+      if (violation) { this.failLeadClosed(violation); return; }
+    }
     if (c.session_id) {
       // v1 resume policy: if resume returned a different id, resume silently
       // failed/forked; accept the reported (fresh) id and continue. Checked
@@ -432,7 +467,7 @@ export class ClaudeDriver extends ChatSession {
       if (!this.agentSessionId && typeof c.session_id === "string") this.agentSessionId = c.session_id;
       this.onSessionId?.(c.session_id);
     }
-    if (!this.selMode && typeof c.permissionMode === "string") this.selMode = c.permissionMode;
+    if (!this.lead && !this.selMode && typeof c.permissionMode === "string") this.selMode = c.permissionMode;
     if (typeof c.model === "string") this.resolvedModel = c.model;
     this.ingestCommands(c.slash_commands);
     this.ingestSkills(c.skills);
@@ -682,7 +717,7 @@ export class ClaudeDriver extends ChatSession {
       const init = await this.q.initializationResult();
       if (Array.isArray(init?.models)) {
         this.rawModelCatalog = init.models;
-        this.capModels = mapModelInfos(init.models);
+        this.capModels = mapModelInfos(init.models, { ultracode: !this.lead });
         // A successful RPC can still carry an empty models array (or a list that
         // maps to nothing) — treat that like a failure, not a real catalog, so
         // the gate below stays closed and early picks aren't flushed against []
@@ -716,7 +751,7 @@ export class ClaudeDriver extends ChatSession {
       const models = await this.q.supportedModels();
       if (Array.isArray(models)) {
         this.rawModelCatalog = models;
-        this.capModels = mapModelInfos(models);
+        this.capModels = mapModelInfos(models, { ultracode: !this.lead });
         this.pickDefaultModelIfUnset();
       }
     } catch { /* capability refresh is best-effort */ }
@@ -740,6 +775,12 @@ export class ClaudeDriver extends ChatSession {
   }
 
   protected applySelection(pick: ConfigPick, prev: SelectionSnapshot): void {
+    // Second wall behind the bridge's refusal: the Lead's mode and ultracode never change.
+    if (this.lead && pick.key === "mode") { this.selMode = prev.mode; return; }
+    if (this.worker && pick.key === "mode" && !WORKER_MODE_IDS.has(pick.id)) { this.selMode = prev.mode; return; }
+    if (this.lead && pick.key === "effort" && pick.id === "ultracode") {
+      this.selEffort = prev.effort; this.effortExplicit = prev.effortExplicit; return;
+    }
     // The only backend whose apply is fallible: the CLI arbitrates picks it
     // never advertised and answers an unsupported one with a rejection, so each
     // call is guarded and rolls back only the axis it owns.
@@ -776,7 +817,7 @@ export class ClaudeDriver extends ChatSession {
   protected async sendPrompt(text: string, commandId?: string): Promise<void> {
     const turnId = this.activeTurnId ?? "";
     // Slash command → send the literal "/name args"; the CLI parses it.
-    const body = commandId?.startsWith("cmd:") ? `/${commandId.slice(4)}${text.trim() ? " " + text : ""}` : text;
+    const body = !this.lead && commandId?.startsWith("cmd:") ? `/${commandId.slice(4)}${text.trim() ? " " + text : ""}` : text;
     // The Claude SDK stream never echoes the user turn back (unlike codex), so
     // emit the user message ourselves — otherwise it renders only on resume via
     // claudeResumeReplay, never live. Shape mirrors that replay path.
@@ -971,6 +1012,7 @@ export class ClaudeDriver extends ChatSession {
 
   private makeCanUseTool(): CanUseTool {
     return (toolName, input, options): Promise<Awaited<ReturnType<CanUseTool>>> => {
+      if (this.lead) return Promise.resolve({ behavior: "deny", message: "The lead cannot use this tool." });
       // AskUserQuestion / ExitPlanMode are user-input tools, not local exec —
       // intercept and surface as agent:question / plan approval.
       if (toolName === "AskUserQuestion") return this.handleAskUserQuestion(input, options);
@@ -983,6 +1025,8 @@ export class ClaudeDriver extends ChatSession {
           itemId: `tool:${options?.toolUseID ?? ""}`,
           title: options?.title ?? `Allow ${toolName}?`,
           reason: options?.description !== undefined ? String(options.description) : undefined,
+          // A Claude Bash call runs in the session's cwd, so no cwd is reported.
+          ...(toolName === "Bash" ? shellCommandText((input as any)?.command) ?? {} : {}),
           options: [
             { optionId: "once", label: "Allow once", kind: "allow_once" as const },
             ...(suggestions.length ? [{ optionId: "always", label: "Always allow", kind: "allow_always" as const }] : []),
@@ -1057,4 +1101,21 @@ export class ClaudeDriver extends ChatSession {
     ]);
     if (aborted === timedOut) throw new Error("Claude backend did not finish after abort");
   }
+}
+
+/** The Lead's init must show exactly the read tools plus its own MCP tools. A
+ *  missing Lead tool is tolerated (a stdio server may still be connecting) since
+ *  it grants nothing; anything extra is a violation. */
+export function leadInitViolation(init: any, toolNames: readonly string[]): string | undefined {
+  if (!Array.isArray(init?.tools)) return leadViolation("toolsMismatch", "init carried no tool list");
+  const tools: string[] = init.tools.map(String);
+  const builtins = tools.filter((t) => !t.startsWith("mcp__")).sort();
+  if (builtins.join(",") !== [...LEAD_READ_TOOLS].sort().join(",")) return leadViolation("toolsMismatch", `tools ${builtins.join(",")}`);
+  const allowed = new Set(toolNames.map((n) => `mcp__${LEAD_MCP_SERVER}__${n}`));
+  const stray = tools.filter((t) => t.startsWith("mcp__") && !allowed.has(t));
+  if (stray.length) return leadViolation("toolsMismatch", `tools ${stray.join(",")}`);
+  const servers: string[] = Array.isArray(init?.mcp_servers) ? init.mcp_servers.map((s: any) => String(s?.name ?? "")) : [];
+  const strayServers = servers.filter((n) => n !== LEAD_MCP_SERVER);
+  if (strayServers.length) return leadViolation("toolsMismatch", `mcp servers ${strayServers.join(",")}`);
+  return undefined;
 }

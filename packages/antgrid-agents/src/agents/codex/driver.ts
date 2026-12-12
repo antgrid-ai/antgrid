@@ -1,7 +1,9 @@
 import { CodexDriver, type CodexEndpoint } from "./chat-backend";
+import { isAbsolute, join } from "node:path";
 import { spawnCodex } from "./spawn";
+import { codexLeadMcpArgs } from "./mcp";
 import type { StructuredDriver } from "../../structured/structured-driver";
-import type { DriverCtx } from "../types";
+import type { DriverCtx, DriverWorkerProfile } from "../types";
 
 // codex app-server rejects the -c hooks.* args that augmentAgentLaunch emits for
 // the interactive TUI (its -c parser errors on hooks.state={...} — "expected a
@@ -28,7 +30,25 @@ export function codexUnifiedExecArgs(): string[] {
   return ["-c", "experimental_use_unified_exec_tool=true"];
 }
 
-type CodexProcess = { endpoint: CodexEndpoint; failureDiagnosis: Promise<string | null>; kill: () => Promise<void> };
+/** The narrow git paths a linked-worktree commit writes. Never the common dir itself:
+ *  its hooks and config run code the next time anyone runs git in the project. */
+export function codexWorkerWritableRoots(roots: DriverWorkerProfile["gitRoots"]): string[] {
+  // A relative or escaping root would widen the sandbox.
+  if (!isAbsolute(roots.common)) throw new Error("worker git roots must be absolute");
+  const family = roots.branchFamily.split("/");
+  if (
+    !roots.worktreeId || /[\\/]/.test(roots.worktreeId) || roots.worktreeId.includes("..")
+    || family.some((seg) => seg === "" || seg === "." || seg === "..")
+  ) throw new Error("unsafe worker git roots");
+  return [
+    join(roots.common, "objects"),
+    join(roots.common, "worktrees", roots.worktreeId),
+    join(roots.common, "refs", "heads", ...family),
+    join(roots.common, "logs", "refs", "heads", ...family),
+  ];
+}
+
+type CodexProcess ={ endpoint: CodexEndpoint; failureDiagnosis: Promise<string | null>; kill: () => Promise<void> };
 
 export function createDriver(
   ctx: DriverCtx,
@@ -64,6 +84,10 @@ export function createDriver(
     diagnoseStartFailure: () =>
       spawned ? Promise.race([spawned.failureDiagnosis, Bun.sleep(1_500).then(() => null)]) : Promise.resolve(null),
     memoryGuidance: () => guidance ?? Promise.resolve(undefined),
+    lead: ctx.lead ? { instructions: ctx.lead.instructions, onReadOnlyViolation: ctx.lead.onReadOnlyViolation } : undefined,
+    worker: ctx.worker
+      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), gitCommonDir: ctx.worker.gitRoots.common }
+      : undefined,
   });
   // Tie the spawned process lifetime to the driver's dispose. dispose
   // resolves only once codex has fully exited (spawned.kill awaits
@@ -84,16 +108,23 @@ export function createDriver(
     return starting ??= (async () => {
       const chatAug = ctx.chatAugment();
       // Started before the spawn so Memory's status read overlaps codex startup.
-      guidance = ctx.memoryGuidance?.();
-      spawned = spawn({
-        cwd: ctx.projectPath,
-        args: [
+      // The Lead runs without Memory.
+      guidance = ctx.lead ? undefined : ctx.memoryGuidance?.();
+      // The Lead's argv is rendered here from its own profile and ignores the
+      // augmentation, so no antgrid, memory or notify entry can reach it; the
+      // thread config turns unified exec off. A worker never bypasses approvals.
+      const args = ctx.lead
+        ? ["app-server", ...codexLeadMcpArgs(ctx.lead.mcp)]
+        : [
           "app-server", ...codexUnifiedExecArgs(),
-          ...(ctx.approvalPolicy === "bypass"
+          ...(ctx.approvalPolicy === "bypass" && !ctx.worker
             ? ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"']
             : []),
           ...codexChatAugmentArgs(chatAug.args),
-        ],
+        ];
+      spawned = spawn({
+        cwd: ctx.projectPath,
+        args,
         env: chatAug.env,
       });
       for (const register of registrations) register(spawned.endpoint);
