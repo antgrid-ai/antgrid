@@ -10,18 +10,20 @@ import {
 } from "../protocol";
 import { classifyDestructive, describeWarning, type FloorWarning } from "../safety/destructive-floor";
 import {
-  authorizeInstruction, createAuthorization, partitionWarnings,
+  authorizeInstruction, createAuthorization,
   type GrantSummary, type InstructionAuthorization, type LiftedTier,
 } from "../safety/authorization";
 import {
-  clearSessionTrash, describeSnapshot, planSnapshots, releaseSnapshots, takeSnapshots, undoSnapshot,
-  HANDLER_SNAPSHOT_NAMESPACE, NO_SNAPSHOT_PATTERNS, SNAPSHOT_PATTERNS,
-  type SnapshotEntry, type SnapshotOutcome, type UndoResult,
+  describeSnapshot, takeSnapshots, undoSnapshot,
+  HANDLER_SNAPSHOT_NAMESPACE,
+  type SnapshotEntry,
 } from "../safety/snapshot";
-import { loadSnapshots, pruneSnapshots, saveSnapshots, type StoredSnapshot } from "../safety/snapshot-store";
+import { type StoredSnapshot } from "../safety/snapshot-store";
 import { buildWrapUp, wrapUpDetail, wrapUpPushBody, type WrapUpRecord } from "./wrap-up";
 import { loadWrapUps, pruneWrapUps, saveWrapUps } from "./wrap-up-store";
 import { RunawayGuard } from "../safety/runaway-guard";
+import { SnapshotLedger } from "../safety/snapshot-ledger";
+import { runOutboundPipeline } from "../safety/outbound-pipeline";
 import { assembleContext } from "./context";
 import { runDecision as defaultRunDecision, runExtraction as defaultRunExtraction } from "./judge";
 import {
@@ -949,6 +951,7 @@ function restingState(s: ArmedSession): "watching" | "needs_you" {
 
 export class HandlerEngine {
   private guard: RunawayGuard;
+  private ledger: SnapshotLedger;
   private sessions = new Map<string, ArmedSession>();
   private seq = 0;
   // Per-terminal work chain, covering everything that spawns an agent CLI.
@@ -974,16 +977,9 @@ export class HandlerEngine {
   // named one is still droppable.
   private queuedPrompts = new Map<string, Set<HandlerEvent>>();
   private timers: TimerRegistry;
-  // Read-through cache of the project's snapshot store. Cached because
-  // emitStatus reads the whole list on every status broadcast; every mutation
-  // writes through and prunes on the same terms as the file, so the two agree.
-  private storedSnapshots: StoredSnapshot[] | null = null;
-  // The same read-through cache for the wrap-up store, for the same reason: every
-  // status broadcast renders the whole list.
+  // Read-through cache of the wrap-up store: every status broadcast renders the
+  // whole list.
   private storedWrapUps: WrapUpRecord[] | null = null;
-  // Undos in flight, by snapshot id. Two taps on one row must not run two undos:
-  // the second would be acting on a tree the first already moved.
-  private undoing = new Set<string>();
   // Lens spellings off disk that this build cannot name, so the warn is one line
   // per vocabulary gap rather than one per arm.
   private unknownLenses = new Set<string>();
@@ -996,6 +992,13 @@ export class HandlerEngine {
   constructor(private deps: HandlerEngineDeps) {
     this.entitlement = deps.entitlement ?? createEntitlementReader();
     this.guard = deps.guard ?? new RunawayGuard();
+    this.ledger = new SnapshotLedger({
+      abDir: deps.abDir, projectId: deps.projectId, namespace: HANDLER_SNAPSHOT_NAMESPACE,
+      now: () => this.now(),
+      takeSnapshotsFn: deps.takeSnapshotsFn, undoSnapshotFn: deps.undoSnapshotFn,
+      clearTrashFn: deps.clearTrashFn, releaseSnapshotsFn: deps.releaseSnapshotsFn,
+      loadSnapshotsFn: deps.loadSnapshotsFn, saveSnapshotsFn: deps.saveSnapshotsFn,
+    });
     this.timers = new TimerRegistry({
       now: () => this.now(),
       schedule: deps.schedule ?? defaultSchedule,
@@ -1134,25 +1137,6 @@ export class HandlerEngine {
     (this.deps.saveSessionFn ?? ((r: HandlerSessionRecord) =>
       saveHandlerSession(this.deps.abDir, this.deps.projectId, r)))(rec);
   }
-  private snapshots(): StoredSnapshot[] {
-    this.storedSnapshots ??= this.deps.loadSnapshotsFn
-      ? this.deps.loadSnapshotsFn()
-      : loadSnapshots(this.deps.abDir, this.deps.projectId, HANDLER_SNAPSHOT_NAMESPACE);
-    return this.storedSnapshots;
-  }
-
-  // Prunes before caching, not only before writing: an entry the file drops is an
-  // undo offer the next restart cannot honor, so advertising it would promise a
-  // tap that silently stops working. Whatever the prune drops takes its bytes and
-  // its gc pin with it.
-  private saveSnapshots(entries: StoredSnapshot[]): void {
-    const { kept, dropped } = pruneSnapshots(entries);
-    this.storedSnapshots = kept;
-    (this.deps.saveSnapshotsFn ?? ((e: StoredSnapshot[]) =>
-      saveSnapshots(this.deps.abDir, this.deps.projectId, HANDLER_SNAPSHOT_NAMESPACE, e)))(kept);
-    if (dropped.length) this.release(dropped);
-  }
-
   private wrapUps(): WrapUpRecord[] {
     this.storedWrapUps ??= this.deps.loadWrapUpsFn
       ? this.deps.loadWrapUpsFn()
@@ -1160,7 +1144,7 @@ export class HandlerEngine {
     return this.storedWrapUps;
   }
 
-  // Prunes before caching on the same terms as saveSnapshots — the cache and the
+  // Prunes before caching, as the snapshot ledger does — the cache and the
   // file have to advertise the same set — but nothing is reclaimed on the way out:
   // a wrap-up pins no stash, backup ref or trash copy, so ageing one out costs
   // only the reading of it.
@@ -1169,21 +1153,6 @@ export class HandlerEngine {
     this.storedWrapUps = kept;
     (this.deps.saveWrapUpsFn ?? ((e: WrapUpRecord[]) =>
       saveWrapUps(this.deps.abDir, this.deps.projectId, e)))(kept);
-  }
-
-  // Fire-and-forget: the entries are already unreachable through the store, so
-  // nothing the user can still act on waits on the cleanup.
-  private release(entries: StoredSnapshot[]): void {
-    this.releaseEntries(entries.map((e) => e.entry));
-  }
-
-  // The same cleanup for captures that never made it INTO the store, which the store
-  // can therefore never retire on their behalf.
-  private releaseEntries(entries: SnapshotEntry[]): void {
-    if (entries.length === 0) return;
-    void (this.deps.releaseSnapshotsFn ?? ((e: SnapshotEntry[]) =>
-      releaseSnapshots(e, { abDir: this.deps.abDir, namespace: HANDLER_SNAPSHOT_NAMESPACE })))(entries)
-      .catch((err: unknown) => log.warn("handler snapshot cleanup failed: %s", err));
   }
 
   private persist(terminalId: string, s: ArmedSession, armed: boolean, suspended?: boolean): void {
@@ -1308,7 +1277,7 @@ export class HandlerEngine {
     // a wrap-up disarms while the offer still matters, since the summary that
     // carries it is read hours later. A resumed record is the same session
     // continuing across a restart, so it keeps everything.
-    if (!resumed) this.retireSnapshots(p.terminalId);
+    if (!resumed) this.ledger.retire(p.terminalId);
     const stored = this.storedJudge(p.terminalId, rec);
     // A `resolve_in_session` row names a prompt held by a driver in a runtime that
     // is gone — suspension follows the terminal's exit, and a restart rebuilds every
@@ -2810,48 +2779,30 @@ export class HandlerEngine {
         // verb, while an absolute path in the args is a real one the floor has to see.
         const pathText = `${shape.reply}\n${shape.args}`;
 
-        // The floor's ONE call site. It inspects the text Handler is
-        // about to inject, never the commands the agent goes on to run.
+        // The floor's ONE call site, reached through the shared outbound pipeline.
+        // It inspects the text Handler is about to inject, never the commands the
+        // agent goes on to run.
         const projectPath = this.deps.projectPath(evt.terminalId);
-        const floor = classifyDestructive(probe, projectPath, pathText);
-        // Checked before the partition, and never against it: the HARD tier is
-        // liftable by nothing, so no instruction can reach this branch.
-        if (floor.hard.length > 0) {
-          const reason = describeWarning(floor.hard[0]!);
-          return this.escalate(evt.terminalId, s, decision, `floor: ${reason}`, reason, "guard_blocked");
+        const verdict = await runOutboundPipeline({
+          checkRunaway: (p) => this.guard.check(evt.terminalId, p),
+          prepareSnapshots: (id, text, path) => this.ledger.prepare(id, text, path),
+          releaseOutcomes: (o) => this.ledger.releaseOutcomes(o),
+          stillCurrent: () => this.sessions.get(evt.terminalId) === s,
+        }, { sessionId: evt.terminalId, probe, pathText, written: shape.written, projectPath, auth: s.auth });
+        if (verdict.kind === "hard") {
+          return this.escalate(evt.terminalId, s, decision, `floor: ${verdict.reason}`, verdict.reason, "guard_blocked");
         }
-        // What the user's own instructions already authorized drops out of the
-        // warning stream. It stays a separate list rather than being filtered away
-        // because an authorized action is still snapshotted — the snapshot pass
-        // reads `authorized` here, alongside `warn`.
-        const { warn, authorized } = partitionWarnings(s.auth, floor.warnings, probe, projectPath);
-
-        const guardReason = this.guard.check(evt.terminalId, probe);
-        if (guardReason) {
-          return this.escalate(evt.terminalId, s, decision, guardReason, undefined, "guard_blocked");
+        if (verdict.kind === "runaway") {
+          return this.escalate(evt.terminalId, s, decision, verdict.reason, undefined, "guard_blocked");
         }
-
-        if (authorized.length > 0) {
-          log.info("handler floor: %d warning(s) authorized by instruction for %s",
-            authorized.length, evt.terminalId);
-        }
-        // The reason the floor can afford to be advisory: prepare the undo
-        // BEFORE the agent is told to do the thing. Authorized warnings count here —
-        // a lift drops the warning, never the safety net ("I asked for it" is not the
-        // same as "I wanted that exact result").
-        const snapshots = warn.length + authorized.length > 0
-          ? await this.prepareSnapshots(evt.terminalId, shape.written)
-          : [];
-        // The snapshot pass awaits git and the filesystem; a concurrent disarm may
-        // have dropped this session, and injecting into one the user stopped is the
-        // boundary this whole file is built around. A reply that was never sent has
-        // nothing to undo, so what was captured is released here rather than stored:
-        // it never reached the store, so no later retire can see it, and a backup ref
-        // left behind pins its stash commit against `git gc` for the life of the repo.
+        if (verdict.kind === "gone") return;
+        // The pipeline's promise resumes a tick after its own presence check, and a
+        // disarm queued in that gap would otherwise be injected into.
         if (this.sessions.get(evt.terminalId) !== s) {
-          this.releaseEntries(snapshots.flatMap((o) => (o.status === "snapshotted" ? [o.entry] : [])));
+          this.ledger.releaseOutcomes(verdict.snapshots);
           return;
         }
+        const { warn, authorized, snapshots } = verdict;
 
         // A catalog hit routes on the driver's own command id, so a chat transport
         // sends the argument tail alone; a PTY ignores it and types the whole line.
@@ -2872,7 +2823,11 @@ export class HandlerEngine {
         // as "what was saved, what was flagged, then what was sent". Auditability is
         // what prevention was traded for, so nothing here is conditional on the
         // Assistant's own view of the risk.
-        this.recordSnapshots(evt.terminalId, s, snapshots, [...warn, ...authorized]);
+        this.ledger.recordOutcomes(evt.terminalId, snapshots, [...warn, ...authorized], {
+          stored: (st) => this.sendSnapshot(st),
+          unprotected: (trigger, detail) => this.recordUnprotected(evt.terminalId, s, trigger, detail),
+          irreversible: (w) => this.recordIrreversible(evt.terminalId, w),
+        });
         this.noteFloorWarnings(evt.terminalId, s, warn);
         this.record(evt.terminalId, "handle", decision.reason, shape.written);
         // Raised only here. Every guard above returns before this line — the shape
@@ -3387,7 +3342,7 @@ export class HandlerEngine {
   // stored nowhere: an undo taken afterwards, or a re-arm retiring the offers,
   // makes a frozen count a lie on a card whose whole job is to be read later.
   private openUndoCount(terminalId: string): number {
-    return this.snapshots().filter((e) => e.terminalId === terminalId && e.undoneAt === undefined).length;
+    return this.ledger.all().filter((e) => e.terminalId === terminalId && e.undoneAt === undefined).length;
   }
 
   /**
@@ -3710,69 +3665,6 @@ export class HandlerEngine {
     }
   }
 
-  /**
-   * Take the snapshots the about-to-be-injected text calls for. Records and
-   * advertises nothing: the inject that would justify an undo offer has not
-   * happened yet, and a promise about a reply that was never sent is worse than
-   * no promise at all.
-   */
-  private async prepareSnapshots(terminalId: string, text: string): Promise<SnapshotOutcome[]> {
-    try {
-      return await (this.deps.takeSnapshotsFn ?? takeSnapshots)({
-        text, projectPath: this.deps.projectPath(terminalId), sessionId: terminalId, abDir: this.deps.abDir,
-        namespace: HANDLER_SNAPSHOT_NAMESPACE,
-      });
-    } catch (err) {
-      // takeSnapshots reports its own failures as outcomes, so reaching here means
-      // it could not even do that. planSnapshots is pure, so the rows can still
-      // name which actions went unprotected.
-      log.error("handler snapshot pass failed for %s: %s", terminalId, err);
-      return planSnapshots(text).map((p): SnapshotOutcome => ({
-        status: "failed", action: p.action, trigger: p.trigger, reason: "io_error", detail: String(err),
-      }));
-    }
-  }
-
-  /**
-   * Turn the outcomes into what the user can act on. Only a captured snapshot
-   * becomes an undo offer; an action that could NOT be protected becomes an
-   * unsuppressible advisory row instead, because the one thing worse than a
-   * flagged action is being told it can be undone when it cannot.
-   *
-   * The failure row is written even when authorization suppressed the warning:
-   * the user authorized the operation, never the loss of its undo.
-   *
-   * `flagged` is the floor's own verdict, and it is the backstop for the two
-   * parsers disagreeing: a preparable shape the floor recognized but the planner
-   * produced no plan for would otherwise pass in complete silence, which reads to
-   * the user exactly like an action that was fully snapshotted. A flagged shape no
-   * snapshot action can EVER cover reports that fact rather than passing in silence.
-   */
-  private recordSnapshots(
-    terminalId: string, s: ArmedSession, outcomes: SnapshotOutcome[], flagged: FloorWarning[],
-  ): void {
-    for (const o of outcomes) {
-      if (o.status === "snapshotted") {
-        this.storeSnapshot({ terminalId, action: o.action, entry: o.entry });
-        continue;
-      }
-      // "nothing" means nothing was at risk, which needs no row of its own.
-      if (o.status !== "failed") continue;
-      this.recordUnprotected(terminalId, s, o.trigger, `${o.reason}: ${o.detail}`);
-    }
-
-    const covered = new Set(outcomes.map((o) => o.action));
-    for (const w of flagged) {
-      const action = SNAPSHOT_PATTERNS.get(w.pattern);
-      if (!action) {
-        if (NO_SNAPSHOT_PATTERNS.has(w.pattern)) this.recordIrreversible(terminalId, w);
-        continue;
-      }
-      if (covered.has(action)) continue;
-      this.recordUnprotected(terminalId, s, w.matched, `${action}: the flagged command could not be parsed into a snapshot plan`);
-    }
-  }
-
   private recordUnprotected(terminalId: string, s: ArmedSession, trigger: string, detail: string): void {
     const line = `flagged action was not protected: ${trigger}`;
     this.record(terminalId, "floor_warning", line, detail);
@@ -3799,32 +3691,10 @@ export class HandlerEngine {
     );
   }
 
-  private storeSnapshot(st: StoredSnapshot): void {
-    this.saveSnapshots([...this.snapshots(), st]);
-    this.sendSnapshot(st);
-  }
-
   private sendSnapshot(st: StoredSnapshot): void {
     this.deps.sendAb(createMessage("handler:snapshot", {
       projectId: this.deps.projectId, ...snapshotWire(st),
     }));
-  }
-
-  // Drops this slot's undo offers and the copies behind them. Called only from a
-  // fresh arm (see arm()), never from disarm.
-  private retireSnapshots(terminalId: string): void {
-    const before = this.snapshots();
-    const kept = before.filter((e) => e.terminalId !== terminalId);
-    const retired = before.filter((e) => e.terminalId === terminalId);
-    if (retired.length) {
-      this.saveSnapshots(kept);
-      // A backup ref pins its stash commit against `git gc` for as long as it
-      // exists, so the git side of a retire needs the same cleanup the trash side
-      // has always had.
-      this.release(retired);
-    }
-    void (this.deps.clearTrashFn ?? ((id: string) => clearSessionTrash(id, HANDLER_SNAPSHOT_NAMESPACE, this.deps.abDir)))(terminalId)
-      .catch((err: unknown) => log.warn("handler trash cleanup failed for %s: %s", terminalId, err));
   }
 
   /**
@@ -3900,49 +3770,20 @@ export class HandlerEngine {
    * and a failed attempt leaves the entry spendable so a retry is possible.
    */
   async undo(snapshotId: string): Promise<void> {
-    const st = this.snapshots().find((e) => e.entry.id === snapshotId);
-    if (!st) {
-      // The sender is holding a row this project no longer has (a fresh arm
-      // retired it, or the store aged it out). A status resync is what removes it.
-      log.warn("handler undo ignored: unknown snapshot %s", snapshotId);
-      this.emitStatus();
-      return;
+    const out = await this.ledger.undo(snapshotId);
+    switch (out.kind) {
+      case "unknown":
+        // The sender is holding a row this project no longer has (a fresh arm
+        // retired it, or the store aged it out). A status resync is what removes it.
+        log.warn("handler undo ignored: unknown snapshot %s", snapshotId);
+        this.emitStatus();
+        return;
+      case "already": return this.sendSnapshot(out.entry);
+      case "busy": return;
+      case "done":
+        if (out.updated) this.sendSnapshot(out.updated);
+        if (out.safety) this.sendSnapshot(out.safety);
     }
-    if (st.undoneAt !== undefined) return this.sendSnapshot(st);
-    if (this.undoing.has(snapshotId)) return;
-    this.undoing.add(snapshotId);
-
-    let result: UndoResult;
-    try {
-      result = await (this.deps.undoSnapshotFn ?? undoSnapshot)(st.entry, { abDir: this.deps.abDir, namespace: HANDLER_SNAPSHOT_NAMESPACE });
-    } catch (err) {
-      result = { ok: false, detail: String(err) };
-    } finally {
-      this.undoing.delete(snapshotId);
-    }
-
-    // Re-read rather than mutating the entry found before the await: a snapshot
-    // taken while the undo ran has already rewritten the list.
-    const entries = this.snapshots().map((e) => e.entry.id !== snapshotId ? e : {
-      ...e,
-      undoneAt: result.ok ? this.now() : undefined,
-      failure: result.ok ? undefined : result.detail,
-    });
-    // The undo had to discard live state to get back, so that state was stashed on
-    // the way past. Recording it is what keeps the undo from being the second
-    // destructive act.
-    const safety: StoredSnapshot | undefined = result.safety
-      ? {
-        terminalId: st.terminalId,
-        action: result.safety.kind === "pre_push_sha" ? "force_push" : "reset_hard",
-        entry: result.safety,
-      }
-      : undefined;
-    this.saveSnapshots(safety ? [...entries, safety] : entries);
-
-    const updated = this.snapshots().find((e) => e.entry.id === snapshotId);
-    if (updated) this.sendSnapshot(updated);
-    if (safety) this.sendSnapshot(safety);
   }
 
   private record(terminalId: string, decision: ActivityRecord["decision"], reason: string, detail?: string): void {
@@ -4050,7 +3891,7 @@ export class HandlerEngine {
       // Project-scoped, not per session: an undo offer outlives the session that
       // took it, and an app that restarted between the advert and the tap has no
       // other way back to it.
-      snapshots: this.snapshots().map(snapshotWire),
+      snapshots: this.ledger.all().map(snapshotWire),
       // Optional and appended LAST (see HandlerWrapUpWire): absent and [] mean the
       // same thing, so a project that has never wrapped up sends neither.
       ...(wrapUps.length ? { wrapUps: wrapUps.map(wrapUpWire) } : {}),

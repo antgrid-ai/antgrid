@@ -850,3 +850,106 @@ describe("module surface", () => {
       .toBe("copied 1 path(s), 12 bytes, to session trash");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Namespaces
+// ---------------------------------------------------------------------------
+
+describe("snapshot namespaces", () => {
+  const LEAD = LEAD_SNAPSHOT_NAMESPACE;
+
+  test("a reset under the lead namespace pins under refs/antgrid/safety-snapshot", async () => {
+    const f = makeRepo();
+    try {
+      writeFileSync(join(f.project, "tracked.txt"), "live session work\n");
+      const entry = snapshotted((await take(f, "git reset --hard", { namespace: LEAD }))[0]!) as StashSnapshot;
+      expect(entry.backupRef.startsWith("refs/antgrid/safety-snapshot/")).toBe(true);
+      expect(git(f.project, "for-each-ref", "refs/antgrid/handler-snapshot/")).toBe("");
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("rm -rf under the lead namespace copies into safety-trash", async () => {
+    const f = makeRepo();
+    try {
+      mkdirSync(join(f.project, "build"), { recursive: true });
+      writeFileSync(join(f.project, "build", "a.txt"), "A\n");
+      const entry = snapshotted((await take(f, "rm -rf build", { namespace: LEAD }))[0]!) as TrashSnapshot;
+      for (const file of entry.files) expect(file.trashPath.startsWith(join(f.abDir, "safety-trash"))).toBe(true);
+      expect(existsSync(join(f.abDir, "handler-trash"))).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("an undo's safety pin is written under the namespace it was given", async () => {
+    const f = makeRepo();
+    const remote = temp("ab-snap-remote-");
+    fixtures.push(remote);
+    try {
+      git(remote, "init", "-q", "--bare", "-b", "main");
+      git(f.project, "remote", "add", "origin", remote);
+      git(f.project, "push", "-q", "-u", "origin", "main");
+      const entry = snapshotted((await take(f, "git push --force origin main", { namespace: LEAD }))[0]!) as PrePushSnapshot;
+
+      writeFileSync(join(f.project, "tracked.txt"), "teammate's work\n");
+      git(f.project, "commit", "-qam", "later");
+      git(f.project, "push", "-q", "--force", "origin", "main");
+
+      const undone = await undoSnapshot(entry, { namespace: LEAD });
+      expect(undone.ok).toBe(true);
+      const safety = undone.safety as PrePushSnapshot;
+      expect(safety.backupRef.startsWith("refs/antgrid/safety-snapshot/")).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("clearing one namespace's session trash leaves the other's", async () => {
+    const f = makeRepo();
+    try {
+      const lead = sessionTrashDir(f.sessionId, LEAD, f.abDir);
+      const handler = sessionTrashDir(f.sessionId, NS, f.abDir);
+      mkdirSync(lead, { recursive: true });
+      mkdirSync(handler, { recursive: true });
+      await clearSessionTrash(f.sessionId, LEAD, f.abDir);
+      expect(existsSync(lead)).toBe(false);
+      expect(existsSync(handler)).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("release removes a trash copy from its own namespace only", async () => {
+    const f = makeRepo();
+    try {
+      mkdirSync(join(f.project, "build"), { recursive: true });
+      writeFileSync(join(f.project, "build", "a.txt"), "A\n");
+      const entry = snapshotted((await take(f, "rm -rf build", { namespace: LEAD }))[0]!) as TrashSnapshot;
+      // The same id under the other namespace must survive the release.
+      const other = join(sessionTrashDir(f.sessionId, NS, f.abDir), entry.id);
+      mkdirSync(other, { recursive: true });
+      await releaseSnapshots([entry], { abDir: f.abDir, namespace: LEAD });
+      expect(existsSync(join(sessionTrashDir(f.sessionId, LEAD, f.abDir), entry.id))).toBe(false);
+      expect(existsSync(other)).toBe(true);
+    } finally {
+      cleanup();
+    }
+  });
+
+  test("the two namespaces share no ref prefix, trash directory or store file", () => {
+    const h = HANDLER_SNAPSHOT_NAMESPACE;
+    expect(h.refPrefix).not.toBe(LEAD.refPrefix);
+    expect(h.trashDirName).not.toBe(LEAD.trashDirName);
+    expect(h.storeFileName).not.toBe(LEAD.storeFileName);
+    expect(`${h.refPrefix}/`.startsWith(`${LEAD.refPrefix}/`)).toBe(false);
+    expect(`${LEAD.refPrefix}/`.startsWith(`${h.refPrefix}/`)).toBe(false);
+  });
+
+  test("the handler namespace keeps today's names", () => {
+    expect(HANDLER_SNAPSHOT_NAMESPACE).toEqual({
+      refPrefix: "refs/antgrid/handler-snapshot", trashDirName: "handler-trash", storeFileName: "handler-snapshots.json",
+    });
+  });
+});

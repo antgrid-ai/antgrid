@@ -84,3 +84,13 @@ export function commandTokens(text: string): string[] {
   }
   return [...found];
 }
+
+/**
+ * Whether `citation` is a verbatim (normalized, in-order) quote of at least one haystack,
+ * at least MIN_EVIDENCE_CHARS long, without any item-specific checks.
+ */
+export function checkCitation(citation: string, haystacks: readonly string[]): boolean {
+  const segments = citationSegments(normalizeForCitation(citation));
+  if (segments.length === 0 || segments.join("").length < MIN_EVIDENCE_CHARS) return false;
+  return haystacks.some((h) => containsInOrder(normalizeForCitation(h), segments));
+}

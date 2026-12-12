@@ -2,6 +2,7 @@
 import { describe, it, expect } from "bun:test";
 import {
   MIN_EVIDENCE_CHARS,
+  checkCitation,
   citationSegments,
   commandTokens,
   containsInOrder,
@@ -114,5 +115,29 @@ describe("MIN_EVIDENCE_CHARS", () => {
   it("is set where a terse but real citation still clears it", () => {
     expect("exit code 0".length).toBeGreaterThanOrEqual(MIN_EVIDENCE_CHARS);
     expect("exit 0".length).toBeLessThan(MIN_EVIDENCE_CHARS);
+  });
+});
+
+describe("checkCitation", () => {
+  const log = "build finished\nall 42 tests passed in 3s\nexit code 0";
+
+  it("true when the citation appears in order in one haystack", () => {
+    expect(checkCitation("all 42 tests passed ... exit code 0", ["unrelated", log])).toBe(true);
+  });
+
+  it("matches across normalization differences", () => {
+    expect(checkCitation("ALL 42 tests\u00a0passed  in 3s", [log])).toBe(true);
+  });
+
+  it("false when shorter than MIN_EVIDENCE_CHARS", () => {
+    expect(checkCitation("exit code", ["exit code 0"])).toBe(false);
+  });
+
+  it("false when no haystack contains it", () => {
+    expect(checkCitation("all 99 tests passed in 3s", [log])).toBe(false);
+  });
+
+  it("false for an empty haystack list", () => {
+    expect(checkCitation("all 42 tests passed in 3s", [])).toBe(false);
   });
 });
