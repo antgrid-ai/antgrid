@@ -1,4 +1,4 @@
-// bridge/src/handler/authorization.ts
+// bridge/src/safety/authorization.ts
 
 // Instruction-scoped authorization. A lift is derived ONLY from the text a human
 // typed into `handler:instruct` — the arm sheet's composer and the backlog drawer's
@@ -270,7 +270,7 @@ function grant(into: Set<string>, value: string): boolean {
 // Both halves of the grant read an instruction as if every clause in it ASKED for
 // something, so "never force push" handed out exactly the lift it forbade — and the
 // asymmetry above makes that the worst direction available: the sentence most likely
-// to be written about a dangerous command is the one telling Handler not to run it.
+// to be written about a dangerous command is the one telling the supervisor not to run it.
 const PROHIBITION =
   /\b(?:never|not|don't|doesn't|didn't|won't|can't|cannot|shouldn't|mustn't|avoid(?:s|ing)?|refrain|instead\s+of|rather\s+than)\b/i;
 

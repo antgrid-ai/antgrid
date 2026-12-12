@@ -1,7 +1,7 @@
-// bridge/tests/handler/lifecycle-classify.test.ts
+// bridge/tests/turn-end-classify.test.ts
 import { describe, it, expect } from "bun:test";
-import { classifyTurnEndError } from "../../src/handler/lifecycle-classify";
-import type { AgentError } from "../../src/protocol";
+import { classifyTurnEndError } from "../src/turn-end-classify";
+import type { AgentError } from "../src/protocol";
 
 const NOW = 1_700_000_000_000;
 
@@ -29,7 +29,7 @@ describe("classifyTurnEndError", () => {
     it(`maps ${category} to ${expected ?? "null (plain turn_end stands)"}`, () => {
       const got = classifyTurnEndError(err(category), NOW);
       if (expected === null) expect(got).toBeNull();
-      else expect(got?.event).toBe(expected);
+      else expect(got?.kind).toBe(expected);
     });
   }
 
@@ -45,14 +45,14 @@ describe("classifyTurnEndError", () => {
 
   it("leaves resetsAt absent when the driver captured no reset time", () => {
     const got = classifyTurnEndError(err("rate_limited"), NOW);
-    expect(got?.event).toBe("limit_hit");
+    expect(got?.kind).toBe("limit_hit");
     expect(got?.resetsAt).toBeUndefined();
   });
 
   it("never attaches a wake time to a transient failure", () => {
     // Backoff for an outage is the engine's series, not the provider's hint.
     const got = classifyTurnEndError(err("server_error", { retryAfterMs: 5_000 }), NOW);
-    expect(got?.event).toBe("turn_failed");
+    expect(got?.kind).toBe("turn_failed");
     expect(got?.resetsAt).toBeUndefined();
   });
 });

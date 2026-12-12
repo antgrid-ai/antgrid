@@ -1,4 +1,4 @@
-// bridge/tests/handler/evidence.test.ts
+// bridge/tests/safety/evidence.test.ts
 import { describe, it, expect } from "bun:test";
 import {
   MIN_EVIDENCE_CHARS,
@@ -6,7 +6,7 @@ import {
   commandTokens,
   containsInOrder,
   normalizeForCitation,
-} from "../../src/handler/evidence";
+} from "../../src/safety/evidence";
 
 describe("normalizeForCitation", () => {
   // An honest judge quoting out of a markdown pipeline delivers the same sentence

@@ -22,7 +22,7 @@ import {
   commandTokens,
   containsInOrder,
   normalizeForCitation,
-} from "./evidence";
+} from "../safety/evidence";
 
 export const ItemStatus = z.enum(["queued", "active", "done", "blocked", "skipped", "failed"]);
 export type ItemStatus = z.infer<typeof ItemStatus>;

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import {
-  stripAnsi, assembleContext,
+  assembleContext,
   PTY_MAX_CHARS, DECIDE_MAX_CHARS, DECIDE_MAX_MSGS,
 } from "../../src/handler/context";
 import { readLastClaudeMessages } from "../../../packages/antgrid-agents/src/agents/claude-code/transcript";
@@ -23,10 +23,6 @@ test("readLastClaudeMessages returns the last N message texts", async () => {
     { type: "user", message: { content: "third" } },
   ]);
   expect(await readLastClaudeMessages(p, 2)).toEqual(["second", "third"]);
-});
-
-test("stripAnsi removes escape sequences", () => {
-  expect(stripAnsi("\x1b[31mred\x1b[0m")).toBe("red");
 });
 
 test("assembleContext uses the transcript for claude when a path is given", async () => {

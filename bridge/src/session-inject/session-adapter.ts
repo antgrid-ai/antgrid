@@ -1,6 +1,6 @@
 import type { CapCommand } from "antgrid-agents/structured/chat-session";
 
-// Transport seam: everything above this interface — goal + backlog, judge,
+// Transport seam: everything above this interface — the supervisor's goal and decisions,
 // floors, runaway guard — is transport-agnostic. The PTY adapter writes to a
 // live terminal; the structured (chat) adapter lives in structured-adapter.ts
 // and rides the driver's prompt path.

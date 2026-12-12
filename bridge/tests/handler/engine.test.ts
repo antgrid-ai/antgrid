@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { HandlerEngine, MAX_EVIDENCE_REASKS, quickChoicesFor } from "../../src/handler/engine";
-import { RunawayGuard } from "../../src/handler/runaway-guard";
+import { RunawayGuard } from "../../src/safety/runaway-guard";
 import {
   LIMIT_FALLBACK_MS, LIMIT_PARK_CEILING, MIN_PARK_MS, TRANSIENT_CEILING,
 } from "../../src/handler/lifecycle";
@@ -16,12 +16,12 @@ import type { InstructionItem, ItemTransition } from "../../src/handler/backlog"
 import { MAX_ITEM_CHARS, type ExtractedItem } from "../../src/handler/extract";
 import { MAX_BRIEF_CHARS } from "../../src/handler/decision";
 import type { HandlerSessionRecord, OpenEscalation } from "../../src/handler/session-store";
-import { MAX_STORED, type StoredSnapshot } from "../../src/handler/snapshot-store";
+import { MAX_STORED, type StoredSnapshot } from "../../src/safety/snapshot-store";
 import { MAX_STORED_WRAPUPS } from "../../src/handler/wrap-up-store";
 import type { WrapUpRecord } from "../../src/handler/wrap-up";
-import type { InjectCommand } from "../../src/handler/session-adapter";
+import type { InjectCommand } from "../../src/session-inject/session-adapter";
 import type { CapCommand } from "../../../packages/antgrid-agents/src/structured/chat-session";
-import { planSnapshots, type SnapshotEntry, type SnapshotOutcome } from "../../src/handler/snapshot";
+import { planSnapshots, type SnapshotEntry, type SnapshotOutcome } from "../../src/safety/snapshot";
 
 const GOAL = "Migrate auth";
 

@@ -1,10 +1,13 @@
-// bridge/src/handler/structured-adapter.ts
+// bridge/src/session-inject/structured-adapter.ts
 import type { AbMessage } from "../protocol";
 import type { SessionAdapter } from "./session-adapter";
 import type { CapCommand } from "antgrid-agents/structured/chat-session";
-import { DECIDE_MAX_CHARS } from "./context";
 
-// Flatten a driver transcript snapshot into judge-readable plain text.
+// The rendered transcript a supervisor reads is bounded so one long session
+// cannot crowd out the rest of a prompt.
+const SNAPSHOT_TEXT_MAX_CHARS = 12_000;
+
+// Flatten a driver transcript snapshot into supervisor-readable plain text.
 // Snapshots arrive as agent:item-added/updated frames (claude nests them inside
 // one agent:transcript-replay). Keyed by itemId so an item-updated (e.g. a tool
 // call completing) replaces its item-added line instead of duplicating it.
@@ -12,7 +15,7 @@ import { DECIDE_MAX_CHARS } from "./context";
 // context.ts, and tracks it — assembleContext trims to the caller's budget after
 // this returns, so a ceiling below it silently subtracts history no caller can ask
 // back. `decide` is currently the only tier; a larger one has to move this too.
-export function renderSnapshotText(frames: AbMessage[], maxChars = DECIDE_MAX_CHARS): string {
+export function renderSnapshotText(frames: AbMessage[], maxChars = SNAPSHOT_TEXT_MAX_CHARS): string {
   const byItem = new Map<string, string>();
   const walk = (frame: Record<string, unknown>) => {
     if (frame.type === "agent:transcript-replay") {

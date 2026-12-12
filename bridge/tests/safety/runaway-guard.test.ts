@@ -1,6 +1,6 @@
-// bridge/tests/handler/runaway-guard.test.ts
+// bridge/tests/safety/runaway-guard.test.ts
 import { test, expect, describe, it } from "bun:test";
-import { RunawayGuard } from "../../src/handler/runaway-guard";
+import { RunawayGuard } from "../../src/safety/runaway-guard";
 
 test("allows replies under the cap", () => {
   const g = new RunawayGuard(3);

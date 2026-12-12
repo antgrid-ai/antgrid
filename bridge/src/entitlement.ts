@@ -6,7 +6,7 @@
 // new claim, no numeric cap, and nothing the client computes for itself.
 //
 // Deliberately named for entitlement and deliberately NOT in `handler/`.
-// `handler/authorization.ts` is instruction-scoped tool lifting — what a
+// `safety/authorization.ts` is instruction-scoped tool lifting — what a
 // sentence a human typed permits a supervised agent to do — and it is
 // attacker-adjacent security code. This file decides what a subscription bought.
 // Two things called authorization in one directory would eventually be read,

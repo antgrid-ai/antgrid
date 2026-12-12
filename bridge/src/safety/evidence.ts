@@ -1,4 +1,4 @@
-// bridge/src/handler/evidence.ts
+// bridge/src/safety/evidence.ts
 
 // Citation primitives for the evidence gate. Deliberately dependency-free —
 // backlog.ts imports this, and backlog.ts is the module every other handler file

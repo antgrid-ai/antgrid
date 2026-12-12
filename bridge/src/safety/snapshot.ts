@@ -1,12 +1,12 @@
-// bridge/src/handler/snapshot.ts
+// bridge/src/safety/snapshot.ts
 
 // Snapshot-before-act. The advisory floor stopped being a gate, and
 // what buys that back is reversibility: for a flagged action that is destructive
-// but *preparable*, Handler takes a cheap snapshot and proceeds without waking
+// but *preparable*, the supervisor takes a cheap snapshot and proceeds without waking
 // anyone. Being wrong then costs one tap instead of a lost afternoon.
 //
-// Scope: this reads the text Handler is about to INJECT, never the commands the
-// agent goes on to run. A snapshot covers "Handler told the agent to force push",
+// Scope: this reads the text about to be INJECTED, never the commands the
+// agent goes on to run. A snapshot covers "the supervisor told the agent to force push",
 // not "the agent decided to force push on its own".
 //
 // The outcome type distinguishes "snapshotted" / "nothing" / "failed" because the
@@ -20,6 +20,22 @@ import { dirname, join, relative, resolve } from "node:path";
 import { resolveAbDir } from "../antgrid-dir";
 import { runGit, type GitRun } from "../git-spawn";
 import { classifyDestructive } from "./destructive-floor";
+
+export interface SnapshotNamespace {
+  /** Backup refs live at `${refPrefix}/<id>`. */
+  refPrefix: string;
+  /** Session trash is `join(abDir, trashDirName, safeSegment(sessionId))`. */
+  trashDirName: string;
+  /** The store is `join(abDir, "agents", projectId, storeFileName)`. */
+  storeFileName: string;
+}
+
+// Each supervisor's refs, trash and store live apart, so removing one
+// supervisor's data can never take another's undo point.
+export const HANDLER_SNAPSHOT_NAMESPACE: SnapshotNamespace =
+  { refPrefix: "refs/antgrid/handler-snapshot", trashDirName: "handler-trash", storeFileName: "handler-snapshots.json" };
+export const LEAD_SNAPSHOT_NAMESPACE: SnapshotNamespace =
+  { refPrefix: "refs/antgrid/safety-snapshot", trashDirName: "safety-trash", storeFileName: "safety-snapshots.json" };
 
 // ---------------------------------------------------------------------------
 // git invocation
@@ -78,7 +94,7 @@ export interface StashSnapshot extends SnapshotBase {
   /** `git stash create` commit, absent when the working tree was already clean. */
   stashSha?: string;
   /**
-   * `refs/antgrid/handler-snapshot/<id>`, pinning the stash (or HEAD) so the
+   * `<namespace refPrefix>/<id>`, pinning the stash (or HEAD) so the
    * objects survive GC. The reflog is not enough: it does not save uncommitted
    * work, which is what a live session consists of.
    */
@@ -141,8 +157,10 @@ export interface UndoResult {
 }
 
 export interface SnapshotOptions {
-  /** The text Handler is about to inject. */
+  /** The text about to be injected into the session. */
   text: string;
+  /** Where this caller's refs, trash and store live. */
+  namespace: SnapshotNamespace;
   projectPath: string;
   /** Scopes the trash dir. Dies with the session it names. */
   sessionId: string;
@@ -155,6 +173,8 @@ export interface SnapshotOptions {
 }
 
 export interface UndoOptions {
+  /** Where this caller's refs, trash and store live. */
+  namespace: SnapshotNamespace;
   abDir?: string;
   runGit?: GitRunner;
   now?: () => number;
@@ -376,14 +396,14 @@ function safeSegment(s: string): string {
   return cleaned || "unknown";
 }
 
-/** Session-scoped: `<ANTGRID_DIR>/handler-trash/<sessionId>/`. */
-export function sessionTrashDir(sessionId: string, abDir: string = resolveAbDir()): string {
-  return join(abDir, "handler-trash", safeSegment(sessionId));
+/** Session-scoped: `<ANTGRID_DIR>/<trashDirName>/<sessionId>/`. */
+export function sessionTrashDir(sessionId: string, namespace: SnapshotNamespace, abDir: string = resolveAbDir()): string {
+  return join(abDir, namespace.trashDirName, safeSegment(sessionId));
 }
 
 /** Drops everything this session trashed. The trash outlives no session. */
-export async function clearSessionTrash(sessionId: string, abDir: string = resolveAbDir()): Promise<void> {
-  await rm(sessionTrashDir(sessionId, abDir), { recursive: true, force: true });
+export async function clearSessionTrash(sessionId: string, namespace: SnapshotNamespace, abDir: string = resolveAbDir()): Promise<void> {
+  await rm(sessionTrashDir(sessionId, namespace, abDir), { recursive: true, force: true });
 }
 
 /**
@@ -397,13 +417,13 @@ export async function clearSessionTrash(sessionId: string, abDir: string = resol
  * Best-effort by design: the entries are already unreachable through the store,
  * so a failure here costs disk, never correctness.
  */
-export async function releaseSnapshots(entries: SnapshotEntry[], opts: UndoOptions = {}): Promise<void> {
+export async function releaseSnapshots(entries: SnapshotEntry[], opts: UndoOptions): Promise<void> {
   const git = opts.runGit ?? defaultRunGit;
   const abDir = opts.abDir ?? resolveAbDir();
   for (const entry of entries) {
     try {
       if (entry.kind === "trash_copy") {
-        await rm(join(sessionTrashDir(entry.sessionId, abDir), entry.id), { recursive: true, force: true });
+        await rm(join(sessionTrashDir(entry.sessionId, opts.namespace, abDir), entry.id), { recursive: true, force: true });
       } else {
         await git(entry.projectPath, ["update-ref", "-d", entry.backupRef]);
       }
@@ -473,6 +493,7 @@ async function measureTree(root: string, maxBytes: number, maxFiles: number): Pr
 // ---------------------------------------------------------------------------
 
 interface Ctx {
+  namespace: SnapshotNamespace;
   projectPath: string;
   sessionId: string;
   abDir: string;
@@ -482,8 +503,6 @@ interface Ctx {
   maxBytes: number;
   maxFiles: number;
 }
-
-const BACKUP_REF_PREFIX = "refs/antgrid/handler-snapshot";
 
 function base(ctx: Ctx, trigger: string): SnapshotBase {
   return { id: ctx.newId(), at: ctx.now(), sessionId: ctx.sessionId, projectPath: ctx.projectPath, trigger };
@@ -524,7 +543,7 @@ async function snapshotReset(plan: Extract<SnapshotPlan, { action: "reset_hard" 
     kind: "git_stash",
     headSha,
     stashSha,
-    backupRef: `${BACKUP_REF_PREFIX}/${b.id}`,
+    backupRef: `${ctx.namespace.refPrefix}/${b.id}`,
   };
   const pinned = await ctx.git(ctx.projectPath, ["update-ref", entry.backupRef, stashSha ?? headSha]);
   if (pinned.exitCode !== 0) {
@@ -591,7 +610,7 @@ async function snapshotOneRef(
     remote: target.remote,
     ref: row.fullRef,
     remoteSha: row.sha,
-    backupRef: `${BACKUP_REF_PREFIX}/${b.id}`,
+    backupRef: `${ctx.namespace.refPrefix}/${b.id}`,
   };
   // The pin doubles as the proof that undo is possible at all: update-ref fails
   // when the object is missing locally, and a SHA we cannot push back is a
@@ -704,7 +723,7 @@ async function copyToTrash(
   }
 
   const entry: TrashSnapshot = { ...base(ctx, trigger), kind: "trash_copy", files: [], bytes };
-  const root = join(sessionTrashDir(ctx.sessionId, ctx.abDir), entry.id);
+  const root = join(sessionTrashDir(ctx.sessionId, ctx.namespace, ctx.abDir), entry.id);
   try {
     for (const abs of targets) {
       const relPath = relative(ctx.projectPath, abs);
@@ -772,6 +791,7 @@ async function snapshotClean(
 
 function contextFrom(opts: SnapshotOptions): Ctx {
   return {
+    namespace: opts.namespace,
     projectPath: opts.projectPath,
     sessionId: opts.sessionId,
     abDir: opts.abDir ?? resolveAbDir(),
@@ -811,6 +831,7 @@ export async function takeSnapshots(opts: SnapshotOptions): Promise<SnapshotOutc
 
 function undoCtx(entry: SnapshotEntry, opts: UndoOptions): Ctx {
   return {
+    namespace: opts.namespace,
     projectPath: entry.projectPath,
     sessionId: entry.sessionId,
     abDir: opts.abDir ?? resolveAbDir(),
@@ -885,7 +906,7 @@ async function undoPrePush(entry: PrePushSnapshot, ctx: Ctx): Promise<UndoResult
       remote: entry.remote,
       ref: observed.fullRef,
       remoteSha: observed.sha,
-      backupRef: `${BACKUP_REF_PREFIX}/${b.id}`,
+      backupRef: `${ctx.namespace.refPrefix}/${b.id}`,
     };
     const pinned = await ctx.git(ctx.projectPath, ["update-ref", pin.backupRef, observed.sha]);
     if (pinned.exitCode !== 0) {
@@ -935,7 +956,7 @@ async function undoTrash(entry: TrashSnapshot, ctx: Ctx): Promise<UndoResult> {
 
 /** Perform the undo an entry promised. Pure of engine concerns: it needs the
  *  entry and a git runner, nothing else. */
-export async function undoSnapshot(entry: SnapshotEntry, opts: UndoOptions = {}): Promise<UndoResult> {
+export async function undoSnapshot(entry: SnapshotEntry, opts: UndoOptions): Promise<UndoResult> {
   const ctx = undoCtx(entry, opts);
   switch (entry.kind) {
     case "git_stash": return undoStash(entry, ctx);

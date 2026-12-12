@@ -1,4 +1,4 @@
-// bridge/src/handler/snapshot-store.ts
+// bridge/src/safety/snapshot-store.ts
 //
 // Where a snapshot lives between being taken and being undone.
 //
@@ -11,7 +11,7 @@
 import { z } from "zod";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
 import { join } from "node:path";
-import type { SnapshotAction, SnapshotEntry } from "./snapshot";
+import type { SnapshotAction, SnapshotEntry, SnapshotNamespace } from "./snapshot";
 
 const SNAPSHOT_BASE = {
   id: z.string(),
@@ -85,12 +85,12 @@ export function pruneSnapshots(entries: StoredSnapshot[]): { kept: StoredSnapsho
   return { kept: entries.slice(-MAX_STORED), dropped: entries.slice(0, entries.length - MAX_STORED) };
 }
 
-function storePath(abDir: string, projectId: string): string {
-  return join(abDir, "agents", projectId, "handler-snapshots.json");
+function storePath(abDir: string, projectId: string, namespace: SnapshotNamespace): string {
+  return join(abDir, "agents", projectId, namespace.storeFileName);
 }
 
-export function loadSnapshots(abDir: string, projectId: string): StoredSnapshot[] {
-  const path = storePath(abDir, projectId);
+export function loadSnapshots(abDir: string, projectId: string, namespace: SnapshotNamespace): StoredSnapshot[] {
+  const path = storePath(abDir, projectId, namespace);
   if (!existsSync(path)) return [];
   try {
     const parsed = StoreSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
@@ -100,8 +100,8 @@ export function loadSnapshots(abDir: string, projectId: string): StoredSnapshot[
   }
 }
 
-export function saveSnapshots(abDir: string, projectId: string, entries: StoredSnapshot[]): void {
-  const path = storePath(abDir, projectId);
+export function saveSnapshots(abDir: string, projectId: string, namespace: SnapshotNamespace, entries: StoredSnapshot[]): void {
+  const path = storePath(abDir, projectId, namespace);
   mkdirSync(join(abDir, "agents", projectId), { recursive: true });
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, JSON.stringify({ version: 1, entries: pruneSnapshots(entries).kept }, null, 2), "utf8");

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
-import { createPtyAdapter, createDispatchAdapter } from "../../src/handler/session-adapter";
-import type { SessionAdapter } from "../../src/handler/session-adapter";
+import { createPtyAdapter, createDispatchAdapter } from "../../src/session-inject/session-adapter";
+import type { SessionAdapter } from "../../src/session-inject/session-adapter";
 
 describe("createPtyAdapter", () => {
   it("hands the bare line to the terminal layer and passes through reads", () => {

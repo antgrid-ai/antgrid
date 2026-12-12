@@ -1,4 +1,4 @@
-// bridge/src/handler/runaway-guard.ts
+// bridge/src/safety/runaway-guard.ts
 
 // Supervisor + agent with no human between them is a closed loop. Cap consecutive
 // auto-replies and detect a repeated reply (same point exchanged again). Reset on

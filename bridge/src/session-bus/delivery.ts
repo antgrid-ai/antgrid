@@ -31,7 +31,7 @@
 // one shared helper, and a later edit that routes one of them through the
 // Handler must not be the moment the wrapper starts granting.
 
-import { authorizeInstruction, createAuthorization } from "../handler/authorization";
+import { authorizeInstruction, createAuthorization } from "../safety/authorization";
 import type { SessionMemberRef } from "../protocol";
 
 /** Bumped when the wording changes in a way an agent could act on differently.
@@ -118,7 +118,7 @@ function grantsAnything(label: string): boolean {
 const LABEL_DISALLOWED = /[^A-Za-z0-9 _.,:'()!?-]+/g;
 
 /** A dot between two name characters, which is what `BARE_HOST` and `IPV4`
- *  (`handler/authorization.ts`) are made of. Rewritten to `[.]`, the usual way to
+ *  (`safety/authorization.ts`) are made of. Rewritten to `[.]`, the usual way to
  *  print a host that must not resolve, so `Mac.lan` still reads as that machine
  *  rather than as `Mac lan`. A sentence's closing dot is left alone. */
 const INNER_DOT = /(?<=[A-Za-z0-9])\.(?=[A-Za-z0-9])/g;

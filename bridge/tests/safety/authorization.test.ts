@@ -1,9 +1,9 @@
-// bridge/tests/handler/authorization.test.ts
+// bridge/tests/safety/authorization.test.ts
 import { describe, it, expect } from "bun:test";
 import {
   ALIAS_LIFTS, authorizeInstruction, createAuthorization, isAuthorized, partitionWarnings,
-} from "../../src/handler/authorization";
-import { classifyDestructive, type FloorWarning } from "../../src/handler/destructive-floor";
+} from "../../src/safety/authorization";
+import { classifyDestructive, type FloorWarning } from "../../src/safety/destructive-floor";
 
 const PROJECT = "/proj";
 

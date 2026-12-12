@@ -20,7 +20,7 @@ import type { AgentSpec as RegistryAgentSpec } from "antgrid-agents/contracts";
 import type { ApprovalPolicy, TerminalObservationAvailability } from "antgrid-agents/contracts";
 import { schedulingModesForAgent } from "antgrid-agents/builtins";
 import { NO_OBSERVATION } from "antgrid-agents/launch-inject";
-import { stripAnsi } from "./handler/context";
+import { stripAnsi } from "./ansi";
 import { agentSessionGone, resumeArgv, sessionResumable } from "./agent-resume";
 import { isChatCapableTool } from "./agent-runtime";
 import type { PreparedTerminalLaunch } from "antgrid-agents/terminal-launch";

@@ -8,20 +8,20 @@ import {
   type HandlerAvailability,
   type HandlerLens,
 } from "../protocol";
-import { classifyDestructive, describeWarning, type FloorWarning } from "./destructive-floor";
+import { classifyDestructive, describeWarning, type FloorWarning } from "../safety/destructive-floor";
 import {
   authorizeInstruction, createAuthorization, partitionWarnings,
   type GrantSummary, type InstructionAuthorization, type LiftedTier,
-} from "./authorization";
+} from "../safety/authorization";
 import {
   clearSessionTrash, describeSnapshot, planSnapshots, releaseSnapshots, takeSnapshots, undoSnapshot,
-  NO_SNAPSHOT_PATTERNS, SNAPSHOT_PATTERNS,
+  HANDLER_SNAPSHOT_NAMESPACE, NO_SNAPSHOT_PATTERNS, SNAPSHOT_PATTERNS,
   type SnapshotEntry, type SnapshotOutcome, type UndoResult,
-} from "./snapshot";
-import { loadSnapshots, pruneSnapshots, saveSnapshots, type StoredSnapshot } from "./snapshot-store";
+} from "../safety/snapshot";
+import { loadSnapshots, pruneSnapshots, saveSnapshots, type StoredSnapshot } from "../safety/snapshot-store";
 import { buildWrapUp, wrapUpDetail, wrapUpPushBody, type WrapUpRecord } from "./wrap-up";
 import { loadWrapUps, pruneWrapUps, saveWrapUps } from "./wrap-up-store";
-import { RunawayGuard } from "./runaway-guard";
+import { RunawayGuard } from "../safety/runaway-guard";
 import { assembleContext } from "./context";
 import { runDecision as defaultRunDecision, runExtraction as defaultRunExtraction } from "./judge";
 import {
@@ -41,7 +41,7 @@ import {
 } from "./backlog";
 import { checkReplyShape, findCommand, oneLine, replyShape } from "./reply-shape";
 import type { CapCommand } from "antgrid-agents/structured/chat-session";
-import type { SessionAdapter } from "./session-adapter";
+import type { SessionAdapter } from "../session-inject/session-adapter";
 import { handlerObservable, judgeCapable } from "../agent-runtime";
 import { createEntitlementReader, type EntitlementReader } from "../entitlement";
 import { normalizeBrief, type DecisionAsk, type HandlerDecision } from "./decision";
@@ -1137,7 +1137,7 @@ export class HandlerEngine {
   private snapshots(): StoredSnapshot[] {
     this.storedSnapshots ??= this.deps.loadSnapshotsFn
       ? this.deps.loadSnapshotsFn()
-      : loadSnapshots(this.deps.abDir, this.deps.projectId);
+      : loadSnapshots(this.deps.abDir, this.deps.projectId, HANDLER_SNAPSHOT_NAMESPACE);
     return this.storedSnapshots;
   }
 
@@ -1149,7 +1149,7 @@ export class HandlerEngine {
     const { kept, dropped } = pruneSnapshots(entries);
     this.storedSnapshots = kept;
     (this.deps.saveSnapshotsFn ?? ((e: StoredSnapshot[]) =>
-      saveSnapshots(this.deps.abDir, this.deps.projectId, e)))(kept);
+      saveSnapshots(this.deps.abDir, this.deps.projectId, HANDLER_SNAPSHOT_NAMESPACE, e)))(kept);
     if (dropped.length) this.release(dropped);
   }
 
@@ -1182,7 +1182,7 @@ export class HandlerEngine {
   private releaseEntries(entries: SnapshotEntry[]): void {
     if (entries.length === 0) return;
     void (this.deps.releaseSnapshotsFn ?? ((e: SnapshotEntry[]) =>
-      releaseSnapshots(e, { abDir: this.deps.abDir })))(entries)
+      releaseSnapshots(e, { abDir: this.deps.abDir, namespace: HANDLER_SNAPSHOT_NAMESPACE })))(entries)
       .catch((err: unknown) => log.warn("handler snapshot cleanup failed: %s", err));
   }
 
@@ -3720,6 +3720,7 @@ export class HandlerEngine {
     try {
       return await (this.deps.takeSnapshotsFn ?? takeSnapshots)({
         text, projectPath: this.deps.projectPath(terminalId), sessionId: terminalId, abDir: this.deps.abDir,
+        namespace: HANDLER_SNAPSHOT_NAMESPACE,
       });
     } catch (err) {
       // takeSnapshots reports its own failures as outcomes, so reaching here means
@@ -3822,7 +3823,7 @@ export class HandlerEngine {
       // has always had.
       this.release(retired);
     }
-    void (this.deps.clearTrashFn ?? ((id: string) => clearSessionTrash(id, this.deps.abDir)))(terminalId)
+    void (this.deps.clearTrashFn ?? ((id: string) => clearSessionTrash(id, HANDLER_SNAPSHOT_NAMESPACE, this.deps.abDir)))(terminalId)
       .catch((err: unknown) => log.warn("handler trash cleanup failed for %s: %s", terminalId, err));
   }
 
@@ -3913,7 +3914,7 @@ export class HandlerEngine {
 
     let result: UndoResult;
     try {
-      result = await (this.deps.undoSnapshotFn ?? undoSnapshot)(st.entry, { abDir: this.deps.abDir });
+      result = await (this.deps.undoSnapshotFn ?? undoSnapshot)(st.entry, { abDir: this.deps.abDir, namespace: HANDLER_SNAPSHOT_NAMESPACE });
     } catch (err) {
       result = { ok: false, detail: String(err) };
     } finally {

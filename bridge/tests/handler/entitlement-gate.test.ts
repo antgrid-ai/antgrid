@@ -12,8 +12,8 @@ import { __setRootForTest } from "../../src/logger";
 import type { AbMessage } from "../../src/protocol";
 import type { HandlerDecision } from "../../src/handler/decision";
 import type { HandlerSessionRecord } from "../../src/handler/session-store";
-import type { StoredSnapshot } from "../../src/handler/snapshot-store";
-import { planSnapshots, type SnapshotOutcome } from "../../src/handler/snapshot";
+import type { StoredSnapshot } from "../../src/safety/snapshot-store";
+import { planSnapshots, type SnapshotOutcome } from "../../src/safety/snapshot";
 
 const GOAL = "Migrate auth";
 

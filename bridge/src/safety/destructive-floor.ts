@@ -1,4 +1,4 @@
-// bridge/src/handler/destructive-floor.ts
+// bridge/src/safety/destructive-floor.ts
 
 // The act path can cause the agent to run commands with NO human in the loop and
 // WITHOUT passing the phone+allowlist gate that guards normal terminal:input.
@@ -85,7 +85,7 @@ const DESTRUCTIVE: RegExp[] = [
   // promoting these would block the very operation the user authorized.
   //
   // One operation per pattern, never an alternation over two: the pattern lift
-  // (`FloorWarning.pattern`, `handler/authorization.ts`) keys on the pattern
+  // (`FloorWarning.pattern`, `safety/authorization.ts`) keys on the pattern
   // SOURCE, so a `(?:release|repo)` arm would let an authorized release delete
   // silently authorize deleting the whole repository — and a `(?:merge|close)`
   // one would let "close the stale PRs" grant every merge the judge proposes.

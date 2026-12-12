@@ -95,9 +95,9 @@ import { OpenAgentPrompts } from "./agents/open-prompts";
 import { readRecentActivity } from "./handler/config";
 import { HandlerEngine, type HandlerEvent } from "./handler/engine";
 import { createEntitlementReader, type TierClaimSource } from "./entitlement";
-import { classifyTurnEndError } from "./handler/lifecycle-classify";
-import { createDispatchAdapter, createPtyAdapter } from "./handler/session-adapter";
-import { createStructuredAdapter } from "./handler/structured-adapter";
+import { classifyTurnEndError } from "./turn-end-classify";
+import { createDispatchAdapter, createPtyAdapter } from "./session-inject/session-adapter";
+import { createStructuredAdapter } from "./session-inject/structured-adapter";
 import { dispatchRpc } from "./rpc/methods";
 import { snapshotAsksFor } from "./rpc/state-snapshot";
 import { StructuredAgentManager } from "./structured/structured-manager";
@@ -4609,11 +4609,16 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // A limit or outage REPLACES the turn boundary: parking is the answer,
         // and judging the failed turn on top would spend a judge call the
         // provider is refusing anyway.
-        const lifecycle = msg.stopReason === "error" && msg.error
+        const turnEnd = msg.stopReason === "error" && msg.error
           ? classifyTurnEndError(msg.error, Date.now())
           : null;
-        evt = lifecycle
-          ? { terminalId: msg.sessionId, ...lifecycle }
+        evt = turnEnd
+          ? {
+              terminalId: msg.sessionId,
+              event: turnEnd.kind,
+              ...(turnEnd.errorClass !== undefined ? { errorClass: turnEnd.errorClass } : {}),
+              ...(turnEnd.resetsAt !== undefined ? { resetsAt: turnEnd.resetsAt } : {}),
+            }
           : { terminalId: msg.sessionId, event: "turn_end" };
       } else if (msg.type === "agent:permission-request") {
         evt = { terminalId: msg.sessionId, event: "permission_request", detail: msg.title, promptId: msg.permissionId };

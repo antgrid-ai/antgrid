@@ -1,4 +1,4 @@
-// bridge/tests/handler/snapshot.test.ts
+// bridge/tests/safety/snapshot.test.ts
 import { test, expect, describe } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,10 +6,13 @@ import { join, resolve, sep } from "node:path";
 import {
   planSnapshots, takeSnapshots, undoSnapshot, sessionTrashDir, clearSessionTrash, describeSnapshot,
   releaseSnapshots, SNAPSHOT_PATTERNS, NO_SNAPSHOT_PATTERNS,
+  HANDLER_SNAPSHOT_NAMESPACE, LEAD_SNAPSHOT_NAMESPACE,
   type GitRun, type SnapshotEntry, type StashSnapshot, type PrePushSnapshot, type TrashSnapshot,
   type SnapshotOutcome,
-} from "../../src/handler/snapshot";
-import { classifyDestructive } from "../../src/handler/destructive-floor";
+} from "../../src/safety/snapshot";
+import { classifyDestructive } from "../../src/safety/destructive-floor";
+
+const NS = HANDLER_SNAPSHOT_NAMESPACE;
 
 // ---------------------------------------------------------------------------
 // Real-repo scaffolding. Filesystem correctness is the whole point of this
@@ -61,7 +64,7 @@ const snapshotted = (o: SnapshotOutcome): SnapshotEntry => {
 };
 
 const take = (f: Fixture, text: string, extra: Partial<Parameters<typeof takeSnapshots>[0]> = {}) =>
-  takeSnapshots({ text, projectPath: f.project, sessionId: f.sessionId, abDir: f.abDir, ...extra });
+  takeSnapshots({ text, projectPath: f.project, sessionId: f.sessionId, abDir: f.abDir, namespace: NS, ...extra });
 
 // ---------------------------------------------------------------------------
 // Planning (pure)
@@ -191,7 +194,7 @@ describe("reset_hard", () => {
       git(f.project, "reset", "--hard");
       expect(readFileSync(join(f.project, "tracked.txt"), "utf8")).toBe("committed\n");
 
-      const undone = await undoSnapshot(entry);
+      const undone = await undoSnapshot(entry, { namespace: NS });
       expect(undone.ok).toBe(true);
       expect(readFileSync(join(f.project, "tracked.txt"), "utf8")).toBe("live session work\n");
     } finally {
@@ -227,13 +230,13 @@ describe("reset_hard", () => {
       // Work done after the reset must survive the undo as its own entry.
       writeFileSync(join(f.project, "tracked.txt"), "post-reset edit\n");
 
-      const undone = await undoSnapshot(entry);
+      const undone = await undoSnapshot(entry, { namespace: NS });
       expect(undone.ok).toBe(true);
       expect(git(f.project, "rev-parse", "HEAD")).toBe(originalHead);
       expect(existsSync(join(f.project, "second.txt"))).toBe(true);
 
       expect(undone.safety).toBeDefined();
-      const back = await undoSnapshot(undone.safety!);
+      const back = await undoSnapshot(undone.safety!, { namespace: NS });
       expect(back.ok).toBe(true);
       expect(readFileSync(join(f.project, "tracked.txt"), "utf8")).toBe("post-reset edit\n");
     } finally {
@@ -257,7 +260,7 @@ describe("reset_hard", () => {
       git(f.project, "commit", "-qm", "later");
       const laterHead = git(f.project, "rev-parse", "HEAD");
 
-      const undone = await undoSnapshot(entry);
+      const undone = await undoSnapshot(entry, { namespace: NS });
       expect(undone.ok).toBe(true);
       expect(git(f.project, "rev-parse", "HEAD")).toBe(originalHead);
       expect(existsSync(join(f.project, "later.txt"))).toBe(false);
@@ -265,7 +268,7 @@ describe("reset_hard", () => {
       // The safety entry pins the abandoned commit, so it is not reflog-only.
       expect((undone.safety as StashSnapshot).headSha).toBe(laterHead);
       expect(git(f.project, "rev-parse", undone.safety!.backupRef)).toBe(laterHead);
-      expect((await undoSnapshot(undone.safety!)).ok).toBe(true);
+      expect((await undoSnapshot(undone.safety!, { namespace: NS })).ok).toBe(true);
       expect(git(f.project, "rev-parse", "HEAD")).toBe(laterHead);
       expect(readFileSync(join(f.project, "later.txt"), "utf8")).toBe("written after the reset\n");
     } finally {
@@ -282,7 +285,7 @@ describe("reset_hard", () => {
       git(f.project, "reflog", "expire", "--expire=now", "--all");
       git(f.project, "gc", "--prune=now", "-q");
 
-      const undone = await undoSnapshot({ ...entry, backupRef: "refs/antgrid/handler-snapshot/missing" });
+      const undone = await undoSnapshot({ ...entry, backupRef: "refs/antgrid/handler-snapshot/missing" }, { namespace: NS });
       expect(undone.ok).toBe(false);
       expect(undone.detail).toContain("gone");
     } finally {
@@ -305,12 +308,12 @@ describe("trash copy", () => {
 
       const entry = snapshotted((await take(f, "rm -rf build"))[0]!) as TrashSnapshot;
       expect(entry.kind).toBe("trash_copy");
-      expect(entry.files).toEqual([{ relPath: "build", trashPath: join(sessionTrashDir(f.sessionId, f.abDir), entry.id, "build") }]);
+      expect(entry.files).toEqual([{ relPath: "build", trashPath: join(sessionTrashDir(f.sessionId, NS, f.abDir), entry.id, "build") }]);
       expect(entry.bytes).toBe(4);
       expect(readFileSync(join(entry.files[0]!.trashPath, "nested", "b.txt"), "utf8")).toBe("B\n");
 
       rmSync(join(f.project, "build"), { recursive: true, force: true });
-      const undone = await undoSnapshot(entry, { abDir: f.abDir });
+      const undone = await undoSnapshot(entry, { abDir: f.abDir, namespace: NS });
       expect(undone.ok).toBe(true);
       expect(readFileSync(join(f.project, "build", "a.txt"), "utf8")).toBe("A\n");
       expect(readFileSync(join(f.project, "build", "nested", "b.txt"), "utf8")).toBe("B\n");
@@ -339,7 +342,7 @@ describe("trash copy", () => {
       git(f.project, "clean", "-fd");
       expect(existsSync(join(f.project, "untracked.txt"))).toBe(false);
 
-      const undone = await undoSnapshot(entry, { abDir: f.abDir });
+      const undone = await undoSnapshot(entry, { abDir: f.abDir, namespace: NS });
       expect(undone.ok).toBe(true);
       expect(readFileSync(join(f.project, "untracked.txt"), "utf8")).toBe("U\n");
       expect(readFileSync(join(f.project, "junk", "c.txt"), "utf8")).toBe("C\n");
@@ -433,7 +436,7 @@ describe("trash copy", () => {
       expect(entry.files.map((x) => x.relPath).sort()).toEqual(["plain.txt", "quoté.txt"]);
 
       git(f.project, "clean", "-fd");
-      expect((await undoSnapshot(entry, { abDir: f.abDir })).ok).toBe(true);
+      expect((await undoSnapshot(entry, { abDir: f.abDir, namespace: NS })).ok).toBe(true);
       expect(readFileSync(join(f.project, "quoté.txt"), "utf8")).toBe("Q\n");
     } finally {
       cleanup();
@@ -453,7 +456,7 @@ describe("trash copy", () => {
         expect(entry.files.map((x) => x.relPath)).toEqual([`quo"te.txt`]);
 
         git(f.project, "clean", "-fd");
-        expect((await undoSnapshot(entry, { abDir: f.abDir })).ok).toBe(true);
+        expect((await undoSnapshot(entry, { abDir: f.abDir, namespace: NS })).ok).toBe(true);
         expect(readFileSync(join(f.project, `quo"te.txt`), "utf8")).toBe("Q\n");
       } finally {
         cleanup();
@@ -477,7 +480,7 @@ describe("trash copy", () => {
       const byFiles = (await take(f, "rm -rf big", { maxFiles: 1 }))[0]!;
       expect(byFiles.status === "failed" && byFiles.reason).toBe("too_large");
       // Nothing half-copied is left behind for a later restore to trust.
-      expect(existsSync(sessionTrashDir(f.sessionId, f.abDir))).toBe(false);
+      expect(existsSync(sessionTrashDir(f.sessionId, NS, f.abDir))).toBe(false);
     } finally {
       cleanup();
     }
@@ -491,7 +494,7 @@ describe("trash copy", () => {
       const entry = snapshotted((await take(f, "rm -rf build"))[0]!) as TrashSnapshot;
       rmSync(entry.files[0]!.trashPath, { recursive: true, force: true });
 
-      const undone = await undoSnapshot(entry, { abDir: f.abDir });
+      const undone = await undoSnapshot(entry, { abDir: f.abDir, namespace: NS });
       expect(undone.ok).toBe(false);
       expect(undone.detail).toContain("build");
     } finally {
@@ -525,7 +528,7 @@ describe("force_push", () => {
       git(f.project, "push", "-q", "--force", "origin", "main");
       expect(git(remote, "rev-parse", "refs/heads/main")).not.toBe(published);
 
-      const undone = await undoSnapshot(entry);
+      const undone = await undoSnapshot(entry, { namespace: NS });
       expect(undone.ok).toBe(true);
       expect(git(remote, "rev-parse", "refs/heads/main")).toBe(published);
     } finally {
@@ -627,7 +630,7 @@ describe("force_push", () => {
       git(f.project, "push", "-q", "--force", "origin", "main");
       const laterTip = git(f.project, "rev-parse", "HEAD");
 
-      const undone = await undoSnapshot(entry);
+      const undone = await undoSnapshot(entry, { namespace: NS });
       expect(undone.ok).toBe(true);
       expect(git(remote, "rev-parse", "refs/heads/main")).toBe(published);
 
@@ -636,7 +639,7 @@ describe("force_push", () => {
       expect(safety.kind).toBe("pre_push_sha");
       expect(safety.remoteSha).toBe(laterTip);
       expect(git(f.project, "rev-parse", safety.backupRef)).toBe(laterTip);
-      expect((await undoSnapshot(safety)).ok).toBe(true);
+      expect((await undoSnapshot(safety, { namespace: NS })).ok).toBe(true);
       expect(git(remote, "rev-parse", "refs/heads/main")).toBe(laterTip);
     } finally {
       cleanup();
@@ -672,6 +675,7 @@ describe("module surface", () => {
 
     const out = await takeSnapshots({
       text: "git reset --hard",
+      namespace: NS,
       projectPath: "/nowhere/proj",
       sessionId: "s1",
       abDir: "/nowhere/ab",
@@ -697,7 +701,7 @@ describe("module surface", () => {
   test("a git failure surfaces the stderr rather than a bare entry", async () => {
     const runGit = async (): Promise<GitRun> => ({ exitCode: 128, stdout: "", stderr: "fatal: not a git repository\n" });
     const out = await takeSnapshots({
-      text: "git reset --hard", projectPath: "/nowhere", sessionId: "s1", abDir: "/nowhere", runGit,
+      text: "git reset --hard", namespace: NS, projectPath: "/nowhere", sessionId: "s1", abDir: "/nowhere", runGit,
     });
     expect(out[0]!.status).toBe("failed");
     if (out[0]!.status === "failed") expect(out[0]!.detail).toContain("not a git repository");
@@ -752,24 +756,31 @@ describe("module surface", () => {
   test("trash is session-scoped and clearable", async () => {
     const f = makeRepo();
     try {
-      const other = sessionTrashDir("proj:term-2", f.abDir);
-      expect(sessionTrashDir(f.sessionId, f.abDir)).not.toBe(other);
+      const other = sessionTrashDir("proj:term-2", NS, f.abDir);
+      expect(sessionTrashDir(f.sessionId, NS, f.abDir)).not.toBe(other);
 
       mkdirSync(join(f.project, "build"), { recursive: true });
       writeFileSync(join(f.project, "build", "a.txt"), "A\n");
       snapshotted((await take(f, "rm -rf build"))[0]!);
-      expect(existsSync(sessionTrashDir(f.sessionId, f.abDir))).toBe(true);
+      expect(existsSync(sessionTrashDir(f.sessionId, NS, f.abDir))).toBe(true);
 
-      await clearSessionTrash(f.sessionId, f.abDir);
-      expect(existsSync(sessionTrashDir(f.sessionId, f.abDir))).toBe(false);
+      await clearSessionTrash(f.sessionId, NS, f.abDir);
+      expect(existsSync(sessionTrashDir(f.sessionId, NS, f.abDir))).toBe(false);
     } finally {
       cleanup();
     }
   });
 
+  test("the two namespaces never share a ref prefix, trash directory or store file", () => {
+    expect(LEAD_SNAPSHOT_NAMESPACE.refPrefix).not.toBe(NS.refPrefix);
+    expect(LEAD_SNAPSHOT_NAMESPACE.trashDirName).not.toBe(NS.trashDirName);
+    expect(LEAD_SNAPSHOT_NAMESPACE.storeFileName).not.toBe(NS.storeFileName);
+    expect(sessionTrashDir("s1", LEAD_SNAPSHOT_NAMESPACE, "/ab")).not.toBe(sessionTrashDir("s1", NS, "/ab"));
+  });
+
   test("a session id with path separators cannot escape the trash root", () => {
     const root = join("/ab", "handler-trash");
-    const dir = sessionTrashDir("../../etc/evil", "/ab");
+    const dir = sessionTrashDir("../../etc/evil", NS, "/ab");
     // One flat segment under the root: separators are gone, so there is no
     // traversal left to resolve.
     expect(dir.startsWith(`${root}${sep}`)).toBe(true);
@@ -792,7 +803,7 @@ describe("module surface", () => {
       expect(git(f.project, "rev-parse", "--verify", stash.backupRef)).toBeTruthy();
       expect(existsSync(trash.files[0]!.trashPath)).toBe(true);
 
-      await releaseSnapshots([stash, trash], { abDir: f.abDir });
+      await releaseSnapshots([stash, trash], { abDir: f.abDir, namespace: NS });
 
       expect(Bun.spawnSync(["git", "rev-parse", "--verify", stash.backupRef], { cwd: f.project }).exitCode)
         .not.toBe(0);

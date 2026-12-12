@@ -1,9 +1,9 @@
-// bridge/tests/handler/destructive-floor.test.ts
+// bridge/tests/safety/destructive-floor.test.ts
 import { test, expect } from "bun:test";
 import {
   classifyDestructive, describeWarning, ABS_PATH_RULE,
   type FloorTier,
-} from "../../src/handler/destructive-floor";
+} from "../../src/safety/destructive-floor";
 
 const PROJECT = "/home/me/proj";
 

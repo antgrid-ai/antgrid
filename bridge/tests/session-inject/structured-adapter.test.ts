@@ -1,6 +1,6 @@
-// bridge/tests/handler/structured-adapter.test.ts
+// bridge/tests/session-inject/structured-adapter.test.ts
 import { describe, it, expect } from "bun:test";
-import { renderSnapshotText, createStructuredAdapter } from "../../src/handler/structured-adapter";
+import { renderSnapshotText, createStructuredAdapter } from "../../src/session-inject/structured-adapter";
 import type { AbMessage } from "../../src/protocol";
 
 const item = (type: string, itemId: string, itm: Record<string, unknown>) =>

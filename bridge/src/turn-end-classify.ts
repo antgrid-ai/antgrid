@@ -1,24 +1,26 @@
-// bridge/src/handler/lifecycle-classify.ts
-import type { AgentError } from "../protocol";
-import type { HandlerEvent } from "./engine";
+// bridge/src/turn-end-classify.ts
+import type { AgentError } from "./protocol";
 
-export type LifecycleClassification = Pick<HandlerEvent, "resetsAt" | "errorClass"> & {
-  event: Extract<HandlerEvent["event"], "limit_hit" | "turn_failed">;
+/** A turn-end error that a wait can fix, classified; null when it cannot. */
+export type TurnEndClass = {
+  kind: "limit_hit" | "turn_failed";
+  errorClass?: string;
+  resetsAt?: number;
 };
 
 /**
- * Map a normalized turn-end error onto a lifecycle event, or null when the
+ * Map a normalized turn-end error onto a turn-end class, or null when the
  * failure is not one a wait can fix (auth, context overflow, a user abort) —
- * those keep the plain `turn_end` path so the judge still sees them.
+ * those keep the plain `turn_end` path so the plain turn_end path still handles them.
  *
  * Pure: `now` is passed in so the caller owns the clock.
  */
-export function classifyTurnEndError(error: AgentError, now: number): LifecycleClassification | null {
+export function classifyTurnEndError(error: AgentError, now: number): TurnEndClass | null {
   switch (error.category) {
     case "rate_limited":
     case "quota_exceeded":
       return {
-        event: "limit_hit",
+        kind: "limit_hit",
         errorClass: error.category,
         ...(typeof error.retryAfterMs === "number"
           ? { resetsAt: now + error.retryAfterMs }
@@ -28,7 +30,7 @@ export function classifyTurnEndError(error: AgentError, now: number): LifecycleC
     case "network":
       // No resetsAt: an outage has no announced end, so the engine's backoff
       // series decides the wait rather than a provider hint about a limit.
-      return { event: "turn_failed", errorClass: error.category };
+      return { kind: "turn_failed", errorClass: error.category };
     default:
       return null;
   }

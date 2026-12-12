@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { authorizeInstruction, createAuthorization } from "../src/handler/authorization";
+import { authorizeInstruction, createAuthorization } from "../src/safety/authorization";
 import { MAX_ITEM_CHARS } from "../src/handler/extract";
 import { type SessionMemberRef } from "../src/protocol";
 import {
