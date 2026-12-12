@@ -402,6 +402,18 @@ Future<AgentTransport?> _buildRelayTransportFor(
       projId,
       createAbMessage('project:start', {'projectId': projId}),
     );
+    // Superseded while the bind was in flight: an onDispose registered now
+    // would throw on the disposed ref, and the transport would keep reopening
+    // with no owner. Release, not dispose: a newer build may have adopted the
+    // same transport, and only the last holder out takes it down.
+    if (!ref.mounted) {
+      detached(
+        'AgentTransport',
+        'superseded stream transport release failed',
+        transport.release,
+      );
+      throw StateError('Transport provider disposed');
+    }
   }
   // Detach only THIS stream on teardown; the machine connection's lifetime is
   // governed by the control-plane reaper / registry eviction, not here.
@@ -412,7 +424,7 @@ Future<AgentTransport?> _buildRelayTransportFor(
     () => detached(
       'AgentTransport',
       'stream transport dispose failed',
-      transport.dispose,
+      projectId == base ? transport.dispose : transport.release,
     ),
   );
   await transport.connect();
