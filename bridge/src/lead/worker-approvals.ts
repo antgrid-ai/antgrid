@@ -1,0 +1,224 @@
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+import { classifyDestructive } from "../safety/destructive-floor";
+import { pathBelow } from "../worktrees/path-guard";
+import { commandsEqual, isSingleLineCommand } from "./command-match";
+import {
+  COMMAND_MAX,
+  LeadRefusal,
+  type LeadApproval,
+  type LeadTask,
+  type WorkerPermissionInfo,
+} from "./contracts";
+
+export interface WorkerPromptFacts {
+  command?: string;
+  commandExact?: boolean;
+  /** As the agent reported it; undefined means the session's own cwd. */
+  cwd?: string;
+  /** The worker's copy. */
+  checkoutPath: string;
+}
+
+export type WorkerPromptDecision =
+  | { answer: "allow"; reason: "allowed_command" | "approved_command" | "routine_git" }
+  | { answer: "ask" };
+
+function realOrResolved(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+function insideCheckout(checkoutPath: string, cwd: string): boolean {
+  const target = resolve(checkoutPath, cwd);
+  if (target === resolve(checkoutPath)) return true;
+  if (!pathBelow(resolve(checkoutPath), target)) return false;
+  // A link inside the copy can lead out of it, so compare the real locations too.
+  const realRoot = realOrResolved(checkoutPath);
+  const realTarget = realOrResolved(target);
+  return realTarget === realRoot || pathBelow(realRoot, realTarget);
+}
+
+/** The one auto-answer for a worker's shell prompt. It never answers on a
+ *  command it cannot be sure the agent will run verbatim: a truncated or
+ *  argv-joined display string is not that, whatever a tokenizer says of it. */
+export function decideWorkerPrompt(prompt: WorkerPromptFacts, task: LeadTask, base: string): WorkerPromptDecision {
+  const ask: WorkerPromptDecision = { answer: "ask" };
+  const { command } = prompt;
+  if (command === undefined || prompt.commandExact !== true) return ask;
+  if (!isSingleLineCommand(command)) return ask;
+  if (prompt.cwd !== undefined && !insideCheckout(prompt.checkoutPath, prompt.cwd)) return ask;
+
+  if (task.allowedCommands.some((c) => commandsEqual(command, c.command))) {
+    return { answer: "allow", reason: "allowed_command" };
+  }
+  if (task.approvedCommands.some((c) => commandsEqual(command, c.command))) {
+    return { answer: "allow", reason: "approved_command" };
+  }
+  if (isRoutineGit(command, { base })) return { answer: "allow", reason: "routine_git" };
+  return ask;
+}
+
+// ---------------------------------------------------------------------------
+// isRoutineGit
+// ---------------------------------------------------------------------------
+
+// Rejected in every unquoted word. The same text may reach bash or PowerShell,
+// and PowerShell evaluates `(...)`, `@(...)` and `{...}` as code.
+const FORBIDDEN_IN_WORD = /[;&|<>(){}@,$`'"\x00-\x08\x0a-\x1f\x7f]/;
+
+type Tok = { kind: "word" | "message"; text: string };
+
+/** Unquoted words, and one single- or double-quoted span for the commit message
+ *  only. `null` means the text holds something this lexer will not interpret. */
+function lex(command: string): Tok[] | null {
+  const out: Tok[] = [];
+  let i = 0;
+  const n = command.length;
+  while (i < n) {
+    const ch = command[i]!;
+    if (ch === " " || ch === "\t") {
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      const prev = out[out.length - 1];
+      if (prev?.kind !== "word" || prev.text !== "-m") return null;
+      const end = command.indexOf(ch, i + 1);
+      if (end < 0) return null;
+      const body = command.slice(i + 1, end);
+      if (body.length === 0 || /[\x00-\x1f\x7f]/.test(body)) return null;
+      if (ch === '"' && /[$`\\]/.test(body)) return null;
+      const after = command[end + 1];
+      if (after !== undefined && after !== " " && after !== "\t") return null;
+      out.push({ kind: "message", text: body });
+      i = end + 1;
+      continue;
+    }
+    let j = i;
+    while (j < n && command[j] !== " " && command[j] !== "\t") j++;
+    const word = command.slice(i, j);
+    if (FORBIDDEN_IN_WORD.test(word)) return null;
+    out.push({ kind: "word", text: word });
+    i = j;
+  }
+  return out;
+}
+
+const STATUS_FLAGS = new Set(["-s", "--short", "--porcelain", "-b"]);
+const REV_PARSE_FLAGS = new Set([
+  "--abbrev-ref", "--short", "--verify", "--show-toplevel", "--git-common-dir", "--is-inside-work-tree",
+]);
+// Git accepts any unambiguous prefix of a long option, so the blocked names are
+// matched as prefixes too.
+const BLOCKED_LONG = ["--output", "--ext-diff", "--open-files-in-pager"];
+
+function viewOptionBlocked(arg: string): boolean {
+  if (arg.startsWith("--")) {
+    const name = arg.split("=")[0]!;
+    return name.length >= 3 && BLOCKED_LONG.some((b) => b.startsWith(name));
+  }
+  // A short cluster carrying `c` (combined diff) or `O` (pager) is out, however it is packed.
+  return /^-[A-Za-z0-9]*[cO]/.test(arg);
+}
+
+export function isRoutineGit(command: string, opts: { base: string }): boolean {
+  if (!isSingleLineCommand(command)) return false;
+  const toks = lex(command);
+  if (!toks || toks.length < 2) return false;
+  if (toks[0]!.kind !== "word" || toks[0]!.text !== "git") return false;
+  for (const t of toks) {
+    if (t.kind !== "word") continue;
+    const w = t.text;
+    if (w === "-c" || w === "-C" || w.startsWith("--git-dir") || w.startsWith("--work-tree")) return false;
+  }
+  const sub = toks[1]!;
+  if (sub.kind !== "word") return false;
+  const rest = toks.slice(2);
+  const words = rest.every((t) => t.kind === "word") ? rest.map((t) => t.text) : null;
+
+  switch (sub.text) {
+    case "status":
+      return !!words && words.every((w) => STATUS_FLAGS.has(w));
+    case "diff":
+    case "log":
+    case "show":
+      return !!words && words.every((w) => !(w.startsWith("-") && viewOptionBlocked(w)));
+    case "add":
+      return !!words && words.length > 0 && words.every((w) => !w.startsWith("-"));
+    case "commit":
+      return (
+        rest.length === 2 &&
+        rest[0]!.kind === "word" && rest[0]!.text === "-m" &&
+        rest[1]!.kind === "message"
+      );
+    case "merge": {
+      if (!words || opts.base.length === 0 || opts.base.startsWith("-")) return false;
+      if (words.length === 1) return words[0] === opts.base;
+      return words.length === 2 && words[0] === "--no-edit" && words[1] === opts.base;
+    }
+    case "rev-parse":
+      return !!words && words.every((w) => (w.startsWith("-") ? REV_PARSE_FLAGS.has(w) : true));
+    default:
+      return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Approval records
+// ---------------------------------------------------------------------------
+
+export function approvalForPrompt(
+  task: LeadTask,
+  goalId: string | undefined,
+  sessionId: string,
+  req: WorkerPermissionInfo,
+  checkoutPath: string,
+  now: number,
+): LeadApproval {
+  const shown = (req.command ?? req.title).trim() || "(no command)";
+  const floor = classifyDestructive(shown, checkoutPath);
+  const hard = floor.hard.length > 0;
+  const flagged = floor.hard[0] ?? floor.warnings[0];
+  const allowOnce = req.options.find((o) => o.kind === "allow_once");
+  const reject = req.options.find((o) => o.kind === "reject");
+  return {
+    id: crypto.randomUUID(),
+    taskId: task.id,
+    ...(goalId !== undefined ? { goalId } : {}),
+    kind: "worker_prompt",
+    command: shown.slice(0, COMMAND_MAX),
+    commandExact: req.command !== undefined && req.commandExact === true && req.command.length <= COMMAND_MAX,
+    hard,
+    ...(flagged ? { risk: flagged.matched.slice(0, 200) } : {}),
+    workerId: sessionId,
+    ...(allowOnce && reject
+      ? { permission: { permissionId: req.permissionId, allowOnceOptionId: allowOnce.optionId, rejectOptionId: reject.optionId } }
+      : {}),
+    createdAt: now,
+    state: "open",
+  };
+}
+
+export function answerWorkerPrompt(
+  approval: LeadApproval,
+  decision: "deny" | "approve_once" | "approve_task",
+  options: WorkerPermissionInfo["options"],
+): { optionId: string; addApproved?: string } {
+  if (decision === "approve_task" && (!approval.commandExact || approval.hard)) {
+    throw new LeadRefusal(
+      "APPROVE_ONCE_ONLY",
+      "This command can only be approved once: it is not a single exact command line, or it is destructive.",
+    );
+  }
+  // Never `allow_always`: that rule would live in the agent's own settings and outlive the task.
+  const wanted = decision === "deny" ? "reject" : "allow_once";
+  const option = options.find((o) => o.kind === wanted);
+  if (!option) throw new LeadRefusal("INTERNAL", `The prompt has no ${wanted} option to answer with.`);
+  return decision === "approve_task"
+    ? { optionId: option.optionId, addApproved: approval.command }
+    : { optionId: option.optionId };
+}
