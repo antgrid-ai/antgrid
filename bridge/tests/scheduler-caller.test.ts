@@ -25,6 +25,8 @@ function deps(entries: SessionEntry[], over: Partial<SchedulerCallerDeps> = {}):
     session: (id) => entries.find((e) => e.id === id),
     isLiveRun: (id, runId) => runId === `run-${id}`,
     launchedBySchedule: () => false,
+    leadRow: () => false,
+    leadOwned: () => false,
     runAgent: () => "claude-code",
     registryAgent: (name) => agentSpec(name),
     ...over,
@@ -248,6 +250,8 @@ describe("SessionManager scheduler markers", () => {
         session: (id) => sm.get(id),
         isLiveRun: (id, r) => sm.isLiveRun(id, r),
         launchedBySchedule: (id) => sm.launchedBySchedule(id),
+        leadRow: () => false,
+        leadOwned: () => false,
         runAgent: (id, r) => sm.liveRunAgent(id, r),
         registryAgent: (name) => agentSpec(name),
       }, s.id, runId);

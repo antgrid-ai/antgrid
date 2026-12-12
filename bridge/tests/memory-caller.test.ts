@@ -14,6 +14,7 @@ function deps(entry = session(), overrides: Partial<MemoryCallerDeps> = {}): Mem
     isLiveRun: (id, run) => id === entry.id && run === "live-run",
     runAgent: () => "codex",
     checkoutExists: (id) => id === "checkout",
+    leadRow: () => false,
     ...overrides,
   };
 }

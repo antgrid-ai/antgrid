@@ -1,4 +1,5 @@
 import "./agent-host";
+import { isLeadRow, leadOwned } from "./lead/contracts";
 import { TerminalClipboardRouter, type ClipboardOwner } from "./terminal-clipboard/router";
 import { TerminalClipboardMessageSchema, CLIPBOARD_INBOUND_TYPES, type ClipboardContext } from "./terminal-clipboard/protocol";
 import { readHostClipboard } from "./terminal-clipboard/host-reader";
@@ -878,10 +879,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   // TerminalManager's late-bound getApiPort getter can read `apiServer.port`
   // once the server has started (it starts after the manager is constructed).
   let apiServer: ApiServerHandle | null = null;
-  const sessionCallerDeps: Pick<SchedulerCallerDeps, "session" | "isLiveRun" | "runAgent"> = {
+  const sessionCallerDeps: Pick<SchedulerCallerDeps, "session" | "isLiveRun" | "runAgent" | "leadRow" | "leadOwned"> = {
     session: (id) => sessions?.get(id),
     isLiveRun: (id, runId) => sessions?.isLiveRun(id, runId) ?? false,
     runAgent: (id, runId) => sessions?.liveRunAgent(id, runId),
+    leadRow: (id) => { const e = sessions?.get(id); return e !== undefined && isLeadRow(e); },
+    leadOwned: (id) => { const e = sessions?.get(id); return e !== undefined && leadOwned(e); },
   };
   const memoryCallerDeps: MemoryCallerDeps = {
     ...sessionCallerDeps,

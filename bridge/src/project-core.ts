@@ -468,9 +468,12 @@ export class ProjectCore {
 
   /** Forward a session start to the live AgentCore. A no-op if not started —
    *  the host only calls this for a project it already found warm. */
-  startSession(id: string): void {
-    this.core?.startSession(id);
+  startSession(id: string): boolean | void {
+    return this.core?.startSession(id);
   }
+
+  /** Whether this core must outlive host eviction. */
+  get leadKeepsWarm(): boolean { return false; }
 
   /** The bus request seams, forwarded to the live AgentCore. A core that is not
    *  started answers `AGENT_NOT_READY` rather than throwing. */

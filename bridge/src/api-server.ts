@@ -6,6 +6,7 @@ import { memoryBootstrapFrom } from "antgrid-agents/memory-guidance";
 import { logger } from "./logger";
 import { resolveAbDir } from "./antgrid-dir";
 import { memoryFailure } from "./memory";
+import { LEAD_ERRORS, LeadRefusal, type LeadToolResult } from "./lead/contracts";
 const log = logger.child({ component: "api-server" });
 import { agentNotification, createMessage, type AbMessage } from "./protocol";
 import { AGENTS, BY_HOOK_NAME } from "./agent-runtime";
@@ -20,7 +21,7 @@ import {
   type SessionBusApi,
 } from "./session-bus/api";
 import { ARTIFACT_CHUNK_BYTES, BUS_RUNG_REPORT_WAIT_MS } from "./session-bus/constants";
-import { SESSION_BUS_ERRORS, isRefusal, type SessionBusRefusal } from "./session-bus/errors";
+import { SESSION_BUS_ERRORS, isRefusal, refuse, type SessionBusRefusal } from "./session-bus/errors";
 import {
   SCHEDULER_AGENT_ERRORS,
   SchedulerRefusal,
@@ -155,6 +156,16 @@ export interface AgentContext {
    *  plumbing at all, and every route answers SCHEDULER_UNAVAILABLE. */
   scheduler?: (call: SchedulerCall) => Promise<Record<string, unknown>>;
   memory?: (call: MemoryCall) => Promise<Record<string, unknown>>;
+  /** `LeadService.tool`. Absent while the lead is off or not built in this
+   *  process, which `/lead/tool` answers as unavailable rather than as a
+   *  refusal the caller could mistake for a wrong secret. */
+  lead?: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown }) => Promise<LeadToolResult>;
+  /** A lead-made worker (its marker counts). */
+  leadOwned?: (sessionId: string) => boolean;
+  /** Any row with a lead role (its marker counts). */
+  leadRow?: (sessionId: string) => boolean;
+  /** Side-effect free; see `SessionManager.isLiveRun`. Absent reads as no live run. */
+  isLiveRun?: (sessionId: string, runId: string) => boolean;
 }
 
 const VERSION = "0.1.0";
@@ -263,6 +274,18 @@ function json(data: unknown, status = 200) {
   });
 }
 
+/** A lead refusal in the body the MCP profile relays to the agent. `status`
+ *  overrides the code's own for the two answers that are about the route
+ *  rather than the call (wrong method, no lead service). */
+function leadJson(
+  code: keyof typeof LEAD_ERRORS,
+  message: string,
+  status: number = LEAD_ERRORS[code],
+  detail?: Record<string, unknown>,
+): Response {
+  return json({ ok: false, error: { code, message, ...(detail ? { detail } : {}) } }, status);
+}
+
 function textResponse(data: string, status = 200) {
   return new Response(data, { status, headers: { "Content-Type": "text/plain" } });
 }
@@ -354,6 +377,23 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       ?? { id: "main", path: ctx.project().path, config: ctx.config() };
   }
 
+  /** Whether `?terminalId=&runId=` name a live run. The slot alone proves
+   *  nothing: `GET /terminals?all=true` lists agent slot ids, and the run id is
+   *  what only the session's own process tree was handed. */
+  function callerRun(url: URL): boolean {
+    const terminalId = url.searchParams.get("terminalId");
+    const runId = url.searchParams.get("runId");
+    return !!terminalId && !!runId && ctx.isLiveRun?.(terminalId, runId) === true;
+  }
+
+  const LEAD_OWNED_CALLER_MESSAGE = "This session cannot use this tool.";
+
+  /** Whether the query names a lead row as the caller. */
+  function leadRowCaller(url: URL): boolean {
+    const terminalId = url.searchParams.get("terminalId");
+    return !!terminalId && ctx.leadRow?.(terminalId) === true;
+  }
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -361,11 +401,39 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       const url = new URL(req.url);
       const path = url.pathname;
 
+      // The lead's tool surface. The route passes raw input through: the
+      // service's choke point is what decides who is calling and what is valid.
+      if (path === "/lead/tool") {
+        if (req.method !== "POST") return leadJson("INVALID_ARGUMENT", "The lead tool route takes POST.", 405);
+        if (req.headers.get("host") !== `127.0.0.1:${server.port}`
+          || !(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
+          return leadJson("NOT_THE_LEAD", "This tool is only for this project's lead.");
+        }
+        if (!ctx.lead) return leadJson("INTERNAL", "The lead is not available in this process.", 503);
+        let raw: unknown;
+        try { raw = await req.json(); } catch { raw = undefined; }
+        const body = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+        try {
+          const result = await ctx.lead({
+            terminalId: url.searchParams.get("terminalId") ?? undefined,
+            secret: body.secret,
+            name: body.name,
+            args: body.args,
+          });
+          return json(result);
+        } catch (err) {
+          if (err instanceof LeadRefusal) return leadJson(err.code, err.message, undefined, err.detail);
+          log.warn({ component: "lead", errorName: err instanceof Error ? err.name : typeof err }, "lead tool failed");
+          return leadJson("INTERNAL", "The lead tool failed.");
+        }
+      }
+
       if (req.method === "GET" && path === "/health") {
         return json({ ok: true, version: VERSION });
       }
 
       if (req.method === "GET" && path === "/config") {
+        if (leadRowCaller(url)) return json({ error: "LEAD_OWNED_CALLER" }, 403);
         const config = callerCheckout(url).config;
         return json({
           commands: config.commands ?? [],
@@ -375,6 +443,7 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       }
 
       if (req.method === "GET" && path === "/terminals") {
+        if (leadRowCaller(url)) return json({ error: "LEAD_OWNED_CALLER" }, 403);
         const mgr = ctx.manager();
         if (!mgr) return json({ error: "Agent not ready" }, 503);
 
@@ -395,6 +464,7 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       }
 
       if (req.method === "GET" && path.startsWith("/terminals/") && path.endsWith("/scrollback")) {
+        if (leadRowCaller(url)) return json({ error: "LEAD_OWNED_CALLER" }, 403);
         const scrollbackMatch = path.match(/^\/terminals\/([^/]+)\/scrollback$/);
         if (!scrollbackMatch) return json({ error: "Not found" }, 404);
         const mgr = ctx.manager();
@@ -417,6 +487,13 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         const cmdMatch = path.match(/^\/commands\/([^/]+)\/run$/);
         if (!cmdMatch) return json({ error: "Not found" }, 404);
         const commandName = decodeURIComponent(cmdMatch[1]);
+        const commandCaller = url.searchParams.get("terminalId");
+        if (commandCaller && (ctx.leadRow?.(commandCaller) || ctx.leadOwned?.(commandCaller))) {
+          return json({ error: "LEAD_OWNED_CALLER" }, 403);
+        }
+        // The slot is only a claim; without a live run behind it any process
+        // that read the slot list could run the project's commands.
+        if (!callerRun(url)) return json({ error: "NOT_A_SESSION" }, 403);
         // Both the definition and the tree it runs in come from the CALLER's
         // checkout: an isolated session's agent running `build` against main's
         // working tree builds another session's uncommitted work and reads the
@@ -698,6 +775,7 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           || !(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
           return json({ error: { code: "NOT_A_SESSION", message: "Memory requires a live Antgrid session." } }, 403);
         }
+        if (leadRowCaller(url)) return json({ error: { code: "LEAD_OWNED_CALLER", message: LEAD_OWNED_CALLER_MESSAGE } }, 403);
         if (!ctx.memory) return json({ error: { code: "UNAVAILABLE", message: "Memory is unavailable in this process." } }, 503);
         let raw: unknown;
         try { raw = await req.json(); } catch { raw = undefined; }
@@ -773,6 +851,15 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         const terminalId = url.searchParams.get("terminalId") ?? undefined;
         const rest = path.slice("/session-bus/".length);
 
+        if (leadRowCaller(url)) {
+          return json({ error: LEAD_OWNED_CALLER_MESSAGE, code: "LEAD_OWNED_CALLER" }, LEAD_ERRORS.LEAD_OWNED_CALLER);
+        }
+        // Same reason as /commands: the slot alone is a claim any local process can make.
+        if (!callerRun(url)) {
+          return sessionBusJson(refuse("NOT_MEMBER", "This request did not come from a live session."));
+        }
+        const leadMade = terminalId !== undefined && ctx.leadOwned?.(terminalId) === true;
+
         if (req.method === "GET") {
           if (rest === "artifacts") return sessionBusJson(bus.listArtifacts(terminalId));
           if (rest === "sessions") return sessionBusJson(await bus.listSessions(terminalId));
@@ -806,6 +893,9 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
 
         if (rest === "artifacts") {
           return sessionBusPost(PublishArtifactBodySchema, body, (b) => bus.publishArtifact(terminalId, b));
+        }
+        if (leadMade && (rest === "notify" || rest === "request")) {
+          return sessionBusJson(refuse("SESSION_NOT_BUS_ELIGIBLE", "A session started by the lead sends nothing on the bus."));
         }
         if (rest === "notify") {
           return sessionBusSend(bus, SendBodySchema, body, (b) => bus.notify(terminalId, b));

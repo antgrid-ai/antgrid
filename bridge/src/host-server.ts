@@ -37,6 +37,8 @@ import { buildAgentCatalog } from "./agent-catalog";
 import type { AbMessage, ProjectAdvertEntry, RpcRequest, SessionEntry } from "./protocol";
 import { z } from "zod";
 import { SessionManager } from "./session-manager";
+import { LeadRefusal, PersistedLeadRoleSchema, PersistedLeadTaskIdSchema, UNREADABLE_LEAD_MARKER, isLeadRow, leadOwned } from "./lead/contracts";
+import { loadLeadStore } from "./lead/store";
 import { withTimeout } from "./with-timeout";
 import { removeHandoff } from "./handoff/handoff-dir";
 import { SessionBusSessionIndex } from "./session-bus/session-index";
@@ -667,8 +669,7 @@ export class HostServer {
     const projectId = this.sessionIndex.lookup(sessionId)?.projectId ?? null;
     const entry = projectId ? this.cores.get(projectId) : undefined;
     if (!entry) return false;
-    entry.core.startSession(sessionId);
-    return true;
+    return entry.core.startSession(sessionId) !== false;
   }
 
   /**
@@ -2190,7 +2191,7 @@ export class HostServer {
         deleted = await this.deleteColdSession(projectId, sessionId, { force, removeCheckout, deleteBranch });
       }
     } catch (error) {
-      if (error instanceof WorktreeError) {
+      if (error instanceof WorktreeError || error instanceof LeadRefusal) {
         return createMessage("response", {
           requestId: req.requestId, ok: false,
           error: { code: error.code, message: error.message },
@@ -3623,6 +3624,7 @@ export class HostServer {
     const persisted = await SessionManager.readPersisted(resolveAbDir(), projectId, true);
     const session = persisted.find((entry) => entry.id === sessionId);
     if (!session) return false;
+    this.refuseColdLeadDelete(projectId, sessionId);
     if (!isManagedCheckoutKind(session.checkoutKind)) {
       return this.deleteColdSessionBusThenRow(projectId, sessionId);
     }
@@ -3666,6 +3668,38 @@ export class HostServer {
       deleteBranch: options.deleteBranch === true,
     });
     return this.deleteColdSessionBusThenRow(projectId, sessionId);
+  }
+
+  /** A warm core refuses these deletes in its session manager; a cold row has
+   *  no manager, so the same rule is applied here, whatever the lead flag says:
+   *  a row left by an earlier run must stay as contained as a live one.
+   *  `readPersisted` does not carry the lead fields, so the row is read from
+   *  the file with the fail-closed parsers (a damaged field reads as a marker,
+   *  never as absent). A store that cannot be read refuses rather than guesses. */
+  private refuseColdLeadDelete(projectId: string, sessionId: string): void {
+    let row: Record<string, unknown> | undefined;
+    try {
+      const file = JSON.parse(readFileSync(join(resolveAbDir(), "agents", projectId, "sessions.json"), "utf8")) as { sessions?: unknown };
+      const rows = Array.isArray(file.sessions) ? file.sessions : [];
+      row = rows.find((r): r is Record<string, unknown> =>
+        typeof r === "object" && r !== null && (r as { id?: unknown }).id === sessionId);
+    } catch {
+      return;
+    }
+    if (!row) return;
+    const role = PersistedLeadRoleSchema.parse(row.role);
+    const leadTaskId = PersistedLeadTaskIdSchema.parse(row.leadTaskId);
+    if (isLeadRow({ role })) {
+      throw new LeadRefusal("LEAD_ROW_LOCKED", "The lead's row cannot be deleted from here.");
+    }
+    if (!leadOwned({ leadTaskId })) return;
+    const load = loadLeadStore(resolveAbDir(), projectId);
+    const task = load.kind === "ok" && leadTaskId !== UNREADABLE_LEAD_MARKER
+      ? load.state.tasks.find((t) => t.id === leadTaskId)
+      : undefined;
+    if (!task || task.closedAt === undefined) {
+      throw new LeadRefusal("LEAD_WORKER_GATED", "This worker belongs to a task that is not closed yet.");
+    }
   }
 
   /** The bus half of a cold-deleted session — no core ever holds a handle on
@@ -3742,6 +3776,7 @@ export class HostServer {
     for (const [id, e] of this.cores) {
       if (id === protect) continue;
       if (this.scheduler?.hasActiveProject(id)) continue;
+      if (e.core.leadKeepsWarm) continue;
       if (e.lastFocusedMs < oldest) { oldest = e.lastFocusedMs; victim = id; }
     }
     return victim;
