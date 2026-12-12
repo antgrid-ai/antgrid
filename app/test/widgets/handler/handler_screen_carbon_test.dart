@@ -2,7 +2,9 @@
 // Ab widget, in any state, density or brightness. Each state below is the one
 // most likely to have kept a stray Ab helper.
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/models/fetch_status.dart';
 import 'package:antgrid/models/handler_state.dart';
+import 'package:antgrid/providers/link_status.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
@@ -114,6 +116,9 @@ void main() {
         overrides: [
           handlerStateProvider.overrideWith((ref) => Stream.value(state)),
           activeSessionIdProvider.overrideWith(() => ValueController('t1')),
+          focusedConnectingLabelProvider.overrideWithValue(
+            'Connecting to Studio…',
+          ),
         ],
         child: MaterialApp(
           theme: ThemeData(brightness: brightness),
@@ -208,6 +213,32 @@ void main() {
         ),
       );
 
+      expect(abWidgetsInScope(tester), isEmpty);
+
+      await tester.pumpWidget(const SizedBox());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('a history fetch waiting on the connection shows the neutral '
+      'label and builds no Ab widget', (tester) async {
+    try {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await pumpScreen(
+        tester,
+        const HandlerState(
+          defaultTool: null,
+          lenses: null,
+          sessions: {'t1': _session},
+          escalations: _escalations,
+          activity: [],
+          activityFetchStatus: FetchStatus.waitingForConnection,
+        ),
+      );
+
+      expect(find.text('Connecting to Studio…'), findsOneWidget);
+      expect(find.text('No activity yet.'), findsNothing);
       expect(abWidgetsInScope(tester), isEmpty);
 
       await tester.pumpWidget(const SizedBox());

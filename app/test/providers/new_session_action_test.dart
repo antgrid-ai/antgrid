@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:antgrid/models/git_branch.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/models/session_target.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
+import 'package:antgrid/design/app_toast.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/app_toaster.dart';
 import 'package:antgrid/providers/control_plane.dart';
 import 'dart:typed_data';
 
@@ -22,6 +26,7 @@ import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/services/control_plane_client.dart';
 import 'package:antgrid/services/pending_reply.dart';
+import 'package:antgrid/services/remote_call.dart' show kUserActionConnectWait;
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/storage/recent_agents_store.dart';
@@ -330,6 +335,8 @@ void main() {
       Future<void> Function(ProviderContainer container)? onPrepare,
       Object? throwOnCreate,
       Object? throwOnDelete,
+      List<Object?> startOutcomes = const [],
+      AppToaster? toaster,
       Future<void> Function(
         ProviderContainer container,
         String fileName,
@@ -362,11 +369,13 @@ void main() {
         throwOnCreate: throwOnCreate,
         throwOnDelete: throwOnDelete,
       );
+      service.startOutcomes.addAll(startOutcomes);
       final uploads = <String>[];
 
       container = ProviderContainer(
         overrides: [
           ...stores.overrides,
+          if (toaster != null) appToasterProvider.overrideWithValue(toaster),
           newSessionUploaderProvider.overrideWithValue(
             (session, checkoutId) => _FakeUploader(
               session,
@@ -557,6 +566,281 @@ void main() {
       // create's own throw happens before start is ever issued.
       expect(h.service.started, isEmpty);
       expect(h.container.read(newSessionStartInFlightProvider), isFalse);
+    });
+
+    test('a create nobody answered is resent under the same id', () async {
+      final h = await harness(throwOnCreate: TimeoutException('no reply'));
+
+      await startNewSession(h.container);
+      await startNewSession(h.container);
+
+      expect(h.service.createIds, hasLength(2));
+      expect(h.service.createIds[0], isNotNull);
+      expect(h.service.createIds[1], h.service.createIds[0]);
+    });
+
+    test('a changed draft gets a fresh id', () async {
+      final h = await harness(throwOnCreate: TimeoutException('no reply'));
+
+      await startNewSession(h.container);
+      h.container.read(newSessionNameProvider.notifier).set('another task');
+      await startNewSession(h.container);
+
+      expect(h.service.createIds[1], isNot(h.service.createIds[0]));
+    });
+
+    test('a confirmed create leaves no id to reuse', () async {
+      final h = await harness();
+      h.container
+          .read(newSessionUnknownCreateProvider.notifier)
+          .set((fingerprint: 'another draft', requestId: 'stale'));
+
+      await startNewSession(h.container);
+
+      expect(h.service.createIds.single, isNot('stale'));
+      expect(h.container.read(newSessionUnknownCreateProvider), isNull);
+    });
+
+    test('a refused create leaves no id to reuse', () async {
+      final h = await harness(
+        throwOnCreate: const SessionOperationException('CAP', 'too many'),
+      );
+      h.container
+          .read(newSessionUnknownCreateProvider.notifier)
+          .set((fingerprint: 'another draft', requestId: 'stale'));
+
+      await expectLater(
+        startNewSession(h.container),
+        throwsA(isA<SessionOperationException>()),
+      );
+
+      expect(h.container.read(newSessionUnknownCreateProvider), isNull);
+    });
+
+    test('an unanswered create keeps its id for the next send', () async {
+      final h = await harness(throwOnCreate: TimeoutException('no reply'));
+
+      await startNewSession(h.container);
+
+      expect(
+        h.container.read(newSessionUnknownCreateProvider)?.requestId,
+        h.service.createIds.single,
+      );
+    });
+
+    test('a create that never left says so instead of blaming the wire',
+        () async {
+      final h = await harness(throwOnCreate: const NotConnectedException());
+
+      await startNewSession(h.container);
+
+      final abort = h.container.read(newSessionStartAbortProvider)!;
+      expect(abort.reason, NewSessionStartAbortReason.notSent);
+      expect(abort.detail, "Not sent — this computer isn't connected.");
+      expect(abort.createUnanswered, isFalse);
+    });
+
+    // A send that never left proves nothing about the earlier attempt, which
+    // may have made the session; dropping its id would let the next Send make
+    // a second one.
+    test('a create that never left keeps the id of an unanswered one',
+        () async {
+      final h = await harness(throwOnCreate: TimeoutException('no reply'));
+      await startNewSession(h.container);
+      final kept = h.container.read(newSessionUnknownCreateProvider)!;
+      h.service.throwOnCreateOverride = const NotConnectedException();
+      await startNewSession(h.container);
+
+      expect(h.service.createIds[1], kept.requestId);
+      expect(h.container.read(newSessionUnknownCreateProvider), kept);
+    });
+
+    test('an unanswered create is marked safe to send again', () async {
+      final h = await harness(throwOnCreate: TimeoutException('no reply'));
+      await startNewSession(h.container);
+      final abort = h.container.read(newSessionStartAbortProvider)!;
+      expect(abort.reason, NewSessionStartAbortReason.replyTimedOut);
+      expect(abort.createUnanswered, isTrue);
+    });
+
+    test('a create lost with the connection is marked safe to send again',
+        () async {
+      final h = await harness(throwOnCreate: const SessionDownException());
+      await startNewSession(h.container);
+      final abort = h.container.read(newSessionStartAbortProvider)!;
+      expect(abort.reason, NewSessionStartAbortReason.sessionDown);
+      expect(abort.createUnanswered, isTrue);
+    });
+
+    // The session exists by then and its id is gone, so sending the draft
+    // again would make a second one.
+    test('an unanswered start is offered a Retry, not reported as an abort',
+        () async {
+      final toaster = _RecordingToaster();
+      final h = await harness(
+        startOutcomes: [TimeoutException('no reply')],
+        toaster: toaster,
+      );
+      await startNewSession(h.container);
+      expect(h.container.read(newSessionStartAbortProvider), isNull);
+      expect(toaster.shown, hasLength(1));
+      expect(toaster.shown.single.actionLabel, 'Retry');
+    });
+
+    group('an unconfirmed start', () {
+      Future<_Harness> unconfirmed(
+        _RecordingToaster toaster,
+        List<Object?> outcomes,
+      ) async {
+        final h = await harness(startOutcomes: outcomes, toaster: toaster);
+        h.container.read(newSessionPromptProvider.notifier).set('fix the bug');
+        h.container
+            .read(workbenchSurfaceProvider.notifier)
+            .set(WorkbenchSurface.newSession);
+        return h;
+      }
+
+      test('offers Retry naming the machine, with no composer mounted',
+          () async {
+        final toaster = _RecordingToaster();
+        final h = await unconfirmed(toaster, [TimeoutException('no reply')]);
+
+        await startNewSession(h.container);
+
+        expect(toaster.shown, hasLength(1));
+        expect(
+          toaster.shown.single.title,
+          "This computer didn't confirm the start.",
+        );
+        expect(h.container.read(newSessionStartAbortProvider), isNull);
+        // The session exists and the user was already taken to it.
+        expect(h.container.read(activeSessionIdProvider), 's-new');
+      });
+
+      test('Retry resends the same id, session and prompt without a second '
+          'create', () async {
+        final toaster = _RecordingToaster();
+        final h = await unconfirmed(toaster, [TimeoutException('no reply')]);
+        await startNewSession(h.container);
+
+        toaster.shown.single.onAction!();
+        await pumpEventQueue();
+
+        expect(h.service.created, 1);
+        expect(h.service.startIds, hasLength(2));
+        expect(h.service.startIds[0], isNotNull);
+        expect(h.service.startIds[1], h.service.startIds[0]);
+        expect(h.service.started, ['s-new', 's-new']);
+        expect(h.service.prompts, ['fix the bug', 'fix the bug']);
+        expect(h.service.raiseRefusals, [true, true]);
+        // A Retry is pressed by a user who may be watching the link come back,
+        // so it waits for it like any other session action instead of failing
+        // as not sent.
+        expect(h.service.connectWaits[1], kUserActionConnectWait);
+      });
+
+      // The session exists, so the draft that made it is spent: left in the
+      // form, its next Send would create a second session with a fresh id.
+      test('a later Send does not make a second session', () async {
+        final toaster = _RecordingToaster();
+        final h = await unconfirmed(toaster, [TimeoutException('no reply')]);
+        await startNewSession(h.container);
+
+        await startNewSession(h.container);
+
+        expect(h.service.created, 1);
+        expect(h.container.read(newSessionPromptProvider), '');
+        // The prompt still travels with the Retry, so it is not lost.
+        toaster.shown.single.onAction!();
+        await pumpEventQueue();
+        expect(h.service.prompts, ['fix the bug', 'fix the bug']);
+        // Neither the failure nor the confirmed Retry moves the focus.
+        expect(h.container.read(activeSessionIdProvider), 's-new');
+      });
+
+      test('a draft the user moved on to is left alone', () async {
+        final toaster = _RecordingToaster();
+        var edited = false;
+        final h = await harness(
+          startOutcomes: [TimeoutException('no reply')],
+          toaster: toaster,
+          onStart: (container) async {
+            await Future<void>.delayed(Duration.zero);
+            if (edited) return;
+            edited = true;
+            container
+                .read(newSessionPromptProvider.notifier)
+                .set('something else');
+          },
+        );
+        h.container.read(newSessionPromptProvider.notifier).set('fix the bug');
+        await startNewSession(h.container);
+
+        expect(h.container.read(newSessionPromptProvider), 'something else');
+        toaster.shown.single.onAction!();
+        await pumpEventQueue();
+        expect(h.container.read(newSessionPromptProvider), 'something else');
+      });
+
+      test('a start lost with the connection offers the same Retry', () async {
+        final toaster = _RecordingToaster();
+        final h = await unconfirmed(toaster, [const SessionDownException()]);
+
+        await startNewSession(h.container);
+
+        expect(toaster.shown, hasLength(1));
+        expect(toaster.shown.single.actionLabel, 'Retry');
+        expect(h.container.read(newSessionStartAbortProvider), isNull);
+      });
+
+      test('a start that never left says so and offers no Retry', () async {
+        final toaster = _RecordingToaster();
+        final h = await unconfirmed(toaster, [const NotConnectedException()]);
+
+        await startNewSession(h.container);
+
+        expect(toaster.shown, isEmpty);
+        final abort = h.container.read(newSessionStartAbortProvider)!;
+        expect(abort.reason, NewSessionStartAbortReason.startRefused);
+        expect(abort.detail, "Not sent — this computer isn't connected.");
+      });
+
+      test('a refused Retry is reported like any start refusal', () async {
+        final toaster = _RecordingToaster();
+        final h = await unconfirmed(toaster, [
+          TimeoutException('no reply'),
+          const SessionOperationException('WORKTREE_MISSING', null),
+        ]);
+        await startNewSession(h.container);
+
+        toaster.shown.single.onAction!();
+        await pumpEventQueue();
+
+        expect(toaster.shown, hasLength(2));
+        expect(toaster.shown[1].actionLabel, isNull);
+        expect(toaster.shown[1].kind, ToastKind.error);
+        expect(toaster.shown[1].title, contains('delete the session'));
+      });
+
+      test('a Retry that is unanswered again offers another Retry', () async {
+        final toaster = _RecordingToaster();
+        final h = await unconfirmed(toaster, [
+          TimeoutException('no reply'),
+          TimeoutException('still nothing'),
+        ]);
+        await startNewSession(h.container);
+
+        toaster.shown.single.onAction!();
+        await pumpEventQueue();
+
+        expect(toaster.shown, hasLength(2));
+        expect(toaster.shown[1].actionLabel, 'Retry');
+        toaster.shown[1].onAction!();
+        await pumpEventQueue();
+        expect(h.service.startIds, hasLength(3));
+        expect(h.service.startIds.first, isNotNull);
+        expect(h.service.startIds.toSet(), hasLength(1));
+      });
     });
 
     test('a success with the user still on the canvas navigates', () async {
@@ -922,6 +1206,15 @@ void main() {
   });
 }
 
+class _RecordingToaster extends AppToaster {
+  final shown = <AppToast>[];
+
+  @override
+  void show(AppToast toast, {Duration duration = const Duration(seconds: 4)}) {
+    shown.add(toast);
+  }
+}
+
 class _Harness {
   _Harness(this.container, this.service, this.phases, this.uploads);
 
@@ -958,6 +1251,7 @@ class _StubSessionsService extends SessionsService {
     bool? force,
     bool? removeCheckout,
     bool? deleteBranch,
+    String? requestId,
   }) async {
     calls.add('delete');
     deletes.add({
@@ -978,9 +1272,18 @@ class _StubSessionsService extends SessionsService {
   /// down/up registry does — e.g. `SessionDownException()` — rather than
   /// answering with a session.
   final Object? throwOnCreate;
+  Object? throwOnCreateOverride;
 
   int created = 0;
+  final createIds = <String?>[];
   final started = <String>[];
+  final startIds = <String?>[];
+  final raiseRefusals = <bool>[];
+
+  /// Consumed one per start call: null answers with the session, anything
+  /// else is thrown.
+  final startOutcomes = <Object?>[];
+  final connectWaits = <Duration?>[];
 
   @override
   Future<SessionEntry?> create({
@@ -992,11 +1295,13 @@ class _StubSessionsService extends SessionsService {
     String approvalPolicy = 'default',
     String isolation = 'shared',
     String? baseBranch,
+    String? requestId,
   }) async {
+    createIds.add(requestId);
     await onCreate();
     created++;
     calls.add('create');
-    final err = throwOnCreate;
+    final err = throwOnCreateOverride ?? throwOnCreate;
     if (err != null) throw err;
     return _entry('s-new');
   }
@@ -1006,11 +1311,20 @@ class _StubSessionsService extends SessionsService {
     String id, {
     String? initialPrompt,
     bool raiseRefusal = false,
+    String? requestId,
+    Duration? connectWait,
   }) async {
     await onStart();
     calls.add('start');
     prompts.add(initialPrompt);
     started.add(id);
+    startIds.add(requestId);
+    raiseRefusals.add(raiseRefusal);
+    connectWaits.add(connectWait);
+    if (startOutcomes.isNotEmpty) {
+      final outcome = startOutcomes.removeAt(0);
+      if (outcome != null) throw outcome;
+    }
     return _entry(id);
   }
 

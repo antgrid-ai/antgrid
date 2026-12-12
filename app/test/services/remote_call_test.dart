@@ -507,7 +507,7 @@ void main() {
       expect(((await future) as RemoteRefused<void>).error, same(refusal));
     });
 
-    test('the deadline starts at acceptance and ends as NoAnswer', () async {
+    test('the deadline starts at acceptance and ends as NoAnswer', () {
       final t = _GatedTransport();
       final session = build(t);
       final done = Completer<void>();
@@ -528,17 +528,16 @@ void main() {
         async.elapse(const Duration(seconds: 9));
         expect(result, isNull);
         async.elapse(const Duration(seconds: 2));
+        // Inside fake time: the result must not wait on the call's cleanup,
+        // whose subscription cancel settles on the real microtask queue.
+        expect(result, isA<RemoteNoAnswer<void>>());
       });
       addTearDown(session.close);
-      // The call's cleanup awaits a subscription cancel, which settles on the
-      // real microtask queue.
-      await Future<void>.delayed(Duration.zero);
 
-      expect(result, isA<RemoteNoAnswer<void>>());
       expect(t.noAnswerNotes, 1);
     });
 
-    test('a send never accepted is NoAnswer after one deadline', () async {
+    test('a send never accepted is NoAnswer after one deadline', () {
       final t = _GatedTransport();
       final session = build(t);
       final done = Completer<void>();
@@ -556,13 +555,12 @@ void main() {
         async.elapse(const Duration(seconds: 9));
         expect(result, isNull);
         async.elapse(const Duration(seconds: 2));
+        // Inside fake time: the result must not wait on the call's cleanup,
+        // whose subscription cancel settles on the real microtask queue.
+        expect(result, isA<RemoteNoAnswer<void>>());
       });
       addTearDown(session.close);
-      // The call's cleanup awaits a subscription cancel, which settles on the
-      // real microtask queue.
-      await Future<void>.delayed(Duration.zero);
 
-      expect(result, isA<RemoteNoAnswer<void>>());
       expect(t.noAnswerNotes, 1);
     });
 
@@ -809,6 +807,26 @@ void main() {
       });
 
       expect(result, isA<RemoteNotSent<Map<String, dynamic>>>());
+    });
+
+    test('a wait watching machine status hands back its result in fake time',
+        () {
+      final t = FakeAgentTransport()..setEstablishedQuietly(false);
+      RemoteResult<Map<String, dynamic>>? result;
+      fakeAsync((async) {
+        final status = StreamController<SupervisorStatus?>.broadcast();
+        unawaited(
+          remoteRequest(
+            t,
+            'm',
+            connectWait: kUserActionConnectWait,
+            machineStatus: status.stream,
+          ).then((r) => result = r),
+        );
+        async.elapse(const Duration(seconds: 21));
+        expect(result, isA<RemoteNotSent<Map<String, dynamic>>>());
+        unawaited(status.close());
+      });
     });
 
     test('a blocked machine returns at once with the reason', () async {

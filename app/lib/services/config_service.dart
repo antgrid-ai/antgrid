@@ -5,6 +5,7 @@ import '../models/ab_message.dart';
 import '../project/inbound_frame.dart';
 import '../project/project_session.dart';
 import 'pending_reply.dart';
+import 'remote_call.dart';
 
 class DetectedTool {
   final String tool;
@@ -135,7 +136,9 @@ class ConfigService {
   /// Generic request helper. Builds a [PendingReply] bounded by
   /// [requestTimeout] through the session's down/up registry, hands it to
   /// [register] (which stores it on the appropriate field, superseding any
-  /// in-flight one), sends the message and returns the bounded future.
+  /// in-flight one), sends the message and returns the bounded future. The
+  /// timeout runs from the moment the send is accepted. A request that cannot
+  /// be sent throws [NotConnectedException] without touching any state.
   /// Superseding calls [PendingReply.fail], which cancels the timer and runs
   /// [onAbandon] — so [onAbandon] only ever runs for the reply still owning
   /// its field and can clear it unconditionally. [onTimeout] is for a side
@@ -147,15 +150,19 @@ class ConfigService {
     void Function(PendingReply<T>) register, {
     void Function()? onTimeout,
     required void Function() onAbandon,
-  }) {
-    final pending = session.newPending<T>(
-      timeout: requestTimeout,
-      onTimeout: onTimeout,
+    Duration? connectWait,
+  }) async {
+    if (_disposed) throw StateError('ConfigService disposed');
+    final result = await RemoteCall(session).message<T>(
+      message: createAbMessage(type, payload),
+      register: register,
+      deadline: requestTimeout,
+      checkoutId: checkoutId,
+      connectWait: connectWait,
       onAbandon: onAbandon,
+      onTimeout: onTimeout,
     );
-    register(pending);
-    unawaited(_send(createAbMessage(type, payload)));
-    return pending.future;
+    return result.valueOrThrow();
   }
 
   void _setRead(PendingReply<AbConfig?> next) {
@@ -288,6 +295,7 @@ class ConfigService {
       {'config': cfg.toJson()},
       _setWrite,
       onAbandon: () => _write = null,
+      connectWait: kUserActionConnectWait,
     );
   }
 

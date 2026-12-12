@@ -28,7 +28,7 @@ import '../providers/session_start_hold.dart';
 import '../providers/sessions.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/control_plane_client.dart';
-import '../services/pending_reply.dart' show SessionDownException;
+import '../services/remote_call.dart' show kUserActionConnectWait;
 import '../services/sessions_service.dart';
 import '../util/detached.dart';
 import '../util/external_open_target.dart';
@@ -38,6 +38,7 @@ import 'carbon_session_rename_dialog.dart';
 import 'carbon_status_dot.dart';
 import 'drawer/drawer_metrics.dart' show kDrawerPanelWidth;
 import 'drawer_entry_row.dart' show activateDrawerEntryById, ensureRemoteOnline;
+import 'session_action_notice.dart';
 import 'session_delete_flow.dart';
 import 'session_fork_dialog.dart';
 import 'session_badge_rules.dart' show sessionIsIsolated;
@@ -59,9 +60,17 @@ const String _startNoAnswerMessage =
     'again.';
 
 /// Shown when a `session:fork` gets no reply: the bridge may still be staging
-/// the conversation, so the fork may yet appear.
+/// the conversation, so the fork may yet appear. Retry reuses the request id,
+/// but the bridge remembers ids only in memory and for a few minutes, and an
+/// older desktop not at all, so a restart in between can still fork twice.
 const String _forkNoAnswerMessage =
-    'The fork may still be in progress. Check the session list.';
+    'The fork may still be in progress. If the desktop app restarted, check '
+    'the session list before retrying.';
+
+/// Shown when a stop, rename or archive gets no reply. The bridge may have
+/// applied it, so this is not a claim of failure.
+const String _actionNoAnswerMessage =
+    "The agent didn't answer. Check the connection and try again.";
 
 const String _startHeldMessage = 'Still copying files for this session.';
 
@@ -193,8 +202,10 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     final changed = name.isNotEmpty && name != session.name;
     final entryId = widget.entryId;
     final sessionId = session.id;
+    final toaster = AppToaster.maybeOf(context);
     _exitEdit();
     if (!changed) return;
+    final machine = sessionActionMachineName(ref.container, entryId);
     final svc = await warmServiceFor(
       ref.container,
       entryId,
@@ -205,7 +216,13 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // rejection would have nothing to land on but the top-level error handler.
     // The row keeps showing the old name, which is the truth until the bridge
     // confirms otherwise.
-    await svc?.rename(sessionId, name);
+    if (svc == null) return;
+    await runSessionAction<SessionEntry?>(
+      toaster,
+      machine: machine,
+      unknownMessage: _actionNoAnswerMessage,
+      run: (id) => svc.rename(sessionId, name, requestId: id),
+    );
   }
 
   /// Both commit triggers (Enter, blur) are `void` callbacks, so the rename's
@@ -523,6 +540,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // activate rebuilds it), and a refusal the user asked for must not vanish
     // with it.
     final toaster = AppToaster.maybeOf(context);
+    final machine = sessionActionMachineName(ref, widget.entryId);
 
     final liveId = ref.read(selectedRegistrationIdProvider);
     if (widget.entryId == liveId) {
@@ -557,30 +575,31 @@ class _SessionRowState extends ConsumerState<SessionRow> {
           ) ||
           ref.read(sessionStartHoldProvider).contains(session.id);
       if (!session.running && !queued) {
-        // The two failures end differently, and that is the whole point of
-        // catching them separately: a refusal is the bridge's answer that this
-        // session did NOT start, while a timeout is no answer at all.
-        try {
-          await svc.start(session.id, raiseRefusal: true);
-        } on SessionOperationException catch (error) {
-          // A refused start is the only signal this row has that its isolated
-          // checkout is gone — the tap was otherwise a silent no-op. Returning
-          // is part of the answer: focusing the workspace onto a session that
-          // never spawned reads as the app having lost the output.
-          reportStartRefusal(toaster, error);
-          return;
-        } on TimeoutException {
-          // A dropped reply must not abandon the focus + surface + nav writes
-          // below: the user asked for THIS session, and the bridge may have
-          // spawned the PTY anyway (`session:updated` then reconciles the row).
-          // Leaving the activeSessionId set while the surface never switches is
-          // the worst of both — a tap that visibly did nothing.
-          reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-        } on SessionDownException {
-          // Same "may still be coming up" shape as the timeout above — the
-          // machine went away, not the bridge refusing.
-          reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-        }
+        // A refusal is the bridge's answer that this session did NOT start,
+        // while a missing answer is not one. A refusal returns (focusing the
+        // workspace onto a session that never spawned reads as the app having
+        // lost the output); a missing answer must not abandon the focus +
+        // surface + nav writes below, because the bridge may have spawned the
+        // PTY anyway and `session:updated` then reconciles the row. A refused
+        // start is also the only signal this row has that its isolated
+        // checkout is gone — the tap was otherwise a silent no-op.
+        var refused = false;
+        await runSessionAction<SessionEntry?>(
+          toaster,
+          machine: machine,
+          unknownMessage: _startNoAnswerMessage,
+          run: (id) => svc.start(
+            session.id,
+            raiseRefusal: true,
+            requestId: id,
+            connectWait: kUserActionConnectWait,
+          ),
+          onRefused: (error) {
+            refused = true;
+            reportStartRefusal(toaster, error);
+          },
+        );
+        if (refused) return;
         // A different project can be activated while start() is in flight. The
         // writes below (focus, surface, nav entry) all belong to THIS project,
         // so drop them rather than commit them against the new focus.
@@ -902,6 +921,7 @@ class _SessionMenu extends ConsumerWidget {
     _SessionAction action,
   ) async {
     final toaster = AppToaster.maybeOf(anchor);
+    final machine = sessionActionMachineName(ref, entryId);
     final svc = await warmServiceFor(ref, entryId, (s) => s.sessionsService);
     if (svc == null || !anchor.mounted) return;
     // Every branch here is an explicit menu pick, so a dropped reply owes the
@@ -921,13 +941,25 @@ class _SessionMenu extends ConsumerWidget {
             reportSessionNotice(toaster, _startHeldMessage);
             return;
           }
-          try {
-            await svc.start(session.id, raiseRefusal: true);
-          } on SessionOperationException catch (error) {
-            reportStartRefusal(toaster, error);
-          }
+          await runSessionAction<SessionEntry?>(
+            toaster,
+            machine: machine,
+            unknownMessage: _startNoAnswerMessage,
+            run: (id) => svc.start(
+              session.id,
+              raiseRefusal: true,
+              requestId: id,
+              connectWait: kUserActionConnectWait,
+            ),
+            onRefused: (error) => reportStartRefusal(toaster, error),
+          );
         case _SessionAction.stop:
-          await svc.stopSession(session.id);
+          await runSessionAction<SessionEntry?>(
+            toaster,
+            machine: machine,
+            unknownMessage: _actionNoAnswerMessage,
+            run: (id) => svc.stopSession(session.id, requestId: id),
+          );
         case _SessionAction.fork:
           final forkKey = '$entryId/${session.id}';
           if (_forksInFlight.contains(forkKey)) {
@@ -972,60 +1004,42 @@ class _SessionMenu extends ConsumerWidget {
           // arrives as a typed exception carrying the bridge's own sentence,
           // and without this the menu item just appears to do nothing.
           try {
-            final fork = await svc.fork(
-              session.id,
-              workspace: workspace,
-              targetTool: targetTool,
-            );
-            // An `ok` carrying no session: there is nothing to start and
-            // nothing to land in, so say so rather than returning as though the
-            // fork had happened. The same answer the New Session canvas treats
-            // as a refused create.
-            if (fork == null) {
-              reportSessionNotice(toaster, sessionForkRefusalCopy(null, null), kind: ToastKind.error);
-              return;
-            }
-            // Started before the focus switch, not after: focusing another
-            // project's row remounts the shell, whose bootstrap re-lists the
-            // sessions and auto-starts the one it adopts. Issuing the start
-            // first puts it ahead of that list on the same stream — the
-            // ordering the New Session canvas keeps, for the same reason.
-            //
-            // Neither failure abandons the focus below. The fork EXISTS by
-            // here and is the user's; a start that was refused is a session to
-            // land in and read the reason from, and one that never answered may
-            // still be coming up.
-            try {
-              final started = await svc.start(fork.id, raiseRefusal: true);
-              if (started == null) {
-                reportSessionNotice(
-                  toaster,
-                  sessionStartRefusalCopy(null, null),
-                  kind: ToastKind.error,
-                );
-              }
-            } on SessionOperationException catch (error) {
-              reportStartRefusal(toaster, error);
-            } on TimeoutException {
-              reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-            } on SessionDownException {
-              reportSessionNotice(toaster, _startNoAnswerMessage, kind: ToastKind.error);
-            }
-            if (anchor.mounted) await _focusSession(anchor, ref, svc, fork.id);
-          } on SessionOperationException catch (error) {
-            reportSessionNotice(
+            final outcome = await runSessionAction<SessionEntry?>(
               toaster,
-              sessionForkRefusalCopy(error.errorCode, error.message),
-              kind: ToastKind.error,
+              machine: machine,
+              // Not a failure: staging a long conversation can outlast even
+              // the extended wait, and the fork may still land. Retry resends
+              // the same id, so it cannot stage a second copy.
+              unknownMessage: _forkNoAnswerMessage,
+              unknownKind: ToastKind.warning,
+              run: (id) => svc.fork(
+                session.id,
+                workspace: workspace,
+                targetTool: targetTool,
+                requestId: id,
+              ),
+              onRetried: (fork) => detached(
+                'SessionRow',
+                'open a retried fork',
+                () => _openFork(anchor, ref, svc, toaster, machine, fork),
+              ),
+              onRefused: (error) => reportSessionNotice(
+                toaster,
+                sessionForkRefusalCopy(error.errorCode, error.message),
+                kind: ToastKind.error,
+              ),
             );
-          } on TimeoutException {
-            // Not a failure: staging a long conversation can outlast even the
-            // extended wait, and the fork may still land. Never retried here,
-            // since a second request would duplicate a large fork.
-            reportSessionNotice(toaster, _forkNoAnswerMessage, kind: ToastKind.warning);
-            detached('SessionRow', 'refresh after fork timeout', () async {
-              await svc.requestList();
-            });
+            if (outcome.completed) {
+              // The row can be gone by the time a slow fork lands; the fork
+              // still exists and shows in the list, there is just no row to
+              // navigate from.
+              if (!anchor.mounted) return;
+              await _openFork(anchor, ref, svc, toaster, machine, outcome.value);
+            } else if (outcome.unknown) {
+              detached('SessionRow', 'refresh after fork timeout', () async {
+                await svc.requestList();
+              });
+            }
           } on StateError {
             // dispose() fails every pending reply: the project was evicted or
             // demoted in the background while the bridge was still staging,
@@ -1038,26 +1052,94 @@ class _SessionMenu extends ConsumerWidget {
         case _SessionAction.rename:
           final name = await showCarbonSessionRename(anchor, session.name);
           if (name != null && name.trim().isNotEmpty) {
-            await svc.rename(session.id, name.trim());
+            await runSessionAction<SessionEntry?>(
+              toaster,
+              machine: machine,
+              unknownMessage: _actionNoAnswerMessage,
+              run: (id) => svc.rename(session.id, name.trim(), requestId: id),
+            );
           }
         case _SessionAction.archive:
-          final archived = await svc.archive(session.id);
-          if (archived != null) {
-            clearChatComposerDraft(ref, session.id);
-            clearSessionWorkspaceState(ref, entryId, session.id);
+          final capturedId = session.id;
+          void clearArchived(SessionEntry? entry) {
+            if (entry == null) return;
+            clearChatComposerDraft(ref, capturedId);
+            clearSessionWorkspaceState(ref, entryId, capturedId);
           }
+
+          final outcome = await runSessionAction<SessionEntry?>(
+            toaster,
+            machine: machine,
+            unknownMessage: _actionNoAnswerMessage,
+            run: (id) => svc.archive(capturedId, requestId: id),
+            onRetried: (entry) {
+              clearArchived(entry);
+              _disconnectIfEmpty(ref);
+            },
+          );
+          if (outcome.completed) clearArchived(outcome.value);
           _disconnectIfEmpty(ref);
         case _SessionAction.delete:
           if (rowContext.mounted) await _deleteSession(rowContext, ref, svc);
       }
     } on TimeoutException {
-      toaster?.showMessage(
-        "The agent didn't answer. Check the connection and try again.",
+      toaster?.showMessage(_actionNoAnswerMessage, kind: ToastKind.error);
+    }
+  }
+
+  /// What follows a fork that exists: start it, then land the user in it.
+  Future<void> _openFork(
+    BuildContext anchor,
+    ProviderContainer ref,
+    SessionsService svc,
+    AppToaster? toaster,
+    String? machine,
+    SessionEntry? fork,
+  ) async {
+    // An `ok` carrying no session: there is nothing to start and nothing to
+    // land in, so say so rather than returning as though the fork had happened.
+    // The same answer the New Session canvas treats as a refused create.
+    if (fork == null) {
+      reportSessionNotice(
+        toaster,
+        sessionForkRefusalCopy(null, null),
         kind: ToastKind.error,
       );
-    } on SessionDownException catch (e) {
-      toaster?.showMessage(e.toString(), kind: ToastKind.error);
+      return;
     }
+    void reportBareRefusal(SessionEntry? started) {
+      if (started != null) return;
+      reportSessionNotice(
+        toaster,
+        sessionStartRefusalCopy(null, null),
+        kind: ToastKind.error,
+      );
+    }
+
+    // Started before the focus switch, not after: focusing another project's
+    // row remounts the shell, whose bootstrap re-lists the sessions and
+    // auto-starts the one it adopts. Issuing the start first puts it ahead of
+    // that list on the same stream — the ordering the New Session canvas keeps,
+    // for the same reason.
+    //
+    // No failure abandons the focus below. The fork EXISTS by here and is the
+    // user's; a start that was refused is a session to land in and read the
+    // reason from, and one that never answered may still be coming up.
+    final started = await runSessionAction<SessionEntry?>(
+      toaster,
+      machine: machine,
+      unknownMessage: _startNoAnswerMessage,
+      run: (id) => svc.start(
+        fork.id,
+        raiseRefusal: true,
+        requestId: id,
+        connectWait: kUserActionConnectWait,
+      ),
+      onRetried: reportBareRefusal,
+      onRefused: (error) => reportStartRefusal(toaster, error),
+    );
+    if (started.completed) reportBareRefusal(started.value);
+    if (anchor.mounted) await _focusSession(anchor, ref, svc, fork.id);
   }
 
   /// Moves the user into [sessionId] in THIS row's project — the same
@@ -1092,6 +1174,13 @@ class _SessionMenu extends ConsumerWidget {
   ) async {
     final capturedId = session.id;
     final markKey = sessionDeleteKey(entryId, capturedId);
+    final machine = sessionActionMachineName(ref, entryId);
+    void finishDeleted() {
+      clearChatComposerDraft(ref, capturedId);
+      clearSessionWorkspaceState(ref, entryId, capturedId);
+      _disconnectIfEmpty(ref);
+    }
+
     final result = await confirmAndDeleteSession(
       context: context,
       dialogs: carbonSessionDeleteDialogs,
@@ -1100,8 +1189,13 @@ class _SessionMenu extends ConsumerWidget {
       sharedWorkspace: session.sharedWorkspace,
       sharedBody:
           'This permanently deletes "${session.name}" and terminates its agent process.',
-      delete: ({force, deleteBranch}) =>
-          service.delete(capturedId, force: force, deleteBranch: deleteBranch),
+      machine: machine,
+      delete: ({force, deleteBranch, required requestId}) => service.delete(
+        capturedId,
+        force: force,
+        deleteBranch: deleteBranch,
+        requestId: requestId,
+      ),
       onInFlight: (inFlight) {
         final marks = ref.read(sessionDeleteRequestsProvider.notifier);
         if (inFlight) {
@@ -1111,12 +1205,9 @@ class _SessionMenu extends ConsumerWidget {
           marks.disarm(markKey);
         }
       },
+      onRetryDeleted: finishDeleted,
     );
-    if (result == SessionDeleteResult.deleted) {
-      clearChatComposerDraft(ref, capturedId);
-      clearSessionWorkspaceState(ref, entryId, capturedId);
-      _disconnectIfEmpty(ref);
-    }
+    if (result == SessionDeleteResult.deleted) finishDeleted();
   }
 
   /// Arming the delete mark unmounts the kebab and makes the row unfocusable, so

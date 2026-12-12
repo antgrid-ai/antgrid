@@ -5,6 +5,7 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show RpcException;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../analytics/events.dart';
 import '../launcher/host_control_client.dart';
@@ -13,9 +14,15 @@ import '../models/session_target.dart';
 import '../project/project_session.dart';
 import '../project/project_session_registry.dart';
 import '../services/control_plane_client.dart';
-import '../services/pending_reply.dart' show SessionDownException;
+import '../services/pending_reply.dart'
+    show NotConnectedException, SessionDownException;
+import '../services/remote_call.dart' show kUserActionConnectWait;
 import '../services/sessions_service.dart'
-    show SessionDeleteAck, SessionOperationException, SessionsService;
+    show
+        SessionDeleteAck,
+        SessionOperationException,
+        SessionsService,
+        sessionNotSentCopy;
 import '../services/upload_service.dart';
 import '../widgets/attach_progress.dart';
 import '../widgets/transcript/composer/composer_attachments.dart'
@@ -23,6 +30,7 @@ import '../widgets/transcript/composer/composer_attachments.dart'
 import '../util/device_id.dart';
 import '../utils/platform_utils.dart';
 import '../widgets/new_session/picker_sources.dart';
+import '../widgets/session_action_notice.dart' show offerSessionRetry;
 import '../widgets/session_start_refusal.dart';
 import 'account_agents.dart';
 import 'agent_catalog.dart';
@@ -43,6 +51,18 @@ import 'session_opening_prompt.dart';
 import 'session_start_hold.dart';
 import 'sessions.dart';
 import 'ui_attention_providers.dart';
+import 'value_controller.dart';
+
+/// The request a create whose outcome is unknown was sent under, with the
+/// create it was for. The next Send of the same draft reuses the id so the
+/// bridge replays its answer instead of making a second session; a changed
+/// draft is a different create and gets a fresh id.
+typedef UnknownCreate = ({String fingerprint, String requestId});
+
+final newSessionUnknownCreateProvider =
+    NotifierProvider<ValueController<UnknownCreate?>, UnknownCreate?>(
+      () => ValueController(null),
+    );
 
 /// Convert any failed project:start outcome into the generic retryable surface.
 Never throwProjectStartFailure(
@@ -133,10 +153,18 @@ Future<void> startNewSession(
   // recorded" from "recorded, and already said" — and the `finally` below
   // would answer a Stop that was reported a second time.
   var aborted = false;
-  void abort(NewSessionStartAbortReason reason, {String? detail}) {
+  void abort(
+    NewSessionStartAbortReason reason, {
+    String? detail,
+    bool createUnanswered = false,
+  }) {
     aborted = true;
-    start.abort(reason, detail: detail);
+    start.abort(reason, detail: detail, createUnanswered: createUnanswered);
   }
+
+  // Set when `session:create` itself went unanswered, as opposed to the start
+  // after it: only that case can be sent again under the kept id.
+  var createUnanswered = false;
 
   // The files are held in memory until now; a start that cannot deliver them
   // must say so before it creates anything, not after.
@@ -282,6 +310,9 @@ Future<void> startNewSession(
 
     // 3. Create + start the session, then mark it active.
     final svc = ref.read(sessionsServiceProvider);
+    final machineLabel = target.isLocal
+        ? 'this computer'
+        : _machineLabelFor(ref, target);
     final agent = selectedAgent;
     final customCmd = ref.read(newSessionCustomCmdProvider).trim();
     final cliArgs = ref.read(newSessionCliArgsProvider).trim();
@@ -309,16 +340,54 @@ Future<void> startNewSession(
     // error. Progress is still cleared by the outer `finally`.
     try {
       start.advance(NewSessionStartPhase.creating);
-      final created = await svc.create(
-        name: name.isEmpty ? null : name,
-        tool: tool,
-        command: command,
-        args: cliArgs.isEmpty ? null : cliArgs,
-        mode: mode,
-        approvalPolicy: approvalPolicy,
-        isolation: isolated ? 'worktree' : 'shared',
-        baseBranch: isolated ? explicitBranch : null,
-      );
+      final fingerprint = [
+        target.id,
+        name,
+        tool,
+        command,
+        cliArgs,
+        mode,
+        approvalPolicy,
+        isolated,
+        isolated ? explicitBranch : null,
+      ].join('\u0000');
+      final unknownCreate = ref.read(newSessionUnknownCreateProvider);
+      final createId = unknownCreate?.fingerprint == fingerprint
+          ? unknownCreate!.requestId
+          : const Uuid().v4();
+      final SessionEntry? created;
+      try {
+        created = await svc.create(
+          name: name.isEmpty ? null : name,
+          tool: tool,
+          command: command,
+          args: cliArgs.isEmpty ? null : cliArgs,
+          mode: mode,
+          approvalPolicy: approvalPolicy,
+          isolation: isolated ? 'worktree' : 'shared',
+          baseBranch: isolated ? explicitBranch : null,
+          requestId: createId,
+        );
+      } on NotConnectedException {
+        // Left untouched: this attempt proves nothing about an earlier one
+        // that went unanswered under the kept id, which may still have made
+        // the session — a fresh id on the next Send could make a second.
+        abort(
+          NewSessionStartAbortReason.notSent,
+          detail: sessionNotSentCopy(machineLabel),
+        );
+        return;
+      } on SessionOperationException {
+        ref.read(newSessionUnknownCreateProvider.notifier).set(null);
+        rethrow;
+      } on Object {
+        ref
+            .read(newSessionUnknownCreateProvider.notifier)
+            .set((fingerprint: fingerprint, requestId: createId));
+        createUnanswered = true;
+        rethrow;
+      }
+      ref.read(newSessionUnknownCreateProvider.notifier).set(null);
       // create failed (e.g. session cap reached); stay on the New Session page
       // so the user can retry. Only CREATE keeps the user here — once the
       // session exists it is theirs, and the place to report anything further
@@ -354,7 +423,7 @@ Future<void> startNewSession(
           created: created,
           attachments: attachments,
           isolated: isolated,
-          machine: target.isLocal ? 'this computer' : _machineLabelFor(ref, target),
+          machine: machineLabel,
           abort: abort,
         );
         if (paths == null) return;
@@ -378,11 +447,22 @@ Future<void> startNewSession(
       // needs; an isolated one whose start is queued reports `running: false`
       // for the whole setup run, and the bootstrap's own `sessionStartQueued`
       // guard is what stops it starting over the top.
-      final starting = svc.start(
-        created.id,
+      // Minted here so a Retry after an unknown outcome resends THIS id and the
+      // bridge replays its answer instead of starting the session twice.
+      final startId = const Uuid().v4();
+      final sessionId = created.id;
+      Future<SessionEntry?> sendStart(
+        String requestId, {
+        Duration? connectWait,
+      }) => svc.start(
+        sessionId,
         initialPrompt: prompt.isEmpty ? null : prompt,
         raiseRefusal: true,
+        requestId: requestId,
+        connectWait: connectWait,
       );
+      final starting = sendStart(startId);
+      final draftAtStart = _draftKey(ref);
       // Nothing else keeps this sentence: the bridge takes it as one-shot argv
       // and the draft is cleared below. Arming Handler happens later, on
       // another surface, and this is what lets that arm carry the user's own
@@ -429,6 +509,32 @@ Future<void> startNewSession(
         // would toast the same refusal twice.
         reportStartRefusal(ref.read(appToasterProvider), error);
         return;
+      } on NotConnectedException {
+        abort(
+          NewSessionStartAbortReason.startRefused,
+          detail: sessionNotSentCopy(machineLabel),
+        );
+        return;
+      } on TimeoutException {
+        _settleUnconfirmedStart(
+          ref,
+          target: target,
+          machineLabel: machineLabel,
+          draftAtStart: draftAtStart,
+          sendStart: sendStart,
+          startId: startId,
+        );
+        return;
+      } on SessionDownException {
+        _settleUnconfirmedStart(
+          ref,
+          target: target,
+          machineLabel: machineLabel,
+          draftAtStart: draftAtStart,
+          sendStart: sendStart,
+          startId: startId,
+        );
+        return;
       }
       if (started == null) {
         abort(NewSessionStartAbortReason.startRefused);
@@ -448,11 +554,17 @@ Future<void> startNewSession(
       // The registry failed create/start immediately rather than the bridge
       // ever refusing them — nothing was left in flight to time out, so this
       // gets its own reason instead of collapsing into replyTimedOut below.
-      abort(NewSessionStartAbortReason.sessionDown);
+      abort(
+        NewSessionStartAbortReason.sessionDown,
+        createUnanswered: createUnanswered,
+      );
     } on TimeoutException {
       // A dropped/late reply is retryable; typed bridge failures reach the
       // composer. Abort so a CREATE timeout doesn't vanish silently.
-      abort(NewSessionStartAbortReason.replyTimedOut);
+      abort(
+        NewSessionStartAbortReason.replyTimedOut,
+        createUnanswered: createUnanswered,
+      );
     }
   } finally {
     // A Stop press the flow never reached a checkpoint to observe — because a
@@ -466,6 +578,67 @@ Future<void> startNewSession(
     final held = heldSessionId;
     if (held != null) ref.read(sessionStartHoldProvider.notifier).release(held);
   }
+}
+
+/// Identifies the draft a start was launched from, so an outcome that lands
+/// later can tell whether the form still holds it or the user has moved on.
+String _draftKey(ProviderContainer ref) => [
+  ref.read(selectedTargetProjectProvider)?.id,
+  ref.read(newSessionNameProvider),
+  ref.read(newSessionPromptProvider),
+  ref.read(newSessionAgentProvider),
+  ref.read(newSessionCustomCmdProvider),
+  ref.read(newSessionCliArgsProvider),
+  ref.read(newSessionModeProvider),
+  ref.read(newSessionApprovalPolicyProvider),
+  ref.read(newSessionIsolatedProvider),
+  ref.read(newSessionBranchSelectionProvider)?.branch,
+  ref.read(newSessionAttachmentsProvider).length,
+].join('\u0000');
+
+/// Says the start of an already-created session went unconfirmed and offers to
+/// send it again under the same id.
+///
+/// Voiced through the app-wide toaster and never as an abort: the flow has
+/// already navigated to the new session, so the composer that would speak an
+/// abort is usually gone, and one that is still mounted must not repeat it.
+///
+/// The draft is consumed here, as a confirmed start would consume it, because
+/// the session it made exists and its create id is spent: a draft left in the
+/// form would make a second session on its next Send. The prompt is not lost
+/// with it — the Retry carries it. A draft the user has since edited or
+/// replaced is theirs and stays. Nothing here or in the Retry moves the focus.
+void _settleUnconfirmedStart(
+  ProviderContainer ref, {
+  required PickerProject target,
+  required String machineLabel,
+  required String draftAtStart,
+  required Future<SessionEntry?> Function(
+    String requestId, {
+    Duration? connectWait,
+  })
+  sendStart,
+  required String startId,
+}) {
+  if (_draftKey(ref) == draftAtStart) resetNewSessionForm(ref);
+  final toaster = ref.read(appToasterProvider);
+  offerSessionRetry<SessionEntry?>(
+    toaster,
+    machine: machineLabel,
+    // A remote machine's name is its owner's spelling; only the local stand-in
+    // is a phrase that needs a capital to open the sentence.
+    unknownMessage:
+        "${target.isLocal ? 'This computer' : machineLabel} didn't confirm "
+        'the start.',
+    run: (id) => sendStart(id, connectWait: kUserActionConnectWait),
+    requestId: startId,
+    onRefused: (error) => reportStartRefusal(toaster, error),
+    onRetried: (started) {
+      if (started == null) {
+        reportStartRefusal(toaster, const SessionOperationException(null, null));
+      }
+    },
+  );
 }
 
 /// Copies [attachments] into the created session's checkout one at a time and

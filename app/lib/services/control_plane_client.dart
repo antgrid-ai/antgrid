@@ -513,17 +513,19 @@ class ControlPlaneClient {
   /// counterpart to the connect-time `state.snapshot` the transport fires
   /// automatically. Backs the picker/drawer pull-to-refresh.
   ///
-  /// Returns `true` when the agent replied (peer reachable), `false` when the
-  /// snapshot RPC failed/timed out. A `false` lets the caller clear the cached
-  /// advert via [clearAdvert] for a peer that still looks "connected" but no
-  /// longer serves RPCs (alive socket, unresponsive agent — before the relay's
-  /// ~40s dead-detection closes it). The timeout is deliberately generous: a
+  /// Returns null when the agent replied (peer reachable), otherwise how the
+  /// snapshot RPC failed. Only [RpcFailureKind.noAnswer] says the peer is
+  /// silent: a caller may clear the cached advert via [clearAdvert] for a peer
+  /// that still looks "connected" but no longer serves RPCs (alive socket,
+  /// unresponsive agent — before the relay's ~40s dead-detection closes it). A
+  /// request that never left, or whose connection dropped, says nothing about
+  /// the peer, so the advert stays. The timeout is deliberately generous: a
   /// false-clear of a slow-but-alive agent only repopulates on its NEXT advert,
   /// so we'd rather wait out a GC/busy pause than flip a healthy machine
   /// offline. Genuine disconnects are handled reactively by `peerPresence`, not
   /// here, so refresh need not be snappy at correctness's expense.
-  Future<bool> refresh() async {
-    if (_disposed) return false;
+  Future<RpcFailureKind?> refresh() async {
+    if (_disposed) return RpcFailureKind.notSent;
     try {
       final snap = await transport.request(
         'state.snapshot',
@@ -538,11 +540,11 @@ class ControlPlaneClient {
           _onMessage(InboundMessage('control', raw.cast<String, dynamic>()));
         }
       }
-      return true;
-    } on RpcException {
+      return null;
+    } on RpcException catch (e) {
       // Offline target, refusal or timeout — the live stream still feeds
       // updates; the caller decides whether to clear the now-stale advert.
-      return false;
+      return classifyRpcFailure(e);
     }
   }
 
@@ -626,6 +628,7 @@ class ControlPlaneClient {
     String sessionId, {
     bool? force,
     bool? deleteBranch,
+    String? idempotencyKey,
   }) async {
     final result = await transport.requestWithOutcome(
       'sessions.delete',
@@ -636,6 +639,7 @@ class ControlPlaneClient {
         'deleteBranch': ?deleteBranch,
       },
       timeout: kSessionDeleteAckTimeout,
+      idempotencyKey: idempotencyKey,
     );
     return switch (result.outcome) {
       RemoteCommandOutcome.confirmed => RemoteRequestResult.confirmed(

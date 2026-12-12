@@ -1,3 +1,5 @@
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show RpcException, RpcFailureKind, classifyRpcFailure;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../demo/demo_scheduler.dart';
@@ -37,6 +39,53 @@ final schedulerConnectedProvider = Provider<bool>((ref) {
   return ref.watch(machineConnectedProvider(ref.watch(schedulerTargetProvider)));
 });
 
+const _kMachineUnavailable =
+    'Machine unavailable. Connect it to manage schedules.';
+
+/// Whether [error] means the request never left, so a repeat cannot double
+/// up. The request provider reports an unreachable machine as a [StateError]
+/// of its own.
+bool schedulerRequestNotSent(Object error) =>
+    (error is RpcException &&
+        classifyRpcFailure(error) == RpcFailureKind.notSent) ||
+    (error is StateError && error.message == _kMachineUnavailable);
+
+/// Whether [error] only says the connection is not there right now: the
+/// request never left or its connection dropped. A poll shows nothing for it,
+/// since the next poll is the retry.
+bool schedulerConnectionError(Object error) =>
+    schedulerRequestNotSent(error) ||
+    (error is RpcException &&
+        classifyRpcFailure(error) == RpcFailureKind.lostAfterSend);
+
+/// Copy for an action that was never sent.
+String schedulerNotSentCopy(String machineName) =>
+    "Not sent — $machineName isn't connected.";
+
+/// Whether a change was sent and its connection dropped before the machine
+/// answered, so it may or may not have happened.
+bool schedulerOutcomeUnknown(Object error) =>
+    error is RpcException &&
+    classifyRpcFailure(error) == RpcFailureKind.lostAfterSend;
+
+/// Copy for a change that may have happened. Repeating it blindly could, for
+/// a new schedule, create it twice.
+String schedulerOutcomeUnknownCopy(String machineName) =>
+    'Outcome unknown. The change may have reached $machineName. '
+    'Check before trying again.';
+
+/// Copy for a failed scheduler change: never sent, outcome unknown, or the
+/// site's own wording from [existing].
+String schedulerActionErrorCopy(
+  Object error,
+  String machineName,
+  String Function() existing,
+) => schedulerRequestNotSent(error)
+    ? schedulerNotSentCopy(machineName)
+    : schedulerOutcomeUnknown(error)
+    ? schedulerOutcomeUnknownCopy(machineName)
+    : existing();
+
 typedef SchedulerRequest =
     Future<Map<String, dynamic>> Function(
       String method, [
@@ -74,7 +123,7 @@ final schedulerRequestProvider = Provider<SchedulerRequest>((ref) {
     }
     final client = await connectedControlPlaneClient(container, target);
     if (client == null) {
-      throw StateError('Machine unavailable. Connect it to manage schedules.');
+      throw StateError(_kMachineUnavailable);
     }
     return client.schedulerRequest(method, params);
   };

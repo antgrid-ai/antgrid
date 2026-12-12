@@ -1042,4 +1042,147 @@ void main() {
     await session.close();
   });
 
+
+  group('requests that cannot be sent', () {
+    test('delete while not connected is not-sent, never outcomeUnknown', () async {
+      final t = FakeAgentTransport()
+        ..forcedSendOutcome = SendOutcome.notConnected;
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+
+      await expectLater(
+        svc.delete('sess-1', requestId: 'r-1'),
+        throwsA(isA<NotConnectedException>()),
+      );
+      expect(t.sent.where((m) => m['type'] == 'session:delete'), isEmpty);
+      await session.close();
+    });
+
+    test('requestList while not connected fails at once', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      t.setEstablished(false);
+
+      await expectLater(
+        svc.requestList(),
+        throwsA(isA<NotConnectedException>()),
+      );
+      expect(svc.currentState.loading, isFalse);
+      await session.close();
+    });
+
+    test('a dropped list send while still up fails at once, not at 15s',
+        () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      t.forcedSendOutcome = SendOutcome.failed;
+
+      final list = svc.requestList();
+      expect(svc.currentState.loading, isTrue);
+      await expectLater(
+        list.timeout(const Duration(seconds: 1)),
+        throwsA(
+          isA<TimeoutException>().having(
+            (e) => e.message,
+            'message',
+            'session reply timed out',
+          ),
+        ),
+      );
+      expect(svc.currentState.loading, isFalse);
+      await session.close();
+    });
+
+    test('a list send refused as the link drops is not-sent', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      final list = svc.requestList();
+      t.setEstablishedQuietly(false);
+      await expectLater(
+        list.timeout(const Duration(seconds: 1)),
+        throwsA(isA<NotConnectedException>()),
+      );
+      expect(svc.currentState.loading, isFalse);
+      await session.close();
+    });
+
+    test('a refused send fails the mutation as not-sent', () async {
+      final t = FakeAgentTransport()..forcedSendOutcome = SendOutcome.notConnected;
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+
+      await expectLater(
+        svc.archive('sess-1'),
+        throwsA(isA<NotConnectedException>()),
+      );
+      await session.close();
+    });
+  });
+
+  group('a repeat under the same requestId', () {
+    test('create, start and rename send the id they were given', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+
+      final create = svc.create(requestId: 'same-id');
+      final start = svc.start('s1', requestId: 'start-id');
+      final rename = svc.rename('s1', 'n', requestId: 'rename-id');
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        t.sent.where((m) => m['type'] == 'session:create').single['requestId'],
+        'same-id',
+      );
+      expect(
+        t.sent.where((m) => m['type'] == 'session:start').single['requestId'],
+        'start-id',
+      );
+      expect(
+        t.sent.where((m) => m['type'] == 'session:rename').single['requestId'],
+        'rename-id',
+      );
+      final expectations = [
+        expectLater(create, throwsA(isA<StateError>())),
+        expectLater(start, throwsA(isA<StateError>())),
+        expectLater(rename, throwsA(isA<StateError>())),
+      ];
+      await svc.dispose();
+      await Future.wait(expectations);
+      await session.close();
+    });
+
+    test('a retry after a lost reply completes under the same id', () async {
+      final t = FakeAgentTransport();
+      final session = await makeSession(t);
+      final svc = session.sessionsService;
+      late Object failure;
+      fakeAsync((async) {
+        svc.setMode('s1', 'chat', requestId: 'mode-id').then<void>(
+          (_) {},
+          onError: (Object e) => failure = e,
+        );
+        async.elapse(const Duration(seconds: 26));
+        async.flushMicrotasks();
+      });
+      expect(failure, isA<TimeoutException>());
+
+      final retry = svc.setMode('s1', 'chat', requestId: 'mode-id');
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        t.sent.where((m) => m['type'] == 'session:set-mode').map(
+          (m) => m['requestId'],
+        ),
+        ['mode-id', 'mode-id'],
+      );
+      t.emit('session:result', {'requestId': 'mode-id', 'ok': true});
+      expect((await retry).ok, isTrue);
+      await svc.dispose();
+      await session.close();
+    });
+  });
 }

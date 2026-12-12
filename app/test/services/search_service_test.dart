@@ -1,11 +1,31 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/models/search_models.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/services/search_service.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
+import 'package:antgrid_relay_client/antgrid_relay_client.dart';
 import '../helpers/fake_agent_transport.dart';
 import '../helpers/prefs_test_mock.dart';
+
+/// Holds every send until [release], so a test can see what runs before the
+/// transport accepts a frame.
+class _HeldSendTransport extends FakeAgentTransport {
+  final _gate = Completer<void>();
+
+  void release() => _gate.complete();
+
+  @override
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
+  }) async {
+    await _gate.future;
+    return super.trySend(message, channel: channel);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -364,5 +384,136 @@ void main() {
         await session.close();
       },
     );
+  });
+  group('connection and answer kept apart', () {
+    List<Map<String, dynamic>> searches(FakeAgentTransport t) =>
+        t.sent.where((m) => m['type'] == 'file:search').toList();
+
+    test('a search that cannot be sent says so, then runs on reconnect', () async {
+      final t = FakeAgentTransport()..setEstablishedQuietly(false);
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(
+        session,
+        searchIdleTimeout: const Duration(milliseconds: 20),
+      );
+
+      svc.search('foo');
+      expect(svc.currentState.isSearching, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      expect(svc.currentState.isSearching, isFalse);
+      expect(svc.currentState.currentRequestId, isNull);
+      expect(
+        svc.currentState.error,
+        'Not connected — search will run when the machine reconnects.',
+      );
+      expect(searches(t), isEmpty);
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(searches(t).single['query'], 'foo');
+      expect(svc.currentState.isSearching, isTrue);
+      expect(svc.currentState.error, isNull);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a search typed since is not overridden by an owed one', () async {
+      final t = FakeAgentTransport()..setEstablishedQuietly(false);
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(session);
+
+      svc.search('foo');
+      await Future<void>.delayed(Duration.zero);
+      svc.search('');
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(searches(t), isEmpty);
+      expect(svc.currentState.query, isEmpty);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a search refused while connected reads as stalled', () async {
+      final t = FakeAgentTransport()..forcedSendOutcome = SendOutcome.failed;
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(session);
+
+      svc.search('foo');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.currentState.isSearching, isFalse);
+      expect(svc.currentState.error, contains('stalled'));
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a later search is not cleared by an earlier unsent one', () async {
+      final t = FakeAgentTransport()..forcedSendOutcome = SendOutcome.notConnected;
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(session);
+
+      svc.search('foo');
+      t.forcedSendOutcome = null;
+      svc.search('foob');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.currentState.isSearching, isTrue);
+      expect(svc.currentState.error, isNull);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('the idle clock starts once the send is accepted', () async {
+      final t = _HeldSendTransport();
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(
+        session,
+        searchIdleTimeout: const Duration(milliseconds: 30),
+      );
+
+      svc.search('foo');
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      expect(svc.currentState.isSearching, isTrue);
+      expect(svc.currentState.error, isNull);
+
+      t.release();
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+
+      expect(svc.currentState.isSearching, isFalse);
+      expect(svc.currentState.error, contains('stalled'));
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('going idle while disconnected is not reported as a stall', () async {
+      final t = FakeAgentTransport();
+      final session = await newSession(t);
+      final svc = SearchService.fromSession(
+        session,
+        searchIdleTimeout: const Duration(milliseconds: 60),
+      );
+
+      svc.search('foo');
+      await Future<void>.delayed(Duration.zero);
+      t.setEstablishedQuietly(false);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      expect(svc.currentState.isSearching, isFalse);
+      expect(svc.currentState.error, isNull);
+
+      await svc.dispose();
+      await session.close();
+    });
   });
 }

@@ -81,6 +81,11 @@ enum NewSessionStartAbortReason {
   /// An attached file could not be copied into the new session's checkout, so
   /// the session was removed again instead of starting without its files.
   copyFailed,
+
+  /// `session:create` never left this device because the machine was not
+  /// connected. Nothing can exist on the bridge, so unlike [replyTimedOut]
+  /// there is nothing to retry under the same id.
+  notSent,
 }
 
 /// One start's outcome: why it produced no session, plus what it nonetheless
@@ -104,10 +109,17 @@ class NewSessionStartAbort {
   /// session had to be left on the machine. Already a sentence fragment.
   final String? detail;
 
+  /// Whether it was `session:create` itself that went unanswered. Only then is
+  /// sending the same draft again safe: its id is kept, so the bridge answers
+  /// from the first attempt rather than making a second session. A start that
+  /// went unanswered after its create was confirmed has no such id.
+  final bool createUnanswered;
+
   const NewSessionStartAbort(
     this.reason, {
     this.branchSwitchedTo,
     this.detail,
+    this.createUnanswered = false,
   });
 
   @override
@@ -116,16 +128,19 @@ class NewSessionStartAbort {
       other is NewSessionStartAbort &&
           other.reason == reason &&
           other.branchSwitchedTo == branchSwitchedTo &&
-          other.detail == detail;
+          other.detail == detail &&
+          other.createUnanswered == createUnanswered;
 
   @override
-  int get hashCode => Object.hash(reason, branchSwitchedTo, detail);
+  int get hashCode =>
+      Object.hash(reason, branchSwitchedTo, detail, createUnanswered);
 
   @override
   String toString() =>
       'NewSessionStartAbort($reason'
       '${branchSwitchedTo == null ? '' : ', branchSwitchedTo: $branchSwitchedTo'}'
-      '${detail == null ? '' : ', detail: $detail'})';
+      '${detail == null ? '' : ', detail: $detail'}'
+      '${createUnanswered ? ', createUnanswered' : ''})';
 }
 
 /// Snapshot of one in-flight start: the phase it has reached plus the intent it
@@ -340,7 +355,11 @@ class NewSessionStartController extends Notifier<NewSessionStartProgress?> {
 
   /// Record why this start produced no session. Does NOT clear the progress —
   /// `startNewSession` still runs its `finally`, which calls [end].
-  void abort(NewSessionStartAbortReason reason, {String? detail}) {
+  void abort(
+    NewSessionStartAbortReason reason, {
+    String? detail,
+    bool createUnanswered = false,
+  }) {
     ref
         .read(newSessionStartAbortProvider.notifier)
         .set(
@@ -348,6 +367,7 @@ class NewSessionStartController extends Notifier<NewSessionStartProgress?> {
             reason,
             branchSwitchedTo: _branchSwitchedTo,
             detail: detail,
+            createUnanswered: createUnanswered,
           ),
         );
   }

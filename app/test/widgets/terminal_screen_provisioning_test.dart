@@ -158,6 +158,8 @@ Future<FakeAgentTransport> pumpPaneWith(
     ProviderScope(
       overrides: [
         selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+        // No recent-agents store in a widget test; the not-sent copy only needs a name.
+        focusedMachineNameProvider.overrideWithValue(null),
         projectSessionProvider(_projectId).overrideWith(
           (ref) => hangSession ? Completer<ProjectSession>().future : Future.value(session),
         ),
@@ -530,6 +532,8 @@ void main() {
           overrides: [
             ...stores.overrides,
             selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+            // No recent-agents store in a widget test; the not-sent copy only needs a name.
+            focusedMachineNameProvider.overrideWithValue(null),
             projectSessionProvider(
               _projectId,
             ).overrideWith((ref) async => session),
@@ -724,6 +728,8 @@ void main() {
         ProviderScope(
           overrides: [
             selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+            // No recent-agents store in a widget test; the not-sent copy only needs a name.
+            focusedMachineNameProvider.overrideWithValue(null),
             projectSessionProvider(
               _projectId,
             ).overrideWith((ref) async => session),

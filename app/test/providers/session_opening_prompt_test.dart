@@ -10,6 +10,7 @@ import 'package:antgrid/providers/session_opening_prompt.dart';
 import '../helpers/fake_agent_transport.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/prefs_test_mock.dart';
@@ -35,6 +36,21 @@ class _StartingTransport extends FakeAgentTransport {
     String channel = 'control',
   }) async {
     await super.send(message, channel: channel);
+    _react(message);
+  }
+
+  // The services send through trySend, so the bridge stand-in has to answer there too.
+  @override
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
+  }) async {
+    final outcome = await super.trySend(message, channel: channel);
+    if (outcome == SendOutcome.accepted) _react(message);
+    return outcome;
+  }
+
+  void _react(Map<String, dynamic> message) {
     switch (message['type']) {
       case 'session:create':
       case 'session:start':

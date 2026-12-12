@@ -1,3 +1,5 @@
+import 'fetch_status.dart';
+
 enum HandlerRunState { watching, handling, needsYou, parked }
 
 HandlerRunState? handlerRunStateFromWire(String s) {
@@ -1382,6 +1384,11 @@ class HandlerState {
   /// as the settled fact that nothing ever happened.
   final String? activityHistoryError;
 
+  /// Whether the activity history is being fetched, or is waiting for the
+  /// connection to come up. Lets the feed show a neutral wait instead of an
+  /// empty log or an error while nothing could be asked yet.
+  final FetchStatus activityFetchStatus;
+
   /// Undo offers for this project, oldest first. Not keyed by session — they
   /// survive the disarm of the session that took them.
   final List<HandlerSnapshot> snapshots;
@@ -1422,6 +1429,7 @@ class HandlerState {
     required this.activity,
     this.activityTruncated = false,
     this.activityHistoryError,
+    this.activityFetchStatus = FetchStatus.idle,
     this.snapshots = const [],
     this.wrapUps = const [],
     this.pendingUndo = const {},
@@ -1438,6 +1446,7 @@ class HandlerState {
       activity = const [],
       activityTruncated = false,
       activityHistoryError = null,
+      activityFetchStatus = FetchStatus.idle,
       snapshots = const [],
       wrapUps = const [],
       pendingUndo = const {},
@@ -1532,6 +1541,7 @@ class HandlerState {
         // Carried for the same reason [defaultTool] is: it describes the
         // project, not the session this narrowing failed to name.
         entitlement: entitlement,
+        activityFetchStatus: activityFetchStatus,
         snapshots: mine,
         wrapUps: orphanedWrapUps,
         pendingUndo: undo,
@@ -1563,6 +1573,7 @@ class HandlerState {
     bool? activityTruncated,
     String? activityHistoryError,
     bool clearActivityHistoryError = false,
+    FetchStatus? activityFetchStatus,
     List<HandlerSnapshot>? snapshots,
     List<HandlerWrapUp>? wrapUps,
     Set<String>? pendingUndo,
@@ -1588,6 +1599,7 @@ class HandlerState {
       activityHistoryError: clearActivityHistoryError
           ? null
           : (activityHistoryError ?? this.activityHistoryError),
+      activityFetchStatus: activityFetchStatus ?? this.activityFetchStatus,
       snapshots: snapshots ?? this.snapshots,
       wrapUps: wrapUps ?? this.wrapUps,
       pendingUndo: pendingUndo ?? this.pendingUndo,

@@ -497,7 +497,7 @@ void main() {
         final existing = manager.connectionFor('M');
         final transport = FakeAgentTransport()
           ..requestHandler = (method, params) =>
-              throw RpcException('TIMEOUT', 'peer offline');
+              throw RpcException('E_TIMEOUT', 'peer offline');
 
         final c = ProviderContainer(
           overrides: [

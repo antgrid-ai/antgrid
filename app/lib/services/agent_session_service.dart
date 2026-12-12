@@ -2,10 +2,23 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show RpcDeadline, RpcException, RpcFailureKind, classifyRpcFailure;
+
 import '../models/ab_message.dart';
 import '../models/agent_event.dart';
+import '../models/fetch_status.dart';
 import '../project/inbound_frame.dart';
 import '../project/project_session.dart';
+import '../util/ab_log.dart';
+import '../util/detached.dart';
+
+/// Turns per transcript page. The first snapshot and every "Load earlier" ask
+/// for this many.
+const int kTranscriptPageTurns = 30;
+
+/// The bridge's `limitTurns` ceiling for one transcript request.
+const int kTranscriptMaxTurns = 200;
 
 /// One turn's assembled state.
 class AgentTurn {
@@ -69,6 +82,19 @@ class AgentSessionState {
   final bool loading;
   final bool hydrationFailed;
 
+  /// Where the transcript fetch stands. Distinct from [loading] so the view can
+  /// say "connecting" instead of showing an error for a fetch that has not been
+  /// sent yet.
+  final FetchStatus fetchStatus;
+
+  /// True while the bridge holds turns older than the oldest one we show.
+  final bool hasEarlier;
+
+  /// The oldest turn we hold, the cursor for the next earlier page.
+  final String? oldestTurnId;
+  final bool loadingEarlier;
+  final bool earlierFailed;
+
   /// The turn still awaiting its `agent:turn-end`, or null. This is the single
   /// definition of "a turn is running": the UI renders liveness from it and
   /// `cancel` names it so the bridge closes the turn this client actually
@@ -93,6 +119,11 @@ class AgentSessionState {
     this.updateResult,
     this.loading = false,
     this.hydrationFailed = false,
+    this.fetchStatus = FetchStatus.idle,
+    this.hasEarlier = false,
+    this.oldestTurnId,
+    this.loadingEarlier = false,
+    this.earlierFailed = false,
   });
 
   AgentSessionState copyWith({
@@ -111,6 +142,12 @@ class AgentSessionState {
     bool clearUpdateResult = false,
     bool? loading,
     bool? hydrationFailed,
+    FetchStatus? fetchStatus,
+    bool? hasEarlier,
+    String? oldestTurnId,
+    bool clearOldestTurnId = false,
+    bool? loadingEarlier,
+    bool? earlierFailed,
   }) => AgentSessionState(
     turns: turns ?? this.turns,
     pendingPermissions: pendingPermissions ?? this.pendingPermissions,
@@ -129,6 +166,13 @@ class AgentSessionState {
         : (updateResult ?? this.updateResult),
     loading: loading ?? this.loading,
     hydrationFailed: hydrationFailed ?? this.hydrationFailed,
+    fetchStatus: fetchStatus ?? this.fetchStatus,
+    hasEarlier: hasEarlier ?? this.hasEarlier,
+    oldestTurnId: clearOldestTurnId
+        ? null
+        : (oldestTurnId ?? this.oldestTurnId),
+    loadingEarlier: loadingEarlier ?? this.loadingEarlier,
+    earlierFailed: earlierFailed ?? this.earlierFailed,
   );
 }
 
@@ -226,6 +270,22 @@ class AgentSessionService {
   // them from the transport.
   final Set<String> _hydratedSessions = {};
 
+  // What happened to a session while its snapshot was in flight. The reply
+  // rides its own stream, so live frames are no longer ordered against it: a
+  // turn-end, a new turn or a retraction that the reply's read predates would
+  // otherwise be undone when the reply replaces the transcript. The record's
+  // identity doubles as the hydrate generation: a run whose record is no
+  // longer the session's current one is stale and drops its result.
+  final Map<String, _Inflight> _inflight = {};
+
+  // Bumped whenever a session's turn list is replaced wholesale, so a "Load
+  // earlier" page fetched against the old list is dropped rather than spliced
+  // into a different one.
+  final Map<String, int> _transcriptEpoch = {};
+
+  // Frames re-applied from a replayed batch must not be recorded as live ones.
+  int _dispatching = 0;
+
   String get projectId => session.projectId;
 
   AgentSessionService.fromSession(this.session) {
@@ -245,10 +305,15 @@ class AgentSessionService {
 
   void _setState(String sessionId, AgentSessionState s) {
     if (_disposed) return;
+    final hydrating = _hydrating.contains(sessionId);
+    final awaiting = _awaitingHydrate.contains(sessionId);
     s = s.copyWith(
-      loading:
-          _hydrating.contains(sessionId) ||
-          _awaitingHydrate.contains(sessionId),
+      loading: hydrating || awaiting,
+      fetchStatus: hydrating
+          ? FetchStatus.fetching
+          : awaiting
+          ? FetchStatus.waitingForConnection
+          : FetchStatus.idle,
     );
     _states[sessionId] = s;
     final fold = _folds[sessionId];
@@ -296,8 +361,13 @@ class AgentSessionService {
   /// each inner frame is read with its OWN envelope timestamp and replayed
   /// turns keep their original times rather than the batch's send time.
   void _dispatchFrames(Iterable<Object?> frames) {
-    for (final f in frames) {
-      if (f is Map) _onFrame(InboundFrame(f.cast<String, dynamic>()));
+    _dispatching++;
+    try {
+      for (final f in frames) {
+        if (f is Map) _onFrame(InboundFrame(f.cast<String, dynamic>()));
+      }
+    } finally {
+      _dispatching--;
     }
   }
 
@@ -337,6 +407,7 @@ class AgentSessionService {
     bool reportsLiveTurn = false,
     String? liveTurnId,
   }) {
+    _transcriptEpoch[sessionId] = (_transcriptEpoch[sessionId] ?? 0) + 1;
     final held = stateFor(sessionId).openTurn;
     final ended = reportsLiveTurn && held != null && held.turnId != liveTurnId;
     if (frames.isEmpty) {
@@ -378,9 +449,9 @@ class AgentSessionService {
   /// ours — a card missing from it was answered or withdrawn while we were
   /// away, and those withdrawals were live frames we never received.
   ///
-  /// A prompt answered here can come back if the bridge read the set before
-  /// the answer reached it; the retraction the answer produces follows this
-  /// response on the same stream and takes it down again.
+  /// A prompt answered, raised or withdrawn while the reply was on the wire is
+  /// put right afterwards by [_reconcile]: the reply rides its own stream, so
+  /// the live frames that would correct it may already have been applied.
   void _applyLive(String sessionId, List<Object?> live) {
     _setState(
       sessionId,
@@ -418,12 +489,22 @@ class AgentSessionService {
     // defeat the 16 ms coalescing of a live stream.
     if (event is! AgentItemDelta && _folds.isEmpty) _flushDeltas();
     final at = _envTime(f.json);
+    if (_dispatching == 0) _noteInflight(event, at);
     switch (event) {
       case final AgentTranscriptReplay parsed:
-      _folded(
-        parsed.sessionId,
-        () => _applyFullTranscript(parsed.sessionId, parsed.frames),
-      );
+      _folded(parsed.sessionId, () {
+        _applyFullTranscript(parsed.sessionId, parsed.frames);
+        // The pushed batch is the whole history, so nothing earlier remains.
+        _setState(
+          parsed.sessionId,
+          stateFor(parsed.sessionId).copyWith(
+            hasEarlier: false,
+            clearOldestTurnId: true,
+            loadingEarlier: false,
+            earlierFailed: false,
+          ),
+        );
+      });
       case final AgentTurnStart parsed:
       final sid = parsed.sessionId;
       if (_turnById(sid, parsed.turnId) == null) {
@@ -443,6 +524,10 @@ class AgentSessionService {
       }
       case final AgentSessionReset parsed:
       _clearSession(parsed.sessionId);
+      // A reset inside a replayed batch is history the batch already applies
+      // in order; only a live one invalidates a read in flight. Restarting on
+      // a batched one would re-ask forever if the snapshot itself carries it.
+      if (_dispatching == 0) _restartHydrate(parsed.sessionId);
       case final AgentItemAdded parsed:
       _upsertItem(parsed.sessionId, parsed.turnId, parsed.item, at);
       case final AgentItemDelta parsed:
@@ -466,22 +551,7 @@ class AgentSessionService {
         s.copyWith(pendingQuestions: [...s.pendingQuestions, parsed]),
       );
       case final AgentRequestRetracted parsed:
-      final s = stateFor(parsed.sessionId);
-      _setState(
-        parsed.sessionId,
-        s.copyWith(
-          pendingPermissions: parsed.permissionId == null
-              ? s.pendingPermissions
-              : s.pendingPermissions
-                    .where((p) => p.permissionId != parsed.permissionId)
-                    .toList(),
-          pendingQuestions: parsed.questionId == null
-              ? s.pendingQuestions
-              : s.pendingQuestions
-                    .where((q) => q.questionId != parsed.questionId)
-                    .toList(),
-        ),
-      );
+      _retract(parsed.sessionId, parsed.permissionId, parsed.questionId);
       case final AgentSnapshot parsed:
       _applySnapshot(parsed, at);
       case final AgentUsageEvent parsed:
@@ -553,6 +623,63 @@ class AgentSessionService {
         // No arm reads it.
         break;
     }
+  }
+
+  void _retract(String sessionId, String? permissionId, String? questionId) {
+    final s = stateFor(sessionId);
+    _setState(
+      sessionId,
+      s.copyWith(
+        pendingPermissions: permissionId == null
+            ? s.pendingPermissions
+            : s.pendingPermissions
+                  .where((p) => p.permissionId != permissionId)
+                  .toList(),
+        pendingQuestions: questionId == null
+            ? s.pendingQuestions
+            : s.pendingQuestions
+                  .where((q) => q.questionId != questionId)
+                  .toList(),
+      ),
+    );
+  }
+
+  void _noteInflight(AgentEvent event, DateTime? at) {
+    switch (event) {
+      case AgentTurnStart(:final sessionId, :final turnId):
+        _inflight[sessionId]?.startedTurnIds.add(turnId);
+      case final AgentTurnEnd e:
+        _inflight[e.sessionId]?.ends.add((e, at));
+      case AgentRequestRetracted(
+        :final sessionId,
+        :final permissionId,
+        :final questionId,
+      ):
+        final rec = _inflight[sessionId];
+        if (permissionId != null) rec?.retractedPermissions.add(permissionId);
+        if (questionId != null) rec?.retractedQuestions.add(questionId);
+      case final AgentPermissionRequest e:
+        _inflight[e.sessionId]?.raised.add(e);
+      case final AgentQuestion e:
+        _inflight[e.sessionId]?.raised.add(e);
+      default:
+        break;
+    }
+  }
+
+  // A reset invalidates a snapshot read before it, so an in-flight pull is
+  // abandoned and a fresh one asked for. Leaving the old one in _hydrating
+  // would make the new call coalesce onto it and the reply would never be
+  // re-requested.
+  void _restartHydrate(String sessionId) {
+    final rec = _inflight.remove(sessionId);
+    if (rec == null) return;
+    _hydrating.remove(sessionId);
+    detached(
+      'AgentSessionService',
+      'rehydrate after reset',
+      () => _hydrate(sessionId, armRetryOnEmpty: rec.armRetryOnEmpty),
+    );
   }
 
   // Searches from the end because the turn a live frame names is almost always
@@ -763,6 +890,7 @@ class AgentSessionService {
   }
 
   void _clearSession(String sessionId) {
+    _transcriptEpoch[sessionId] = (_transcriptEpoch[sessionId] ?? 0) + 1;
     final prefix = '$sessionId/';
     _deltaBuffers.removeWhere((key, _) => key.startsWith(prefix));
     _terminalBuffers.removeWhere((key, _) => key.startsWith(prefix));
@@ -840,8 +968,16 @@ class AgentSessionService {
     // once that turn closes, so its content backfills without a manual
     // reopen. armRetryOnEmpty: false — this fires at most once per external
     // hydrateIfNeeded call, even if the retry itself comes back empty too.
-    if (_pendingHydrationRetry.remove(end.sessionId)) {
-      unawaited(_hydrate(end.sessionId, armRetryOnEmpty: false));
+    // Only while established: an unestablished transport re-drives the
+    // registered hydrator on its next establishment, so a pull fired now would
+    // just fail and be counted against the one retry.
+    if (_pendingHydrationRetry.remove(end.sessionId) &&
+        session.transport.isEstablished) {
+      detached(
+        'AgentSessionService',
+        'turn-end hydrate retry',
+        () => _hydrate(end.sessionId, armRetryOnEmpty: false),
+      );
     }
     final turn = _turnById(end.sessionId, end.turnId);
     if (turn == null) return;
@@ -991,6 +1127,7 @@ class AgentSessionService {
         'optionId': optionId,
       }),
     );
+    _inflight[sessionId]?.retractedPermissions.add(permissionId);
     final s = stateFor(sessionId);
     _setState(
       sessionId,
@@ -1013,6 +1150,7 @@ class AgentSessionService {
         'answer': answer,
       }),
     );
+    _inflight[sessionId]?.retractedQuestions.add(questionId);
     final s = stateFor(sessionId);
     _setState(
       sessionId,
@@ -1088,28 +1226,50 @@ class AgentSessionService {
     // would clear the flag out from under a second still on the wire and put the
     // empty state back under an active fetch.
     if (!_hydrating.add(sessionId)) return;
+    final rec = _inflight[sessionId] = _Inflight(armRetryOnEmpty);
     // Publish the in-flight fetch before awaiting, so the view spins instead of
     // flashing "Send a message to start" over a session whose history is on the
     // wire. Cleared before the frames are dispatched below: those go through
     // _setState, which must settle `loading` false.
     _setState(sessionId, stateFor(sessionId));
+    bool stale() => _disposed || !identical(_inflight[sessionId], rec);
+    // A reload replaces the list, so ask for as many turns as the reader holds:
+    // asking for the first page again would drop the earlier history they had
+    // paged in. Capped at the bridge's per-request maximum.
+    final held = stateFor(sessionId).turns.length;
+    final limitTurns = held.clamp(kTranscriptPageTurns, kTranscriptMaxTurns);
     try {
       final res = await session.transport.request(
         'session.transcriptSnapshot',
-        params: {'sessionId': sessionId},
+        params: {'sessionId': sessionId, 'limitTurns': limitTurns},
+        timeout: RpcDeadline.heavy,
+        viaOwnStream: true,
       );
+      if (stale()) return;
       _folded(sessionId, () {
         _hydrating.remove(sessionId);
+        // Taken before the install replaces the list: turns that started while
+        // the reply was on the wire are in no snapshot.
+        final startedDuring = [
+          for (final id in rec.startedTurnIds)
+            ?_turnById(sessionId, id),
+        ];
+        // The reply's live turn cannot name a turn that began after its read,
+        // so a mismatch there says nothing about whether that turn has ended.
+        final open = stateFor(sessionId).openTurn;
+        final openIsNewer =
+            open != null && rec.startedTurnIds.contains(open.turnId);
         _applyFullTranscript(
           sessionId,
           (res['frames'] as List?) ?? const [],
-          reportsLiveTurn: res.containsKey('activeTurnId'),
+          reportsLiveTurn: res.containsKey('activeTurnId') && !openIsNewer,
           liveTurnId: res['activeTurnId'] as String?,
         );
         final live = res['live'];
         if (live is List) _applyLive(sessionId, live);
         final update = res['update'];
         if (update is Map) _applyUpdateState(sessionId, update);
+        _reconcile(sessionId, rec, startedDuring);
         if (armRetryOnEmpty && stateFor(sessionId).turns.isEmpty) {
           _pendingHydrationRetry.add(sessionId);
         } else {
@@ -1121,15 +1281,224 @@ class AgentSessionService {
         // event. Unconditional: this emit is what re-publishes state now that
         // sessionId is out of _hydrating, and it clears any stale hydrationFailed
         // in the same pass.
-        final s = stateFor(sessionId);
+        final oldest = res['oldestTurnId'];
         _setState(
           sessionId,
-          s.hydrationFailed ? s.copyWith(hydrationFailed: false) : s,
+          stateFor(sessionId).copyWith(
+            hydrationFailed: false,
+            hasEarlier: res['hasEarlier'] == true,
+            oldestTurnId: oldest is String ? oldest : null,
+            clearOldestTurnId: oldest is! String,
+            loadingEarlier: false,
+            earlierFailed: false,
+          ),
         );
       });
-    } catch (_) {
+    } catch (e) {
+      if (stale()) return;
       _hydrating.remove(sessionId);
-      _setState(sessionId, stateFor(sessionId).copyWith(hydrationFailed: true));
+      final kind = classifyRpcFailure(e);
+      AbLog.warn(
+        'AgentSessionService',
+        'transcript hydrate failed',
+        fields: {
+          'method': 'session.transcriptSnapshot',
+          'kind': kind.name,
+          'code': e is RpcException ? e.code : null,
+        },
+      );
+      final connectionIssue =
+          kind == RpcFailureKind.notSent ||
+          kind == RpcFailureKind.lostAfterSend;
+      if (connectionIssue && !session.isUp) {
+        // The next establishment re-drives the hydrator, so say "connecting"
+        // rather than offering a Retry that would race it.
+        if (_hydratedSessions.contains(sessionId)) {
+          _awaitingHydrate.add(sessionId);
+        }
+        _setState(sessionId, stateFor(sessionId));
+      } else {
+        _setState(
+          sessionId,
+          stateFor(sessionId).copyWith(hydrationFailed: true),
+        );
+      }
+    } finally {
+      if (identical(_inflight[sessionId], rec)) _inflight.remove(sessionId);
+    }
+  }
+
+  // Puts back what the reply's read could not have seen, in the order the live
+  // frames would have applied it. Deltas are not replayed: the install already
+  // merged the held open turn's items.
+  void _reconcile(
+    String sessionId,
+    _Inflight rec,
+    List<AgentTurn> startedDuring,
+  ) {
+    if (startedDuring.any((t) => _turnById(sessionId, t.turnId) == null)) {
+      // Rebuilt rather than appended one by one: the install may already have
+      // put the open one back, and they must stay in the order they started.
+      final ids = {for (final t in startedDuring) t.turnId};
+      final current = stateFor(sessionId).turns;
+      final kept = {
+        for (final t in current)
+          if (ids.contains(t.turnId)) t.turnId: t,
+      };
+      _setState(
+        sessionId,
+        stateFor(sessionId).copyWith(
+          turns: [
+            ...current.where((t) => !ids.contains(t.turnId)),
+            for (final t in startedDuring) kept[t.turnId] ?? t,
+          ],
+        ),
+      );
+    }
+    for (final (end, at) in rec.ends) {
+      _endTurn(end, at);
+    }
+    if (rec.raised.isEmpty &&
+        rec.retractedPermissions.isEmpty &&
+        rec.retractedQuestions.isEmpty) {
+      return;
+    }
+    // The reply's prompt set replaced ours, so a prompt raised after its read
+    // is missing from it, and one withdrawn after its read is still in it.
+    final s = stateFor(sessionId);
+    final permissions = [...s.pendingPermissions];
+    final questions = [...s.pendingQuestions];
+    for (final e in rec.raised) {
+      if (e is AgentPermissionRequest &&
+          !permissions.any((p) => p.permissionId == e.permissionId)) {
+        permissions.add(e);
+      } else if (e is AgentQuestion &&
+          !questions.any((q) => q.questionId == e.questionId)) {
+        questions.add(e);
+      }
+    }
+    _setState(
+      sessionId,
+      s.copyWith(
+        pendingPermissions: permissions
+            .where((p) => !rec.retractedPermissions.contains(p.permissionId))
+            .toList(),
+        pendingQuestions: questions
+            .where((q) => !rec.retractedQuestions.contains(q.questionId))
+            .toList(),
+      ),
+    );
+  }
+
+  /// Fetch the page of turns before the oldest one shown and put it in front of
+  /// them. A no-op unless the bridge said there is more and no page is already
+  /// on the way.
+  Future<void> loadEarlier(String sessionId) async {
+    final start = stateFor(sessionId);
+    final cursor = start.oldestTurnId;
+    if (_disposed ||
+        !start.hasEarlier ||
+        cursor == null ||
+        start.loadingEarlier) {
+      return;
+    }
+    final epoch = _transcriptEpoch[sessionId] ?? 0;
+    _setState(
+      sessionId,
+      start.copyWith(loadingEarlier: true, earlierFailed: false),
+    );
+    try {
+      final res = await session.transport.request(
+        'session.transcriptSnapshot',
+        params: {
+          'sessionId': sessionId,
+          'limitTurns': kTranscriptPageTurns,
+          'beforeTurnId': cursor,
+        },
+        timeout: RpcDeadline.heavy,
+        viaOwnStream: true,
+      );
+      if (_disposed) return;
+      // The list was replaced while the page was on the wire; the page belongs
+      // to the old one, and whatever replaced it carries its own cursor.
+      if ((_transcriptEpoch[sessionId] ?? 0) != epoch) {
+        _setState(
+          sessionId,
+          stateFor(sessionId).copyWith(loadingEarlier: false),
+        );
+        return;
+      }
+      _folded(sessionId, () {
+        final held = stateFor(sessionId).turns;
+        final heldIds = {for (final t in held) t.turnId};
+        _setState(sessionId, stateFor(sessionId).copyWith(turns: const []));
+        // The page's turn-ends are history: they must not stand in for the
+        // live turn's end, which disarms the cancel fallback and the one-shot
+        // re-fetch both keyed on it.
+        final fallback = _cancelFallbacks.remove(sessionId);
+        final retryArmed = _pendingHydrationRetry.remove(sessionId);
+        try {
+          _dispatchFrames((res['frames'] as List?) ?? const []);
+        } finally {
+          if (fallback != null) _cancelFallbacks[sessionId] = fallback;
+          if (retryArmed) _pendingHydrationRetry.add(sessionId);
+        }
+        final page = stateFor(sessionId).turns;
+        // Only turns come from a page; its live prompts, active turn and update
+        // state describe a moment that has passed.
+        final oldest = res['oldestTurnId'];
+        _setState(
+          sessionId,
+          stateFor(sessionId).copyWith(
+            turns: [...page.where((t) => !heldIds.contains(t.turnId)), ...held],
+            hasEarlier: res['hasEarlier'] == true,
+            oldestTurnId: oldest is String ? oldest : null,
+            clearOldestTurnId: oldest is! String,
+            loadingEarlier: false,
+            earlierFailed: false,
+          ),
+        );
+      });
+    } catch (e) {
+      if (_disposed) return;
+      if ((_transcriptEpoch[sessionId] ?? 0) != epoch) {
+        // Whatever replaced the list carries its own cursor; a failure of the
+        // old one's page is not news about it.
+        _setState(
+          sessionId,
+          stateFor(sessionId).copyWith(loadingEarlier: false),
+        );
+        return;
+      }
+      if (e is RpcException && e.code == 'E_STALE_CURSOR') {
+        // The bridge's history moved under the cursor; start over.
+        _setState(
+          sessionId,
+          stateFor(sessionId).copyWith(loadingEarlier: false),
+        );
+        await _hydrate(sessionId, armRetryOnEmpty: false);
+        return;
+      }
+      final kind = classifyRpcFailure(e);
+      AbLog.warn(
+        'AgentSessionService',
+        'load earlier failed',
+        fields: {
+          'method': 'session.transcriptSnapshot',
+          'kind': kind.name,
+          'code': e is RpcException ? e.code : null,
+        },
+      );
+      final connectionIssue =
+          kind == RpcFailureKind.notSent ||
+          kind == RpcFailureKind.lostAfterSend;
+      _setState(
+        sessionId,
+        stateFor(sessionId).copyWith(
+          loadingEarlier: false,
+          earlierFailed: !(connectionIssue && !session.isUp),
+        ),
+      );
     }
   }
 
@@ -1156,10 +1525,22 @@ class AgentSessionService {
     _dirtyItems.clear();
     _hydrating.clear();
     _awaitingHydrate.clear();
+    _inflight.clear();
     for (final c in _controllers.values) {
       await c.close();
     }
   }
+}
+
+class _Inflight {
+  _Inflight(this.armRetryOnEmpty);
+
+  final bool armRetryOnEmpty;
+  final List<AgentEvent> raised = [];
+  final Set<String> startedTurnIds = {};
+  final List<(AgentTurnEnd, DateTime?)> ends = [];
+  final Set<String> retractedPermissions = {};
+  final Set<String> retractedQuestions = {};
 }
 
 class _Fold {

@@ -242,7 +242,9 @@ class RemoteCall {
       return await result.future;
     } finally {
       timer?.cancel();
-      await downSub.cancel();
+      // Not awaited: a broadcast cancel settles with the next microtask turn, and
+      // a caller must not wait on that to be handed its result.
+      unawaited(downSub.cancel());
     }
   }
 
@@ -322,7 +324,9 @@ Future<RemoteNotSent<Map<String, dynamic>>?> _awaitEstablished(
     return await done.future;
   } finally {
     timer.cancel();
-    await statusSub?.cancel();
+    // Not awaited, as in [RemoteCall.latched]: the cancel must not hold the
+    // gate's answer.
+    if (statusSub != null) unawaited(statusSub.cancel());
   }
 }
 

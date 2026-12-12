@@ -14,6 +14,8 @@ import '../project/project_session.dart';
 import '../util/detached.dart';
 import '../utils/platform_utils.dart';
 import '../utils/terminal_bell.dart';
+import 'pending_reply.dart' show NotConnectedException;
+import 'remote_call.dart';
 import 'reply_latch.dart';
 import 'terminal_clipboard_client.dart';
 import '../models/terminal_clipboard_message.dart';
@@ -416,7 +418,20 @@ class TerminalService {
   /// spinning for good.
   final Map<String, Timer> _historyRequestDeadlines = {};
 
+  /// terminalId -> the last `terminal:history:request` issued for it. The send
+  /// settles after the caller returns, and by then a re-attach may have
+  /// dropped that request and a newer one taken its place; only the latest
+  /// may arm the bound or free the model.
+  final Map<String, String> _latestHistoryRequest = {};
+
   Timer? _checkoutAttachDeadline;
+
+  /// Whether the first-status bound is owed. Held apart from the timer because
+  /// the timer only runs while the link is up: a drop pauses it and the next
+  /// establishment resumes it, so a down link never counts as a silent agent.
+  bool _attachBoundWanted = false;
+  StreamSubscription<bool>? _upSub;
+  StreamSubscription<void>? _downSub;
   bool _sawAgentStatus = false;
   bool _checkoutAttachFailed = false;
   bool _hydrationPublishScheduled = false;
@@ -508,6 +523,21 @@ class TerminalService {
     _statusSub = session
         .checkoutStatusStream(checkoutId)
         .listen(_onStatusFrame);
+    _upSub = session.upChanges.listen((up) {
+      if (!up) {
+        // A project stream reopening onto a live machine session is not up
+        // without the session ever going down.
+        _checkoutAttachDeadline?.cancel();
+        _checkoutAttachDeadline = null;
+        return;
+      }
+      if (_disposed || !_attachBoundWanted) return;
+      if (_checkoutAttachDeadline == null) _startCheckoutAttachTimer();
+    });
+    _downSub = session.downEvents.listen((_) {
+      _checkoutAttachDeadline?.cancel();
+      _checkoutAttachDeadline = null;
+    });
   }
 
   static const _frameHydratorKey = 'terminal:frames';
@@ -542,6 +572,7 @@ class TerminalService {
   /// fresh attempt clears the previous failure, and clearing it without a new
   /// bound would leave the checkout attaching with nothing left to end it.
   void _cancelCheckoutAttachDeadline() {
+    _attachBoundWanted = false;
     _checkoutAttachDeadline?.cancel();
     _checkoutAttachDeadline = null;
   }
@@ -571,8 +602,15 @@ class TerminalService {
   void _armCheckoutAttachDeadline() {
     _cancelCheckoutAttachDeadline();
     if (_disposed || _sawAgentStatus) return;
+    _attachBoundWanted = true;
+    if (session.isUp) _startCheckoutAttachTimer();
+  }
+
+  void _startCheckoutAttachTimer() {
+    _checkoutAttachDeadline?.cancel();
     _checkoutAttachDeadline = Timer(checkoutAttachTimeout, () {
       _checkoutAttachDeadline = null;
+      _attachBoundWanted = false;
       if (_disposed || _sawAgentStatus) return;
       _checkoutAttachFailed = true;
       _publishHydration();
@@ -597,7 +635,7 @@ class TerminalService {
     // leave the checkout attaching with nothing left to end it. Skipped when
     // neither is live, so a re-drive can never mint the first bound for a
     // service nothing is listening to.
-    if (_checkoutAttachDeadline != null || _checkoutAttachFailed) {
+    if (_attachBoundWanted || _checkoutAttachFailed) {
       _checkoutAttachFailed = false;
       _armCheckoutAttachDeadline();
     }
@@ -1244,13 +1282,21 @@ class TerminalService {
     if (boundary == null || cursor == null) return false;
     final requestId = const Uuid().v4();
     if (!model.markRequested(requestId)) return false;
-    // Armed BEFORE the send, never after: the model reads as outstanding from
-    // the line above, so a send that throws at the call would otherwise leave
-    // the pane waiting on a bound that was never armed.
-    _historyRequestDeadlines[terminalId]?.cancel();
-    _historyRequestDeadlines[terminalId] = Timer(snapshotAttachTimeout, () {
-      if (_disposed) return;
-      _historyRequestDeadlines.remove(terminalId);
+    _latestHistoryRequest[terminalId] = requestId;
+    _historyRequestDeadlines.remove(terminalId)?.cancel();
+    void armDeadline() {
+      _historyRequestDeadlines[terminalId]?.cancel();
+      _historyRequestDeadlines[terminalId] = Timer(snapshotAttachTimeout, () {
+        if (_disposed) return;
+        _historyRequestDeadlines.remove(terminalId);
+        // The link being down is not the agent staying silent; the reconnect
+        // re-drives the pull, so say nothing and free the model.
+        if (!session.isUp) {
+          if (_latestHistoryRequest[terminalId] == requestId) {
+            _state.tabs[terminalId]?.history.cancelRequest();
+          }
+          return;
+        }
       // Addressed to the MODEL, not to the terminal: the live screen is
       // unaffected by a page that never came, and demoting a painting
       // terminal because its scrollback stalled would trade the thing that
@@ -1262,11 +1308,13 @@ class TerminalService {
       // turnover discards the very rows its answer would be addressed by), and
       // a timeout reported for a request the client itself gave up on is a
       // banner nothing on screen explains.
-      _state.tabs[terminalId]?.history.noteRequestFailed(
-        "The agent didn't answer this scrollback request.",
-        requestId: requestId,
-      );
-    });
+        _state.tabs[terminalId]?.history.noteRequestFailed(
+          "The agent didn't answer this scrollback request.",
+          requestId: requestId,
+        );
+      });
+    }
+
     final message = _stampCheckout(
       createAbMessage('terminal:history:request', {
         'terminalId': terminalId,
@@ -1283,11 +1331,25 @@ class TerminalService {
     final handle = _frameAttachment.containsKey(terminalId)
         ? _attachmentHandles[terminalId]
         : null;
-    if (handle != null && handle.isStream) {
-      unawaited(handle.send(message));
-    } else {
-      session.sendForCheckout(checkoutId, message);
-    }
+    detached('TerminalService', 'request scrollback page', () async {
+      final bool accepted;
+      if (handle != null && handle.isStream) {
+        accepted = await handle
+            .send(message)
+            .then((_) => true, onError: (Object _) => false);
+      } else {
+        accepted =
+            await session.trySendForCheckout(checkoutId, message) ==
+            SendOutcome.accepted;
+      }
+      if (_disposed || _latestHistoryRequest[terminalId] != requestId) return;
+      if (accepted) {
+        armDeadline();
+      } else {
+        // Never left: no copy, the next attach asks again.
+        _state.tabs[terminalId]?.history.cancelRequest();
+      }
+    });
     return true;
   }
 
@@ -1742,8 +1804,7 @@ class TerminalService {
     // A checkout that was merely slow is not a broken one. The deadline fired
     // before the frame arrived; the frame arriving is the answer.
     _checkoutAttachFailed = false;
-    _checkoutAttachDeadline?.cancel();
-    _checkoutAttachDeadline = null;
+    _cancelCheckoutAttachDeadline();
     // Services list is now mirrored into ProjectStatus by ProjectStatusNotifier;
     // consumers read it from projectStatusProvider.
     final newTabs = <String, TerminalTab>{};
@@ -2236,10 +2297,6 @@ class TerminalService {
       _clearPendingSubscribe(terminalId);
       _pendingTerminalIds.add(terminalId);
       _pendingTerminalTimers.remove(terminalId)?.cancel();
-      _pendingTerminalTimers[terminalId] = Timer(
-        terminalStartTimeout,
-        () => _expirePendingTerminal(terminalId),
-      );
       final tabs = Map<String, TerminalTab>.from(_state.tabs);
       tabs[terminalId] = tab.copyWith(
         sessionState: TerminalSessionState.starting,
@@ -2247,16 +2304,33 @@ class TerminalService {
       );
       _setState(_state.copyWith(tabs: tabs));
     }
-    _send(
-      createAbMessage('terminal:start', {
-        'terminalId': terminalId,
-        'name': ?name,
-        'command': ?command,
-        'args': ?args,
-        'cwd': ?cwd,
-        'env': ?env,
-      }),
-    );
+    detached('TerminalService', 'start terminal', () async {
+      final outcome = await session.trySendForCheckout(
+        checkoutId,
+        createAbMessage('terminal:start', {
+          'terminalId': terminalId,
+          'name': ?name,
+          'command': ?command,
+          'args': ?args,
+          'cwd': ?cwd,
+          'env': ?env,
+        }),
+      );
+      if (_disposed) return;
+      // A start that never left is known failed at once; waiting out the
+      // bound would leave the optimistic "starting" tab lying for 15 s.
+      if (outcome != SendOutcome.accepted) {
+        _expirePendingTerminal(terminalId);
+        return;
+      }
+      // Armed from acceptance, and only for a start still awaiting its reply.
+      if (!_pendingTerminalIds.contains(terminalId)) return;
+      _pendingTerminalTimers.remove(terminalId)?.cancel();
+      _pendingTerminalTimers[terminalId] = Timer(
+        terminalStartTimeout,
+        () => _expirePendingTerminal(terminalId),
+      );
+    });
   }
 
   /// Adds a user-created shell to local state before asking the agent to start
@@ -2401,42 +2475,71 @@ class TerminalService {
     // session-down clears the spinner instead of stranding it.
     _branchesLatch?.settle();
     final latch = _branchesLatch = ReplyLatch();
-    _send(
-      createAbMessage('git:list-branches', {'projectId': _state.projectId}),
-    );
-    unawaited(
-      latch.done.timeout(gitActionTimeout).catchError((_) {
-        if (_disposed || _branchesLatch != latch) return;
-        _branchesLatch = null;
-        // Surface the drop, symmetric with checkoutBranch's timeout: an empty
-        // gitBranches with the spinner cleared is indistinguishable from a repo
-        // that genuinely has no branches, so a lost reply would read as success.
-        _setState(_state.copyWith(gitBranchesLoading: false));
-        _emitGitError(
-          'Loading branches timed out — no response from the agent',
-        );
-      }),
-    );
+    detached('TerminalService', 'list branches', () async {
+      final result = await RemoteCall(session).latched(
+        message: createAbMessage('git:list-branches', {
+          'projectId': _state.projectId,
+        }),
+        done: latch.done,
+        deadline: gitActionTimeout,
+        checkoutId: checkoutId,
+      );
+      if (_disposed || _branchesLatch != latch) return;
+      if (result is RemoteConfirmed<void>) return;
+      _branchesLatch = null;
+      // Surface the drop: an empty gitBranches with the spinner cleared is
+      // indistinguishable from a repo that genuinely has no branches, so a
+      // lost reply would read as success.
+      _setState(_state.copyWith(gitBranchesLoading: false));
+      _emitGitError(
+        _gitFailureCopy(
+          result,
+          timedOut: 'Loading branches timed out — no response from the agent',
+          lost: NotConnectedException().toString(),
+        ),
+      );
+    });
   }
+
+  String _gitFailureCopy(
+    RemoteResult<void> result, {
+    required String timedOut,
+    required String lost,
+  }) => switch (result) {
+    RemoteNotSent<void>() => NotConnectedException().toString(),
+    RemoteNoAnswer<void>() => timedOut,
+    RemoteLostAfterSend<void>() => lost,
+    RemoteRefused<void>(:final error) => '$error',
+    RemoteConfirmed<void>() => '',
+  };
 
   void checkoutBranch(String branch) {
     _setState(_state.copyWith(gitBranchesLoading: true));
     _checkoutLatch?.settle();
     final latch = _checkoutLatch = ReplyLatch();
-    _send(
-      createAbMessage('git:checkout', {
-        'projectId': _state.projectId,
-        'branch': branch,
-      }),
-    );
-    unawaited(
-      latch.done.timeout(gitActionTimeout).catchError((_) {
-        if (_disposed || _checkoutLatch != latch) return;
-        _checkoutLatch = null;
-        _setState(_state.copyWith(gitBranchesLoading: false));
-        _emitGitError('Checkout timed out — no response from the agent');
-      }),
-    );
+    detached('TerminalService', 'checkout branch', () async {
+      final result = await RemoteCall(session).latched(
+        message: createAbMessage('git:checkout', {
+          'projectId': _state.projectId,
+          'branch': branch,
+        }),
+        done: latch.done,
+        deadline: gitActionTimeout,
+        checkoutId: checkoutId,
+        connectWait: kUserActionConnectWait,
+      );
+      if (_disposed || _checkoutLatch != latch) return;
+      if (result is RemoteConfirmed<void>) return;
+      _checkoutLatch = null;
+      _setState(_state.copyWith(gitBranchesLoading: false));
+      _emitGitError(
+        _gitFailureCopy(
+          result,
+          timedOut: 'Checkout timed out — no response from the agent',
+          lost: 'The connection dropped. The checkout may not have finished.',
+        ),
+      );
+    });
   }
 
   void _handleGitBranches(GitBranchesMessage msg) {
@@ -2505,6 +2608,10 @@ class TerminalService {
     session.unhydrateCheckout(checkoutId, _frameHydratorKey);
     await _resumeSub?.cancel();
     _resumeSub = null;
+    await _upSub?.cancel();
+    _upSub = null;
+    await _downSub?.cancel();
+    _downSub = null;
     // Resolve any in-flight git action cleanly so its tier-2 timeout timer is
     // cancelled instead of outliving the service.
     _branchesLatch?.settle();
@@ -2544,6 +2651,7 @@ class TerminalService {
       timer.cancel();
     }
     _historyRequestDeadlines.clear();
+    _latestHistoryRequest.clear();
     _checkoutAttachDeadline?.cancel();
     _checkoutAttachDeadline = null;
     _resizeTimers.clear();

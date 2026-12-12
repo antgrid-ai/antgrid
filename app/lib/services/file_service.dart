@@ -16,6 +16,7 @@ import '../util/ab_log.dart';
 import '../util/detached.dart';
 import 'operational_notice.dart';
 import 'pending_reply.dart';
+import 'remote_call.dart';
 import 'reply_latch.dart';
 
 /// Raised on a [FileService.find] call's Future when a later call supersedes
@@ -51,6 +52,7 @@ class FileService {
   StreamSubscription<InboundFrame>? _heavySub;
   StreamSubscription<InboundFrame>? _statusSub;
   StreamSubscription<void>? _resumeSub;
+  StreamSubscription<bool>? _upSub;
   int _snapshotSeq = -1;
 
   /// The establishment [_snapshotSeq] was issued under — see [_claimableSeq].
@@ -219,6 +221,7 @@ class FileService {
   }) : _state = FileTreeState(projectId: session.projectId) {
     _heavySub = session.checkoutHeavyStream(checkoutId).listen(_onHeavyFrame);
     _statusSub = session.checkoutStatusStream(checkoutId).listen(_onStatusFrame);
+    _upSub = session.upChanges.listen((_) => _resendReadsAwaitingUp());
     // The bridge caches `git:sync-state` for replay, but only a checkout whose
     // bundle existed at connect time receives that replay — an isolated
     // session's does not. Asking also re-fires on every reconnect, which is
@@ -1569,24 +1572,22 @@ class FileService {
     String rawPath, {
     String? terminalId,
     String? base,
-  }) {
+  }) async {
     final requestId = const Uuid().v4();
-    final pending = session.newPending<FileResolvePathResultMessage>(
-      timeout: const Duration(seconds: 8),
-      onAbandon: () => _pendingResolves.remove(requestId),
-    );
-    _pendingResolves[requestId] = pending;
-    session.sendForCheckout(
-      checkoutId,
-      createAbMessage('file:resolve-path', {
+    final result = await RemoteCall(session).message<FileResolvePathResultMessage>(
+      message: createAbMessage('file:resolve-path', {
         'projectId': projectId,
         'requestId': requestId,
         'path': rawPath,
         'terminalId': ?terminalId,
         'base': ?base,
       }),
+      register: (reply) => _pendingResolves[requestId] = reply,
+      deadline: const Duration(seconds: 8),
+      checkoutId: checkoutId,
+      onAbandon: () => _pendingResolves.remove(requestId),
     );
-    return pending.future;
+    return result.valueOrThrow();
   }
 
   /// Debounced `file:find` — the search engine behind @-mentions and the
@@ -1622,38 +1623,32 @@ class FileService {
     _activeFindCompleter = completer;
     _findDebounceTimer = Timer(findDebounce, () {
       if (_disposed || _activeFindRequestId != requestId) return;
-      final pending = session.newPending<FileFindResultMessage>(
-        timeout: const Duration(seconds: 8),
-        onAbandon: () => _pendingFinds.remove(requestId),
-      );
-      _pendingFinds[requestId] = pending;
-      session.sendForCheckout(
-        checkoutId,
-        createAbMessage('file:find', {
-          'projectId': projectId,
-          'requestId': requestId,
-          'query': query,
-          'includeIgnored': includeIgnored,
-          'kinds': kinds,
-          'limit': limit,
-        }),
-      );
-      pending.future.then(
-        (msg) {
-          if (_activeFindRequestId == requestId) {
-            _activeFindRequestId = null;
-            _activeFindCompleter = null;
-          }
-          if (!completer.isCompleted) completer.complete(msg);
-        },
-        onError: (Object error, StackTrace stack) {
-          if (_activeFindRequestId == requestId) {
-            _activeFindRequestId = null;
-            _activeFindCompleter = null;
-          }
-          if (!completer.isCompleted) completer.completeError(error, stack);
-        },
-      );
+      detached('FileService', 'file:find', () async {
+        final result = await RemoteCall(session).message<FileFindResultMessage>(
+          message: createAbMessage('file:find', {
+            'projectId': projectId,
+            'requestId': requestId,
+            'query': query,
+            'includeIgnored': includeIgnored,
+            'kinds': kinds,
+            'limit': limit,
+          }),
+          register: (reply) => _pendingFinds[requestId] = reply,
+          deadline: const Duration(seconds: 8),
+          checkoutId: checkoutId,
+          onAbandon: () => _pendingFinds.remove(requestId),
+        );
+        if (_activeFindRequestId == requestId) {
+          _activeFindRequestId = null;
+          _activeFindCompleter = null;
+        }
+        if (completer.isCompleted) return;
+        try {
+          completer.complete(result.valueOrThrow());
+        } catch (error, stack) {
+          completer.completeError(error, stack);
+        }
+      });
     });
     return completer.future;
   }
@@ -1842,10 +1837,13 @@ class FileService {
   /// Resolves true only once the bridge reports the commit landed; a refusal,
   /// timeout, superseded send or dispose resolves false. Callers key the
   /// message box off this so a hook rejection doesn't eat the message.
-  Future<bool> commit(String message) {
+  ///
+  /// [requestId] lets a caller repeating an attempt whose outcome was unknown
+  /// reuse the first one, which the bridge answers from what it stored.
+  Future<bool> commit(String message, {String? requestId}) {
     if (_state.git.committing) return Future.value(false);
     _setState(_state.copyWith(git: _state.git.copyWith(committing: true)));
-    return _sendCommit(message);
+    return _sendCommit(message, requestId: requestId);
   }
 
   /// Stage exactly [paths], wait for the bridge to finish `git add`, then
@@ -1854,18 +1852,40 @@ class FileService {
   ///
   /// Resolves like [commit]; a failed or timed-out stage resolves false
   /// without sending a commit.
-  Future<bool> commitPaths(List<String> paths, String message) async {
+  Future<bool> commitPaths(
+    List<String> paths,
+    String message, {
+    String? requestId,
+  }) async {
     if (_state.git.committing) return false;
     // Before anything is sent, so the UI busies at once.
     _setState(_state.copyWith(git: _state.git.copyWith(committing: true)));
     final pending = (files: paths.toSet(), done: Completer<bool>());
     _pendingStage = pending;
-    stageFiles(paths);
     var staged = false;
     try {
-      staged = await pending.done.future.timeout(gitSyncTimeout);
-    } on TimeoutException {
-      if (!_disposed) _emitOpFeedback('Staging timed out', failed: true);
+      final result = await RemoteCall(session).latched(
+        message: createAbMessage('git:stage', {
+          'projectId': projectId,
+          'files': paths,
+        }),
+        done: pending.done.future.then<void>((_) {}),
+        deadline: gitSyncTimeout,
+        checkoutId: checkoutId,
+        connectWait: kUserActionConnectWait,
+      );
+      if (result is RemoteConfirmed<void>) {
+        staged = await pending.done.future;
+      } else {
+        _emitOpFeedback(
+          _unconfirmedCopy(
+            result,
+            op: 'the staging',
+            timedOut: 'Staging timed out',
+          ),
+          failed: true,
+        );
+      }
     } finally {
       if (identical(_pendingStage, pending)) _pendingStage = null;
     }
@@ -1875,35 +1895,56 @@ class FileService {
       }
       return false;
     }
-    return _sendCommit(message);
+    return _sendCommit(message, requestId: requestId);
   }
 
+  /// What to tell the user about a mutation the machine did not confirm. A
+  /// refusal has no reply of its own on these verbs, so it reads as a timeout.
+  String _unconfirmedCopy(
+    RemoteResult<void> result, {
+    required String op,
+    required String timedOut,
+  }) => switch (result) {
+    RemoteNotSent<void>() => "Not sent — the machine isn't connected.",
+    RemoteLostAfterSend<void>() =>
+      'Connection dropped before the machine confirmed $op.',
+    _ => timedOut,
+  };
+
   /// Sends the commit; assumes `committing` is already set.
-  Future<bool> _sendCommit(String message) {
+  Future<bool> _sendCommit(String message, {String? requestId}) {
     // A send dropped in a keyless relay window replies never, which would leave
     // the button spinning for the life of the session.
     _settleCommit(committed: false);
     final latch = _commitLatch = ReplyLatch();
     final outcome = _commitOutcome = Completer<bool>();
-    final requestId = _commitRequestId = const Uuid().v4();
-    session.sendForCheckout(
-      checkoutId,
-      createAbMessage('git:commit', {
-        'projectId': projectId,
-        'message': message,
-        'requestId': requestId,
-      }),
-    );
-    unawaited(
-      latch.done.timeout(gitSyncTimeout).catchError((_) {
-        if (_disposed || _commitLatch != latch) return;
-        _settleCommit(committed: false);
-        _setState(
-          _state.copyWith(git: _state.git.copyWith(committing: false)),
-        );
-        _emitOpFeedback('Commit timed out', failed: true);
-      }),
-    );
+    final id = _commitRequestId = requestId ?? const Uuid().v4();
+    detached('FileService', 'git:commit', () async {
+      final result = await RemoteCall(session).latched(
+        message: createAbMessage('git:commit', {
+          'projectId': projectId,
+          'message': message,
+          'requestId': id,
+        }),
+        done: latch.done,
+        deadline: gitSyncTimeout,
+        checkoutId: checkoutId,
+        connectWait: kUserActionConnectWait,
+      );
+      if (_disposed || _commitLatch != latch || result is RemoteConfirmed) {
+        return;
+      }
+      _settleCommit(committed: false);
+      _setState(_state.copyWith(git: _state.git.copyWith(committing: false)));
+      _emitOpFeedback(
+        _unconfirmedCopy(
+          result,
+          op: 'the commit',
+          timedOut: 'Commit timed out',
+        ),
+        failed: true,
+      );
+    });
     return outcome.future;
   }
 
@@ -1973,20 +2014,31 @@ class FileService {
     // the session.
     _syncLatch?.settle();
     final latch = _syncLatch = ReplyLatch();
-    session.sendForCheckout(
-      checkoutId,
-      createAbMessage('git:sync', {'projectId': projectId, 'op': op.name}),
-    );
-    unawaited(
-      latch.done.timeout(gitSyncTimeout).catchError((_) {
-        if (_disposed || _syncLatch != latch) return;
-        _syncLatch = null;
-        _setState(
-          _state.copyWith(git: _state.git.copyWith(clearSyncing: true)),
-        );
-        _emitOpFeedback('${op.label} timed out', failed: true);
-      }),
-    );
+    detached('FileService', 'git:sync', () async {
+      final result = await RemoteCall(session).latched(
+        message: createAbMessage('git:sync', {
+          'projectId': projectId,
+          'op': op.name,
+        }),
+        done: latch.done,
+        deadline: gitSyncTimeout,
+        checkoutId: checkoutId,
+        connectWait: kUserActionConnectWait,
+      );
+      if (_disposed || _syncLatch != latch || result is RemoteConfirmed) {
+        return;
+      }
+      _syncLatch = null;
+      _setState(_state.copyWith(git: _state.git.copyWith(clearSyncing: true)));
+      _emitOpFeedback(
+        _unconfirmedCopy(
+          result,
+          op: 'the ${op.name}',
+          timedOut: '${op.label} timed out',
+        ),
+        failed: true,
+      );
+    });
   }
 
   /// Re-read how the branch stands against its upstream.
@@ -2011,6 +2063,7 @@ class FileService {
 
   void requestDiff(String path) {
     _inflightDiff = (path: path, sha: null);
+    _diffAwaitingUp = false;
     _setState(
       _state.copyWith(
         git: _state.git.copyWith(
@@ -2028,23 +2081,92 @@ class FileService {
     // timeout.
     _diffLatch?.settle();
     final latch = _diffLatch = ReplyLatch();
-    session.sendForCheckout(
-      checkoutId,
+    _readRequest(
+      'git:diff',
       createAbMessage('git:diff', {'projectId': projectId, 'path': path}),
-    );
-    unawaited(
-      latch.done.timeout(gitActionTimeout).catchError((
-        _,
-      ) {
-        if (_disposed || _diffLatch != latch || _state.git.diffPath != path) {
+      latch,
+      (result) {
+        if (_diffLatch != latch || _state.git.diffPath != path) return;
+        _diffLatch = null;
+        if (_awaitsConnection(result)) {
+          _diffAwaitingUp = true;
           return;
         }
-        _diffLatch = null;
         _setState(
           _state.copyWith(git: _state.git.copyWith(diffLoading: false)),
         );
-      }),
+      },
     );
+  }
+
+  /// Sends a view read and reports to [onUnanswered] when it ends without its
+  /// reply. A view read never waits for the connection: one that could not
+  /// reach the machine while it is away keeps its pane loading and is re-sent
+  /// from [_resendReadsAwaitingUp].
+  void _readRequest(
+    String what,
+    Map<String, dynamic> message,
+    ReplyLatch latch,
+    void Function(RemoteResult<void> result) onUnanswered,
+  ) {
+    detached('FileService', what, () async {
+      final result = await RemoteCall(session).latched(
+        message: message,
+        done: latch.done,
+        deadline: gitActionTimeout,
+        checkoutId: checkoutId,
+      );
+      if (_disposed || result is RemoteConfirmed) return;
+      onUnanswered(result);
+    });
+  }
+
+  /// Whether an unanswered read should wait for the machine rather than fail.
+  /// Only while the session is down: a read that failed with the session up
+  /// gets no up edge to re-send it, so it must fail like a timeout or its pane
+  /// would load forever.
+  bool _awaitsConnection(RemoteResult<void> result) =>
+      (result is RemoteNotSent<void> || result is RemoteLostAfterSend<void>) &&
+      !session.isUp;
+
+  /// Reads that [_awaitsConnection] parked. Nothing else asks again for
+  /// history or a commit's files (history is claimed once per service), and
+  /// clearing their spinners instead would show "No commits yet" or "No file
+  /// changes" for data that was never read.
+  bool _diffAwaitingUp = false;
+  int? _historyLimitAwaitingUp;
+  final Set<String> _commitFilesAwaitingUp = {};
+
+  void _resendReadsAwaitingUp() {
+    if (_disposed || !session.isUp) return;
+    // A stream reset re-sends the diff first, through
+    // [reissueAfterStreamReset], which clears the flag; this covers the
+    // transports and first connects that never report a reset.
+    final diff = _inflightDiff;
+    if (_diffAwaitingUp &&
+        diff != null &&
+        _state.git.diffPath == diff.path &&
+        _state.git.diffCommitSha == diff.sha) {
+      final sha = diff.sha;
+      if (sha == null) {
+        requestDiff(diff.path);
+      } else {
+        requestCommitDiff(sha, diff.path);
+      }
+    }
+    _diffAwaitingUp = false;
+    final historyLimit = _historyLimitAwaitingUp;
+    if (historyLimit != null) loadHistory(limit: historyLimit);
+    final shas = _commitFilesAwaitingUp.toList();
+    _commitFilesAwaitingUp.clear();
+    for (final sha in shas) {
+      final history = _state.git.history;
+      if (history.expandedShas.contains(sha) &&
+          history.filesLoadingShas.contains(sha) &&
+          !_commitFilesLatches.containsKey(sha)) {
+        _requestCommitFiles(sha);
+      }
+    }
   }
 
   /// Commits fetched per `git:log` page — the History tab's scroll-triggered
@@ -2080,6 +2202,7 @@ class FileService {
 
   /// loaded before. Called once when the tab is first shown.
   void loadHistory({int limit = historyPageSize}) {
+    _historyLimitAwaitingUp = null;
     _historyLatch?.settle();
     final latch = _historyLatch = ReplyLatch();
     // Keeps whatever is already loaded on screen. `_handleGitLogResult`
@@ -2154,26 +2277,51 @@ class FileService {
     int limit = historyPageSize,
   }) {
     _pendingLogSkip = skip;
-    session.sendForCheckout(
-      checkoutId,
+    _readRequest(
+      'git:log',
       createAbMessage('git:log', {
         'projectId': projectId,
         'skip': skip,
         'limit': limit,
       }),
-    );
-    unawaited(
-      latch.done.timeout(gitActionTimeout).catchError((
-        _,
-      ) {
-        if (_disposed || _historyLatch != latch) return;
+      latch,
+      (result) {
+        if (_historyLatch != latch) return;
         _historyLatch = null;
         _pendingLogSkip = null;
+        final history = _state.git.history;
+        if (_awaitsConnection(result) && skip == 0) {
+          // The reload goes deep enough to cover a head move it absorbed.
+          var owed = limit;
+          if (_headReloadOwed) {
+            _headReloadOwed = false;
+            owed = max(
+              owed,
+              min(max(historyPageSize, history.commits.length), _maxLogPage),
+            );
+          }
+          _historyLimitAwaitingUp = owed;
+          return;
+        }
+        // A later page is asked for again by the next scroll.
+        if (_awaitsConnection(result)) {
+          _setState(
+            _state.copyWith(
+              git: _state.git.copyWith(
+                history: history.copyWith(
+                  loadingMore: false,
+                  initialLoad: false,
+                ),
+              ),
+            ),
+          );
+          return;
+        }
         if (_payOwedHeadReload()) return;
         _setState(
           _state.copyWith(
             git: _state.git.copyWith(
-              history: _state.git.history.copyWith(
+              history: history.copyWith(
                 loadingMore: false,
                 initialLoad: false,
                 error: 'Loading history timed out — no response from the agent',
@@ -2181,7 +2329,7 @@ class FileService {
             ),
           ),
         );
-      }),
+      },
     );
   }
 
@@ -2229,18 +2377,20 @@ class FileService {
       ),
     );
     _commitFilesLatches.remove(sha)?.settle();
+    _commitFilesAwaitingUp.remove(sha);
     final latch = ReplyLatch();
     _commitFilesLatches[sha] = latch;
-    session.sendForCheckout(
-      checkoutId,
+    _readRequest(
+      'git:commit-files',
       createAbMessage('git:commit-files', {'projectId': projectId, 'sha': sha}),
-    );
-    unawaited(
-      latch.done.timeout(gitActionTimeout).catchError((
-        _,
-      ) {
-        if (_disposed || _commitFilesLatches[sha] != latch) return;
+      latch,
+      (result) {
+        if (_commitFilesLatches[sha] != latch) return;
         _commitFilesLatches.remove(sha);
+        if (_awaitsConnection(result)) {
+          _commitFilesAwaitingUp.add(sha);
+          return;
+        }
         final stillLoading = Set<String>.from(
           _state.git.history.filesLoadingShas,
         )..remove(sha);
@@ -2257,7 +2407,7 @@ class FileService {
             ),
           ),
         );
-      }),
+      },
     );
   }
 
@@ -2302,6 +2452,7 @@ class FileService {
   /// [GitPaneState.diffCommitSha].
   void requestCommitDiff(String sha, String path) {
     _inflightDiff = (path: path, sha: sha);
+    _diffAwaitingUp = false;
     _setState(
       _state.copyWith(
         git: _state.git.copyWith(
@@ -2313,29 +2464,29 @@ class FileService {
     );
     _diffLatch?.settle();
     final latch = _diffLatch = ReplyLatch();
-    session.sendForCheckout(
-      checkoutId,
+    _readRequest(
+      'git:commit-diff',
       createAbMessage('git:commit-diff', {
         'projectId': projectId,
         'sha': sha,
         'path': path,
       }),
-    );
-    unawaited(
-      latch.done.timeout(gitActionTimeout).catchError((
-        _,
-      ) {
-        if (_disposed ||
-            _diffLatch != latch ||
+      latch,
+      (result) {
+        if (_diffLatch != latch ||
             _state.git.diffPath != path ||
             _state.git.diffCommitSha != sha) {
           return;
         }
         _diffLatch = null;
+        if (_awaitsConnection(result)) {
+          _diffAwaitingUp = true;
+          return;
+        }
         _setState(
           _state.copyWith(git: _state.git.copyWith(diffLoading: false)),
         );
-      }),
+      },
     );
   }
 
@@ -2414,6 +2565,8 @@ class FileService {
     _statusSub = null;
     await _resumeSub?.cancel();
     _resumeSub = null;
+    await _upSub?.cancel();
+    _upSub = null;
     await _gitOpFeedbackController.close();
     await _stateController.close();
   }

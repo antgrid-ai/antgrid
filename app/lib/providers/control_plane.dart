@@ -1,4 +1,7 @@
-import 'package:antgrid_relay_client/antgrid_relay_client.dart' show AgentTransport;
+import 'dart:async';
+
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show AgentTransport, RpcFailureKind;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 
@@ -245,7 +248,7 @@ Future<void> refreshControlPlanes(
 /// the client's `peerPresence`; this only covers the alive-socket-silent-agent
 /// window before the relay's dead-detection closes it.
 Future<void> _probeAndReconcile(ControlPlaneClient client) async {
-  if (!await client.refresh()) client.clearAdvert();
+  if (await client.refresh() == RpcFailureKind.noAnswer) client.clearAdvert();
 }
 
 /// Invalidates the full per-machine control-plane provider chain
@@ -275,18 +278,62 @@ const _kRefreshDialWait = Duration(seconds: 8);
 const kMachineRequestDialWait = Duration(seconds: 20);
 
 /// Null when the machine is not connected within [kMachineRequestDialWait],
-/// whatever the dial's failure.
+/// whatever the dial's failure, or at once when the machine is blocked and no
+/// wait could end well. One cap covers both the dial and the wait for the
+/// resolved client's transport to establish.
 Future<ControlPlaneClient?> connectedControlPlaneClient(
   ProviderContainer container,
   String uuid,
 ) async {
+  final done = Completer<ControlPlaneClient?>();
+  void finish(ControlPlaneClient? client) {
+    if (!done.isCompleted) done.complete(client);
+  }
+
+  final timer = Timer(kMachineRequestDialWait, () => finish(null));
+  StreamSubscription<SupervisorStatus?>? statusSub;
+  void watchStatus() {
+    if (statusSub != null || done.isCompleted) return;
+    Stream<SupervisorStatus?>? status;
+    try {
+      status = container
+          .read(relayConnectionManagerProvider)
+          .peek(uuid)
+          ?.statusStream;
+    } catch (_) {
+      // No manager to watch: the cap alone bounds the wait.
+    }
+    statusSub = status?.listen((s) {
+      if (s is Blocked) finish(null);
+    });
+  }
+
   try {
-    final client = await container
-        .read(controlPlaneClientForProvider(uuid).future)
-        .timeout(kMachineRequestDialWait);
-    return client != null && client.transport.isEstablished ? client : null;
+    // Kicked before the connection is peeked: resolving the client is what
+    // creates the machine's connection.
+    final dial = container.read(controlPlaneClientForProvider(uuid).future);
+    watchStatus();
+    unawaited(() async {
+      try {
+        final client = await dial;
+        if (client == null) return finish(null);
+        if (!client.transport.isEstablished) {
+          // A first dial creates the connection several awaits in, after the
+          // peek above found nothing to watch.
+          watchStatus();
+          await client.transport.whenEstablished();
+        }
+        finish(client);
+      } catch (_) {
+        finish(null);
+      }
+    }());
+    return await done.future;
   } catch (_) {
     return null;
+  } finally {
+    timer.cancel();
+    await statusSub?.cancel();
   }
 }
 
@@ -323,8 +370,9 @@ Future<void> retryMachineControlPlane(RefreshRef ref, String uuid) async {
         .read(controlPlaneClientForProvider(uuid).future)
         .timeout(_kRefreshDialWait);
     if (client != null) {
-      if (await client.refresh()) return;
-      client.clearAdvert();
+      final failure = await client.refresh();
+      if (failure == null) return;
+      if (failure == RpcFailureKind.noAnswer) client.clearAdvert();
       // A client can outlive its session: with no session under it the probe
       // can only ever fail, and returning here would leave a stalled ladder
       // exactly as the gesture found it.

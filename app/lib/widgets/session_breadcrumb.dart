@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -16,11 +14,12 @@ import '../providers/providers.dart';
 import '../providers/recent_sessions.dart';
 import '../providers/session_setup.dart';
 import '../providers/sessions.dart';
-import '../services/pending_reply.dart' show SessionDownException;
+import '../providers/app_toaster.dart';
 import '../util/ab_log.dart';
 import '../util/detached.dart';
 import 'carbon_session_badges.dart';
 import 'carbon_session_rename_dialog.dart';
+import 'session_action_notice.dart';
 import 'yielding_pair.dart';
 
 /// The agent name / session breadcrumb, with git branch pill.
@@ -282,6 +281,11 @@ class _EditableSessionLeafState extends ConsumerState<EditableSessionLeaf> {
     // focus switch behind an open dialog must not retarget it at another agent.
     final container = ref.container;
     final entryId = container.read(selectedRegistrationIdProvider);
+    // The host's own toaster when there is one, like every other toast here;
+    // the app-wide one otherwise. Taken before the dialog for the same reason
+    // as the container.
+    final AppToaster toaster =
+        AppToaster.maybeOf(dialogContext) ?? container.read(appToasterProvider);
     final name = await showCarbonSessionRename(dialogContext, session.name);
     if (name == null || name == session.name) return;
     // The asked-for name goes up the moment the dialog closes and comes down in
@@ -294,7 +298,7 @@ class _EditableSessionLeafState extends ConsumerState<EditableSessionLeaf> {
     // the dialog — it just has nowhere to show a pulse.
     if (mounted) setState(() => _pendingName = name);
     try {
-      await _commit(container, entryId, id, name);
+      await _commit(container, entryId, id, name, toaster);
     } finally {
       if (mounted) setState(() => _pendingName = null);
     }
@@ -305,12 +309,14 @@ class _EditableSessionLeafState extends ConsumerState<EditableSessionLeaf> {
     String? entryId,
     String id,
     String name,
+    AppToaster toaster,
   ) async {
     // Resolved AFTER the dialog, and WARMED: the project can transiently
     // re-resolve while the dialog is open (transport reconnect, auth cascade),
     // which makes `sessionsServiceProvider` throw and the synchronous
     // `focusedServiceOrNull` answer null — dropping a rename the user already
     // confirmed. Warming waits that window out instead.
+    final machine = sessionActionMachineName(container, entryId);
     final svc = entryId == null
         ? null
         : await warmServiceFor(container, entryId, (s) => s.sessionsService);
@@ -336,13 +342,14 @@ class _EditableSessionLeafState extends ConsumerState<EditableSessionLeaf> {
       report("couldn't reach this project. Try again in a moment.");
       return;
     }
-    try {
-      await svc.rename(id, name);
-    } on TimeoutException {
-      report("the agent didn't answer. Check the connection and try again.");
-    } on SessionDownException catch (e) {
-      report(e.toString());
-    }
+    await runSessionAction(
+      toaster,
+      machine: machine,
+      unknownMessage:
+          "Couldn't confirm the rename — the agent didn't answer. It may "
+          'still go through.',
+      run: (requestId) => svc.rename(id, name, requestId: requestId),
+    );
   }
 
   @override

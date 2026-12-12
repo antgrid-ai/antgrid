@@ -20,6 +20,8 @@ import '../navigation/nav_location.dart';
 import '../providers/demo_mode.dart';
 import '../providers/memory.dart';
 import '../providers/memory_surface.dart';
+import '../providers/supervisor_status.dart';
+import '../connection/supervisor_state.dart' show Climbing;
 import '../providers/ui_attention_providers.dart';
 import '../services/memory_service.dart';
 import '../util/detached.dart';
@@ -107,6 +109,14 @@ class MemorySurface extends ConsumerWidget {
     final connected =
         target.machineId == null ||
         ref.watch(machineConnectedProvider(target.machineId));
+    // Climbing, not merely disconnected: a blocked or known-offline machine has
+    // no connection coming that a "Connecting" label could honestly promise.
+    final connecting =
+        !connected &&
+        target.machineId != null &&
+        ref.watch(supervisorStatusProvider(target.machineId!)).value
+            is Climbing &&
+        !ref.watch(machineKnownOfflineProvider(target.machineId!));
     if (view.target == null && isMobilePlatform && target.machineId != null) {
       final pick = ref.watch(machinePickProvider);
       if (pick == null || !machines.containsKey(pick)) {
@@ -152,6 +162,7 @@ class MemorySurface extends ConsumerWidget {
           // The sample is named so its copy never claims to be this device.
           machineName: target.machineId == null && !demo ? null : name,
           connected: connected,
+          connecting: connecting,
           machineSelector: selector,
           initialProjectId: view.projectId,
           onOpenDrawer: onOpenDrawer,
@@ -194,6 +205,7 @@ class MemoryScreen extends ConsumerStatefulWidget {
     required this.target,
     this.machineName,
     this.connected = true,
+    this.connecting = false,
     this.machineSelector,
     this.initialProjectId,
     this.onOpenDrawer,
@@ -203,6 +215,10 @@ class MemoryScreen extends ConsumerStatefulWidget {
   /// Null names the local machine, which keeps the machine-less copy.
   final String? machineName;
   final bool connected;
+
+  /// The machine is being reached right now, which reads as progress rather
+  /// than as a failure.
+  final bool connecting;
   final Widget? machineSelector;
   final String? initialProjectId;
 
@@ -579,11 +595,17 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
   // Subtitle only: with a title the card renders one combined run of text.
   List<Widget> _banners(MemoryStatus? status) {
     final name = widget.machineName;
-    final offline = status != null && !widget.connected && name != null;
-    if (offline) _offlineShown = true;
+    final down = status != null && !widget.connected && name != null;
+    if (down) _offlineShown = true;
     return [
-      if (offline)
-        _notice(CarbonNotification(subtitle: memoryOfflineBannerCopy(name))),
+      if (down)
+        _notice(
+          CarbonNotification(
+            subtitle: widget.connecting
+                ? memoryConnectingBannerCopy(name)
+                : memoryOfflineBannerCopy(name),
+          ),
+        ),
       if (_exporting)
         _notice(
           CarbonNotification(
@@ -638,8 +660,15 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
                             'TRANSPORT',
                             'TRANSPORT_ERROR',
                           }.contains(code));
-                  body = statusAsync.isLoading
-                      ? const Center(child: CarbonLoading())
+                  final waiting = widget.connecting && widget.machineName != null;
+                  body = statusAsync.isLoading || waiting
+                      ? Center(
+                          child: CarbonLoading(
+                            message: waiting
+                                ? 'Connecting to ${widget.machineName}…'
+                                : null,
+                          ),
+                        )
                       : MemoryEmptyState(
                           error: true,
                           title: offline

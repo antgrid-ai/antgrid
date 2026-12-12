@@ -17,17 +17,19 @@ enum LinkPhase { up, connectingMachine, startingProject, blocked, offline }
 /// Whether [registrationId]'s project transport can carry a request. False
 /// while the session is unresolved: nothing can be sent yet either.
 final projectEstablishedProvider = StreamProvider.autoDispose
-    .family<bool, String>((ref, registrationId) async* {
+    .family<bool, String>((ref, registrationId) {
+      // Watched synchronously: an async* body starts only on first listen,
+      // which can come after the provider was disposed (a demo exit), and a
+      // watch on that dead ref throws.
       final transport = ref
           .watch(projectSessionProvider(registrationId))
           .value
           ?.transport;
-      if (transport == null) {
-        yield false;
-        return;
-      }
-      yield transport.isEstablished;
-      yield* transport.establishedChanges;
+      if (transport == null) return Stream<bool>.value(false);
+      return (() async* {
+        yield transport.isEstablished;
+        yield* transport.establishedChanges;
+      })();
     });
 
 final focusedLinkPhaseProvider = Provider.autoDispose<LinkPhase>((ref) {

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show SendOutcome;
 import 'package:uuid/uuid.dart';
 
 import '../analytics/events.dart';
@@ -7,6 +9,7 @@ import '../models/search_models.dart';
 import '../models/ab_message.dart';
 import '../project/inbound_frame.dart';
 import '../project/project_session.dart';
+import '../util/detached.dart';
 import 'idle_action_guard.dart';
 
 /// Per-project file search service.
@@ -21,7 +24,13 @@ class SearchService {
   final String checkoutId;
 
   StreamSubscription<InboundFrame>? _heavySub;
+  StreamSubscription<bool>? _upSub;
   bool _disposed = false;
+
+  /// A query whose send was refused while the machine was away. Its notice
+  /// promises it runs on reconnect, so the next up edge runs it, unless the
+  /// user has searched or cleared since.
+  String? _queryAwaitingUp;
 
   /// Idle-timeout for the in-flight search. A search that neither yields a
   /// result nor a `file:search-done` within this window has stranded (dropped
@@ -46,6 +55,7 @@ class SearchService {
     this.searchIdleTimeout = const Duration(seconds: 12),
   }) {
     _heavySub = session.checkoutHeavyStream(checkoutId).listen(_onHeavy);
+    _upSub = session.upChanges.listen((_) => _runQueryAwaitingUp());
   }
 
   void _setState(SearchState state) {
@@ -67,6 +77,7 @@ class SearchService {
 
   void search(String query) {
     if (_disposed) return;
+    _queryAwaitingUp = null;
     if (query.isEmpty) {
       _cancelCurrent();
       _resultIndex = {};
@@ -75,6 +86,18 @@ class SearchService {
     }
 
     session.analytics?.track(AnalyticsEvents.searchUsed);
+    _start(query);
+  }
+
+  void _runQueryAwaitingUp() {
+    final query = _queryAwaitingUp;
+    if (_disposed || query == null || !session.isUp) return;
+    _queryAwaitingUp = null;
+    if (_state.query != query || _state.isSearching) return;
+    _start(query);
+  }
+
+  void _start(String query) {
     _cancelCurrent();
     _resultIndex = {};
 
@@ -93,32 +116,60 @@ class SearchService {
       ),
     );
 
-    session.sendForCheckout(
-      checkoutId,
-      createAbMessage('file:search', {
-        'projectId': projectId,
-        'query': query,
-        'caseSensitive': _state.caseSensitive,
-        'regex': _state.regex,
-        'wholeWord': _state.wholeWord,
-        'requestId': requestId,
-      }),
-    );
-
-    // Tier-2 streaming action: bound by inactivity, not wall-clock (`timeout:
-    // null` — a large search legitimately streams for a while). If neither a
-    // result nor file:search-done lands within the idle window, settle the
-    // spinner rather than strand it. Guarded on requestId so a superseding
-    // search's timeout can't clear the newer one.
-    final guard = _searchGuard = IdleActionGuard(searchIdleTimeout);
-    unawaited(
-      guard.done.catchError((_) {
-        if (_disposed || _state.currentRequestId != requestId) return;
+    detached('SearchService', 'file:search', () async {
+      final outcome = await session.trySendForCheckout(
+        checkoutId,
+        createAbMessage('file:search', {
+          'projectId': projectId,
+          'query': query,
+          'caseSensitive': _state.caseSensitive,
+          'regex': _state.regex,
+          'wholeWord': _state.wholeWord,
+          'requestId': requestId,
+        }),
+      );
+      // A newer search or a clear can land while the send is pending; its
+      // state is not ours to touch.
+      if (_disposed || _state.currentRequestId != requestId) return;
+      if (outcome != SendOutcome.accepted) {
+        // Refused with the session up (too large, a failed write) there is no
+        // reconnect to run it on, so it reads as any other stalled search.
+        final up = session.isUp;
+        if (!up) _queryAwaitingUp = query;
         _setState(
           _state.copyWith(
             isSearching: false,
             clearCurrentRequestId: true,
-            error: 'Search stalled — no response from the agent',
+            error: up
+                ? 'Search stalled — no response from the agent'
+                : 'Not connected — search will run when the machine reconnects.',
+          ),
+        );
+        return;
+      }
+      _armIdleGuard(requestId);
+    });
+  }
+
+  /// Tier-2 streaming action: bound by inactivity, not wall-clock (a large
+  /// search legitimately streams for a while). Armed only once the send is
+  /// accepted, so time spent unable to send never reads as a stalled agent.
+  /// Guarded on requestId so a superseding search's timeout can't clear the
+  /// newer one.
+  void _armIdleGuard(String requestId) {
+    final guard = _searchGuard = IdleActionGuard(searchIdleTimeout);
+    unawaited(
+      guard.done.catchError((_) {
+        if (_disposed || _state.currentRequestId != requestId) return;
+        // A drop under the search is the reason it went quiet, and "no
+        // response from the agent" would blame the wrong party.
+        final up = session.isUp;
+        _setState(
+          _state.copyWith(
+            isSearching: false,
+            clearCurrentRequestId: true,
+            error: up ? 'Search stalled — no response from the agent' : null,
+            clearError: !up,
           ),
         );
       }),
@@ -220,6 +271,8 @@ class SearchService {
     _disposed = true;
     _searchGuard?.settle();
     _searchGuard = null;
+    await _upSub?.cancel();
+    _upSub = null;
     await _heavySub?.cancel();
     _heavySub = null;
     await _stateController.close();

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/theme_presets.dart';
 import 'package:antgrid/design/app_toast.dart';
+import 'package:antgrid/services/pending_reply.dart' show NotConnectedException;
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:antgrid/widgets/ab_status_helpers.dart';
 import 'package:antgrid/widgets/session_delete_flow.dart';
@@ -21,9 +22,15 @@ class _Deleter {
 
   final List<Object> answers;
   final attempts = <_Attempt>[];
+  final requestIds = <String>[];
 
-  Future<SessionDeleteAck> call({bool? force, bool? deleteBranch}) async {
+  Future<SessionDeleteAck> call({
+    bool? force,
+    bool? deleteBranch,
+    required String requestId,
+  }) async {
     attempts.add((force: force, deleteBranch: deleteBranch));
+    requestIds.add(requestId);
     final answer = answers[attempts.length - 1];
     if (answer is Exception) throw answer;
     return answer as SessionDeleteAck;
@@ -58,6 +65,7 @@ Future<SessionDeleteResult> _run(
   required _Deleter deleter,
   Future<void> Function(WidgetTester tester)? drive,
   void Function(bool inFlight)? onInFlight,
+  void Function()? onRetryDeleted,
   bool sharedWorkspace = false,
 }) async {
   final result = confirmAndDeleteSession(
@@ -66,8 +74,10 @@ Future<SessionDeleteResult> _run(
     checkoutKind: checkoutKind,
     sharedWorkspace: sharedWorkspace,
     sharedBody: 'Shared-surface body.',
+    machine: 'studio',
     delete: deleter.call,
     onInFlight: onInFlight,
+    onRetryDeleted: onRetryDeleted,
   );
   await tester.pumpAndSettle();
   if (drive != null) await drive(tester);
@@ -356,10 +366,93 @@ void main() {
       drive: (t) async => _tap(t, 'Delete'),
     );
     expect(result, SessionDeleteResult.outcomeUnknown);
-    expect(
-      find.text('Connection lost; execution could not be confirmed'),
-      findsOneWidget,
+    expect(find.text(sessionDeleteNoAnswerMessage), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(marks, [true, false]);
+    await _dismissToast(tester);
+  });
+
+  // The bridge replays its answer to a repeated id, so only the same id makes a
+  // Retry safe against a delete that did run.
+  testWidgets('Retry resends the unanswered delete under the same id', (
+    tester,
+  ) async {
+    final ctx = await _pumpHost(tester);
+    final marks = <bool>[];
+    var retriedDeleted = 0;
+    final deleter = _Deleter([
+      SessionDeleteAck.outcomeUnknown,
+      SessionDeleteAck.deleted,
+    ]);
+    await _run(
+      tester,
+      ctx,
+      checkoutKind: 'main',
+      deleter: deleter,
+      onInFlight: marks.add,
+      onRetryDeleted: () => retriedDeleted++,
+      drive: (t) async => _tap(t, 'Delete'),
     );
+    await _tap(tester, 'Retry');
+
+    expect(deleter.requestIds, hasLength(2));
+    expect(deleter.requestIds[1], deleter.requestIds[0]);
+    expect(deleter.attempts[1], deleter.attempts[0]);
+    expect(retriedDeleted, 1);
+    expect(marks, [true, false, true, false]);
+    expect(find.text(sessionDeleteNoAnswerMessage), findsNothing);
+  });
+
+  testWidgets('Retry of the forced attempt keeps its force and branch choice', (
+    tester,
+  ) async {
+    final ctx = await _pumpHost(tester);
+    final deleter = _Deleter([
+      const SessionOperationException('WORKTREE_UNPUSHED', 'unpushed'),
+      SessionDeleteAck.outcomeUnknown,
+      SessionDeleteAck.deleted,
+    ]);
+    await _run(
+      tester,
+      ctx,
+      checkoutKind: 'managed-worktree',
+      deleter: deleter,
+      drive: (t) async {
+        await _tap(t, 'Delete');
+        await t.tap(find.byType(CarbonCheckbox));
+        await t.pumpAndSettle();
+        await _tap(t, 'Force delete');
+      },
+    );
+    await _tap(tester, 'Retry');
+
+    expect(deleter.attempts, [
+      (force: null, deleteBranch: null),
+      (force: true, deleteBranch: true),
+      (force: true, deleteBranch: true),
+    ]);
+    // The forced rung is a different request from the refused one.
+    expect(deleter.requestIds[1], isNot(deleter.requestIds[0]));
+    expect(deleter.requestIds[2], deleter.requestIds[1]);
+  });
+
+  testWidgets('a delete that never left says so and offers no Retry', (
+    tester,
+  ) async {
+    final ctx = await _pumpHost(tester);
+    final marks = <bool>[];
+    final result = await _run(
+      tester,
+      ctx,
+      checkoutKind: 'main',
+      deleter: _Deleter([const NotConnectedException()]),
+      onInFlight: marks.add,
+      drive: (t) async => _tap(t, 'Delete'),
+    );
+    expect(result, SessionDeleteResult.failed);
+    expect(find.text("Not sent — studio isn't connected."), findsOneWidget);
+    expect(find.text('Could not delete the session'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
     expect(marks, [true, false]);
     await _dismissToast(tester);
   });
