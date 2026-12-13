@@ -1,0 +1,238 @@
+import 'dart:async';
+
+import 'package:uuid/uuid.dart';
+
+import '../models/ab_message.dart';
+import '../models/lead_messages.dart';
+import '../models/lead_state.dart';
+import '../project/inbound_frame.dart';
+import '../project/project_session.dart';
+import 'pending_reply.dart';
+
+/// Per attempt: a request is sent once more with the same id before it fails.
+const Duration kLeadRequestTimeout = Duration(seconds: 15);
+
+/// Re-asserts the view lease well inside the bridge's 90 s expiry.
+const Duration kLeadViewRefresh = Duration(seconds: 60);
+
+/// Thrown by [LeadService.request] when no `lead:result` arrives after the retry.
+class LeadRequestTimeout implements Exception {
+  const LeadRequestTimeout();
+
+  @override
+  String toString() => 'The lead did not answer in time.';
+}
+
+/// Marks the first attempt's silence so the retry runs; never escapes the service.
+class _LeadAttemptTimeout implements Exception {
+  const _LeadAttemptTimeout();
+}
+
+/// The `lead:request` action kinds. Hand-mirrored from the bridge's
+/// `LeadActionSchema`; lead_service_test.dart scrapes the TS union and fails on
+/// drift.
+abstract final class LeadActionKind {
+  static const open = 'open';
+  static const close = 'close';
+  static const pauseLead = 'pause_lead';
+  static const resumeLead = 'resume_lead';
+  static const stopAll = 'stop_all';
+  static const restartLead = 'restart_lead';
+  static const setConcurrency = 'set_concurrency';
+  static const say = 'say';
+  static const rebindMessage = 'rebind_message';
+  static const startTask = 'start_task';
+  static const discardDraft = 'discard_draft';
+  static const editDraft = 'edit_draft';
+  static const addGoal = 'add_goal';
+  static const addToTask = 'add_to_task';
+  static const renameTask = 'rename_task';
+  static const moveUp = 'move_up';
+  static const pauseTask = 'pause_task';
+  static const resumeTask = 'resume_task';
+  static const cancelTask = 'cancel_task';
+  static const closeTask = 'close_task';
+  static const closePreview = 'close_preview';
+  static const reopenGoal = 'reopen_goal';
+  static const answerApproval = 'answer_approval';
+  static const answerNeedsYou = 'answer_needs_you';
+  static const dropGoal = 'drop_goal';
+  static const stepIn = 'step_in';
+  static const returnToLead = 'return_to_lead';
+  static const view = 'view';
+  static const getTask = 'get_task';
+  static const getEvidence = 'get_evidence';
+  static const undoSafeguard = 'undo_safeguard';
+  static const resetStore = 'reset_store';
+
+  static const all = <String>{
+    open,
+    close,
+    pauseLead,
+    resumeLead,
+    stopAll,
+    restartLead,
+    setConcurrency,
+    say,
+    rebindMessage,
+    startTask,
+    discardDraft,
+    editDraft,
+    addGoal,
+    addToTask,
+    renameTask,
+    moveUp,
+    pauseTask,
+    resumeTask,
+    cancelTask,
+    closeTask,
+    closePreview,
+    reopenGoal,
+    answerApproval,
+    answerNeedsYou,
+    dropGoal,
+    stepIn,
+    returnToLead,
+    view,
+    getTask,
+    getEvidence,
+    undoSafeguard,
+    resetStore,
+  };
+}
+
+/// One project's Lead: the latest full `lead:state`, one-off notices, and
+/// request/result correlation.
+class LeadService {
+  LeadService.fromSession(this.session) {
+    _sub = session.statusStream.listen(_onStatus);
+  }
+
+  final ProjectSession session;
+  late final StreamSubscription<InboundFrame> _sub;
+
+  final _stateCtrl = StreamController<LeadStateModel>.broadcast();
+  final _noticeCtrl = StreamController<LeadNotice>.broadcast();
+  final Map<String, PendingReply<LeadResultMessage>> _pending = {};
+  LeadStateModel? _state;
+  bool _viewVisible = false;
+  Timer? _viewTimer;
+  bool _disposed = false;
+
+  LeadStateModel? get currentState => _state;
+
+  /// Each event is a full replacement of the last.
+  Stream<LeadStateModel> get stateStream => _stateCtrl.stream;
+
+  /// Never replayed: a notice is a moment, not state.
+  Stream<LeadNotice> get noticeStream => _noticeCtrl.stream;
+
+  bool get viewVisible => _viewVisible;
+
+  void _onStatus(InboundFrame f) {
+    if (_disposed) return;
+    switch (f.parsed) {
+      case LeadStateMessage m:
+        _state = m.state;
+        _stateCtrl.add(m.state);
+      case LeadNoticeMessage m:
+        _noticeCtrl.add(m.notice);
+      case LeadResultMessage m:
+        // An unknown id is a late reply to a call that already failed.
+        _pending.remove(m.requestId)?.complete(m);
+      default:
+        break;
+    }
+  }
+
+  PendingReply<LeadResultMessage> _register(
+    String requestId,
+    Object Function() timeoutError,
+  ) {
+    late final PendingReply<LeadResultMessage> pending;
+    pending = session.newPending<LeadResultMessage>(
+      timeout: kLeadRequestTimeout,
+      // Identity, not presence: attempt 1 abandoning must not drop attempt 2.
+      onAbandon: () {
+        if (identical(_pending[requestId], pending)) _pending.remove(requestId);
+      },
+      timeoutError: timeoutError,
+    );
+    _pending[requestId] = pending;
+    return pending;
+  }
+
+  /// Sends one `lead:request` and awaits its `lead:result`. A silent first
+  /// attempt is resent once with the same id, which the bridge answers from its
+  /// replay cache rather than running a non-idempotent action twice. The stream
+  /// is never reset on a timeout.
+  Future<LeadResultMessage> request(
+    String kind, [
+    Map<String, Object?> fields = const {},
+  ]) async {
+    if (_disposed) throw StateError('LeadService disposed');
+    final requestId = const Uuid().v4();
+    final frame = createAbMessage('lead:request', {
+      'requestId': requestId,
+      'action': {'kind': kind, ...fields},
+    });
+
+    Future<LeadResultMessage> attempt(Object Function() timeoutError) {
+      final pending = _register(requestId, timeoutError);
+      session.send(frame).catchError((Object e) => pending.fail(e));
+      return pending.future;
+    }
+
+    try {
+      return await attempt(() => const _LeadAttemptTimeout());
+    } on _LeadAttemptTimeout {
+      if (_disposed) throw const SessionDownException();
+      return attempt(() => const LeadRequestTimeout());
+    }
+  }
+
+  /// `get_task`; null when the result is not ok or does not parse.
+  Future<LeadTaskDetailModel?> getTask(String taskId) async {
+    final r = await request(LeadActionKind.getTask, {'taskId': taskId});
+    final body = r.result;
+    if (!r.ok || body == null) return null;
+    return LeadTaskDetailModel.fromJson(body);
+  }
+
+  void setViewVisible(bool visible) {
+    if (_disposed || visible == _viewVisible) return;
+    _viewVisible = visible;
+    _sendView(visible);
+    _viewTimer?.cancel();
+    _viewTimer = null;
+    if (visible) {
+      _viewTimer = Timer.periodic(kLeadViewRefresh, (_) => _sendView(true));
+    }
+  }
+
+  void _sendView(bool visible) {
+    unawaited(
+      request(
+        LeadActionKind.view,
+        {'visible': visible},
+      ).then((_) {}, onError: (Object _) {}),
+    );
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    _viewTimer?.cancel();
+    _viewTimer = null;
+    await _sub.cancel();
+    // No `view {visible:false}`: the lease lapses on its own, and a send during
+    // teardown can throw.
+    final pending = _pending.values.toList();
+    _pending.clear();
+    for (final p in pending) {
+      p.fail(const SessionDownException());
+    }
+    await _stateCtrl.close();
+    await _noticeCtrl.close();
+  }
+}

@@ -24,6 +24,7 @@ import '../providers/recent_sessions.dart';
 import '../providers/connection_identity.dart';
 import '../providers/device_provisioning.dart';
 import '../providers/demo_mode.dart';
+import '../providers/lead.dart';
 import '../providers/machine_catalog.dart';
 import '../providers/machine_directory.dart';
 import '../providers/projects.dart';
@@ -599,6 +600,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
         // but any live consumer must see this machine advertising nothing.
         ref.read(machineAdvertisedProjectsProvider.notifier).clear(uuid);
         ref.read(sessionAttentionProvider.notifier).clearMachine('$uuid.');
+        ref.read(machineAgentDescriptorsProvider.notifier).clearMachine(uuid);
         ref.read(cachedSessionsStoreProvider).clearStatusesForMachine('$uuid.');
         // Clear stale advert-delta tracking so a reconnect triggers a fresh
         // re-peek regardless of whether the new advert matches the pre-disconnect
@@ -669,6 +671,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     ref.invalidate(sessionAttentionProvider);
     ref.invalidate(accountAgentsProvider);
     ref.invalidate(agentCatalogProvider);
+    ref.invalidate(machineAgentDescriptorsProvider);
     ref.invalidate(remoteProjectLabelsProvider);
     ref.invalidate(remoteProjectStatusProvider);
     ref.invalidate(remoteSessionStatusProvider);
@@ -683,6 +686,13 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     // is sound because the descriptor is a projection of the bridge's static
     // registry, not a fact about this box.
     ref.read(agentCatalogProvider.notifier).merge(state.agents);
+    // Per machine, unlike the merged catalog: whether THIS bridge can run a
+    // Lead decides which machine's surfaces show.
+    if (state.toolsReceived) {
+      ref
+          .read(machineAgentDescriptorsProvider.notifier)
+          .setMachine(uuid, state.agents);
+    }
     final store = ref.read(cachedSessionsStoreProvider);
     final labels = ref.read(remoteProjectLabelsProvider.notifier);
     // Fold the advert's per-project work status into the live status map (one
@@ -935,6 +945,12 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
             .read(remoteSessionStatusProvider.notifier)
             .setLocalSessionStatuses(const {});
         ref.read(sessionAttentionProvider.notifier).clearLocal();
+        ref
+            .read(machineAgentDescriptorsProvider.notifier)
+            .clearMachine(kLocalMachineKey);
+        // Cleared descriptors must be re-pulled even if the same host (same
+        // port) answers the next tick.
+        _catalogSyncedPort = null;
         return;
       }
       final client = HostControlClient(
@@ -956,6 +972,9 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
             if (!mounted) return;
             _catalogSyncedPort = hostFile.controlPort;
             ref.read(agentCatalogProvider.notifier).merge(listed.agents);
+            ref
+                .read(machineAgentDescriptorsProvider.notifier)
+                .setMachine(kLocalMachineKey, listed.agents);
           } catch (_) {
             // Retried on the next tick — the port stays unrecorded.
           }

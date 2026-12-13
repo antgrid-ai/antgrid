@@ -50,6 +50,7 @@ import '../models/handler_state.dart';
 import '../services/config_service.dart';
 import '../services/agent_session_service.dart';
 import '../services/handler_service.dart';
+import '../services/lead_service.dart';
 import '../services/sessions_service.dart';
 import '../services/upload_service.dart';
 import '../util/ab_log.dart';
@@ -351,6 +352,12 @@ final configServiceProvider = _focusedCheckoutService<ConfigService>(
 final handlerServiceProvider = _focusedService<HandlerService>(
   (s) => s.handlerService,
   name: 'handlerService',
+);
+
+/// Per-project LeadService façade.
+final focusedLeadServiceProvider = _focusedService<LeadService>(
+  (s) => s.leadService,
+  name: 'leadService',
 );
 
 final handlerStateProvider = StreamProvider<HandlerState>((ref) {
