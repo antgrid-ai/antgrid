@@ -25,6 +25,7 @@ import '../providers/connection_identity.dart';
 import '../providers/device_provisioning.dart';
 import '../providers/demo_mode.dart';
 import '../providers/lead.dart';
+import '../providers/lead_summary.dart';
 import '../providers/machine_catalog.dart';
 import '../providers/machine_directory.dart';
 import '../providers/projects.dart';
@@ -600,6 +601,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
         // but any live consumer must see this machine advertising nothing.
         ref.read(machineAdvertisedProjectsProvider.notifier).clear(uuid);
         ref.read(sessionAttentionProvider.notifier).clearMachine('$uuid.');
+        ref.read(leadSummaryProvider.notifier).clearMachine('$uuid.');
         ref.read(machineAgentDescriptorsProvider.notifier).clearMachine(uuid);
         ref.read(cachedSessionsStoreProvider).clearStatusesForMachine('$uuid.');
         // Clear stale advert-delta tracking so a reconnect triggers a fresh
@@ -669,6 +671,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     ref.invalidate(machineLiveConnectionProvider);
     ref.invalidate(machineCatalogsProvider);
     ref.invalidate(sessionAttentionProvider);
+    ref.invalidate(leadSummaryProvider);
     ref.invalidate(accountAgentsProvider);
     ref.invalidate(agentCatalogProvider);
     ref.invalidate(machineAgentDescriptorsProvider);
@@ -720,6 +723,10 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
       for (final ap in state.projects)
         if (ap.sessionAttention != null)
           '$uuid.${ap.projectId}': ap.sessionAttention!,
+    });
+    ref.read(leadSummaryProvider.notifier).setMachine('$uuid.', {
+      for (final ap in state.projects)
+        if (ap.lead != null) '$uuid.${ap.projectId}': ap.lead!,
     });
     // Same fold for the per-session map the session rows dot themselves from.
     // Absent (older bridge / cold project) stays absent — that's what tells the
@@ -945,6 +952,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
             .read(remoteSessionStatusProvider.notifier)
             .setLocalSessionStatuses(const {});
         ref.read(sessionAttentionProvider.notifier).clearLocal();
+        ref.read(leadSummaryProvider.notifier).clearLocal();
         ref
             .read(machineAgentDescriptorsProvider.notifier)
             .clearMachine(kLocalMachineKey);
@@ -999,6 +1007,10 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
           ref.read(sessionAttentionProvider.notifier).setLocal({
             for (final p in projects)
               if (p.sessionAttention != null) p.projectId: p.sessionAttention!,
+          });
+          ref.read(leadSummaryProvider.notifier).setLocal({
+            for (final p in projects)
+              if (p.lead != null) p.projectId: p.lead!,
           });
           final catalogs = ref.read(machineCatalogsProvider.notifier);
           catalogs.setMachine(

@@ -32,6 +32,9 @@ final _kSidebarGroupBy = scopedStorageKey('antgrid.sidebar_group_by.v1');
 final _kHideGitIgnoredFiles = scopedStorageKey(
   'antgrid.hide_git_ignored_files.v1',
 );
+final _kShowLeadSessions = scopedStorageKey(
+  'antgrid.show_lead_sessions.v1',
+);
 final _kLeadFirstApprovalSeen = scopedStorageKey(
   'antgrid.lead_first_approval_seen.v1',
 );
@@ -58,6 +61,7 @@ final appSettingsPrefsKeys = <String>{
   _kHideGitIgnoredFiles,
   _kLeadFirstApprovalSeen,
   _kShowLeadRawTranscript,
+  _kShowLeadSessions,
 };
 
 /// How the session sidebar and the phone home arrange sessions.
@@ -79,6 +83,7 @@ class AppSettings {
     this.hideGitIgnoredFiles = false,
     this.leadFirstApprovalSeen = false,
     this.showLeadRawTranscript = false,
+    this.showLeadSessions = false,
   });
 
   final String? defaultRelayUrl;
@@ -122,6 +127,9 @@ class AppSettings {
   /// deliveries and work machinery included) for diagnosing it.
   final bool showLeadRawTranscript;
 
+  /// Lists lead-made sessions in the session lists, which hide them by default.
+  final bool showLeadSessions;
+
   static const defaults = AppSettings();
 
   AppSettings copyWith({
@@ -139,6 +147,7 @@ class AppSettings {
     bool? hideGitIgnoredFiles,
     bool? leadFirstApprovalSeen,
     bool? showLeadRawTranscript,
+    bool? showLeadSessions,
   }) {
     return AppSettings(
       defaultRelayUrl: clearDefaultRelayUrl
@@ -159,6 +168,7 @@ class AppSettings {
           leadFirstApprovalSeen ?? this.leadFirstApprovalSeen,
       showLeadRawTranscript:
           showLeadRawTranscript ?? this.showLeadRawTranscript,
+      showLeadSessions: showLeadSessions ?? this.showLeadSessions,
     );
   }
 
@@ -191,6 +201,8 @@ class AppSettings {
           prefs.getBool(_kLeadFirstApprovalSeen) ?? d.leadFirstApprovalSeen,
       showLeadRawTranscript:
           prefs.getBool(_kShowLeadRawTranscript) ?? d.showLeadRawTranscript,
+      showLeadSessions:
+          prefs.getBool(_kShowLeadSessions) ?? d.showLeadSessions,
     );
   }
 }
@@ -311,6 +323,11 @@ class AppSettingsService extends Notifier<AppSettings> {
     await _prefs.setBool(_kShowLeadRawTranscript, on);
   }
 
+  Future<void> setShowLeadSessions(bool value) async {
+    state = state.copyWith(showLeadSessions: value);
+    await _prefs.setBool(_kShowLeadSessions, value);
+  }
+
   /// Restores what the Appearance section shows — theme and accent — and
   /// nothing else. A button inside that section that also reached privacy or
   /// connection settings would silently undo an analytics opt-out for someone
@@ -348,6 +365,7 @@ class AppSettingsService extends Notifier<AppSettings> {
       _prefs.remove(_kHideGitIgnoredFiles),
       _prefs.remove(_kLeadFirstApprovalSeen),
       _prefs.remove(_kShowLeadRawTranscript),
+      _prefs.remove(_kShowLeadSessions),
     ]);
   }
 }
@@ -398,6 +416,11 @@ final appSettingsServiceProvider =
 /// answer rather than on the prefs-seeded settings service.
 final sidebarGroupByProvider = Provider<SidebarGroupBy>(
   (ref) => ref.watch(appSettingsServiceProvider.select((s) => s.sidebarGroupBy)),
+);
+
+/// Whether the session lists include lead-made sessions.
+final showLeadSessionsProvider = Provider<bool>(
+  (ref) => ref.watch(appSettingsServiceProvider.select((s) => s.showLeadSessions)),
 );
 
 /// The user's crash/telemetry consent, as a single boolean.

@@ -481,3 +481,78 @@ String leadSafeguardLine(String time, String? goal, String description) =>
     ? '$time · $description'
     : '$time · $goal · $description';
 String leadExitCode(int? code) => code == null ? 'no exit code' : 'exit $code';
+
+// ---- First run -------------------------------------------------------------
+
+const String kLeadTabSession = 'Session';
+const String kLeadTabLead = 'Lead';
+const String kLeadFirstRunHeading = 'What should get done?';
+const String kLeadFirstRunSub =
+    'The lead plans and checks the work. Its agents make the changes.';
+String leadPickerTool(String tool) => 'Lead: $tool ▾';
+String leadPickerConcurrency(int n) => '$n at a time ▾';
+const String kLeadFirstRunPlaceholder =
+    'e.g. add per-IP rate limiting to relay hello, keep tests green, then merge into development';
+const String kLeadSuggestionTests = 'Fix the failing bridge tests and open a PR';
+const String kLeadSuggestionReview = 'Review PR #371 and list the risks';
+String leadSuggestionFinish(String session) =>
+    'Finish what I started in $session';
+const String kLeadShowGoals = 'Show me the goals';
+const String kLeadPickerGroupCan = 'Lead runs on';
+const String kLeadPickerGroupCannot = "Can't be the lead";
+const String kLeadUnavailableNotYet =
+    'Not available as the lead yet. The lead can still use it for the work.';
+const String kLeadUnavailableNoReadOnly =
+    "Can't be locked to read-only, so it can't be the lead. The lead can still use it for the work.";
+const String kLeadOnePerProject = 'One per project.';
+
+// ---- Sidebar ---------------------------------------------------------------
+
+String leadNeedsYouTaskRow(String task, String question) => '$task · $question';
+String leadNeedsYouLeadRow(String project, String question) =>
+    '$project lead · $question';
+const String kLeadSectionLabel = 'LEADS';
+String leadRowTasks(int n) => n == 1 ? '1 task' : '$n tasks';
+String leadRowDone(int n) => n == 1 ? 'Done · 1 task' : 'Done · $n tasks';
+const String kLeadRowNeedsYouTitle = 'A task needs you';
+const String kLeadMenuOpen = 'Open lead';
+const String kLeadMenuPause = 'Pause the lead';
+const String kLeadMenuResume = 'Resume the lead';
+const String kLeadMenuClose = 'Close lead';
+String leadCloseTitle(String project) => 'Close the $project lead?';
+const String kLeadCloseBody =
+    'Closing a lead stops its sessions, keeps their work, and lists what was kept.';
+const String kLeadCloseKeep = 'Keep it';
+const String kLeadCloseConfirm = 'Close lead';
+String leadKept(String task, List<String> branches) =>
+    'Kept: $task on ${leadJoinAnd(branches)}';
+const String kLeadKeptNothing = 'Nothing unmerged was left.';
+const String kLeadGroupByDate = 'By date';
+const String kLeadGroupByProject = 'By project';
+const String kLeadShowSessions = "Show lead's sessions";
+String leadForTask(String task) => '· for $task';
+// The task title is known only while the project is warm.
+const String kLeadForTaskUnknown = '· for a lead task';
+const String kLeadProjectMenuNewSession = 'New session';
+const String kLeadProjectMenuOpenLead = 'Open lead';
+const String kLeadProjectMenuReveal = 'Reveal in folder';
+const String kLeadRowLeadLabel = 'Lead';
+
+// ---- Pause menu ------------------------------------------------------------
+
+const String kLeadPauseMenu = 'Pause ▾';
+const String kLeadPauseMenuTitle = 'Pause the lead, or stop all work';
+const String kLeadPauseMenuPhoneLabel =
+    'Pause menu: pause the lead or stop all work';
+const String kLeadStopAll = 'Stop all work';
+
+// ---- Step in ---------------------------------------------------------------
+
+String leadBreadcrumb(String project, String task, String goal) =>
+    '$project lead › $task › $goal';
+String leadStepInOwnCopy(String tool) => '$tool · its own copy';
+String leadInControl(String goal) =>
+    "You're in control of $goal · The lead waits until you return.";
+const String kLeadReturn = 'Return to lead';
+const String kLeadStepIn = 'Step in';
+String leadStepInPlaceholder(String tool) => 'Message $tool in this copy';

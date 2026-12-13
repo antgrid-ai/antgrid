@@ -7,6 +7,7 @@ import '../models/agent_descriptor.dart';
 import '../models/agent_work_status.dart';
 import '../models/branch_remote_status.dart';
 import '../models/git_branch.dart';
+import '../models/lead_advert.dart';
 import '../models/session_attention.dart';
 import '../models/session_entry.dart';
 import '../util/detached.dart';
@@ -53,6 +54,10 @@ class AdvertisedProject {
   final Map<String, SessionAttention>? sessionAttention;
   final String? lastActiveAt;
 
+  /// The project's Lead at a glance. Null for a cold project, a bridge with the
+  /// Lead off, or one too old to send it.
+  final LeadAdvertSummary? lead;
+
   /// Normalized origin (`host/path`), the key that matches this repo across
   /// machines — project ids hash the path and never do. Read only when
   /// [gitRemoteProbed]: null then means "no remote", while an unprobed project
@@ -70,6 +75,7 @@ class AdvertisedProject {
     this.sessionStatuses,
     this.sessionAttention,
     this.lastActiveAt,
+    this.lead,
     this.gitRemote,
     this.gitRemoteProbed = false,
   });
@@ -88,6 +94,7 @@ class AdvertisedProject {
       sessionStatuses: parseSessionStatuses(json['sessionStatuses']),
       sessionAttention: parseSessionAttention(json['sessionAttention']),
       lastActiveAt: json['lastActiveAt'] as String?,
+      lead: LeadAdvertSummary.fromJson(json['lead']),
       gitRemote: json['gitRemote'] as String?,
       gitRemoteProbed: json.containsKey('gitRemote'),
     );

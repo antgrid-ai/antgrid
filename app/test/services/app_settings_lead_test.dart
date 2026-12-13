@@ -39,4 +39,27 @@ void main() {
       expect(AppSettings.fromPrefs(prefs).leadFirstApprovalSeen, isTrue);
     },
   );
+
+  test('showLeadSessions persists and resets', () async {
+    useInMemoryPrefs();
+    final prefs = await openAppSettingsPrefs();
+    expect(AppSettings.fromPrefs(prefs).showLeadSessions, isFalse);
+    final container = ProviderContainer(
+      overrides: [
+        appSettingsServiceProvider.overrideWith(
+          () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    final service = container.read(appSettingsServiceProvider.notifier);
+
+    await service.setShowLeadSessions(true);
+    expect(container.read(showLeadSessionsProvider), isTrue);
+    expect(AppSettings.fromPrefs(prefs).showLeadSessions, isTrue);
+
+    await service.reset();
+    expect(container.read(showLeadSessionsProvider), isFalse);
+    expect(AppSettings.fromPrefs(prefs).showLeadSessions, isFalse);
+  });
 }
