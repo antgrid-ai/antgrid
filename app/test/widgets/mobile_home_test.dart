@@ -8,6 +8,9 @@ import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/first_run.dart';
+import 'package:antgrid/models/lead_advert.dart';
+import 'package:antgrid/models/lead_state.dart' show LeadRunStatus;
+import 'package:antgrid/providers/lead_sidebar.dart' show LeadSidebarRow, leadRowsProvider;
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/machine_scope.dart';
 import 'package:antgrid/providers/machine_tags.dart';
@@ -356,7 +359,7 @@ void main() {
 
     await tester.tap(find.byType(SidebarGroupByMenu));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Project'));
+    await tester.tap(find.text('By project'));
     await tester.pumpAndSettle();
 
     expect(find.bySemanticsLabel('Group sessions, by project'), findsOneWidget);
@@ -523,5 +526,35 @@ void main() {
           '${(e.widget as CarbonButton).semanticLabel ?? (e.widget as CarbonButton).label}',
     ];
     expect(undersized, isEmpty);
+  });
+
+  _testPhone('mobile home shows LEADS after NEEDS YOU', (tester) async {
+    final view = _view([_ask, _run]);
+    await pumpHome(tester, [
+      ...overrides(rows: [_ask, _run], needs: [_askItem()]),
+      leadRowsProvider.overrideWithValue([
+        LeadSidebarRow(
+          entryId: _onMbp.entryId,
+          view: view,
+          projectName: 'antgrid',
+          summary: const LeadAdvertSummary(
+            open: true,
+            status: LeadRunStatus.running,
+            tasks: 2,
+            unfinished: 1,
+            needsYou: 0,
+          ),
+        ),
+      ]),
+    ]);
+    expect(find.text('LEADS'), findsOneWidget);
+    expect(
+      top(tester, find.text('NEEDS YOU · 1')),
+      lessThan(top(tester, find.text('LEADS'))),
+    );
+    expect(
+      top(tester, find.text('LEADS')),
+      lessThan(top(tester, find.text('SESSIONS'))),
+    );
   });
 }

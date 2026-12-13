@@ -31,6 +31,7 @@ import 'account_footer.dart';
 import 'first_run_checklist.dart';
 import 'machine_scope_menu.dart';
 import 'sidebar/sidebar_group_by_menu.dart';
+import 'sidebar/sidebar_leads.dart';
 import 'sidebar/sidebar_needs_you.dart';
 import 'sidebar/sidebar_section_header.dart';
 import 'sidebar/sidebar_sessions.dart';
@@ -336,6 +337,7 @@ class _SidebarListState extends ConsumerState<_SidebarList> {
       padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing02),
       children: [
         const SidebarNeedsYou(),
+        const SidebarLeads(),
         SidebarSectionHeader(
           label: 'Sessions',
           trailing: Row(
