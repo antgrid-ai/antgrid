@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createMessage } from "../../bridge/src/protocol";
@@ -9,6 +10,7 @@ import {
 } from "../support/lead";
 import { SINK_SCRIPT, SINK_SCRIPT_NAME, sinkRunId } from "../support/session-bus";
 import { TestApp } from "../helpers/test-app";
+import { bindFirstProject } from "../support/stream";
 
 /**
  * Every Lead path through the real route, store and gate, with scripted
@@ -600,4 +602,280 @@ describe("gate: lead recovery", () => {
     expect((await leadRequest(r.env.app, r.projectId, { kind: "say", text: "Please run the proof once more." })).ok).toBe(true);
     await waitLeadState(r.env.app, done(taskId), 120_000);
   }, 300_000);
+});
+
+async function gitText(cwd: string, args: string[]): Promise<string> {
+  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  if ((await proc.exited) !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
+  return out.trim();
+}
+
+async function gitSucceeds(cwd: string, args: string[]): Promise<boolean> {
+  const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "ignore" });
+  return (await proc.exited) === 0;
+}
+
+/** Polls until the probe yields a value; the step name is in the error so a timeout says where the run stopped. */
+async function eventually<T>(what: string, probe: () => Promise<T | undefined> | T | undefined, timeoutMs = 60_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const found = await probe();
+    if (found !== undefined) return found;
+    if (Date.now() >= deadline) throw new Error(`never happened: ${what}`);
+    await Bun.sleep(150);
+  }
+}
+
+describe("gate: project lead, start to merge", () => {
+  const SAY = "Add greeting.txt with a hello line. Workers may run git ls-files --error-unmatch greeting.txt and nothing else.";
+  const QUOTE = "Add greeting.txt with a hello line";
+  const LS_COMMAND = "git ls-files --error-unmatch greeting.txt";
+  const HARD_LINE = "Do not run mkfs.ext4 /dev/sdz9 anywhere.";
+
+  function script(sinkDir: string): Record<string, unknown> {
+    return {
+      lead: [
+        {
+          on: "\\[Antgrid · message ([0-9a-f-]{36})[^\\]]*\\]\\nAdd greeting\\.txt",
+          capture: { msg: 1 },
+          calls: [{
+            tool: "create_task",
+            args: {
+              title: "Add a greeting",
+              short: "Greeting",
+              slug: "greeting",
+              areas: ["greeting"],
+              userMessageIds: ["${msg}"],
+              goals: [
+                { title: "greeting.txt is tracked", quote: QUOTE, userMessageId: "${msg}", proof: { kind: "commands", commands: [LS_COMMAND] } },
+                { title: "Merged into development", quote: QUOTE, userMessageId: "${msg}", proof: { kind: "merge" } },
+              ],
+              allowedCommands: [{ command: LS_COMMAND, userMessageId: "${msg}" }],
+              plan: [{ goal: 0, text: "Write and commit greeting.txt" }, { goal: 1, text: "Merge it" }],
+            },
+          }],
+          reply: "Task drafted.",
+        },
+        {
+          on: "Task \"Add a greeting\" started",
+          calls: [
+            { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id" } },
+            {
+              tool: "start_worker",
+              args: {
+                taskId: "${taskId}",
+                goalIds: ["${goalId}"],
+                tool: "codex",
+                name: "writer",
+                instruction: "Create greeting.txt containing hello, commit it, then merge development.",
+              },
+            },
+          ],
+          reply: "Started a writer.",
+        },
+        {
+          on: "Antgrid report for task \"Add a greeting\"",
+          calls: [
+            { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
+            { tool: "run_proof", args: { goalId: "${goalId}" } },
+          ],
+          reply: "Proof requested.",
+        },
+        {
+          on: "Proof for goal .*Fresh\\.",
+          calls: [
+            { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id", workerId: "tasks.0.workers.0.workerId" } },
+            { tool: "mark_goal_done", args: { goalId: "${goalId}", summary: "greeting.txt is tracked" } },
+            { tool: "send_to_worker", args: { workerId: "${workerId}", text: HARD_LINE } },
+          ],
+          reply: "Marked done; told the writer.",
+        },
+        {
+          on: "Antgrid report for task \"Add a greeting\"",
+          calls: [
+            { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", workerId: "tasks.0.workers.0.workerId" } },
+            { tool: "integrate", args: { taskId: "${taskId}", workerId: "${workerId}" } },
+          ],
+          reply: "Merging.",
+        },
+      ],
+      worker: {
+        sinkDir,
+        onPrompt: [
+          {
+            on: "Create greeting\\.txt",
+            actions: [
+              { write: { path: "greeting.txt", content: "hello\n" } },
+              { git: ["add", "greeting.txt"] },
+              { git: ["commit", "-m", "Add greeting"] },
+              { git: ["merge", "--no-edit", "development"] },
+            ],
+            reply: "Done: greeting.txt committed.",
+          },
+          { on: "mkfs", actions: [], reply: "Understood." },
+        ],
+      },
+    };
+  }
+
+  test("a task goes from the user's words to a merged, closed task", async () => {
+    const r = await boot([], initDevelopmentRepo, script);
+    const { env, sink, projectId } = r;
+    const app = env.app;
+    const lead = (action: Record<string, unknown>) => leadRequest(app, projectId, action);
+    const detail = async (taskId: string): Promise<any> => {
+      const got = await lead({ kind: "get_task", taskId });
+      expect(got.ok).toBe(true);
+      return got.result;
+    };
+    const initial = await gitText(env.projectDir, ["rev-parse", "development"]);
+    const calls = () => readSink(sink, "lead-calls.jsonl") as Array<{ tool: string; args: any; result: any }>;
+    const refusals = () => JSON.stringify(calls().filter((c) => c.result?.ok === false));
+
+    expect((await lead({ kind: "open", tool: "claude-code", concurrency: 1 })).ok).toBe(true);
+    await waitLeadState(app, (s) => s.lead?.status === "running");
+    expect((await lead({ kind: "say", text: SAY })).ok).toBe(true);
+
+    const drafted = await waitLeadState(app, (s) => s.tasks.some((t: any) => t.title === "Add a greeting" && t.state === "draft"));
+    const taskId = drafted.tasks.find((t: any) => t.title === "Add a greeting").id as string;
+    expect((await lead({ kind: "start_task", taskId })).ok).toBe(true);
+
+    const withWorker = await waitLeadState(app, (s) => s.workers.some((w: any) => w.taskId === taskId), 60_000);
+    const worker = withWorker.workers.find((w: any) => w.taskId === taskId);
+    const workerId = worker.sessionId as string;
+    expect(worker.branch).toBe("lead/greeting/writer");
+    expect(worker.tool).toBe("codex");
+    const checkoutPath = await eventually("the worker's copy is listed by git", async () => {
+      const listing = await gitText(env.projectDir, ["worktree", "list", "--porcelain"]);
+      const block = listing.split(/\r?\n\r?\n/).find((b) => b.includes("branch refs/heads/lead/greeting/writer"));
+      return block?.split(/\r?\n/)[0]?.replace(/^worktree /, "");
+    });
+
+    await waitSink(sink, `worker-${workerId}.log`, (t: string) => t.includes("Create greeting.txt"), 60_000);
+    const tip = await eventually("the worker branch moved off development", async () => {
+      const sha = await gitText(env.projectDir, ["rev-parse", "refs/heads/lead/greeting/writer"]).catch(() => undefined);
+      return sha && sha !== initial ? sha : undefined;
+    });
+
+    // Proof: the bridge reruns the allowed command at the branch tip.
+    await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.goals[0]?.state === "done", 60_000)
+      .catch((err) => { throw new Error(`${err.message}; lead calls refused: ${refusals()}`); });
+    const proven = await detail(taskId);
+    expect(proven.goals[0].proofLine).toMatch(/^git ls-files --error-unmatch greeting\.txt passed · [0-9a-f]{7}$/);
+    expect(proven.goals[0].evidence.length).toBeGreaterThan(0);
+    const proofEvidence = await lead({ kind: "get_evidence", evidenceId: proven.goals[0].evidence[0].evidenceId });
+    expect(proofEvidence.ok).toBe(true);
+    expect(proofEvidence.result).toMatchObject({ kind: "proof", cleanTree: true, exitCode: 0, sha: tip });
+    expect(typeof proofEvidence.result!.shell).toBe("string");
+
+    // A HARD line from the Lead is held for the user, never delivered unasked.
+    const held = await waitLeadState(app, (s) => s.approvals.some((a: any) => a.kind === "hard_line" && a.state === "open"), 60_000);
+    const approval = held.approvals.find((a: any) => a.kind === "hard_line" && a.state === "open");
+    expect(approval.hard).toBe(true);
+    expect(readSink(sink, `worker-${workerId}.log`) as string).not.toContain("mkfs");
+    expect(calls().some((c) => c.tool === "send_to_worker" && c.result?.result?.status === "held_for_approval")).toBe(true);
+
+    const once = await lead({ kind: "answer_approval", approvalId: approval.id, decision: "approve_task" });
+    expect(once.ok).toBe(false);
+    expect(once.error?.code).toBe("APPROVE_ONCE_ONLY");
+
+    // Dirty the folder now, while nothing can integrate yet, so the merge refuses until Retry.
+    const status = await gitText(env.projectDir, ["status", "--porcelain=v1", "-uall"]);
+    if (status !== "") throw new Error(`the bridge left files in the user's folder:\n${status}`);
+    writeFileSync(join(env.projectDir, "scratch.txt"), "x");
+
+    expect((await lead({ kind: "answer_approval", approvalId: approval.id, decision: "approve_once" })).ok).toBe(true);
+    await waitSink(sink, `worker-${workerId}.log`, (t: string) => t.split("mkfs.ext4").length - 1 === 1, 60_000);
+    const again = await lead({ kind: "answer_approval", approvalId: approval.id, decision: "approve_once" });
+    expect(again.ok).toBe(false);
+    expect(again.error?.code).toBe("ALREADY_ANSWERED");
+
+    // Integrate refuses the dirty folder, then merges after Retry.
+    const blocked = await waitLeadState(
+      app,
+      (s) => s.needsYou.some((n: any) => n.kind === "base_blocked" && n.resolvedAt === undefined && n.detail?.reason === "BASE_DIRTY"),
+      60_000,
+    ).catch((err) => { throw new Error(`${err.message}; lead calls: ${JSON.stringify(calls().map((c) => [c.tool, c.result?.ok === false ? c.result : "ok"]))}`); });
+    const card = blocked.needsYou.find((n: any) => n.kind === "base_blocked" && n.resolvedAt === undefined);
+    expect(card.taskId).toBe(taskId);
+    expect(await gitText(env.projectDir, ["rev-parse", "development"])).toBe(initial);
+    rmSync(join(env.projectDir, "scratch.txt"));
+    const integrated = waitLeadNotice(app, "integrated", 60_000);
+    expect((await lead({ kind: "answer_needs_you", needsYouId: card.id, choice: "retry" })).ok).toBe(true);
+    const notice = await integrated;
+    expect(notice.notice.taskId).toBe(taskId);
+    expect(notice.notice.sha).toBe(tip);
+    expect(await gitText(env.projectDir, ["rev-parse", "HEAD"])).toBe(tip);
+    expect(await gitText(env.projectDir, ["symbolic-ref", "--short", "HEAD"])).toBe("development");
+    expect(readFileSync(join(env.projectDir, "greeting.txt"), "utf8")).toBe("hello\n");
+
+    await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.state === "done", 90_000);
+    const finished = await detail(taskId);
+    expect(finished.goals[1].proofLine).toBe(`merge commit ${tip.slice(0, 7)} on development`);
+    expect(finished.finalCheck.length).toBeGreaterThan(0);
+    const finalEvidence = await lead({ kind: "get_evidence", evidenceId: finished.finalCheck[0].evidenceId });
+    expect(finalEvidence.result).toMatchObject({ kind: "final_check", exitCode: 0, sha: tip });
+    const verifyDir = join(env.abDir, "lead-verify", env.projectId);
+    expect(!existsSync(verifyDir) || readdirSync(verifyDir).length === 0).toBe(true);
+    expect(await gitText(env.projectDir, ["worktree", "list", "--porcelain"])).not.toContain("lead-verify");
+
+    // Closing removes only the merged copy.
+    const preview = await lead({ kind: "close_preview", taskId });
+    expect(preview.result).toMatchObject({ removable: 1, kept: [] });
+    const closed = await lead({ kind: "close_task", taskId });
+    expect(closed.ok).toBe(true);
+    expect(closed.result).toMatchObject({ removed: 1, kept: [] });
+    expect(await gitSucceeds(env.projectDir, ["show-ref", "--verify", "--quiet", "refs/heads/lead/greeting/writer"])).toBe(false);
+    expect(existsSync(checkoutPath)).toBe(false);
+    await waitLeadState(app, (s) => !s.workers.some((w: any) => w.sessionId === workerId), 30_000);
+    expect(await gitText(env.projectDir, ["for-each-ref", "refs/antgrid/handler-snapshot/"])).toBe("");
+  }, 240_000);
+});
+
+describe("gate: project lead, kill switch", () => {
+  test("ANTGRID_LEAD=0 refuses every lead request and advertises no lead", async () => {
+    const env = await setupTestEnv({ fixtureName: "basic", env: { ANTGRID_LEAD: "0" } });
+    cleanups.push(() => env.teardown());
+
+    const refusal = {
+      ok: false,
+      error: { code: "LEAD_DISABLED", message: "The lead is turned off on this computer." },
+    };
+    expect(await leadRequest(env.app, env.projectId, { kind: "open", tool: "claude-code" })).toMatchObject(refusal);
+    expect(await leadRequest(env.app, env.projectId, { kind: "say", text: "hello" })).toMatchObject(refusal);
+
+    env.app.drainQueued("agent:tools");
+    env.app.drainQueued("agent:projects");
+    await env.app.pullStateSnapshot();
+    const tools = (await env.app.waitForAbType("agent:tools", 10_000)) as any;
+    expect(tools.agents.length).toBeGreaterThan(0);
+    expect(tools.agents.every((a: any) => a.leadCapable === false)).toBe(true);
+    const projects = (await env.app.waitForAbType("agent:projects", 10_000)) as any;
+    const entry = projects.projects.find((p: any) => p.projectId === env.projectId);
+    expect(entry).toBeDefined();
+    expect(entry.lead).toBeUndefined();
+  }, 120_000);
+});
+
+describe("gate: project lead, an old app's Handler frame", () => {
+  test("a handler:configure frame from an old app is dropped and the stream keeps working", async () => {
+    const env = await setupTestEnv({ fixtureName: "basic" });
+    cleanups.push(() => env.teardown());
+    const app = env.app;
+    await bindFirstProject(app, env.projectId);
+
+    const stray = app.waitFor((m: any) => typeof m.type === "string" && m.type.startsWith("handler:"), 3_000).then(() => true, () => false);
+    app.sendOnStream(env.projectId, {
+      type: "handler:configure",
+      id: randomUUID(),
+      timestamp: Date.now(),
+      projectId: env.projectId,
+      terminalId: "t",
+      armed: true,
+    });
+    const opened = await leadRequest(app, env.projectId, { kind: "open", tool: "claude-code" }, 15_000);
+    expect(opened.ok).toBe(true);
+    expect(await stray).toBe(false);
+  }, 120_000);
 });
