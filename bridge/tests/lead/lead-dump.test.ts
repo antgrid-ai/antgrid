@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   process.stdout.write = savedOut;
   process.stderr.write = savedErr;
-  process.exitCode = savedExit;
+  process.exitCode = savedExit ?? 0;
   if (savedDir === undefined) delete process.env.ANTGRID_DIR;
   else process.env.ANTGRID_DIR = savedDir;
   rmSync(dir, { recursive: true, force: true });
