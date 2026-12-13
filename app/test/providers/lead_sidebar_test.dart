@@ -137,9 +137,17 @@ void main() {
   });
 
   test('the same rows are listed from a machine without lead support', () {
-    final c = make(rows: [leadRow, worker, plain], support: const {});
+    final c = make(
+      rows: [leadRow, worker, plain],
+      support: const {kLocalMachineKey: false},
+    );
     expect(listed(c), ['lead-row', 'worker', 'plain']);
     expect(c.read(listedRecentSessionsProvider), same(c.read(recentSessionsProvider)));
+  });
+
+  test('lead-made rows stay hidden while the machine support is unknown', () {
+    final c = make(rows: [leadRow, worker, plain], support: const {});
+    expect(listed(c), ['plain']);
   });
 
   test("show lead's sessions lists workers but never the current lead row",

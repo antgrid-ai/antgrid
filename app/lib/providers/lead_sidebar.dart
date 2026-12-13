@@ -25,12 +25,12 @@ String machineKeyOfRow(RecentSessionRow r) =>
 /// Leads that have since closed.
 bool isListedSession({
   required SessionEntry session,
-  required bool machineSupportsLead,
+  required bool leadRowsHidden,
   required bool showLeadSessions,
   required String? currentLeadSessionId,
   required bool projectWarm,
 }) {
-  if (!machineSupportsLead) return true;
+  if (!leadRowsHidden) return true;
   if (session.leadOwned) return showLeadSessions;
   if (session.isLeadRow) {
     if (!showLeadSessions) return false;
@@ -40,6 +40,13 @@ bool isListedSession({
   return true;
 }
 
+/// Whether lead-made rows from [machineId] are hidden. Only a machine known to
+/// run without the Lead lists them: while its support is unknown (offline, or
+/// reconnecting before its agents arrive) they stay hidden, so they do not
+/// flash into every list each time a machine drops.
+bool leadRowsHiddenOn(Map<String, bool> support, String machineId) =>
+    support[machineId] ?? true;
+
 /// [recentSessionsProvider] without lead-made workers and Lead rows. Every
 /// session LIST and COUNT reads this; search, notification routing, first-run
 /// and work-status read the unfiltered provider, which must keep every row.
@@ -48,7 +55,7 @@ final listedRecentSessionsProvider = Provider<List<RecentSessionRow>>((ref) {
   final support = ref.watch(machineLeadSupportProvider);
   bool leadMade(RecentSessionRow r) =>
       (r.session.isLeadRow || r.session.leadOwned) &&
-      leadSupportedOn(support, machineKeyOfRow(r));
+      leadRowsHiddenOn(support, machineKeyOfRow(r));
   // Nothing to hide for most users, so the settings and summaries stay unread
   // and an ordinary list never rebuilds on them.
   if (!rows.any(leadMade)) return rows;
@@ -59,7 +66,7 @@ final listedRecentSessionsProvider = Provider<List<RecentSessionRow>>((ref) {
   // other project out of this provider's dependencies.
   final leadEntries = <String>{
     for (final r in rows)
-      if (r.session.isLeadRow && leadSupportedOn(support, machineKeyOfRow(r)))
+      if (r.session.isLeadRow && leadRowsHiddenOn(support, machineKeyOfRow(r)))
         r.origin.registrationId,
   };
   final current = <String, String?>{};
@@ -79,7 +86,7 @@ final listedRecentSessionsProvider = Provider<List<RecentSessionRow>>((ref) {
     for (final r in rows)
       if (isListedSession(
         session: r.session,
-        machineSupportsLead: leadSupportedOn(support, machineKeyOfRow(r)),
+        leadRowsHidden: leadRowsHiddenOn(support, machineKeyOfRow(r)),
         showLeadSessions: show,
         currentLeadSessionId: current[r.origin.registrationId],
         projectWarm: warm.contains(r.origin.registrationId),
