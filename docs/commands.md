@@ -277,8 +277,8 @@ but the reading is confusing rather than wrong.
 
 **Model-call watcher:** `antgrid calls` (`bridge/src/cli/modelwatch.ts`) is the
 sibling command, over the same plumbing, watching a different thing: the headless
-agent CLIs the bridge spawns on *your own provider accounts*. Three calls exist —
-a session title, and the handler's decision and extraction — and all three funnel
+agent CLIs the bridge spawns on *your own provider accounts*. One call exists:
+the session title, which funnels
 through `runHeadless` (`bridge/src/agents/headless.ts`), which is where the
 recorder is tapped. It attaches to the already-running host exactly as `watch`
 does (`GET /modelwatch`, the `host.json` bearer, a ring that has been recording
@@ -287,7 +287,7 @@ it by the time you attach.
 
 ```bash
 antgrid calls                        # replay the ring, then follow
-antgrid calls --purpose decision     # only the handler's judge calls
+antgrid calls --purpose title        # only the session-naming calls
 antgrid calls --json > calls.jsonl   # the raw records
 antgrid calls --no-follow            # buffered snapshot, then exit
 antgrid calls --limit 0              # no replay; watch what happens next
@@ -295,9 +295,6 @@ antgrid calls --limit 0              # no replay; watch what happens next
 
 ```
 20:40:06.095  9f8e7d6c  title        #1  codex→claude-code  default   3.1s/45.0s   named
-20:40:12.480  abc123de  decision     #1  claude-code        default  28.4s/45.0s   shape-rejected  16.6s left for the retry  quote not found in RECENT CONTEXT
-20:40:41.220  abc123de  decision    ↳#2  claude-code        default   7.2s/16.6s   retried-parsed
-20:41:07.900  deadbeef  extraction   #1  claude-code        default  19.8s/20.0s   timeout         200ms left for the retry — unreachable  no output
 ```
 
 **A row is an attempt, not a record.** The recorder writes three per attempt —
@@ -320,16 +317,7 @@ the vocabulary, the refusals to sum — is what this section already describes,
 with one addition: disarming **prompts** purges the captured text from the
 window and its export too, not only from the host's ring.
 
-**The retry budget is the number this exists for.** A judge gets two attempts
-against ONE budget (`runWithRetry` in `bridge/src/handler/judge.ts`), so what the
-first attempt leaves is the whole of what the second gets — which is why the two
-rows above share a call id, why the retry is indented under the attempt it
-retried, and why attempt #1's leftover is literally attempt #2's budget column. A
-first attempt that leaves a few hundred milliseconds has dispatched a retry that
-was already dead: no vendor CLI has ever finished in that (each loads twelve to
-twenty-three thousand tokens of its own preamble before reading the prompt), so
-anything under five seconds is called unreachable on the row and counted in the
-closing tally. Nothing else on the machine would ever say so.
+**A retry is its own row.** When the first attempt fails and the call is tried again, the second attempt is indented under the one it retried and shares its call id, so the pair reads as one call.
 
 The other columns answer questions that are equally unanswerable elsewhere. The
 agent **asked for** is shown beside the one that **actually ran** when they differ
@@ -344,9 +332,7 @@ declare `AgentSpec.cheapNamingModel` (`packages/antgrid-agents/src/agents/regist
 the agent that **actually ran**, since a borrowed call's model has to match
 whichever CLI serves it and not the one the session asked for. So `default` on a
 title row means either that nobody has verified a model string that vendor's
-account accepts, or that `ANTGRID_NAMING_MODEL=0` is set. On a `decision` or
-`extraction` row it means only that the supervised session set no judge model —
-it says nothing about whether a model is known for that vendor.
+account accepts, or that `ANTGRID_NAMING_MODEL=0` is set.
 
 `ANTGRID_NAMING_MODEL=0` drops that flag, for the account whose provider does not
 serve the model this machine's build was measured against. It is the naming
@@ -420,7 +406,7 @@ CLIs drops fields from its FAILED envelope rather than zeroing them.
 
 **These flags are the one part of the watcher that changes what the CLI does.**
 Three of the four rewrite stdout, so the bridge unwraps the answer before naming
-a session or parsing a judge's decision (`unwrapEnvelope` in
+a session (`unwrapEnvelope` in
 `bridge/src/agents/usage-envelope.ts`) — and an envelope it does not recognise
 costs the numbers and nothing else. `ANTGRID_MODELWATCH_USAGE=0` is the switch
 that drops the flags entirely, for the machine whose CLI moved on and no longer
@@ -432,14 +418,14 @@ later — but nothing the user typed and nothing the agent read is, until a run
 asks for it:
 
 ```bash
-antgrid calls --prompts   # the parts WE wrote: scaffold, handler goal,
+antgrid calls --prompts   # the parts WE wrote: scaffold,
                           # a count for the backlog, a digest for the transcript
 antgrid calls --context   # ...and the transcript and PTY scrollback themselves,
                           # plus the model's answer, which quotes them back
 ```
 
 `--context` is a second flag rather than a stronger setting of the first because
-what it admits is not ours. A decision prompt is built around thousands of
+what it admits is not ours. A prompt can carry thousands of
 characters of transcript and PTY scrollback, which can hold a pasted key, an
 `.env` the agent opened, or a password typed at a prompt — there is no list of
 types that could make it safe the way `BODY_REDACTED_MESSAGE_TYPES` makes a frame

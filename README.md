@@ -18,18 +18,6 @@ file tree, git review with diffs, and a live browser preview. The same workspace
 a phone, over a connection that is end-to-end encrypted between your devices. Our servers
 never see your code, prompts or terminal output.
 
-Antgrid's Handler feature takes on the follow-ups for long-running coding tasks.
-Start with your agent and do as much as you want together. When you're ready to
-step away, tell Handler what's left, how to proceed and when to ask you.
-It checks the agent's responses against your
-instructions and asks for evidence before moving on. It notifies you when it needs
-your input or your instructions say to
-check with you. Its judgement can be wrong; review its decisions and cited evidence.
-
-Handler is opt-in on a running session and included free during the beta. It is a Pro
-feature once paid plans are live. See [pricing](https://antgrid.ai/pricing) for current
-terms; your agent provider's usage charges still apply.
-
 Antgrid does not replace your agent and ships no model of its own.
 
 > [!NOTE]
@@ -43,10 +31,6 @@ Antgrid does not replace your agent and ships no model of its own.
 
 ## Features
 
-- **Handler.** Hand over the follow-ups on long-running tasks. Tell it what's left,
-  how to proceed and when to ask you. Handler
-  asks for evidence before moving on and brings questions to you when needed or
-  instructed. It doesn't start new sessions or jobs.
 - **Bring your own agent.** Claude Code, Codex, OpenCode 2+, Cursor, GitHub Copilot,
   Antigravity, Kilo, Kimi and Mistral Vibe are wired for notifications and session naming
   — the current set is `AGENTS` in [`packages/antgrid-agents/src/agents/registry.ts`](packages/antgrid-agents/src/agents/registry.ts).
