@@ -1,0 +1,490 @@
+import 'dart:async';
+
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../lead/lead_strings.dart';
+import '../../lead/lead_ui_api.dart';
+import '../../models/lead_state.dart';
+import 'lead_task_card_row.dart' show leadByline;
+
+/// The draft task as the lead read it: what it will do, with every goal the
+/// user can still change before pressing Start.
+///
+/// Reads everything from the draft the frame carries, so it never asks the
+/// bridge for the task.
+class LeadConfirmCard extends ConsumerStatefulWidget {
+  const LeadConfirmCard({super.key, required this.task, required this.full});
+
+  /// A draft: [LeadTaskModel.draft] is non-null.
+  final LeadTaskModel task;
+
+  /// False draws the compact card, which expands to the full one in place.
+  final bool full;
+
+  @override
+  ConsumerState<LeadConfirmCard> createState() => _LeadConfirmCardState();
+}
+
+class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
+  late bool _expanded = widget.full;
+  bool _busy = false;
+  bool _renaming = false;
+  bool _addingGoal = false;
+  String? _editingGoalId;
+
+  @override
+  void didUpdateWidget(LeadConfirmCard old) {
+    super.didUpdateWidget(old);
+    if (widget.full && !old.full) _expanded = true;
+  }
+
+  /// Runs one request with every button disabled until it answers. The result
+  /// is dropped when the card went away meanwhile.
+  Future<bool> _run(
+    Future<LeadOutcome> Function(LeadActions a) send,
+  ) async {
+    if (_busy) return false;
+    final actions = LeadActions.of(context, ref);
+    setState(() => _busy = true);
+    final outcome = await send(actions);
+    if (!mounted) return false;
+    setState(() => _busy = false);
+    return outcome is LeadOk;
+  }
+
+  Future<void> _rename(String text) async {
+    final title = text.trim();
+    final draft = widget.task.draft;
+    if (title.isEmpty || draft == null || title == draft.title) {
+      setState(() => _renaming = false);
+      return;
+    }
+    final ok = await _run((a) => a.editDraft(widget.task.id, title: title));
+    if (ok && mounted) setState(() => _renaming = false);
+  }
+
+  Future<void> _editGoal(LeadGoalModel g, String text) async {
+    final title = text.trim();
+    if (title.isEmpty || title == g.title) {
+      setState(() => _editingGoalId = null);
+      return;
+    }
+    final ok = await _run(
+      (a) => a.editDraft(
+        widget.task.id,
+        goalEdits: [(goalId: g.id, title: title)],
+      ),
+    );
+    if (ok && mounted) setState(() => _editingGoalId = null);
+  }
+
+  Future<void> _addGoal(String text) async {
+    final goal = text.trim();
+    if (goal.isEmpty) {
+      setState(() => _addingGoal = false);
+      return;
+    }
+    final ok = await _run((a) => a.addGoal(widget.task.id, goal));
+    if (ok && mounted) setState(() => _addingGoal = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final draft = widget.task.draft;
+    if (draft == null) return const SizedBox.shrink();
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
+    final goals = [
+      for (final g in draft.goals)
+        if (g.state != LeadGoalState.dropped) g,
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (_expanded) ...[
+          Text(
+            leadByline(draft.createdAt),
+            style: t.typography.label.copyWith(color: c.linkVisited),
+          ),
+          const SizedBox(height: CarbonSpacing.spacing02),
+          Text(
+            kLeadConfirmIntro,
+            style: t.typography.body.copyWith(color: c.textPrimary),
+          ),
+          const SizedBox(height: CarbonSpacing.spacing03),
+        ],
+        DecoratedBox(
+          decoration: BoxDecoration(
+            color: c.layer01,
+            border: Border.all(color: c.borderSubtle01),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+            child: _expanded
+                ? _full(context, draft, goals)
+                : _compact(context, draft, goals),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _newTaskHeader(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            kLeadNewTask,
+            style: t.typography.label.copyWith(color: t.colors.textSecondary),
+          ),
+        ),
+        CarbonLink(
+          label: kLeadRename,
+          size: CarbonLinkSize.small,
+          onPressed: _busy ? null : () => setState(() => _renaming = true),
+        ),
+      ],
+    );
+  }
+
+  Widget _title(BuildContext context, LeadTaskDetailModel draft, TextStyle s) {
+    if (!_renaming) return Text(draft.title, style: s);
+    return _InlineEdit(
+      initial: draft.title,
+      maxLength: 60,
+      onSubmit: (v) => unawaited(_rename(v)),
+      onCancel: () => setState(() => _renaming = false),
+    );
+  }
+
+  Widget _compact(
+    BuildContext context,
+    LeadTaskDetailModel draft,
+    List<LeadGoalModel> goals,
+  ) {
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
+    final first = goals.isEmpty
+        ? ''
+        : (goals.first.isMerge ? kLeadMerge : goals.first.title);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _newTaskHeader(context),
+        const SizedBox(height: CarbonSpacing.spacing02),
+        _title(
+          context,
+          draft,
+          t.typography.heading.copyWith(color: c.textPrimary),
+        ),
+        const SizedBox(height: CarbonSpacing.spacing02),
+        Text(
+          leadCompactGoals(goals.length, first),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.body.copyWith(color: c.textSecondary),
+        ),
+        const SizedBox(height: CarbonSpacing.spacing03),
+        Row(
+          children: [
+            CarbonLink(
+              label: kLeadDetails,
+              onPressed: () => setState(() => _expanded = true),
+            ),
+            const Spacer(),
+            CarbonButton(
+              label: kLeadEdit,
+              kind: CarbonButtonKind.secondary,
+              onPressed: () => setState(() => _expanded = true),
+            ),
+            const SizedBox(width: CarbonSpacing.spacing03),
+            CarbonButton(
+              label: kLeadStart,
+              kind: CarbonButtonKind.primary,
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(
+                      _run((a) => a.startTask(widget.task.id)),
+                    ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _full(
+    BuildContext context,
+    LeadTaskDetailModel draft,
+    List<LeadGoalModel> goals,
+  ) {
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
+    final indexOf = {for (var i = 0; i < goals.length; i++) goals[i].id: i + 1};
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _newTaskHeader(context),
+        const SizedBox(height: CarbonSpacing.spacing02),
+        _title(
+          context,
+          draft,
+          t.typography.headingLarge.copyWith(color: c.textPrimary),
+        ),
+        const SizedBox(height: CarbonSpacing.spacing04),
+        Text(
+          kLeadConfirmGoalsHeading,
+          style: t.typography.label.copyWith(color: c.textSecondary),
+        ),
+        const SizedBox(height: CarbonSpacing.spacing02),
+        for (var i = 0; i < goals.length; i++)
+          _goalRow(context, goals[i], i + 1, indexOf),
+        const SizedBox(height: CarbonSpacing.spacing02),
+        if (_addingGoal)
+          _InlineEdit(
+            initial: '',
+            maxLength: 500,
+            onSubmit: (v) => unawaited(_addGoal(v)),
+            onCancel: () => setState(() => _addingGoal = false),
+          )
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: CarbonLink(
+              label: kLeadAddGoal,
+              onPressed: _busy ? null : () => setState(() => _addingGoal = true),
+            ),
+          ),
+        if (draft.allowedCommands.isNotEmpty) ...[
+          const SizedBox(height: CarbonSpacing.spacing04),
+          Text(
+            kLeadAllowedCommandsHeading,
+            style: t.typography.label.copyWith(color: c.textSecondary),
+          ),
+          const SizedBox(height: CarbonSpacing.spacing02),
+          for (final a in draft.allowedCommands)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    a.command,
+                    style: t.typography.code.copyWith(color: c.textPrimary),
+                  ),
+                ),
+                CarbonButton.iconOnly(
+                  icon: const CarbonIcon(CarbonIcons.close),
+                  semanticLabel: kLeadRemove,
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(
+                          _run(
+                            (x) => x.editDraft(
+                              widget.task.id,
+                              removeAllowedCommands: [a.command],
+                            ),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+        ],
+        const SizedBox(height: CarbonSpacing.spacing04),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                kLeadConfirmReplyHint,
+                style: t.typography.helper.copyWith(color: c.textHelper),
+              ),
+            ),
+            CarbonButton(
+              label: kLeadCancel,
+              kind: CarbonButtonKind.secondary,
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(
+                      _run((a) => a.discardDraft(widget.task.id)),
+                    ),
+            ),
+            const SizedBox(width: CarbonSpacing.spacing03),
+            CarbonButton(
+              label: kLeadStart,
+              kind: CarbonButtonKind.primary,
+              onPressed: _busy
+                  ? null
+                  : () => unawaited(
+                      _run((a) => a.startTask(widget.task.id)),
+                    ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _goalRow(
+    BuildContext context,
+    LeadGoalModel g,
+    int i,
+    Map<String, int> indexOf,
+  ) {
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
+    final after = [
+      for (final d in g.dependsOn)
+        if (indexOf[d] != null) '${indexOf[d]}',
+    ];
+    final quote = g.isMerge || g.quote == null || g.quote!.isEmpty
+        ? null
+        : ' “${g.quote}”';
+
+    final Widget text;
+    if (_editingGoalId == g.id) {
+      text = _InlineEdit(
+        initial: g.title,
+        maxLength: 60,
+        onSubmit: (v) => unawaited(_editGoal(g, v)),
+        onCancel: () => setState(() => _editingGoalId = null),
+      );
+    } else {
+      text = Text.rich(
+        TextSpan(
+          style: t.typography.body.copyWith(color: c.textPrimary),
+          children: [
+            TextSpan(text: leadGoalRow(i, g.isMerge ? kLeadMerge : g.title, null)),
+            if (quote != null)
+              TextSpan(
+                text: quote,
+                style: TextStyle(color: c.textSecondary),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing02),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(child: text),
+              if (!g.isMerge && _editingGoalId != g.id) ...[
+                const SizedBox(width: CarbonSpacing.spacing03),
+                CarbonLink(
+                  label: kLeadEdit,
+                  size: CarbonLinkSize.small,
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() => _editingGoalId = g.id),
+                ),
+                const SizedBox(width: CarbonSpacing.spacing03),
+                CarbonLink(
+                  label: kLeadRemove,
+                  size: CarbonLinkSize.small,
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(
+                          _run(
+                            (a) => a.editDraft(
+                              widget.task.id,
+                              removeGoalIds: [g.id],
+                            ),
+                          ),
+                        ),
+                ),
+              ],
+            ],
+          ),
+          if (after.isNotEmpty)
+            Text(
+              leadOnlyAfterGoals(leadJoinAnd(after)),
+              style: t.typography.helper.copyWith(color: c.textHelper),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A one-line text field that submits on Enter and gives up on Escape or when
+/// focus leaves it, so an abandoned edit never lingers on the card.
+class _InlineEdit extends StatefulWidget {
+  const _InlineEdit({
+    required this.initial,
+    required this.maxLength,
+    required this.onSubmit,
+    required this.onCancel,
+  });
+
+  final String initial;
+  final int maxLength;
+  final ValueChanged<String> onSubmit;
+  final VoidCallback onCancel;
+
+  @override
+  State<_InlineEdit> createState() => _InlineEditState();
+}
+
+class _InlineEditState extends State<_InlineEdit> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initial,
+  );
+  final FocusNode _focus = FocusNode();
+  bool _hadFocus = false;
+  bool _submitted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  void _onFocus() {
+    if (_focus.hasFocus) {
+      _hadFocus = true;
+    } else if (_hadFocus && !_submitted) {
+      widget.onCancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocus);
+    _focus.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): widget.onCancel,
+      },
+      child: CarbonTextInput(
+        controller: _controller,
+        focusNode: _focus,
+        maxLength: widget.maxLength,
+        autofocus: true,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (v) {
+          _submitted = true;
+          widget.onSubmit(v);
+          _submitted = false;
+        },
+      ),
+    );
+  }
+}

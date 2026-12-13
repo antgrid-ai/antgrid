@@ -446,3 +446,29 @@ String leadGoalRefCap(String ref) =>
 /// [s] cut to [max] characters with "…" appended when it was cut.
 String leadCut(String s, int max) =>
     s.length <= max ? s : '${s.substring(0, max)}…';
+
+// ---- Task panel and ledger -------------------------------------------------
+
+const String kLeadClosePanelAriaPhone = "Close, back to the lead's chat";
+const String kLeadTaskMenuAriaPhone =
+    "Task menu: rename, move up, cancel task, show how it's done";
+const String kLeadAddToTaskAria = 'Add to this task';
+const String kLeadOpenTheDiff = 'Open the diff';
+const String kLeadMoreExpanded = 'More ▾';
+const String kLeadUndo = 'Undo';
+const String kLeadUntilNextCommit = '· until its next commit';
+const String kLeadEvidenceTitle = 'Evidence';
+const String kLeadAfterTheMerge = 'the merge';
+
+String leadTaskAria(String title) => 'Task: $title';
+String leadPanelStatus(String word, int n, int m) => '$word · $n of $m';
+String leadPanelDoneStatus(int n, int m, String? time) =>
+    time == null ? 'Done · $n of $m' : 'Done · $n of $m · $time';
+String leadPanelApprovalLine(String goal, String question) =>
+    '$goal · $question';
+String leadProofNeedsLine(String title, String needs) => '$title · $needs';
+String leadSafeguardLine(String time, String? goal, String description) =>
+    goal == null || goal.isEmpty
+    ? '$time · $description'
+    : '$time · $goal · $description';
+String leadExitCode(int? code) => code == null ? 'no exit code' : 'exit $code';
