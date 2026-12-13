@@ -866,6 +866,12 @@ export async function rebindMessage(
     }
     m.taskId = to?.id ?? null;
     m.binding = "user_rebind";
+    // A draft the lead made from this message alone has nothing left to start
+    // once the message leaves, so it goes in the same write: a second request
+    // from the app could lose the race with another device's Start.
+    if (from && from.state === "draft" && from.id !== to?.id && !d.userMessages.some((x) => x.taskId === from.id)) {
+      d.tasks = d.tasks.filter((t) => t.id !== from.id);
+    }
     if (to) hist(to, ctx.now(), "message_rebound", "A message was moved to this task.");
     return { from: from?.title ?? "", t: to?.title ?? "" };
   });

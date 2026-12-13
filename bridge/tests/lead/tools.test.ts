@@ -124,6 +124,29 @@ describe("lead tool refusals", () => {
     expect(rig.svc.state().userMessages.find((x) => x.id === first)!.taskId).toBe(taskId);
   });
 
+  test("moving a draft's only message to another task drops the draft", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId: started } = await working(id);
+    const { msgId } = await draft(id, { title: "Login again" });
+    const draftId = rig.svc.state().tasks.find((t) => t.state === "draft")!.id;
+    expect(draftId).not.toBe(started);
+    await rig.svc.request({ kind: "rebind_message", userMessageId: msgId, taskId: started } as never, LOCAL);
+    expect(rig.svc.state().tasks.map((t) => t.id)).toEqual([started]);
+    expect(rig.svc.state().userMessages.find((x) => x.id === msgId)!.taskId).toBe(started);
+  });
+
+  test("moving one of a draft's messages keeps the draft", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId: started } = await working(id);
+    const { msgId } = await draft(id, { title: "Login again" });
+    const draftId = rig.svc.state().tasks.find((t) => t.state === "draft")!.id;
+    await say("and the logout bug", draftId);
+    await rig.svc.request({ kind: "rebind_message", userMessageId: msgId, taskId: started } as never, LOCAL);
+    expect(rig.svc.state().tasks.some((t) => t.id === draftId)).toBe(true);
+  });
+
   test("replaceDraftId on a started task is TASK_NOT_DRAFT", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
