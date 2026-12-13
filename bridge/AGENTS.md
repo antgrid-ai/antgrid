@@ -432,9 +432,12 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   and reads through the bridge's `read_file`/`list_files`/`search`
   tools, which refuse `.git` internals and `~/.antgrid*` (`src/lead/read-tools.ts`). A Codex thread
   that does not come back read-only is not started.
-- **Loopback routes refuse the Lead.** The scheduler, `/memory/*`, `/session-bus/*` and
-  `/commands/:name/run` refuse the Lead row and lead-made workers, and bind callers by terminal plus
-  live run id. A new loopback route that names a caller session needs the same refusal.
+- **Loopback routes refuse the Lead.** The scheduler (`resolveSchedulerCaller`,
+  `src/scheduler-caller.ts`) and `/commands/:name/run` refuse the Lead row and lead-made workers.
+  `/memory/*` refuses only the Lead row; workers keep memory (`resolveMemoryCaller`,
+  `src/memory.ts`). `/session-bus/*` refuses the Lead row and refuses only bus sends from
+  lead-made workers. Every route binds the caller by terminal plus live run id. A new loopback
+  route that names a caller session must decide the Lead row and workers explicitly.
 - **One authorization feed.** Which commands a worker may run for a task, which lines reach it and
   which approvals exist all come from the Lead service's store (`taskAuthorization`). Nothing else
   (bus lines, schedules, MCP) may widen them. The outbound floor (`gateOutbound`) holds HARD lines
@@ -444,9 +447,13 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   command `isRoutineGit` accepts; everything else asks the user. Workers get no `Bash(...)` rules.
 - **Proof is a command-execution path.** `src/lead/proof-runner.ts` runs only the task's allowed
   commands, matched exactly, in the shell of the worker's vendor (an explicit argv, never
-  `shell: true`), in a managed copy, with `ANTGRID_*` and the existing secrets scrubbed from the
-  environment and a timeout. It hashes the git hooks and config before and after; a change fails
-  the evidence and blocks integrate until the user answers. Code a proof executes runs as the user,
+  `shell: true`), in a managed copy, with `ANTGRID_*` and `CLAUDE*` variables removed
+  (`scrubbedEnv`); every other variable of the bridge's environment, secrets included, reaches the
+  command. Each run has a timeout. Each proof run hashes the git hooks and config before and after;
+  a change fails the evidence and blocks integrate until the user answers. The final check
+  (`runFinalCheck`) also runs the project's `worktree.setup` steps from the base's `antgrid.yaml`
+  as it was before the merge, never the merged tree's, in a detached copy of the merged commit; it
+  takes no hook/config hash. Code a proof executes runs as the user,
   outside any vendor sandbox. Any change there needs the same review as `command:run`.
 - **The only write into the user's folder is integrate.** `src/lead/git-integrate.ts` decides
   fast-forward with `merge-base --is-ancestor`, never by reading git's messages, runs parsed git in

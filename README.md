@@ -50,7 +50,7 @@ Antgrid does not replace your agent and ships no model of its own.
 - **Remote control.** Sign in and your machines are listed — no pairing ceremony. Read the
   terminal, answer a prompt, review a diff and commit from a phone. Push notifications
   reach you over APNs and FCM when an agent finishes or needs a decision.
-- **Project Lead** — one planning agent per project that runs other agents for you and proves their work before it merges.
+- **Project Lead** — one planning agent per project that runs other agents for you and checks their work before it merges.
 - **Fleet view.** One account supervises projects across every machine you sign in on —
   laptop, workstation, a server — with each machine deciding for itself whether it is
   reachable from mobile at all.
@@ -58,11 +58,15 @@ Antgrid does not replace your agent and ships no model of its own.
 ### Project Lead
 
 Give a project a Lead and describe what you want. The Lead breaks it into a task with goals,
-starts agents in their own copies of the repo, and keeps you posted. Antgrid checks each goal
-itself: it reruns the commands you allowed on the agent's latest commit, and a later commit
-makes the proof stale. When the work is ready, Antgrid fast-forwards it into `development`,
-runs the checks again on the merged commit and tells you it is done. You approve anything
-destructive, and closing a task removes only copies whose work is merged.
+starts agents in their own copies of the repo, and keeps you posted. For goals with a command,
+Antgrid checks them itself: it reruns the commands you allowed on the agent's latest commit,
+and a later commit makes the proof stale; other goals rest on the agent's own report, quoted
+verbatim. When the work is ready, Antgrid fast-forwards it into your base branch (`development`
+when it exists, otherwise the branch your project folder is on), runs the checks again on the
+merged commit and tells you it is done. Destructive instructions from the Lead and any command
+an agent's CLI asks about wait for you; what an agent may do inside its own copy without asking
+is set by that CLI's own sandbox and permission settings. Closing a task removes only copies
+whose work is merged.
 
 ## Security model
 
