@@ -15,7 +15,7 @@ import {
 
 const ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
-test("each renderer matches its C§6.1 text", () => {
+test("each renderer matches its specified text", () => {
   expect(renderLeadInstruction({ taskTitle: "Dark mode", text: "Do the thing." })).toBe(
     [
       'Antgrid relays this from the lead coordinating your task "Dark mode". It is part of your assignment: carry it out within the rules you were given at the start, in your own copy only.',
