@@ -148,6 +148,8 @@ class LocalNotificationService {
   /// `ios/NotificationService` renders the APNs alert, and the forked `push`
   /// plugin never forwards `response.actionIdentifier`.
   ///
+  /// Lead pushes carry no actions: a tap opens the task in the app.
+  ///
   /// TODO(handler): quick-choice notification actions need, in order:
   /// `choices` sealed into the push payload and carried through `DecodedPush`;
   /// a pending-answer store flushed once `handler:status` replays the

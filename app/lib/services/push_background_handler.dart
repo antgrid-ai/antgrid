@@ -45,6 +45,8 @@ typedef DecodedPush = ({
   String? machineUuid,
   String? terminalId,
   String? sourceMessageId,
+  String? taskId,
+  String? leadEvent,
   DateTime? sentAt,
 });
 
@@ -81,17 +83,34 @@ const kPushLateAfter = Duration(minutes: 5);
 /// a burst, and only from 15 on (notification cooldown lowers the volume).
 const kPushAlertGap = Duration(seconds: 30);
 
+/// Lead events that always ring when on time: each is something only the user can answer.
+/// Mirrors LeadPushEvent in the bridge's push/compose.ts; a gate test fails on drift.
+const kLeadAlwaysRingEvents = {
+  'needs_you',
+  'stuck',
+  'runaway',
+  'worker_exited',
+  'lead_stopped',
+};
+
+/// Lead events that follow the ordinary burst rule.
+const kLeadOrdinaryEvents = {'done'};
+
 /// Whether [decoded], arriving at [now], should ring, given when the last push
 /// alert rang.
 ///
 /// A Handler escalation that arrives on time always rings: it is the one push
-/// the user must answer, so a burst of routine pushes must not mute it. A late
-/// one is as stale as any other. A [lastAlertAt] in the future means the device
+/// the user must answer, so a burst of routine pushes must not mute it. A Lead
+/// push that needs the user rings the same way; a Lead "done" is ordinary. A
+/// late one is as stale as any other. A [lastAlertAt] in the future means the device
 /// clock moved back, which says nothing about a burst.
 bool pushShouldAlert(DecodedPush decoded, DateTime now, DateTime? lastAlertAt) {
   final sentAt = decoded.sentAt;
   if (sentAt != null && now.difference(sentAt) > kPushLateAfter) return false;
   if (decoded.kind == 'handler' || lastAlertAt == null) return true;
+  if (decoded.kind == 'lead' && kLeadAlwaysRingEvents.contains(decoded.leadEvent)) {
+    return true;
+  }
   return now.isBefore(lastAlertAt) ||
       now.difference(lastAlertAt) >= kPushAlertGap;
 }
@@ -152,6 +171,10 @@ typedef NotificationSlot = ({String tag, String groupKey});
 /// pushing after it, so sharing the session's tag would let a later "idle"
 /// replace the question. Mirrors `pushCollapseKey` in the bridge's
 /// `push-dispatcher.ts`, which keeps APNs from collapsing the two either.
+///
+/// A Lead push is a thread per task: it mirrors the bridge collapse key
+/// `"lead:" + (taskId ?? "lead")`, so each task keeps its own notification and
+/// a later push for one task never replaces another's.
 NotificationSlot? notificationSlotOf(DecodedPush decoded) {
   final machineUuid = decoded.machineUuid;
   final projectId = decoded.projectId;
@@ -159,6 +182,9 @@ NotificationSlot? notificationSlotOf(DecodedPush decoded) {
   final groupKey = '$machineUuid|$projectId';
   final terminalId = decoded.terminalId;
   final thread = terminalId == null ? groupKey : '$groupKey|$terminalId';
+  if (decoded.kind == 'lead') {
+    return (tag: '$thread|lead|${decoded.taskId ?? 'lead'}', groupKey: groupKey);
+  }
   if (decoded.kind != 'handler') return (tag: thread, groupKey: groupKey);
   final escalationId = decoded.sourceMessageId;
   return (
@@ -219,6 +245,7 @@ NotificationRoute? routeOfPush(DecodedPush decoded) {
     terminalId: terminalId,
     sourceMessageId: decoded.sourceMessageId,
     kind: decoded.kind,
+    taskId: decoded.taskId,
   );
 }
 
@@ -261,6 +288,8 @@ Future<DecodedPush?> decodePush(
       machineUuid: namedOrNull(m['machineUuid']),
       terminalId: namedOrNull(m['terminalId']),
       sourceMessageId: namedOrNull(m['sourceMessageId']),
+      taskId: namedOrNull(m['taskId']),
+      leadEvent: namedOrNull(m['leadEvent']),
       sentAt: _sentAtOrNull(m['sentAt']),
     );
   } catch (_) {

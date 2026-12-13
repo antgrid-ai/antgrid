@@ -81,6 +81,28 @@ void main() {
     expect(decoded.sourceMessageId, 'm9');
   });
 
+  test('decodePush reads taskId and leadEvent', () async {
+    final identity = PushIdentity.inMemory();
+    final kp = await identity.ensureKeypair();
+    final box = await _sealTo(kp.pubkeyB64, {
+      'title': 't',
+      'body': 'b',
+      'kind': 'lead',
+      'taskId': 'task-3',
+      'leadEvent': 'needs_you',
+    });
+    final decoded = await decodePush(box, pushIdentity: identity);
+    expect(decoded!.taskId, 'task-3');
+    expect(decoded.leadEvent, 'needs_you');
+
+    final blank = await decodePush(
+      await _sealTo(kp.pubkeyB64, {'taskId': '', 'leadEvent': ' '}),
+      pushIdentity: identity,
+    );
+    expect(blank!.taskId, isNull);
+    expect(blank.leadEvent, isNull);
+  });
+
   test('decodePush carries machineUuid and terminalId through', () async {
     final identity = PushIdentity.inMemory();
     final kp = await identity.ensureKeypair();
@@ -150,6 +172,8 @@ void main() {
         machineUuid: 'machine-1',
         terminalId: 'sess-7',
         sourceMessageId: 'm9',
+        taskId: null,
+        leadEvent: null,
         sentAt: null,
       );
       expect(
@@ -164,6 +188,24 @@ void main() {
       );
     });
 
+    test('routeOfPush carries the task', () {
+      const decoded = (
+        title: 't',
+        body: 'b',
+        kind: 'lead',
+        projectId: 'proj-42',
+        machineUuid: 'machine-1',
+        terminalId: 'lead-1',
+        sourceMessageId: 'm9',
+        taskId: 'task-3',
+        leadEvent: 'needs_you',
+        sentAt: null,
+      );
+      final route = routeOfPush(decoded)!;
+      expect(route.taskId, 'task-3');
+      expect(route.kind, 'lead');
+    });
+
     test('a session alone is still addressable', () {
       const decoded = (
         title: 't',
@@ -173,6 +215,8 @@ void main() {
         machineUuid: null,
         terminalId: 'sess-7',
         sourceMessageId: null,
+        taskId: null,
+        leadEvent: null,
         sentAt: null,
       );
       expect(routeOfPush(decoded)?.terminalId, 'sess-7');
@@ -187,6 +231,8 @@ void main() {
         machineUuid: null,
         terminalId: null,
         sourceMessageId: 'm9',
+        taskId: null,
+        leadEvent: null,
         sentAt: null,
       );
       // The same repo at the same path on two machines mints one projectId.
@@ -202,6 +248,8 @@ void main() {
         machineUuid: null,
         terminalId: null,
         sourceMessageId: 'm9',
+        taskId: null,
+        leadEvent: null,
         sentAt: null,
       );
       expect(routeOfPush(decoded), isNull);
@@ -268,6 +316,8 @@ void main() {
       machineUuid: null,
       terminalId: null,
       sourceMessageId: 'src1',
+      taskId: null,
+      leadEvent: null,
       sentAt: null,
     );
     expect(pushDedupKey(withSrc), 'src1');
@@ -280,6 +330,8 @@ void main() {
       machineUuid: null,
       terminalId: null,
       sourceMessageId: null,
+      taskId: null,
+      leadEvent: null,
       sentAt: null,
     );
     // No id → null so the caller shows the push rather than deduping it away.
@@ -359,6 +411,8 @@ void main() {
       machineUuid: null,
       terminalId: null,
       sourceMessageId: null,
+      taskId: null,
+      leadEvent: null,
       sentAt: at,
     );
 
@@ -392,7 +446,7 @@ void main() {
 
   group('pushShouldAlert', () {
     final now = DateTime.utc(2026, 1, 1, 12);
-    DecodedPush push({DateTime? sentAt, String? kind}) => (
+    DecodedPush push({DateTime? sentAt, String? kind, String? leadEvent}) => (
       title: 't',
       body: 'b',
       kind: kind,
@@ -400,6 +454,8 @@ void main() {
       machineUuid: null,
       terminalId: null,
       sourceMessageId: null,
+      taskId: null,
+      leadEvent: leadEvent,
       sentAt: sentAt,
     );
 
@@ -441,6 +497,48 @@ void main() {
       );
     });
 
+    test('handler push still always alerts', () {
+      final last = now.subtract(const Duration(seconds: 1));
+      expect(
+        pushShouldAlert(push(sentAt: now, kind: 'handler'), now, last),
+        isTrue,
+      );
+    });
+
+    test('lead needs_you always alerts', () {
+      final last = now.subtract(const Duration(seconds: 1));
+      for (final event in kLeadAlwaysRingEvents) {
+        expect(
+          pushShouldAlert(
+            push(sentAt: now, kind: 'lead', leadEvent: event),
+            now,
+            last,
+          ),
+          isTrue,
+          reason: event,
+        );
+      }
+    });
+
+    test('lead done follows the ordinary rules', () {
+      final done = push(sentAt: now, kind: 'lead', leadEvent: 'done');
+      final last = now.subtract(const Duration(seconds: 1));
+      expect(pushShouldAlert(done, now, last), isFalse);
+      expect(pushShouldAlert(done, now, null), isTrue);
+    });
+
+    test('a late lead push does not ring', () {
+      final sent = now.subtract(kPushLateAfter + const Duration(seconds: 1));
+      expect(
+        pushShouldAlert(
+          push(sentAt: sent, kind: 'lead', leadEvent: 'needs_you'),
+          now,
+          null,
+        ),
+        isFalse,
+      );
+    });
+
     test('a late escalation is silent', () {
       final sent = now.subtract(const Duration(hours: 1));
       expect(
@@ -466,6 +564,8 @@ void main() {
       machineUuid: null,
       terminalId: null,
       sourceMessageId: null,
+      taskId: null,
+      leadEvent: null,
       sentAt: now,
     );
 
@@ -494,6 +594,7 @@ void main() {
       String? terminalId,
       String? kind,
       String? sourceMessageId,
+      String? taskId,
     }) => (
       title: 't',
       body: 'b',
@@ -502,8 +603,31 @@ void main() {
       machineUuid: machineUuid,
       terminalId: terminalId,
       sourceMessageId: sourceMessageId,
+      taskId: taskId,
+      leadEvent: null,
       sentAt: null,
     );
+
+    test('lead push slot is per task', () {
+      final a = notificationSlotOf(
+        push(kind: 'lead', terminalId: 'lead-1', taskId: 't1'),
+      )!;
+      final b = notificationSlotOf(
+        push(kind: 'lead', terminalId: 'lead-1', taskId: 't2'),
+      )!;
+      final again = notificationSlotOf(
+        push(kind: 'lead', terminalId: 'lead-1', taskId: 't1'),
+      )!;
+      final plain = notificationSlotOf(push(terminalId: 'lead-1'))!;
+      expect(a.tag, isNot(b.tag));
+      expect(a.tag, again.tag);
+      expect(a.tag, isNot(plain.tag));
+      expect(a.groupKey, plain.groupKey);
+      expect(
+        notificationSlotOf(push(kind: 'lead', terminalId: 'lead-1'))!.tag,
+        'machine-1|proj-42|lead-1|lead|lead',
+      );
+    });
 
     test('one session keeps one tag and one id across pushes', () {
       final a = notificationSlotOf(push(terminalId: 'sess-7'))!;

@@ -17,6 +17,7 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/drawer_entries.dart';
 import 'package:antgrid/providers/notification_route_apply.dart';
+import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
@@ -129,6 +130,92 @@ void main() {
       container.read(workbenchSurfaceProvider),
       WorkbenchSurface.workspace,
     );
+  });
+
+  test('a lead route leaves a pending task for the lead chat', () async {
+    final container = _container(
+      sessions: [_entry(_sessionId)],
+      focused: const LocalProject(_projectId),
+    );
+
+    final applied = await applyNotificationRoute(
+      null,
+      container,
+      const NotificationRoute(
+        registrationId: _projectId,
+        terminalId: _sessionId,
+        kind: 'lead',
+        taskId: 'task-3',
+      ),
+    );
+
+    expect(applied, isTrue);
+    expect(
+      container.read(pendingLeadTaskProvider),
+      const PendingLeadTask(
+        entryId: _projectId,
+        sessionId: _sessionId,
+        taskId: 'task-3',
+      ),
+    );
+    expect(container.read(pendingWorkspaceViewProvider), isNull);
+  });
+
+  test('a route that loses its session leaves nothing pending', () async {
+    final container = _container(
+      sessions: [_entry(_sessionId, deleting: true)],
+      focused: const LocalProject(_projectId),
+    );
+    container
+        .read(pendingLeadTaskProvider.notifier)
+        .set(
+          const PendingLeadTask(
+            entryId: _projectId,
+            sessionId: 'old',
+            taskId: 'old-task',
+          ),
+        );
+
+    await applyNotificationRoute(
+      null,
+      container,
+      const NotificationRoute(
+        registrationId: _projectId,
+        terminalId: _sessionId,
+        kind: 'lead',
+        taskId: 'task-3',
+      ),
+    );
+
+    expect(container.read(pendingLeadTaskProvider), isNull);
+  });
+
+  test('a non-lead route clears a pending task', () async {
+    final container = _container(
+      sessions: [_entry(_sessionId)],
+      focused: const LocalProject(_projectId),
+    );
+    container
+        .read(pendingLeadTaskProvider.notifier)
+        .set(
+          const PendingLeadTask(
+            entryId: _projectId,
+            sessionId: 'old',
+            taskId: 'old-task',
+          ),
+        );
+
+    await applyNotificationRoute(
+      null,
+      container,
+      const NotificationRoute(
+        registrationId: _projectId,
+        terminalId: _sessionId,
+        kind: 'agent',
+      ),
+    );
+
+    expect(container.read(pendingLeadTaskProvider), isNull);
   });
 
   // The transcript is not a workspace tab, so an agent-kind route hands over
