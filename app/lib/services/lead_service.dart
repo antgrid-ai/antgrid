@@ -8,8 +8,10 @@ import '../models/lead_state.dart';
 import '../project/inbound_frame.dart';
 import '../project/project_session.dart';
 import 'pending_reply.dart';
+import 'remote_call.dart';
 
-/// Per attempt: a request is sent once more with the same id before it fails.
+/// Per attempt, counted from the moment the send is accepted: a request is
+/// sent once more with the same id before it fails.
 const Duration kLeadRequestTimeout = Duration(seconds: 15);
 
 /// Re-asserts the view lease well inside the bridge's 90 s expiry.
@@ -106,10 +108,16 @@ abstract final class LeadActionKind {
 class LeadService {
   LeadService.fromSession(this.session) {
     _sub = session.statusStream.listen(_onStatus);
+    // A lease sent while the link was down never left, and the refresh timer
+    // would not re-assert it for up to a minute.
+    _upSub = session.upChanges.listen((up) {
+      if (up && _viewVisible && !_disposed) _sendView(true);
+    });
   }
 
   final ProjectSession session;
   late final StreamSubscription<InboundFrame> _sub;
+  late final StreamSubscription<bool> _upSub;
 
   final _stateCtrl = StreamController<LeadStateModel>.broadcast();
   final _noticeCtrl = StreamController<LeadNotice>.broadcast();
@@ -145,31 +153,22 @@ class LeadService {
     }
   }
 
-  PendingReply<LeadResultMessage> _register(
-    String requestId,
-    Object Function() timeoutError,
-  ) {
-    late final PendingReply<LeadResultMessage> pending;
-    pending = session.newPending<LeadResultMessage>(
-      timeout: kLeadRequestTimeout,
-      // Identity, not presence: attempt 1 abandoning must not drop attempt 2.
-      onAbandon: () {
-        if (identical(_pending[requestId], pending)) _pending.remove(requestId);
-      },
-      timeoutError: timeoutError,
-    );
-    _pending[requestId] = pending;
-    return pending;
-  }
-
-  /// Sends one `lead:request` and awaits its `lead:result`. A silent first
-  /// attempt is resent once with the same id, which the bridge answers from its
-  /// replay cache rather than running a non-idempotent action twice. The stream
-  /// is never reset on a timeout.
+  /// Sends one `lead:request` and awaits its `lead:result`. A request that
+  /// cannot be sent fails at once with [NotConnectedException], after waiting
+  /// up to [kUserActionConnectWait] for the machine to connect. A sent first
+  /// attempt that goes unanswered is resent once with the same id, which the
+  /// bridge answers from its replay cache rather than running a
+  /// non-idempotent action twice. The stream is never reset on a timeout.
   Future<LeadResultMessage> request(
     String kind, [
     Map<String, Object?> fields = const {},
-  ]) async {
+  ]) => _request(kind, fields, connectWait: kUserActionConnectWait);
+
+  Future<LeadResultMessage> _request(
+    String kind,
+    Map<String, Object?> fields, {
+    Duration? connectWait,
+  }) async {
     if (_disposed) throw StateError('LeadService disposed');
     final requestId = const Uuid().v4();
     final frame = createAbMessage('lead:request', {
@@ -177,18 +176,38 @@ class LeadService {
       'action': {'kind': kind, ...fields},
     });
 
-    Future<LeadResultMessage> attempt(Object Function() timeoutError) {
-      final pending = _register(requestId, timeoutError);
-      session.send(frame).catchError((Object e) => pending.fail(e));
-      return pending.future;
+    Future<RemoteResult<LeadResultMessage>> attempt(
+      Object Function() timeoutError,
+    ) {
+      PendingReply<LeadResultMessage>? mine;
+      return RemoteCall(session).message<LeadResultMessage>(
+        message: frame,
+        register: (reply) {
+          mine = reply;
+          _pending[requestId] = reply;
+        },
+        deadline: kLeadRequestTimeout,
+        connectWait: connectWait,
+        // Identity, not presence: attempt 1 abandoning must not drop attempt 2.
+        onAbandon: () {
+          if (identical(_pending[requestId], mine)) _pending.remove(requestId);
+        },
+        timeoutError: timeoutError,
+      );
     }
 
-    try {
-      return await attempt(() => const _LeadAttemptTimeout());
-    } on _LeadAttemptTimeout {
-      if (_disposed) throw const SessionDownException();
-      return attempt(() => const LeadRequestTimeout());
+    final first = await attempt(() => const _LeadAttemptTimeout());
+    if (first is! RemoteNoAnswer<LeadResultMessage>) {
+      return first.valueOrThrow();
     }
+    if (_disposed) throw const SessionDownException();
+    final second = await attempt(() => const LeadRequestTimeout());
+    // The first attempt went out, so a retry that cannot be sent still leaves
+    // the outcome unknown: no answer, not "never sent".
+    if (second is RemoteNotSent<LeadResultMessage>) {
+      throw const LeadRequestTimeout();
+    }
+    return second.valueOrThrow();
   }
 
   /// `get_task`; null when the result is not ok or does not parse.
@@ -210,9 +229,11 @@ class LeadService {
     }
   }
 
+  /// Automatic, so it never waits for a connection: a lease that cannot be
+  /// sent is re-sent when the session comes back up.
   void _sendView(bool visible) {
     unawaited(
-      request(
+      _request(
         LeadActionKind.view,
         {'visible': visible},
       ).then((_) {}, onError: (Object _) {}),
@@ -225,6 +246,7 @@ class LeadService {
     _viewTimer?.cancel();
     _viewTimer = null;
     await _sub.cancel();
+    await _upSub.cancel();
     // No `view {visible:false}`: the lease lapses on its own, and a send during
     // teardown can throw.
     final pending = _pending.values.toList();

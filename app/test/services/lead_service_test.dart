@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/services/pending_reply.dart';
-import 'package:antgrid_relay_client/antgrid_relay_client.dart' show TransportState;
+import 'package:antgrid_relay_client/antgrid_relay_client.dart'
+    show SendOutcome, TransportState;
 import 'package:antgrid/services/lead_service.dart';
+import 'package:antgrid/services/remote_call.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -125,6 +127,78 @@ void main() {
     });
   });
 
+  test('a request that cannot be sent fails at once, unretried', () {
+    fakeAsync((async) {
+      final (t, service) = _fakeZoneService(async);
+      t.forcedSendOutcome = SendOutcome.notConnected;
+      Object? error;
+      service.request(LeadActionKind.close).then((_) {}, onError: (Object e) {
+        error = e;
+      });
+      async.flushMicrotasks();
+      expect(error, isA<NotConnectedException>());
+      expect(_requests(t), isEmpty);
+      async.elapse(const Duration(seconds: 30));
+      expect(_requests(t), isEmpty);
+    });
+  });
+
+  test('the reply deadline starts only once the send is accepted', () {
+    fakeAsync((async) {
+      final (t, service) = _fakeZoneService(async);
+      t.setEstablishedQuietly(false);
+      Object? error;
+      bool? ok;
+      service.request(LeadActionKind.close).then(
+        (r) => ok = r.ok,
+        onError: (Object e) => error = e,
+      );
+      async.elapse(kUserActionConnectWait - const Duration(seconds: 1));
+      expect(_requests(t), isEmpty);
+      t.setEstablishedQuietly(true);
+      async.flushMicrotasks();
+      expect(_requests(t), hasLength(1));
+      async.elapse(kLeadRequestTimeout - const Duration(seconds: 1));
+      expect(_requests(t), hasLength(1));
+      t.emit('lead:result', _result(_requests(t).single['requestId'] as String));
+      async.flushMicrotasks();
+      expect(error, isNull);
+      expect(ok, isTrue);
+    });
+  });
+
+  test('a user request waits for the machine only up to the connect wait', () {
+    fakeAsync((async) {
+      final (t, service) = _fakeZoneService(async);
+      t.setEstablishedQuietly(false);
+      Object? error;
+      service.request(LeadActionKind.close).then((_) {}, onError: (Object e) {
+        error = e;
+      });
+      async.elapse(kUserActionConnectWait);
+      async.flushMicrotasks();
+      expect(error, isA<NotConnectedException>());
+      expect(_requests(t), isEmpty);
+    });
+  });
+
+  test('a retry that cannot be sent still reads as no answer', () {
+    fakeAsync((async) {
+      final (t, service) = _fakeZoneService(async);
+      Object? error;
+      service.request(LeadActionKind.close).then((_) {}, onError: (Object e) {
+        error = e;
+      });
+      async.flushMicrotasks();
+      expect(_requests(t), hasLength(1));
+      t.forcedSendOutcome = SendOutcome.notConnected;
+      async.elapse(kLeadRequestTimeout);
+      async.flushMicrotasks();
+      expect(error, isA<LeadRequestTimeout>());
+      expect(_requests(t), hasLength(1));
+    });
+  });
+
   test('a session down is not retried', () async {
     final f = service.request(LeadActionKind.close);
     final expectation = expectLater(f, throwsA(isA<SessionDownException>()));
@@ -180,6 +254,29 @@ void main() {
       async.flushMicrotasks();
       expect(_viewIds(t), hasLength(afterHide));
       expect((_requests(t, 'view').last['action'] as Map)['visible'], isFalse);
+    });
+  });
+
+  test('a view lease is not held for a connection and is re-sent on up', () {
+    fakeAsync((async) {
+      final (t, service) = _fakeZoneService(async);
+      t.setEstablishedQuietly(false);
+      service.setViewVisible(true);
+      async.flushMicrotasks();
+      expect(_viewIds(t), isEmpty);
+      t.setEstablishedQuietly(true);
+      async.flushMicrotasks();
+      expect(_viewIds(t), hasLength(1));
+      expect((_requests(t, 'view').single['action'] as Map)['visible'], isTrue);
+      service.setViewVisible(false);
+      async.flushMicrotasks();
+      t.setEstablishedQuietly(false);
+      t.setEstablishedQuietly(true);
+      async.flushMicrotasks();
+      expect(
+        [for (final m in _requests(t, 'view')) (m['action'] as Map)['visible']],
+        [true, false],
+      );
     });
   });
 
