@@ -1,0 +1,319 @@
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/open_lead.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
+import 'package:antgrid/models/lead_advert.dart';
+import 'package:antgrid/models/lead_messages.dart';
+import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
+import 'package:antgrid/models/recent_session_row.dart';
+import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/project/project_session.dart';
+import 'package:antgrid/project/project_session_registry.dart';
+import 'package:antgrid/providers/lead.dart';
+import 'package:antgrid/providers/lead_summary.dart';
+import 'package:antgrid/providers/new_session_picker.dart';
+import 'package:antgrid/providers/recent_sessions.dart';
+import 'package:antgrid/providers/ui_attention_providers.dart';
+import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/services/lead_service.dart';
+import 'package:antgrid/widgets/lead/lead_first_run.dart';
+import 'package:antgrid/widgets/new_session/launch_pad_header.dart';
+import 'package:antgrid/widgets/new_session/new_session_content.dart';
+import 'package:antgrid/widgets/new_session/picker_sources.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/prefs_test_mock.dart';
+import '../helpers/test_store_overrides.dart';
+import '../helpers/toast_host.dart';
+import '../lead/lead_fixtures.dart';
+
+class _FakeLead implements LeadService {
+  _FakeLead(this.currentState);
+
+  @override
+  LeadStateModel? currentState;
+
+  final sent = <({String kind, Map<String, Object?> fields})>[];
+
+  @override
+  Stream<LeadStateModel> get stateStream => const Stream.empty();
+
+  @override
+  Future<LeadResultMessage> request(
+    String kind, [
+    Map<String, Object?> fields = const {},
+  ]) async {
+    sent.add((kind: kind, fields: fields));
+    if (kind == LeadActionKind.open) currentState = leadStateFixture();
+    return const LeadResultMessage(requestId: 'r', ok: true, result: {});
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeSession implements ProjectSession {
+  _FakeSession(this.leadService);
+
+  @override
+  final LeadService leadService;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const _target = PickerProject(
+  id: 'p',
+  name: 'antgrid',
+  detail: 'C:/antgrid',
+  isLocal: true,
+);
+const _source = PickerSource(
+  id: 'local',
+  label: 'This device',
+  isLocal: true,
+  projects: [_target],
+);
+
+AgentDescriptor _tool(
+  String tool,
+  String label, {
+  bool? lead,
+  String? why,
+}) => AgentDescriptor(
+  tool: tool,
+  label: label,
+  chatCapable: true,
+  judgeCapable: false,
+  handlerTerminal: false,
+  handlerChat: false,
+  leadCapable: lead,
+  leadUnavailable: why,
+);
+
+final _descs = [
+  _tool('claude-code', 'Claude Code', lead: true),
+  _tool('codex', 'Codex', lead: true),
+  _tool('copilot', 'Copilot', lead: false, why: 'not_yet'),
+  _tool('opencode', 'OpenCode', lead: false, why: 'no_read_only'),
+];
+
+RecentSessionRow _recent(String name) => RecentSessionRow(
+  session: SessionEntry(
+    id: 'id-$name',
+    name: name,
+    createdAt: 0,
+    lastUsedAt: 0,
+    archived: false,
+    running: false,
+  ),
+  origin: const RecentOrigin(
+    isLocal: true,
+    registrationId: 'p',
+    projectId: 'p',
+    machineUuid: null,
+    projectName: 'antgrid',
+    deviceName: 'here',
+  ),
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(useInMemoryPrefs);
+
+  Future<ProviderContainer> pump(
+    WidgetTester tester,
+    Widget child, {
+    _FakeLead? lead,
+    List<AgentDescriptor>? descs,
+    bool leadOpen = false,
+    List<RecentSessionRow> recent = const [],
+    Size size = const Size(1200, 900),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final stores = await buildTestStoreOverrides();
+    addTearDown(stores.close);
+    final overrides = <Override>[
+      ...stores.overrides,
+      visiblePickerSourceProvider.overrideWithValue(_source),
+      selectedTargetProjectProvider.overrideWith(
+        () => ValueController<PickerProject?>(_target),
+      ),
+      recentSessionsProvider.overrideWithValue(recent),
+      if (lead != null)
+        projectSessionProvider(
+          'p',
+        ).overrideWith((ref) async => _FakeSession(lead)),
+    ];
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: overrides,
+        child: MaterialApp(
+          theme: ThemeData.dark().copyWith(
+            extensions: <ThemeExtension<dynamic>>[kDefaultPalette],
+          ),
+          builder: appToastHostBuilder,
+          home: Scaffold(body: AbCarbonScope(child: child)),
+        ),
+      ),
+    );
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(Scaffold)),
+    );
+    container
+        .read(machineAgentDescriptorsProvider.notifier)
+        .setMachine(kLocalMachineKey, descs ?? _descs);
+    if (leadOpen) {
+      container.read(leadSummaryProvider.notifier).setLocal({
+        'p': const LeadAdvertSummary(
+          open: true,
+          status: LeadRunStatus.running,
+          sessionId: 's-lead',
+          tasks: 0,
+          unfinished: 0,
+          needsYou: 0,
+        ),
+      });
+    }
+    await tester.pump();
+    await tester.pump();
+    return container;
+  }
+
+  Future<void> openMenu(WidgetTester tester, Pattern label) async {
+    await tester.tap(find.textContaining(label));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  testWidgets('the Lead tab appears only when the target machine supports the Lead',
+      (tester) async {
+    await pump(
+      tester,
+      const NewSessionContent(),
+      descs: [_tool('claude-code', 'Claude Code')],
+    );
+    expect(find.byType(CarbonTabs<bool>), findsNothing);
+    expect(find.text(kLeadTabLead), findsNothing);
+  });
+
+  testWidgets('the lead picker groups Lead runs on and Can\'t be the lead with the reason',
+      (tester) async {
+    await pump(tester, const SingleChildScrollView(child: LeadFirstRun()));
+    expect(find.textContaining('Lead: Claude Code'), findsOneWidget);
+    await openMenu(tester, 'Lead: Claude Code');
+    expect(find.text(kLeadPickerGroupCan), findsOneWidget);
+    expect(find.text(kLeadPickerGroupCannot), findsOneWidget);
+    expect(find.text('Codex'), findsOneWidget);
+    expect(find.text('Copilot'), findsOneWidget);
+    expect(find.text('OpenCode'), findsOneWidget);
+    // A disabled row is not selectable; tapping leaves the choice alone.
+    await tester.tap(find.text('Copilot'));
+    await tester.pump();
+    expect(find.textContaining('Lead: Claude Code'), findsOneWidget);
+    expect(kLeadUnavailableNotYet, startsWith('Not available as the lead yet.'));
+    expect(kLeadUnavailableNoReadOnly, startsWith("Can't be locked to read-only,"));
+  });
+
+  testWidgets('3 at a time is the default and lists 1 to 5', (tester) async {
+    await pump(tester, const SingleChildScrollView(child: LeadFirstRun()));
+    expect(find.text(leadPickerConcurrency(3)), findsOneWidget);
+    await openMenu(tester, '3 at a time');
+    for (var i = 1; i <= 5; i++) {
+      expect(find.text('$i'), findsOneWidget);
+    }
+    await tester.tap(find.text('5'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(leadPickerConcurrency(5)), findsOneWidget);
+  });
+
+  testWidgets('Show me the goals opens the lead then says the text and opens the chat',
+      (tester) async {
+    final lead = _FakeLead(null);
+    await pump(
+      tester,
+      const SingleChildScrollView(child: LeadFirstRun()),
+      lead: lead,
+    );
+    await tester.enterText(find.byType(EditableText), '  ship it  ');
+    await tester.pump();
+    await tester.tap(find.text(kLeadShowGoals));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(seconds: 6));
+    expect([for (final s in lead.sent) s.kind], [
+      LeadActionKind.open,
+      LeadActionKind.say,
+    ]);
+    expect(lead.sent[0].fields, {'tool': 'claude-code', 'concurrency': 3});
+    expect(lead.sent[1].fields, {'text': 'ship it'});
+    expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '');
+  });
+
+  testWidgets('with a lead already open Show me the goals only says', (tester) async {
+    final lead = _FakeLead(leadStateFixture());
+    await pump(
+      tester,
+      const SingleChildScrollView(child: LeadFirstRun()),
+      lead: lead,
+      leadOpen: true,
+    );
+    // The disabled picker has no menu to open.
+    await tester.tap(find.textContaining('Lead: '));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text(kLeadPickerGroupCan), findsNothing);
+    await tester.enterText(find.byType(EditableText), 'go');
+    await tester.pump();
+    await tester.tap(find.text(kLeadShowGoals));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(seconds: 6));
+    expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
+  });
+
+  testWidgets('suggestions fill the field and Finish what I started names the latest session',
+      (tester) async {
+    await pump(
+      tester,
+      const SingleChildScrollView(child: LeadFirstRun()),
+      recent: [_recent('Relay limits')],
+    );
+    String text() =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+    await tester.tap(find.text(kLeadSuggestionTests));
+    await tester.pump();
+    expect(text(), kLeadSuggestionTests);
+    await tester.tap(find.text(leadSuggestionFinish('Relay limits')));
+    await tester.pump();
+    expect(text(), leadSuggestionFinish('Relay limits'));
+  });
+
+  testWidgets('switching tabs keeps the content below the tabs at the same y',
+      (tester) async {
+    final container = await pump(tester, const NewSessionContent());
+    final tabs = find.byType(CarbonTabs<bool>);
+    expect(tabs, findsOneWidget);
+    final tabsTop = tester.getTopLeft(tabs).dy;
+    final tabsHeight = tester.getSize(tabs).height;
+    final t = CarbonTheme.of(tester.element(tabs));
+    expect(tabsHeight, leadTabsExtent(t));
+    final sessionY = tester.getTopLeft(find.text('What should an agent work on?')).dy;
+    expect(sessionY, greaterThanOrEqualTo(tabsTop + tabsHeight));
+
+    container.read(newSessionLeadTabProvider.notifier).set(true);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.getTopLeft(tabs).dy, tabsTop);
+    expect(tester.getTopLeft(find.text(kLeadFirstRunHeading)).dy, sessionY);
+    expect(launchPadHeaderExtent(t), isPositive);
+  });
+}
