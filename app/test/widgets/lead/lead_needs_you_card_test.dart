@@ -231,7 +231,7 @@ void main() {
       ),
     );
     expect(find.byType(LeadNeedsYouCard), findsNWidgets(2));
-    final y = (Finder f) => tester.getTopLeft(f).dy;
+    double y(Finder f) => tester.getTopLeft(f).dy;
     final runaway = y(find.text('The lead was paused'));
     final approval = y(find.text('Run a database migration?'));
     final cleanup = y(find.text("Couldn't clean up Rate limit on relay hello"));

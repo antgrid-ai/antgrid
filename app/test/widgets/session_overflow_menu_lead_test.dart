@@ -29,13 +29,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/clipboard.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/test_store_overrides.dart';
 import '../helpers/toast_host.dart';
 
 const _localUuid = 'local-device-uuid';
-const _peerUuid = 'peer-machine-uuid';
 const _leadProjectId = 'lead-proj';
 
 SessionEntry _session({String mode = 'chat'}) => SessionEntry(

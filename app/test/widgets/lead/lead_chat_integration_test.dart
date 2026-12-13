@@ -10,8 +10,6 @@ import 'package:antgrid/widgets/lead/lead_transcript_rows.dart';
 import 'package:antgrid/widgets/transcript/composer_override.dart';
 import 'package:antgrid/widgets/transcript/transcript_composer.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/prefs_test_mock.dart';

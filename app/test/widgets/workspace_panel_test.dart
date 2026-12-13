@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_open_task.dart';
-import 'package:antgrid/models/workspace_view.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:antgrid/widgets/lead/lead_workspace_cover.dart';
 import 'package:antgrid/widgets/workspace_panel.dart';
