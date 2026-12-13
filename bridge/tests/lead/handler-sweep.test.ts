@@ -48,6 +48,19 @@ test("removes the Handler's per-project files and leaves everything else", async
   }
 });
 
+test("an interrupted write's .tmp sibling goes with its store", async () => {
+  const { abDir, dir } = tmpAb();
+  for (const n of ["handler-session-a.json.tmp", "handler-wrapups.json.tmp", "handler-snapshots.json.tmp"]) {
+    writeFileSync(join(dir, n), "x");
+  }
+  for (const n of ["lead.json.tmp", "safety-snapshots.json.tmp"]) writeFileSync(join(dir, n), "keep");
+  const r = await sweepHandlerData(abDir, "p", undefined, NONE);
+  expect(r).toMatchObject({ files: 3, failed: 0 });
+  for (const n of ["lead.json.tmp", "safety-snapshots.json.tmp"]) {
+    expect(readFileSync(join(dir, n), "utf8")).toBe("keep");
+  }
+});
+
 test("a project directory that does not exist is not a failure", async () => {
   const abDir = mkdtempSync(join(tmpdir(), "antgrid-sweep-"));
   dirs.push(abDir);

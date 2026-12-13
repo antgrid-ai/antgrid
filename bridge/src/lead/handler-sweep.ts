@@ -20,6 +20,8 @@ const PROJECT_FILES = new Set([
   "handler-activity.1.jsonl",
 ]);
 const SESSION_FILE = /^handler-session-.+\.json$/;
+// An atomic write interrupted mid-way left "<name>.tmp" beside the store it was replacing.
+const TMP_SUFFIX = ".tmp";
 const REF_PREFIX = `${HANDLER_SNAPSHOT_NAMESPACE.refPrefix}/`;
 // The trash directory is machine-wide, so one marker guards it across every project.
 const TRASH_MARKER = ".handler-trash-swept";
@@ -62,7 +64,8 @@ export async function sweepHandlerData(
       if (codeOf(err) !== "ENOENT") fail({ step: "files", code: codeOf(err) });
     }
     for (const name of names) {
-      if (!PROJECT_FILES.has(name) && !SESSION_FILE.test(name)) continue;
+      const base = name.endsWith(TMP_SUFFIX) ? name.slice(0, -TMP_SUFFIX.length) : name;
+      if (!PROJECT_FILES.has(base) && !SESSION_FILE.test(base)) continue;
       try {
         await unlink(join(dir, name));
         r.files++;
