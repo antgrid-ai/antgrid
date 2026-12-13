@@ -1,0 +1,98 @@
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/widgets/lead/lead_task_ledger.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../lead/lead_fixtures.dart';
+
+Future<void> _pump(
+  WidgetTester tester, {
+  List<Map<String, Object?>>? sent,
+}) async {
+  tester.view.physicalSize = const Size(1000, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final state = leadStateFixture();
+  final detail = LeadTaskDetailModel.fromJson(
+    Map<String, dynamic>.from(leadDetailJson()),
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: leadTestOverrides(
+        state: state,
+        details: {'t1': detail},
+        sentLog: sent,
+      ),
+      child: MaterialApp(
+        theme: buildAbTheme(),
+        home: Scaffold(
+          body: AbCarbonScope(
+            density: CarbonDensity.compact,
+            child: SingleChildScrollView(
+              child: LeadTaskLedger(task: state.taskById('t1')!),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.tap(find.text('More ▸ Proof · Safeguards'));
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('only Proof and Safeguards are offered', (tester) async {
+    await _pump(tester);
+    final tabs = tester.widget<CarbonTabs<LeadLedgerSection>>(
+      find.byType(CarbonTabs<LeadLedgerSection>),
+    );
+    expect([for (final o in tabs.tabs) o.label], ['Proof', 'Safeguards']);
+  });
+
+  testWidgets('proof shows the needs line per kind', (tester) async {
+    await _pump(tester);
+    expect(
+      find.text('Toggle in app settings · needs bun test to pass at its latest commit'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Merge into development · needs a merge commit on development and a passing final check',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        "Update the relay README · needs the agent's findings, quoted from its output",
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(r'$ bun test'), findsOneWidget);
+  });
+
+  testWidgets('routine safeguards fold', (tester) async {
+    await _pump(tester);
+    await tester.tap(find.text('Safeguards'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('routine'), findsOneWidget);
+    expect(find.textContaining('git status'), findsNothing);
+    expect(find.text('1 routine ▸'), findsOneWidget);
+  });
+
+  testWidgets('safeguard Undo sends undo_safeguard', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, sent: sent);
+    await tester.tap(find.text('Safeguards'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('A copy was saved first.'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    expect(sent.single['kind'], 'undo_safeguard');
+    expect(sent.single['safeguardId'], 'sg1');
+  });
+}
