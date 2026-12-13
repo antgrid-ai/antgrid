@@ -255,6 +255,35 @@ describe("proof runner", () => {
     expect(run.evidence[0]!.exitCode).toBeNull();
   }, 30_000);
 
+  describe("a grandchild that outlives the shell", () => {
+    // The orphan holds the inherited stdout pipe, so 'close' alone would wait
+    // for it; it exits by itself after a while so a failure cannot leak it.
+    const orphanScript =
+      'const c=require("child_process").spawn(process.execPath,["-e","setTimeout(()=>{},20000)"],{detached:true,stdio:["ignore","inherit","inherit"]});c.unref();process.stdout.write("started");setTimeout(()=>process.exit(__EXIT__),__DELAY__)';
+    const run = (exit: number, delay: number, timeoutMs: number) =>
+      runArgv([process.execPath, "-e", orphanScript.replace("__EXIT__", String(exit)).replace("__DELAY__", String(delay))], {
+        cwd: tmpdir(),
+        env: process.env,
+        timeoutMs,
+        children: new ProofChildren(),
+      });
+
+    test("settles with the leader's exit code once the pipes are cut", async () => {
+      const began = Date.now();
+      const result = await run(3, 100, 60_000);
+      expect(result.exitCode).toBe(3);
+      expect(result.tail).toContain("started");
+      expect(Date.now() - began).toBeLessThan(10_000);
+    }, 30_000);
+
+    test("a timeout settles with exitCode null and does not wait for the orphan", async () => {
+      const began = Date.now();
+      const result = await run(0, 8_000, 500);
+      expect(result.exitCode).toBeNull();
+      expect(Date.now() - began).toBeLessThan(10_000);
+    }, 30_000);
+  });
+
   test("dispose kills a running proof child", async () => {
     const children = new ProofChildren();
     const t = makeTask(['bun -e "setInterval(()=>{},1000)"']);

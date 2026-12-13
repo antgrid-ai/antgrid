@@ -297,3 +297,85 @@ test("integrate holds the worktree lock and not the store lock", async () => {
   expect(log.slice(0, at).filter((x) => x === "lock").length).toBeGreaterThan(log.slice(0, at).filter((x) => x === "unlock").length);
   await until(() => t.task().busy === undefined, "the final check");
 });
+
+const raiseSettingsCard = () =>
+  ctxOf().mutate((d) => {
+    d.needsYou.push({ id: "ny-settings", taskId: d.tasks[0].id, kind: "base_blocked", since: 1, detail: { reason: "git_settings_changed" } });
+  });
+
+test("a refusal or a later merge leaves the git-settings card for the user", async () => {
+  const handler: { current: Handler | undefined } = { current: undefined };
+  const t = await proven({ handler });
+  writeFileSync(join(rig.repo, "stray.txt"), "x");
+  let raised = false;
+  handler.current = async () => {
+    if (!raised && t.task().busy?.op === "integrate") {
+      raised = true;
+      await raiseSettingsCard();
+    }
+    return undefined;
+  };
+  expect((await integrate(t)).ok).toBe(true);
+  await until(() => t.task().integration?.state === "refused", "the refusal");
+  expect(needs("base_blocked").map((n) => n.detail?.reason).sort()).toEqual(["BASE_DIRTY", "git_settings_changed"]);
+});
+
+test("a git-settings card raised while the claim was being prepared stops the claim", async () => {
+  const handler: { current: Handler | undefined } = { current: undefined };
+  const t = await proven({ handler });
+  let raised = false;
+  handler.current = async (_cwd, args) => {
+    if (!raised && args[0] === "merge-base") {
+      raised = true;
+      await raiseSettingsCard();
+    }
+    return undefined;
+  };
+  expect(code((await integrate(t)) as never)).toBe("GIT_SETTINGS_CHANGED");
+  expect(t.task().integration?.state).not.toBe("running");
+  expect(t.task().busy).toBeUndefined();
+});
+
+test("a goal reopened while the claim was being prepared stops the claim", async () => {
+  const handler: { current: Handler | undefined } = { current: undefined };
+  const t = await proven({ handler });
+  let reopened = false;
+  handler.current = async (_cwd, args) => {
+    if (!reopened && args[0] === "merge-base") {
+      reopened = true;
+      await rig.svc.request({ kind: "reopen_goal", goalId: t.goalId } as never, LOCAL);
+    }
+    return undefined;
+  };
+  expect(code((await integrate(t)) as never)).toBe("GOALS_OPEN");
+  expect(t.task().integration?.state).not.toBe("running");
+  expect(t.task().busy).toBeUndefined();
+});
+
+test("a commit landing between the freshness check and the tip read is refused", async () => {
+  const handler: { current: Handler | undefined } = { current: undefined };
+  const t = await proven({ handler });
+  let moved = false;
+  handler.current = (_cwd, args) => {
+    if (!moved && args[0] === "merge-base") {
+      moved = true;
+      commitIn(t.copy, "sneaky.txt");
+    }
+    return undefined;
+  };
+  expect(code((await integrate(t)) as never)).toBe("PROOF_STALE");
+  expect(t.task().integration?.state).not.toBe("running");
+  expect(t.task().busy).toBeUndefined();
+});
+
+test("a merge by the lead clears the blocked-merge card it never answered", async () => {
+  const t = await proven();
+  writeFileSync(join(rig.repo, "stray.txt"), "x");
+  expect((await integrate(t)).ok).toBe(true);
+  await until(() => needs("base_blocked").length === 1, "the card");
+  rmSync(join(rig.repo, "stray.txt"));
+  expect((await integrate(t)).ok).toBe(true);
+  await until(() => t.task().state === "done", "the final check");
+  expect(needs("base_blocked")).toHaveLength(0);
+  expect(needs("final_check_blocked")).toHaveLength(0);
+});

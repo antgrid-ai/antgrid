@@ -112,19 +112,23 @@ export async function goalFreshness(ctx: LeadCtx, _task: LeadTask, goal: LeadGoa
  *  commit that merged, and the branch moving on is the next piece of work. */
 export async function refreshFreshness(ctx: LeadCtx, taskId: string): Promise<void> {
   const before = ctx.read().tasks.find((t) => t.id === taskId && t.closedAt === undefined);
-  if (!before || before.integration?.state === "running" || before.integration?.state === "merged") return;
+  if (!before || isFinished(before) || before.integration?.state === "running" || before.integration?.state === "merged") return;
   const stale: { goalId: string; branch: string; tip: string }[] = [];
   for (const goal of before.goals) {
     if (goal.state !== "done" || goal.waived || goal.proof.kind !== "commands") continue;
     const check = await checkGoal(ctx, goal);
-    if (check.verdict === "stale" && check.culprit?.row?.branch && check.culprit.tip) {
-      stale.push({ goalId: goal.id, branch: check.culprit.row.branch, tip: check.culprit.tip });
-    }
+    if (check.verdict === "fresh") continue;
+    // A newer failing or unclean row shadows an older passing one, so a
+    // "missing" verdict with a row is as unproven as a moved branch.
+    const row = check.culprit?.row;
+    if (!row?.branch) continue;
+    const tip = check.culprit?.tip ?? (await currentTip(ctx, row.branch)) ?? row.sha;
+    stale.push({ goalId: goal.id, branch: row.branch, tip });
   }
   if (stale.length === 0) return;
   const reopened = await ctx.mutate((d) => {
     const t = d.tasks.find((x) => x.id === taskId && x.closedAt === undefined);
-    if (!t || t.integration?.state === "running" || t.integration?.state === "merged") return [];
+    if (!t || isFinished(t) || t.integration?.state === "running" || t.integration?.state === "merged") return [];
     const at = ctx.now();
     const out: { title: string; branch: string; tip: string }[] = [];
     for (const s of stale) {
@@ -295,6 +299,20 @@ async function movedByAnotherTask(ctx: LeadCtx, task: LeadTask, base: string): P
   return other;
 }
 
+const GIT_SETTINGS_REFUSAL = "A test run changed this copy's Git settings or hooks. The user must check them first.";
+
+/** Only the user's Retry on the card may clear it; other refusals and a restart must not. */
+const isGitSettingsCard = (n: LeadNeedsYou): boolean => n.kind === "base_blocked" && n.detail?.reason === "git_settings_changed";
+
+/** What the preconditions looked at, so a goal added, reopened or finished
+ *  while they awaited git is noticed before the claim lands. */
+function goalFingerprint(task: LeadTask): string {
+  return task.goals
+    .filter((g) => g.state !== "dropped" && g.proof.kind !== "merge")
+    .map((g) => `${g.id}:${g.state}:${g.doneAt ?? ""}:${g.waived ? "w" : ""}`)
+    .join("|");
+}
+
 type Claimed = { status: "claimed"; attemptId: string } | { status: "base_moved" };
 
 /** The synchronous preconditions, then the durable claim. `answers` is the
@@ -309,8 +327,8 @@ async function claimIntegrate(
   const first = findTask(ctx.read(), taskId);
   if (first.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
   notBusy(first);
-  if (openNeedsYou(ctx.read(), (n) => n.kind === "base_blocked" && n.taskId === taskId && n.detail?.reason === "git_settings_changed" && n.id !== answers)) {
-    throw new LeadRefusal("GIT_SETTINGS_CHANGED", "A test run changed this copy's Git settings or hooks. The user must check them first.");
+  if (openNeedsYou(ctx.read(), (n) => isGitSettingsCard(n) && n.taskId === taskId && n.id !== answers)) {
+    throw new LeadRefusal("GIT_SETTINGS_CHANGED", GIT_SETTINGS_REFUSAL);
   }
   await refreshFreshness(ctx, taskId);
 
@@ -319,6 +337,7 @@ async function claimIntegrate(
   if (!worker || !worker.branch) throw new LeadRefusal("UNKNOWN_WORKER", `There is no agent ${workerId} on this task. Call get_state to see the current ids.`);
   const branch = worker.branch;
 
+  const fingerprint = goalFingerprint(task);
   const open: LeadGoal[] = [];
   for (const goal of task.goals) {
     if (goal.state === "dropped" || goal.proof.kind === "merge") continue;
@@ -374,12 +393,37 @@ async function claimIntegrate(
   if (!tips.expectedBaseSha || !tips.branchSha) throw new LeadRefusal("INTEGRATE_FAILED", "Git could not read the branch tips.");
   const { expectedBaseSha, branchSha } = tips;
 
+  // The freshness check above read the tip earlier than the one merged; every
+  // newest row must be of the commit that will merge (or of one inside it).
+  const unproven: LeadGoal[] = [];
+  for (const goal of task.goals) {
+    if (goal.state === "dropped" || goal.proof.kind !== "commands" || goal.waived) continue;
+    const check = await checkGoal(ctx, goal);
+    let ok = check.verdict !== "missing";
+    for (const row of ok ? check.rows : []) {
+      if (!row.branch) continue;
+      if (row.branch === branch ? row.sha !== branchSha : !(await isAncestor(ctx.git, ctx.projectPath, row.sha, branchSha))) ok = false;
+    }
+    if (!ok) unproven.push(goal);
+  }
+  if (unproven.length > 0) {
+    throw new LeadRefusal("PROOF_STALE", `The branch moved while the merge was being prepared; run the proof again: ${unproven.map((g) => g.ref).join(", ")}.`, {
+      goalIds: unproven.map((g) => g.id),
+    });
+  }
+
   const attemptId = randomUUID();
   await ctx.mutate(
     (d) => {
       const t = findTask(d, taskId);
       if (t.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
       notBusy(t);
+      if (goalFingerprint(t) !== fingerprint) {
+        throw new LeadRefusal("GOALS_OPEN", "The goals changed while the merge was being prepared. Check them and try again.");
+      }
+      if (openNeedsYou(d, (n) => isGitSettingsCard(n) && n.taskId === taskId && n.id !== answers)) {
+        throw new LeadRefusal("GIT_SETTINGS_CHANGED", GIT_SETTINGS_REFUSAL);
+      }
       const at = ctx.now();
       t.busy = { op: "integrate", attemptId, since: at };
       t.integration = { base, workerId, branch, state: "running", attemptId, expectedBaseSha, branchSha, startedAt: at };
@@ -460,6 +504,7 @@ async function executeIntegrate(ctx: LeadCtx, taskId: string, attemptId: string)
           finalCheck: "running",
         };
         t.busy = { op: "final_check", attemptId: finalCheckAttempt, since: at };
+        resolveNeedsYou(d, at, (n) => n.taskId === t.id && ((n.kind === "base_blocked" && !isGitSettingsCard(n)) || n.kind === "final_check_blocked"));
         hist(t, at, "integrated", `Merged into ${base} at ${short(result.mergedSha)}.`);
         return { kind: "merged" as const, title: t.title, sha: result.mergedSha };
       }
@@ -476,7 +521,7 @@ async function executeIntegrate(ctx: LeadCtx, taskId: string, attemptId: string)
         ...(result.partial ? { partial: true } : {}),
         at,
       };
-      resolveNeedsYou(d, at, (n) => n.kind === "base_blocked" && n.taskId === t.id);
+      resolveNeedsYou(d, at, (n) => n.kind === "base_blocked" && n.taskId === t.id && !isGitSettingsCard(n));
       raiseNeedsYou(d, at, {
         taskId: t.id,
         kind: "base_blocked",
@@ -601,6 +646,7 @@ async function runFinalCheckFor(ctx: LeadCtx, taskId: string, attemptId: string)
         return { kind: "failed" as const, title: t.title };
       }
       t.integration = { ...t.integration, finalCheck: "passed" };
+      resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind === "base_blocked" && n.detail?.reason === "final_check_failed");
       const line = `merge commit ${short(plan.mergedSha)} on ${plan.base}`;
       const merge = t.goals.find((g) => g.proof.kind === "merge" && g.state !== "dropped");
       if (merge) {
@@ -748,7 +794,7 @@ export async function recoverOperations(ctx: LeadCtx): Promise<RecoveredOperatio
             t.integration = { ...rec, state: "refused", refusedCode: "INTERRUPTED", at };
           } else {
             t.integration = { ...rec, state: "refused", refusedCode: "INTERRUPTED", at };
-            resolveNeedsYou(d, at, (n) => n.kind === "base_blocked" && n.taskId === t.id);
+            resolveNeedsYou(d, at, (n) => n.kind === "base_blocked" && n.taskId === t.id && !isGitSettingsCard(n));
             raiseNeedsYou(d, at, { taskId: t.id, kind: "base_blocked", detail: { reason: "INTERRUPTED" } });
             hist(t, at, "integrate_interrupted", "The merge was cut off by a restart.");
             interrupted.push(t.title);

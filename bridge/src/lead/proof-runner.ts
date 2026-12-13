@@ -210,6 +210,9 @@ export function verifyCopyPath(abDir: string, projectId: string, taskId: string,
 // Spawning
 // ---------------------------------------------------------------------------
 
+/** How long the pipes may stay open after the leader exits before they are cut. */
+const STDIO_GRACE_MS = 2000;
+
 /** Live proof children, so shutdown can kill what a restart would orphan. */
 export class ProofChildren {
   private readonly live = new Set<ChildProcess>();
@@ -246,11 +249,13 @@ export const runArgv: CommandRunner = (argv, { cwd, env, timeoutMs, children }) 
     let untrack: (() => void) | undefined;
     let job: ReturnType<typeof createKillOnCloseJob> = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
 
     const settle = (result: { exitCode: number | null; tail: string }): void => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
       untrack?.();
       job?.close();
       done(result);
@@ -287,15 +292,33 @@ export const runArgv: CommandRunner = (argv, { cwd, env, timeoutMs, children }) 
     proc.stdout?.on("data", append);
     proc.stderr?.on("data", append);
 
+    const finish = (code: number | null): void =>
+      settle({ exitCode: timedOut ? null : code, tail: stripAnsi(buffer).slice(-PROOF_TAIL_CHARS) });
+
+    // A grandchild that outlives the shell keeps the inherited pipes open, so
+    // 'close' may never fire; after the leader is gone the pipes are cut and
+    // the run settles without waiting for them.
+    const settleAfterGrace = (code: number | null): void => {
+      if (graceTimer || settled) return;
+      graceTimer = setTimeout(() => {
+        proc.stdout?.destroy();
+        proc.stderr?.destroy();
+        finish(code);
+      }, STDIO_GRACE_MS);
+    };
+
     timer = setTimeout(() => {
       timedOut = true;
       void killChildTree(proc);
+      // taskkill follows live parent links only; the job reaches orphans.
+      job?.close();
+      job = null;
+      settleAfterGrace(null);
     }, timeoutMs);
 
     proc.on("error", (err) => settle({ exitCode: null, tail: `Error: ${err.message}` }));
-    proc.on("close", (code) =>
-      settle({ exitCode: timedOut ? null : (code ?? null), tail: stripAnsi(buffer).slice(-PROOF_TAIL_CHARS) }),
-    );
+    proc.on("exit", (code) => settleAfterGrace(code));
+    proc.on("close", (code) => finish(code ?? null));
   });
 
 // ---------------------------------------------------------------------------

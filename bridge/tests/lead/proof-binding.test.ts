@@ -193,3 +193,36 @@ test("get_evidence returns the row with its output tail; unknown id is INVALID_A
   await expect(rig.svc.request({ kind: "get_evidence", evidenceId: "nope" } as never, LOCAL)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   void t;
 });
+
+test("a finished task's goals are left alone when its branch moves", async () => {
+  const t = await proven();
+  expect((await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "done" })).ok).toBe(true);
+  await ctxOf().mutate((d) => {
+    d.tasks[0].state = "cancelled";
+  });
+  const before = JSON.stringify(t.task().goals);
+  commitIn(t.copy, "late.txt");
+  rig.svc.onWorkerTurnEnd(t.workerId, { at: Date.now(), reportTail: "more" } as never);
+  await new Promise((r) => setTimeout(r, 150));
+  expect(JSON.stringify(t.task().goals)).toBe(before);
+  expect(t.task().history.some((h) => h.kind === "proof_stale")).toBe(false);
+  expect(events()).not.toContain("is no longer proven");
+});
+
+test("a newer failing proof at the tip reopens a done goal at the next turn-end", async () => {
+  const runner = fakeProofRun();
+  rig = makeRig({ ...proofSeams(runner) });
+  const t = await provenTask(rig);
+  commitIn(t.copy, "work.txt");
+  await rig.call(t.id, "run_proof", { goalId: t.goalId });
+  await until(() => rig.svc.state().evidence.length === 1 && t.task().busy === undefined, "the first run");
+  expect((await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "done" })).ok).toBe(true);
+
+  commitIn(t.copy, "later.txt");
+  runner.answer.current = { exitCode: 1, tail: "1 fail" };
+  await rig.call(t.id, "run_proof", { goalId: t.goalId });
+  await until(() => rig.svc.state().evidence.length === 2 && t.task().busy === undefined, "the failing run");
+  rig.svc.onWorkerTurnEnd(t.workerId, { at: Date.now(), reportTail: "more" } as never);
+  await until(() => t.task().goals[0]!.state === "open", "the goal to reopen");
+  expect(t.task().history.some((h) => h.kind === "proof_stale")).toBe(true);
+});
