@@ -2790,6 +2790,8 @@ export class SessionManager {
       }); })().then(() => {
         if (!this.acceptsHookRun(id, runId)) return;
         this.completeForkLaunch(entry);
+        // The cleared handoff has to reach disk, or a restart replays the old transcript.
+        this.changed();
       }).catch((error) => {
         if (!this.acceptsHookRun(id, runId)) return;
         this.runningChat.delete(id);

@@ -69,7 +69,7 @@ const DESTRUCTIVE: RegExp[] = [
   /\bgit\s+worktree\s+remove\b/i,
   // `-f` as a whole token, or a cluster that holds it (`-fd`); `--force` too. The delete
   // spelling is covered by the pattern further down.
-  /\bgit\s+branch\s+[^\n;&|]*(?<![\w-])(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?![\w=-])/i,
+  new RegExp(String.raw`\bgit\s+branch\s+(?![^\n;&|]*${BRANCH_DELETE_FLAG})[^\n;&|]*(?<![\w-])(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?![\w=-])`),
   /\bgit\s+update-ref\b/i,
   // Every push that the force patterns below do not already name, so one command never
   // carries two warnings and a lift for the force spelling still silences it.

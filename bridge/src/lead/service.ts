@@ -248,6 +248,8 @@ export class LeadService implements LeadServiceHost {
   private afterLoaded = false;
   /** Settles when the start-up pass has finished; tool calls and requests wait on it so recovery never races them. */
   private ready: Promise<void> = Promise.resolve();
+  /** The one-shot Handler data sweep; separate from `ready` so it never delays a call. */
+  sweeping: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
   private ioRetryTimer: ReturnType<typeof setInterval> | null = null;
   private readonly ctx: LeadCtx;
@@ -752,7 +754,9 @@ export class LeadService implements LeadServiceHost {
     }, every);
     this.timer.unref?.();
     this.drainOutbox();
-    await step("sweepHandlerData", () => this.sweepHandlerLeftovers());
+    // Off the `ready` chain: the sweep removes a machine-wide trash tree and spawns git per ref,
+    // and no tool call or request should wait on that.
+    this.sweeping = this.sweepHandlerLeftovers().catch((err) => this.deps.reportError(err, "lead:sweepHandlerData"));
   }
 
   /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */
@@ -761,7 +765,7 @@ export class LeadService implements LeadServiceHost {
     // A linked worktree's `.git` is a file, so existence rather than directory-ness.
     const repoPath = existsSync(join(this.deps.projectPath, ".git")) ? this.deps.projectPath : undefined;
     const r = await (this.deps.sweepHandlerData ?? sweepHandlerData)(this.deps.abDir, this.projectId, repoPath, this.ctx.git);
-    if (r.failed !== 0) return;
+    if (r.failed !== 0 || this.disposed || this.shutdown) return;
     const at = this.nowMs;
     await this.mutate((d) => {
       d.sweptHandlerDataAt = at;

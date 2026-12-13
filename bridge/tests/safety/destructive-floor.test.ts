@@ -425,6 +425,13 @@ test("a force push carries one warning, not one per push pattern", () => {
   }
 });
 
+test("a forced branch delete carries one warning, whichever way it is spelled", () => {
+  for (const cmd of ["git branch -d -f topic", "git branch -fd topic", "git branch -D topic", "git branch --delete --force topic"]) {
+    expect(tiers(cmd)).toEqual(["DESTRUCTIVE"]);
+  }
+  expect(tiers("git branch -f topic HEAD~1")).toEqual(["DESTRUCTIVE"]);
+});
+
 test("git merge development is not flagged", () => {
   expect(tiers("git merge development")).toEqual([]);
   expect(tiers("git branch topic")).toEqual([]);

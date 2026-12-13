@@ -310,14 +310,11 @@ cannot. It renders an attempt the moment its start record arrives, as an *in
 flight* row updated in place when the end and the outcome land, rather than
 batching until the call is over — a run you are waiting on is the one you most
 want on screen. And the duration cell pairs wall with the vendor's API time
-where the terminal pairs it with the budget; what a retry inherits is on the row
-that owed it, as the retry-budget note. **export** writes the raw records,
+where the terminal pairs it with the budget. **export** writes the raw records,
 unfolded, exactly as `--json` does. Everything else the tab shows — the arms,
 the vocabulary, the refusals to sum — is what this section already describes,
 with one addition: disarming **prompts** purges the captured text from the
 window and its export too, not only from the host's ring.
-
-**A retry is its own row.** When the first attempt fails and the call is tried again, the second attempt is indented under the one it retried and shares its call id, so the pair reads as one call.
 
 The other columns answer questions that are equally unanswerable elsewhere. The
 agent **asked for** is shown beside the one that **actually ran** when they differ
@@ -419,7 +416,7 @@ asks for it:
 
 ```bash
 antgrid calls --prompts   # the parts WE wrote: scaffold,
-                          # a count for the backlog, a digest for the transcript
+                          # and a digest for the transcript
 antgrid calls --context   # ...and the transcript and PTY scrollback themselves,
                           # plus the model's answer, which quotes them back
 ```

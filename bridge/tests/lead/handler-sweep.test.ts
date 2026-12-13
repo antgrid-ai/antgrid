@@ -156,6 +156,7 @@ test("start sweeps once and records sweptHandlerDataAt", async () => {
   const calls: unknown[][] = [];
   rig = makeRig({ sweepHandlerData: async (...a) => (calls.push(a), done(0)) });
   await rig.svc.start();
+  await rig.svc.sweeping;
   expect(calls).toHaveLength(1);
   expect(calls[0]!.slice(0, 3)).toEqual([rig.abDir, "p", rig.repo]);
   expect(typeof calls[0]![3]).toBe("function");
@@ -164,6 +165,7 @@ test("start sweeps once and records sweptHandlerDataAt", async () => {
   const again2: unknown[][] = [];
   const again = restartedService(rig, { sweepHandlerData: async (...a) => (again2.push(a), done(0)) });
   await again.svc.start();
+  await again.svc.sweeping;
   expect(again2).toEqual([]);
   again.svc.dispose();
 });
@@ -171,10 +173,12 @@ test("start sweeps once and records sweptHandlerDataAt", async () => {
 test("a sweep with failures leaves sweptHandlerDataAt unset", async () => {
   rig = makeRig({ sweepHandlerData: async () => done(1) });
   await rig.svc.start();
+  await rig.svc.sweeping;
   expect(rig.svc.state().sweptHandlerDataAt).toBeUndefined();
   let calls = 0;
   const again = restartedService(rig, { sweepHandlerData: async () => (calls++, done(0)) });
   await again.svc.start();
+  await again.svc.sweeping;
   expect(calls).toBe(1);
   expect(again.svc.state().sweptHandlerDataAt).toBeDefined();
   again.svc.dispose();
@@ -190,6 +194,7 @@ test("an unreadable store skips the sweep", async () => {
   rmSync(`${path}.prev`, { force: true });
   const again = restartedService(rig, { sweepHandlerData: async () => (calls++, done(0)) });
   await again.svc.start();
+  await again.svc.sweeping;
   expect(calls).toBe(0);
   expect(readFileSync(path, "utf8")).toBe("{ not json");
   again.svc.dispose();
@@ -201,6 +206,7 @@ test("a project that is not a git repository sweeps with no repository path", as
   const seen: unknown[] = [];
   rig = makeRig({ repo: plain, sweepHandlerData: async (_a, _p, repoPath) => (seen.push(repoPath), done(0)) });
   await rig.svc.start();
+  await rig.svc.sweeping;
   expect(seen).toEqual([undefined]);
   rmSync(plain, { recursive: true, force: true });
 });
@@ -214,6 +220,30 @@ test("the sweep runs after the recovery pass", async () => {
     sweepHandlerData: async () => (seen.push(again.started.includes(workerId)), done(0)),
   });
   await again.svc.start();
+  await again.svc.sweeping;
   expect(seen).toEqual([true]);
   again.svc.dispose();
+});
+
+test("a slow sweep does not hold up start or the tool calls behind it", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  rig = makeRig({ sweepHandlerData: async () => (await gate, done(0)) });
+  await rig.svc.start();
+  expect(rig.svc.state().sweptHandlerDataAt).toBeUndefined();
+  release();
+  await rig.svc.sweeping;
+  expect(rig.svc.state().sweptHandlerDataAt).toBeDefined();
+});
+
+test("a shutdown while the sweep runs reports no error and writes no marker", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const errors: unknown[] = [];
+  rig = makeRig({ sweepHandlerData: async () => (await gate, done(0)), reportError: (e: unknown) => void errors.push(e) });
+  await rig.svc.start();
+  rig.svc.dispose();
+  release();
+  await rig.svc.sweeping;
+  expect(errors).toEqual([]);
 });
