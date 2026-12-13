@@ -48,6 +48,7 @@ function finish(text: string): string {
  */
 export class LeadPushPlanner {
   private seeded = false;
+  private seedFailed = false;
   private disposed = false;
   private scheduled = false;
   private wasUnreadable = false;
@@ -62,6 +63,19 @@ export class LeadPushPlanner {
 
   /** Takes the current wire as the baseline, so what is already waiting does not ring. */
   seed(): void {
+    // Never throws: the service calls this on its start-up path, and a push-side
+    // failure must not stop the Lead recovering its work.
+    try {
+      this.takeBaseline();
+      this.seedFailed = false;
+    } catch (err) {
+      this.seeded = false;
+      this.seedFailed = true;
+      log.warn("lead push planner seed: %s", err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  private takeBaseline(): void {
     const w = this.deps.api.wire();
     this.seenNeeds.clear();
     this.pushedApprovals.clear();
@@ -92,7 +106,13 @@ export class LeadPushPlanner {
     this.scheduled = true;
     queueMicrotask(() => {
       this.scheduled = false;
-      if (this.disposed || !this.seeded) return;
+      if (this.disposed) return;
+      // A failed baseline is retried on the next change; diffing without one
+      // would announce everything already waiting.
+      if (!this.seeded) {
+        if (this.seedFailed) this.seed();
+        return;
+      }
       try {
         this.diff();
       } catch (err) {

@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { leadStorePath } from "../../src/lead/store";
+import { goal, needsYou as needsYouRow, store as storeFixture, task as taskRow } from "./wire-fixtures";
 import type { ComposedPush } from "../../src/push/compose";
 import { LeadPushPlanner } from "../../src/lead/push";
 import type { LeadService } from "../../src/lead/service";
@@ -242,6 +246,22 @@ describe("lead push planner", () => {
     expect(r.sent).toHaveLength(0);
   });
 
+  test("a seed that throws is logged, retried on the next change and never bursts", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.need("n1", "no_proof", "T1");
+    r.setThrows(true);
+    expect(() => r.planner.seed()).not.toThrow();
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+    r.setThrows(false);
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+    r.need("n2", "no_proof", "T1");
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+  });
+
   test("a disposed planner sends nothing", async () => {
     const r = rig();
     r.task("T1", "T");
@@ -297,6 +317,55 @@ describe("lead push planner over a real service", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.title).toEndWith(" needs you");
     expect(sent[0]!.taskId).toBe(a.svc.state().tasks[0]!.id);
+    planner.dispose();
+  });
+});
+
+describe("lead push planner and the service's start-up", () => {
+  test("a seed that throws does not stop the service starting", async () => {
+    realRig = makeRig();
+    let planner: LeadPushPlanner | undefined;
+    const a = restartedService(realRig, { onStoreLoaded: () => planner?.seed() }, extras);
+    const api = {
+      onChange: a.svc.onChange.bind(a.svc),
+      state: () => a.svc.state(),
+      wire: () => { throw new Error("boom"); },
+    };
+    planner = new LeadPushPlanner({ api: api as never, projectLabel: () => "p", send: () => {} });
+    await a.svc.start();
+    expect(a.errors).toEqual([]);
+    planner.dispose();
+  });
+
+  test("a store that loads after a transient read failure does not ring what was already waiting", async () => {
+    realRig = makeRig();
+    const path = leadStorePath(realRig.abDir, "p");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(storeFixture({
+      projectId: "p",
+      tasks: [taskRow({ id: "t1", state: "done", goals: [goal()] })],
+      needsYou: [needsYouRow({ id: "n1", kind: "no_proof", taskId: "t1" })],
+    })));
+    let locked = true;
+    const sent: ComposedPush[] = [];
+    let planner: LeadPushPlanner | undefined;
+    const a = restartedService(realRig, {
+      onStoreLoaded: () => planner?.seed(),
+      storeIo: {
+        sleepMs: () => {},
+        readFile: (p: string) => {
+          if (locked) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          return readFileSync(p, "utf8");
+        },
+      },
+    }, extras);
+    planner = new LeadPushPlanner({ api: a.svc, projectLabel: () => "p", send: (c) => sent.push(c) });
+    await a.svc.start();
+    locked = false;
+    await (a.svc as unknown as { retryTransientLoad(): Promise<void> }).retryTransientLoad();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(a.svc.state().tasks).toHaveLength(1);
+    expect(sent).toEqual([]);
     planner.dispose();
   });
 });

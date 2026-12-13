@@ -769,6 +769,9 @@ export class LeadService implements LeadServiceHost {
     if (this.store.unreadable?.reason !== "io" || !this.store.retryLoad()) return;
     if (this.ioRetryTimer) clearInterval(this.ioRetryTimer);
     this.ioRetryTimer = null;
+    // The baseline taken at boot was of an empty store; without a fresh one the
+    // real contents would read as new and ring all at once.
+    this.deps.onStoreLoaded?.();
     this.notify();
     await this.afterLoad();
   }
