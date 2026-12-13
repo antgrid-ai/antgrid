@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
+import '../lead/lead_handler_guard.dart';
 import '../providers/demo_mode.dart';
 import '../providers/device_provisioning.dart';
 import '../providers/providers.dart';
@@ -57,11 +58,16 @@ class AgentPanel extends ConsumerWidget {
     // right now — reserving for one reflows a running TUI mid-output, and again
     // when it is answered. The card still floats over the terminal either way;
     // what an ask does not get is the terminal's last line back.
-    final hasBlockingEscalation = ref.watch(
-      focusedSessionHandlerStateProvider.select(
-        (s) => s.escalations.any((e) => !e.nonBlocking),
-      ),
-    );
+    // The Handler never watches a Lead or a worker it made; the bridge refuses
+    // to arm one.
+    final hideHandler = ref.watch(activeSessionHidesHandlerProvider);
+    final hasBlockingEscalation =
+        !hideHandler &&
+        ref.watch(
+          focusedSessionHandlerStateProvider.select(
+            (s) => s.escalations.any((e) => !e.nonBlocking),
+          ),
+        );
 
     return DisplayVisibility(
       // The column's own height is the only honest bound for the setup panel
@@ -147,7 +153,8 @@ class AgentPanel extends ConsumerWidget {
                       // Keyed by session for the reason the transcript above is:
                       // the collapse flag must not leak from one session into
                       // another.
-                      HandlerEscalationOverlay(key: ValueKey(activeId)),
+                      if (!hideHandler)
+                        HandlerEscalationOverlay(key: ValueKey(activeId)),
                       const CommandOutputOverlay(),
                       // Floats for the reason the escalation card does: a
                       // height change on the terminal sends `terminal:resize`,
@@ -169,8 +176,7 @@ class AgentPanel extends ConsumerWidget {
                     ],
                   ),
           ),
-          const HandlerAwayHint(),
-          const HandlerPaBar(),
+          if (!hideHandler) ...const [HandlerAwayHint(), HandlerPaBar()],
           const CommandTray(),
         ],
         ),

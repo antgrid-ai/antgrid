@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../lead/lead_handler_guard.dart';
 import '../models/pending_nav.dart';
 import '../models/workspace_view.dart';
 import 'agent_transport.dart' show selectedTargetProvider;
@@ -143,6 +144,14 @@ class _VisibleWorkspaceViews extends Notifier<List<WorkspaceView>> {
   @override
   List<WorkspaceView> build() {
     final activeId = ref.watch(activeSessionIdProvider);
+    // The Handler never watches a Lead or a worker it made; the bridge refuses
+    // to arm one. Checked before the keep-the-last-answer memory so a lead row
+    // cannot inherit a tab that belonged to the previous session.
+    if (ref.watch(activeSessionHidesHandlerProvider)) {
+      _answeredFor = activeId;
+      _handlerShown = false;
+      return _withoutHandler;
+    }
     final handler = ref.watch(
       handlerStateProvider.select((v) {
         final s = v.value;

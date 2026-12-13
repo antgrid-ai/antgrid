@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
+import '../lead/lead_handler_guard.dart';
 import '../models/handler_state.dart';
 import '../models/workspace_view.dart';
 import '../providers/agent_transport.dart';
@@ -68,6 +69,9 @@ final _otherSessionEscalationsProvider = Provider<_OtherSessionEscalations>((
 /// rest has to bring that session with it or it opens a tab that cannot
 /// account for what it promised.
 CarbonMenuEntry? _otherSessionsEntry(WidgetRef ref) {
+  // The Handler never watches a Lead or a worker it made; the bridge refuses
+  // to arm one.
+  if (ref.watch(activeSessionHidesHandlerProvider)) return null;
   final waiting = ref.watch(_otherSessionEscalationsProvider);
   if (waiting.count == 0) return null;
   // Everything the row does runs on the container rather than this build's
@@ -270,6 +274,9 @@ List<CarbonMenuEntry> _terminalClipboardEntries(WidgetRef ref) {
 /// The row carries no hover hint: the entitlement refusal and the
 /// unwatchable-agent notice are both repeated by the arm sheet it opens.
 CarbonMenuEntry? _handlerEntry(BuildContext context, WidgetRef ref) {
+  // The Handler never watches a Lead or a worker it made; the bridge refuses
+  // to arm one.
+  if (ref.watch(activeSessionHidesHandlerProvider)) return null;
   final activeId = ref.watch(activeSessionIdProvider);
   if (activeId == null) return null;
 

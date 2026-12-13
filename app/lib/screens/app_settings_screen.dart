@@ -8,10 +8,12 @@ import '../billing/pricing_visibility.dart';
 import '../design/ab_carbon.dart';
 import '../design/ab_carbon_theme.dart';
 import '../design/app_toast.dart';
+import '../lead/lead_strings.dart';
 import '../models/pending_nav.dart';
 import '../models/settings_section.dart';
 import '../providers/agent_transport.dart';
 import '../providers/auth.dart';
+import '../providers/lead.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/account_api.dart';
 import '../services/app_settings_service.dart';
@@ -207,6 +209,10 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
           _scoped = scoped;
           final t = CarbonTheme.of(scoped);
           final signedIn = ref.watch(currentUserProvider).value != null;
+          final leadSupported = ref
+              .watch(machineLeadSupportProvider)
+              .values
+              .any((v) => v);
           final sections = <Widget>[
             if (kPricingSurfacesEnabled && defaultNativeUpgradePlatformCheck())
               _Section(
@@ -365,6 +371,16 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
                     () => service.setTelemetryEnabled(v),
                   ),
                 ),
+                if (leadSupported)
+                  _SettingToggle(
+                    title: kLeadRawTranscriptTitle,
+                    caption: kLeadRawTranscriptCaption,
+                    value: settings.showLeadRawTranscript,
+                    onChanged: (v) => run(
+                      'set show lead raw transcript',
+                      () => service.setShowLeadRawTranscript(v),
+                    ),
+                  ),
               ],
             ),
             // Everything here acts on an account, so with none there is nothing
