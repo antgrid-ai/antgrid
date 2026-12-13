@@ -94,6 +94,7 @@ class AgentPanel extends ConsumerWidget {
                 // and, with no badge, is the whole gap to the breadcrumb.
                 SizedBox(width: CarbonSpacing.spacing04),
                 Expanded(child: _TitleAndReadiness()),
+                LeadPauseMenu(),
                 SizedBox(width: CarbonSpacing.spacing03),
                 SessionOverflowButton(compact: true),
               ],

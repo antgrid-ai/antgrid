@@ -9,6 +9,7 @@ import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
 import '../../lead/open_lead.dart' show leadEntryIsLocal;
+import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
 import '../../providers/lead.dart' show leadStateProvider;
@@ -53,8 +54,9 @@ void registerLeadTranscript() {
         .watch(leadStateProvider(w.entryId))
         .value
         ?.workerBySession(sessionId);
+    final id = worker?.tool ?? w.session.tool ?? '';
     return LeadWorkerComposerOverride(
-      tool: worker?.tool ?? w.session.tool ?? '',
+      tool: ref.watch(agentCatalogProvider)[id]?.label ?? id,
     );
   });
 }

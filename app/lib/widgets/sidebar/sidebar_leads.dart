@@ -117,6 +117,7 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
         : leadRowTasks(summary.tasks);
     final needsYou = summary.needsYou > 0;
     final paused = summary.status == LeadRunStatus.paused;
+    final running = summary.status == LeadRunStatus.running;
     final container = ref.container;
 
     final spoken = [
@@ -162,8 +163,23 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
         ],
       ),
       expanded: expanded,
-      onExpandedChanged: (open) =>
-          ref.read(_leadRowExpansionProvider.notifier).set(row.entryId, open),
+      onExpandedChanged: (open) {
+        ref.read(_leadRowExpansionProvider.notifier).set(row.entryId, open);
+        // The bridge's project can be warm while this app has not opened it,
+        // so its Lead state would never arrive and the children would wait
+        // forever; an explicit expand is the user's cue to connect.
+        if (open) {
+          detached(
+            'SidebarLeads',
+            'warm lead project failed',
+            () => warmServiceFor(
+              ref.container,
+              row.entryId,
+              (s) => s.leadService,
+            ),
+          );
+        }
+      },
       trailing: [
         ExcludeSemantics(
           child: Text(
@@ -188,7 +204,7 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
                 () => openLeadChat(context, container, entryId: row.entryId),
               ),
             ),
-            if (summary.open)
+            if (running || paused)
               CarbonMenuItem(
                 label: paused ? kLeadMenuResume : kLeadMenuPause,
                 onPressed: () => detached(
@@ -246,8 +262,8 @@ class _LeadTaskChildren extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(leadStateProvider(entryId)).value;
     final container = ref.container;
-    // The advert is warm-only, so the project is warm whenever its row shows;
-    // the first `lead:state` is on its way and nothing here warms a project.
+    // The row's expand warms the project, so the first `lead:state` is on its
+    // way.
     if (state == null) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: CarbonSpacing.spacing02),
@@ -264,7 +280,7 @@ class _LeadTaskChildren extends ConsumerWidget {
         for (final task in tasks)
           CarbonSideNavLink(
             key: ValueKey('lead-task:$entryId:${task.id}'),
-            label: task.title,
+            label: '${task.title}, ${leadStateWord(task.state)}',
             leading: LeadGlyph(state: task.state),
             content: Text(
               task.title,

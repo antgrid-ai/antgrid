@@ -96,6 +96,7 @@ void main() {
     bool show = false,
     List<ProjectView> views = const [],
     Map<String, LeadStateModel?> states = const {},
+    bool tagSupported = true,
   }) {
     final c = ProviderContainer(
       overrides: [
@@ -103,6 +104,7 @@ void main() {
         machineLeadSupportProvider.overrideWithValue(support),
         showLeadSessionsProvider.overrideWithValue(show),
         inScopeProjectViewsProvider.overrideWithValue(views),
+        leadSupportedForEntryProvider.overrideWith((ref, id) => tagSupported),
         machineDirectoryProvider.overrideWithValue([
           const MachineInfo(
             id: kLocalMachineKey,
@@ -240,5 +242,25 @@ void main() {
       c.read(sessionLeadTagProvider((entryId: 'p1', session: plain.session))),
       isNull,
     );
+  });
+
+  test('sessionLeadTagProvider says nothing on an unsupported machine', () {
+    final c = make(
+      rows: const [],
+      states: {'p1': leadStateFixture()},
+      tagSupported: false,
+    );
+    expect(
+      c.read(sessionLeadTagProvider((entryId: 'p1', session: worker.session))),
+      isNull,
+    );
+  });
+
+  test('sessionLeadTagProvider is released once nothing listens', () async {
+    final c = make(rows: const [], states: {'p1': leadStateFixture()});
+    final key = (entryId: 'p1', session: worker.session);
+    c.listen(sessionLeadTagProvider(key), (_, _) {}).close();
+    await Future<void>.delayed(Duration.zero);
+    expect(c.exists(sessionLeadTagProvider(key)), isFalse);
   });
 }

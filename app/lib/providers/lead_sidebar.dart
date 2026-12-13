@@ -106,12 +106,13 @@ final leadSupportedForEntryProvider = Provider.family<bool, String>((
 typedef SessionLeadTagKey = ({String entryId, SessionEntry session});
 
 /// "· for {task}" for a listed lead-made worker; null otherwise.
-final sessionLeadTagProvider = Provider.family<String?, SessionLeadTagKey>((
-  ref,
-  k,
-) {
+///
+/// Auto-disposed because every new version of a session is a new key.
+final sessionLeadTagProvider = Provider.autoDispose
+    .family<String?, SessionLeadTagKey>((ref, k) {
   final taskId = k.session.leadTaskId;
   if (taskId == null) return null;
+  if (!ref.watch(leadSupportedForEntryProvider(k.entryId))) return null;
   final title = ref
       .watch(leadTaskProvider((entryId: k.entryId, taskId: taskId)))
       ?.title;

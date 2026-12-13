@@ -2,10 +2,12 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
+import 'package:antgrid/providers/agent_catalog.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/lead.dart';
 import 'package:antgrid/providers/lead_sidebar.dart';
@@ -40,6 +42,20 @@ const _worker = 'w1';
 const _crumb =
     'antgrid lead › Rate limit on relay hello › Toggle in app settings';
 
+class _Catalog extends AgentCatalogNotifier {
+  @override
+  Map<String, AgentDescriptor> build() => const {
+    'claude': AgentDescriptor(
+      tool: 'claude',
+      label: 'Claude Code',
+      chatCapable: true,
+      judgeCapable: false,
+      handlerTerminal: false,
+      handlerChat: false,
+    ),
+  };
+}
+
 final _stepIn = find.widgetWithText(CarbonButton, kLeadStepIn);
 final _return = find.widgetWithText(CarbonButton, kLeadReturn);
 
@@ -53,6 +69,7 @@ Future<_Rig> _pump(
   WidgetTester tester, {
   required bool local,
   bool inControl = false,
+  bool known = true,
 }) async {
   final prefs = await openAppSettingsPrefs();
   tester.view.physicalSize = const Size(1280, 800);
@@ -86,9 +103,10 @@ Future<_Rig> _pump(
       ),
       ...leadTestOverrides(state: state, sentLog: sent),
       leadStateProvider.overrideWith((ref, id) => Stream.value(state)),
+      agentCatalogProvider.overrideWith(_Catalog.new),
       leadSupportedForEntryProvider.overrideWith((ref, id) => true),
       entryIsLocalCheckoutProvider.overrideWith((ref, id) async => local),
-      projectGroupsProvider.overrideWithValue(const [
+      projectGroupsProvider.overrideWithValue(known ? const [
         ProjectGroup(
           key: 'name:antgrid',
           name: 'antgrid',
@@ -101,7 +119,7 @@ Future<_Rig> _pump(
             ),
           ],
         ),
-      ]),
+      ] : const <ProjectGroup>[]),
       freshSessionsStateProvider.overrideWithValue(
         SessionsState(
           projectId: _entryId,
@@ -184,7 +202,7 @@ void main() {
   testWidgets('local, not in control: breadcrumb and Step in', (tester) async {
     await _pump(tester, local: true);
     expect(find.text(_crumb), findsOneWidget);
-    expect(find.text(leadOwnCopy('claude')), findsOneWidget);
+    expect(find.text(leadStepInOwnCopy('Claude Code')), findsOneWidget);
     expect(_stepIn, findsOneWidget);
     expect(_return, findsNothing);
     await _unmount(tester);
@@ -218,9 +236,18 @@ void main() {
   ) async {
     await _pump(tester, local: false);
     expect(find.text(_crumb), findsOneWidget);
-    expect(find.text(kLeadStepInOnComputer), findsWidgets);
+    expect(find.text(kLeadStepInOnComputer), findsOneWidget);
     expect(_stepIn, findsNothing);
     expect(_return, findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('the breadcrumb skips a part it cannot name', (tester) async {
+    await _pump(tester, local: true, known: false);
+    expect(
+      find.text('Rate limit on relay hello › Toggle in app settings'),
+      findsOneWidget,
+    );
     await _unmount(tester);
   });
 
@@ -235,7 +262,7 @@ void main() {
   testWidgets('a local worker\'s composer sends normally with the step-in '
       'placeholder', (tester) async {
     final rig = await _pump(tester, local: true);
-    expect(find.text(leadStepInPlaceholder('claude')), findsOneWidget);
+    expect(find.text(leadStepInPlaceholder('Claude Code')), findsOneWidget);
     final editor = tester.widget<RichComposer>(find.byType(RichComposer));
     editor.controller.fleather.replaceText(
       0,

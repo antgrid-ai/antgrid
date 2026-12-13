@@ -9,6 +9,7 @@ import '../../lead/open_lead.dart' show leadEntryIsLocal;
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
+import '../../providers/agent_catalog.dart';
 import '../../providers/lead.dart';
 import '../../providers/lead_sidebar.dart' show leadSupportedForEntryProvider;
 import '../../providers/project_index.dart' show projectGroupsProvider;
@@ -117,18 +118,21 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
     final local = leadEntryIsLocal(ref, widget.entryId);
     final t = CarbonTheme.of(context);
 
-    final breadcrumb = leadBreadcrumb(
-      _projectName(),
-      task?.title ?? '',
-      goal?.title ?? '',
-    );
+    final project = _projectName();
+    final breadcrumb = [
+      if (project.isNotEmpty) leadBreadcrumbProject(project),
+      if (task != null) task.title,
+      if (goal != null) goal.title,
+    ].join(kLeadBreadcrumbSeparator);
+    final catalog = ref.watch(agentCatalogProvider);
     final style = t.typography.body.copyWith(color: t.colors.textSecondary);
 
     String? line;
     Widget? button;
     if (state != null && worker != null) {
+      // A remote client's composer slot already carries "on your computer".
       if (!local) {
-        line = kLeadStepInOnComputer;
+        line = null;
       } else if (worker.inControl) {
         line = leadInControl(goal?.title ?? '');
         button = CarbonButton(
@@ -140,7 +144,7 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
               : () => unawaited(_send(LeadActionKind.returnToLead)),
         );
       } else {
-        line = leadOwnCopy(worker.tool);
+        line = leadStepInOwnCopy(catalog[worker.tool]?.label ?? worker.tool);
         button = CarbonButton(
           label: kLeadStepIn,
           kind: CarbonButtonKind.ghost,
@@ -161,12 +165,13 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            breadcrumb,
-            style: style,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
+          if (breadcrumb.isNotEmpty)
+            Text(
+              breadcrumb,
+              style: style,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           if (line != null)
             Row(
               children: [

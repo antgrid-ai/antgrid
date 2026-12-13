@@ -137,6 +137,31 @@ void main() {
     expect(h.container.read(pendingLeadTaskProvider), isNull);
   });
 
+  testWidgets('openLeadChat opens the row of a closed lead', (tester) async {
+    final opened = <String>[];
+    final h = await _pump(
+      tester,
+      _overrides(
+        leadStateFixture(
+          lead: {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'closed',
+            'concurrency': 3,
+          },
+        ),
+      ),
+    );
+    final ok = await openLeadChat(
+      h.context,
+      h.container,
+      entryId: 'p',
+      openRow: (_, _, row) async => opened.add(row.session.id),
+    );
+    expect(ok, isTrue);
+    expect(opened, ['s-lead']);
+  });
+
   testWidgets('a second Open lead still navigates', (tester) async {
     var opens = 0;
     final h = await _pump(tester, _overrides(leadStateFixture()));

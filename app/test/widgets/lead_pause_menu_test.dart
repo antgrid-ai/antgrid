@@ -76,6 +76,26 @@ void main() {
     expect(find.text(kLeadMenuPause), findsNothing);
   });
 
+  testWidgets('a lead that is not running or paused offers no Pause', (
+    tester,
+  ) async {
+    for (final status in ['stopped', 'starting']) {
+      await _pump(tester, status: status);
+      await tester.tap(find.text(kLeadPauseMenu));
+      await tester.pumpAndSettle();
+      expect(find.text(kLeadMenuPause), findsNothing, reason: status);
+      expect(find.text(kLeadMenuResume), findsNothing, reason: status);
+      expect(find.text(kLeadStopAll), findsOneWidget, reason: status);
+    }
+  });
+
+  testWidgets('the trigger label carries no literal chevron', (tester) async {
+    await _pump(tester);
+    expect(kLeadPauseMenu, isNot(contains('▾')));
+    expect(leadPickerTool('Claude Code'), isNot(contains('▾')));
+    expect(leadPickerConcurrency(3), isNot(contains('▾')));
+  });
+
   testWidgets('Stop all work sends stop_all', (tester) async {
     final sent = await _pump(tester);
     await tester.tap(find.text(kLeadPauseMenu));

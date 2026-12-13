@@ -343,9 +343,11 @@ class _SessionRowState extends ConsumerState<SessionRow> {
 
     // The link hides its content from semantics, so every badge's state has to
     // be in the name or it is silent to a screen reader.
-    final leadTag = ref.watch(
-      sessionLeadTagProvider((entryId: widget.entryId, session: session)),
-    );
+    final leadTag = session.leadTaskId == null
+        ? null
+        : ref.watch(
+            sessionLeadTagProvider((entryId: widget.entryId, session: session)),
+          );
     final spoken = sessionSpokenName(
       name: session.name,
       status: work,
@@ -420,7 +422,13 @@ class _SessionRowState extends ConsumerState<SessionRow> {
             CarbonSessionDeletingBadge(deleting: deleting),
           ],
         ),
-        if (!twoLine && leadTag != null) _leadTagText(t, leadTag),
+        if (!twoLine && leadTag != null)
+          // The trailing slot has no width of its own, so an uncapped tag
+          // would squeeze the name to nothing before it ever ellipsized.
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: kDrawerPanelWidth / 3),
+            child: _leadTagText(t, leadTag),
+          ),
       ],
       keepActionsRevealed: _menuOpen || _actionBusy,
       // Gone entirely while deleting rather than partly disabled: every item on

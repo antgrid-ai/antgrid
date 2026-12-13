@@ -46,6 +46,7 @@ class _LeadPauseMenuState extends ConsumerState<LeadPauseMenu> {
       return const SizedBox.shrink();
     }
     final paused = run.status == LeadRunStatus.paused;
+    final running = run.status == LeadRunStatus.running;
     final touch = CarbonTheme.of(context).isTouch;
     final menu = CarbonMenuButton(
       label: kLeadPauseMenu,
@@ -54,13 +55,19 @@ class _LeadPauseMenuState extends ConsumerState<LeadPauseMenu> {
       enabled: !_busy,
       triggerSemanticLabel: touch ? kLeadPauseMenuPhoneLabel : null,
       entries: [
-        CarbonMenuItem(
-          label: paused ? kLeadMenuResume : kLeadMenuPause,
-          onPressed: () => unawaited(
-            _run(paused ? LeadActionKind.resumeLead : LeadActionKind.pauseLead),
+        // The bridge refuses to pause a Lead that is not running, so a stopped
+        // or starting one offers neither.
+        if (running || paused) ...[
+          CarbonMenuItem(
+            label: paused ? kLeadMenuResume : kLeadMenuPause,
+            onPressed: () => unawaited(
+              _run(
+                paused ? LeadActionKind.resumeLead : LeadActionKind.pauseLead,
+              ),
+            ),
           ),
-        ),
-        const CarbonMenuDivider(),
+          const CarbonMenuDivider(),
+        ],
         CarbonMenuItem(
           label: kLeadStopAll,
           kind: CarbonMenuItemKind.danger,

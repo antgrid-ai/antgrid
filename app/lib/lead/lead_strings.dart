@@ -489,8 +489,8 @@ const String kLeadTabLead = 'Lead';
 const String kLeadFirstRunHeading = 'What should get done?';
 const String kLeadFirstRunSub =
     'The lead plans and checks the work. Its agents make the changes.';
-String leadPickerTool(String tool) => 'Lead: $tool ▾';
-String leadPickerConcurrency(int n) => '$n at a time ▾';
+String leadPickerTool(String tool) => 'Lead: $tool';
+String leadPickerConcurrency(int n) => '$n at a time';
 const String kLeadFirstRunPlaceholder =
     'e.g. add per-IP rate limiting to relay hello, keep tests green, then merge into development';
 const String kLeadSuggestionTests = 'Fix the failing bridge tests and open a PR';
@@ -540,7 +540,7 @@ const String kLeadRowLeadLabel = 'Lead';
 
 // ---- Pause menu ------------------------------------------------------------
 
-const String kLeadPauseMenu = 'Pause ▾';
+const String kLeadPauseMenu = 'Pause';
 const String kLeadPauseMenuTitle = 'Pause the lead, or stop all work';
 const String kLeadPauseMenuPhoneLabel =
     'Pause menu: pause the lead or stop all work';
@@ -548,8 +548,8 @@ const String kLeadStopAll = 'Stop all work';
 
 // ---- Step in ---------------------------------------------------------------
 
-String leadBreadcrumb(String project, String task, String goal) =>
-    '$project lead › $task › $goal';
+const String kLeadBreadcrumbSeparator = ' › ';
+String leadBreadcrumbProject(String project) => '$project lead';
 String leadStepInOwnCopy(String tool) => '$tool · its own copy';
 String leadInControl(String goal) =>
     "You're in control of $goal · The lead waits until you return.";

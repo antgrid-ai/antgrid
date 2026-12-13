@@ -7,6 +7,7 @@ import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
 import 'package:antgrid/providers/lead.dart' show leadStateProvider;
 import 'package:antgrid/providers/lead_sidebar.dart';
+import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/carbon_status_dot.dart';
@@ -41,13 +42,14 @@ ProjectView _view() => const ProjectView(
 );
 
 LeadAdvertSummary _summary({
+  LeadRunStatus status = LeadRunStatus.running,
   int tasks = 5,
   int unfinished = 4,
   int needsYou = 0,
   bool open = true,
 }) => LeadAdvertSummary(
   open: open,
-  status: LeadRunStatus.running,
+  status: status,
   sessionId: 'lead-row',
   tasks: tasks,
   unfinished: unfinished,
@@ -65,9 +67,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late TestStoreOverrides stores;
+  var warmed = 0;
 
   setUp(() async {
     useInMemoryPrefs();
+    warmed = 0;
     stores = await buildTestStoreOverrides();
   });
 
@@ -85,6 +89,10 @@ void main() {
     final List<Override> o = [
       ...stores.overrides,
       sidebarGroupByProvider.overrideWithValue(mode),
+      projectSessionProvider('p1').overrideWith((ref) async {
+        warmed++;
+        throw StateError('not reachable in this test');
+      }),
       leadRowsProvider.overrideWithValue([_row(s)]),
       leadNeedsYouProvider.overrideWithValue([
         if (needsYou)
@@ -135,6 +143,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> openMenu(WidgetTester tester) async {
+    await tester.tap(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CarbonOverflowMenu &&
+            w.semanticLabel == 'Actions for antgrid lead',
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
   double top(WidgetTester t, String text) => t.getTopLeft(find.text(text)).dy;
 
   testWidgets('LEADS sits between NEEDS YOU and SESSIONS', (tester) async {
@@ -174,6 +193,14 @@ void main() {
     expect(top(tester, 'First task'), lessThan(top(tester, 'Second task')));
   });
 
+  testWidgets('expanding a lead row warms its project', (tester) async {
+    await pump(tester);
+    expect(warmed, 0);
+    await tester.tap(find.text('antgrid'));
+    await tester.pumpAndSettle();
+    expect(warmed, 1);
+  });
+
   testWidgets('the LEADS section hides in project grouping', (tester) async {
     await pump(tester, mode: SidebarGroupBy.project);
     expect(find.text('LEADS'), findsNothing);
@@ -195,5 +222,30 @@ void main() {
     expect(find.text(kLeadMenuOpen), findsOneWidget);
     expect(find.text(kLeadMenuPause), findsOneWidget);
     expect(find.text(kLeadMenuClose), findsOneWidget);
+  });
+
+  testWidgets('a stopped lead offers no Pause or Resume in its row menu', (
+    tester,
+  ) async {
+    await pump(tester, summary: _summary(status: LeadRunStatus.stopped));
+    await openMenu(tester);
+    expect(find.text(kLeadMenuOpen), findsOneWidget);
+    expect(find.text(kLeadMenuPause), findsNothing);
+    expect(find.text(kLeadMenuResume), findsNothing);
+    expect(find.text(kLeadMenuClose), findsOneWidget);
+  });
+
+  testWidgets("a task row's spoken name includes its state", (tester) async {
+    final handle = tester.ensureSemantics();
+    await pump(tester, summary: _summary());
+    await tester.tap(find.text('antgrid'));
+    await tester.pumpAndSettle();
+    expect(
+      find.bySemanticsLabel(
+        'First task, ${leadStateWord(LeadTaskState.working)}',
+      ),
+      findsOneWidget,
+    );
+    handle.dispose();
   });
 }

@@ -9,6 +9,7 @@ import 'package:antgrid/widgets/agent_panel.dart';
 import 'package:antgrid/widgets/handler/handler_away_hint.dart';
 import 'package:antgrid/widgets/handler/handler_escalation_overlay.dart';
 import 'package:antgrid/widgets/handler/handler_pa_bar.dart';
+import 'package:antgrid/widgets/lead/lead_pause_menu.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,8 +37,12 @@ final _escalation = HandlerEscalation(
   at: 1,
 );
 
-Future<void> _pump(WidgetTester tester, SessionEntry row) async {
-  tester.view.physicalSize = const Size(1000, 800);
+Future<void> _pump(
+  WidgetTester tester,
+  SessionEntry row, {
+  Size size = const Size(1000, 800),
+}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
 
@@ -87,6 +92,16 @@ void main() {
     expect(find.byType(HandlerEscalationOverlay), findsNothing);
     expect(find.byType(HandlerAwayHint), findsNothing);
     expect(find.byType(HandlerPaBar), findsNothing);
+  });
+
+  testWidgets('the pause menu is in the header on a phone as on a desktop', (
+    tester,
+  ) async {
+    await _pump(tester, _row());
+    expect(find.byType(LeadPauseMenu), findsOneWidget);
+    await _pump(tester, _row(), size: const Size(400, 800));
+    await tester.pump();
+    expect(find.byType(LeadPauseMenu), findsOneWidget);
   });
 
   testWidgets('a plain row still mounts them', (tester) async {

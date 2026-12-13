@@ -36,7 +36,7 @@ const _kRowWait = Duration(seconds: 5);
 /// Opens the Lead chat of [entryId]'s project, optionally with [taskId]'s
 /// panel beside it. Returns false when it cannot: after a toast when the
 /// project is unreachable or the row never appeared, silently when the project
-/// has no open Lead so the caller can decide what to offer instead.
+/// has never had a Lead so the caller can decide what to offer instead.
 ///
 /// Deliberately not routed through `applyNotificationRoute`: that claims a
 /// route for good, so a second "Open lead" for the same Lead would do nothing.
@@ -79,7 +79,8 @@ Future<bool> openLeadChat(
     }
   }
   final lead = state?.lead;
-  if (state == null || !state.isOpen || lead == null) return false;
+  // A closed Lead still has its row; it opens as a past chat.
+  if (state == null || lead == null) return false;
 
   final row = await _leadRow(container, entryId, lead.sessionId);
   if (row == null) {

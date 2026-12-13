@@ -30,9 +30,12 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(useInMemoryPrefs);
 
-  testWidgets('a listed worker shows · for its task on the second line', (
-    tester,
-  ) async {
+  Future<void> pumpRow(
+    WidgetTester tester, {
+    String? projectName,
+    double width = 300,
+    String tag = '· for Rate limit',
+  }) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     try {
       final transport = FakeAgentTransport();
@@ -52,7 +55,7 @@ void main() {
           projectSessionProvider.overrideWith(
             (ref, id) async => projectSession,
           ),
-          sessionLeadTagProvider.overrideWith((ref, k) => '· for Rate limit'),
+          sessionLeadTagProvider.overrideWith((ref, k) => tag),
         ],
       );
       addTearDown(container.dispose);
@@ -64,15 +67,15 @@ void main() {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
-          child: const MaterialApp(
+          child: MaterialApp(
             home: AbCarbonScope(
               child: Scaffold(
                 body: SizedBox(
-                  width: 300,
+                  width: width,
                   child: SessionRow(
                     entryId: _projectId,
                     session: _entry,
-                    projectName: 'antgrid',
+                    projectName: projectName,
                   ),
                 ),
               ),
@@ -82,13 +85,34 @@ void main() {
       );
       await tester.pump();
       await tester.pump();
-
-      final name = tester.getTopLeft(find.text('Add the limiter'));
-      final tag = tester.getTopLeft(find.text('· for Rate limit'));
-      expect(tag.dy, greaterThan(name.dy));
-      await tester.pumpWidget(const SizedBox());
     } finally {
       debugDefaultTargetPlatformOverride = null;
     }
+  }
+
+  testWidgets('a listed worker shows · for its task on the second line', (
+    tester,
+  ) async {
+    await pumpRow(tester, projectName: 'antgrid');
+    final name = tester.getTopLeft(find.text('Add the limiter'));
+    final tag = tester.getTopLeft(find.text('· for Rate limit'));
+    expect(tag.dy, greaterThan(name.dy));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a long task title cannot squeeze a one-line row', (
+    tester,
+  ) async {
+    await pumpRow(
+      tester,
+      width: 320,
+      tag: '· for ${'Rate limit on the relay hello handshake ' * 4}',
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.text('Add the limiter')).width,
+      greaterThan(60),
+    );
+    await tester.pumpWidget(const SizedBox());
   });
 }
