@@ -27,6 +27,7 @@ import 'session_approval_badge.dart';
 import 'workspace_tab_bar.dart' show workspaceStripHeight;
 import 'session_setup_banner.dart';
 import 'workspace_menu_button.dart';
+import 'lead/lead_pause_menu.dart';
 import 'display_visibility.dart';
 import 'workspace_readiness_chip.dart';
 import 'session_breadcrumb.dart';
@@ -347,6 +348,7 @@ class AgentBar extends ConsumerWidget {
         const SizedBox(width: CarbonSpacing.spacing04),
         const Expanded(child: TitleBarBreadcrumb()),
         const WorkspaceReadinessChip(),
+        const LeadPauseMenu(),
         const SizedBox(width: CarbonSpacing.spacing03),
         const WorkspaceMenuButton(),
         const SessionOverflowButton(compact: false),

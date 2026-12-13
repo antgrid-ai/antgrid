@@ -16,6 +16,7 @@ import '../project/project_session_registry.dart';
 import '../providers/agent_transport.dart';
 import '../providers/chat_composer_drafts.dart';
 import '../providers/drawer_entries.dart' show drawerEntriesProvider;
+import '../providers/lead_sidebar.dart' show sessionLeadTagProvider;
 import '../providers/new_session_picker.dart'
     show handoffSourceFor, handoffTargetsFor;
 import '../providers/open_checkout.dart';
@@ -342,6 +343,9 @@ class _SessionRowState extends ConsumerState<SessionRow> {
 
     // The link hides its content from semantics, so every badge's state has to
     // be in the name or it is silent to a screen reader.
+    final leadTag = ref.watch(
+      sessionLeadTagProvider((entryId: widget.entryId, session: session)),
+    );
     final spoken = sessionSpokenName(
       name: session.name,
       status: work,
@@ -352,6 +356,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       extras: [
         if (handlerPending > 0) 'Handler waiting on $handlerPending',
         if (lacksMemory) 'started without Memory',
+        if (leadTag != null) leadTag,
         if (widget.projectName != null) widget.projectName!,
         if ((widget.machineName ?? widget.machineTag) != null)
           'on ${widget.machineName ?? widget.machineTag}',
@@ -384,7 +389,13 @@ class _SessionRowState extends ConsumerState<SessionRow> {
           ? null
           : _enterEdit,
       content: twoLine
-          ? _twoLineContent(t, leading, widget.projectName!, machineTag)
+          ? _twoLineContent(
+              t,
+              leading,
+              widget.projectName!,
+              machineTag,
+              leadTag,
+            )
           : Text(session.name),
       // The badges are the row's status marks: they sit in the trailing slot the
       // session menu swaps into on hover, as every other drawer row's marks do.
@@ -409,6 +420,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
             CarbonSessionDeletingBadge(deleting: deleting),
           ],
         ),
+        if (!twoLine && leadTag != null) _leadTagText(t, leadTag),
       ],
       keepActionsRevealed: _menuOpen || _actionBusy,
       // Gone entirely while deleting rather than partly disabled: every item on
@@ -429,6 +441,13 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     );
   }
 
+  Widget _leadTagText(CarbonThemeData t, String tag) => Text(
+    tag,
+    style: t.typography.helper.copyWith(color: t.colors.textSecondary),
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+  );
+
   /// The name over its project. The status dot sits here rather than in the
   /// link's leading slot, which centres on the whole row and would float the dot
   /// between the lines; it belongs to the name's line.
@@ -437,6 +456,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     Widget dot,
     String projectName,
     String? machineTag,
+    String? leadTag,
   ) {
     final nameStyle = t.typography.control.copyWith(
       color: t.colors.textPrimary,
@@ -489,6 +509,10 @@ class _SessionRowState extends ConsumerState<SessionRow> {
                   if (machineTag != null) ...[
                     const SizedBox(width: CarbonSpacing.spacing03),
                     CarbonTag(label: machineTag, size: CarbonTagSize.small),
+                  ],
+                  if (leadTag != null) ...[
+                    const SizedBox(width: CarbonSpacing.spacing03),
+                    Flexible(child: _leadTagText(t, leadTag)),
                   ],
                 ],
                 ),

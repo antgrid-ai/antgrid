@@ -7,6 +7,13 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_transcript_overlay.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../../models/session_entry.dart';
+import '../../lead/open_lead.dart' show leadEntryIsLocal;
+import '../../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
+import '../../providers/lead.dart' show leadStateProvider;
+import '../../providers/lead_sidebar.dart' show leadSupportedForEntryProvider;
+import '../../providers/sessions.dart' show freshSessionsStateProvider;
 import '../../providers/pending_lead_task.dart';
 import '../../services/app_settings_service.dart';
 import '../agent_transcript_view.dart';
@@ -17,6 +24,7 @@ import 'lead_confirm_card.dart';
 import 'lead_needs_you_card.dart';
 import 'lead_task_card_row.dart';
 import 'lead_task_ledger.dart' show showLeadHowItsDone;
+import 'lead_step_in_bar.dart';
 import 'lead_task_strip.dart';
 
 bool _registered = false;
@@ -35,12 +43,42 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowCancelConfirm, _cancelConfirmRow);
   registerTranscriptRowBuilder(kLeadRowStoreUnreadable, _storeUnreadableRow);
   registerTranscriptExtras(_extras);
-  registerComposerOverride(
-    (ref, sessionId) =>
-        ref.watch(leadChatModeProvider(sessionId)) == LeadChatMode.current
-        ? LeadComposerOverride(ref, sessionId)
-        : null,
+  registerComposerOverride((ref, sessionId) {
+    final mode = ref.watch(leadChatModeProvider(sessionId));
+    if (mode == LeadChatMode.current) return LeadComposerOverride(ref, sessionId);
+    if (mode != LeadChatMode.none) return null;
+    final w = _leadWorker(ref, sessionId);
+    if (w == null || !leadEntryIsLocal(ref, w.entryId)) return null;
+    final worker = ref
+        .watch(leadStateProvider(w.entryId))
+        .value
+        ?.workerBySession(sessionId);
+    return LeadWorkerComposerOverride(
+      tool: worker?.tool ?? w.session.tool ?? '',
+    );
+  });
+}
+
+/// The session behind a transcript when it is a lead-made worker on a project
+/// whose machine supports the Lead.
+({String entryId, SessionEntry session})? _leadWorker(
+  WidgetRef ref,
+  String sessionId,
+) {
+  final entryId = ref.watch(selectedRegistrationIdProvider);
+  if (entryId == null) return null;
+  final session = ref.watch(
+    freshSessionsStateProvider.select((s) {
+      if (s == null) return null;
+      for (final e in s.sessions) {
+        if (e.id == sessionId) return e;
+      }
+      return null;
+    }),
   );
+  if (session == null || !session.leadOwned) return null;
+  if (!ref.watch(leadSupportedForEntryProvider(entryId))) return null;
+  return (entryId: entryId, session: session);
 }
 
 /// Lets a test that cleared the transcript registries register again.
@@ -144,7 +182,14 @@ TranscriptSessionExtras? _extras(
   final mode = ref.watch(leadChatModeProvider(sessionId));
   if (mode == LeadChatMode.none) {
     _mergers.remove(sessionId);
-    return null;
+    final w = _leadWorker(ref, sessionId);
+    if (w == null) return null;
+    return TranscriptSessionExtras(
+      beforeComposer: LeadSessionStrip(entryId: w.entryId, session: w.session),
+      composer: leadEntryIsLocal(ref, w.entryId)
+          ? null
+          : const _OnYourComputerLine(),
+    );
   }
   final raw = ref.watch(
     appSettingsServiceProvider.select((s) => s.showLeadRawTranscript),
@@ -203,6 +248,22 @@ TranscriptSessionExtras? _extras(
     allowRevert: false,
     wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
   );
+}
+
+class _OnYourComputerLine extends StatelessWidget {
+  const _OnYourComputerLine();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(CarbonSpacing.spacing04),
+      child: Text(
+        kLeadStepInOnComputer,
+        style: t.typography.body.copyWith(color: t.colors.textSecondary),
+      ),
+    );
+  }
 }
 
 class _ClosedChatLine extends StatelessWidget {
