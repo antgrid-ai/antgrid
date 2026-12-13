@@ -39,6 +39,24 @@ void main() {
 
     });
 
+    test('extension rows reuse their widget while kind, key and payload are '
+        'equal', () {
+      ExtensionRowData row(Object payload, {String key = 'k'}) =>
+          ExtensionRowData('demo', payload, key: key);
+      memo.widgetFor(row((a: 1, b: 'x')), 0, 0, build);
+      memo.widgetFor(row((a: 1, b: 'x')), 0, 0, build);
+      expect(builds, 1);
+      memo.widgetFor(row((a: 1, b: 'x'), key: 'other'), 0, 0, build);
+      expect(builds, 2);
+    });
+
+    test('a new payload object rebuilds the row', () {
+      final first = Object();
+      memo.widgetFor(ExtensionRowData('demo', first, key: 'k'), 0, 0, build);
+      memo.widgetFor(ExtensionRowData('demo', Object(), key: 'k'), 0, 0, build);
+      expect(builds, 2);
+    });
+
     test('retainOnly drops rows that left the list', () {
       final a = MessageRowData(_item('a'), isUser: false);
       final b = MessageRowData(_item('b'), isUser: false);

@@ -5,7 +5,25 @@ import '../../services/agent_session_service.dart';
 /// children keep identity while the transcript streams.
 sealed class TranscriptRow {
   const TranscriptRow();
+
+  /// A row that a feature outside the transcript renders through the builder
+  /// it registered for [kind]. [key] must be unique among that kind's rows.
+  const factory TranscriptRow.extension(
+    String kind,
+    Object payload, {
+    required String key,
+  }) = ExtensionRowData;
+
   String get rowKey;
+}
+
+class ExtensionRowData extends TranscriptRow {
+  final String kind;
+  final Object payload;
+  final String key;
+  const ExtensionRowData(this.kind, this.payload, {required this.key});
+  @override
+  String get rowKey => 'ext:$kind:$key';
 }
 
 class MessageRowData extends TranscriptRow {

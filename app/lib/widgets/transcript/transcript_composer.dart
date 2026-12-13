@@ -36,6 +36,7 @@ import '../terminal_upload_button.dart';
 import 'composer/composer_attachments.dart';
 import 'composer/composer_controller.dart';
 import 'composer/rich_composer.dart';
+import 'composer_override.dart';
 import 'composer_selectors.dart';
 import 'file_mention_suggestions.dart';
 import 'slash_suggestions.dart';
@@ -119,6 +120,11 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
 
   late final ChatComposerDrafts _drafts;
   late final ValueListenable<int> _attachmentsSignal;
+
+  // Resolved in build and kept for the handlers: a registrant may watch
+  // providers, which is only legal during build.
+  ComposerOverride? _override;
+  bool _overrideBusy = false;
 
   void _onAttachmentsChanged() {
     if (mounted) setState(() {});
@@ -219,7 +225,40 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
       (a.status == AttachmentStatus.held ||
           a.status == AttachmentStatus.error);
 
+  ComposerOverrideInput _overrideInput() {
+    final line = _input.firstLine;
+    final selection = _input.fleather.selection;
+    return ComposerOverrideInput(
+      lineToCaret: line == null ? '' : line.text.substring(0, line.caret),
+      caret: selection.isValid ? selection.baseOffset : 0,
+      deleteText: (start, length) =>
+          _input.fleather.replaceText(start, length, ''),
+    );
+  }
+
+  Future<void> _submitThroughOverride(ComposerOverride o) async {
+    if (_overrideBusy) return;
+    final text = _input.toMarkdown().trim();
+    if (text.isEmpty) return;
+    _overrideBusy = true;
+    try {
+      final sent = await o.submit(context, text);
+      if (sent && mounted) _input.clear();
+    } finally {
+      _overrideBusy = false;
+    }
+  }
+
   void _submit() {
+    final o = _override;
+    if (o != null && o.replacesSubmit) {
+      detached(
+        'TranscriptComposer',
+        'send through composer override',
+        () => _submitThroughOverride(o),
+      );
+      return;
+    }
     if (!_canSubmit) return;
     // Guard on plain-text emptiness (what the hint reflects), not the markdown
     // encoding: an empty heading/list/quote block looks empty but still encodes
@@ -323,7 +362,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   Future<void> _pickAndAttach([
     AttachSource source = AttachSource.files,
   ]) async {
-    if (_picking) return;
+    if (_picking || !(_override?.attachments ?? true)) return;
     final target = _uploadTarget();
     if (target == null) return;
     // This call clears only its own hold: once onPicked releases it, a later
@@ -360,7 +399,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     String? mimeType,
     UploadTarget? target,
   }) async {
-    if (!mounted) return;
+    if (!mounted || !(_override?.attachments ?? true)) return;
     if (bytes.length > UploadService.kMaxUploadBytes) {
       showAppToast(
         context,
@@ -505,6 +544,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   /// Fleather hands the pasted image over from a void callback, so the upload
   /// is started detached rather than left to reject unobserved.
   void _onImagePasted(PastedImage image) {
+    if (!(_override?.attachments ?? true)) return;
     detached('TranscriptComposer', 'attach pasted image', () async {
       await _attachBytes(
         fileName: image.fileName,
@@ -616,7 +656,9 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   /// last issue (a pure caret move re-notifies the composer too) or when no
   /// checkout-scoped [FileService] is resolvable yet.
   void _maybeFindMentions() {
-    final token = _input.mentionToken;
+    final token = (_override?.slashAndMentions ?? true)
+        ? _input.mentionToken
+        : null;
     if (token == null) {
       _mentionIssuedQuery = null;
       _mentionError = null;
@@ -706,6 +748,11 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   KeyEventResult _onComposerKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
+    }
+    final o = _override;
+    if (o != null) {
+      final handled = o.onKey(event, _overrideInput());
+      if (handled != KeyEventResult.ignored) return handled;
     }
     // At most one panel is non-empty (mention derivation is gated on the
     // slash list being empty), so first-non-empty routing is exact.
@@ -866,7 +913,9 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
       live: live,
       cached: cachedCatalog,
     );
-    _suggestions = _deriveSuggestions();
+    final o = _override = composerOverrideFor(ref, widget.sessionId);
+    final slashAndMentions = o?.slashAndMentions ?? true;
+    _suggestions = slashAndMentions ? _deriveSuggestions() : const [];
     if (_suggestionIndex >= _suggestions.length) _suggestionIndex = 0;
     // Slash wins; the two triggers are naturally mutually exclusive (a slash
     // token is whitespace-free on line 0, so no '@'-after-whitespace fits it).
@@ -877,6 +926,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     // synchronous derivation, so a result that lands while still valid is
     // never clobbered by a build it didn't cause.
     final mentionVisible =
+        slashAndMentions &&
         _suggestions.isEmpty &&
         !_mentionDismissed &&
         _input.mentionToken != null;
@@ -888,19 +938,23 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SlashSuggestions(
-            commands: _suggestions,
-            selectedIndex: _suggestionIndex,
-            onPick: _acceptSuggestion,
-          ),
-          FileMentionSuggestions(
-            entries: _mentionSuggestions,
-            selectedIndex: _mentionIndex,
-            onPick: _acceptMention,
-            visible: mentionVisible,
-            loading: _mentionLoading,
-            error: _mentionError,
-          ),
+          if (o?.panel(context, _overrideInput()) case final panel?)
+            panel
+          else if (slashAndMentions)
+            SlashSuggestions(
+              commands: _suggestions,
+              selectedIndex: _suggestionIndex,
+              onPick: _acceptSuggestion,
+            ),
+          if (slashAndMentions)
+            FileMentionSuggestions(
+              entries: _mentionSuggestions,
+              selectedIndex: _mentionIndex,
+              onPick: _acceptMention,
+              visible: mentionVisible,
+              loading: _mentionLoading,
+              error: _mentionError,
+            ),
           Padding(
             padding: const EdgeInsets.all(CarbonSpacing.spacing03),
             child: _composerSurface(
@@ -936,6 +990,9 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     const gap = SizedBox(width: CarbonSpacing.spacing03);
     final quiet = t.isTouch;
     final hasText = !_input.isEmpty;
+    final o = _override;
+    final showAttach = o?.attachments ?? true;
+    final showStop = o?.stopKey ?? true;
 
     return CarbonComposerFrame(
       focusNode: _inputFocus,
@@ -965,7 +1022,9 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                       child: RichComposer(
                         controller: _input,
                         focusNode: _inputFocus,
-                        hintText: quiet ? 'Message' : 'Send a message…',
+                        hintText:
+                            o?.hintText(context) ??
+                            (quiet ? 'Message' : 'Send a message…'),
                         keyEventPrelude: _onComposerKey,
                         onSend: _submit,
                         onImagePasted: _onImagePasted,
@@ -976,21 +1035,26 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
               ],
             ),
           ),
-          ComposerAttachmentChips(
-            attachments: _attachments,
-            onRemove: _removeAttachment,
-            onRetry: (a) =>
-                detached('TranscriptComposer', 'retry upload', () async {
-                  await _runUpload(a);
-                }),
-            onPreview: _onPreviewAttachment,
-            onEdit: _onEdit,
-          ),
+          if (o?.chip(context) case final chip?)
+            chip
+          else if (showAttach)
+            ComposerAttachmentChips(
+              attachments: _attachments,
+              onRemove: _removeAttachment,
+              onRetry: (a) =>
+                  detached('TranscriptComposer', 'retry upload', () async {
+                    await _runUpload(a);
+                  }),
+              onPreview: _onPreviewAttachment,
+              onEdit: _onEdit,
+            ),
           Padding(
             padding: const EdgeInsets.all(CarbonSpacing.spacing03),
             child: Row(
               children: [
-                if (isMobilePlatform)
+                if (!showAttach)
+                  const SizedBox.shrink()
+                else if (isMobilePlatform)
                   AttachSourceMenu(
                     enabled: !_picking,
                     onSelected: (source) => detached(
@@ -1013,10 +1077,12 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                   ),
                 // The quiet summary's own padding spaces it from attach, as
                 // the launch pad's does.
-                if (!quiet) gap,
+                if (!quiet && showAttach) gap,
                 Expanded(
                   child: ComposerSelectors(
-                    capabilities: capabilities,
+                    capabilities: o == null
+                        ? capabilities
+                        : o.capabilities(capabilities),
                     usage: usage,
                     onSetConfig: (key, value) => _service()?.setConfig(
                       widget.sessionId,
@@ -1047,7 +1113,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                 // The quiet form keys the send key on content, not on
                 // _canSubmit: text typed while an attachment uploads keeps a
                 // disabled key in place rather than popping one in later.
-                if (isRunning) ...[
+                if (isRunning && showStop) ...[
                   gap,
                   CarbonComposerStopKey(
                     semanticLabel: 'Stop',
