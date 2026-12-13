@@ -128,6 +128,8 @@ test("dirty project folder raises base_blocked BASE_DIRTY and Retry merges after
   await until(() => t.task().integration?.state === "merged", "the retried merge");
   expect(needs("base_blocked")).toHaveLength(0);
   expect(git(rig.repo, "rev-parse", "HEAD")).toBe(git(t.copy, "rev-parse", "HEAD"));
+  // The merge starts a final check in the background; cleanup must not race its copy.
+  await until(() => t.task().integration?.finalCheck !== "running", "the final check", 20_000);
 });
 
 test("an index.lock that stays raises base_blocked busy", async () => {
@@ -378,4 +380,48 @@ test("a merge by the lead clears the blocked-merge card it never answered", asyn
   await until(() => t.task().state === "done", "the final check");
   expect(needs("base_blocked")).toHaveLength(0);
   expect(needs("final_check_blocked")).toHaveLength(0);
+});
+
+test("a failing proof that lands while the claim is being prepared stops the claim", async () => {
+  const runner = fakeProofRun();
+  let hook: ((args: string[]) => Promise<void>) | undefined;
+  const run: LeadGit = async (cwd, args) => {
+    if (hook) await hook(args);
+    return defaultLeadGit(cwd, args);
+  };
+  rig = makeRig({
+    ...proofSeams(runner),
+    git: run,
+    worktrees: {
+      recordFor: async (_p, id) => rig.records.get(id),
+      remove: async ({ checkoutId }) => void rig.records.delete(checkoutId),
+      withProjectLock: (_p, fn) => fn(),
+    },
+  });
+  const t = await provenTask(rig);
+  commitIn(t.copy, "work.txt");
+  await rig.call(t.id, "run_proof", { goalId: t.goalId });
+  await until(() => rig.svc.state().evidence.length >= 1 && t.task().busy === undefined, "the proof run");
+  expect((await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "done" })).ok).toBe(true);
+
+  // The third read of the worker branch after merge-base is the last freshness
+  // read before the claim; a failing run lands right after it.
+  let afterMergeBase = false;
+  let branchReads = 0;
+  let fired = false;
+  hook = async (args) => {
+    if (fired) return;
+    if (args[0] === "merge-base") afterMergeBase = true;
+    if (!afterMergeBase || args.includes("refs/heads/" + t.task().integration?.base)) return;
+    if (args[0] === "rev-parse" && args.some((a) => a.startsWith("refs/heads/")) && ++branchReads === 3) {
+      fired = true;
+      runner.answer.current = { exitCode: 1, tail: "1 fail" };
+      await rig.call(t.id, "run_proof", { goalId: t.goalId });
+      await until(() => rig.svc.state().evidence.length === 2 && t.task().busy === undefined, "the failing run");
+    }
+  };
+  const r = await rig.call(t.id, "integrate", { taskId: t.taskId, workerId: t.workerId });
+  expect(fired).toBe(true);
+  expect(r.ok).toBe(false);
+  expect(t.task().integration?.state).not.toBe("running");
 });

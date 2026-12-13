@@ -304,12 +304,16 @@ const GIT_SETTINGS_REFUSAL = "A test run changed this copy's Git settings or hoo
 /** Only the user's Retry on the card may clear it; other refusals and a restart must not. */
 const isGitSettingsCard = (n: LeadNeedsYou): boolean => n.kind === "base_blocked" && n.detail?.reason === "git_settings_changed";
 
-/** What the preconditions looked at, so a goal added, reopened or finished
- *  while they awaited git is noticed before the claim lands. */
-function goalFingerprint(task: LeadTask): string {
+/** What the preconditions looked at, so a goal added, reopened or finished,
+ *  or a proof run that lands a new row, while they awaited git is noticed
+ *  before the claim lands. */
+function goalFingerprint(state: LeadStoreState, task: LeadTask): string {
   return task.goals
     .filter((g) => g.state !== "dropped" && g.proof.kind !== "merge")
-    .map((g) => `${g.id}:${g.state}:${g.doneAt ?? ""}:${g.waived ? "w" : ""}`)
+    .map((g) => {
+      const rows = g.proof.kind === "commands" ? g.proof.commands.map((c) => newestProofRow(state, g, c)?.id ?? "").join(",") : "";
+      return `${g.id}:${g.state}:${g.doneAt ?? ""}:${g.waived ? "w" : ""}:${rows}`;
+    })
     .join("|");
 }
 
@@ -337,7 +341,7 @@ async function claimIntegrate(
   if (!worker || !worker.branch) throw new LeadRefusal("UNKNOWN_WORKER", `There is no agent ${workerId} on this task. Call get_state to see the current ids.`);
   const branch = worker.branch;
 
-  const fingerprint = goalFingerprint(task);
+  const fingerprint = goalFingerprint(ctx.read(), task);
   const open: LeadGoal[] = [];
   for (const goal of task.goals) {
     if (goal.state === "dropped" || goal.proof.kind === "merge") continue;
@@ -418,7 +422,7 @@ async function claimIntegrate(
       const t = findTask(d, taskId);
       if (t.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
       notBusy(t);
-      if (goalFingerprint(t) !== fingerprint) {
+      if (goalFingerprint(d, t) !== fingerprint) {
         throw new LeadRefusal("GOALS_OPEN", "The goals changed while the merge was being prepared. Check them and try again.");
       }
       if (openNeedsYou(d, (n) => isGitSettingsCard(n) && n.taskId === taskId && n.id !== answers)) {
