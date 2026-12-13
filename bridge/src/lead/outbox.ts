@@ -155,8 +155,10 @@ export function createLeadOutbox(deps: LeadOutboxDeps): SessionBusDeliveryQueue 
     save: (s) => saveOutbox(path, s),
     kindSchema: LeadDeliveryKindSchema,
     admit,
-    // The user's own words wait until the Lead takes them.
-    maxAttempts: (l) => (l.kind === "lead-user" ? Infinity : MAX_SUBMIT_ATTEMPTS),
+    // The user's own words are never dropped, but past the cap they are parked
+    // rather than re-injected on a timer, which would stack copies in the composer.
+    maxAttempts: () => MAX_SUBMIT_ATTEMPTS,
+    keepAtCap: (l) => l.kind === "lead-user",
     onDrop: (l) => {
       if (isLeadTarget(l)) {
         log.warn({ kind: l.kind, attempts: l.attempts }, "lead_delivery_dropped");

@@ -134,7 +134,7 @@ function gateRefusal(outcome: Extract<GateOutcome, { status: "refused" }>, extra
 // Worker profile
 // ---------------------------------------------------------------------------
 
-async function profileFor(ctx: LeadCtx, task: LeadTask, base: string, checkoutPath: string, branch: string, checkoutId: string) {
+export async function profileFor(ctx: LeadCtx, task: LeadTask, base: string, checkoutPath: string, branch: string, checkoutId: string) {
   const commonRaw = await gitOut(ctx, ctx.projectPath, ["rev-parse", "--git-common-dir"]);
   const common = commonRaw ? resolve(ctx.projectPath, commonRaw) : join(ctx.projectPath, ".git");
   const gitDir = await gitOut(ctx, checkoutPath, ["rev-parse", "--git-dir"]);
@@ -202,6 +202,9 @@ export async function startWorker(
   );
 
   let sessionId: string | undefined;
+  // True once the session is either recorded as a worker or already torn down;
+  // until then a failure has to put the created row away itself.
+  let settled = false;
   try {
     const entry = await ctx.deps.sessions.create(input.name, {
       tool: input.tool,
@@ -225,7 +228,7 @@ export async function startWorker(
       }
       const at = ctx.now();
       delete t.busy;
-      d.workers.push({
+      ring.worker(d, {
         sessionId: entry.id,
         taskId: t.id,
         goalIds: input.goalIds,
@@ -242,11 +245,11 @@ export async function startWorker(
       return true;
     });
     if (!committed) {
-      ctx.bridgeStopped.add(entry.id);
-      try { await ctx.deps.sessions.stop(entry.id); } catch { /* already stopped */ }
-      try { ctx.deps.sessions.archive(entry.id); } catch { /* row may be gone */ }
+      await putAway(ctx, entry.id);
+      settled = true;
       throw new LeadRefusal("TASK_NOT_ACTIVE", "The task changed while the agent was starting, so it was stopped.");
     }
+    settled = true;
 
     await ctx.deps.sessions.start(entry.id);
     const preamble = renderWorkerPreamble({
@@ -267,9 +270,17 @@ export async function startWorker(
       const t = d.tasks.find((x) => x.id === task.id);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
     }).catch(() => undefined);
-    if (!(err instanceof LeadRefusal) && sessionId === undefined) throw err;
+    if (sessionId !== undefined && !settled) await putAway(ctx, sessionId);
     throw err;
   }
+}
+
+/** A row created for a worker that was never recorded: stopped and archived so
+ *  it cannot linger as an agent the store knows nothing about. */
+async function putAway(ctx: LeadCtx, sessionId: string): Promise<void> {
+  ctx.bridgeStopped.add(sessionId);
+  try { await ctx.deps.sessions.stop(sessionId); } catch { /* already stopped */ }
+  try { ctx.deps.sessions.archive(sessionId); } catch { /* row may be gone */ }
 }
 
 /** The refusals every delivery shares: a task that is not running, held, busy or waiting on a new plan. */
@@ -389,7 +400,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
       const t = d.tasks.find((x) => x.id === task.id);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
       const at = ctx.now();
-      d.workers.push({
+      ring.worker(d, {
         sessionId: entry.id, taskId: task.id, goalIds: old.goalIds, tool: old.tool, name: old.name, branch: old.branch,
         checkoutKind: old.checkoutKind, startedAt: at, wantRunning: true, profile: old.profile,
       });
@@ -688,6 +699,12 @@ export async function resumeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     delete d.lead.pausedAt;
   });
   ctx.event("lead_resumed");
+  // A bridge restart can leave a paused Lead's row stopped; resuming has to bring it back.
+  const lead = ctx.read().lead;
+  if (lead && !ctx.deps.sessions.isRunning(lead.sessionId)) {
+    ctx.bridgeStopped.delete(lead.sessionId);
+    try { await ctx.deps.sessions.start(lead.sessionId); } catch (err) { ctx.deps.reportError(err, "lead:resumeLead"); }
+  }
   ctx.outbox.drainAll();
   return {};
 }

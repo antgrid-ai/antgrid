@@ -973,6 +973,10 @@ export class SessionManager {
         id: e.id, name: e.name, createdAt: e.createdAt, lastUsedAt: e.lastUsedAt,
         lastUserAt: e.lastUserAt,
         archived: e.archived, running: false,
+        // A cold row must stay as contained as a live one: dropping these made
+        // every bus filter and the drawer read a lead or its worker as ordinary.
+        ...(e.role ? { role: e.role } : {}),
+        ...(e.leadTaskId ? { leadTaskId: e.leadTaskId } : {}),
         // Like `running` above: the flag is in-memory on the warm core that owns
         // the delete, and this peek has no core to ask.
         deleting: false,
@@ -1096,6 +1100,9 @@ export class SessionManager {
     const entry = this.buildEntry(name, spec);
     this.entries.set(entry.id, entry);
     this.changed();
+    // lead.json names this row as soon as the service records it, so a crash
+    // inside the debounce window would leave a Lead the restart cannot find.
+    if (spec?.leadRole) this.flush();
     return this.toWire(entry);
   }
 

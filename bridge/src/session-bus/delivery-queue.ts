@@ -210,8 +210,11 @@ export interface DeliveryQueueDeps {
     line: QueuedLine,
   ) => { ok: true; next: DeliveryQueueState } | { ok: false; code: "QUEUE_FULL" };
   confirmTimeoutMs?: number;
-  /** Infinity means the line is never dropped for attempts. */
   maxAttempts?: (line: QueuedLine) => number;
+  /** A line kept at the attempt cap instead of dropped. It is un-stamped and
+   *  parked with no confirm timer, so it is next offered only by a real edge or
+   *  a new arrival, never by a timer of its own. */
+  keepAtCap?: (line: QueuedLine) => boolean;
   /** Called when a line is dropped for exhausting its attempts. */
   onDrop?: (line: QueuedLine) => void;
 }
@@ -317,6 +320,11 @@ export class SessionBusDeliveryQueue {
         return;
       }
       if ((line.attempts ?? 0) >= (this.deps.maxAttempts?.(line) ?? MAX_SUBMIT_ATTEMPTS)) {
+        if (this.deps.keepAtCap?.(line)) {
+          log.warn({ ...key, id: line.id, sessionId, attempts: line.attempts }, "bus drain: parked, submitted to no effect");
+          this.commit({ lines: this.state.lines.map((l) => (l.id === line.id ? { ...l, sentAt: undefined } : l)) });
+          return;
+        }
         // Dropped rather than retried forever: a line the agent never acts on
         // blocks every later arrival for this session, and re-injecting it
         // appends another copy behind the ones already sitting in the composer.

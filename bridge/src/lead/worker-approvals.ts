@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { classifyDestructive } from "../safety/destructive-floor";
@@ -18,6 +19,9 @@ export interface WorkerPromptFacts {
   cwd?: string;
   /** The worker's copy. */
   checkoutPath: string;
+  /** True when the repository's hooks directory lives inside the worker's copy,
+   *  where the worker can rewrite it without a prompt. */
+  hooksInCheckout?: boolean;
 }
 
 export type WorkerPromptDecision =
@@ -58,17 +62,45 @@ export function decideWorkerPrompt(prompt: WorkerPromptFacts, task: LeadTask, ba
   if (task.approvedCommands.some((c) => commandsEqual(command, c.command))) {
     return { answer: "allow", reason: "approved_command" };
   }
-  if (isRoutineGit(command, { base })) return { answer: "allow", reason: "routine_git" };
+  if (isRoutineGit(command, { base })) {
+    // Commit and merge run the repository's hooks; a hooks folder the worker
+    // can edit would turn this auto-answer into arbitrary code execution.
+    if (/^git[ \t]+(commit|merge)(\s|$)/.test(command) && prompt.hooksInCheckout !== false) return ask;
+    return { answer: "allow", reason: "routine_git" };
+  }
   return ask;
+}
+
+/** Whether `core.hooksPath` resolves inside the worker's copy. Anything the
+ *  lookup cannot settle counts as inside. */
+export function hooksPathInsideCheckout(checkoutPath: string): boolean {
+  try {
+    const r = spawnSync("git", ["config", "--get", "core.hooksPath"], {
+      cwd: checkoutPath, encoding: "utf8", timeout: 5000, windowsHide: true,
+    });
+    if (r.error) return true;
+    if (r.status === 1) return false;
+    if (r.status !== 0) return true;
+    const value = r.stdout.trim();
+    if (value.length === 0) return false;
+    return insideCheckout(checkoutPath, value.startsWith("~") ? "." : value);
+  } catch {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------------------
 // isRoutineGit
 // ---------------------------------------------------------------------------
 
-// Rejected in every unquoted word. The same text may reach bash or PowerShell,
-// and PowerShell evaluates `(...)`, `@(...)` and `{...}` as code.
-const FORBIDDEN_IN_WORD = /[;&|<>(){}@,$`'"\x00-\x08\x0a-\x1f\x7f]/;
+// Every unquoted word must be made of these and nothing else. The same text may
+// reach bash or PowerShell: a backslash unescapes a leading dash in bash,
+// PowerShell evaluates `(...)`, `@(...)` and `{...}` as code and treats the
+// Unicode quote marks as string delimiters. An allowlist leaves no such
+// character to enumerate.
+const SAFE_WORD = /^[A-Za-z0-9_.\/:=%+~^-]+$/;
+// The commit message goes through quotes, so it must hold plain printable ASCII.
+const SAFE_MESSAGE = /^[\x20-\x7e]+$/;
 
 type Tok = { kind: "word" | "message"; text: string };
 
@@ -90,7 +122,7 @@ function lex(command: string): Tok[] | null {
       const end = command.indexOf(ch, i + 1);
       if (end < 0) return null;
       const body = command.slice(i + 1, end);
-      if (body.length === 0 || /[\x00-\x1f\x7f]/.test(body)) return null;
+      if (!SAFE_MESSAGE.test(body)) return null;
       if (ch === '"' && /[$`\\]/.test(body)) return null;
       const after = command[end + 1];
       if (after !== undefined && after !== " " && after !== "\t") return null;
@@ -101,7 +133,7 @@ function lex(command: string): Tok[] | null {
     let j = i;
     while (j < n && command[j] !== " " && command[j] !== "\t") j++;
     const word = command.slice(i, j);
-    if (FORBIDDEN_IN_WORD.test(word)) return null;
+    if (!SAFE_WORD.test(word)) return null;
     out.push({ kind: "word", text: word });
     i = j;
   }
@@ -114,7 +146,13 @@ const REV_PARSE_FLAGS = new Set([
 ]);
 // Git accepts any unambiguous prefix of a long option, so the blocked names are
 // matched as prefixes too.
-const BLOCKED_LONG = ["--output", "--ext-diff", "--open-files-in-pager"];
+const BLOCKED_LONG = ["--output", "--ext-diff", "--open-files-in-pager", "--no-index"];
+
+/** A positional argument that names something outside the worker's copy. */
+function pathEscapes(w: string): boolean {
+  if (w.startsWith("-")) return false;
+  return w.startsWith("/") || w.startsWith("~") || /^[A-Za-z]:/.test(w) || w.split("/").includes("..");
+}
 
 function viewOptionBlocked(arg: string): boolean {
   if (arg.startsWith("--")) {
@@ -146,9 +184,9 @@ export function isRoutineGit(command: string, opts: { base: string }): boolean {
     case "diff":
     case "log":
     case "show":
-      return !!words && words.every((w) => !(w.startsWith("-") && viewOptionBlocked(w)));
+      return !!words && words.every((w) => !(w.startsWith("-") && viewOptionBlocked(w)) && !pathEscapes(w));
     case "add":
-      return !!words && words.length > 0 && words.every((w) => !w.startsWith("-"));
+      return !!words && words.length > 0 && words.every((w) => !w.startsWith("-") && !pathEscapes(w));
     case "commit":
       return (
         rest.length === 2 &&

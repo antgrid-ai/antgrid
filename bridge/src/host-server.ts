@@ -37,7 +37,7 @@ import { buildAgentCatalog } from "./agent-catalog";
 import type { AbMessage, ProjectAdvertEntry, RpcRequest, SessionEntry } from "./protocol";
 import { z } from "zod";
 import { SessionManager } from "./session-manager";
-import { LeadRefusal, PersistedLeadRoleSchema, PersistedLeadTaskIdSchema, UNREADABLE_LEAD_MARKER, isLeadRow, leadOwned } from "./lead/contracts";
+import { LeadRefusal, UNREADABLE_LEAD_MARKER, isLeadRow, leadOwned } from "./lead/contracts";
 import { loadLeadStore } from "./lead/store";
 import { withTimeout } from "./with-timeout";
 import { removeHandoff } from "./handoff/handoff-dir";
@@ -769,6 +769,8 @@ export class HostServer {
     }
     const projectId = this.sessionIndex.lookup(body.to.sessionId)?.projectId ?? null;
     if (projectId === null) return refused("UNKNOWN_PEER");
+    // A stale remote mirror row can still name a lead or worker; neither takes bus frames.
+    if (this.sessionIndex.isLeadContained(body.to.sessionId)) return refused("UNKNOWN_PEER");
     if (!this.cores.has(projectId)) await this.warmForBusInbound(projectId);
     try {
       return this.sessionBus.handleInbound(body) === "applied" ? { outcome: "applied" } : refused("UNKNOWN_PEER");
@@ -835,7 +837,10 @@ export class HostServer {
     if (method === "sessions.list") {
       const listed = await this.handleSessionsListRpc({ ...req, params: { projectId } });
       const rows = listed.type === "response" && listed.ok ? (listed.result as { sessions: SessionEntry[] }).sessions : null;
-      return rows ? succeed({ sessions: rows.map(busSessionRow) }) : failure("REQUEST_FAILED");
+      // The lead and its workers are not bus targets, so a peer never learns their ids.
+      return rows
+        ? succeed({ sessions: rows.filter((r) => !isLeadRow(r) && !leadOwned(r)).map(busSessionRow) })
+        : failure("REQUEST_FAILED");
     }
 
     // Opened `local`, never remote or promoted: nothing is driving the core, and
@@ -3624,7 +3629,7 @@ export class HostServer {
     const persisted = await SessionManager.readPersisted(resolveAbDir(), projectId, true);
     const session = persisted.find((entry) => entry.id === sessionId);
     if (!session) return false;
-    this.refuseColdLeadDelete(projectId, sessionId);
+    this.refuseColdLeadDelete(projectId, session);
     if (!isManagedCheckoutKind(session.checkoutKind)) {
       return this.deleteColdSessionBusThenRow(projectId, sessionId);
     }
@@ -3673,22 +3678,10 @@ export class HostServer {
   /** A warm core refuses these deletes in its session manager; a cold row has
    *  no manager, so the same rule is applied here, whatever the lead flag says:
    *  a row left by an earlier run must stay as contained as a live one.
-   *  `readPersisted` does not carry the lead fields, so the row is read from
-   *  the file with the fail-closed parsers (a damaged field reads as a marker,
-   *  never as absent). A store that cannot be read refuses rather than guesses. */
-  private refuseColdLeadDelete(projectId: string, sessionId: string): void {
-    let row: Record<string, unknown> | undefined;
-    try {
-      const file = JSON.parse(readFileSync(join(resolveAbDir(), "agents", projectId, "sessions.json"), "utf8")) as { sessions?: unknown };
-      const rows = Array.isArray(file.sessions) ? file.sessions : [];
-      row = rows.find((r): r is Record<string, unknown> =>
-        typeof r === "object" && r !== null && (r as { id?: unknown }).id === sessionId);
-    } catch {
-      return;
-    }
-    if (!row) return;
-    const role = PersistedLeadRoleSchema.parse(row.role);
-    const leadTaskId = PersistedLeadTaskIdSchema.parse(row.leadTaskId);
+   *  The persisted row already carries the lead fields through the fail-closed
+   *  parsers (a damaged field reads as a marker, never as absent). */
+  private refuseColdLeadDelete(projectId: string, session: Pick<SessionEntry, "role" | "leadTaskId">): void {
+    const { role, leadTaskId } = session;
     if (isLeadRow({ role })) {
       throw new LeadRefusal("LEAD_ROW_LOCKED", "The lead's row cannot be deleted from here.");
     }

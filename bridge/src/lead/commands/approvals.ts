@@ -20,7 +20,7 @@ import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { leadLineDigest } from "../outbound-gate";
 import type { LeadCtx } from "../service";
 import { renderLeadUser } from "../templates";
-import { answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt } from "../worker-approvals";
+import { answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt, hooksPathInsideCheckout } from "../worker-approvals";
 import {
   assignSlots,
   cancelTask,
@@ -223,6 +223,9 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
       ...(req.commandExact !== undefined ? { commandExact: req.commandExact } : {}),
       ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
       checkoutPath: worker.profile.checkoutPath,
+      ...(req.command !== undefined && /^git[ \t]+(commit|merge)(\s|$)/.test(req.command)
+        ? { hooksInCheckout: hooksPathInsideCheckout(worker.profile.checkoutPath) }
+        : {}),
     },
     task,
     base,

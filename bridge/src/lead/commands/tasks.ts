@@ -1053,8 +1053,8 @@ export async function undoSafeguard(ctx: LeadCtx, actor: Actor, input: { safegua
   return { undone: true };
 }
 
-export function resetStore(ctx: LeadCtx, actor: Actor): Result {
+export async function resetStore(ctx: LeadCtx, actor: Actor): Promise<Result> {
   requireUser(actor, "reset the store");
-  ctx.resetStore();
+  await ctx.resetStore();
   return {};
 }

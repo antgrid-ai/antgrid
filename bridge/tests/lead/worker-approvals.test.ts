@@ -160,6 +160,11 @@ describe("isRoutineGit", () => {
     "git push", "git reset --hard", "git checkout .", "git clean -fd", "git config core.hooksPath x", "git",
     "git.exe status", "/usr/bin/git status", "sh -c git", "git status\nid", "git status\r", "git status $(id)", "git status `id`",
     "git add a\nb", "git add ~/x;id", "git rev-parse HEAD@{1}",
+    "git log \\--output=x", "git add \\-f x", "git diff \\--ext-diff", "git diff \\-Osh", "git add src\\a.ts",
+    "git commit -m 'x\u2018; Remove-Item -Recurse -Force ~; \u2018y'", "git commit -m \"x\u201d; id; \u201cy\"",
+    "git log \u2018--output=C:/x.ps1\u2019", "git commit -m 'caf\u00e9'", "git commit -m 'a\tb'",
+    "git diff --no-index a b", "git diff --no-ind a b", "git diff --no-index /etc/passwd /dev/null",
+    "git diff /dev/null C:/Users/u/.ssh/id_rsa", "git add ../x", "git add a/../../x", "git show ~/x", "git log \\\\server\\share",
   ];
   test.each(accepted)("accepts %p", (c) => {
     expect(isRoutineGit(c, { base: BASE })).toBe(true);
@@ -172,6 +177,22 @@ describe("isRoutineGit", () => {
     expect(isRoutineGit("git merge main", { base: "main" })).toBe(true);
     expect(isRoutineGit("git merge main", { base: "development" })).toBe(false);
     expect(isRoutineGit("git merge -x", { base: "-x" })).toBe(false);
+  });
+});
+
+describe("hooks inside the worker's copy", () => {
+  test("commit and merge are held unless the hooks folder is known to be outside", () => {
+    const commit = "git commit -m 'x'";
+    expect(decideWorkerPrompt(facts({ command: commit }), task(), BASE).answer).toBe("ask");
+    expect(decideWorkerPrompt(facts({ command: commit, hooksInCheckout: true }), task(), BASE).answer).toBe("ask");
+    expect(decideWorkerPrompt(facts({ command: commit, hooksInCheckout: false }), task(), BASE))
+      .toEqual({ answer: "allow", reason: "routine_git" });
+    expect(decideWorkerPrompt(facts({ command: `git merge ${BASE}` }), task(), BASE).answer).toBe("ask");
+    expect(decideWorkerPrompt(facts({ command: `git merge ${BASE}`, hooksInCheckout: false }), task(), BASE).answer).toBe("allow");
+  });
+
+  test("read-only git does not depend on the hooks fact", () => {
+    expect(decideWorkerPrompt(facts({ command: "git status" }), task(), BASE).answer).toBe("allow");
   });
 });
 

@@ -20,7 +20,6 @@ import { resolveLeadCaller } from "./caller";
 import {
   ACTIVITY_PERSIST_MS,
   AUTO_CLOSE_CHECK_MS,
-  DONE_AUTO_CLOSE_MS,
   LeadActionSchema,
   LeadRefusal,
   VIEW_LEASE_TTL_MS,
@@ -57,7 +56,6 @@ import {
 import {
   addGoalAction,
   addToTask,
-  assignSlots,
   cancelTask,
   discardDraft,
   dropGoal,
@@ -76,7 +74,6 @@ import {
   startTask,
   undoSafeguard,
   raiseNeedsYou,
-  resolveNeedsYou,
   withdrawApprovals,
   type Actor,
   type Result,
@@ -92,6 +89,7 @@ import {
   onWorkerTurnEnd,
   openLead,
   pauseLead,
+  profileFor,
   restartLead,
   resumeLead,
   returnToLead,
@@ -190,7 +188,7 @@ export interface LeadCtx {
   queueUser(messageId: string, text: string): void;
   notice(n: LeadNotice): void;
   shuttingDown(): boolean;
-  resetStore(): void;
+  resetStore(): Promise<void>;
 }
 
 function defaultLeadToolStatus(tool: string): LeadToolStatus {
@@ -227,8 +225,13 @@ export class LeadService implements LeadServiceHost {
   private lastActivityPersist = 0;
   private lastWriteFailing = false;
   private shutdown = false;
+  private disposed = false;
   private started = false;
+  private afterLoaded = false;
+  /** Settles when the start-up pass has finished; tool calls and requests wait on it so recovery never races them. */
+  private ready: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
+  private ioRetryTimer: ReturnType<typeof setInterval> | null = null;
   private readonly ctx: LeadCtx;
 
   constructor(deps: LeadServiceDeps) {
@@ -283,13 +286,13 @@ export class LeadService implements LeadServiceHost {
       eventLine: (line) => this.ctx.queueLead("lead-event", renderLeadEvent([line])),
       queueLead: (kind, text) => {
         const id = this.currentLeadId();
-        if (!id || this.store.unreadable) return;
+        if (!id || this.store.unreadable || this.disposed) return;
         const r = this.ctx.outbox.queue({ id: crypto.randomUUID(), sessionId: id, kind, text });
         if (!r.ok) log.warn({ kind, code: r.code }, "lead_queue_refused");
       },
       queueUser: (messageId, text) => {
         const id = this.currentLeadId();
-        if (!id) return;
+        if (!id || this.disposed) return;
         const r = this.ctx.outbox.queue({ id: messageId, sessionId: id, kind: "lead-user", text });
         if (!r.ok) log.warn({ kind: "lead-user", code: r.code }, "lead_queue_refused");
       },
@@ -297,10 +300,7 @@ export class LeadService implements LeadServiceHost {
         for (const fn of this.noticeListeners) fn(n);
       },
       shuttingDown: () => this.shutdown,
-      resetStore: () => {
-        this.store.reset();
-        this.notify();
-      },
+      resetStore: () => this.resetStore(),
     };
   }
 
@@ -331,6 +331,9 @@ export class LeadService implements LeadServiceHost {
   ): Promise<T> {
     const asked = Date.now();
     const out = await this.withLock(this.projectId, async () => {
+      // A late write from a service that has been torn down would land on top of
+      // whatever a newer one has saved since.
+      if (this.disposed) throw new LeadRefusal("INTERNAL", "The lead service was shut down.");
       const slot = lockWait.getStore();
       if (slot) slot.ms += Date.now() - asked;
       return this.store.mutate(fn, opts.durable ? { durable: true } : {});
@@ -367,7 +370,7 @@ export class LeadService implements LeadServiceHost {
       state: this.store.state(),
       projectId: this.projectId,
       now,
-      storeUnreadable: this.store.unreadable !== null,
+      storeUnreadable: this.shownUnreadable(),
       storeWriteFailing: this.store.writeFailing,
       quiet,
       running: (id) => this.deps.sessions.isRunning(id),
@@ -400,6 +403,7 @@ export class LeadService implements LeadServiceHost {
     const toolName = typeof name === "string" ? name : "?";
     let outcome: LeadToolResult;
     try {
+      await this.settle();
       outcome = await lockWait.run(slot, async () => {
         this.resolveCaller(caller);
         const tool = typeof name === "string" ? LEAD_TOOLS.get(name) : undefined;
@@ -457,6 +461,7 @@ export class LeadService implements LeadServiceHost {
     if (!parsed.success) throw new LeadRefusal("INVALID_ARGUMENT", flattenZodError(parsed.error));
     const a = parsed.data;
     try {
+      if (a.kind !== "reset_store") await this.settle();
       const out = await lockWait.run(slot, async () => {
         if (this.store.unreadable && a.kind !== "reset_store") {
           throw new LeadRefusal("LEAD_STORE_UNREADABLE", "The lead's data could not be read. The user must reset it.");
@@ -604,7 +609,7 @@ export class LeadService implements LeadServiceHost {
   }
 
   advert(): LeadAdvertSummary | undefined {
-    if (this.store.unreadable) {
+    if (this.shownUnreadable()) {
       return { open: false, status: "closed", tasks: 0, unfinished: 0, needsYou: 0, needsYouItems: [], storeUnreadable: true };
     }
     return leadAdvertSummary(this.store.state());
@@ -647,23 +652,44 @@ export class LeadService implements LeadServiceHost {
     this.shutdown = true;
   }
 
-  async start(): Promise<void> {
-    if (this.started) return;
+  start(): Promise<void> {
+    if (this.started) return this.ready;
     this.started = true;
+    this.ready = this.boot().catch((err) => this.deps.reportError(err, "lead:start"));
+    return this.ready;
+  }
+
+  private async boot(): Promise<void> {
     this.deps.onStoreLoaded?.();
-    if (this.store.unreadable) return;
-
-    await this.checkLeadTool();
-    await this.recover();
-
-    const lead = this.store.state().lead;
-    if (lead && lead.status === "running" && !this.deps.sessions.isRunning(lead.sessionId)) {
-      try {
-        await this.deps.sessions.start(lead.sessionId);
-      } catch (err) {
-        this.deps.reportError(err, "lead:startLead");
-      }
+    if (this.store.unreadable) {
+      this.armIoRetry();
+      return;
     }
+    await this.afterLoad();
+  }
+
+  /** Everything that needs a readable store. Each step stands alone so one
+   *  failure cannot leave the timer unarmed or the Lead row stopped. It runs
+   *  once: at start-up, or after a reset or a recovered read. */
+  private async afterLoad(): Promise<void> {
+    if (this.afterLoaded || this.disposed) return;
+    this.afterLoaded = true;
+    const step = async (name: string, fn: () => void | Promise<void>): Promise<void> => {
+      try {
+        await fn();
+      } catch (err) {
+        this.deps.reportError(err, `lead:${name}`);
+      }
+    };
+    await step("checkLeadTool", () => this.checkLeadTool());
+    await step("recover", () => this.recover());
+    await step("startLead", async () => {
+      const lead = this.store.state().lead;
+      // A paused Lead is a live session that only receives nothing, so it comes back too.
+      if (lead && (lead.status === "running" || lead.status === "paused") && !this.deps.sessions.isRunning(lead.sessionId)) {
+        await this.deps.sessions.start(lead.sessionId);
+      }
+    });
     const every = this.deps.autoCloseIntervalMs ?? AUTO_CLOSE_CHECK_MS;
     this.timer = setInterval(() => {
       if (this.shutdown || this.store.unreadable) return;
@@ -671,6 +697,48 @@ export class LeadService implements LeadServiceHost {
     }, every);
     this.timer.unref?.();
     this.drainOutbox();
+  }
+
+  /** Waits out the start-up pass, and gives a store that failed to read only
+   *  transiently another chance first. */
+  private async settle(): Promise<void> {
+    await this.retryTransientLoad();
+    await this.ready;
+  }
+
+  private async retryTransientLoad(): Promise<void> {
+    if (this.store.unreadable?.reason !== "io" || !this.store.retryLoad()) return;
+    if (this.ioRetryTimer) clearInterval(this.ioRetryTimer);
+    this.ioRetryTimer = null;
+    this.notify();
+    await this.afterLoad();
+  }
+
+  private armIoRetry(): void {
+    if (this.ioRetryTimer) return;
+    this.ioRetryTimer = setInterval(() => {
+      void this.retryTransientLoad().catch((err) => this.deps.reportError(err, "lead:retryLoad"));
+    }, 2000);
+    this.ioRetryTimer.unref?.();
+  }
+
+  /** The Reset offer is only for a file that is damaged; a read that merely
+   *  failed is retried instead, so a reset never discards an intact store. */
+  private shownUnreadable(): boolean {
+    const u = this.store.unreadable;
+    return u !== null && u.reason !== "io";
+  }
+
+  private async resetStore(): Promise<void> {
+    await this.withLock(this.projectId, async () => {
+      const u = this.store.unreadable;
+      if (!u || u.reason === "io") {
+        throw new LeadRefusal("INVALID_ARGUMENT", "There is nothing to reset: the lead's data is readable.");
+      }
+      this.store.reset();
+    });
+    this.notify();
+    await this.afterLoad();
   }
 
   private async checkLeadTool(): Promise<void> {
@@ -698,28 +766,45 @@ export class LeadService implements LeadServiceHost {
   private async recover(): Promise<void> {
     const rows = this.deps.sessions.list().filter((r) => typeof r.leadTaskId === "string" && r.leadTaskId !== "unreadable");
     const known = new Set(this.store.state().workers.map((w) => w.sessionId));
-    const orphans: { row: LeadSessionRow; path: string; branch: string | null }[] = [];
+    const orphans: { row: LeadSessionRow; branch: string | null; profile: DriverWorkerProfile }[] = [];
     for (const row of rows) {
       if (known.has(row.id)) continue;
       const task = this.store.state().tasks.find((t) => t.id === row.leadTaskId);
       if (!task || !row.checkoutId) continue;
-      const rec = await this.deps.worktrees.recordFor(this.projectId, row.checkoutId);
-      if (rec) orphans.push({ row, path: rec.path, branch: rec.branch });
+      // One row that cannot be inspected is skipped, never the whole recovery.
+      try {
+        const rec = await this.deps.worktrees.recordFor(this.projectId, row.checkoutId);
+        if (!rec) continue;
+        const profile = await profileFor(this.ctx, task, task.integration?.base ?? "", rec.path, rec.branch ?? "", row.checkoutId);
+        orphans.push({ row, branch: rec.branch, profile });
+      } catch (err) {
+        this.deps.reportError(err, "lead:adoptWorker");
+      }
+    }
+
+    if (orphans.length > 0) {
+      try {
+        await this.mutate((d) => {
+          const at = this.nowMs;
+          for (const o of orphans) {
+            const t = d.tasks.find((x) => x.id === o.row.leadTaskId);
+            if (!t || d.workers.some((w) => w.sessionId === o.row.id)) continue;
+            ring.worker(d, {
+              sessionId: o.row.id, taskId: t.id, goalIds: [], tool: o.row.tool ?? "unknown", name: (o.row.name ?? "Agent").slice(0, 60),
+              branch: o.branch, checkoutKind: "managed-worktree", startedAt: at, stoppedAt: at, wantRunning: false,
+              profile: o.profile,
+            });
+            hist(t, at, "worker_adopted", "An agent from before the restart was found and kept stopped.");
+          }
+        });
+      } catch (err) {
+        this.deps.reportError(err, "lead:adoptWorkers");
+      }
     }
 
     const summary = await this.mutate((d) => {
       const at = this.nowMs;
       const rowIds = new Set(this.deps.sessions.list().map((r) => r.id));
-      for (const o of orphans) {
-        const t = d.tasks.find((x) => x.id === o.row.leadTaskId);
-        if (!t) continue;
-        d.workers.push({
-          sessionId: o.row.id, taskId: t.id, goalIds: [], tool: o.row.tool ?? "unknown", name: (o.row.name ?? "Agent").slice(0, 60),
-          branch: o.branch, checkoutKind: "managed-worktree", startedAt: at, stoppedAt: at, wantRunning: false,
-          profile: { allowedCommands: t.allowedCommands.map((a) => a.command), routineGitBase: t.integration?.base ?? "", checkoutPath: o.path, gitRoots: { common: "", worktreeId: "", branchFamily: "" } },
-        });
-        hist(t, at, "worker_adopted", "An agent from before the restart was found and kept stopped.");
-      }
       for (const w of d.workers) if (!w.gone && !rowIds.has(w.sessionId)) w.gone = true;
 
       for (const t of d.tasks) delete t.busy;
@@ -727,43 +812,64 @@ export class LeadService implements LeadServiceHost {
       const withdrawn = d.approvals.filter((a) => a.kind === "worker_prompt" && a.state === "open");
       withdrawApprovals(d, at, (a) => a.kind === "worker_prompt");
 
-      const resumed: { id: string; name: string }[] = [];
-      if (d.lead && d.lead.status === "running") {
-        for (const w of d.workers) {
-          const t = d.tasks.find((x) => x.id === w.taskId);
-          if (!w.wantRunning || w.gone || !t || t.state !== "working" || t.hold) continue;
-          resumed.push({ id: w.sessionId, name: w.name });
-          hist(t, at, "worker_resumed", `Agent resumed: ${w.name}`.slice(0, 200));
-        }
+      // Whatever the Lead's own status, a worker that was meant to run resumes.
+      const toResume: { id: string; name: string }[] = [];
+      for (const w of d.workers) {
+        const t = d.tasks.find((x) => x.id === w.taskId);
+        if (!w.wantRunning || w.gone || !t || t.state !== "working" || t.hold) continue;
+        toResume.push({ id: w.sessionId, name: w.name });
       }
-      return { resumed, withdrawn: withdrawn.map((a) => a.command) };
+      return { toResume, withdrawn: withdrawn.map((a) => a.command) };
     });
 
-    for (const r of summary.resumed) {
+    const resumed: { id: string; name: string }[] = [];
+    const failed: { id: string; name: string }[] = [];
+    for (const r of summary.toResume) {
       try {
+        this.ctx.bridgeStopped.delete(r.id);
         await this.deps.sessions.start(r.id);
+        resumed.push(r);
       } catch (err) {
         this.deps.reportError(err, "lead:resumeWorker");
+        failed.push(r);
       }
+    }
+    if (resumed.length > 0 || failed.length > 0) {
+      await this.mutate((d) => {
+        const at = this.nowMs;
+        for (const r of resumed) {
+          const w = d.workers.find((x) => x.sessionId === r.id);
+          const t = w ? d.tasks.find((x) => x.id === w.taskId) : undefined;
+          if (t) hist(t, at, "worker_resumed", `Agent resumed: ${r.name}`.slice(0, 200));
+        }
+        for (const r of failed) {
+          const w = d.workers.find((x) => x.sessionId === r.id);
+          const t = w ? d.tasks.find((x) => x.id === w.taskId) : undefined;
+          if (!w || !t) continue;
+          w.wantRunning = false;
+          w.stoppedAt = at;
+          hist(t, at, "worker_exited", `Agent could not be resumed: ${r.name}`.slice(0, 200));
+          raiseNeedsYou(d, at, { taskId: t.id, kind: "worker_exited", workerId: r.id, detail: { exitCode: -1, during: "resume" } });
+        }
+      });
     }
     await autoCloseFinished(this.ctx);
 
-    if (summary.resumed.length > 0 || summary.withdrawn.length > 0) {
+    if (resumed.length > 0 || failed.length > 0 || summary.withdrawn.length > 0) {
       this.ctx.event("restarted", {
-        resumed: summary.resumed.map((r) => r.name).join(", "),
+        resumed: resumed.map((r) => r.name).join(", "),
         withdrawn: summary.withdrawn.join(", "),
-        interrupted: "",
+        interrupted: failed.map((r) => r.name).join(", "),
       });
     }
-    void DONE_AUTO_CLOSE_MS;
-    void ring;
-    void resolveNeedsYou;
-    void assignSlots;
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.ioRetryTimer) clearInterval(this.ioRetryTimer);
+    this.ioRetryTimer = null;
     this.store.dispose();
     this.ctx.outbox.dispose();
     this.listeners.clear();

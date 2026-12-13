@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { closeLead, closeTask as closeTaskCommand, pauseLead, restartLead, resumeLead, stopAll } from "../../src/lead/commands/workers";
+import { resetStore, startTask } from "../../src/lead/commands/tasks";
 import { git, LOCAL, makeRepo, makeRig, openLeadRow, REMOTE, type Rig } from "./support";
 
 let rig: Rig;
@@ -43,6 +45,29 @@ describe("lead service", () => {
     expect(state.tasks[0]!.state).toBe("draft");
   });
 
+  test("every action only the user may take refuses the lead as the actor", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    await draftTask(id);
+    const taskId = rig.svc.state().tasks[0]!.id;
+    const ctx = (rig.svc as unknown as { ctx: Parameters<typeof closeLead>[0] }).ctx;
+    const attempts: Array<[string, () => Promise<unknown>]> = [
+      ["close_lead", () => closeLead(ctx, "lead")],
+      ["pause_lead", () => pauseLead(ctx, "lead")],
+      ["resume_lead", () => resumeLead(ctx, "lead")],
+      ["stop_all", () => stopAll(ctx, "lead")],
+      ["restart_lead", () => restartLead(ctx, "lead")],
+      ["start_task", () => startTask(ctx, "lead", { taskId })],
+      ["close_task", () => closeTaskCommand(ctx, "lead", { taskId })],
+      ["reset_store", () => resetStore(ctx, "lead")],
+    ];
+    for (const [name, run] of attempts) {
+      await expect(run(), name).rejects.toMatchObject({ code: "NOT_THE_LEAD" });
+    }
+    expect(rig.svc.state().tasks[0]!.state).toBe("draft");
+    expect(rig.svc.state().lead!.status).toBe("running");
+  });
+
   test("start_task stores integration.base from development, else the current branch", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
@@ -73,6 +98,8 @@ describe("lead service", () => {
     const id = await openLeadRow(rig);
     const a = await rig.call(id, "run_proof", { goalId: "g1" });
     expect(a.ok === false && a.error.code).toBe("INTERNAL");
+    const b = await rig.call(id, "integrate", { taskId: "t1", workerId: "w1" });
+    expect(b.ok === false && b.error.code).toBe("INTERNAL");
   });
 
   test("start_worker makes a worker in its own copy and sends the instruction", async () => {

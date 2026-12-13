@@ -153,6 +153,7 @@ export const USER_TEXT_MAX = MAX_DELIVERY_CHARS;
 /** An alias of the shared reply cap, not a second value. */
 export const LEAD_LINE_MAX = MAX_LINE_CHARS;
 export const MAX_TASKS_STORED = 200;
+export const MAX_WORKERS_STORED = 200;
 export const MAX_FINISHED_TASKS_KEPT = 100;
 export const MAX_GOALS_PER_TASK = 30;
 export const MAX_HISTORY_PER_TASK = 200;
@@ -511,7 +512,7 @@ export const LeadStoreStateSchema = z.object({
   userMessages: z.array(UserMessageSchema).max(MAX_USER_MESSAGES),
   approvals: z.array(LeadApprovalSchema).max(MAX_APPROVALS_KEPT),
   needsYou: z.array(LeadNeedsYouSchema).max(MAX_NEEDS_YOU_KEPT),
-  workers: z.array(LeadWorkerSchema).max(200),
+  workers: z.array(LeadWorkerSchema).max(MAX_WORKERS_STORED),
   evidence: z.array(LeadEvidenceSchema).max(MAX_EVIDENCE_KEPT),
   sweptHandlerDataAt: Ms.optional(),
 });

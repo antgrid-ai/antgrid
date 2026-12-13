@@ -88,6 +88,27 @@ describe("rows the lead owns, through a real core", () => {
     expect(await rig.core.startSessionForBus("w1")).toEqual({ ok: false, code: "SESSION_NOT_BUS_ELIGIBLE" });
   });
 
+  test("stopSessionForBus on a lead row or a worker is SESSION_NOT_BUS_ELIGIBLE and stops nothing", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "l1", role: "lead" }, { id: "w1", leadTaskId: "t1" }, { id: "p1" }] });
+    await rig.startChat("w1");
+    expect(await rig.core.stopSessionForBus("l1")).toEqual({ ok: false, code: "SESSION_NOT_BUS_ELIGIBLE" });
+    expect(await rig.core.stopSessionForBus("w1")).toEqual({ ok: false, code: "SESSION_NOT_BUS_ELIGIBLE" });
+    expect(rig.manager().get("w1")!.running).toBe(true);
+    expect(await rig.core.stopSessionForBus("p1")).toEqual({ ok: true });
+  });
+
+  test("a worker with no recorded profile cannot be started or restarted, with the lead on", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1", unrecorded: true }] });
+    expect(() => rig!.manager().start("w1")).toThrow(LeadRefusal);
+    expect(rig.chats.has("w1")).toBe(false);
+  });
+
+  test("a worker with no recorded profile cannot be started with the lead off", async () => {
+    rig = await bootCore({ env: {}, rows: [{ id: "w1", leadTaskId: "t1", unrecorded: true }] });
+    expect(() => rig!.manager().start("w1")).toThrow(LeadRefusal);
+    expect(rig.chats.has("w1")).toBe(false);
+  });
+
   test("deleting a lead-made worker whose task is not closed is refused", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
     expect(() => rig!.core.deleteSession("w1")).toThrow(LeadRefusal);

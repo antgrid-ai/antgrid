@@ -372,3 +372,103 @@ test("ring: a bound message past the budget keeps an authorizing open-task messa
   expect(hint.trimmed).toBe(true);
   expect(hint.text.length).toBe(200);
 });
+
+function worker(over: Partial<LeadStoreState["workers"][number]> = {}): LeadStoreState["workers"][number] {
+  return {
+    sessionId: uid(), taskId: "t-open", goalIds: [], tool: "claude-code", name: "W", branch: null,
+    checkoutKind: "managed-worktree", startedAt: 1, wantRunning: false,
+    profile: { allowedCommands: [], routineGitBase: "main", checkoutPath: "/w", gitRoots: { common: "/c", worktreeId: "w", branchFamily: "f" } },
+    ...over,
+  } as LeadStoreState["workers"][number];
+}
+
+test("ring.worker keeps the array at its cap, dropping closed-task rows before running ones", () => {
+  const state = emptyLeadState(PID);
+  state.tasks.push(task({ id: "t-open" }), task({ id: "t-closed", closedAt: 5, state: "done" }));
+  const running = worker({ wantRunning: true });
+  state.workers.push(running);
+  for (let i = 0; i < 199; i++) state.workers.push(worker({ taskId: i % 2 ? "t-closed" : "t-open", gone: i % 2 === 1 }));
+  const fresh = worker({ wantRunning: true });
+  ring.worker(state, fresh);
+  expect(state.workers).toHaveLength(200);
+  expect(state.workers).toContain(running);
+  expect(state.workers[state.workers.length - 1]).toBe(fresh);
+  expect(state.workers.filter((w) => w.gone).length).toBe(98);
+});
+
+test("ring.worker still makes room when every row is running", () => {
+  const state = emptyLeadState(PID);
+  for (let i = 0; i < 200; i++) state.workers.push(worker({ wantRunning: true }));
+  const first = state.workers[0]!;
+  ring.worker(state, worker({ wantRunning: true }));
+  expect(state.workers).toHaveLength(200);
+  expect(state.workers).not.toContain(first);
+});
+
+test("workers of a task the store has pruned go with it", () => {
+  const store = new LeadStore(dir, PID, { writeFile: () => {}, writeFileDurable: () => {} });
+  store.mutate((d) => {
+    for (let i = 0; i < 120; i++) d.tasks.push(task({ id: `done-${i}`, state: "done", closedAt: i + 1 }));
+    d.workers.push(worker({ taskId: "done-0" }), worker({ taskId: "done-119" }));
+  });
+  expect(store.state().workers.map((w) => w.taskId)).toEqual(["done-119"]);
+  store.dispose();
+});
+
+test("loading from .prev sets the corrupt main file aside so the first write cannot overwrite the good copy", () => {
+  const good = emptyLeadState(PID);
+  good.pastLeadSessionIds = ["old-lead"];
+  seed(JSON.stringify(good), `${path()}.prev`);
+  seed("{ torn");
+  const store = new LeadStore(dir, PID);
+  expect(store.unreadable).toBeNull();
+  const files = readdirSync(join(dir, "agents", PID));
+  expect(files.some((f) => f.startsWith("lead.json.bad-"))).toBe(true);
+  expect(files).not.toContain("lead.json");
+  expect(JSON.parse(readFileSync(`${path()}.prev`, "utf8")).pastLeadSessionIds).toEqual(["old-lead"]);
+  store.dispose();
+});
+
+test("a read that fails transiently is retried later and the intact file is kept", () => {
+  seed(JSON.stringify({ ...emptyLeadState(PID), pastLeadSessionIds: ["kept"] }));
+  let locked = true;
+  const store = new LeadStore(dir, PID, {
+    ...noSleep,
+    readFile: (p) => {
+      if (locked) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return readFileSync(p, "utf8");
+    },
+  });
+  expect(store.unreadable?.reason).toBe("io");
+  expect(store.retryLoad()).toBe(false);
+  locked = false;
+  expect(store.retryLoad()).toBe(true);
+  expect(store.unreadable).toBeNull();
+  expect(store.state().pastLeadSessionIds).toEqual(["kept"]);
+  expect(readdirSync(join(dir, "agents", PID))).toEqual(["lead.json"]);
+  store.dispose();
+});
+
+test("a damaged file is never retried into a readable state", () => {
+  seed("{ torn");
+  const store = new LeadStore(dir, PID);
+  expect(store.unreadable?.reason).toBe("json");
+  expect(store.retryLoad()).toBe(false);
+  store.dispose();
+});
+
+test("dispose makes one last attempt at a failing write", () => {
+  let failing = true;
+  const writes: string[] = [];
+  const store = new LeadStore(dir, PID, {
+    writeFile: (_p, d) => {
+      if (failing) throw new Error("disk full");
+      writes.push(d);
+    },
+  });
+  store.mutate((s) => { s.tasks.push(task()); });
+  expect(store.writeFailing).toBe(true);
+  failing = false;
+  store.dispose();
+  expect(JSON.parse(writes[0]!).tasks).toHaveLength(1);
+});

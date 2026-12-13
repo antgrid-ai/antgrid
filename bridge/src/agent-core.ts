@@ -442,7 +442,7 @@ export interface AgentCore {
   /** Stream-gating state. The transport's peer-online/offline callbacks flip
    *  `peerOnline` to suppress the heavy stream while the paired phone is gone. */
   readonly connState: ConnState;
-  /** The lead service, or null while the lead is off. Wave-6 push planning subscribes through it. */
+  /** The lead service, or null while the lead is off; push planning subscribes through it. */
   readonly lead: LeadServiceHost | null;
   /** The work-status edges `commitWork` computed, handed on so the lead's own
    *  queue releases and confirms exactly when the bus queue does. */
@@ -4962,6 +4962,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const row = sessions?.get(sessionId);
         const isLeadSession = lead !== null && row !== undefined && isCurrentLead(row, lead.state());
         const isWorker = lead !== null && lead.isLeadOwned(sessionId);
+        if (leadOwned(row ?? {}) && lead?.workerProfile(sessionId) === undefined) {
+          throw new Error("A lead-made agent has no recorded profile, so no driver is built for it.");
+        }
         const leadAugment = () => buildLeadSpawnAugment(lead!, sessionId, apiServer?.port ?? null, hookRunId);
         const scriptRole: ScriptedDriverRole | undefined = isLeadSession
           ? { kind: "lead", augment: leadAugment }
@@ -5034,9 +5037,17 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       agentRuntime,
       // Passed with the lead off too: a lead row that survives a flag flip must
       // not be startable as an ordinary session.
-      startGuard: (e) => isLeadRow(e) && !(lead?.isCurrentLeadRow(e.id) ?? false)
-        ? { code: "LEAD_ROW_LOCKED", message: "This is the lead's own session." }
-        : null,
+      startGuard: (e) => {
+        if (isLeadRow(e) && !(lead?.isCurrentLeadRow(e.id) ?? false)) {
+          return { code: "LEAD_ROW_LOCKED", message: "This is the lead's own session." };
+        }
+        // Fail closed: a worker launched without its profile would run under the
+        // user's own settings while taking instructions from the lead.
+        if (leadOwned(e) && lead?.workerProfile(e.id) === undefined) {
+          return { code: "LEAD_WORKER_GATED", message: "This agent's limits are not on record, so it cannot start." };
+        }
+        return null;
+      },
       onScheduledObservation: (observation) => {
         for (const observer of scheduledObservers) {
           try { observer({ ...observation, projectId: project.id }); }
@@ -6153,7 +6164,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     async stopSessionForBus(sessionId) {
       const s = sessions;
       if (!s) return { ok: false, code: "AGENT_NOT_READY" };
-      if (!s.get(sessionId)) return { ok: false, code: "UNKNOWN_SESSION" };
+      const entry = s.get(sessionId);
+      if (!entry) return { ok: false, code: "UNKNOWN_SESSION" };
+      if (isLeadRow(entry) || leadOwned(entry)) return { ok: false, code: "SESSION_NOT_BUS_ELIGIBLE" };
       try {
         await s.stop(sessionId);
         return { ok: true };

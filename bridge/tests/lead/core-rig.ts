@@ -9,6 +9,8 @@ import { computeProjectId } from "../../src/project-id";
 import { createMessage, type AbMessage } from "../../src/protocol";
 import { SessionManager } from "../../src/session-manager";
 import { setLogLevel } from "../../src/logger";
+import { LeadStoreStateSchema, LeadTaskSchema } from "../../src/lead/contracts";
+import { emptyLeadState, leadStorePath } from "../../src/lead/store";
 import type { StructuredDriver } from "antgrid-agents/contracts";
 
 setLogLevel("error");
@@ -18,6 +20,8 @@ export interface SeedRow {
   tool?: string;
   role?: "lead";
   leadTaskId?: string;
+  /** A worker row normally gets a store record, since an agent without a recorded profile cannot start. */
+  unrecorded?: boolean;
 }
 
 export interface FakeChat {
@@ -66,6 +70,28 @@ export async function bootCore(o: {
         ...(r.leadTaskId ? { leadTaskId: r.leadTaskId } : {}),
       })),
     }));
+  }
+  const workerRows = (o.rows ?? []).filter((r) => r.leadTaskId && !r.unrecorded);
+  if (workerRows.length > 0) {
+    const state = emptyLeadState(projectId);
+    for (const taskId of new Set(workerRows.map((r) => r.leadTaskId!))) {
+      state.tasks.push(LeadTaskSchema.parse({
+        id: taskId, title: taskId, short: taskId, slug: taskId, areas: [], state: "working", order: state.tasks.length, createdAt: 1,
+        firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [],
+        plan: { steps: [] }, stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] }, history: [], safeguards: [],
+      }));
+    }
+    for (const r of workerRows) {
+      state.workers.push({
+        sessionId: r.id, taskId: r.leadTaskId!, goalIds: [], tool: r.tool ?? "claude-code", name: r.id, branch: null,
+        checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true,
+        profile: {
+          allowedCommands: [], routineGitBase: "main", checkoutPath: folder,
+          gitRoots: { common: join(folder, ".git"), worktreeId: r.id, branchFamily: "lead/x" },
+        },
+      } as never);
+    }
+    writeFileSync(leadStorePath(abDir, projectId), JSON.stringify(LeadStoreStateSchema.parse(state)));
   }
   o.seedFiles?.(abDir, projectId);
 

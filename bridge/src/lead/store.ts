@@ -29,6 +29,7 @@ import {
   LeadRefusal,
   LeadStoreStateSchema,
   MAX_APPROVALS_KEPT,
+  MAX_WORKERS_STORED,
   MAX_EVIDENCE_KEPT,
   MAX_FINISHED_TASKS_KEPT,
   MAX_HISTORY_PER_TASK,
@@ -51,6 +52,7 @@ import {
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
+  type LeadWorker,
   type UserMessage,
 } from "./contracts";
 
@@ -180,7 +182,7 @@ const TOP_LEVEL_CAPS: [string, number][] = [
   ["userMessages", MAX_USER_MESSAGES],
   ["approvals", MAX_APPROVALS_KEPT],
   ["needsYou", MAX_NEEDS_YOU_KEPT],
-  ["workers", 200],
+  ["workers", MAX_WORKERS_STORED],
   ["evidence", MAX_EVIDENCE_KEPT],
 ];
 
@@ -342,6 +344,21 @@ export const ring = {
     state.evidence.push(e);
   },
 
+  /** A full array must never refuse a new agent: rows of closed tasks go first,
+   *  then any stopped row, and only then the oldest. */
+  worker(state: LeadStoreState, w: LeadWorker): void {
+    const finished = (x: LeadWorker): boolean => !x.wantRunning && x.gone === true && !taskIsOpen(state, x.taskId);
+    const idle = (x: LeadWorker): boolean => !x.wantRunning;
+    while (state.workers.length >= MAX_WORKERS_STORED) {
+      const idx = [finished, idle].reduce(
+        (found, pick) => (found >= 0 ? found : state.workers.findIndex(pick)),
+        -1,
+      );
+      state.workers.splice(idx >= 0 ? idx : 0, 1);
+    }
+    state.workers.push(w);
+  },
+
   userMessage(state: LeadStoreState, m: UserMessage): void {
     makeRoom(state.userMessages, MAX_USER_MESSAGES, (x) => x.taskId !== null && !taskIsOpen(state, x.taskId));
     state.userMessages.push(m);
@@ -357,6 +374,7 @@ function pruneFinishedTasks(state: LeadStoreState): void {
     [...finished].sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0)).slice(0, over).map((t) => t.id),
   );
   state.tasks = state.tasks.filter((t) => !drop.has(t.id));
+  state.workers = state.workers.filter((w) => !drop.has(w.taskId));
 }
 
 // ---------------------------------------------------------------------------
@@ -379,8 +397,10 @@ export class LeadStore {
     this.io = resolveIo(io);
     this.path = leadStorePath(abDir, projectId);
     const load = loadLeadStore(abDir, projectId, this.io);
-    if (load.kind === "ok") this.current = load.state;
-    else {
+    if (load.kind === "ok") {
+      this.current = load.state;
+      if (load.fromPrev) this.setAsideCorruptMain();
+    } else {
       this.current = emptyLeadState(projectId);
       if (load.kind === "unreadable") {
         this.unreadableInfo = { reason: load.reason, detail: load.detail };
@@ -391,6 +411,32 @@ export class LeadStore {
 
   get unreadable(): { reason: "io" | "json" | "shape"; detail: string } | null {
     return this.unreadableInfo;
+  }
+
+  /** A transient read failure (an antivirus or indexer lock) is not a damaged
+   *  file: it is retried rather than left to a reset that would throw away an
+   *  intact store. Returns true when the store became readable. */
+  retryLoad(): boolean {
+    if (this.unreadableInfo?.reason !== "io") return false;
+    const load = loadLeadStore(this.abDir, this.projectId, this.io);
+    if (load.kind === "unreadable") {
+      this.unreadableInfo = { reason: load.reason, detail: load.detail };
+      return false;
+    }
+    this.current = load.kind === "ok" ? load.state : emptyLeadState(this.projectId);
+    this.unreadableInfo = null;
+    if (load.kind === "ok" && load.fromPrev) this.setAsideCorruptMain();
+    logger.info({ projectId: this.projectId }, "lead_store_load_recovered");
+    return true;
+  }
+
+  /** The first write would copy the corrupt main over the only good `.prev`. */
+  private setAsideCorruptMain(): void {
+    try {
+      this.io.rename(this.path, `${this.path}.bad-${this.io.now()}`);
+    } catch (err) {
+      logger.warn({ projectId: this.projectId, code: errCode(err) }, "lead_store_set_aside_failed");
+    }
   }
 
   get writeFailing(): boolean {
@@ -442,7 +488,10 @@ export class LeadStore {
     logger.warn({ projectId: this.projectId }, "lead_store_reset");
   }
 
+  /** One last attempt at a write that has been failing, so the newest state is
+   *  not dropped with the retry timer. */
   dispose(): void {
+    if (this.failing && !this.unreadableInfo) this.tryWrite(false);
     this.clearRetry();
   }
 

@@ -140,15 +140,33 @@ describe("lead outbox", () => {
     h.q.dispose();
   });
 
-  test("a lead-user line is never dropped", () => {
+  test("a lead-user line is never dropped and is not re-injected on a timer", () => {
     const h = harness(tempDir(), { deliverable: true });
     h.q.queue(user(1));
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       h.advance(CONFIRM_TIMEOUT_MS + 1);
       h.q.drain(LEAD);
     }
-    expect(h.injected.length).toBe(6);
+    const afterTimers = h.injected.length;
     expect(h.q.lines.map((l) => l.id)).toEqual(["u-1"]);
+    expect(h.q.lines[0]!.sentAt).toBeUndefined();
+    h.advance(CONFIRM_TIMEOUT_MS * 5);
+    expect(h.injected.length).toBe(afterTimers);
+    h.q.dispose();
+  });
+
+  test("a parked lead-user line does not hold back what the Lead is told after it is delivered", () => {
+    const h = harness(tempDir(), { deliverable: true });
+    h.q.queue(user(1));
+    for (let i = 0; i < 4; i++) {
+      h.advance(CONFIRM_TIMEOUT_MS + 1);
+      h.q.drain(LEAD);
+    }
+    h.q.confirm(LEAD);
+    expect(h.q.lines.map((l) => l.id)).toEqual(["u-1"]);
+    h.q.drain(LEAD);
+    h.q.confirm(LEAD);
+    expect(h.q.lines).toHaveLength(0);
     h.q.dispose();
   });
 
