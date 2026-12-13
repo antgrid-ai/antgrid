@@ -1009,7 +1009,10 @@ export class WorktreeManager {
     return list.exitCode === 0 && parseWorktreeList(list.stdout).some((entry) => canonical(entry.path) === canonical(path));
   }
 
-  private async withProjectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+  /** Serializes every worktree mutation of one project across all manager instances.
+   * Not re-entrant: `fn` must never call `prepareForSession`, `remove` or `reconcile`, which take
+   * the same lock and would wait forever. */
+  async withProjectLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
     const previous = WorktreeManager.creationLocks.get(projectId) ?? Promise.resolve();
     let release!: () => void;
     const mine = new Promise<void>((resolve) => { release = resolve; });
