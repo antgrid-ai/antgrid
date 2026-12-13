@@ -27,9 +27,11 @@ import {
 import { taskSlug } from "../branch-names";
 import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { ring } from "../store";
+import { proofLine as joinProofLine } from "../proof-runner";
 import { renderLeadUser } from "../templates";
 import { buildLeadTaskDetail, firstWords } from "../wire";
 import type { LeadCtx } from "../service";
+import { checkGoal, refreshFreshness } from "./proof";
 
 export type Actor = "lead" | "user";
 export type Result = Record<string, unknown>;
@@ -668,6 +670,7 @@ export async function markGoalDone(
   const state = ctx.read();
   const workers = state.workers.filter((w) => w.taskId === task.id && !w.gone && (w.goalIds.includes(goal.id) || proof.kind === "report"));
   let citation: string | undefined;
+  let proofText: string | undefined;
   if (proof.kind === "report") {
     if (!input.citation) throw new LeadRefusal("CITATION_NOT_FOUND", "Quote the agent's own report in `citation`.");
     const hay = workers.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
@@ -676,9 +679,10 @@ export async function markGoalDone(
     }
     citation = input.citation;
   } else {
+    await refreshFreshness(ctx, task.id);
     const w = workers.find((x) => x.goalIds.includes(goal.id));
     const tip = w ? await gitOut(ctx, w.profile.checkoutPath, ["rev-parse", "HEAD"]) : null;
-    const noEvidence = async (): Promise<never> => {
+    const noEvidence = async (message: string): Promise<never> => {
       const key = `${goal.id}`;
       const repeat = tip !== null && ctx.noProofSeen.get(key) === tip;
       if (tip !== null) ctx.noProofSeen.set(key, tip);
@@ -689,20 +693,22 @@ export async function markGoalDone(
           }
         });
       }
-      throw new LeadRefusal("PROOF_MISSING", "There is no passing proof for this goal. Call run_proof first.");
+      throw new LeadRefusal("PROOF_MISSING", message);
     };
-    if (!w) return noEvidence();
-    if (tip === null) throw new LeadRefusal("PROOF_STALE", "Antgrid could not read the branch, so the proof cannot be checked now.");
-    const rows = goal.evidence
-      .map((e) => state.evidence.find((x) => x.id === e.evidenceId))
-      .filter((e): e is NonNullable<typeof e> => e !== undefined && e.kind === "proof");
-    for (const cmd of proof.commands) {
-      const passing = rows.filter((e) => commandsEqual(e.command, cmd) && e.exitCode === 0 && e.cleanTree);
-      if (passing.length === 0) return noEvidence();
-      if (!passing.some((e) => e.sha === tip)) {
-        throw new LeadRefusal("PROOF_STALE", "The proof was for an earlier commit. Call run_proof again.");
-      }
+    const current = findGoal(ctx.read(), goal.id).goal;
+    const check = await checkGoal(ctx, current);
+    const command = check.culprit?.command ?? "";
+    if (check.verdict === "missing") {
+      return noEvidence(`Goal "${goal.title}" has no passing, clean proof for "${command}". Call run_proof first.`);
     }
+    if (check.verdict === "stale") {
+      const row = check.culprit?.row;
+      throw new LeadRefusal(
+        "PROOF_STALE",
+        `The proof for "${command}" is from ${(row?.sha ?? "").slice(0, 7)}, but branch ${row?.branch ?? "its branch"} has moved. Call run_proof again.`,
+      );
+    }
+    proofText = joinProofLine(check.rows);
   }
 
   const done = await ctx.mutate((d) => {
@@ -711,7 +717,7 @@ export async function markGoalDone(
     const at = ctx.now();
     found.goal.state = "done";
     found.goal.doneAt = at;
-    found.goal.proofLine = input.summary.slice(0, 120);
+    found.goal.proofLine = (proofText ?? input.summary).slice(0, 120);
     if (citation !== undefined) found.goal.citation = citation;
     hist(found.task, at, "goal_done", `Goal done: ${found.goal.title}`, goal.id);
     const live = found.task.goals.filter((g) => g.state !== "dropped");
@@ -787,6 +793,16 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       state.workers.filter((w) => w.taskId === task.id && !w.gone).map((w) => workerFacts(ctx, state, task, w)),
     );
     const anyFailed = facts.some((f) => f.gitFailed);
+    // Read live and never written: reopening a goal is done at a turn end, at
+    // return_to_lead, and by mark_goal_done and integrate. Once a merge is
+    // running or landed the proof is of the commit that merged.
+    const merging = task.integration?.state === "running" || task.integration?.state === "merged";
+    const fresh = new Map<string, boolean>();
+    for (const g of task.goals) {
+      if (g.state !== "done") continue;
+      const live = g.proof.kind === "commands" && !g.waived && !merging;
+      fresh.set(g.id, !anyFailed && (!live || (await checkGoal(ctx, g)).verdict === "fresh"));
+    }
     tasks.push({
       id: task.id,
       title: task.title,
@@ -799,7 +815,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
         state: g.state,
         proof: g.proof,
         dependsOn: g.dependsOn,
-        evidenceFresh: g.state === "done" && !anyFailed,
+        evidenceFresh: fresh.get(g.id) ?? false,
       })),
       allowedCommands: task.allowedCommands.map((a) => a.command),
       approvedCommands: task.approvedCommands.map((a) => a.command),
@@ -1023,13 +1039,25 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     delete goal.proofLine;
     delete goal.citation;
     delete goal.waived;
+    delete goal.proofRun;
     hist(task, at, "goal_reopened", `Goal reopened: ${goal.title}`, goal.id);
+    // The merge and its checks belonged to the goals as they were.
+    if (task.integration) task.integration = { base: task.integration.base, state: "pending" };
+    delete task.finalCheck;
+    for (const g of task.goals) {
+      if (g.proof.kind === "merge" && g.state === "done") {
+        g.state = "open";
+        g.reopenedAt = at;
+        delete g.doneAt;
+        delete g.proofLine;
+      }
+    }
+    resolveNeedsYou(d, at, (n) => n.taskId === task.id && (n.kind === "base_blocked" || n.kind === "final_check_blocked" || n.kind === "cleanup_held"));
     if (task.state === "done") {
       task.state = "queued";
       delete task.finishedAt;
       delete task.doneSummary;
       delete task.doneWithoutProof;
-      if (task.integration) task.integration = { base: task.integration.base, state: "pending" };
       hist(task, at, "task_reopened", "Task reopened.");
     }
     return { t: task.title, g: goal.title };

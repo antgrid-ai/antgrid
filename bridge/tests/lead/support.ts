@@ -213,3 +213,57 @@ export function restartedService(r: Rig, over: Partial<LeadServiceDeps> = {}, tr
 export function stopEverything(r: Rig): void {
   for (const row of r.rows.values()) row.running = false;
 }
+
+export const PASSING = { exitCode: 0, tail: "3 pass\n0 fail" };
+
+/** A command runner that records what it was asked to run and answers from `answer`. */
+export function fakeProofRun(answer: { current: { exitCode: number | null; tail: string } | (() => Promise<{ exitCode: number | null; tail: string }>) } = { current: PASSING }) {
+  const calls: { argv: string[]; cwd: string }[] = [];
+  return {
+    calls,
+    answer,
+    run: async (argv: string[], opts: { cwd: string }) => {
+      calls.push({ argv, cwd: opts.cwd });
+      const a = answer.current;
+      return typeof a === "function" ? a() : a;
+    },
+  };
+}
+
+/** The seams every proof and merge test injects, so no real shell is needed. */
+export function proofSeams(runner: ReturnType<typeof fakeProofRun>) {
+  return { proofRun: runner.run as never, gitBash: () => "bash", sleep: async () => {} };
+}
+
+export function commitIn(cwd: string, file: string, content = `${file}\n`, message = `add ${file}`): string {
+  writeFileSync(join(cwd, file), content);
+  git(cwd, "add", "-A");
+  git(cwd, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-q", "-m", message);
+  return git(cwd, "rev-parse", "HEAD");
+}
+
+/** An open Lead with one started task: a commands goal ("bun test"), a merge goal, and one worker. */
+export async function provenTask(r: Rig, opts: { merge?: boolean } = {}) {
+  const id = await openLeadRow(r);
+  const said = await r.svc.request({ kind: "say", text: "please fix the login bug and run bun test" } as never, LOCAL);
+  const msgId = String(said.messageId);
+  const goals: unknown[] = [
+    { title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "commands", commands: ["bun test"] } },
+  ];
+  if (opts.merge !== false) goals.push({ title: "Merge it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "merge" } });
+  const made = await r.call(id, "create_task", {
+    title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId], goals,
+    allowedCommands: [{ command: "bun test", userMessageId: msgId }],
+    plan: [{ goal: 0, text: "Fix it" }],
+  });
+  if (!made.ok) throw new Error(`create_task refused: ${JSON.stringify(made)}`);
+  const taskId = String((made.result as { taskId?: string }).taskId);
+  await r.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+  const task = () => r.svc.state().tasks.find((t) => t.id === taskId)!;
+  const goalId = task().goals[0]!.id;
+  const mergeGoalId = task().goals.find((g) => g.proof.kind === "merge")?.id;
+  const started = await r.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  if (!started.ok) throw new Error(`start_worker refused: ${JSON.stringify(started)}`);
+  const worker = r.svc.state().workers[0]!;
+  return { id, taskId, goalId, mergeGoalId, workerId: worker.sessionId, copy: worker.profile.checkoutPath, branch: worker.branch!, task };
+}

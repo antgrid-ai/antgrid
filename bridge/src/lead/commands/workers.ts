@@ -29,6 +29,7 @@ import { ring } from "../store";
 import { taskAuthorization } from "../task-authorization";
 import { renderLeadReport, renderWorkerPreamble } from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
+import { refreshFreshness } from "./proof";
 import {
   assignSlots,
   cleanupCopies,
@@ -489,6 +490,7 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, client: LeadClien
   });
   ctx.event("user_returned", { t: task.title, headBefore, headAfter });
   ctx.outbox.drain(w.sessionId);
+  void refreshFreshness(ctx, task.id).catch((err) => ctx.deps.reportError(err, "lead:refreshFreshness"));
   return {};
 }
 
@@ -584,6 +586,8 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       reportTail: tail,
     }),
   );
+  // The commits this turn made may have outdated a goal that was already done.
+  void refreshFreshness(ctx, task.id).catch((err) => ctx.deps.reportError(err, "lead:refreshFreshness"));
 }
 
 export function onWorkerExited(ctx: LeadCtx, sessionId: string, info: { exitCode: number | null; during?: string }): void {

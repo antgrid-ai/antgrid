@@ -118,15 +118,6 @@ describe("lead service", () => {
     void id;
   });
 
-  test("run_proof and integrate refuse", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    const a = await rig.call(id, "run_proof", { goalId: "g1" });
-    expect(a.ok === false && a.error.code).toBe("INTERNAL");
-    const b = await rig.call(id, "integrate", { taskId: "t1", workerId: "w1" });
-    expect(b.ok === false && b.error.code).toBe("INTERNAL");
-  });
-
   test("start_worker makes a worker in its own copy and sends the instruction", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);

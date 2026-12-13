@@ -361,7 +361,7 @@ export async function answerNeedsYou(
     }
     case "base_blocked:retry":
     case "final_check_blocked:retry":
-      return retryBlockedIntegration();
+      return retryBlockedIntegration(ctx, ny);
     case "cleanup_held:retry": {
       return retryCleanup(ctx, ny.id);
     }

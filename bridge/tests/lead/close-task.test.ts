@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { LOCAL, git, makeRig, openLeadRow, type Rig } from "./support";
+import { LOCAL, commitIn, fakeProofRun, git, makeRig, openLeadRow, proofSeams, provenTask, until, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -197,4 +197,21 @@ test("dispose clears the auto-close interval", async () => {
   expect((again as unknown as { timer: unknown }).timer).not.toBeNull();
   again.dispose();
   expect((again as unknown as { timer: unknown }).timer).toBeNull();
+});
+
+test("a task closed after a successful integrate removes its merged copy and keeps nothing", async () => {
+  rig = makeRig(proofSeams(fakeProofRun()));
+  const t = await provenTask(rig);
+  commitIn(t.copy, "work.txt");
+  await rig.call(t.id, "run_proof", { goalId: t.goalId });
+  await until(() => t.task().busy === undefined && rig.svc.state().evidence.length === 1, "the proof");
+  expect((await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "done" })).ok).toBe(true);
+  expect((await rig.call(t.id, "integrate", { taskId: t.taskId, workerId: t.workerId })).ok).toBe(true);
+  await until(() => t.task().state === "done", "the final check");
+
+  const preview = await rig.svc.closePreview(t.taskId);
+  expect(preview.kept).toEqual([]);
+  await rig.svc.request({ kind: "close_task", taskId: t.taskId } as never, LOCAL);
+  expect(rig.removed).toHaveLength(1);
+  expect(rig.svc.state().tasks.find((x) => x.id === t.taskId)?.closedAt).toBeDefined();
 });

@@ -1,6 +1,6 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { __setRootForTest } from "../../src/logger";
-import { LOCAL, makeRig, openLeadRow, type Rig } from "./support";
+import { LOCAL, PASSING, commitIn, fakeProofRun, makeRig, openLeadRow, proofSeams, provenTask, until, type Rig } from "./support";
 
 const lines: string[] = [];
 const capture = { write: (s: string): boolean => (lines.push(s), true) };
@@ -82,4 +82,28 @@ test("every request line carries action, ok, ms and lockWaitMs, and a refusal ad
     if (o.ok === true) expect(o).not.toHaveProperty("code");
   }
   expect(requests[2]).toMatchObject({ ok: false, code: "LEAD_ALREADY_OPEN" });
+});
+
+test("a proof run and a merge log ids, shas, codes and timings and never the user's or the command's text", async () => {
+  lines.length = 0;
+  __setRootForTest(capture, "trace");
+  const runner = fakeProofRun({ current: { exitCode: 0, tail: `output ${SECRET}` } });
+  rig = makeRig(proofSeams(runner));
+  const t = await provenTask(rig);
+  commitIn(t.copy, "work.txt");
+  await rig.call(t.id, "run_proof", { goalId: t.goalId });
+  await until(() => t.task().busy === undefined && rig.svc.state().evidence.length === 1, "the proof");
+  await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: `summary ${SECRET}` });
+  runner.answer.current = PASSING;
+  await rig.call(t.id, "integrate", { taskId: t.taskId, workerId: t.workerId });
+  await until(() => t.task().state === "done", "the final check");
+
+  const all = lines.join("\n");
+  for (let i = 0; i + WINDOW <= SECRET.length; i++) expect(all).not.toContain(SECRET.slice(i, i + WINDOW));
+  const started = logged("lead_proof_started")[0]!;
+  expect(typeof started.runId).toBe("string");
+  const finished = logged("lead_proof_finished")[0]!;
+  expect(finished).toMatchObject({ runId: started.runId, exitCodes: [0], timedOut: false });
+  expect(typeof finished.ms).toBe("number");
+  expect(logged("lead_integrate_phase").length).toBeGreaterThan(0);
 });
