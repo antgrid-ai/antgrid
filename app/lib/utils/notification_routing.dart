@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 
+import '../models/session_entry.dart' show SessionEntry;
+
 /// Whether a terminal notification should render as an in-app overlay toast
 /// (`true`) rather than an OS notification (`false`), given the app
 /// [lifecycle].
@@ -135,3 +137,9 @@ bool handlerAnnouncesAgentNotification({
   if (sessionId == null || sessionId.isEmpty) return false;
   return handlerArmed;
 }
+
+/// The Lead's planner owns the notifications of the sessions it runs, and the
+/// Lead's own row speaks through the Lead chat: an agent question on either is
+/// answered there, never from a session notification.
+bool leadOwnsAgentNotification(SessionEntry? session) =>
+    session != null && (session.leadOwned || session.isLeadRow);

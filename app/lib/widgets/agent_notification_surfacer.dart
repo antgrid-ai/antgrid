@@ -7,9 +7,10 @@ import 'package:push/push.dart';
 import '../design/app_toast.dart';
 import '../models/ab_message.dart';
 import '../models/handler_state.dart' show HandlerEscalation;
+import '../models/session_entry.dart' show SessionEntry;
 import '../navigation/notification_route.dart';
 import '../project/project_session_registry.dart'
-    show projectSessionProvider;
+    show projectSessionProvider, projectSessionRegistryProvider;
 import '../providers/demo_mode.dart';
 import '../providers/device_provisioning.dart' show localDeviceUuidProvider;
 import '../providers/notification_route_apply.dart';
@@ -110,6 +111,8 @@ class _AgentNotificationSurfacerState
           // The widget can be disposed while decodePush awaits; `context` (used
           // by _onAgentNotification's toast path) is dead after that.
           if (!mounted || decoded == null) return;
+          final route = routeOfPush(decoded);
+          if (_leadOwnsPush(route?.terminalId)) return;
           // Dedup key shared with the live handler stream; null means show it.
           final key = pushDedupKey(decoded);
           if (key != null && !_markNotified(key)) {
@@ -120,7 +123,7 @@ class _AgentNotificationSurfacerState
           _onAgentNotification(
             title: decoded.title,
             body: decoded.body,
-            route: routeOfPush(decoded),
+            route: route,
           );
         } catch (e) {
           // Async listener: an uncaught throw here is an unhandled rejection.
@@ -167,6 +170,7 @@ class _AgentNotificationSurfacerState
     // A session terminal's id IS the session id (service PTYs use their own,
     // which never matches an active session).
     if (_isViewingSession(msg.terminalId)) return;
+    if (leadOwnsAgentNotification(_sessionOf(entryId, msg.terminalId))) return;
     final hasBody = msg.body != null && msg.body!.isNotEmpty;
     final hasTitle = msg.title != null && msg.title!.isNotEmpty;
     final taskLabel = hasTitle ? msg.title! : 'Agent';
@@ -209,15 +213,34 @@ class _AgentNotificationSurfacerState
 
   /// The name of [sessionId] in [entryId]'s project, or null when it is not
   /// listed. Reads the notification's own project: this spans every warm one.
-  String? _sessionTitle(String entryId, String? sessionId) {
+  String? _sessionTitle(String entryId, String? sessionId) =>
+      _sessionOf(entryId, sessionId)?.name;
+
+  /// The entry for [sessionId] in [entryId]'s project. Walks the unfiltered
+  /// session list on purpose: a hidden worker must still be found so its
+  /// notifications can be suppressed.
+  SessionEntry? _sessionOf(String entryId, String? sessionId) {
     if (sessionId == null || sessionId.isEmpty) return null;
     final session = ref.read(projectSessionProvider(entryId)).value;
     final sessions = session?.sessionsService.currentState.sessions;
     if (sessions == null) return null;
     for (final s in sessions) {
-      if (s.id == sessionId) return s.name;
+      if (s.id == sessionId) return s;
     }
     return null;
+  }
+
+  /// A push names a session id but no drawer entry the surfacer can trust, so
+  /// every warm project is searched; session ids are minted per session.
+  /// A Lead-run session's notification belongs to the Lead, which surfaces what
+  /// needs the user itself.
+  bool _leadOwnsPush(String? sessionId) {
+    for (final entryId in ref.read(projectSessionRegistryProvider)) {
+      if (leadOwnsAgentNotification(_sessionOf(entryId, sessionId))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// Whether [entryId]'s Handler holds an armed slot for [sessionId]. Reads the
@@ -230,6 +253,7 @@ class _AgentNotificationSurfacerState
 
   void _onAgentNotificationPush(NotificationPushMessage msg, String entryId) {
     if (_isViewingSession(msg.sessionId)) return;
+    if (leadOwnsAgentNotification(_sessionOf(entryId, msg.sessionId))) return;
     // An armed slot's question is surfaced by [_onHandlerEscalation]; dropping
     // the agent's copy avoids two buzzes for one question.
     if (handlerAnnouncesAgentNotification(
