@@ -150,8 +150,12 @@ void main() {
       Object? error;
       bool? ok;
       service.request(LeadActionKind.close).then(
-        (r) => ok = r.ok,
-        onError: (Object e) => error = e,
+        (r) {
+          ok = r.ok;
+        },
+        onError: (Object e) {
+          error = e;
+        },
       );
       async.elapse(kUserActionConnectWait - const Duration(seconds: 1));
       expect(_requests(t), isEmpty);
