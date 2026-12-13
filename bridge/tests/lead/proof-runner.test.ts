@@ -146,6 +146,9 @@ describe("proof runner", () => {
     }
     expect(proofShellFor("codex", "win32")).toBe("powershell");
     expect(proofShellFor("codex", "linux")).toBe("sh");
+    expect(proofShellFor("claude-code", "win32")).toBe("bash");
+    expect(proofShellFor("any", "win32", () => ({ leadWorkerShell: "bash" }))).toBe("bash");
+    expect(proofShellFor("any", "win32", () => undefined)).toBe("powershell");
     expect(proofArgv("bash", "x", "/b")).toEqual(["/b", "-c", "x"]);
   });
 

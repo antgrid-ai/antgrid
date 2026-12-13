@@ -682,6 +682,9 @@ export interface AgentSpec {
   leadWorker?: true;
   /** Chat permission mode a lead worker starts in when its edits are confined to its own checkout. */
   leadWorkerChatMode?: string;
+  /** The shell this agent runs commands in when it is not the platform's own
+   * (PowerShell on Windows, sh elsewhere); a Lead reruns proof in the same one. */
+  leadWorkerShell?: "bash";
   cli?: AgentCliSpec;
   conversations?: { terminal?: readonly ("fresh" | "resume" | "fork")[]; chat?: readonly ("fresh" | "resume")[] };
   platformIntegration?: {

@@ -16,6 +16,7 @@ import type { ChildProcess } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { AGENTS } from "antgrid-agents/builtins";
 import { stripAnsi } from "../ansi";
 import { AbConfigSchema, resolveVariables, type ResolveContext } from "../config";
 import { logger } from "../logger";
@@ -46,8 +47,13 @@ const UNREADABLE = "unreadable";
 const SUMMARY_MAX = 60;
 const LINE_MAX = 120;
 
-export function proofShellFor(tool: string, platform: NodeJS.Platform = process.platform): ProofShell {
-  if (tool === "claude-code") return "bash";
+export function proofShellFor(
+  tool: string,
+  platform: NodeJS.Platform = process.platform,
+  spec: (id: string) => { leadWorkerShell?: "bash" } | undefined = (id) =>
+    (AGENTS as Record<string, { leadWorkerShell?: "bash" } | undefined>)[id],
+): ProofShell {
+  if (spec(tool)?.leadWorkerShell === "bash") return "bash";
   return platform === "win32" ? "powershell" : "sh";
 }
 

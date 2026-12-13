@@ -23,6 +23,7 @@ const SpecRegistrationSchema = z.object({
     z.object({ capable: z.literal(false), reason: z.enum(["not_yet", "no_read_only"]) }),
   ]).optional(),
   leadWorker: z.literal(true).optional(),
+  leadWorkerShell: z.literal("bash").optional(),
   headless: z.partialRecord(z.enum(["sealed", "readonly", "transcript"]), z.union([
     z.object({ cmd: Operation, noHistory: z.enum(["flag", "ephemeral-store", "stateless"]) }).passthrough(),
     z.object({ run: Operation, noHistory: z.enum(["ephemeral-store", "stateless"]) }).passthrough(),
