@@ -1,6 +1,5 @@
 // The Lead's pause menu is mounted in the panel header on every form factor.
 import 'package:antgrid/models/session_entry.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/widgets/agent_panel.dart';

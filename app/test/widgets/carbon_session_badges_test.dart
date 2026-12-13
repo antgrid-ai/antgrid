@@ -3,7 +3,6 @@ import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/open_checkout.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/widgets/carbon_session_badges.dart';
 import 'package:antgrid/widgets/session_badge_rules.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';

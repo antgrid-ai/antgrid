@@ -1360,13 +1360,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     return runtime.configuredTerminalIds.get(externalId);
   }
 
-  /** Filesystem root a supervised slot actually runs in. Falls back to the
-   *  project path for a terminal-less (project-wide) caller. */
-  function checkoutPathFor(terminalId?: string): string {
-    if (!terminalId) return project.path;
-    return terminalOwner(terminalId).runtime.checkout.path;
-  }
-
   function terminalOwner(terminalId: string): { runtime: CheckoutRuntime; externalId: string } {
     const owner = terminalOwners.get(terminalId);
     const checkoutId = sessions?.get(terminalId)?.checkoutId ?? owner?.checkoutId ?? "main";

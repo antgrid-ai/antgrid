@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/session_entry.dart';
 import '../providers/memory.dart';
 import '../providers/open_checkout.dart';
-import '../providers/providers.dart';
 import '../providers/session_setup.dart'
     show SessionSetupPhase, sessionSetupPhase;
 import 'session_badge_rules.dart';

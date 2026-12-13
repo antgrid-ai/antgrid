@@ -13,7 +13,6 @@ import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/remote_access.dart';
 import 'package:antgrid/services/account_agents_api.dart';
 import 'package:antgrid/services/auth_service.dart';

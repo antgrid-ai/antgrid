@@ -8,7 +8,6 @@ import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/open_checkout.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/carbon_session_badges.dart';
 import 'package:antgrid/widgets/drawer/drawer_metrics.dart';
