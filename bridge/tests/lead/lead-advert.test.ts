@@ -1,0 +1,120 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { LeadNeedsYouKindSchema, type LeadNeedsYouKind } from "../../src/lead/contracts";
+import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary, needsYouQuestion } from "../../src/lead/lead-advert";
+import { LeadService } from "../../src/lead/service";
+import { makeRig, type Rig } from "./support";
+import { approval, goal, needsYou, store, task } from "./wire-fixtures";
+
+test("no lead and no tasks advertises nothing", () => {
+  expect(leadAdvertSummary(store({ lead: null }))).toBeUndefined();
+});
+
+test("counts exclude drafts and closed tasks; unfinished excludes done and cancelled", () => {
+  const s = store({
+    tasks: [
+      task({ state: "draft" }),
+      task({ state: "working" }),
+      task({ state: "done" }),
+      task({ state: "cancelled" }),
+      task({ state: "done", closedAt: 5 }),
+    ],
+  });
+  const a = leadAdvertSummary(s)!;
+  expect(a.tasks).toBe(3);
+  expect(a.unfinished).toBe(1);
+});
+
+test("an approval and its mirror needs-you count once", () => {
+  const t = task();
+  const ap = approval({ taskId: t.id });
+  const s = store({
+    tasks: [t],
+    approvals: [ap],
+    needsYou: [needsYou({ taskId: t.id, kind: "approval", approvalId: ap.id }), needsYou({ taskId: t.id, kind: "stuck" })],
+  });
+  expect(leadAdvertSummary(s)!.needsYou).toBe(2);
+});
+
+test("needsYouItems are newest first, capped at five, with the approval question", () => {
+  const t = task({ title: "Dark mode" });
+  const ap = approval({ taskId: t.id, question: "Run the migration?", createdAt: 100 });
+  const s = store({
+    tasks: [t],
+    approvals: [ap],
+    needsYou: Array.from({ length: 6 }, (_, i) => needsYou({ taskId: t.id, kind: "no_proof", since: 10 + i })),
+  });
+  const a = leadAdvertSummary(s)!;
+  expect(a.needsYou).toBe(7);
+  expect(a.needsYouItems).toHaveLength(5);
+  expect(a.needsYouItems[0]).toEqual({ taskId: t.id, title: "Dark mode", question: "Run the migration?", since: 100 });
+  expect(a.needsYouItems.map((i) => i.since)).toEqual([100, 15, 14, 13, 12]);
+});
+
+test("an approval without a question uses the fallback", () => {
+  const t = task();
+  const s = store({ tasks: [t], approvals: [approval({ taskId: t.id })] });
+  expect(leadAdvertSummary(s)!.needsYouItems[0]!.question).toBe("An agent wants to run a command.");
+});
+
+test("a lead-level item has an empty title", () => {
+  const s = store({ needsYou: [needsYou({ taskId: null, kind: "lead_stopped" })] });
+  expect(leadAdvertSummary(s)!.needsYouItems[0]).toMatchObject({ taskId: null, title: "", question: "The lead stopped" });
+});
+
+test("the advert names the current lead row", () => {
+  expect(leadAdvertSummary(store())!.sessionId).toBe("lead1");
+  const noLead = leadAdvertSummary(store({ lead: null, needsYou: [needsYou()] }))!;
+  expect("sessionId" in noLead).toBe(false);
+  expect(noLead).toMatchObject({ open: false, status: "closed" });
+});
+
+test("needsYouQuestion uses the card titles", () => {
+  const g = goal({ title: "Wire the thing" });
+  const t = task({ title: "Dark mode", goals: [g] });
+  const ap = approval({ taskId: t.id, question: "Run it?" });
+  const s = store({ tasks: [t], approvals: [ap] });
+  const q = (kind: LeadNeedsYouKind, extra: Record<string, unknown> = {}) =>
+    needsYouQuestion({ kind, taskId: t.id, ...extra } as never, s);
+  expect(q("approval", { approvalId: ap.id })).toBe("Run it?");
+  expect(q("approval")).toBe("An agent wants to run a command.");
+  expect(q("stuck")).toBe("Stuck a second time");
+  expect(q("runaway")).toBe("The lead was paused");
+  expect(q("worker_exited", { goalId: g.id })).toBe("Wire the thing stopped unexpectedly");
+  expect(q("worker_exited")).toBe("Dark mode stopped unexpectedly");
+  expect(needsYouQuestion({ kind: "worker_exited", taskId: null }, s)).toBe("An agent stopped unexpectedly");
+  expect(q("no_proof")).toBe("Marked done without proof");
+  expect(q("lead_stopped")).toBe("The lead stopped");
+  expect(q("base_blocked")).toBe("Can't merge Dark mode yet");
+  expect(q("final_check_blocked")).toBe("Couldn't run the final check for Dark mode");
+  expect(q("cleanup_held")).toBe("Couldn't clean up Dark mode");
+  expect(q("cancel_confirm")).toBe("Cancel Dark mode?");
+  expect(needsYouQuestion({ kind: "cancel_confirm", taskId: null }, s)).toBe("Cancel this task?");
+  for (const k of LeadNeedsYouKindSchema.options) expect(q(k).length).toBeGreaterThan(0);
+});
+
+let rig: Rig | undefined;
+afterEach(() => {
+  rig?.cleanup();
+  rig = undefined;
+});
+
+test("an unreadable store advertises the reset summary", () => {
+  rig = makeRig();
+  const dir = join(rig.abDir, "agents", "unreadable");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "lead.json"), "{");
+  const svc = new LeadService({
+    projectId: "unreadable", projectPath: rig.repo, abDir: rig.abDir,
+    sessions: rig.sessions,
+    worktrees: { recordFor: async () => undefined, remove: async () => {} },
+    delivery: { busDeliverable: () => true },
+    inject: () => "submitted" as never,
+    answerPermission: () => {},
+    reportError: () => {},
+    leadToolStatus: () => "ok",
+  } as never);
+  expect(svc.advert()).toEqual(UNREADABLE_LEAD_ADVERT);
+  rmSync(dir, { recursive: true, force: true });
+});

@@ -40,7 +40,7 @@ import {
   type WorkerPermissionInfo,
   type WorkerTurnEndInfo,
 } from "./contracts";
-import { leadAdvertSummary } from "./lead-advert";
+import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
 import { ProofChildren, sweepVerifyCopies, type CommandRunner, type ProofDeps } from "./proof-runner";
 import { createLeadOutbox } from "./outbox";
 import { LeadRunawayGuard } from "./runaway";
@@ -651,7 +651,7 @@ export class LeadService implements LeadServiceHost {
 
   advert(): LeadAdvertSummary | undefined {
     if (this.shownUnreadable()) {
-      return { open: false, status: "closed", tasks: 0, unfinished: 0, needsYou: 0, needsYouItems: [], storeUnreadable: true };
+      return UNREADABLE_LEAD_ADVERT;
     }
     return leadAdvertSummary(this.store.state());
   }

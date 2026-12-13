@@ -38,6 +38,7 @@ import type { AbMessage, ProjectAdvertEntry, RpcRequest, SessionEntry } from "./
 import { z } from "zod";
 import { SessionManager } from "./session-manager";
 import { LeadRefusal, UNREADABLE_LEAD_MARKER, isLeadRow, leadOwned } from "./lead/contracts";
+import { leadEnabled } from "./lead/enabled";
 import { loadLeadStore } from "./lead/store";
 import { withTimeout } from "./with-timeout";
 import { removeHandoff } from "./handoff/handoff-dir";
@@ -197,6 +198,8 @@ export interface HostServerOptions {
   /** Build provenance of the app that spawned us, straight off the bootstrap
    *  payload. Written to host.json untouched; see BootstrapPayloadSchema. */
   ownerBuild?: string;
+  /** Test seam: the environment the Lead flag is read from. Defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface HostRemoteConfig {
@@ -1082,8 +1085,34 @@ export class HostServer {
     // it is retried in the background instead.
     if (this.opts.remote) await this.attemptRemoteControlPlane();
     this.startScheduler();
+    void this.warmLeadProjects().catch(() => {});
     this.memory.warm();
     return { port: listener.port, token };
+  }
+
+  /** Opens every catalog project with Lead work to resume, so its workers come
+   *  back and its pushes and advert flow without anyone opening it. */
+  private async warmLeadProjects(): Promise<void> {
+    if (!leadEnabled(this.opts.env)) return;
+    const candidates: Array<[string, SeenProject]> = [];
+    for (const [id, seen] of this.seenProjects) {
+      if (!isSafeProjectId(id) || !existsSync(seen.path) || this.cores.has(id)) continue;
+      const load = loadLeadStore(resolveAbDir(), id);
+      if (load.kind !== "ok") continue;
+      const { tasks, workers } = load.state;
+      const resumable = tasks.some((t) => t.state === "working" && !t.hold
+        && workers.some((w) => w.taskId === t.id && w.wantRunning && !w.gone));
+      if (resumable) candidates.push([id, seen]);
+    }
+    // Serial: opening them together would start every project's agents at once.
+    for (const [id, seen] of candidates) {
+      try {
+        await this.open(id, seen.path, "local");
+        log.info("host: warmed %s for its lead's work", id);
+      } catch (err) {
+        log.warn("host: lead warm-up of %s failed: %s", id, err instanceof Error ? err.message : String(err));
+      }
+    }
   }
 
   /** One start of the remote control plane, rescheduled on failure.
@@ -1368,7 +1397,8 @@ export class HostServer {
         // projects omit both (their agent PTY isn't alive → nothing "working");
         // the app falls back to `running` for those, reading them as done/offline.
         const gitRemote = this.repoKeys.advertised(id);
-        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, sessionAttention: entry?.core.sessionAttention, lastActiveAt: seen?.lastActiveAt, gitRemote };
+        const lead = entry?.core.leadAdvert;
+        return { projectId: id, label: seen?.label, path: seen?.path, running: dialable, status: entry?.core.workStatus, runningSessions: entry?.core.workRunningCount, sessionStatuses: entry?.core.sessionWorkStatuses, sessionAttention: entry?.core.sessionAttention, lastActiveAt: seen?.lastActiveAt, gitRemote, ...(lead ? { lead } : {}) };
       });
   }
 
@@ -3323,14 +3353,18 @@ export class HostServer {
   }
 
   list(): ProjectSummary[] {
-    return [...this.cores.entries()].map(([projectId, e]) => ({
-      projectId, path: e.path, running: true, mode: e.mode,
-      workStatus: e.core.workStatus,
-      sessionStatuses: e.core.sessionWorkStatuses,
-      sessionAttention: e.core.sessionAttention,
-      lastActiveAt: this.seenProjects.get(projectId)?.lastActiveAt,
-      gitRemote: this.repoKeys.advertised(projectId),
-    }));
+    return [...this.cores.entries()].map(([projectId, e]) => {
+      const lead = e.core.leadAdvert;
+      return {
+        projectId, path: e.path, running: true, mode: e.mode,
+        workStatus: e.core.workStatus,
+        sessionStatuses: e.core.sessionWorkStatuses,
+        sessionAttention: e.core.sessionAttention,
+        lastActiveAt: this.seenProjects.get(projectId)?.lastActiveAt,
+        gitRemote: this.repoKeys.advertised(projectId),
+        ...(lead ? { lead } : {}),
+      };
+    });
   }
 
   /** Take the session-index fallback snapshot for a core about to leave the

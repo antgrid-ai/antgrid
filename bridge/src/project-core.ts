@@ -12,6 +12,9 @@ import { logger } from "./logger";
 const log = logger.child({ component: "project-core" });
 import { createPushDispatcher } from "./push/push-dispatcher";
 import { sealPush } from "./push/seal";
+import type { ComposedPush } from "./push/compose";
+import { hiddenRollup, leadRollupStatus } from "./lead/rollup";
+import type { LeadAdvertSummary } from "./lead/contracts";
 
 /** How often {@link ProjectCore} checks for turns {@link expireTurns} should
  *  close. Five minutes is coarse enough that the check never shows up as work,
@@ -123,6 +126,11 @@ export class ProjectCore {
    *  flips the status) and dropped once it is not. */
   private readonly _attentionText = new Map<string, string>();
   private _onWorkStatusChange: (() => void) | null = null;
+  /** Where the Lead's pushes go: the attached relay stream's dispatcher, or
+   *  nowhere while none is attached. */
+  private leadPushSink: ((c: ComposedPush, suffix: string) => void) | null = null;
+  private leadUnsub: (() => void) | null = null;
+  private leadAdvertSig = "";
   private _onSessionsChange: (() => void) | null = null;
   /** Identity signature (id/name/archived, sorted) of the last `session:updated`
    *  this core observed. `session:updated` also re-fires on a pure work-status
@@ -151,20 +159,40 @@ export class ProjectCore {
   get localConnectInfo(): { port: number; token: string } | null { return this._localConnectInfo; }
 
   /** Current reduced work status (working/attention/done/error) for the
-   *  control-plane advert. Defaults to "done" before any signal. */
-  get workStatus(): WorkStatus { return this._work.status; }
+   *  control-plane advert. Defaults to "done" before any signal. Lead-owned
+   *  workers and the Lead row are left out; a waiting Lead raises it to attention. */
+  get workStatus(): WorkStatus {
+    return leadRollupStatus(hiddenRollup(this._work, this.hiddenFromRollup).status, this.leadAdvert) ?? "done";
+  }
+
+  /** The Lead summary for the project advert; undefined when the Lead is off or has nothing to show. */
+  get leadAdvert(): LeadAdvertSummary | undefined {
+    try {
+      return this.core?.lead?.advert();
+    } catch (err) {
+      log.warn("lead advert failed: %s", err instanceof Error ? err.message : String(err));
+      return undefined;
+    }
+  }
+
+  /** Lead-owned workers and the Lead row are advertised by the Lead summary,
+   *  not as sessions, so they must not paint the project row or the running count. */
+  private hiddenFromRollup = (id: string): boolean => {
+    const lead = this.core?.lead;
+    return !!lead && (lead.isLeadOwned(id) || lead.isLeadSession(id));
+  };
 
   /** Live non-archived running-session count from the same reduction, carried
    *  in the control-plane advert (`runningSessions`) so the app re-peeks the
    *  session list exactly when it actually changed — see protocol.ts. */
-  get workRunningCount(): number { return this._work.runningCount; }
+  get workRunningCount(): number { return hiddenRollup(this._work, this.hiddenFromRollup).runningCount; }
 
   /** Per-running-session work status for the control-plane advert, so the app
    *  dots each SESSION row rather than painting every session on the project
    *  with its noisiest sibling's state. Empty (not absent) when nothing runs —
    *  presence is how the app tells a per-session bridge from an older one. */
   get sessionWorkStatuses(): Record<string, WorkStatus> {
-    return Object.fromEntries(this._work.sessionStatuses);
+    return Object.fromEntries(hiddenRollup(this._work, this.hiddenFromRollup).sessionStatuses);
   }
 
   /** What each session reading attention/error is waiting on, for the advert's
@@ -174,7 +202,7 @@ export class ProjectCore {
    *  frames the reduction deliberately ignores. */
   get sessionAttention(): Record<string, { message?: string; since: number }> {
     const out: Record<string, { message?: string; since: number }> = {};
-    for (const [id, a] of this._attention) out[id] = a.message === undefined ? { since: a.since } : { since: a.since, message: a.message };
+    for (const [id, a] of this._attention) if (!this.hiddenFromRollup(id)) out[id] = a.message === undefined ? { since: a.since } : { since: a.since, message: a.message };
     return out;
   }
 
@@ -196,6 +224,22 @@ export class ProjectCore {
    *  so the host can re-advertise the control plane on a real transition rather
    *  than polling. Pass null to clear. */
   onWorkStatusChange(cb: (() => void) | null): void { this._onWorkStatusChange = cb; }
+
+  private checkLeadAdvert(): void {
+    try {
+      const sig = JSON.stringify([
+        this.leadAdvert ?? null,
+        this.workStatus,
+        this.workRunningCount,
+        Object.keys(this.sessionWorkStatuses).sort(),
+      ]);
+      if (sig === this.leadAdvertSig) return;
+      this.leadAdvertSig = sig;
+      this._onWorkStatusChange?.();
+    } catch (err) {
+      log.warn("lead advert check failed: %s", err instanceof Error ? err.message : String(err));
+    }
+  }
 
   /** Register a callback fired whenever the session list's IDENTITY changes —
    *  a session created, renamed, archived/unarchived or deleted — so a cold
@@ -604,8 +648,16 @@ export class ProjectCore {
       queueBusLine: (line: Omit<QueuedLine, "queuedAt">) => this.deliveries?.queue(line),
       forgetBusLines: (sessionId: string) => this.deliveries?.forget(sessionId),
       relayUrl: this.deps.relayUrl,
+      leadPushSend: (c, suffix) => {
+        const sink = this.leadPushSink;
+        if (!sink) { log.debug("lead push %s not sent: no relay stream attached", c.leadEvent); return; }
+        sink(c, suffix);
+      },
     });
     this.core = core;
+    // The advert and the rollup fold the Lead in, so a Lead-only change must
+    // re-advertise even though no session status moved.
+    this.leadUnsub = core.lead?.onChange(() => queueMicrotask(() => this.checkLeadAdvert())) ?? null;
     // Lazily reached in both directions on purpose: the queue reads the core to
     // submit and the core writes the queue to hold, and neither exists when the
     // other is built.
@@ -817,6 +869,8 @@ export class ProjectCore {
       // that outlives both.
       isHandlerArmed: (terminalId) => core.isHandlerArmed(terminalId),
       handlerOwnsCompletion: (terminalId) => core.handlerOwnsCompletion(terminalId),
+      // The Lead announces its workers and itself; their agents' own notifications would ring twice.
+      suppressAgentPush: (terminalId) => this.hiddenFromRollup(terminalId),
       // Target every registered phone that CANNOT receive this in band right
       // now, which is the question push actually answers. A device is in band
       // only while it holds an established native session AND that session's
@@ -902,11 +956,14 @@ export class ProjectCore {
     // stream. The core's hooks are its single copy,
     // which a second attach now owns, so they are cleared only by the attach
     // that still holds the slot.
+    this.leadPushSink = (c, s) => dispatcher.sendComposed(c, s);
+
     const detachSlot = (): boolean => {
       try { unsubscribePush(); } catch { /* best-effort */ }
       try { handle.detach(); } catch { /* best-effort */ }
       if (this.slot?.handle !== handle) return false;
       this.slot = null;
+      this.leadPushSink = null;
       try { core.setPeerSessionProvider(null); } catch { /* best-effort */ }
       try { core.setTerminalStreamHooks(null); } catch { /* best-effort */ }
       return true;
@@ -963,6 +1020,8 @@ export class ProjectCore {
     // bus's lifetime, and the `session:updated` frames a shutdown emits as
     // sessions stop reach `drainAll` — which arms a fresh timer on a queue that
     // has just been disposed.
+    try { this.leadUnsub?.(); } catch {}
+    this.leadPushSink = null;
     try { await this.core?.shutdown(); } catch {}
     try { this.deliveries?.dispose(); } catch {}
     try { await this.listener?.stop(); } catch {}

@@ -423,3 +423,47 @@ test("suppression of a StopFailure error is per slot and keyed on agent origin",
   expect(asked).toEqual(["t2"]);
   expect(delivered).toHaveLength(2);
 });
+
+test("sendComposed seals per target with the lead collapse suffix", () => {
+  const targets: PushTarget[] = [
+    { pushToken: "t1", provider: "fcm", pushPubkey: "pk1" },
+    { pushToken: "t2", provider: "apns", pushPubkey: "pk2" },
+  ];
+  const { d, delivered, sealed } = harness({ resolveTargets: () => targets });
+  d.sendComposed(
+    { title: "t", body: "b", kind: "lead", sourceMessageId: "m", terminalId: "L", taskId: "T1", leadEvent: "done" },
+    "lead:T1",
+  );
+  expect(sealed).toHaveLength(2);
+  for (const json of sealed) {
+    expect(JSON.parse(json)).toMatchObject({ kind: "lead", taskId: "T1", leadEvent: "done", terminalId: "L" });
+  }
+  targets.forEach((tg, i) => {
+    expect(delivered[i].collapseKey).toBe(pushCollapseKey(tg.pushPubkey, "machine-uuid-1", "p1", "L", "lead:T1"));
+  });
+  expect(delivered[0].collapseKey).not.toBe(delivered[1].collapseKey);
+});
+
+test("sendComposed respects shouldFallback", () => {
+  const { d, sealed } = harness({ shouldFallback: () => false });
+  d.sendComposed({ title: "t", body: "b", kind: "lead", sourceMessageId: "m" }, "lead:lead");
+  expect(sealed).toHaveLength(0);
+});
+
+test("a lead-owned worker's notification is suppressed, another session's is not", () => {
+  const { d, delivered } = harness({ suppressAgentPush: (id) => id === "w1" });
+  d.onOutbound(createMessage("notification:push", { notificationType: "question", message: "q", sessionId: "w1", projectId: "p1" }));
+  expect(delivered).toHaveLength(0);
+  d.onOutbound(createMessage("notification:push", { notificationType: "question", message: "q", sessionId: "s1", projectId: "p1" }));
+  expect(delivered).toHaveLength(1);
+});
+
+test("handler pushes still compose while the Handler exists", () => {
+  const { d, delivered, sealed } = harness();
+  d.onOutbound(createMessage("handler:escalation", {
+    projectId: "p1", escalationId: "e1", terminalId: "t", question: "Deploy?", reasoning: "", draftReply: "", urgency: "high", at: 1,
+  }));
+  expect(delivered).toHaveLength(1);
+  expect(JSON.parse(sealed[0]!).kind).toBe("handler");
+  expect(delivered[0].collapseKey).toBe(pushCollapseKey("pk", "machine-uuid-1", "p1", "t", "e1"));
+});

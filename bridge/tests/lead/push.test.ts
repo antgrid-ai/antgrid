@@ -1,0 +1,302 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import type { ComposedPush } from "../../src/push/compose";
+import { LeadPushPlanner } from "../../src/lead/push";
+import type { LeadService } from "../../src/lead/service";
+import { commitIn, fakeProofRun, git, makeRig, proofSeams, provenTask, restartedService, stopEverything, until, working, type Rig } from "./support";
+
+let realRig: Rig | undefined;
+const extras: LeadService[] = [];
+afterEach(() => {
+  for (const s of extras.splice(0)) s.dispose();
+  realRig?.cleanup();
+  realRig = undefined;
+});
+
+interface FakeWire {
+  quiet: boolean;
+  storeUnreadable?: boolean;
+  lead: { sessionId: string } | null;
+  tasks: Record<string, unknown>[];
+  approvals: Record<string, unknown>[];
+  needsYou: Record<string, unknown>[];
+}
+
+function rig(projectLabel = "antgrid") {
+  const wire: FakeWire = { quiet: false, lead: { sessionId: "LEAD" }, tasks: [], approvals: [], needsYou: [] };
+  let listener: (() => void) | null = null;
+  const sent: { c: ComposedPush; suffix: string }[] = [];
+  let wireThrows = false;
+  const api = {
+    wire: () => {
+      if (wireThrows) throw new Error("boom");
+      return wire as never;
+    },
+    state: () => ({ tasks: wire.tasks, approvals: wire.approvals, needsYou: wire.needsYou, goals: [] }) as never,
+    onChange: (fn: () => void) => {
+      listener = fn;
+      return () => { listener = null; };
+    },
+  };
+  const planner = new LeadPushPlanner({ api, projectLabel: () => projectLabel, send: (c, suffix) => sent.push({ c, suffix }) });
+  const fire = async () => {
+    listener?.();
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  const task = (id: string, title: string, extra: Record<string, unknown> = {}) => {
+    wire.tasks.push({ id, title, state: "working", ...extra });
+  };
+  const need = (id: string, kind: string, taskId: string | null, extra: Record<string, unknown> = {}) => {
+    wire.needsYou.push({ id, kind, taskId, since: 1, ...extra });
+  };
+  const approval = (id: string, taskId: string, question?: string) => {
+    wire.approvals.push({ id, taskId, state: "open", createdAt: 1, ...(question ? { question } : {}) });
+  };
+  return { wire, planner, sent, fire, task, need, approval, setThrows: (v: boolean) => { wireThrows = v; } };
+}
+
+describe("lead push planner", () => {
+  test("two needs-you events produce two pushes", async () => {
+    const r = rig();
+    r.task("T1", "Rate limit on relay hello");
+    r.task("T2", "Review PR #371");
+    r.planner.seed();
+    r.need("n1", "approval", "T1", { approvalId: "A1" });
+    r.approval("A1", "T1", "Run a database migration?");
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.c).toMatchObject({
+      title: "Rate limit on relay hello needs you",
+      body: "Run a database migration? Tap to open.",
+      leadEvent: "needs_you",
+      kind: "lead",
+      taskId: "T1",
+      terminalId: "LEAD",
+    });
+    expect(r.sent[0]!.suffix).toBe("lead:T1");
+    r.need("n2", "no_proof", "T2");
+    await r.fire();
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[1]!.c.title).toBe("Review PR #371 needs you");
+    expect(r.sent[1]!.c.body).toBe("Marked done without proof. Tap to open.");
+    expect(r.sent[1]!.suffix).toBe("lead:T2");
+  });
+
+  test("quiet suppresses while a loopback lease is live", async () => {
+    const r = rig();
+    r.task("T1", "One");
+    r.planner.seed();
+    r.wire.quiet = true;
+    r.need("n1", "no_proof", "T1");
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+    r.wire.quiet = false;
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+  });
+
+  test("lease expiry ends quiet", async () => {
+    const r = rig();
+    r.task("A", "Alpha");
+    r.task("B", "Beta");
+    r.planner.seed();
+    r.wire.quiet = true;
+    r.need("n1", "no_proof", "A");
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+    r.wire.quiet = false;
+    r.need("n2", "no_proof", "B");
+    await r.fire();
+    expect(r.sent.map((s) => s.c.taskId)).toEqual(["B"]);
+  });
+
+  test("task started never pushes", async () => {
+    const r = rig();
+    r.task("T1", "One", { state: "queued", goals: [{ id: "g", state: "open" }] });
+    r.planner.seed();
+    r.wire.tasks[0]!.state = "working";
+    await r.fire();
+    (r.wire.tasks[0]!.goals as any[])[0].state = "done";
+    r.wire.tasks[0]!.title = "One (replanned)";
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+  });
+
+  test("a report-only task's done push says Tap to read them.", async () => {
+    const r = rig();
+    r.task("T1", "Review PR #371", { reportOnly: true, doneSummary: "5 risks listed" });
+    r.planner.seed();
+    r.wire.tasks[0]!.state = "done";
+    await r.fire();
+    expect(r.sent[0]!.c.title).toBe("Review PR #371 is done");
+    expect(r.sent[0]!.c.body).toBe("5 risks listed. Tap to read them.");
+    expect(r.sent[0]!.c.leadEvent).toBe("done");
+  });
+
+  test("a done task without a summary says Tap to open.", async () => {
+    const r = rig();
+    r.task("T1", "Ship it", { reportOnly: false, doneSummary: "   " });
+    r.planner.seed();
+    r.wire.tasks[0]!.state = "done";
+    await r.fire();
+    expect(r.sent[0]!.c.body).toBe("Tap to open.");
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test("stuck, runaway and stopped-unexpectedly each push on their own", async () => {
+    const r = rig();
+    r.task("T1", "Cache");
+    r.planner.seed();
+    r.need("n1", "stuck", "T1");
+    r.need("n2", "runaway", "T1");
+    r.need("n3", "worker_exited", "T1");
+    await r.fire();
+    expect(r.sent.map((s) => [s.c.leadEvent, s.c.title, s.c.body])).toEqual([
+      ["stuck", "Cache is stuck", "The new plan made no progress either. Tap to open."],
+      ["runaway", "Cache was paused", "It looked like a loop. Tap to open."],
+      ["worker_exited", "Cache stopped unexpectedly", "Its work is kept. Tap to open."],
+    ]);
+  });
+
+  test("lead stopped names the project", async () => {
+    const r = rig("antgrid");
+    r.planner.seed();
+    r.need("n1", "lead_stopped", null);
+    await r.fire();
+    expect(r.sent[0]!.c.title).toBe("The antgrid lead stopped");
+    expect(r.sent[0]!.c.body).toBe("Your tasks finish their current step, then wait. Tap to open.");
+    expect(r.sent[0]!.c.taskId).toBeUndefined();
+    expect(r.sent[0]!.suffix).toBe("lead:lead");
+  });
+
+  test("final-check and cleanup holds push as needs you", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.planner.seed();
+    r.need("n1", "final_check_blocked", "T1");
+    r.need("n2", "cleanup_held", "T1");
+    await r.fire();
+    expect(r.sent.map((s) => [s.c.leadEvent, s.c.body])).toEqual([
+      ["needs_you", "Couldn't run the final check for T. Tap to open."],
+      ["needs_you", "Couldn't clean up T. Tap to open."],
+    ]);
+  });
+
+  test("an approval and its mirror ring once", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.planner.seed();
+    r.approval("A1", "T1", "Run it?");
+    r.need("n1", "approval", "T1", { approvalId: "A1" });
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+    r.wire.needsYou.length = 0;
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test("an approval with no mirror still rings", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.planner.seed();
+    r.approval("A1", "T1");
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.c.body).toBe("An agent wants to run a command. Tap to open.");
+  });
+
+  test("seeding and a store reset never burst", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.need("n1", "no_proof", "T1");
+    r.need("n2", "no_proof", "T1");
+    r.need("n3", "no_proof", "T1");
+    r.planner.seed();
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+    r.wire.storeUnreadable = true;
+    await r.fire();
+    delete r.wire.storeUnreadable;
+    for (const id of ["a", "b", "c", "d", "e"]) r.need(id, "no_proof", "T1");
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+    r.need("z", "no_proof", "T1");
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test("nothing pushes before seed", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.need("n1", "no_proof", "T1");
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+  });
+
+  test("a throwing wire is logged, not thrown", async () => {
+    const r = rig();
+    r.planner.seed();
+    r.setThrows(true);
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+  });
+
+  test("a disposed planner sends nothing", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.planner.seed();
+    r.planner.dispose();
+    r.need("n1", "no_proof", "T1");
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+  });
+});
+
+describe("lead push planner over a real service", () => {
+  test("an exit after beginShutdown never pushes", async () => {
+    realRig = makeRig();
+    const { workerId } = await working(realRig);
+    const sent: ComposedPush[] = [];
+    const planner = new LeadPushPlanner({ api: realRig.svc, projectLabel: () => "p", send: (c) => sent.push(c) });
+    planner.seed();
+    planner.dispose();
+    realRig.svc.beginShutdown();
+    realRig.svc.onWorkerExited(workerId, { exitCode: 1 });
+    const leadId = realRig.svc.state().lead!.sessionId;
+    realRig.svc.onLeadExited({ exitCode: 1 });
+    expect(leadId).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toHaveLength(0);
+    expect(realRig.svc.wire().needsYou.filter((n) => n.resolvedAt === undefined)).toHaveLength(0);
+  });
+
+  test("a needs-you raised during the recovery pass is pushed", async () => {
+    const runner = fakeProofRun();
+    realRig = makeRig(proofSeams(runner));
+    const t = await provenTask(realRig);
+    commitIn(t.copy, "work.txt");
+    await realRig.call(t.id, "run_proof", { goalId: t.goalId });
+    await until(() => t.task().busy === undefined && realRig!.svc.state().evidence.length === 1, "the proof");
+    await realRig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "done" });
+    await (realRig.svc as unknown as { ctx: { mutate(fn: (d: any) => unknown, o?: unknown): Promise<unknown> } }).ctx.mutate((d) => {
+      const task = d.tasks[0];
+      task.busy = { op: "integrate", attemptId: "a1", since: 1 };
+      task.integration = {
+        base: "development", state: "running", attemptId: "a1", startedAt: 1,
+        expectedBaseSha: git(realRig!.repo, "rev-parse", "HEAD"), branchSha: git(t.copy, "rev-parse", "HEAD"),
+      };
+    }, { durable: true });
+    stopEverything(realRig);
+    const sent: ComposedPush[] = [];
+    let planner: LeadPushPlanner | undefined;
+    const a = restartedService(realRig, { ...proofSeams(runner), onStoreLoaded: () => planner?.seed() }, extras);
+    planner = new LeadPushPlanner({ api: a.svc, projectLabel: () => "p", send: (c) => sent.push(c) });
+    await a.svc.start();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.title).toEndWith(" needs you");
+    expect(sent[0]!.taskId).toBe(a.svc.state().tasks[0]!.id);
+    planner.dispose();
+  });
+});

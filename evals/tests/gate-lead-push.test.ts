@@ -1,0 +1,146 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { generateEphemeralKeypair } from "../../bridge/src/key-exchange";
+import { createMessage } from "../../bridge/src/protocol";
+import { setupTestEnv, type TestEnv } from "../helpers/harness";
+import type { LocalTestClient } from "../helpers/local-client";
+import {
+  connectLoopbackOwner, initDevelopmentRepo, leadRequest, localLeadRequest, openSealedPush, waitLeadState,
+} from "../support/lead";
+import { firstProjectStream } from "../support/stream";
+
+/**
+ * Lead pushes end to end: a real relay delivers sealed pushes, and a loopback
+ * view lease on the machine silences them without losing the next one.
+ */
+
+function ask(index: number, command: string, question: string): Record<string, unknown> {
+  return {
+    calls: [
+      { tool: "get_state", args: {}, save: { taskId: `tasks.${index}.id` } },
+      { tool: "request_approval", args: { taskId: "${taskId}", command, question } },
+    ],
+    reply: "Asked.",
+  };
+}
+
+function leadScript(sinkDir: string): Record<string, unknown> {
+  const task = (title: string) => ({
+    tool: "create_task",
+    args: {
+      title,
+      short: title,
+      areas: [title.toLowerCase()],
+      userMessageIds: ["${mid}"],
+      goals: [{ title: `${title} done`, quote: `Plan ${title.toLowerCase()}`, userMessageId: "${mid}", proof: { kind: "report" } }],
+      allowedCommands: [],
+      plan: [{ goal: 0, text: "Do it" }],
+    },
+  });
+  return {
+    worker: { sinkDir, onPrompt: [] },
+    lead: [
+      ...["Alpha", "Beta"].map((title) => ({
+        on: `\\[Antgrid · message ([0-9a-f-]{36})[\\s\\S]*Plan ${title.toLowerCase()}`,
+        capture: { mid: 1 },
+        calls: [task(title)],
+        reply: "Drafted.",
+      })),
+      { on: "Task \"Alpha\" started", ...ask(0, "bun run migrate:alpha", "Run the alpha migration?") },
+      { on: "Task \"Beta\" started", ...ask(1, "bun run migrate:beta", "Run the beta migration?") },
+      { on: "Ask alpha again", ...ask(0, "bun run seed:alpha", "Seed alpha?") },
+      { on: "Ask beta again", ...ask(1, "bun run seed:beta", "Seed beta?") },
+    ],
+  };
+}
+
+describe("gate: lead pushes", () => {
+  let env: TestEnv;
+  let sink: string;
+  let local: LocalTestClient | undefined;
+
+  beforeAll(async () => {
+    sink = mkdtempSync(join(tmpdir(), "antgrid-lead-push-"));
+    const scriptPath = join(sink, "script.json");
+    writeFileSync(scriptPath, JSON.stringify(leadScript(sink)));
+    env = await setupTestEnv({
+      fixtureName: "basic",
+      env: { ANTGRID_LEAD: "1", ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
+      prepareProject: initDevelopmentRepo,
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    local?.close();
+    await env?.teardown();
+    try { rmSync(sink, { recursive: true, force: true }); } catch { /* handles on Windows */ }
+  });
+
+  const waitCount = async (want: number, timeoutMs = 20_000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (env.relay.pushDeliveries().length < want) {
+      if (Date.now() >= deadline) throw new Error(`only ${env.relay.pushDeliveries().length} pushes, wanted ${want}`);
+      await Bun.sleep(100);
+    }
+  };
+
+  test("one push per needs-you event, quiet under a loopback view lease, and the next one lands after it is released", async () => {
+    const pid = env.projectId;
+    const keys = generateEphemeralKeypair();
+    const streamId = await firstProjectStream(env.app, pid, 10_000);
+    env.app.sendOnStream(streamId, createMessage("push:register", {
+      pushToken: "EVAL_LEAD_PUSH", provider: "fcm", pushPubkey: keys.publicKey.toString("base64"),
+    } as never));
+    env.app.sendOnStream(streamId, createMessage("client:focus-state", { paused: true } as never));
+    await Bun.sleep(500);
+
+    const opened = await leadRequest(env.app, pid, { kind: "open", tool: "claude-code"});
+    expect(JSON.stringify(opened)).toContain("\"ok\":true");
+    // A message can source only one task, so each is planned in its own.
+    expect((await leadRequest(env.app, pid, { kind: "say", text: "Plan alpha" })).ok).toBe(true);
+    await waitLeadState(env.app, (s) => s.tasks.length === 1);
+    expect((await leadRequest(env.app, pid, { kind: "say", text: "Plan beta" })).ok).toBe(true);
+    const drafted = await waitLeadState(env.app, (s) => s.tasks.filter((t: any) => t.state === "draft").length === 2);
+    const alphaId = drafted.tasks.find((t: any) => t.title === "Alpha").id as string;
+    const betaId = drafted.tasks.find((t: any) => t.title === "Beta").id as string;
+    for (const taskId of [alphaId, betaId]) {
+      expect((await leadRequest(env.app, pid, { kind: "start_task", taskId })).ok).toBe(true);
+    }
+
+    // One push per event.
+    await waitCount(2);
+    const first = env.relay.pushDeliveries().map((d) => openSealedPush(d, keys.privateKey));
+    expect(first.map((p) => p.kind)).toEqual(["lead", "lead"]);
+    expect(first.map((p) => p.leadEvent)).toEqual(["needs_you", "needs_you"]);
+    const byTask = new Map(first.map((p) => [p.taskId as string, p]));
+    expect([...byTask.keys()].sort()).toEqual([alphaId, betaId].sort());
+    expect(byTask.get(alphaId)!.title).toBe("Alpha needs you");
+    expect(byTask.get(alphaId)!.body).toBe("Run the alpha migration? Tap to open.");
+    expect(byTask.get(betaId)!.title).toBe("Beta needs you");
+    expect(byTask.get(betaId)!.body).toBe("Run the beta migration? Tap to open.");
+    const leadSessionId = (await waitLeadState(env.app, (s) => s.lead?.sessionId !== undefined)).lead.sessionId;
+    for (const p of first) expect(p.terminalId).toBe(leadSessionId);
+
+    // Quiet while the machine's own app is looking.
+    local = await connectLoopbackOwner(env.abDir, pid);
+    expect((await localLeadRequest(local, { kind: "view", visible: true })).ok).toBe(true);
+    await waitLeadState(env.app, (s) => s.quiet === true);
+    expect((await leadRequest(env.app, pid, { kind: "say", text: "Ask alpha again" })).ok).toBe(true);
+    await waitLeadState(env.app, (s) => s.approvals.some((a: any) => a.command === "bun run seed:alpha"));
+    await Bun.sleep(3_000);
+    expect(env.relay.pushDeliveries()).toHaveLength(2);
+
+    // Released: the next event pushes, and the suppressed one never does.
+    expect((await localLeadRequest(local, { kind: "view", visible: false })).ok).toBe(true);
+    // Releasing a lease pushes no state frame, so quiet is read again by the next event itself.
+    expect((await leadRequest(env.app, pid, { kind: "say", text: "Ask beta again" })).ok).toBe(true);
+    await waitCount(3);
+    const third = openSealedPush(env.relay.pushDeliveries()[2]!, keys.privateKey);
+    expect(third.taskId).toBe(betaId);
+    expect(third.body).toBe("Seed beta? Tap to open.");
+    await Bun.sleep(2_000);
+    expect(env.relay.pushDeliveries()).toHaveLength(3);
+  }, 180_000);
+});

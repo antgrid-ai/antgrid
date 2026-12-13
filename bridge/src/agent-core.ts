@@ -4,6 +4,8 @@ import {
   type LeadGuardContext, type LeadServiceHost, type WorkerPermissionInfo,
 } from "./lead/contracts";
 import { leadEnabled } from "./lead/enabled";
+import { LeadPushPlanner } from "./lead/push";
+import type { ComposedPush } from "./push/compose";
 import { createLeadService, staticLeadToolStatus, type LeadService } from "./lead/service";
 import { leadVerbRefusal } from "./lead/session-guards";
 import { leadInstructions } from "./lead/instructions";
@@ -517,6 +519,9 @@ export interface AgentCore {
 }
 
 export interface BuildAgentCoreOptions {
+  /** Where the Lead's own pushes go. Read at send time, so the planner can
+   *  outlive a relay stream that comes and goes. */
+  leadPushSend?: (composed: ComposedPush, collapseSuffix: string) => void;
   folder: string;
   configPath?: string;
   /**
@@ -990,8 +995,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     scriptedLeadDrivers || installedTools === undefined || installedTools.has(tool);
   // Built before the session manager and closed over it lazily: the manager's
   // start guard asks the service which row is the current lead.
+  // Assigned right after the service exists; the service only calls
+  // `onStoreLoaded` from start(), which runs after that assignment.
+  let leadPlanner: LeadPushPlanner | null = null;
   const lead: LeadService | null = leadEnabled(env)
     ? createLeadService({
+        onStoreLoaded: () => leadPlanner?.seed(),
         projectId: project.id,
         projectPath: project.path,
         abDir,
@@ -1044,6 +1053,15 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         workerLaunchMode: (id) => agentSpec(sessions?.get(id)?.tool ?? "")?.leadWorkerChatMode,
       })
     : null;
+  // Built once with the core, not with a relay stream: a planner that restarted
+  // on every reconnect would re-announce everything already waiting.
+  if (lead) {
+    leadPlanner = new LeadPushPlanner({
+      api: lead,
+      projectLabel: () => agentName,
+      send: (c, suffix) => opts.leadPushSend?.(c, suffix),
+    });
+  }
   const leadStateEmitter = lead
     ? createLeadStateEmitter((w) => sendAb(createMessage("lead:state", w)))
     : null;
@@ -6043,6 +6061,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       if (isShuttingDown) return 0;
       isShuttingDown = true;
       // First, so no outcome of the teardown below (every row about to stop) is read as the lead's.
+      try { leadPlanner?.dispose(); } catch { /* shutdown continues */ }
       lead?.beginShutdown();
 
       // Stops the hub's own setInterval (see `TerminalFrameHub.dispose`) and

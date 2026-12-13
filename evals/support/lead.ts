@@ -1,9 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { createDecipheriv, hkdfSync } from "node:crypto";
+import { deriveSharedSecret } from "../../bridge/src/key-exchange";
 import { createMessage } from "../../bridge/src/protocol";
+import { waitForHostFile } from "../helpers/harness";
+import { LocalTestClient } from "../helpers/local-client";
 import type { RelayClient } from "../helpers/relay-client";
 import { streamSnapshot } from "./stream";
-import { apiPort, busCall, type BusCall } from "./session-bus";
+import { apiPort, busCall, postJson, type BusCall } from "./session-bus";
 
 async function git(cwd: string, args: string[]): Promise<void> {
   const proc = Bun.spawn(["git", ...args], { cwd, stdout: "ignore", stderr: "pipe" });
@@ -148,4 +152,51 @@ export async function loopbackAs(
   });
   const text = await res.text();
   try { return { status: res.status, body: JSON.parse(text) }; } catch { return { status: res.status, body: text }; }
+}
+
+/** Opens a push sealed by the bridge (bridge/src/push/seal.ts) with the registered X25519 private key. */
+export function openSealedPush(delivery: { epk: string; box: string }, privateKey: Buffer): Record<string, unknown> {
+  const epk = Buffer.from(delivery.epk, "base64");
+  const key = Buffer.from(hkdfSync("sha256", deriveSharedSecret(privateKey, epk), epk, "antgrid-push-v1", 32));
+  const raw = Buffer.from(delivery.box, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  decipher.setAuthTag(raw.subarray(raw.length - 16));
+  const opened = Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]).toString("utf8");
+  return JSON.parse(opened) as Record<string, unknown>;
+}
+
+/** A loopback owner over a warm project, as the desktop app connects. */
+export async function connectLoopbackOwner(abDir: string, projectId: string): Promise<LocalTestClient> {
+  const host = await waitForHostFile(abDir, 15_000);
+  const started = await postJson(
+    `http://127.0.0.1:${host.controlPort}/control`,
+    { id: `lead-local-${crypto.randomUUID()}`, type: "project:start", projectId },
+    host.token,
+  ) as { ok?: boolean; connect?: { port: number; token: string } };
+  if (!started.ok || !started.connect) throw new Error(`project:start failed: ${JSON.stringify(started)}`);
+  const client = new LocalTestClient();
+  await client.connect(started.connect);
+  return client;
+}
+
+/** Sends a lead:request from a loopback owner and waits for its lead:result. */
+export function localLeadRequest(
+  client: LocalTestClient,
+  action: Record<string, unknown>,
+  timeoutMs = 15_000,
+): Promise<{ ok: boolean; result?: any; error?: { code: string; message: string } }> {
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      off();
+      reject(new Error(`no lead:result for ${JSON.stringify(action).slice(0, 200)}`));
+    }, timeoutMs);
+    const off = client.on((m: any) => {
+      if (m.type !== "lead:result" || m.requestId !== requestId) return;
+      clearTimeout(timer);
+      off();
+      resolve(m);
+    });
+    client.send(createMessage("lead:request", { requestId, action } as never));
+  });
 }

@@ -4,7 +4,7 @@ import * as agentPayloads from "antgrid-agents/payloads";
 import { z } from "zod";
 import { MemoryRequestRecordSchema, MemoryResultSchema } from "antgrid-memory";
 import { AbConfigSchema } from "./config";
-import { LeadActionSchema, LeadNoticeSchema, LeadStateWireSchema } from "./lead/contracts";
+import { LeadActionSchema, LeadAdvertSummarySchema, LeadNoticeSchema, LeadStateWireSchema } from "./lead/contracts";
 import { KNOWN_TIERS } from "./entitlement";
 import {
   ARTIFACT_CHUNK_B64_MAX,
@@ -681,6 +681,9 @@ const AgentProjectsMessage = BaseMessage.extend({
       // yet or an older bridge, and the app must keep those apart the way
       // `SessionBusRepoKeys.probed` does.
       gitRemote: z.string().nullable().optional(),
+      // The project's Lead at a glance for sidebars; sent only for a warm project
+      // whose bridge has the Lead turned on.
+      lead: LeadAdvertSummarySchema.optional(),
     }),
   ),
   // Machine-level: the remote-access switch's live state, stamped on every

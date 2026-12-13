@@ -13,6 +13,9 @@ const AGENT_KINDS: Record<string, { label: string; symbol: string }> = {
   error: { label: "Agent error", symbol: "⚠️" },
 };
 
+export const LEAD_PUSH_EVENTS = ["needs_you", "stuck", "runaway", "worker_exited", "lead_stopped", "done"] as const;
+export type LeadPushEvent = (typeof LEAD_PUSH_EVENTS)[number];
+
 /** The routing ids ride along with the strings because this is the only
  *  per-message-type switch with Zod-narrowed access to them: a second switch in
  *  the dispatcher would have to re-narrow the union to reach `escalationId` and
@@ -21,9 +24,11 @@ const AGENT_KINDS: Record<string, { label: string; symbol: string }> = {
 export interface ComposedPush {
   title: string;
   body: string;
-  kind: "agent" | "handler";
+  kind: "agent" | "handler" | "lead";
   sourceMessageId: string;
   terminalId?: string;
+  taskId?: string;
+  leadEvent?: LeadPushEvent;
 }
 
 export function composePush(msg: AbMessage): ComposedPush | null {

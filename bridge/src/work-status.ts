@@ -307,6 +307,13 @@ const RANK: Record<WorkStatus, number> = {
   attention: 4, error: 3, working: 2, unread: 1, done: 0,
 };
 
+/** The project-row rollup of any subset of session statuses ("done" when empty). */
+export function rollupWorkStatus(statuses: Iterable<WorkStatus>): WorkStatus {
+  let out: WorkStatus = "done";
+  for (const s of statuses) if (RANK[s] > RANK[out]) out = s;
+  return out;
+}
+
 /** One running session's status.
  *
  *  Precedence: an unanswered request (attention) wins, then the session's own
