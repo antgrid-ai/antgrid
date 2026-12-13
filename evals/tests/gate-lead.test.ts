@@ -108,7 +108,7 @@ async function boot(
   writeFileSync(scriptPath, JSON.stringify(script(sink)));
   const env = await setupTestEnv({
     fixtureName: "basic",
-    env: { ANTGRID_LEAD: "1", ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
+    env: { ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
     prepareProject: prepare,
   });
   cleanups.push(async () => {

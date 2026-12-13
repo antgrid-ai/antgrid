@@ -25,6 +25,20 @@ function fakeLead() {
 }
 
 async function startCore(withLead: boolean) {
+  // The lead is on by default, so the real core reads and writes the Antgrid home directory.
+  const realAbDir = process.env.ANTGRID_DIR;
+  const abDir = mkdtempSync(join(tmpdir(), "antgrid-core-lead-home-"));
+  process.env.ANTGRID_DIR = abDir;
+  cleanup.push(() => {
+    if (realAbDir === undefined) delete process.env.ANTGRID_DIR; else process.env.ANTGRID_DIR = realAbDir;
+    rmSync(abDir, { recursive: true, force: true });
+  });
+  if (!withLead) {
+    // ProjectCore reads the flag from process.env; it has no env seam of its own.
+    const realFlag = process.env.ANTGRID_LEAD;
+    process.env.ANTGRID_LEAD = "0";
+    cleanup.push(() => { if (realFlag === undefined) delete process.env.ANTGRID_LEAD; else process.env.ANTGRID_LEAD = realFlag; });
+  }
   const folder = mkdtempSync(join(tmpdir(), "antgrid-core-lead-"));
   cleanup.push(() => rmSync(folder, { recursive: true, force: true }));
   writeFileSync(join(folder, "antgrid.yaml"), "");

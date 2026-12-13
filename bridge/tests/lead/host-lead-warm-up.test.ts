@@ -54,7 +54,8 @@ function hostWith(env: NodeJS.ProcessEnv): { host: HostServer; opened: string[] 
   return { host, opened };
 }
 
-const ON = { ANTGRID_LEAD: "1" };
+const ON = {};
+const OFF = { ANTGRID_LEAD: "0" };
 const withTask = (taskOver: Record<string, unknown>, workerOver: Record<string, unknown> = {}) => (projectId: string) => {
   const t = task({ id: "t1", goals: [goal()], ...taskOver });
   return store({ projectId, tasks: [t], workers: [worker("t1", workerOver)] });
@@ -85,7 +86,7 @@ test("an unreadable lead file warms nothing and does not throw", async () => {
 });
 
 test("with the lead off nothing is warmed", async () => {
-  const { host, opened } = hostWith({});
+  const { host, opened } = hostWith(OFF);
   catalogProject(host, withTask({}));
   await (host as any).warmLeadProjects();
   expect(opened).toEqual([]);
@@ -110,7 +111,7 @@ function watchScans(host: HostServer): { scans: () => number } {
 }
 
 test("with the lead off no store is read", async () => {
-  const { host } = hostWith({});
+  const { host } = hostWith(OFF);
   catalogProject(host, withTask({}));
   const { scans } = watchScans(host);
   await (host as any).warmLeadProjects();

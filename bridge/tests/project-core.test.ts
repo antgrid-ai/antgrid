@@ -1,4 +1,4 @@
-import { test, expect, afterEach, spyOn } from "bun:test";
+import { test, expect, afterAll, afterEach, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +19,16 @@ let cleanup: Array<() => void | Promise<unknown>> = [];
 // project folder they watch is rm'd — FIFO deleted the folder under a live
 // chokidar watcher, which throws asynchronously between tests.
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) try { await fn(); } catch {} });
+
+// The lead is on by default, so a core started here reads and writes the Antgrid home
+// directory. Pointing it at a scratch one keeps these tests off the developer's real data.
+const realAbDir = process.env.ANTGRID_DIR;
+const scratchAbDir = mkdtempSync(join(tmpdir(), "antgrid-pc-home-"));
+process.env.ANTGRID_DIR = scratchAbDir;
+afterAll(() => {
+  if (realAbDir === undefined) delete process.env.ANTGRID_DIR; else process.env.ANTGRID_DIR = realAbDir;
+  rmSync(scratchAbDir, { recursive: true, force: true });
+});
 
 test("local ProjectCore.start binds a listener and exposes connect info", async () => {
   const folder = mkdtempSync(join(tmpdir(), "antgrid-pc-"));

@@ -83,7 +83,7 @@ describe("gate: step in and return", () => {
     writeFileSync(scriptPath, JSON.stringify(leadScript(sink)));
     env = await setupTestEnv({
       fixtureName: "basic",
-      env: { ANTGRID_LEAD: "1", ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
+      env: { ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
       prepareProject: initDevelopmentRepo,
     });
   }, 120_000);

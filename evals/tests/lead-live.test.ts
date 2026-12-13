@@ -34,7 +34,6 @@ describe.skipIf(!LIVE)("a real lead", () => {
       async () => {
         const env = await setupTestEnv({
           fixtureName: "basic",
-          env: { ANTGRID_LEAD: "1" },
           prepareProject: initDevelopmentRepo,
         });
         const steps: Array<[Step, boolean]> = [];

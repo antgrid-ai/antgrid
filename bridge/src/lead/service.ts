@@ -5,6 +5,8 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { AGENTS } from "antgrid-agents/builtins";
 import { errorName } from "../line-key";
@@ -40,6 +42,7 @@ import {
   type WorkerPermissionInfo,
   type WorkerTurnEndInfo,
 } from "./contracts";
+import { sweepHandlerData } from "./handler-sweep";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
 import { ProofChildren, sweepVerifyCopies, type CommandRunner, type ProofDeps } from "./proof-runner";
 import { createLeadOutbox } from "./outbox";
@@ -167,6 +170,8 @@ export interface LeadServiceDeps {
   proofTimeoutMs?: number;
   gitBash?: () => string | null;
   sleep?: (ms: number) => Promise<void>;
+  /** Test seam for the one-time removal of what the retired Handler left behind. */
+  sweepHandlerData?: typeof sweepHandlerData;
 }
 
 type ResolvedDeps = LeadServiceDeps & {
@@ -747,6 +752,20 @@ export class LeadService implements LeadServiceHost {
     }, every);
     this.timer.unref?.();
     this.drainOutbox();
+    await step("sweepHandlerData", () => this.sweepHandlerLeftovers());
+  }
+
+  /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */
+  private async sweepHandlerLeftovers(): Promise<void> {
+    if (this.disposed || this.store.unreadable || this.store.state().sweptHandlerDataAt !== undefined) return;
+    // A linked worktree's `.git` is a file, so existence rather than directory-ness.
+    const repoPath = existsSync(join(this.deps.projectPath, ".git")) ? this.deps.projectPath : undefined;
+    const r = await (this.deps.sweepHandlerData ?? sweepHandlerData)(this.deps.abDir, this.projectId, repoPath, this.ctx.git);
+    if (r.failed !== 0) return;
+    const at = this.nowMs;
+    await this.mutate((d) => {
+      d.sweptHandlerDataAt = at;
+    });
   }
 
   /** Waits out the start-up pass, and gives a store that failed to read only

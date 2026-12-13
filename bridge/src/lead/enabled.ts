@@ -1,4 +1,4 @@
-/** The Lead ships off until it is complete; ANTGRID_LEAD=1 turns it on for development and evals. */
+// On by default; ANTGRID_LEAD=0 turns the Lead off on this computer without a rebuild.
 export function leadEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env.ANTGRID_LEAD === "1";
+  return env.ANTGRID_LEAD !== "0";
 }

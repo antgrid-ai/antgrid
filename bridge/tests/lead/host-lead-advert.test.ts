@@ -67,12 +67,19 @@ test("a cold project sends no lead field", async () => {
 });
 
 test("a project with the lead off sends no lead field", async () => {
-  const id = await openTemp();
-  await enableRemote();
-  expect((host as any).cores.get(id).core.core.lead ?? null).toBeNull();
-  const entry = host.buildProjectsAdvertisement().find((p) => p.projectId === id)!;
-  expect("lead" in entry).toBe(false);
-  expect("lead" in host.list().find((p) => p.projectId === id)!).toBe(false);
+  // A core reads the flag from process.env when it is built; the host passes no env of its own.
+  const realFlag = process.env.ANTGRID_LEAD;
+  process.env.ANTGRID_LEAD = "0";
+  try {
+    const id = await openTemp();
+    await enableRemote();
+    expect((host as any).cores.get(id).core.core.lead ?? null).toBeNull();
+    const entry = host.buildProjectsAdvertisement().find((p) => p.projectId === id)!;
+    expect("lead" in entry).toBe(false);
+    expect("lead" in host.list().find((p) => p.projectId === id)!).toBe(false);
+  } finally {
+    if (realFlag === undefined) delete process.env.ANTGRID_LEAD; else process.env.ANTGRID_LEAD = realFlag;
+  }
 });
 
 test("the advert schema accepts the lead field", async () => {
