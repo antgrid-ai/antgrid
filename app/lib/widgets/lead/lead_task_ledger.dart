@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/material.dart' show SelectionArea;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,6 +11,7 @@ import '../../models/lead_state.dart';
 import '../../providers/agent_catalog.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
+import 'lead_selectable.dart';
 
 enum LeadLedgerSection { proof, safeguards }
 
@@ -167,7 +167,7 @@ class _ProofSection extends ConsumerWidget {
         final e = evidence.last;
         children
           ..add(Text(g.title, style: _body(t)))
-          ..add(SelectionArea(child: Text('\$ ${e.command}', style: _mono(t))))
+          ..add(LeadSelectable(child: Text('\$ ${e.command}', style: _mono(t))))
           ..addAll([
             if (e.summary != null && e.summary!.isNotEmpty)
               Text(e.summary!, style: _body(t, color: c.textSecondary)),
@@ -450,7 +450,8 @@ class _EvidenceSheet extends ConsumerWidget {
           ? const SizedBox.shrink()
           : Text(kLeadCouldNotReach, style: _body(t, color: c.textSecondary));
     } else {
-      body = SelectionArea(
+      body = LeadSelectable(
+        inModal: true,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,

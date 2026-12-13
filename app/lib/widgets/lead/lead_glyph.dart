@@ -42,7 +42,13 @@ class LeadGlyph extends StatelessWidget {
 
     final Widget mark = switch (state) {
       LeadTaskState.working || LeadTaskState.unknown => dot(c.supportInfo),
-      LeadTaskState.needsYou => dot(c.supportWarning),
+      // A different shape from the working dot, not just a different colour:
+      // yellow on a light surface is under 3:1, and this is the state the
+      // user most needs to spot.
+      LeadTaskState.needsYou => CarbonStatusIcon(
+        CarbonStatusKind.warning,
+        size: d * 1.6,
+      ),
       LeadTaskState.done => CarbonIcon(
         CarbonIcons.checkmarkFilled,
         color: c.supportSuccess,

@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/services.dart' show TextCapitalization, TextInputAction;
+import 'package:flutter/services.dart'
+    show LogicalKeyboardKey, TextCapitalization, TextInputAction;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -62,8 +63,51 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   bool _doneOpen = false;
   bool _closeScheduled = false;
 
+  final FocusNode _panelFocus = FocusNode(
+    debugLabel: 'lead task panel',
+    skipTraversal: true,
+  );
+  final FocusNode _renameFocus = FocusNode();
+  bool _renameHadFocus = false;
+  FocusNode? _returnFocus;
+
+  @override
+  void initState() {
+    super.initState();
+    _renameFocus.addListener(_onRenameFocus);
+    if (widget.sheet) return;
+    // A keyboard user opened this from a card or chip in the other pane, so
+    // focus moves in, and goes back to where it came from on close.
+    _returnFocus = FocusManager.instance.primaryFocus;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _panelFocus.requestFocus();
+    });
+  }
+
+  void _onRenameFocus() {
+    if (_renameFocus.hasFocus) {
+      _renameHadFocus = true;
+    } else if (_renameHadFocus && _renaming) {
+      _cancelRename();
+    }
+  }
+
+  void _cancelRename() {
+    _renameHadFocus = false;
+    if (mounted) setState(() => _renaming = false);
+  }
+
   @override
   void dispose() {
+    final back = _returnFocus;
+    if (back != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (back.context != null && back.canRequestFocus) back.requestFocus();
+      });
+    }
+    _renameFocus.removeListener(_onRenameFocus);
+    _renameFocus.dispose();
+    _panelFocus.dispose();
     _add.dispose();
     _rename.dispose();
     super.dispose();
@@ -79,6 +123,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
 
   Future<void> _submitRename(LeadTaskModel task) async {
     final title = _rename.text.trim();
+    _renameHadFocus = false;
     setState(() => _renaming = false);
     if (title.isEmpty || title == task.title) return;
     await LeadActions.of(context, ref).renameTask(task.id, title);
@@ -144,7 +189,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   Widget build(BuildContext context) {
     final state = ref.watch(focusedLeadStateProvider);
     final task = state?.taskById(widget.taskId);
-    if (state == null || task == null) {
+    // A reconnect briefly yields no state at all; closing then would drop the
+    // panel under a user who is reading or typing in it.
+    if (state == null) {
+      return const Center(
+        child: CarbonLoading(size: CarbonLoadingSize.small),
+      );
+    }
+    if (task == null) {
       _scheduleClose();
       return const SizedBox.shrink();
     }
@@ -174,6 +226,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       finished: finished,
       renaming: _renaming,
       renameController: _rename,
+      renameFocus: _renameFocus,
+      onCancelRename: _cancelRename,
       phone: phone,
       onSubmitRename: () => unawaited(_submitRename(task)),
       onStartRename: () {
@@ -506,7 +560,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           LeadTaskLedger(task: task),
           if (done) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
-            Row(
+            Wrap(
+              spacing: CarbonSpacing.spacing03,
+              runSpacing: CarbonSpacing.spacing03,
               children: [
                 KeyedSubtree(
                   key: _reopenKey,
@@ -518,7 +574,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                         : () => _reopenMenu(task),
                   ),
                 ),
-                const SizedBox(width: CarbonSpacing.spacing03),
                 CarbonButton(
                   label: kLeadCloseTask,
                   kind: CarbonButtonKind.primary,
@@ -544,7 +599,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         ],
       ),
     );
-    return phone ? ColoredBox(color: c.layer01, child: panel) : panel;
+    if (phone) return ColoredBox(color: c.layer01, child: panel);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): widget.onClose,
+      },
+      child: Focus(focusNode: _panelFocus, child: panel),
+    );
   }
 
   static List<String> _branchNames(Object? raw) => switch (raw) {
@@ -656,6 +717,8 @@ class _TopBar extends StatelessWidget {
     required this.finished,
     required this.renaming,
     required this.renameController,
+    required this.renameFocus,
+    required this.onCancelRename,
     required this.phone,
     required this.onSubmitRename,
     required this.onStartRename,
@@ -671,6 +734,8 @@ class _TopBar extends StatelessWidget {
   final bool finished;
   final bool renaming;
   final TextEditingController renameController;
+  final FocusNode renameFocus;
+  final VoidCallback onCancelRename;
   final bool phone;
   final VoidCallback onSubmitRename;
   final VoidCallback onStartRename;
@@ -706,12 +771,19 @@ class _TopBar extends StatelessWidget {
         children: [
           Expanded(
             child: renaming
-                ? CarbonTextInput(
-                    controller: renameController,
-                    semanticLabel: kLeadRename,
-                    autofocus: true,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => onSubmitRename(),
+                ? CallbackShortcuts(
+                    bindings: {
+                      const SingleActivator(LogicalKeyboardKey.escape):
+                          onCancelRename,
+                    },
+                    child: CarbonTextInput(
+                      controller: renameController,
+                      focusNode: renameFocus,
+                      semanticLabel: kLeadRename,
+                      autofocus: true,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => onSubmitRename(),
+                    ),
                   )
                 : Text(
                     task.title,

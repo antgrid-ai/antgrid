@@ -205,14 +205,26 @@ class _CardTile extends ConsumerWidget {
                           maxLines: 1,
                           style: _mono(t),
                         ),
-                        for (final a in task.areas) ...[
-                          const SizedBox(width: CarbonSpacing.spacing02),
-                          CarbonTag(
-                            label: a,
-                            size: CarbonTagSize.small,
-                            color: CarbonTagColor.gray,
+                        if (!t.isTouch && task.areas.isNotEmpty)
+                          Flexible(
+                            child: Padding(
+                              padding: const EdgeInsets.only(
+                                left: CarbonSpacing.spacing02,
+                              ),
+                              child: Wrap(
+                                spacing: CarbonSpacing.spacing02,
+                                runSpacing: CarbonSpacing.spacing02,
+                                children: [
+                                  for (final a in task.areas)
+                                    CarbonTag(
+                                      label: a,
+                                      size: CarbonTagSize.small,
+                                      color: CarbonTagColor.gray,
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -227,6 +239,15 @@ class _CardTile extends ConsumerWidget {
                 ],
               ],
             ),
+            if (t.isTouch && task.areas.isNotEmpty) ...[
+              const SizedBox(height: CarbonSpacing.spacing02),
+              Text(
+                task.areas.join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _body(t, color: c.textSecondary),
+              ),
+            ],
             const SizedBox(height: CarbonSpacing.spacing02),
             Text(
               status,
@@ -481,21 +502,25 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                   ),
                 ],
                 const SizedBox(height: CarbonSpacing.spacing04),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    CarbonButton(
-                      label: kLeadReview,
-                      kind: CarbonButtonKind.secondary,
-                      onPressed: () => widget.onOpenTask(task.id),
-                    ),
-                    const SizedBox(width: CarbonSpacing.spacing03),
-                    CarbonButton(
-                      label: kLeadCloseTask,
-                      kind: CarbonButtonKind.primary,
-                      onPressed: _closing ? null : () => unawaited(_close()),
-                    ),
-                  ],
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: CarbonSpacing.spacing03,
+                    runSpacing: CarbonSpacing.spacing03,
+                    children: [
+                      CarbonButton(
+                        label: kLeadReview,
+                        kind: CarbonButtonKind.secondary,
+                        onPressed: () => widget.onOpenTask(task.id),
+                      ),
+                      CarbonButton(
+                        label: kLeadCloseTask,
+                        kind: CarbonButtonKind.primary,
+                        onPressed: _closing ? null : () => unawaited(_close()),
+                      ),
+                    ],
+                  ),
                 ),
                 if (preview != null) ...[
                   const SizedBox(height: CarbonSpacing.spacing03),

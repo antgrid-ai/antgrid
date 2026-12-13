@@ -195,6 +195,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   // Row widgets, reused across rebuilds. A State field the row builder starts
   // reading must be folded into [_rowVariant] or the memo renders it stale.
   final _rowWidgets = TranscriptRowWidgetMemo();
+  // Keeps the list and composer mounted when an extra adds or drops a wrapper
+  // around the column (a feature's first state arriving, or a layout change).
+  final _columnKey = GlobalKey(debugLabel: 'transcript column');
   List<TranscriptRow>? _cachedRows;
   // What the extras made of [_cachedRows]; the memo is trimmed when it changes.
   List<TranscriptRow>? _lastShown;
@@ -506,11 +509,14 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           child: _wrapColumn(
             extras,
             Column(
+            key: _columnKey,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (extras?.top case final top?) top,
+              // Both slots always exist, so the list keeps its position among
+              // the children when an extra appears or goes.
+              extras?.top ?? const SizedBox.shrink(),
               Expanded(child: body),
-              if (extras?.beforeComposer case final before?) before,
+              extras?.beforeComposer ?? const SizedBox.shrink(),
               BackgroundTasksStrip(
                 tasks: effectiveState.backgroundTasks?.tasks ?? const [],
                 onStop: (task) =>

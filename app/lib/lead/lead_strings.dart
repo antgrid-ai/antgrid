@@ -89,6 +89,10 @@ const String kLeadConfirmIntro =
 const String kLeadConfirmGoalsHeading =
     'What you asked for · the task is done when each goal has proof';
 const String kLeadAddGoal = '+ Add a goal';
+const String kLeadAddGoalAria = 'Add a goal';
+
+/// "Edit goal {i}" for the inline goal field's accessible name.
+String leadEditGoalAria(int i) => 'Edit goal $i';
 const String kLeadAllowedCommandsHeading =
     'Commands allowed without asking · from your words';
 const String kLeadConfirmReplyHint = 'Or reply to change anything';
@@ -158,10 +162,15 @@ String leadChipQueued(String short) => '$short Queued';
 String leadChipDone(String short) => '$short Done';
 String leadChipNeedsYouTitle(String task) => '$task · needs you';
 
-/// Collapsed strip label. The phone's arrow points up because its strip opens
-/// upward.
-String leadStripCollapsed(int n, int needsYou, {required bool phone}) {
-  final arrow = phone ? '▴' : '▸';
+/// Collapsed strip label. The arrow points where the list goes: down from the
+/// phone's top strip, right-then-down on desktop.
+String leadStripCollapsed(
+  int n,
+  int needsYou, {
+  required bool phone,
+  bool open = false,
+}) {
+  final arrow = phone ? (open ? '▴' : '▾') : (open ? '▾' : '▸');
   if (needsYou == 0) return '$n tasks $arrow';
   final verb = needsYou == 1 ? 'needs' : 'need';
   return '$n tasks · $needsYou $verb you $arrow';

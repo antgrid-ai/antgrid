@@ -35,6 +35,18 @@ class LeadWrongTaskLink extends ConsumerWidget {
           if (leadTaskActive(t) && t.id != currentTaskId) t,
       ]..sort((a, b) => a.order.compareTo(b.order));
 
+  /// The bridge only rebinds; a draft whose one message just left would be
+  /// left on screen with a live Start, so it is discarded here.
+  Future<void> _moveTo(LeadActions actions, String taskId) async {
+    final outcome = await actions.rebindMessage(userMessageId, taskId);
+    final draftId = currentTaskId;
+    if (outcome is! LeadOk || !isNewTaskDraft || draftId == null) return;
+    final stillUsed = state.userMessages.any(
+      (m) => m.id != userMessageId && m.taskId == draftId,
+    );
+    if (!stillUsed) await actions.discardDraft(draftId);
+  }
+
   void _open(BuildContext context, WidgetRef ref, List<LeadTaskModel> targets) {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached) return;
@@ -47,8 +59,7 @@ class LeadWrongTaskLink extends ConsumerWidget {
         for (final t in targets)
           CarbonMenuItem(
             label: leadPickerRow(t.title, leadStateWord(t.state)),
-            onPressed: () =>
-                unawaited(actions.rebindMessage(userMessageId, t.id)),
+            onPressed: () => unawaited(_moveTo(actions, t.id)),
           ),
         if (!isNewTaskDraft)
           CarbonMenuItem(

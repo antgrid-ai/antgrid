@@ -119,7 +119,7 @@ void main() {
   ) async {
     await pump(tester, fourActive(), phone: true, width: 390);
 
-    const header = '5 tasks · 1 needs you ▴';
+    const header = '5 tasks · 1 needs you ▾';
     expect(find.text(header), findsOneWidget);
     expect(
       tester.getSize(find.byType(CarbonLink)).height,

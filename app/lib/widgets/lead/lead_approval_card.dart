@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
-import 'package:flutter/material.dart' show SelectionArea;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,6 +10,7 @@ import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../services/app_settings_service.dart';
 import '../../util/relative_time.dart';
+import 'lead_selectable.dart';
 
 /// The surface every pinned Lead card sits on.
 class LeadCardTile extends StatelessWidget {
@@ -199,7 +199,7 @@ class LeadApprovalCard extends ConsumerWidget {
               Text(kLeadFirstApprovalLine, style: secondary),
             ],
             const SizedBox(height: CarbonSpacing.spacing03),
-            SelectionArea(
+            LeadSelectable(
               child: DecoratedBox(
                 decoration: BoxDecoration(color: c.layer02),
                 child: Padding(

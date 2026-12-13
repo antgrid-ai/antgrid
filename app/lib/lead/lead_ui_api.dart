@@ -9,6 +9,7 @@ import '../models/session_target.dart';
 import '../models/workspace_view.dart';
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
+import '../project/project_session_registry.dart' show projectSessionProvider;
 import '../providers/agent_transport.dart';
 import '../providers/lead.dart';
 import '../providers/open_target_session.dart';
@@ -485,32 +486,31 @@ class LeadViewLease extends ConsumerStatefulWidget {
 class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
     with WidgetsBindingObserver {
   LeadService? _service;
+  bool _resumed = true;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _set(true);
   }
 
-  void _set(bool visible) {
-    if (!visible) {
-      _service?.setViewVisible(false);
-      return;
-    }
-    final service = focusedServiceOrNull(ref.container, (s) => s.leadService);
+  /// Holds the lease on [service] while [visible]; moving to another service
+  /// (a session replaced under a steady focus) releases the old one first.
+  void _apply(LeadService? service, {required bool visible}) {
     if (!identical(service, _service)) _service?.setViewVisible(false);
     _service = service;
-    service?.setViewVisible(true);
+    service?.setViewVisible(visible);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     switch (state) {
       case AppLifecycleState.resumed:
-        _set(true);
+        _resumed = true;
+        setState(() {});
       case AppLifecycleState.paused || AppLifecycleState.hidden:
-        _set(false);
+        _resumed = false;
+        _service?.setViewVisible(false);
       case AppLifecycleState.inactive || AppLifecycleState.detached:
         break;
     }
@@ -526,7 +526,22 @@ class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    // Watched rather than looked up once: the focused session can still be
+    // resolving at mount, or be replaced by a host restart, and the chat must
+    // hold the lease on whichever service is current. A chat that is mounted
+    // but not on screen (the phone's other page) holds none.
+    final id = ref.watch(selectedRegistrationIdProvider);
+    final service = id == null
+        ? null
+        : ref.watch(projectSessionProvider(id)).value?.leadService;
+    final shown = ref.watch(agentSurfaceVisibleProvider);
+    final visible = _resumed && shown;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _apply(service, visible: visible);
+    });
+    return widget.child;
+  }
 }
 
 /// Whether the layout is the phone's.

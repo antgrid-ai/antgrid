@@ -101,10 +101,13 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       children: [
         _header(
           t,
-          leadStripCollapsed(total, needsYou, phone: true),
+          leadStripCollapsed(total, needsYou, phone: true, open: _listOpen),
         ),
         if (_listOpen)
-          for (final task in [...active, ...finished]) _listRow(context, task),
+          _capped(context, [
+            for (final task in [...active, ...finished])
+              _listRow(context, task),
+          ]),
       ],
     );
   }
@@ -123,16 +126,22 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         _chipsWidth(context, active, finished) > width;
 
     if (collapse) {
-      var label = leadStripCollapsed(total, needsYou, phone: false);
-      if (_listOpen) label = label.replaceFirst(RegExp('▸\$'), '▾');
+      final label = leadStripCollapsed(
+        total,
+        needsYou,
+        phone: false,
+        open: _listOpen,
+      );
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _header(t, label),
           if (_listOpen)
-            for (final task in [...active, ...finished])
-              _listRow(context, task),
+            _capped(context, [
+              for (final task in [...active, ...finished])
+                _listRow(context, task),
+            ]),
         ],
       );
     }
@@ -159,10 +168,36 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
           ),
         ),
         if (_doneOpen)
-          for (final task in finished) _doneRow(context, task),
+          _capped(context, [
+            for (final task in finished) _doneRow(context, task),
+          ]),
       ],
     );
   }
+
+  /// A long task list scrolls inside a share of the space that is really
+  /// there, so it cannot push the transcript and composer out of the column.
+  Widget _capped(BuildContext context, List<Widget> rows) {
+    final mq = MediaQuery.of(context);
+    final room = mq.size.height - mq.viewInsets.bottom;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: room * 0.4),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: rows,
+        ),
+      ),
+    );
+  }
+
+  Color? _fill(CarbonThemeData t, CarbonInteractionState s, Color? rest) =>
+      s.pressed
+      ? t.colors.layerActive01
+      : s.hovered
+      ? t.colors.layerHover01
+      : rest;
 
   static const double _gap = CarbonSpacing.spacing03;
   static const double _padX = CarbonSpacing.spacing04;
@@ -271,15 +306,16 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
   }
 
   Widget _surface(CarbonThemeData t, CarbonInteractionState s, Widget child) =>
-      ConstrainedBox(
-        constraints: BoxConstraints(minHeight: t.controlHeight),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: s.hovered ? t.colors.layerHover01 : t.colors.layer01,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: _padX),
-            child: Center(widthFactor: 1, child: child),
+      CarbonFocusRing(
+        visible: s.focusVisible,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: t.controlHeight),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: _fill(t, s, t.colors.layer01)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _padX),
+              child: Center(widthFactor: 1, child: child),
+            ),
           ),
         ),
       );
@@ -311,33 +347,34 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     return CarbonInteraction(
       label: '${task.title}, $right',
       onPressed: () => widget.onOpenTask(task.id),
-      builder: (context, s, _) => ConstrainedBox(
-        constraints: BoxConstraints(minHeight: t.controlHeight),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: s.hovered ? t.colors.layerHover01 : null,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: _padX),
-            child: Row(
-              children: [
-                LeadGlyph(state: task.state),
-                const SizedBox(width: _gap),
-                Expanded(
-                  child: Text(
-                    task.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: style,
+      builder: (context, s, _) => CarbonFocusRing(
+        visible: s.focusVisible,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: t.controlHeight),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: _fill(t, s, null)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _padX),
+              child: Row(
+                children: [
+                  LeadGlyph(state: task.state),
+                  const SizedBox(width: _gap),
+                  Expanded(
+                    child: Text(
+                      task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: style,
+                    ),
                   ),
-                ),
-                const SizedBox(width: _gap),
-                Text(
-                  right,
-                  maxLines: 1,
-                  style: style.copyWith(color: t.colors.textSecondary),
-                ),
-              ],
+                  const SizedBox(width: _gap),
+                  Text(
+                    right,
+                    maxLines: 1,
+                    style: style.copyWith(color: t.colors.textSecondary),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -359,21 +396,22 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     return CarbonInteraction(
       label: label,
       onPressed: () => widget.onOpenTask(task.id),
-      builder: (context, s, _) => ConstrainedBox(
-        constraints: BoxConstraints(minHeight: t.controlHeight),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: s.hovered ? t.colors.layerHover01 : null,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: _padX),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _chipStyle(t).copyWith(color: t.colors.textSecondary),
+      builder: (context, s, _) => CarbonFocusRing(
+        visible: s.focusVisible,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: t.controlHeight),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: _fill(t, s, null)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _padX),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: _chipStyle(t).copyWith(color: t.colors.textSecondary),
+                ),
               ),
             ),
           ),

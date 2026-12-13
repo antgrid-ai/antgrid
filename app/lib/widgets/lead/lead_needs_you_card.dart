@@ -506,13 +506,16 @@ class LeadPinnedStack extends ConsumerWidget {
       cards.add(e.build(first));
     }
 
+    // A share of what is left above the on-screen keyboard: a hint typed into
+    // a stuck card would otherwise squeeze the transcript list to nothing.
+    final room =
+        MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
     return Semantics(
       container: true,
       label: kLeadNeedsYouPinnedAria,
       child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(context).height * 0.5,
-        ),
+        constraints: BoxConstraints(maxHeight: room * 0.4),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
