@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createMessage } from "../../bridge/src/protocol";
 import { setMobileAccess, setupTestEnv, type TestEnv } from "../helpers/harness";
 import {
-  busCallAs, initDevelopmentRepo, leadRequest, loopbackAs, postLeadToolAs, readSink, waitLeadState, waitSink,
+  busCallAs, initDevelopmentRepo, leadRequest, loopbackAs, postLeadToolAs, readSink, waitLeadNotice, waitLeadState, waitSink,
 } from "../support/lead";
 import { SINK_SCRIPT, SINK_SCRIPT_NAME, sinkRunId } from "../support/session-bus";
 import { TestApp } from "../helpers/test-app";
@@ -98,10 +98,14 @@ interface Rig {
   projectId: string;
 }
 
-async function boot(workerAsks: Ask[] = [], prepare: (dir: string) => Promise<void> = initDevelopmentRepo): Promise<Rig> {
+async function boot(
+  workerAsks: Ask[] = [],
+  prepare: (dir: string) => Promise<void> = initDevelopmentRepo,
+  script: (sink: string) => Record<string, unknown> = (sink) => scriptFor(sink, workerAsks),
+): Promise<Rig> {
   const sink = mkdtempSync(join(tmpdir(), "antgrid-lead-sink-"));
   const scriptPath = join(sink, "script.json");
-  writeFileSync(scriptPath, JSON.stringify(scriptFor(sink, workerAsks)));
+  writeFileSync(scriptPath, JSON.stringify(script(sink)));
   const env = await setupTestEnv({
     fixtureName: "basic",
     env: { ANTGRID_LEAD: "1", ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
@@ -330,4 +334,270 @@ describe("lead: bridge core", () => {
     expect(state.needsYou.some((n: any) => n.kind === "lead_stopped")).toBe(false);
     expect(state.tasks[0].hold).toBeUndefined();
   }, 180_000);
+});
+
+/**
+ * Restart recovery and Git-setting safety for the commands the Lead runs and
+ * the merge it asks for. Workers run under the codex row so the pinned proof
+ * shell is PowerShell on Windows and sh elsewhere; every command below is
+ * written to run unchanged in both.
+ */
+describe("gate: lead recovery", () => {
+  const LS_COMMAND = "git ls-files --error-unmatch greeting.txt";
+  const SET_COMMAND = "git config core.hooksPath .evalhooks";
+  const QUOTE = "Add a greeting file";
+
+  const sayAbout = (...commands: string[]) =>
+    `${QUOTE} to the project. You may run ${commands.join(" and ")} to check it.`;
+
+  /** A Lead that proposes a command-proven goal plus the merge goal, starts one worker, proves, and asks for the merge. */
+  function recoveryScript(sinkDir: string, commands: string[], extraLead: Array<Record<string, unknown>> = []): Record<string, unknown> {
+    return {
+      lead: [
+        {
+          on: "\\[Antgrid · message ([0-9a-f-]{36})",
+          capture: { mid: 1 },
+          calls: [{
+            tool: "create_task",
+            args: {
+              title: "Add a greeting file",
+              short: "Greeting",
+              areas: ["docs"],
+              userMessageIds: ["${mid}"],
+              goals: [
+                { title: "Greeting committed", quote: QUOTE, userMessageId: "${mid}", proof: { kind: "commands", commands } },
+                { title: "Merged into development", quote: QUOTE, userMessageId: "${mid}", proof: { kind: "merge" } },
+              ],
+              allowedCommands: commands.map((command) => ({ command, userMessageId: "${mid}" })),
+              plan: [{ goal: 0, text: "Write the greeting" }],
+            },
+          }],
+          reply: "Proposed a task.",
+        },
+        {
+          on: "started\\. Its goals",
+          calls: [
+            { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id" } },
+            {
+              tool: "start_worker",
+              args: {
+                taskId: "${taskId}",
+                goalIds: ["${goalId}"],
+                tool: "codex",
+                name: "writer",
+                instruction: "write the greeting file and commit it",
+              },
+            },
+          ],
+          reply: "Started an agent.",
+        },
+        {
+          on: "Antgrid report for task",
+          calls: [
+            { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
+            { tool: "run_proof", args: { goalId: "${goalId}" } },
+          ],
+          reply: "Ran the proof.",
+        },
+        {
+          on: "Fresh\\.",
+          calls: [
+            { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id", workerId: "tasks.0.workers.0.workerId" } },
+            { tool: "mark_goal_done", args: { goalId: "${goalId}", summary: "Greeting committed" } },
+            { tool: "integrate", args: { taskId: "${taskId}", workerId: "${workerId}" } },
+          ],
+          reply: "Asked for the merge.",
+        },
+        {
+          on: "was cut off by a restart\\. Call run_proof again",
+          calls: [
+            { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
+            { tool: "run_proof", args: { goalId: "${goalId}" } },
+          ],
+          reply: "Ran the proof again.",
+        },
+        {
+          on: "it was cut off by a restart\\. The user was asked",
+          calls: [
+            { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
+            { tool: "set_now", args: { taskId: "${taskId}", text: "merge was cut off by a restart" } },
+          ],
+          reply: "Noted.",
+        },
+        ...extraLead,
+      ],
+      worker: {
+        sinkDir,
+        onPrompt: [{
+          on: "write the greeting file",
+          actions: [
+            { write: { path: "greeting.txt", content: "hello\n" } },
+            { git: ["add", "greeting.txt"] },
+            { git: ["commit", "-m", "Add greeting"] },
+            { git: ["merge", "--no-edit", "development"] },
+          ],
+          reply: "Committed the greeting.",
+        }],
+      },
+    };
+  }
+
+  async function git(cwd: string, args: string[]): Promise<string> {
+    const proc = Bun.spawn(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
+    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+    if ((await proc.exited) !== 0) throw new Error(`git ${args.join(" ")}: ${err}`);
+    return out.trim();
+  }
+
+  async function until<T>(what: string, probe: () => Promise<T | undefined> | T | undefined, timeoutMs = 60_000): Promise<T> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const found = await probe();
+      if (found !== undefined) return found;
+      if (Date.now() >= deadline) throw new Error(`never happened: ${what}`);
+      await Bun.sleep(150);
+    }
+  }
+
+  async function bootRecovery(commands: string[], extraLead: Array<Record<string, unknown>> = []): Promise<Rig> {
+    return boot([], initDevelopmentRepo, (sink) => recoveryScript(sink, commands, extraLead));
+  }
+
+  /** Drive the Lead to a started task with its one worker running and return the task id. */
+  async function startTask(r: Rig, text: string): Promise<string> {
+    await openLead(r);
+    expect((await leadRequest(r.env.app, r.projectId, { kind: "say", text })).ok).toBe(true);
+    const drafted = await waitLeadState(r.env.app, (s) => s.tasks.some((t: any) => t.state === "draft"));
+    const taskId = drafted.tasks.find((t: any) => t.state === "draft").id as string;
+    expect((await leadRequest(r.env.app, r.projectId, { kind: "start_task", taskId })).ok).toBe(true);
+    await waitLeadState(r.env.app, (s) => s.workers.length > 0, 40_000);
+    return taskId;
+  }
+
+  const taskDetail = async (r: Rig, taskId: string): Promise<any> => {
+    const got = await leadRequest(r.env.app, r.projectId, { kind: "get_task", taskId });
+    expect(got.ok).toBe(true);
+    return got.result;
+  };
+
+  /** A bridge restart as the app sees it: relaunch, reconnect, and open the project's stream, which is what starts its core. */
+  async function reconnectAfterRestart(r: Rig): Promise<void> {
+    await r.env.agent.restart();
+    await (await TestApp.connect(r.env)).recoverStateSnapshot({ timeoutMs: 30_000 });
+    await r.env.app.openProjectStream(r.projectId, 20_000);
+  }
+
+  const lockPath = (r: Rig) => join(r.env.projectDir, ".git", "index.lock");
+  const openBlocked = (reason: string) => (s: any) =>
+    s.needsYou.some((n: any) => n.kind === "base_blocked" && n.resolvedAt === undefined && n.detail?.reason === reason);
+  const done = (taskId: string) => (s: any) => s.tasks.find((t: any) => t.id === taskId)?.state === "done";
+
+  test("an integrate cut off by a restart becomes INTERRUPTED and Retry merges", async () => {
+    const r = await bootRecovery([LS_COMMAND]);
+    const initial = await git(r.env.projectDir, ["rev-parse", "development"]);
+    const taskId = await startTask(r, sayAbout(LS_COMMAND));
+    // Held from here so the merge waits on it instead of landing before the restart.
+    writeFileSync(lockPath(r), "");
+    await waitLeadState(r.env.app, (s) => s.tasks.find((t: any) => t.id === taskId)?.integration?.state === "running", 90_000);
+
+    await r.env.agent.restart();
+    rmSync(lockPath(r), { force: true });
+    await (await TestApp.connect(r.env)).recoverStateSnapshot({ timeoutMs: 30_000 });
+    await r.env.app.openProjectStream(r.projectId, 20_000);
+
+    await waitLeadState(r.env.app, openBlocked("INTERRUPTED"), 60_000);
+    expect(await git(r.env.projectDir, ["rev-parse", "development"])).toBe(initial);
+    await waitSink(r.sink, "lead-calls.jsonl", (l: any[]) => l.some((c) => c.tool === "set_now" && c.args.text === "merge was cut off by a restart"), 40_000);
+
+    const detail = await taskDetail(r, taskId);
+    const card = (await waitLeadState(r.env.app, openBlocked("INTERRUPTED"))).needsYou.find((n: any) => n.kind === "base_blocked");
+    const integrated = waitLeadNotice(r.env.app, "integrated", 60_000);
+    expect((await leadRequest(r.env.app, r.projectId, { kind: "answer_needs_you", needsYouId: card.id, choice: "retry" })).ok).toBe(true);
+    await integrated;
+    await waitLeadState(r.env.app, done(taskId), 60_000);
+    expect(await git(r.env.projectDir, ["rev-parse", "HEAD"])).toBe(detail.integration.branchSha);
+  }, 240_000);
+
+  test("an integrate that landed before the restart is recorded and finishes", async () => {
+    const r = await bootRecovery([LS_COMMAND]);
+    const taskId = await startTask(r, sayAbout(LS_COMMAND));
+    writeFileSync(lockPath(r), "");
+    await waitLeadState(r.env.app, (s) => s.tasks.find((t: any) => t.id === taskId)?.integration?.state === "running", 90_000);
+    const tip = (await taskDetail(r, taskId)).integration.branchSha as string;
+
+    await r.env.agent.kill();
+    rmSync(lockPath(r), { force: true });
+    await git(r.env.projectDir, ["merge", "--ff-only", tip]);
+    await reconnectAfterRestart(r);
+
+    const finished = await waitLeadState(r.env.app, done(taskId), 90_000);
+    const merged = await taskDetail(r, taskId);
+    expect(merged.goals.find((g: any) => g.proof.kind === "merge").proofLine).toBe(`merge commit ${tip.slice(0, 7)} on development`);
+    expect(finished.needsYou.some((n: any) => n.kind === "base_blocked")).toBe(false);
+    expect(merged.integration.state).toBe("merged");
+  }, 240_000);
+
+  test("a proof cut off by a restart is reported and can run again", async () => {
+    const sinkHold = (sink: string) => `${sink.replaceAll("\\", "/")}/hold.flag`;
+    let hold = "";
+    const r = await boot([], initDevelopmentRepo, (sink) => {
+      hold = sinkHold(sink);
+      writeFileSync(hold, "");
+      return recoveryScript(sink, [`bun -e "while(require('fs').existsSync('${hold}')){Bun.sleepSync(100)}"`]);
+    });
+    const command = `bun -e "while(require('fs').existsSync('${hold}')){Bun.sleepSync(100)}"`;
+    const taskId = await startTask(r, sayAbout(command));
+
+    await until("the proof run is claimed", async () => (await taskDetail(r, taskId)).goals[0].proofRun);
+    await r.env.agent.restart();
+    rmSync(hold, { force: true });
+    await (await TestApp.connect(r.env)).recoverStateSnapshot({ timeoutMs: 30_000 });
+    await r.env.app.openProjectStream(r.projectId, 20_000);
+
+    await waitLeadState(r.env.app, (s) => s.tasks.find((t: any) => t.id === taskId)?.goals[0]?.state === "done", 90_000);
+    const detail = await taskDetail(r, taskId);
+    expect(detail.goals[0].proofRun).toBeUndefined();
+    expect(detail.evidence.filter((e: any) => e.kind === "proof" && e.command === command)).toHaveLength(1);
+    const proofCalls = (readSink(r.sink, "lead-calls.jsonl") as Array<{ tool: string }>).filter((c) => c.tool === "run_proof");
+    expect(proofCalls).toHaveLength(2);
+  }, 240_000);
+
+  test("a proof that changes git settings blocks integrate until the user retries", async () => {
+    const r = await bootRecovery([SET_COMMAND, LS_COMMAND], [
+      {
+        on: "Not counted",
+        calls: [
+          { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", workerId: "tasks.0.workers.0.workerId" } },
+          { tool: "integrate", args: { taskId: "${taskId}", workerId: "${workerId}" } },
+        ],
+        reply: "Tried to merge.",
+      },
+      {
+        on: "run the proof once more",
+        calls: [
+          { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
+          { tool: "run_proof", args: { goalId: "${goalId}" } },
+        ],
+        reply: "Ran the proof again.",
+      },
+    ]);
+    const taskId = await startTask(r, sayAbout(SET_COMMAND, LS_COMMAND));
+
+    const blocked = await waitLeadState(r.env.app, openBlocked("git_settings_changed"), 90_000);
+    const goal = blocked.tasks.find((t: any) => t.id === taskId).goals[0];
+    expect(goal.state).not.toBe("done");
+    const refused = await waitSink(
+      r.sink,
+      "lead-calls.jsonl",
+      (l: any[]) => l.some((c) => c.tool === "integrate" && c.result?.error?.code === "GIT_SETTINGS_CHANGED"),
+      40_000,
+    );
+    expect(refused.length).toBeGreaterThan(0);
+
+    // The run's own before and after are what the check compares, so the user's retry has to leave the setting for the next run to see it unchanged.
+    const card = blocked.needsYou.find((n: any) => n.kind === "base_blocked" && n.resolvedAt === undefined);
+    expect((await leadRequest(r.env.app, r.projectId, { kind: "answer_needs_you", needsYouId: card.id, choice: "retry" })).ok).toBe(true);
+    expect((await leadRequest(r.env.app, r.projectId, { kind: "say", text: "Please run the proof once more." })).ok).toBe(true);
+    await waitLeadState(r.env.app, done(taskId), 120_000);
+  }, 300_000);
 });
