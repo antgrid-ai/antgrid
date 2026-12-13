@@ -14,7 +14,7 @@ import {
   REPLY_MARKER,
   apiPort,
   awaitDeliveryLines,
-  busCall,
+  busCallFor,
   countMarkers,
   hookDoneMarker,
   hookTriggerData,
@@ -68,7 +68,7 @@ async function awaitAddressable(bridge: LocalBridge, terminalId: string): Promis
   const deadline = Date.now() + 30_000;
   let last: BusCall | undefined;
   for (;;) {
-    last = await busCall(bridge.abDir, "sessions", { terminalId });
+    last = await busCallFor(bridge, "sessions", { terminalId });
     if (last.status === 200) return last;
     // Named rather than merely timed out: every reason the directory can refuse
     // is a different bug, and a bare timeout points at none of them.
@@ -143,12 +143,12 @@ test("a notification reaches a sibling session on a bridge with no relay identit
     // prove nothing about the missing-link refusal this block exists to pin. (That
     // precedence has its own case in `api-server-session-bus.test.ts`.)
     await setMobileAccess(bridge.abDir, true);
-    const noLink = await busCall(bridge.abDir, "notify", { terminalId: sender, body: offMachine });
+    const noLink = await busCallFor(bridge, "notify", { terminalId: sender, body: offMachine });
     expect(noLink.status).toBe(503);
     expect(noLink.body.code).toBe("PEER_UNREACHABLE");
     await setMobileAccess(bridge.abDir, false);
 
-    const posted = await busCall(bridge.abDir, "notify", {
+    const posted = await busCallFor(bridge, "notify", {
       terminalId: sender,
       body: { to: localTarget(bridge, target), summary: "the parser rewrite is on branch x", text: "look at lexer.ts" },
     });
@@ -163,7 +163,7 @@ test("a notification reaches a sibling session on a bridge with no relay identit
     expect(typeof threadId).toBe("string");
     expect(threadId.length).toBeGreaterThan(0);
 
-    const history = await busCall(bridge.abDir, "thread", { terminalId: target, query: { threadId } });
+    const history = await busCallFor(bridge, "thread", { terminalId: target, query: { threadId } });
     expect(history.status).toBe(200);
     expect(history.body.entries).toHaveLength(1);
     expect(history.body.entries[0].peer.sessionId).toBe(sender);
@@ -173,7 +173,7 @@ test("a notification reaches a sibling session on a bridge with no relay identit
     // store write, and a build that let it fall through to the relay transport
     // would leave it held and stamp nothing here.
     const entry = await untilAsync(async () => {
-      const view = await busCall(bridge.abDir, "thread", { terminalId: sender, query: { threadId } });
+      const view = await busCallFor(bridge, "thread", { terminalId: sender, query: { threadId } });
       const out = (view.body.entries ?? []).find((e: { direction: string }) => e.direction === "out");
       return out?.deliveredAt === undefined ? undefined : out;
     }, 15_000, "the delivery receipt on the sender's own thread entry");
@@ -199,7 +199,7 @@ test("a notify waits for the target's next turn boundary and arrives there exact
     // with `session:start`'s own bookkeeping.
     await fireHook(bridge, target, "claude", "user-prompt");
 
-    const notified = await busCall(bridge.abDir, "notify", {
+    const notified = await busCallFor(bridge, "notify", {
       terminalId: sender,
       body: { to: localTarget(bridge, target), summary: "the migration is blocked on your schema", text: "which column wins?" },
     });
@@ -263,10 +263,10 @@ test("a notify to a stopped same-machine session wakes it and the line arrives o
     // already-running one the test above covers.
     await awaitAddressable(bridge, sender);
 
-    const before = await busCall(bridge.abDir, "sessions", { terminalId: sender });
+    const before = await busCallFor(bridge, "sessions", { terminalId: sender });
     expect(before.body.sessions.find((s: { sessionId: string }) => s.sessionId === target)?.activity).toBe("stopped");
 
-    const notified = await busCall(bridge.abDir, "notify", {
+    const notified = await busCallFor(bridge, "notify", {
       terminalId: sender,
       body: { to: localTarget(bridge, target), summary: "wake up", text: "ping" },
     });
@@ -292,7 +292,7 @@ test("a notify to a stopped same-machine session wakes it and the line arrives o
       "the submitted notify to be retired by the turn it opened",
     );
 
-    const after = await busCall(bridge.abDir, "sessions", { terminalId: sender });
+    const after = await busCallFor(bridge, "sessions", { terminalId: sender });
     expect(after.body.sessions.find((s: { sessionId: string }) => s.sessionId === target)?.activity).not.toBe("stopped");
   } finally {
     await bridge.teardown();
@@ -309,7 +309,7 @@ test("a reply answers on the thread it was given and reaches the opener at its o
     await awaitAddressable(bridge, asker);
 
     const question = "which lock owns the queue";
-    const posted = await busCall(bridge.abDir, "notify", {
+    const posted = await busCallFor(bridge, "notify", {
       terminalId: asker,
       body: { to: localTarget(bridge, answerer), summary: question, text: "see queue.ts" },
     });
@@ -319,12 +319,12 @@ test("a reply answers on the thread it was given and reaches the opener at its o
     // The id the answerer replies on is the one it was HANDED, never one it
     // spelled: the id is bridge-owned, and a reply is the verb that
     // needs no address at all because the thread already records one.
-    const history = await busCall(bridge.abDir, "thread", { terminalId: answerer, query: { threadId } });
+    const history = await busCallFor(bridge, "thread", { terminalId: answerer, query: { threadId } });
     expect(history.body.threadId).toBe(threadId);
 
     await fireHook(bridge, asker, "claude", "user-prompt");
 
-    const replied = await busCall(bridge.abDir, "notify", {
+    const replied = await busCallFor(bridge, "notify", {
       terminalId: answerer,
       body: { threadId, summary: "the writer lock does", text: "queue.ts holds it for the whole drain" },
     });
@@ -360,7 +360,7 @@ test("a reply answers on the thread it was given and reaches the opener at its o
     // was resolved to the wrong thread would arrive naming nothing.
     expect(sinkText(bridge.sinkPath)).toContain(question);
 
-    const view = await busCall(bridge.abDir, "thread", { terminalId: asker, query: { threadId } });
+    const view = await busCallFor(bridge, "thread", { terminalId: asker, query: { threadId } });
     expect(view.status).toBe(200);
     const answer = view.body.entries.find((e: { direction: string }) => e.direction === "in");
     expect(answer).toBeDefined();
@@ -385,14 +385,14 @@ test("the notify budget refuses through the real route and survives a restart", 
     // The rolling-hour ceiling. Each of these opens its own thread, which is
     // progress — so what refuses below is the notify ceiling and never the halt.
     for (let i = 0; i < MAX_NOTIFIES_PER_PAIR_HOUR; i++) {
-      const sent = await busCall(bridge.abDir, "notify", {
+      const sent = await busCallFor(bridge, "notify", {
         terminalId: sender,
         body: { to: localTarget(bridge, rateTarget), summary: `urgent ${i}`, text: `body ${i}` },
       });
       expect(sent.status).toBe(200);
       expect(sent.body.ok).toBe(true);
     }
-    const rateLimited = await busCall(bridge.abDir, "notify", {
+    const rateLimited = await busCallFor(bridge, "notify", {
       terminalId: sender,
       body: { to: localTarget(bridge, rateTarget), summary: "urgent again", text: "body again" },
     });
@@ -402,7 +402,7 @@ test("the notify budget refuses through the real route and survives a restart", 
     expect(rateLimited.body.error).toContain("rolling-hour");
     await bridge.restart();
     const afterRestart = await untilAsync(async () => {
-      const answer = await busCall(bridge.abDir, "notify", {
+      const answer = await busCallFor(bridge, "notify", {
         terminalId: sender,
         body: { to: localTarget(bridge, rateTarget), summary: "still limited", text: "after restart" },
       });

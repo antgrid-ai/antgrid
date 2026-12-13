@@ -1,9 +1,59 @@
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
 import type { StructuredDriver } from "antgrid-agents/contracts";
-import type { AbMessage } from "../protocol";
+import { createMessage, type AbMessage } from "../protocol";
+import { runGit } from "../git-spawn";
+import { postLeadTool } from "../mcp/lead-profile";
+import { pathBelow } from "../worktrees/path-guard";
+import { isSingleLineCommand } from "./command-match";
 
-/** The scripted drivers load only under the eval flag, so a shipped bridge never runs one. */
+/**
+ * These drivers stand in for real agents so the gate eval can exercise every
+ * Lead path through the real route, store and gate without a model. They load
+ * only under the eval flag, so a shipped bridge never runs one.
+ */
 export function evalLeadScriptPath(env: Record<string, string | undefined> = process.env): string | undefined {
   return env.ANTGRID_EVAL_TEST === "1" ? env.ANTGRID_TEST_LEAD_SCRIPT : undefined;
+}
+
+export const LeadEvalScriptSchema = z.object({
+  lead: z.array(z.object({
+    /** A regex over the injected text. */
+    on: z.string(),
+    capture: z.record(z.string(), z.number()).optional(),
+    calls: z.array(z.object({
+      tool: z.string(),
+      args: z.unknown(),
+      save: z.record(z.string(), z.string()).optional(),
+    })),
+    reply: z.string().default("OK."),
+    once: z.boolean().default(true),
+  }).strict()),
+  worker: z.object({
+    sinkDir: z.string(),
+    onPrompt: z.array(z.object({
+      on: z.string(),
+      actions: z.array(z.union([
+        z.object({ write: z.object({ path: z.string(), content: z.string() }) }).strict(),
+        z.object({ git: z.array(z.string()) }).strict(),
+        z.object({
+          ask: z.object({
+            command: z.string(),
+            exact: z.boolean().optional(),
+            offerAlways: z.boolean().default(true),
+          }),
+        }).strict(),
+      ])),
+      reply: z.string(),
+    }).strict()),
+  }).strict(),
+}).strict();
+
+export type LeadEvalScript = z.infer<typeof LeadEvalScriptSchema>;
+
+export function loadLeadEvalScript(path: string): LeadEvalScript {
+  return LeadEvalScriptSchema.parse(JSON.parse(readFileSync(path, "utf8")));
 }
 
 /** What agent-core knows about the row that the driver cannot derive from its id. */
@@ -11,11 +61,274 @@ export type ScriptedDriverRole =
   | { kind: "lead"; augment: () => { args: string[]; env: Record<string, string> } }
   | { kind: "worker"; checkoutPath: string };
 
+type Send = (m: AbMessage) => void;
+
+/** Turn boundaries and an assistant message, shaped like a real driver's so status tracking and the lead tap see a genuine turn. */
+function emitTurn(send: Send, sessionId: string, turnId: string, text: string): void {
+  send(createMessage("agent:turn-start", { sessionId, turnId }));
+  const itemId = `${turnId}-reply`;
+  send(createMessage("agent:item-added", {
+    sessionId, turnId, itemId,
+    item: { itemId, kind: "message", role: "assistant", text },
+  }));
+  send(createMessage("agent:turn-end", { sessionId, turnId, stopReason: "end_turn" }));
+}
+
+/** Shared no-op surface; a scripted driver has no model, config or transcript. */
+abstract class ScriptedBase implements StructuredDriver {
+  protected turn = 0;
+  private readonly frames: AbMessage[] = [];
+  private readonly forward: Send;
+  protected constructor(protected readonly sessionId: string, send: Send) {
+    this.forward = send;
+  }
+
+  /** Every frame goes through here so the transcript a report is read from matches what was sent. */
+  protected readonly send: Send = (m) => {
+    this.frames.push(m);
+    this.forward(m);
+  };
+
+  async getTranscriptSnapshot(): Promise<Awaited<ReturnType<NonNullable<StructuredDriver["getTranscriptSnapshot"]>>>> {
+    return this.frames.filter((m) => m.type === "agent:item-added") as never;
+  }
+
+  async start(): Promise<void> {}
+  abstract prompt(text: string): Promise<void>;
+  async cancel(): Promise<boolean> { return false; }
+  setConfig(): void {}
+  resolvePermission(_permissionId: string, _optionId: string): void {}
+  resolveQuestion(): void {}
+  dispose(): void {}
+  protected nextTurnId(): string { return `scripted-${this.sessionId}-${++this.turn}`; }
+}
+
+function substitute(value: unknown, vars: Record<string, string>): unknown {
+  if (typeof value === "string") return value.replace(/\$\{(\w+)\}/g, (whole, name: string) => vars[name] ?? whole);
+  if (Array.isArray(value)) return value.map((v) => substitute(v, vars));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, substitute(v, vars)]));
+  }
+  return value;
+}
+
+function pickPath(root: unknown, path: string): unknown {
+  let cur: unknown = root;
+  for (const part of path.split(".")) {
+    if (cur === null || typeof cur !== "object") return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+export class ScriptedLeadDriver extends ScriptedBase {
+  private readonly fired = new Set<number>();
+  private env: Record<string, string> | null = null;
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(
+    sessionId: string,
+    send: Send,
+    private readonly script: LeadEvalScript,
+    private readonly augment: () => { args: string[]; env: Record<string, string> },
+  ) {
+    super(sessionId, send);
+  }
+
+  /** The secret is minted per spawn, so it is read at start the way a real driver reads its augment. */
+  override async start(): Promise<void> {
+    this.env = this.augment().env;
+    // An eval calls the tool route as this run, and as a previous one after a restart, so each start's credentials are kept.
+    const sink = join(this.sinkDir(), "lead-env.jsonl");
+    mkdirSync(dirname(sink), { recursive: true });
+    appendFileSync(sink, `${JSON.stringify({
+      terminalId: this.env.ANTGRID_TERMINAL_ID,
+      port: this.env.ANTGRID_API_PORT,
+      secret: this.env.ANTGRID_LEAD_SECRET,
+    })}\n`);
+  }
+
+  prompt(text: string): Promise<void> {
+    // Prompts run one at a time: a rule's saved variables must be in place before the next prompt reads them.
+    const run = this.queue.then(() => this.handle(text));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async handle(text: string): Promise<void> {
+    const turnId = this.nextTurnId();
+    const index = this.script.lead.findIndex(
+      (rule, i) => !(rule.once && this.fired.has(i)) && new RegExp(rule.on).test(text),
+    );
+    if (index < 0) {
+      emitTurn(this.send, this.sessionId, turnId, "OK.");
+      return;
+    }
+    const rule = this.script.lead[index]!;
+    this.fired.add(index);
+    const vars: Record<string, string> = {};
+    if (rule.capture) {
+      const match = new RegExp(rule.on).exec(text);
+      for (const [name, group] of Object.entries(rule.capture)) {
+        const value = match?.[group];
+        if (value !== undefined) vars[name] = value;
+      }
+    }
+    const env = this.env ?? this.augment().env;
+    const sink = join(this.sinkDir(), "lead-calls.jsonl");
+    mkdirSync(dirname(sink), { recursive: true });
+    for (const call of rule.calls) {
+      const args = substitute(call.args, vars);
+      const result = await postLeadTool(env, call.tool, args);
+      appendFileSync(sink, `${JSON.stringify({ tool: call.tool, args, result })}\n`);
+      for (const [name, path] of Object.entries(call.save ?? {})) {
+        const saved = pickPath(result.ok ? result.result : undefined, path);
+        if (saved !== undefined) vars[name] = typeof saved === "string" ? saved : JSON.stringify(saved);
+      }
+    }
+    emitTurn(this.send, this.sessionId, turnId, rule.reply);
+  }
+
+  private sinkDir(): string {
+    return this.script.worker.sinkDir;
+  }
+}
+
+interface PendingAsk {
+  command: string;
+  options: Map<string, "allow_once" | "allow_always" | "reject">;
+  settle: (optionId: string | null) => void;
+}
+
+export class ScriptedWorkerDriver extends ScriptedBase {
+  private readonly pending = new Map<string, PendingAsk>();
+  private asks = 0;
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(
+    sessionId: string,
+    send: Send,
+    private readonly script: LeadEvalScript,
+    private readonly checkoutPath: string,
+  ) {
+    super(sessionId, send);
+  }
+
+  prompt(text: string): Promise<void> {
+    const run = this.queue.then(() => this.handle(text));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private file(suffix: string): string {
+    const dir = this.script.worker.sinkDir;
+    mkdirSync(dir, { recursive: true });
+    return join(dir, `worker-${this.sessionId}${suffix}`);
+  }
+
+  private async handle(text: string): Promise<void> {
+    // Logged before acting so an eval can read what the worker was told even when its script fails.
+    appendFileSync(this.file(".log"), `${text}\n---\n`);
+    const turnId = this.nextTurnId();
+    this.send(createMessage("agent:turn-start", { sessionId: this.sessionId, turnId }));
+    const rule = this.script.worker.onPrompt.find((r) => new RegExp(r.on).test(text));
+    let reply = "OK.";
+    if (rule) {
+      reply = rule.reply;
+      for (const action of rule.actions) await this.act(action);
+    }
+    const itemId = `${turnId}-reply`;
+    this.send(createMessage("agent:item-added", {
+      sessionId: this.sessionId, turnId, itemId,
+      item: { itemId, kind: "message", role: "assistant", text: reply },
+    }));
+    this.send(createMessage("agent:turn-end", { sessionId: this.sessionId, turnId, stopReason: "end_turn" }));
+  }
+
+  private async act(action: LeadEvalScript["worker"]["onPrompt"][number]["actions"][number]): Promise<void> {
+    if ("write" in action) {
+      const target = resolve(this.checkoutPath, action.write.path);
+      if (!pathBelow(this.checkoutPath, target)) throw new Error(`scripted write escapes the checkout: ${action.write.path}`);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, action.write.content);
+    } else if ("git" in action) {
+      const run = await runGit(this.checkoutPath, action.git);
+      if (run.exitCode !== 0) throw new Error(`scripted git ${action.git.join(" ")} failed: ${run.stderr}`);
+    } else {
+      await this.ask(action.ask);
+    }
+  }
+
+  private async ask(ask: { command: string; exact?: boolean; offerAlways: boolean }): Promise<void> {
+    const permissionId = `scripted-perm-${this.sessionId}-${++this.asks}`;
+    const options = [
+      { optionId: "allow_once", label: "Allow once", kind: "allow_once" as const },
+      { optionId: "reject", label: "Reject", kind: "reject" as const },
+      ...(ask.offerAlways ? [{ optionId: "allow_always", label: "Always allow", kind: "allow_always" as const }] : []),
+    ];
+    const record = (optionKind: string) =>
+      appendFileSync(this.file("-permissions.jsonl"), `${JSON.stringify({ command: ask.command, optionKind })}\n`);
+    record("pending");
+    const answered = new Promise<string | null>((settle) => {
+      this.pending.set(permissionId, {
+        command: ask.command,
+        options: new Map(options.map((o) => [o.optionId, o.kind])),
+        settle,
+      });
+    });
+    this.send(createMessage("agent:permission-request", {
+      sessionId: this.sessionId,
+      permissionId,
+      title: `Run ${ask.command}`,
+      command: ask.command,
+      commandExact: ask.exact ?? isSingleLineCommand(ask.command),
+      options,
+    }));
+    const optionId = await answered;
+    if (optionId !== null) {
+      const kind = options.find((o) => o.optionId === optionId)?.kind ?? "reject";
+      record(kind);
+    }
+  }
+
+  override resolvePermission(permissionId: string, optionId: string): void {
+    const ask = this.pending.get(permissionId);
+    if (!ask) return;
+    this.pending.delete(permissionId);
+    ask.settle(optionId);
+  }
+
+  /** A retraction ends the wait without an answer, as a real agent's withdrawn request does. */
+  retract(permissionId: string): void {
+    const ask = this.pending.get(permissionId);
+    if (!ask) return;
+    this.pending.delete(permissionId);
+    ask.settle(null);
+  }
+
+  override async cancel(): Promise<boolean> {
+    const open = this.pending.size > 0;
+    for (const id of [...this.pending.keys()]) {
+      this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, permissionId: id }));
+      this.retract(id);
+    }
+    return open;
+  }
+
+  override dispose(): void {
+    for (const id of [...this.pending.keys()]) this.retract(id);
+  }
+}
+
 export function scriptedLeadDriverFor(
-  _sessionId: string,
-  _send: (m: AbMessage) => void,
-  _scriptPath: string | undefined,
-  _role: ScriptedDriverRole | undefined,
+  sessionId: string,
+  send: Send,
+  scriptPath: string | undefined,
+  role: ScriptedDriverRole | undefined,
 ): StructuredDriver | undefined {
-  return undefined;
+  if (!scriptPath || !role) return undefined;
+  const script = loadLeadEvalScript(scriptPath);
+  return role.kind === "lead"
+    ? new ScriptedLeadDriver(sessionId, send, script, role.augment)
+    : new ScriptedWorkerDriver(sessionId, send, script, role.checkoutPath);
 }
