@@ -10,7 +10,6 @@ import 'dart:typed_data';
 import 'package:antgrid/providers/demo_mode.dart';
 import 'package:antgrid/providers/new_session_action.dart';
 import 'package:antgrid/providers/new_session_attachments.dart';
-import 'package:antgrid/providers/session_opening_prompt.dart';
 import 'package:antgrid/providers/session_start_hold.dart';
 import 'package:antgrid/services/upload_service.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
@@ -675,8 +674,6 @@ void main() {
         h.service.prompts.single,
         'fix\n\nAttached file: /staged/a.png\nAttached file: /staged/b.png',
       );
-      // The remembered goal is what the user typed, not the path block.
-      expect(h.container.read(sessionOpeningPromptsProvider)['s-new'], 'fix');
       expect(h.container.read(newSessionAttachmentsProvider), isEmpty);
     });
 

@@ -330,11 +330,6 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     // isn't focused is served from the persisted cache, which carries no setup
     // state at all.
     final setup = ref.watch(sessionSetupProvider(session.id));
-    final handlerPending = watchSessionHandlerPending(
-      ref,
-      widget.entryId,
-      session.id,
-    );
     final lacksMemory = watchSessionStartedWithoutMemory(
       ref,
       widget.entryId,
@@ -356,7 +351,6 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       sharedWorkspace: session.sharedWorkspace,
       deleting: deleting,
       extras: [
-        if (handlerPending > 0) 'Handler waiting on $handlerPending',
         if (lacksMemory) 'started without Memory',
         ?leadTag,
         if (widget.projectName != null) widget.projectName!,
@@ -411,10 +405,6 @@ class _SessionRowState extends ConsumerState<SessionRow> {
             CarbonSessionIsolationBadge(session: session, setup: setup),
             CarbonSessionApprovalBadge(session: session),
             CarbonSessionSharedWorkspaceBadge(session: session),
-            CarbonSessionHandlerBadge(
-              entryId: widget.entryId,
-              sessionId: session.id,
-            ),
             CarbonSessionMemoryRestartBadge(
               entryId: widget.entryId,
               session: session,

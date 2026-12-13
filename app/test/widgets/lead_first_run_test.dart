@@ -89,9 +89,6 @@ AgentDescriptor _tool(
   tool: tool,
   label: label,
   chatCapable: true,
-  judgeCapable: false,
-  handlerTerminal: false,
-  handlerChat: false,
   leadCapable: lead,
   leadUnavailable: why,
 );

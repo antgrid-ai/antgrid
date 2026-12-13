@@ -16,9 +16,6 @@ AgentDescriptor _tool(String id, {bool? leadCapable}) => AgentDescriptor(
   tool: id,
   label: id,
   chatCapable: true,
-  judgeCapable: false,
-  handlerTerminal: false,
-  handlerChat: false,
   leadCapable: leadCapable,
 );
 

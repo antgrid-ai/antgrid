@@ -25,18 +25,6 @@ class AgentDescriptor {
   /// The agent has a chat driver, so a session of it can run in chat mode.
   final bool chatCapable;
 
-  /// The agent can be driven headlessly as a Handler judge.
-  final bool judgeCapable;
-
-  /// Whether an armed Handler can OBSERVE this agent's terminal sessions —
-  /// its installed integration posts `/handler-event`. "Unsupported" and
-  /// "armed but quiet" are different facts, and this is the only thing that
-  /// separates them.
-  final bool handlerTerminal;
-
-  /// The same question for chat sessions, where any chat driver qualifies.
-  final bool handlerChat;
-
   /// Whether this agent can run as a project's Lead. Null means the bridge
   /// predates the Lead; a bridge with the Lead turned off sends false.
   final bool? leadCapable;
@@ -56,9 +44,6 @@ class AgentDescriptor {
     required this.label,
     this.installUrl,
     required this.chatCapable,
-    required this.judgeCapable,
-    required this.handlerTerminal,
-    required this.handlerChat,
     this.terminalApprovalPolicies = const ['default'],
     this.chatApprovalPolicies = const ['default'],
     this.approvalPolicyRisk,
@@ -66,26 +51,21 @@ class AgentDescriptor {
     this.leadUnavailable,
   });
 
-  /// Null for a malformed entry. A partial descriptor is dropped rather than
-  /// defaulted: a missing field would otherwise become a confident `false`,
-  /// which is the exact failure the descriptor exists to remove.
+  /// Null for a malformed entry. A partial descriptor (no `tool`, `label` or
+  /// `chatCapable`) is dropped rather than defaulted: a missing field would
+  /// otherwise become a confident `false`, which is the exact failure the
+  /// descriptor exists to remove. Keys an older bridge still sends for removed
+  /// capabilities are ignored.
   static AgentDescriptor? fromJson(Map<String, dynamic> json) {
     final tool = json['tool'];
     final label = json['label'];
     final chatCapable = json['chatCapable'];
-    final judgeCapable = json['judgeCapable'];
-    final handler = json['handler'];
     if (tool is! String ||
         tool.isEmpty ||
         label is! String ||
-        chatCapable is! bool ||
-        judgeCapable is! bool ||
-        handler is! Map) {
+        chatCapable is! bool) {
       return null;
     }
-    final terminal = handler['terminal'];
-    final chat = handler['chat'];
-    if (terminal is! bool || chat is! bool) return null;
     final policies = json['approvalPolicies'];
     final terminalPolicies = policies is Map && policies['terminal'] is List
         ? (policies['terminal'] as List).whereType<String>().toList()
@@ -100,9 +80,6 @@ class AgentDescriptor {
           ? json['installUrl'] as String
           : null,
       chatCapable: chatCapable,
-      judgeCapable: judgeCapable,
-      handlerTerminal: terminal,
-      handlerChat: chat,
       terminalApprovalPolicies: terminalPolicies,
       chatApprovalPolicies: chatPolicies,
       approvalPolicyRisk: json['approvalPolicyRisk'] as String?,
@@ -128,9 +105,6 @@ class AgentDescriptor {
           label: label,
           installUrl: installUrl,
           chatCapable: chatCapable,
-          judgeCapable: judgeCapable,
-          handlerTerminal: handlerTerminal,
-          handlerChat: handlerChat,
           terminalApprovalPolicies: terminalApprovalPolicies,
           chatApprovalPolicies: chatApprovalPolicies,
           approvalPolicyRisk: approvalPolicyRisk,
@@ -143,8 +117,6 @@ class AgentDescriptor {
     'label': label,
     if (installUrl != null) 'installUrl': installUrl,
     'chatCapable': chatCapable,
-    'judgeCapable': judgeCapable,
-    'handler': {'terminal': handlerTerminal, 'chat': handlerChat},
     'approvalPolicies': {
       'terminal': terminalApprovalPolicies,
       'chat': chatApprovalPolicies,
@@ -164,9 +136,6 @@ class AgentDescriptor {
       other.label == label &&
       other.installUrl == installUrl &&
       other.chatCapable == chatCapable &&
-      other.judgeCapable == judgeCapable &&
-      other.handlerTerminal == handlerTerminal &&
-      other.handlerChat == handlerChat &&
       _listEquals(other.terminalApprovalPolicies, terminalApprovalPolicies) &&
       _listEquals(other.chatApprovalPolicies, chatApprovalPolicies) &&
       other.approvalPolicyRisk == approvalPolicyRisk &&
@@ -179,9 +148,6 @@ class AgentDescriptor {
     label,
     installUrl,
     chatCapable,
-    judgeCapable,
-    handlerTerminal,
-    handlerChat,
     Object.hashAll(terminalApprovalPolicies),
     Object.hashAll(chatApprovalPolicies),
     approvalPolicyRisk,

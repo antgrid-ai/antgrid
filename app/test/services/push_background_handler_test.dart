@@ -489,19 +489,11 @@ void main() {
       expect(pushShouldAlert(push(), now, null), isTrue);
     });
 
-    test('an on-time escalation rings inside the gap', () {
+    test('a handler-kind push no longer bypasses the alert cooldown', () {
       final last = now.subtract(const Duration(seconds: 1));
       expect(
         pushShouldAlert(push(sentAt: now, kind: 'handler'), now, last),
-        isTrue,
-      );
-    });
-
-    test('handler push still always alerts', () {
-      final last = now.subtract(const Duration(seconds: 1));
-      expect(
-        pushShouldAlert(push(sentAt: now, kind: 'handler'), now, last),
-        isTrue,
+        isFalse,
       );
     });
 
@@ -539,7 +531,7 @@ void main() {
       );
     });
 
-    test('a late escalation is silent', () {
+    test('a late push is silent', () {
       final sent = now.subtract(const Duration(hours: 1));
       expect(
         pushShouldAlert(push(sentAt: sent, kind: 'handler'), now, null),
@@ -663,29 +655,15 @@ void main() {
       expect(otherMachine.tag, isNot(base.tag));
     });
 
-    test('an escalation never shares a slot with its session', () {
-      // The session keeps pushing after it escalates; a shared tag would let
-      // the next agent push replace the question the user has to answer.
-      final escalation = notificationSlotOf(
+    test('a handler-kind push from an older bridge is slotted like an agent push', () {
+      final handler = notificationSlotOf(
         push(terminalId: 'sess-7', kind: 'handler', sourceMessageId: 'esc-1'),
       )!;
-      final later = notificationSlotOf(
+      final agent = notificationSlotOf(
         push(terminalId: 'sess-7', kind: 'agent', sourceMessageId: 'msg-2'),
       )!;
-      final another = notificationSlotOf(
-        push(terminalId: 'sess-7', kind: 'handler', sourceMessageId: 'esc-2'),
-      )!;
-      expect(escalation.tag, isNot(later.tag));
-      expect(
-        notificationIdForTag(escalation.tag),
-        isNot(notificationIdForTag(later.tag)),
-      );
-      expect(escalation.tag, isNot(another.tag));
-      expect(escalation.groupKey, later.groupKey);
-      expect(
-        notificationSlotOf(push(terminalId: 'sess-7', kind: 'handler'))!.tag,
-        isNot(later.tag),
-      );
+      expect(handler.tag, agent.tag);
+      expect(handler.groupKey, agent.groupKey);
     });
 
     test('no slot without both machineUuid and projectId', () {

@@ -2,12 +2,10 @@ import 'package:antgrid/lead/lead_capability.dart';
 import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Map<String, dynamic> _wire(String tool, {Object? leadCapable, bool handler = true}) => {
+Map<String, dynamic> _wire(String tool, {Object? leadCapable}) => {
   'tool': tool,
   'label': tool,
   'chatCapable': true,
-  'judgeCapable': true,
-  if (handler) 'handler': {'terminal': true, 'chat': true},
   'approvalPolicies': {
     'terminal': ['default'],
     'chat': ['default'],
@@ -66,12 +64,5 @@ void main() {
       'leadUnavailable': 'whatever',
     })!;
     expect(other.leadUnavailable, isNull);
-  });
-
-  test('a descriptor with leadCapable still needs judgeCapable and handler', () {
-    expect(
-      AgentDescriptor.fromJson(_wire('a', leadCapable: true, handler: false)),
-      isNull,
-    );
   });
 }

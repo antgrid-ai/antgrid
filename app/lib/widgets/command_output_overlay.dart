@@ -16,9 +16,19 @@ import '../util/detached.dart';
 import 'carbon_code_style.dart';
 import 'carbon_selection_menu.dart';
 import 'carbon_send_to_agent_button.dart';
-import 'handler/handler_layout.dart';
 import 'send_capture_to_agent.dart';
 import 'send_to_agent_comment.dart';
+
+/// Height of the collapsed command bar: the platform's minimum touch target plus
+/// the strip's own vertical padding. Resolved from the platform density rather
+/// than from [CarbonTheme] because it is read outside the Carbon scope.
+double _collapsedHeight(BuildContext context) =>
+    CarbonThemeData.forBrightness(
+      Brightness.light,
+      density: AbCarbonScope.platformDensity,
+      touchTarget: AbCarbonScope.touchTarget,
+    ).minTarget +
+    CarbonSpacing.spacing02 * 2;
 
 /// What "Send to Agent" hands over. A trimmed run says so up front: the dropped
 /// head is often where a failing build printed its first error, and an agent
@@ -30,10 +40,8 @@ String commandOutputForAgent(CommandOutput output) =>
 /// The running/last project command, pinned to the bottom of the terminal
 /// Stack.
 ///
-/// It shares that edge with `HandlerEscalationOverlay`, which is opaque and
-/// full-width too; which of the two paints over the other is decided at their
-/// mount in `AgentPanel`, and this one is on top because it is the only one of
-/// the two the user can dismiss.
+/// Opaque and full-width, so it paints over whatever else sits on that edge;
+/// the mount in `AgentPanel` decides the stacking order.
 class CommandOutputOverlay extends ConsumerStatefulWidget {
   const CommandOutputOverlay({super.key});
 
@@ -226,10 +234,9 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
     if (current == null) return const SizedBox.shrink();
 
     final agentTab = ref.watch(agentTerminalProvider);
-    // Read here, outside the scope, from the same formula as the escalation
-    // strip, so a collapsed command bar and a collapsed question stack to one
-    // height.
-    final collapsedHeight = handlerEscalationCollapsedHeight(context);
+    // Read here, outside the scope, because the platform density is resolved
+    // before the Carbon scope below exists.
+    final collapsedHeight = _collapsedHeight(context);
 
     return Positioned(
       left: 0,

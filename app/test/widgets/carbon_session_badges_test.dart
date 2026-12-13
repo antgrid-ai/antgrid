@@ -1,8 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
-import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/session_entry.dart';
-import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/open_checkout.dart';
 import 'package:antgrid/providers/providers.dart';
@@ -136,7 +134,7 @@ void main() {
 
   _isolationRules();
   _sharedWorkspaceRules();
-  _handlerAndMemoryBadges();
+  _memoryBadges();
 }
 
 SessionSetup _setup(String state) =>
@@ -346,51 +344,6 @@ List<String> _tooltipMessages(WidgetTester tester) => tester
     .map((w) => w.message)
     .toList();
 
-HandlerSessionState _handlerSession(String terminalId, {required int pending}) =>
-    HandlerSessionState(
-      terminalId: terminalId,
-      runState: pending > 0
-          ? HandlerRunState.needsYou
-          : HandlerRunState.watching,
-      pendingEscalations: pending,
-      armedAt: 1,
-      goal: 'ship it',
-      backlog: const [],
-      escalations: const [],
-    );
-
-Future<void> _pumpHandler(
-  WidgetTester tester, {
-  required String entryId,
-  required String sessionId,
-  String? focusedProject = 'p',
-  Map<String, HandlerSessionState> sessions = const {},
-}) async {
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        selectedRegistrationIdProvider.overrideWithValue(focusedProject),
-        handlerStateProvider.overrideWith(
-          (ref) =>
-              Stream.value(HandlerState.initial().copyWith(sessions: sessions)),
-        ),
-      ],
-      child: MaterialApp(
-        theme: buildAbTheme(),
-        home: AbCarbonScope(
-          child: Scaffold(
-            body: CarbonSessionHandlerBadge(
-              entryId: entryId,
-              sessionId: sessionId,
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-  await tester.pump();
-}
-
 SessionEntry _memorySession({bool flagged = true, bool running = true}) =>
     SessionEntry(
       id: 's1',
@@ -430,63 +383,7 @@ Future<void> _pumpMemory(
   await tester.pumpAndSettle();
 }
 
-// The Handler badge is the one surface a session that is NOT in focus has: the
-// Handler tab, its tab badge and the agent header's pill all answer for the
-// focused session, so a sibling's unanswered question is only ever visible on
-// its drawer row.
-void _handlerAndMemoryBadges() {
-  testWidgets('handler: counts the answers Handler is waiting on', (
-    tester,
-  ) async {
-    await _pumpHandler(
-      tester,
-      entryId: 'p',
-      sessionId: 't2',
-      sessions: {
-        't1': _handlerSession('t1', pending: 1),
-        't2': _handlerSession('t2', pending: 2),
-      },
-    );
-    expect(find.text('2'), findsOneWidget);
-    // The tag carries a tooltip of its own, so look for the badge's among them.
-    expect(_tooltipMessages(tester), contains(handlerPendingTip(2)));
-    expect(abWidgetsInScope(tester), isEmpty);
-  });
-
-  testWidgets('handler: says nothing for a session with nothing pending', (
-    tester,
-  ) async {
-    await _pumpHandler(
-      tester,
-      entryId: 'p',
-      sessionId: 't1',
-      sessions: {'t1': _handlerSession('t1', pending: 0)},
-    );
-    expect(find.byType(CarbonTag), findsNothing);
-  });
-
-  testWidgets('handler: says nothing for a session that is not armed', (
-    tester,
-  ) async {
-    await _pumpHandler(tester, entryId: 'p', sessionId: 'unarmed');
-    expect(find.byType(CarbonTag), findsNothing);
-  });
-
-  testWidgets('handler: refuses a row belonging to another project', (
-    tester,
-  ) async {
-    // handlerStateProvider follows project focus, so answering this row would
-    // attach the FOCUSED project's count to another project's session name,
-    // which is worse than no count.
-    await _pumpHandler(
-      tester,
-      entryId: 'other',
-      sessionId: 't2',
-      sessions: {'t2': _handlerSession('t2', pending: 2)},
-    );
-    expect(find.text('2'), findsNothing);
-  });
-
+void _memoryBadges() {
   testWidgets('memory: renders for a flagged local session with Memory on', (
     tester,
   ) async {

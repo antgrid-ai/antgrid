@@ -46,10 +46,8 @@ import '../util/device_id.dart';
 import '../models/preferences_models.dart';
 import '../services/search_service.dart';
 import '../models/search_models.dart';
-import '../models/handler_state.dart';
 import '../services/config_service.dart';
 import '../services/agent_session_service.dart';
-import '../services/handler_service.dart';
 import '../services/lead_service.dart';
 import '../services/sessions_service.dart';
 import '../services/upload_service.dart';
@@ -151,9 +149,8 @@ final terminalStateProvider = StreamProvider<TerminalState>((ref) {
 /// A message paired with the drawer entryId of the project it came from.
 ///
 /// The entryId is the only project attribution these fan-in streams can carry:
-/// `HandlerEscalation` and `TerminalNotificationMessage` name no project at all,
-/// and a consumer that falls back to the FOCUSED project is wrong for exactly
-/// the case this fan-out exists to serve — a background project's agent. The id
+/// `TerminalNotificationMessage` names no project at all, and a consumer that
+/// falls back to the FOCUSED project is wrong for exactly the case this fan-out exists to serve — a background project's agent. The id
 /// is the registry key, i.e. already in its correct local-or-remote shape.
 typedef ProjectScoped<T extends Object> = ({String entryId, T message});
 
@@ -274,44 +271,6 @@ final agentPushNotificationsProvider =
       ),
     );
 
-/// Handler "needs you" escalations (handler:escalation) merged across all warm
-/// projects — same fan-out as [agentPushNotificationsProvider]. Drives the
-/// lifecycle-aware in-app toast / OS notification for escalations across every
-/// warm project (not just the focused one).
-///
-/// escalationStream is broadcast with no replay, and this provider re-runs
-/// (cancel + resubscribe) whenever the warm set or any session resolves — so an
-/// escalation that landed before the (re)subscription would otherwise be lost.
-/// Each subscribe therefore also seeds the project's currently-pending
-/// escalations; the consumer de-dupes by escalationId, so re-seeding the same id
-/// across rebuilds is harmless.
-final handlerEscalationsProvider =
-    StreamProvider<ProjectScoped<HandlerEscalation>>((ref) {
-      final openProjects = ref.watch(projectSessionRegistryProvider);
-      final controller = StreamController<ProjectScoped<HandlerEscalation>>();
-      final subs = <StreamSubscription<HandlerEscalation>>[];
-      for (final id in openProjects) {
-        final session = ref.watch(projectSessionProvider(id)).value;
-        if (session == null) continue;
-        final handler = session.handlerService;
-        subs.add(
-          handler.escalationStream.listen(
-            (esc) => controller.add((entryId: id, message: esc)),
-          ),
-        );
-        for (final esc in handler.currentState.escalations) {
-          controller.add((entryId: id, message: esc));
-        }
-      }
-      ref.onDispose(() {
-        for (final s in subs) {
-          s.cancel();
-        }
-        controller.close();
-      });
-      return controller.stream;
-    });
-
 /// The agent terminal the workspace is showing: the focused session's own tab.
 ///
 /// Falls back to "first running agent tab" only when no session is focused —
@@ -348,40 +307,11 @@ final configServiceProvider = _focusedCheckoutService<ConfigService>(
   name: 'configService',
 );
 
-/// Per-project HandlerService façade.
-final handlerServiceProvider = _focusedService<HandlerService>(
-  (s) => s.handlerService,
-  name: 'handlerService',
-);
-
 /// Per-project LeadService façade.
 final focusedLeadServiceProvider = _focusedService<LeadService>(
   (s) => s.leadService,
   name: 'leadService',
 );
-
-final handlerStateProvider = StreamProvider<HandlerState>((ref) {
-  final service = focusedSessionOrNull(ref)?.handlerService;
-  if (service == null) return const Stream<HandlerState>.empty();
-  return seededStream(() => service.currentState, service.stateStream);
-});
-
-/// [handlerStateProvider] narrowed to the focused session — what the Handler
-/// tab renders, and what the agent panel floats over the terminal
-/// (`HandlerEscalationOverlay`).
-///
-/// Session-scoped for the reason the files, git and terminals tabs are
-/// checkout-scoped: the workspace panel answers for the session in focus, and a
-/// tab mixing two sessions' rows makes the reader do the routing.
-///
-/// The unnarrowed [handlerStateProvider] stays the source for every surface
-/// that genuinely spans sessions — above all the session kebab's attention row,
-/// which is what says another session is waiting and so must never narrow.
-final focusedSessionHandlerStateProvider = Provider<HandlerState>((ref) {
-  final state = ref.watch(handlerStateProvider).value;
-  if (state == null) return const HandlerState.initial();
-  return state.forTerminal(ref.watch(activeSessionIdProvider));
-});
 
 /// Per-project SessionsService façade.
 final sessionsServiceProvider = _focusedService<SessionsService>(
@@ -1026,7 +956,7 @@ final sidebarControlProvider =
 /// same way as [contextPanelControlProvider].
 ///
 /// Nothing in `app/lib` reads it: the session controls (agent mark, breadcrumb,
-/// the overflow menu holding the mode switch and Handler row) live only in the
+/// the overflow menu holding the mode switch) live only in the
 /// agent bar, and the window title bar carries no copy of any of them to hand
 /// over. Do not build behaviour on it without first giving it a reader.
 final agentBarMountedProvider = NotifierProvider<ValueController<bool>, bool>(

@@ -47,9 +47,6 @@ class _Catalog extends AgentCatalogNotifier {
       tool: 'claude',
       label: 'Claude Code',
       chatCapable: true,
-      judgeCapable: false,
-      handlerTerminal: false,
-      handlerChat: false,
     ),
   };
 }

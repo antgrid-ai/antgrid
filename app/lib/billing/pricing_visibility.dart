@@ -1,5 +1,5 @@
 /// Whether the app may point anyone at a paid plan: the Settings BILLING
-/// section, the account menu's upgrade item, the Handler refusal's plan pitch
+/// section, the account menu's upgrade item
 /// and the jumps to the pricing screen after a refusal.
 ///
 /// Off while the store listings say there is no pricing yet — App Store review

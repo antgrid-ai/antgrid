@@ -4,7 +4,6 @@ import '../screens/file_explorer_screen.dart';
 import '../screens/preview_screen.dart';
 import 'git_panel.dart';
 import 'lead/lead_workspace_cover.dart';
-import 'handler/handler_screen.dart';
 import 'terminal_list_view.dart';
 import 'carbon_pane_surface.dart';
 import 'workspace_tab_bar.dart';
@@ -70,7 +69,6 @@ class WorkspacePanel extends StatelessWidget {
                     workspaceView: WorkspaceView.terminals,
                     child: TerminalListView(),
                   ),
-                  HandlerScreen(),
                 ],
               ),
             ),

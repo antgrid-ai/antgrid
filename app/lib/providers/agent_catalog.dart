@@ -104,46 +104,6 @@ final agentCatalogProvider =
       AgentCatalogNotifier.new,
     );
 
-/// Whether an armed Handler could observe a session of [tool] running in [chat]
-/// mode — the PRE-arm answer, available before any session is armed and before
-/// any status snapshot exists.
-///
-/// Null when no bridge has described [tool] (including a null [tool]): the
-/// caller must render that as unknown and claim nothing, exactly as the catalog
-/// requires. This never answers for an ARMED session — that one reports its own
-/// `observability`, which also accounts for its judge pick.
-bool? handlerObservableFromCatalog(
-  Map<String, AgentDescriptor> catalog,
-  String? tool, {
-  required bool chat,
-}) {
-  final d = tool == null ? null : catalog[tool];
-  if (d == null) return null;
-  return chat ? d.handlerChat : d.handlerTerminal;
-}
-
-/// Registry keys the bridge can drive headlessly as a Handler judge.
-///
-/// Read off the merged catalog rather than the target machine's advert on
-/// purpose: the judge picker must list tools whether or not the machine in
-/// front of you has them installed, and `judgeCapable` is a registry fact, not
-/// a probe.
-///
-/// Sorted rather than left in map order, which is whichever machine advertised
-/// first and so reshuffles the picker between launches.
-///
-/// Empty until a bridge has described an agent — the picker then offers only
-/// its Default entry. The app carries no list of its own: a hardcoded floor
-/// here is the registry mirror this whole surface exists to delete.
-final judgeCapableToolsProvider = Provider<List<String>>((ref) {
-  final catalog = ref.watch(agentCatalogProvider);
-  return [
-    for (final d in catalog.values)
-      if (d.judgeCapable) d.tool,
-  ]..sort();
-});
-
-
 /// Agent display names for surfaces that show the sample's canned rows (the
 /// Scheduler and Memory). The sample has no bridge to advertise names, and the
 /// catalog is persisted, so the sample's names must not be merged into it.

@@ -383,13 +383,13 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// Falls back to Files for a tab this session does not currently offer.
   ///
   /// A persisted ordinal, a per-session restore and a deep link can each name a
-  /// view [visibleWorkspaceViewsProvider] does not offer — Handler on a session
-  /// that is not armed, or a view a build dropped. Left unchecked, the panel
+  /// view [visibleWorkspaceViewsProvider] does not offer, such as a view a
+  /// build dropped. Left unchecked, the panel
   /// shows a body with no tab marked and nothing to switch back with.
   ///
   /// A display-time fallback only, so build-only: watching the offer re-runs
   /// it when a tab goes away and comes back, and the stored choice is left
-  /// alone, so arming the Handler again shows its tab again.
+  /// alone.
   WorkspaceView _offeredOr(WorkspaceView view) =>
       ref.watch(visibleWorkspaceViewsProvider).contains(view)
       ? view
@@ -1480,8 +1480,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     }
     // Not spent while a queued session id is still unresolved — see
     // [_drainPendingAgentPage], which carries the same guard for the same
-    // reason. This is the drain a handler route uses, so the cross-project
-    // escalation tap is the flow that needs it most.
+    // reason; a cross-project notification tap is the flow that needs it most.
     if (ref.read(pendingActiveSessionIdProvider) != null) return;
     // Mobile needs the PageView, which does not exist until a build past the
     // boot gate — and a tab switched behind the page the user is looking at
@@ -2131,7 +2130,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
               initialRatio: _sessionSplitRatio ?? _splitRatio,
               // Floors under the plain 0.2/0.8 ratio: AgentBar is a row of
               // fixed-size controls (mark, approval badge, breadcrumb, mode
-              // control, handler control, menu button) that don't shrink
+              // control, menu button) that don't shrink
               // below their own content, and the workspace tab bar +
               // panel's own content need comparable room. Below these, the
               // ratio-only clamp let a drag squeeze either bar past its

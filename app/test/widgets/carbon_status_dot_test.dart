@@ -270,9 +270,9 @@ void main() {
           name: 'Fix auth',
           status: AgentWorkStatus.working,
           deleting: true,
-          extras: const ['Handler waiting on 2', 'started without Memory'],
+          extras: const ['Waiting on 2', 'started without Memory'],
         ),
-        'Fix auth, Working, deleting, Handler waiting on 2, '
+        'Fix auth, Working, deleting, Waiting on 2, '
         'started without Memory',
       );
     });

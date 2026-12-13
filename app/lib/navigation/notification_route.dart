@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 
 import '../models/recent_session_row.dart';
 import '../models/session_target.dart';
-import '../models/workspace_view.dart';
 import '../providers/ui_attention_providers.dart' show WorkbenchSurface;
 import '../util/device_id.dart';
 import 'nav_location.dart';
@@ -32,7 +31,7 @@ class NotificationRoute {
   final String? terminalId;
   final String? sourceMessageId;
 
-  /// `agent`, `handler` or `lead`. Anything else is treated as `agent`: an
+  /// `agent` or `lead`. Anything else is treated as `agent`: an
   /// unknown kind from a newer bridge must land the user on the session, not
   /// nowhere. A `lead` route opens the Lead row its [terminalId] names, with no
   /// workspace view.
@@ -176,7 +175,6 @@ NavLocation? resolveNotificationRoute(
     // Carried whenever the route names a session; whether that session is still
     // open is the applier's question, not this one's.
     sessionId: namedOrNull(route.terminalId),
-    view: namedOrNull(route.kind) == 'handler' ? WorkspaceView.handler : null,
   );
 }
 

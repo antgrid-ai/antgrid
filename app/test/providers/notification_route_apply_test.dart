@@ -219,8 +219,8 @@ void main() {
   });
 
   // The transcript is not a workspace tab, so an agent-kind route hands over
-  // the agent page; a handler-kind one hands over the tab instead. Never both.
-  test('agent hands over the page, handler hands over the tab', () async {
+  // the agent page and no tab.
+  test('agent hands over the page and no tab', () async {
     final agent = _container(
       sessions: [_entry(_sessionId)],
       focused: const LocalProject(_projectId),
@@ -239,25 +239,6 @@ void main() {
       value: true,
     ));
     expect(agent.read(pendingWorkspaceViewProvider), isNull);
-
-    final handler = _container(
-      sessions: [_entry(_sessionId)],
-      focused: const LocalProject(_projectId),
-    );
-    await applyNotificationRoute(
-      null,
-      handler,
-      const NotificationRoute(
-        registrationId: _projectId,
-        terminalId: _sessionId,
-        kind: 'handler',
-      ),
-    );
-    expect(handler.read(pendingWorkspaceViewProvider), (
-      target: const LocalProject(_projectId),
-      value: WorkspaceView.handler,
-    ));
-    expect(handler.read(pendingAgentPageProvider), isNull);
   });
 
   // The write is silently refused for a session the bridge is deleting, so the
@@ -287,7 +268,7 @@ void main() {
       const NotificationRoute(
         registrationId: _projectId,
         terminalId: _sessionId,
-        kind: 'handler',
+        kind: 'agent',
       ),
     );
 
@@ -382,7 +363,7 @@ void main() {
       const NotificationRoute(
         registrationId: _projectId,
         terminalId: _sessionId,
-        kind: 'handler',
+        kind: 'agent',
       ),
     );
 
@@ -402,9 +383,9 @@ void main() {
       WorkbenchSurface.workspace,
     );
     // Stamped with the target it just moved to, not the one it left.
-    expect(container.read(pendingWorkspaceViewProvider), (
+    expect(container.read(pendingAgentPageProvider), (
       target: const LocalProject(_projectId),
-      value: WorkspaceView.handler,
+      value: true,
     ));
     // `recordProjectFocus` stands down while a session activation is queued, so
     // the applier's own commit is the only entry one tap records.
@@ -723,7 +704,7 @@ void main() {
     final applied = await applyNotificationRoute(
       null,
       container,
-      const NotificationRoute(projectId: _projectId, kind: 'handler'),
+      const NotificationRoute(projectId: _projectId, kind: 'agent'),
     );
 
     expect(applied, isFalse);
