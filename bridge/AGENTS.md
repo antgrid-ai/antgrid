@@ -277,6 +277,8 @@ Known gap: artifacts (`session-bus/artifact-store.ts`) are session-scoped with n
 cross-context fetch, and are reclaimed only by the delete of the session that
 published them — nothing bounds them by age or total size while it lives.
 
+- **The Lead is not a bus member.** `list_sessions` and peer adverts never show it or its workers, a delivery to either is `UNKNOWN_PEER`, and lead-made workers have no bus send tool. Bus lines never lift or narrow what a worker may do for a task: task authorization has one feed, the Lead service (`src/lead/task-authorization.ts`).
+
 ## The MCP subcommand
 
 `src/mcp/server.ts` and its `antgrid-bridge mcp` entry are described under
@@ -288,6 +290,7 @@ and `ANTGRID_API_PORT` are what they are. One thing the session bus adds to it:
   can succeed.** The server holds one tool table and evaluates nothing about the
   caller, so a call it cannot answer must still reach the bridge and be refused
   there — the refusal is the bridge's to author, never the server's to guess.
+- **One other table: the Lead profile.** `ANTGRID_MCP_PROFILE=lead` makes the same subcommand serve the `antgrid_lead` server instead of the shared table, only to the project's current Lead. Every call goes to `/lead/tool` with a per-run secret (`ANTGRID_LEAD_SECRET`, minted at each Lead start, held in memory) checked by `resolveLeadCaller` (`src/lead/caller.ts`); the bridge, not the subcommand, writes the `NOT_THE_LEAD` refusal. Never add a Lead tool to the shared table, and never let a worker's MCP config select the Lead profile.
 
 ## Isolated sessions (`src/worktrees/`)
 
@@ -411,3 +414,55 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   session on a phone and locks the screen comes back to a running agent. The
   prompt is never persisted. `session:setup` (`skip`/`cancel`/`rerun`) is the
   only verb over it.
+
+## The project Lead (`src/lead/`)
+
+- **Off switch.** `leadEnabled()` (`src/lead/enabled.ts`) is the one gate: `ANTGRID_LEAD=0` in the
+  bridge's environment means no Lead service, `leadCapable: false` on every descriptor, `/lead/tool`
+  answering 503 and every `lead:request` refused `LEAD_DISABLED`. Anything new for the Lead goes
+  behind the same function.
+- **Containment is best effort and belongs to the vendor CLIs.** The Lead's read-only posture and
+  the workers' isolation rest on each CLI's own sandbox, permission and hook settings; Antgrid adds
+  no sandbox of its own. Known vendor limits, not fixed here: on Windows Codex's network and
+  loopback are not contained, a worker can write the temp directory and its own git admin
+  directory and objects, and Codex can spawn sub-agents. Do not write docs or UI copy that promise
+  more than that.
+- **The Lead is read-only and has no shell.** A Claude Lead reads with its own file tools; a Codex
+  Lead runs with its shell and web tools turned off (the Lead profile in the agents package)
+  and reads through the bridge's `read_file`/`list_files`/`search`
+  tools, which refuse `.git` internals and `~/.antgrid*` (`src/lead/read-tools.ts`). A Codex thread
+  that does not come back read-only is not started.
+- **Loopback routes refuse the Lead.** The scheduler, `/memory/*`, `/session-bus/*` and
+  `/commands/:name/run` refuse the Lead row and lead-made workers, and bind callers by terminal plus
+  live run id. A new loopback route that names a caller session needs the same refusal.
+- **One authorization feed.** Which commands a worker may run for a task, which lines reach it and
+  which approvals exist all come from the Lead service's store (`taskAuthorization`). Nothing else
+  (bus lines, schedules, MCP) may widen them. The outbound floor (`gateOutbound`) holds HARD lines
+  for the user even when the Lead sends them.
+- **One auto-answer for worker prompts.** `decideWorkerPrompt` (`src/lead/worker-approvals.ts`)
+  allows a worker's shell prompt only for an exact allowed or approved command or a routine git
+  command `isRoutineGit` accepts; everything else asks the user. Workers get no `Bash(...)` rules.
+- **Proof is a command-execution path.** `src/lead/proof-runner.ts` runs only the task's allowed
+  commands, matched exactly, in the shell of the worker's vendor (an explicit argv, never
+  `shell: true`), in a managed copy, with `ANTGRID_*` and the existing secrets scrubbed from the
+  environment and a timeout. It hashes the git hooks and config before and after; a change fails
+  the evidence and blocks integrate until the user answers. Code a proof executes runs as the user,
+  outside any vendor sandbox. Any change there needs the same review as `command:run`.
+- **The only write into the user's folder is integrate.** `src/lead/git-integrate.ts` decides
+  fast-forward with `merge-base --is-ancestor`, never by reading git's messages, runs parsed git in
+  the C locale, and moves the base by `merge --ff-only` in the project folder or `fetch .` into a
+  base checked out nowhere, after a compare-and-swap on the base sha. It never resets, rebases,
+  pushes or force-updates a ref; a refusal becomes a card for the user.
+- **The final-check copy is outside the worktree root on purpose,** so `reconcile` never sees it
+  (`verifyCopyPath` in `src/lead/proof-runner.ts`).
+- **Store mutations are claim, work, commit.** The store lock is never held across git, a session
+  start or a delete; the commit step re-reads the task, because one held across an await is stale.
+- **Restart is not a crash.** `beginShutdown()` runs before sessions close, and `start()` resumes
+  workers and withdraws prompts that died with the process.
+- Worker branches are `lead/<task>/<worker>`, or `antgrid-lead/…` when a branch named `lead`
+  exists (`src/lead/branch-names.ts`).
+- `lead dump` prints a project's `lead.json` with every text field replaced by its length; use it
+  for a store problem instead of reading the file.
+- The gate is `bun run --filter antgrid-evals test:evals:lead`; its scripted drivers load only
+  under `ANTGRID_EVAL_TEST=1` with a script path. `test:evals:lead-live` drives real agents and
+  runs only with `ANTGRID_LIVE_LEAD=1`.
