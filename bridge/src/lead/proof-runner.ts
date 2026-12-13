@@ -20,7 +20,7 @@ import { AGENTS } from "antgrid-agents/builtins";
 import { stripAnsi } from "../ansi";
 import { AbConfigSchema, resolveVariables, type ResolveContext } from "../config";
 import { logger } from "../logger";
-import { killChildTree, processGroupSpawn } from "../terminal-session";
+import { killChildTree, killProcessTree, processGroupSpawn } from "../terminal-session";
 import { createKillOnCloseJob } from "../win32-process";
 import { DEFAULT_SETUP_TIMEOUT_MS, planCopy } from "../worktrees/checkout-setup";
 import { pathBelow } from "../worktrees/path-guard";
@@ -250,6 +250,8 @@ export const runArgv: CommandRunner = (argv, { cwd, env, timeoutMs, children }) 
     let job: ReturnType<typeof createKillOnCloseJob> = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    let leaderPid: number | undefined;
+    let exited = false;
 
     const settle = (result: { exitCode: number | null; tail: string }): void => {
       if (settled) return;
@@ -257,7 +259,10 @@ export const runArgv: CommandRunner = (argv, { cwd, env, timeoutMs, children }) 
       if (timer) clearTimeout(timer);
       if (graceTimer) clearTimeout(graceTimer);
       untrack?.();
+      // Nothing a proof starts may outlive it: the job ends the rest of the
+      // tree on Windows, and the leader's process group does elsewhere.
       job?.close();
+      if (process.platform !== "win32" && leaderPid !== undefined) void killProcessTree(leaderPid);
       done(result);
     };
 
@@ -283,6 +288,7 @@ export const runArgv: CommandRunner = (argv, { cwd, env, timeoutMs, children }) 
         job = null;
       }
     }
+    leaderPid = proc.pid;
     untrack = children.track(proc);
 
     const append = (chunk: Buffer | string): void => {
@@ -308,6 +314,9 @@ export const runArgv: CommandRunner = (argv, { cwd, env, timeoutMs, children }) 
     };
 
     timer = setTimeout(() => {
+      // A leader that exited just before the deadline is already settling
+      // through the grace; its own exit code stands.
+      if (exited) return;
       timedOut = true;
       void killChildTree(proc);
       // taskkill follows live parent links only; the job reaches orphans.
@@ -317,7 +326,10 @@ export const runArgv: CommandRunner = (argv, { cwd, env, timeoutMs, children }) 
     }, timeoutMs);
 
     proc.on("error", (err) => settle({ exitCode: null, tail: `Error: ${err.message}` }));
-    proc.on("exit", (code) => settleAfterGrace(code));
+    proc.on("exit", (code) => {
+      exited = true;
+      settleAfterGrace(code);
+    });
     proc.on("close", (code) => finish(code ?? null));
   });
 

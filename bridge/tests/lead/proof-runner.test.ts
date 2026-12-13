@@ -276,6 +276,31 @@ describe("proof runner", () => {
       expect(Date.now() - began).toBeLessThan(10_000);
     }, 30_000);
 
+    // Windows ends the tree through the kill-on-close job; elsewhere a
+    // background child stays in the leader's process group and must go with it.
+    test.skipIf(process.platform === "win32")("a background child in the proof's group dies when the proof settles", async () => {
+      const result = await runArgv(["/bin/sh", "-c", "sleep 30 >/dev/null 2>&1 & echo $!"], {
+        cwd: tmpdir(),
+        env: process.env,
+        timeoutMs: 20_000,
+        children: new ProofChildren(),
+      });
+      expect(result.exitCode).toBe(0);
+      const pid = Number(result.tail.trim());
+      expect(pid).toBeGreaterThan(0);
+      const deadline = Date.now() + 5_000;
+      let alive = true;
+      while (alive && Date.now() < deadline) {
+        try {
+          process.kill(pid, 0);
+          await new Promise((r) => setTimeout(r, 50));
+        } catch {
+          alive = false;
+        }
+      }
+      expect(alive).toBe(false);
+    }, 30_000);
+
     test("a timeout settles with exitCode null and does not wait for the orphan", async () => {
       const began = Date.now();
       const result = await run(0, 8_000, 500);
