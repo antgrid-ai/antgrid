@@ -9,6 +9,7 @@ import 'git_sync_state.dart';
 import 'handler_state.dart'
     show HandlerActivityRecord, HandlerAskOption, HandlerEscalationChoice;
 import 'layout_models.dart';
+import 'lead_messages.dart';
 import 'preview_models.dart';
 import 'service_status.dart';
 
@@ -2517,6 +2518,13 @@ Object? parseAbMessage(Map<String, dynamic> json) {
 
     case 'memory:result':
       return MemoryResponse.fromJson(json);
+
+    case 'lead:state':
+      return LeadStateMessage.fromJson(json);
+    case 'lead:result':
+      return LeadResultMessage.fromJson(json);
+    case 'lead:notice':
+      return LeadNoticeMessage.fromJson(json);
 
     default:
       return null;

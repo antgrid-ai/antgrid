@@ -166,6 +166,27 @@ void main() {
       expect(container.read(agentCatalogProvider)['codex']!.label, 'Codex 2');
     });
 
+    test('adverts differing only in lead support leave the catalog alone', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(agentCatalogProvider.notifier);
+      await _settle();
+      notifier.merge([_d('claude')]);
+      final before = container.read(agentCatalogProvider);
+      final withLead = AgentDescriptor(
+        tool: 'claude',
+        label: 'claude',
+        chatCapable: false,
+        judgeCapable: false,
+        handlerTerminal: false,
+        handlerChat: false,
+        leadCapable: true,
+      );
+      notifier.merge([withLead]);
+      expect(identical(container.read(agentCatalogProvider), before), isTrue);
+      expect(container.read(agentCatalogProvider)['claude']!.leadCapable, isNull);
+    });
+
     test('an empty advert is a no-op, never a clear', () {
       // An older bridge sends no descriptor at all; dropping the cache on it
       // would blank every label the moment such a machine connected.

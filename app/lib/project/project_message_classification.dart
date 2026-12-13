@@ -181,6 +181,9 @@ const Set<String> kConfigValidityTypes = <String>{
 
 const Set<String> _statusTypes = <String>{
   'memory:result',
+  'lead:state',
+  'lead:result',
+  'lead:notice',
   'terminal:clipboard:claimed',
   'terminal:clipboard:revoked',
   'terminal:clipboard:write',

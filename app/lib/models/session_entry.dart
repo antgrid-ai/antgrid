@@ -391,6 +391,10 @@ class SessionMemberRef {
   );
 }
 
+/// Mirrors the bridge's `UNREADABLE_LEAD_MARKER` for a damaged `role` or
+/// `leadTaskId`.
+const String kUnreadableLeadMarker = 'unreadable';
+
 class SessionEntry {
   final String id;
   final String name;
@@ -477,6 +481,28 @@ class SessionEntry {
   /// mean "nothing to report", which is today's behaviour exactly.
   final SessionSetup? setup;
 
+  /// 'lead' for a project's Lead row, 'unreadable' when the bridge could not read
+  /// the field back; any other value a newer bridge sends is kept, so the row
+  /// still counts as a Lead row and stays out of the session list.
+  final String? role;
+
+  /// The task of the Lead that made this session. Never cleared by the bridge.
+  final String? leadTaskId;
+
+  /// Present but unreadable values map to [kUnreadableLeadMarker], never to
+  /// null: a damaged field must keep the row contained as a Lead row, the way
+  /// the bridge's persisted schemas do.
+  static String? _leadMarker(Object? v, {int? maxLength}) {
+    if (v == null) return null;
+    if (v is String && v.isNotEmpty && (maxLength == null || v.length <= maxLength)) {
+      return v;
+    }
+    return kUnreadableLeadMarker;
+  }
+
+  bool get isLeadRow => role != null;
+  bool get leadOwned => leadTaskId != null;
+
   const SessionEntry({
     required this.id,
     required this.name,
@@ -506,6 +532,8 @@ class SessionEntry {
     this.sharedWorkspace = false,
     this.workspaceMemberCount = 1,
     this.setup,
+    this.role,
+    this.leadTaskId,
   });
 
   Map<String, dynamic> toJson() => {
@@ -539,6 +567,10 @@ class SessionEntry {
     if (sharedWorkspace) 'sharedWorkspace': true,
     if (workspaceMemberCount > 1) 'workspaceMemberCount': workspaceMemberCount,
     if (setup != null) 'setup': setup!.toJson(),
+    // Persisted: a cold start from the cached list must still keep Lead rows
+    // and lead-made workers out of the session list.
+    if (role != null) 'role': role,
+    if (leadTaskId != null) 'leadTaskId': leadTaskId,
   };
 
   factory SessionEntry.fromJson(Map<String, dynamic> j) => SessionEntry(
@@ -584,6 +616,8 @@ class SessionEntry {
       final Map<String, dynamic> m => SessionSetup.fromJson(m),
       _ => null,
     },
+    role: _leadMarker(j['role']),
+    leadTaskId: _leadMarker(j['leadTaskId'], maxLength: 64),
   );
 
   /// Parse a JSON array of session maps, skipping any non-map element. Shared by
@@ -641,6 +675,9 @@ class SessionEntry {
     sharedWorkspace: sharedWorkspace,
     workspaceMemberCount: workspaceMemberCount,
     setup: clearSetup ? null : (setup ?? this.setup),
+    // Bridge-owned: only a session update changes them, so no parameter.
+    role: role,
+    leadTaskId: leadTaskId,
   );
 
   @override
@@ -674,7 +711,9 @@ class SessionEntry {
           other.checkoutState == checkoutState &&
           other.sharedWorkspace == sharedWorkspace &&
           other.workspaceMemberCount == workspaceMemberCount &&
-          other.setup == setup;
+          other.setup == setup &&
+          other.role == role &&
+          other.leadTaskId == leadTaskId;
 
   @override
   // hashAll, not hash: the field list is past Object.hash's 20-argument ceiling.
@@ -707,5 +746,7 @@ class SessionEntry {
     sharedWorkspace,
     workspaceMemberCount,
     setup,
+    role,
+    leadTaskId,
   ]);
 }

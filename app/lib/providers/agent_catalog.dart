@@ -69,7 +69,10 @@ class AgentCatalogNotifier extends Notifier<Map<String, AgentDescriptor>> {
   /// every label the moment an older machine connected.
   void merge(Iterable<AgentDescriptor> advertised) {
     if (advertised.isEmpty) return;
-    final next = {...state, for (final d in advertised) d.tool: d};
+    final next = {
+      ...state,
+      for (final d in advertised) d.tool: d.withoutLead(),
+    };
     if (_unchanged(next)) return;
     state = next;
     // Persisting before hydration lands would replace the stored blob with this

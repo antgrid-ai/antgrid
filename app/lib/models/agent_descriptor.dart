@@ -37,6 +37,16 @@ class AgentDescriptor {
   /// The same question for chat sessions, where any chat driver qualifies.
   final bool handlerChat;
 
+  /// Whether this agent can run as a project's Lead. Null means the bridge
+  /// predates the Lead; a bridge with the Lead turned off sends false.
+  final bool? leadCapable;
+
+  /// Why a tool that cannot lead cannot: `not_yet` or `no_read_only`. Anything
+  /// else reads null so an unknown reason never renders as a known one.
+  final String? leadUnavailable;
+
+  bool get canLead => leadCapable == true;
+
   final List<String> terminalApprovalPolicies;
   final List<String> chatApprovalPolicies;
   final String? approvalPolicyRisk;
@@ -52,6 +62,8 @@ class AgentDescriptor {
     this.terminalApprovalPolicies = const ['default'],
     this.chatApprovalPolicies = const ['default'],
     this.approvalPolicyRisk,
+    this.leadCapable,
+    this.leadUnavailable,
   });
 
   /// Null for a malformed entry. A partial descriptor is dropped rather than
@@ -94,8 +106,35 @@ class AgentDescriptor {
       terminalApprovalPolicies: terminalPolicies,
       chatApprovalPolicies: chatPolicies,
       approvalPolicyRisk: json['approvalPolicyRisk'] as String?,
+      leadCapable: json['leadCapable'] is bool
+          ? json['leadCapable'] as bool
+          : null,
+      leadUnavailable:
+          json['leadUnavailable'] == 'not_yet' ||
+              json['leadUnavailable'] == 'no_read_only'
+          ? json['leadUnavailable'] as String
+          : null,
     );
   }
+
+  /// The copy the cross-machine catalog keeps. Lead support depends on each
+  /// bridge's flag, so merging it would make adverts from two machines
+  /// overwrite each other (catalog churn and disk writes); it lives per machine
+  /// in `machineAgentDescriptorsProvider`.
+  AgentDescriptor withoutLead() => (leadCapable == null && leadUnavailable == null)
+      ? this
+      : AgentDescriptor(
+          tool: tool,
+          label: label,
+          installUrl: installUrl,
+          chatCapable: chatCapable,
+          judgeCapable: judgeCapable,
+          handlerTerminal: handlerTerminal,
+          handlerChat: handlerChat,
+          terminalApprovalPolicies: terminalApprovalPolicies,
+          chatApprovalPolicies: chatApprovalPolicies,
+          approvalPolicyRisk: approvalPolicyRisk,
+        );
 
   /// Round-trips through [fromJson], so the persisted catalog and the wire
   /// frame stay one shape.
@@ -111,6 +150,8 @@ class AgentDescriptor {
       'chat': chatApprovalPolicies,
     },
     if (approvalPolicyRisk != null) 'approvalPolicyRisk': approvalPolicyRisk,
+    if (leadCapable != null) 'leadCapable': leadCapable,
+    if (leadUnavailable != null) 'leadUnavailable': leadUnavailable,
   };
 
   // Value equality is load-bearing: the catalog notifier compares a merged map
@@ -128,7 +169,9 @@ class AgentDescriptor {
       other.handlerChat == handlerChat &&
       _listEquals(other.terminalApprovalPolicies, terminalApprovalPolicies) &&
       _listEquals(other.chatApprovalPolicies, chatApprovalPolicies) &&
-      other.approvalPolicyRisk == approvalPolicyRisk;
+      other.approvalPolicyRisk == approvalPolicyRisk &&
+      other.leadCapable == leadCapable &&
+      other.leadUnavailable == leadUnavailable;
 
   @override
   int get hashCode => Object.hash(
@@ -142,6 +185,8 @@ class AgentDescriptor {
     Object.hashAll(terminalApprovalPolicies),
     Object.hashAll(chatApprovalPolicies),
     approvalPolicyRisk,
+    leadCapable,
+    leadUnavailable,
   );
 }
 
