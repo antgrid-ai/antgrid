@@ -60,6 +60,20 @@ const DESTRUCTIVE: RegExp[] = [
   /\bfind\s+[^\n]*(?:-delete\b|-exec\s+rm\b)/i,
   /\bshred\b/i,
   /\bgit\s+reset\s+--hard/i,
+  // Rewriting history or moving refs: the reflog can usually bring it back, but the Lead
+  // never has a reason to do these itself. None has an authorization lift, so a phrase
+  // like "clean up the branch" cannot grant one.
+  /\bgit\s+rebase\b/i,
+  /\bgit\s+commit\s+[^\n]*--amend\b/i,
+  /\bgit\s+filter-(?:branch|repo)\b/i,
+  /\bgit\s+worktree\s+remove\b/i,
+  // `-f` as a whole token, or a cluster that holds it (`-fd`); `--force` too. The delete
+  // spelling is covered by the pattern further down.
+  /\bgit\s+branch\s+[^\n;&|]*(?<![\w-])(?:-[a-zA-Z]*f[a-zA-Z]*|--force)(?![\w=-])/i,
+  /\bgit\s+update-ref\b/i,
+  // Every push that the force patterns below do not already name, so one command never
+  // carries two warnings and a lift for the force spelling still silences it.
+  /\bgit\s+push\b(?![^\n]*(?:--force|--mirror\b|--delete\b|(?<![\w-])-f\b|\s\+\S))/i,
   // [^\n]* spans the args up to the flag; do NOT anchor with \s — the flag (or a leading-`+`
   // force refspec) can sit anywhere on the push line. --mirror/--delete also rewrite remote refs.
   /\bgit\s+push\s+[^\n]*(?:--force(?:-with-lease)?|--mirror\b|--delete\b|-f\b)/i,

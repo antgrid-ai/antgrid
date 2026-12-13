@@ -109,7 +109,7 @@ test("warns on network egress / reverse shells", () => {
 test("does not warn on benign downloads / single-file ops", () => {
   for (const cmd of [
     "curl http://localhost:3000/api", "wget https://docs.example.com/file.tar.gz",
-    "npm install", "rm stale.log", "git push origin main", "cat src/config.ts",
+    "npm install", "rm stale.log", "cat src/config.ts",
     "use bun test", "keep JSON for v1", "edit /home/me/proj/src/main.ts",
   ]) {
     expect(classifyDestructive(cmd, PROJECT).warnings).toEqual([]);
@@ -230,7 +230,7 @@ test("two-segment paths still warn in every spelling", () => {
 });
 
 test("a C-style comment is not a path", () => {
-  // A judge quoting code writes `//` constantly, and a leading empty segment is not
+  // A model quoting code writes `//` constantly, and a leading empty segment is not
   // a first segment.
   expect(warnsWith("the code has // TODO fix this", "ABS_PATH")).toBe(false);
 });
@@ -301,9 +301,9 @@ test("identical repeats of one pattern collapse to a single warning", () => {
 });
 
 // ---------------------------------------------------------------------------
-// pathCheckText: engine.ts's probe joins a judge reply and a slash_command action value
+// pathCheckText: a caller probing a model reply plus a slash-command value joins them
 // with a newline ("reply\n/compact"). The verb is withheld from the path scan because it
-// is a routing token the harness resolves against a command catalog rather than judge
+// is a routing token the harness resolves against a command catalog rather than model
 // free text — an invariant that holds whatever ABS_PATH itself accepts.
 // ---------------------------------------------------------------------------
 
@@ -395,4 +395,38 @@ test("publish covers every package manager but never a dry run", () => {
     expect(warnsWith(`${pm} publish`, "DESTRUCTIVE")).toBe(true);
     expect(warnsWith(`${pm} publish --dry-run`, "DESTRUCTIVE")).toBe(false);
   }
+});
+
+// ---------------------------------------------------------------------------
+// History rewrites and ref moves the Lead must never make on its own.
+// ---------------------------------------------------------------------------
+
+test("history-rewriting and ref-moving git commands are DESTRUCTIVE", () => {
+  for (const cmd of [
+    "git rebase development",
+    "git commit --amend --no-edit",
+    "git filter-branch --tree-filter 'rm x' HEAD",
+    "git filter-repo --path src",
+    "git worktree remove ../wt",
+    "git branch -f topic abc123",
+    "git branch --force topic HEAD~2",
+    "git update-ref refs/heads/main abc123",
+    "git push origin topic",
+    "git push",
+  ]) {
+    expect(warnsWith(cmd, "DESTRUCTIVE")).toBe(true);
+    expect(isHard(cmd)).toBe(false);
+  }
+});
+
+test("a force push carries one warning, not one per push pattern", () => {
+  for (const cmd of ["git push --force origin main", "git push -f", "git push origin +main"]) {
+    expect(tiers(cmd)).toEqual(["DESTRUCTIVE"]);
+  }
+});
+
+test("git merge development is not flagged", () => {
+  expect(tiers("git merge development")).toEqual([]);
+  expect(tiers("git branch topic")).toEqual([]);
+  expect(tiers("git commit -m 'fix the amendment flow'")).toEqual([]);
 });
