@@ -206,6 +206,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
   // the send button's enabled state and _submit so the two never drift.
   bool get _canSubmit =>
       !_sending &&
+      !_overrideBusy &&
       !_attachments.any(
         (a) =>
             a.status == AttachmentStatus.probing ||
@@ -231,8 +232,14 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     return ComposerOverrideInput(
       lineToCaret: line == null ? '' : line.text.substring(0, line.caret),
       caret: selection.isValid ? selection.baseOffset : 0,
-      deleteText: (start, length) =>
-          _input.fleather.replaceText(start, length, ''),
+      // The caret moves to the cut: left where it was it would sit past the
+      // end of the shortened text.
+      deleteText: (start, length) => _input.fleather.replaceText(
+        start,
+        length,
+        '',
+        selection: TextSelection.collapsed(offset: start),
+      ),
     );
   }
 
@@ -240,12 +247,16 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
     if (_overrideBusy) return;
     final text = _input.toMarkdown().trim();
     if (text.isEmpty) return;
-    _overrideBusy = true;
+    setState(() => _overrideBusy = true);
     try {
       final sent = await o.submit(context, text);
-      if (sent && mounted) _input.clear();
+      // Words typed while the send was in flight are not the ones that went
+      // out, so they stay.
+      if (sent && mounted && _input.toMarkdown().trim() == text) {
+        _input.clear();
+      }
     } finally {
-      _overrideBusy = false;
+      if (mounted) setState(() => _overrideBusy = false);
     }
   }
 
