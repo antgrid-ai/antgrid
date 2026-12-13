@@ -9,7 +9,6 @@ import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/lead_sidebar.dart';
 import 'package:antgrid/providers/project_index.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/services/lead_service.dart';
 import 'package:antgrid/widgets/lead/lead_close_dialog.dart';
 import 'package:flutter/material.dart';

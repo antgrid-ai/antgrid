@@ -358,7 +358,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       extras: [
         if (handlerPending > 0) 'Handler waiting on $handlerPending',
         if (lacksMemory) 'started without Memory',
-        if (leadTag != null) leadTag,
+        ?leadTag,
         if (widget.projectName != null) widget.projectName!,
         if ((widget.machineName ?? widget.machineTag) != null)
           'on ${widget.machineName ?? widget.machineTag}',

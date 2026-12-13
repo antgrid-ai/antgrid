@@ -15,7 +15,6 @@ import 'package:antgrid/providers/lead.dart';
 import 'package:antgrid/providers/lead_summary.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
-import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/services/lead_service.dart';
 import 'package:antgrid/widgets/lead/lead_first_run.dart';

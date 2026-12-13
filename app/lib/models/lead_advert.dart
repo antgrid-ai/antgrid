@@ -107,7 +107,7 @@ class LeadAdvertSummary {
       needsYouItems: [
         if (items is List)
           for (final i in items)
-            if (LeadAdvertNeedsYouItem.fromJson(i) case final item?) item,
+            ?LeadAdvertNeedsYouItem.fromJson(i),
       ],
       storeUnreadable: storeUnreadable is bool && storeUnreadable,
     );

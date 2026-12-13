@@ -10,7 +10,6 @@ import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/providers/project_index.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/services/lead_service.dart';
