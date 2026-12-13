@@ -1,0 +1,142 @@
+// The task strip: what it shows is read off the laid-out tree (text found,
+// rects measured), not off constructor arguments.
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/widgets/lead/lead_task_strip.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../lead/lead_fixtures.dart';
+
+void main() {
+  Future<List<String>> pump(
+    WidgetTester tester,
+    LeadStateModel state, {
+    bool phone = false,
+    double width = 1800,
+  }) async {
+    tester.view.physicalSize = Size(width, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final opened = <String>[];
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          home: AbCarbonScope(
+            density: phone ? CarbonDensity.touch : CarbonDensity.compact,
+            child: Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: LeadTaskStrip(
+                  state: state,
+                  phone: phone,
+                  onOpenTask: opened.add,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    return opened;
+  }
+
+  // The story's tasks t1..t4 are active and t5 is done.
+  LeadStateModel fourActive() => leadStateFixture();
+
+  testWidgets('four active tasks render as chips on one row with needs-you '
+      'first', (tester) async {
+    final opened = await pump(tester, fourActive());
+
+    final labels = [
+      'Rate limit 1/4',
+      'Dark mode 1/3',
+      'git-sync 0/2',
+      'Search Queued',
+    ];
+    final dys = [
+      for (final l in labels) tester.getCenter(find.textContaining(l)).dy,
+    ];
+    expect(dys.toSet().length, 1, reason: 'one row');
+    final dxs = [
+      for (final l in labels) tester.getCenter(find.textContaining(l)).dx,
+    ];
+    expect(dxs, [...dxs]..sort(), reason: 'needs-you first, then by order');
+    expect(find.text('1 done ▸'), findsOneWidget);
+
+    await tester.tap(find.textContaining('Rate limit 1/4'));
+    expect(opened, ['t1']);
+  });
+
+  testWidgets('five active tasks collapse', (tester) async {
+    final tasks = [
+      ...leadStoryTasks(),
+      leadTaskJson('t6', title: 'Extra', short: 'Extra', order: 6),
+    ];
+    await pump(tester, leadStateFixture(tasks: tasks));
+
+    expect(find.text('6 tasks · 1 needs you ▸'), findsOneWidget);
+    expect(find.textContaining('Dark mode 1/3'), findsNothing);
+
+    await tester.tap(find.text('6 tasks · 1 needs you ▸'));
+    await tester.pump();
+    expect(find.text('6 tasks · 1 needs you ▾'), findsOneWidget);
+    expect(find.text('Dark mode tokens'), findsOneWidget);
+    expect(find.text('1 of 3'), findsOneWidget);
+  });
+
+  testWidgets('narrow width collapses before five', (tester) async {
+    final tasks = [
+      leadTaskJson('a', title: 'Alpha', short: 'Alpha task', order: 1),
+      leadTaskJson('b', title: 'Beta', short: 'Beta task', order: 2),
+      leadTaskJson('c', title: 'Gamma', short: 'Gamma task', order: 3),
+    ];
+    await pump(tester, leadStateFixture(tasks: tasks), width: 360);
+
+    expect(find.text('3 tasks ▸'), findsOneWidget);
+    expect(find.textContaining('Alpha task'), findsNothing);
+  });
+
+  testWidgets('done tasks fold behind n done', (tester) async {
+    await pump(tester, fourActive());
+
+    expect(find.textContaining('Review PR #371'), findsNothing);
+    await tester.tap(find.text('1 done ▸'));
+    await tester.pump();
+
+    expect(find.text('1 done ▾'), findsOneWidget);
+    expect(
+      find.text('Review PR #371 · Done 11:02 · 5 risks listed ▸'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('phone strip is collapsed with an up arrow and 44pt rows', (
+    tester,
+  ) async {
+    await pump(tester, fourActive(), phone: true, width: 390);
+
+    const header = '5 tasks · 1 needs you ▴';
+    expect(find.text(header), findsOneWidget);
+    expect(
+      tester.getSize(find.byType(CarbonLink)).height,
+      greaterThanOrEqualTo(44),
+    );
+
+    await tester.tap(find.text(header));
+    await tester.pump();
+
+    final rows = find.byType(CarbonInteraction);
+    // The header link is the first interaction; the five task rows follow.
+    expect(rows, findsNWidgets(6));
+    for (var i = 1; i < 6; i++) {
+      expect(tester.getSize(rows.at(i)).height, greaterThanOrEqualTo(44));
+    }
+    final doneY = tester.getTopLeft(find.text('Review PR #371')).dy;
+    final lastActiveY = tester.getTopLeft(find.text('Search debounce')).dy;
+    expect(doneY, greaterThan(lastActiveY), reason: 'finished tasks last');
+  });
+}
