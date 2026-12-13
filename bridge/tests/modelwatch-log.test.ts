@@ -54,7 +54,7 @@ function call(overrides: Partial<Omit<ModelCallEvent, "seq" | "at">> = {}) {
   return {
     callId: "c1",
     phase: "end" as const,
-    purpose: "decision" as const,
+    purpose: "title" as const,
     attempt: 1,
     requestedTool: "claude-code",
     actualTool: "claude-code",
@@ -86,7 +86,7 @@ const SECRET_DETAIL = "OUTCOMEDETAIL-SECRET-90cc";
 const everyField: Required<Omit<ModelCallEvent, "seq" | "at">> = {
   callId: "call-9f2a",
   phase: "end",
-  purpose: "decision",
+  purpose: "title",
   attempt: 2,
   requestedTool: "cursor-agent",
   actualTool: "claude-code",
@@ -367,8 +367,8 @@ describe("the production wiring", () => {
   });
 
   it("writes nothing from a bun test process that named no state dir", () => {
-    // The corruption this guards against, at its root: `bun test
-    // tests/handler/judge.test.ts` pulls this module in transitively, and
+    // The corruption this guards against, at its root: `bun test`
+    // of any file that spawns a model call pulls this module in transitively, and
     // without the refusal it appends seventy fabricated records — scripted
     // spawns, `wallMs: 0` — to the developer's real `~/.antgrid`. HOME is
     // redirected so a regression lands in a temp dir rather than in the very

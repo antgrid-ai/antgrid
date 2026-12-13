@@ -5,9 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyDestructive } from "../../src/safety/destructive-floor";
 import {
-  HANDLER_SNAPSHOT_NAMESPACE, LEAD_SNAPSHOT_NAMESPACE, NO_SNAPSHOT_PATTERNS, SNAPSHOT_PATTERNS, sessionTrashDir,
-  type SnapshotEntry, type SnapshotOutcome, type StashSnapshot, type TrashSnapshot, type UndoResult,
+  LEAD_SNAPSHOT_NAMESPACE, NO_SNAPSHOT_PATTERNS, SNAPSHOT_PATTERNS, sessionTrashDir,
+  type SnapshotEntry, type SnapshotNamespace, type SnapshotOutcome, type StashSnapshot, type TrashSnapshot, type UndoResult,
 } from "../../src/safety/snapshot";
+
+const TEST_NAMESPACE: SnapshotNamespace = {
+  refPrefix: "refs/antgrid/test-snapshot", trashDirName: "test-trash", storeFileName: "test-snapshots.json",
+};
 import { MAX_STORED, type StoredSnapshot } from "../../src/safety/snapshot-store";
 import { SnapshotLedger, type SnapshotLedgerDeps, type SnapshotSinks } from "../../src/safety/snapshot-ledger";
 
@@ -17,7 +21,7 @@ const tempDir = () => { const d = mkdtempSync(join(tmpdir(), "ab-ledger-")); dir
 
 const stash = (id: string, sessionId = "s1"): StashSnapshot => ({
   kind: "git_stash", id, at: 1, sessionId, projectPath: "/p", trigger: "git reset --hard",
-  headSha: "a".repeat(40), stashSha: "b".repeat(40), backupRef: `refs/antgrid/handler-snapshot/${id}`,
+  headSha: "a".repeat(40), stashSha: "b".repeat(40), backupRef: `refs/antgrid/test-snapshot/${id}`,
 });
 const trash = (id: string, sessionId = "s1"): TrashSnapshot => ({
   kind: "trash_copy", id, at: 1, sessionId, projectPath: "/p", trigger: "rm -rf x",
@@ -41,7 +45,7 @@ function rig(over: Partial<SnapshotLedgerDeps> & { initial?: StoredSnapshot[] } 
   const r: Rig = { ledger: undefined as never, saves: [], released: [], trashCleared: [], takes: [], undos: [] };
   const { initial, ...rest } = over;
   r.ledger = new SnapshotLedger({
-    abDir: "/ab", projectId: "p1", namespace: HANDLER_SNAPSHOT_NAMESPACE, now: () => 1000,
+    abDir: "/ab", projectId: "p1", namespace: TEST_NAMESPACE, now: () => 1000,
     loadSnapshotsFn: () => initial ?? [],
     saveSnapshotsFn: (e) => { r.saves.push(e); },
     releaseSnapshotsFn: async (e) => { r.released.push(e); },
@@ -173,16 +177,16 @@ describe("SnapshotLedger.retire", () => {
   it("with the default trash cleaner clears only its namespace", async () => {
     const abDir = tempDir();
     const lead = sessionTrashDir("s1", LEAD_SNAPSHOT_NAMESPACE, abDir);
-    const handler = sessionTrashDir("s1", HANDLER_SNAPSHOT_NAMESPACE, abDir);
+    const other = sessionTrashDir("s1", TEST_NAMESPACE, abDir);
     mkdirSync(lead, { recursive: true });
-    mkdirSync(handler, { recursive: true });
+    mkdirSync(other, { recursive: true });
     const ledger = new SnapshotLedger({
       abDir, projectId: "p1", namespace: LEAD_SNAPSHOT_NAMESPACE, now: () => 1, loadSnapshotsFn: () => [],
     });
     ledger.retire("s1");
     for (let i = 0; i < 20 && existsSync(lead); i++) await flush();
     expect(existsSync(lead)).toBe(false);
-    expect(existsSync(handler)).toBe(true);
+    expect(existsSync(other)).toBe(true);
   });
 });
 
@@ -263,8 +267,8 @@ describe("SnapshotLedger namespaces on disk", () => {
     const lead = new SnapshotLedger({ abDir, projectId: "p1", namespace: LEAD_SNAPSHOT_NAMESPACE, now: () => 1 });
     lead.recordOutcomes("s1", [snapshotted(trash("a"))], [], sinks());
     expect(existsSync(join(abDir, "agents", "p1", "safety-snapshots.json"))).toBe(true);
-    expect(existsSync(join(abDir, "agents", "p1", "handler-snapshots.json"))).toBe(false);
-    const handler = new SnapshotLedger({ abDir, projectId: "p1", namespace: HANDLER_SNAPSHOT_NAMESPACE, now: () => 1 });
-    expect(handler.all()).toEqual([]);
+    expect(existsSync(join(abDir, "agents", "p1", "test-snapshots.json"))).toBe(false);
+    const other = new SnapshotLedger({ abDir, projectId: "p1", namespace: TEST_NAMESPACE, now: () => 1 });
+    expect(other.all()).toEqual([]);
   });
 });

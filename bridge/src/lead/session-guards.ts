@@ -47,7 +47,7 @@ export function leadVerbRefusal(
   if (!lead && !worker) return null;
 
   // Both guards also cover the rows a damaged persisted field turned into markers.
-  if (verb === "handler:arm" || verb === "bus:start") {
+  if (verb === "bus:start") {
     return refuse(lead ? "LEAD_ROW_LOCKED" : "LEAD_WORKER_GATED");
   }
   return lead ? leadRowVerdict(verb, detail) : workerVerdict(entry, verb, detail, client, ctx);

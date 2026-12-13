@@ -4,7 +4,6 @@ import { withAgentHost, bindAgentHost, bindAgentOperations } from "./host";
 import type { AgentRegistry } from "./agents/create-registry";
 import { snapshotDefinition } from "./agents/create-registry";
 import type { AgentSpec, DriverCtx, TitleArgs } from "./agents/types";
-import { pickHeadlessFrom } from "./agents/types";
 import { prepareCliTerminalLaunch, type TerminalLaunchRequest } from "./agents/terminal-launch";
 import { AgentOutputEventSchema } from "./protocol";
 import { resolveApprovalPolicy } from "./agent-approval-policy";
@@ -75,11 +74,6 @@ export function createAgentRuntime(options: {
       const lead = get(id)?.lead;
       if (lead?.capable === true) return undefined;
       return lead?.reason ?? "no_read_only";
-    },
-    judgeCapable: (id: string) => pickHeadlessFrom(get(id)?.headless, "repo") !== null,
-    handlerObservable(id: string | undefined, mode: "terminal" | "chat") {
-      const spec = id ? get(id) : undefined;
-      return mode === "chat" ? !!spec?.driver : spec?.observation?.handler === true;
     },
     createDriver(id: string, context: DriverCtx) {
       const factory = get(id)?.driver;

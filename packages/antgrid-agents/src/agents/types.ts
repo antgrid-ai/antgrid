@@ -12,9 +12,9 @@ import type { StructuredDriver } from "../structured/structured-driver";
 import type { TerminalLaunchRequest, PreparedTerminalLaunch } from "./terminal-launch";
 
 /**
- * The provider-lifecycle subset of `HandlerEvent` a chat driver can raise: the
- * terminal is already bound by the factory, and a driver never reports a
- * blocking prompt this way. Derived from `HandlerEvent` so the two cannot drift.
+ * The provider-lifecycle subset of the lifecycle events a chat driver can raise:
+ * the terminal is already bound by the factory, and a driver never reports a
+ * blocking prompt this way.
  *
  * Deliberately a driver dep rather than a wire frame: opencode re-reports its
  * limit on every retry attempt, and one `agent:error` per attempt would flood
@@ -213,7 +213,7 @@ export interface DriverCtx {
   /** Persist the agent-native resume id for this slot (overwrite-latest). */
   onAgentSession: (agentSessionId: string) => void;
   /** Report that the provider stopped serving this session (limit or outage) so
-   *  an armed Handler parks instead of going silent. Optional: a driver with no
+   *  the session's observer parks instead of going silent. Optional: a driver with no
    *  structured signal for it changes nothing by leaving it unused. */
   onLifecycle?: (evt: DriverLifecycleEvent) => void;
   /** Fire the advisory "a newer <tool> exists" nudge for this start. */
@@ -332,10 +332,6 @@ export interface ResolvedTitle {
  */
 export const HEADLESS_REACHES = ["sealed", "readonly", "transcript"] as const;
 export type HeadlessReach = (typeof HEADLESS_REACHES)[number];
-
-/** The reaches a judge may run at. A sealed argv cannot read the repo, which is
- *  the one thing a supervisor pass exists to do. */
-export type JudgeTier = Exclude<HeadlessReach, "sealed">;
 
 /**
  * One verified non-interactive invocation of an agent's CLI: a prompt in, the
@@ -490,7 +486,7 @@ export interface HeadlessUsageReading {
  * "side-file" flag is free: stdout was byte-identical to a run without it, so
  * nothing downstream changes. A "stdout" flag REWRITES the channel every caller
  * parses, so declaring one without the unwrapper in the same change silently
- * breaks session naming and the handler's judge — measured on all three of the
+ * breaks session naming — measured on all three of the
  * CLIs that have one.
  */
 export type HeadlessUsageCapture =
@@ -536,9 +532,9 @@ const REACHES_FOR: Record<HeadlessNeed, readonly HeadlessReach[]> = {
 /**
  * The tightest declared entry that still satisfies `need`, or null.
  *
- * Pure and spec-shaped (it takes the map, not a tool name) so `judgeCapable` in
- * ./registry.ts can answer from it without importing ./headless.ts, which
- * imports the registry back.
+ * Pure and spec-shaped (it takes the map, not a tool name) so ./registry.ts can
+ * answer from it without importing ./headless.ts, which imports the registry
+ * back.
  */
 export function pickHeadlessFrom(
   declared: AgentSpec["headless"], need: HeadlessNeed,
@@ -577,8 +573,8 @@ export interface HookProfile {
    * /notify and /handler-event and shells out to nothing).
    *
    * Scoped to the integration, not to `toPosts`, because the two questions
-   * nothing else can answer from outside are integration-level: does an armed
-   * Handler ever hear from this agent's TERMINAL sessions (`/handler-event`),
+   * nothing else can answer from outside are integration-level: does the
+   * bridge ever hear from this agent's TERMINAL sessions (`/handler-event`),
    * and does the agent probe the hook channel at startup (`/hook-alive`, whose
    * absence the terminal treats as a dead integration).
    *
@@ -880,21 +876,13 @@ export interface AgentSpec {
   /**
    * Verified non-interactive invocations of this agent's CLI, keyed by how far
    * each one may reach (see {@link HeadlessReach}). One capability, several
-   * consumers: naming a session (./headless.ts via ./title-generate.ts) and the
-   * supervisor's judge (../handler/judge.ts) are two callers of the same spawn,
-   * and every future one-shot model call belongs here rather than growing a
-   * third near-identical field.
+   * consumers: naming a session (./headless.ts via ./title-generate.ts) and
+   * every future one-shot model call belong here rather than growing a
+   * near-identical field per caller.
    *
-   * The reach a caller needs is what selects the entry, and the two questions
-   * are NOT the same:
-   *   - naming wants the TIGHTEST entry available; the conversation is inlined
-   *     into the prompt, so it needs no repo access at all.
-   *   - the judge REQUIRES at least "readonly" — reading the repo is the work —
-   *     and its reach decides whether it may be handed a transcript path it
-   *     could act on. `judgeCapable` therefore stays "has a non-sealed entry",
-   *     never "has any entry": collapsing the two is what made "can this agent
-   *     name a session" mean "does this agent have a vetted SUPERVISOR", a much
-   *     higher bar that left every other agent's sessions unnamed.
+   * The reach a caller needs is what selects the entry: naming wants the
+   * TIGHTEST entry available; the conversation is inlined into the prompt, so
+   * it needs no repo access at all.
    *
    * Every entry must also hold NO WRITES: the model is asked for text and given
    * no transcript path, so deny tools where a flag can and rely on

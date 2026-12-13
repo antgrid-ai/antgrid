@@ -92,7 +92,7 @@ export interface AgentContext {
    *  drift apart.
    *
    *  ABSENT MEANS FORWARD, and that is the safe direction: a genuine mid-turn
-   *  block that never reaches the Handler leaves a blocked agent unsupervised,
+   *  block that never reaches the core leaves a blocked agent unnoticed,
    *  with no further event able to raise it. */
   isStaleIdleNudge?: (terminalId: string) => boolean;
   /** /notify only: when this slot has nothing on record waiting on the user,
@@ -111,7 +111,7 @@ export interface AgentContext {
    *  schedules a permission notification seconds after any prompt appears, so
    *  the same block is announced twice: once with the question text, once as a
    *  generic "Permission needed". Wired in buildAgentCore rather than read off
-   *  the Handler engine, because the second announcement has to be suppressed
+   *  any one consumer, because the second announcement has to be suppressed
    *  for an UNARMED session too.
    *
    *  Asked about a PROMPT, never about the slot: an agent batches
@@ -729,8 +729,8 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         // The agent's notification hook is stateless: it fires the identical
         // "waiting for your input" signal for a real mid-turn block and for its
         // idle nudge after the turn already ended. Only the host knows which,
-        // and forwarding the second costs the Handler a context assemble plus a
-        // judge spawn on a turn nothing can change any more. Asked for this ONE
+        // and forwarding the second costs the core a wasted pass on a turn
+        // nothing can change any more. Asked for this ONE
         // event kind — the turn/limit kinds are unambiguous and must never be
         // gated on turn state. Still 200: the hook must not see a failure.
         //
@@ -739,8 +739,8 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         // issued alongside this one and lands after), so turn state alone would
         // classify a genuine mid-turn block as an idle nudge whenever the slot's
         // last notification was a turn-end — reachable from a lost /turn-start, or
-        // from Handler's own park push, which writes task_complete for the slot.
-        // The Handler would then never hear the block while the same invocation's
+        // from a push of the bridge's own, which writes task_complete for the slot.
+        // The core would then never hear the block while the same invocation's
         // /notify dotted the session "needs you", and nothing re-raises it.
         // `idleNudge` is the poster's own reading of the message, which is exactly
         // what /notify branches on: unless it says this is the nudge shape, forward.
@@ -749,10 +749,9 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         // arrives spuriously: the agent is displaying this tool's own prompt,
         // already reported as a `question` carrying its text, and the CLI's
         // permission notification re-announces that block seconds later saying
-        // nothing new. Forwarding it costs a context assemble plus a judge spawn
-        // over an agent that can read neither. It is asked about the TOOL the
+        // nothing new. Forwarding it costs the core a wasted pass. It is asked about the TOOL the
         // post names, so a parallel batch's Bash approval still reaches the
-        // Handler, and it fails toward forwarding on every unknown — an unnamed
+        // core, and it fails toward forwarding on every unknown — an unnamed
         // tool and an unwired owner both answer no.
         if (parsed.data.event === "awaiting_input" && parsed.data.idleNudge === true
           && ctx.isStaleIdleNudge?.(parsed.data.terminalId)) {

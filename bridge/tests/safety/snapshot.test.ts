@@ -6,13 +6,17 @@ import { join, resolve, sep } from "node:path";
 import {
   planSnapshots, takeSnapshots, undoSnapshot, sessionTrashDir, clearSessionTrash, describeSnapshot,
   releaseSnapshots, SNAPSHOT_PATTERNS, NO_SNAPSHOT_PATTERNS,
-  HANDLER_SNAPSHOT_NAMESPACE, LEAD_SNAPSHOT_NAMESPACE,
+  LEAD_SNAPSHOT_NAMESPACE,
   type GitRun, type SnapshotEntry, type StashSnapshot, type PrePushSnapshot, type TrashSnapshot,
-  type SnapshotOutcome,
+  type SnapshotNamespace, type SnapshotOutcome,
 } from "../../src/safety/snapshot";
 import { classifyDestructive } from "../../src/safety/destructive-floor";
 
-const NS = HANDLER_SNAPSHOT_NAMESPACE;
+const TEST_NAMESPACE: SnapshotNamespace = {
+  refPrefix: "refs/antgrid/test-snapshot", trashDirName: "test-trash", storeFileName: "test-snapshots.json",
+};
+
+const NS = TEST_NAMESPACE;
 
 // ---------------------------------------------------------------------------
 // Real-repo scaffolding. Filesystem correctness is the whole point of this
@@ -99,7 +103,7 @@ describe("planSnapshots", () => {
     expect(plans.map((p) => p.action)).toEqual(["rm_rf", "reset_hard"]);
   });
 
-  // The judge's reply is prose ("(when handle) text to send the agent"), so the
+  // A model's reply is prose ("text to send the agent"), so the
   // verb is routinely not the first token. The floor matches it wherever it sits;
   // a plan that did not would leave the action flagged, injected and unprotected
   // with no row saying so.
@@ -285,7 +289,7 @@ describe("reset_hard", () => {
       git(f.project, "reflog", "expire", "--expire=now", "--all");
       git(f.project, "gc", "--prune=now", "-q");
 
-      const undone = await undoSnapshot({ ...entry, backupRef: "refs/antgrid/handler-snapshot/missing" }, { namespace: NS });
+      const undone = await undoSnapshot({ ...entry, backupRef: "refs/antgrid/test-snapshot/missing" }, { namespace: NS });
       expect(undone.ok).toBe(false);
       expect(undone.detail).toContain("gone");
     } finally {
@@ -693,9 +697,9 @@ describe("module surface", () => {
       kind: "git_stash",
       headSha: "a".repeat(40),
       stashSha: "b".repeat(40),
-      backupRef: "refs/antgrid/handler-snapshot/fixed-id",
+      backupRef: "refs/antgrid/test-snapshot/fixed-id",
     });
-    expect(calls).toContainEqual(["update-ref", "refs/antgrid/handler-snapshot/fixed-id", "b".repeat(40)]);
+    expect(calls).toContainEqual(["update-ref", "refs/antgrid/test-snapshot/fixed-id", "b".repeat(40)]);
   });
 
   test("a git failure surfaces the stderr rather than a bare entry", async () => {
@@ -779,7 +783,7 @@ describe("module surface", () => {
   });
 
   test("a session id with path separators cannot escape the trash root", () => {
-    const root = join("/ab", "handler-trash");
+    const root = join("/ab", "test-trash");
     const dir = sessionTrashDir("../../etc/evil", NS, "/ab");
     // One flat segment under the root: separators are gone, so there is no
     // traversal left to resolve.
@@ -864,7 +868,7 @@ describe("snapshot namespaces", () => {
       writeFileSync(join(f.project, "tracked.txt"), "live session work\n");
       const entry = snapshotted((await take(f, "git reset --hard", { namespace: LEAD }))[0]!) as StashSnapshot;
       expect(entry.backupRef.startsWith("refs/antgrid/safety-snapshot/")).toBe(true);
-      expect(git(f.project, "for-each-ref", "refs/antgrid/handler-snapshot/")).toBe("");
+      expect(git(f.project, "for-each-ref", "refs/antgrid/test-snapshot/")).toBe("");
     } finally {
       cleanup();
     }
@@ -877,7 +881,7 @@ describe("snapshot namespaces", () => {
       writeFileSync(join(f.project, "build", "a.txt"), "A\n");
       const entry = snapshotted((await take(f, "rm -rf build", { namespace: LEAD }))[0]!) as TrashSnapshot;
       for (const file of entry.files) expect(file.trashPath.startsWith(join(f.abDir, "safety-trash"))).toBe(true);
-      expect(existsSync(join(f.abDir, "handler-trash"))).toBe(false);
+      expect(existsSync(join(f.abDir, "test-trash"))).toBe(false);
     } finally {
       cleanup();
     }
@@ -910,12 +914,12 @@ describe("snapshot namespaces", () => {
     const f = makeRepo();
     try {
       const lead = sessionTrashDir(f.sessionId, LEAD, f.abDir);
-      const handler = sessionTrashDir(f.sessionId, NS, f.abDir);
+      const other = sessionTrashDir(f.sessionId, NS, f.abDir);
       mkdirSync(lead, { recursive: true });
-      mkdirSync(handler, { recursive: true });
+      mkdirSync(other, { recursive: true });
       await clearSessionTrash(f.sessionId, LEAD, f.abDir);
       expect(existsSync(lead)).toBe(false);
-      expect(existsSync(handler)).toBe(true);
+      expect(existsSync(other)).toBe(true);
     } finally {
       cleanup();
     }
@@ -939,17 +943,11 @@ describe("snapshot namespaces", () => {
   });
 
   test("the two namespaces share no ref prefix, trash directory or store file", () => {
-    const h = HANDLER_SNAPSHOT_NAMESPACE;
+    const h = TEST_NAMESPACE;
     expect(h.refPrefix).not.toBe(LEAD.refPrefix);
     expect(h.trashDirName).not.toBe(LEAD.trashDirName);
     expect(h.storeFileName).not.toBe(LEAD.storeFileName);
     expect(`${h.refPrefix}/`.startsWith(`${LEAD.refPrefix}/`)).toBe(false);
     expect(`${LEAD.refPrefix}/`.startsWith(`${h.refPrefix}/`)).toBe(false);
-  });
-
-  test("the handler namespace keeps today's names", () => {
-    expect(HANDLER_SNAPSHOT_NAMESPACE).toEqual({
-      refPrefix: "refs/antgrid/handler-snapshot", trashDirName: "handler-trash", storeFileName: "handler-snapshots.json",
-    });
   });
 });

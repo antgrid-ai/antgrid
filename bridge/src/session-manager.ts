@@ -28,7 +28,7 @@ import { agentRuntime, prepareTerminalLaunch } from "./agent-runtime";
 import type { AgentRuntime } from "antgrid-agents/runtime";
 import { createAgentRunScope, TerminalAgentEventSchema, type TerminalAgentEvent } from "antgrid-agents/contracts";
 import { TITLE_RANKS, titleRankValue, type TitleRank } from "./session-namer";
-import type { WorkStatus, HandlerAvailability } from "./protocol";
+import type { WorkStatus } from "./protocol";
 import type { TerminalManager } from "./terminal-manager";
 import { AGENT_GRACE_MS, terminalInvocationHost } from "./terminal-session";
 import { windowsShellLimit } from "./terminal-invocation";
@@ -744,20 +744,6 @@ export class SessionManager {
   /** Terminals whose injected hooks have been written off
    *  ({@link invalidateHookObservation}) and not yet vindicated by a ping. */
   private blindedTerminals = new Set<string>();
-  private handlerAvailabilities = new Map<string, HandlerAvailability>();
-
-  handlerAvailability(id: string): HandlerAvailability {
-    return this.handlerAvailabilities.get(id) ?? (this.entries.has(id)
-      ? { state: "unavailable", reason: "Agent is not running" }
-      : { state: "unknown" });
-  }
-
-  confirmHookRun(id: string, runId: string | undefined): void {
-    if (!this.acceptsHookRun(id, runId) || !this.entries.has(id)) return;
-    if (this.handlerAvailabilities.get(id)?.state === "available") return;
-    this.handlerAvailabilities.set(id, { state: "available" });
-    this.changed();
-  }
 
   terminalObservation(id: string): TerminalObservationAvailability | undefined {
     if (this.blindedTerminals.has(id)) return NO_OBSERVATION;
@@ -766,7 +752,6 @@ export class SessionManager {
 
   invalidateHookObservation(id: string, reason = "Agent integration needs to restart"): void {
     if (!this.entries.has(id)) return;
-    this.handlerAvailabilities.set(id, { state: "unavailable", reason });
     this.blindedTerminals.add(id);
     this.observeScheduledSession(id, this.hookRunId(id), "failed", "Agent lifecycle monitoring was lost; repair the integration before running the schedule again");
     this.changed();
@@ -774,8 +759,7 @@ export class SessionManager {
 
   /** The hooks pinged after {@link invalidateHookObservation} wrote them off, so
    *  put the launch's observation back — nothing else reconsiders one, and the
-   *  mark is otherwise permanent. Handler availability is `confirmHookRun`'s,
-   *  which the same ping calls. */
+   *  mark is otherwise permanent. */
   restoreHookObservation(id: string): void {
     // A launch that declared nothing has nothing to put back.
     if (!this.terminalObservations.has(id) || !this.entries.has(id)) return;
@@ -789,7 +773,6 @@ export class SessionManager {
     this.terminalObservations.delete(id);
     this.blindedTerminals.delete(id);
     this.unbindRun(id);
-    this.handlerAvailabilities.delete(id);
     const dispose = this.terminalDisposers.get(id);
     this.terminalDisposers.delete(id);
     if (!dispose) return this.terminalCleanup.get(id);
@@ -1806,7 +1789,7 @@ export class SessionManager {
     return true;
   }
 
-  /** Handler-judge lookup. agentTranscriptPath is deliberately ABSENT from
+  /** Transcript lookup for the interrupt confirmer. agentTranscriptPath is deliberately ABSENT from
    *  toWire()/SessionEntry (persisted-only, never on the wire) — do NOT expose
    *  it by adding it to toWire; this getter is the sanctioned read path. */
   getAgentTranscriptPath(id: string): string | undefined {
@@ -2793,7 +2776,6 @@ export class SessionManager {
       if (!chatAlreadyRunning) {
         const scheduled = this.scheduledLaunches.get(id);
         this.bindRun(id, scheduled && !scheduled.terminal ? scheduled.runtimeGeneration : crypto.randomUUID(), chatTool);
-        this.handlerAvailabilities.set(id, { state: "preparing", reason: "Starting agent" });
       }
       const runId = this.terminalRunIds.get(id);
       const resumeId = entry.conversationStart === "fork" ? undefined : this.launchResumeId(chatTool, entry);
@@ -2807,7 +2789,6 @@ export class SessionManager {
         approvalPolicy: entry.approvalPolicy,
       }); })().then(() => {
         if (!this.acceptsHookRun(id, runId)) return;
-        this.confirmHookRun(id, runId);
         this.completeForkLaunch(entry);
       }).catch((error) => {
         if (!this.acceptsHookRun(id, runId)) return;
@@ -2861,7 +2842,6 @@ export class SessionManager {
       emit: (event) => {
         const parsed = TerminalAgentEventSchema.parse(event);
         if (parsed.type === "session-identity") this.setAgentSession(id, parsed.nativeId, parsed.transcriptPath);
-        if (parsed.type === "ready") this.confirmHookRun(id, runId);
         if (parsed.type === "turn-start") this.observeScheduledSession(id, runId, "running");
         if (parsed.type === "notification") {
           const state = parsed.notificationType === "task_complete" ? "completed"
@@ -2880,7 +2860,6 @@ export class SessionManager {
     });
     controller.signal.addEventListener("abort", () => scope.cancel(), { once: true });
     this.terminalDisposers.set(id, () => scope.dispose());
-    this.handlerAvailabilities.set(id, { state: "preparing", reason: "Starting agent" });
     this.changed();
     const request = {
       tool: entry.tool,
@@ -2957,9 +2936,6 @@ export class SessionManager {
       // A fresh launch is not bound by the last one's verdict.
       this.blindedTerminals.delete(id);
       if (launch.observation) this.terminalObservations.set(id, launch.observation);
-      this.handlerAvailabilities.set(id, launch.observation?.handler === false
-        ? { state: "unavailable", reason: "Agent monitoring was not installed" }
-        : { state: "unknown", reason: "Waiting for agent events" });
       const runtimeSpec = (this.opts.agentRuntime ?? agentRuntime).get(entry.tool ?? sessionAgentSpec.name);
       this.markRunMemory(id, launch.memoryWithheld === true);
       try {
@@ -3259,7 +3235,7 @@ export class SessionManager {
    *
    * Async because `stop()` only INITIATES teardown, and the old runtime's
    * completion callbacks are keyed by session id — start the new runtime inline
-   * and the dead one's teardown lands on it (the handler disarm on the PTY side,
+   * and the dead one's teardown lands on it (the namer's forget on the PTY side,
    * the agent's own process lock on the driver side).
    */
   async setMode(id: string, mode: "terminal" | "chat"): Promise<void> {
@@ -3276,7 +3252,7 @@ export class SessionManager {
     (this.opts.agentRuntime ?? agentRuntime).resolveApprovalPolicy(entry.tool ?? this.agentSpec.name, mode, entry.approvalPolicy);
     // Read with the OLD mode — the same expression toWire uses.
     const wasRunning = entry.mode === "chat" ? this.runningChat.has(id) : this.tm.has(id) || this.terminalPreparing.has(id);
-    // Held across the teardown only: the exit-driven handler teardown fires
+    // Held across the teardown only: the exit-driven teardown fires
     // inside the await below, and this is what tells it the session outlives
     // the runtime it is losing.
     return this.whileFlipping(id, () => this.setModeInner(id, mode, entry, wasRunning));
@@ -3435,8 +3411,7 @@ export class SessionManager {
    *
    * `TerminalManager.kill()` is fire-and-forget — it signals the process and
    * leaves removal to the exit handler, which lands on `noteExited()` some time
-   * later along with the exit-driven teardown in agent-core (handler disarm,
-   * namer forget). A caller that starts another runtime on this slot must let
+   * later along with the exit-driven teardown in agent-core (namer forget). A caller that starts another runtime on this slot must let
    * that teardown land first, or it arrives on the runtime that just started.
    *
    * The wait is bounded because a wedged PTY must not hang its caller forever;

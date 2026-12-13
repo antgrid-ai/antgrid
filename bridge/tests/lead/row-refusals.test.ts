@@ -130,7 +130,7 @@ describe("a lead-made worker row", () => {
 
 describe("other rows and internal calls", () => {
   test("an ordinary row is never refused", () => {
-    for (const verb of ["agent:prompt", "session:delete", "session:start", "session:fork", "bus:start", "handler:arm"] as const) {
+    for (const verb of ["agent:prompt", "session:delete", "session:start", "session:fork", "bus:start"] as const) {
       expect(code(PLAIN, verb, undefined, PHONE)).toBeNull();
     }
   });
@@ -141,11 +141,11 @@ describe("other rows and internal calls", () => {
     expect(leadVerbRefusal(WORKER, "session:start", undefined, PHONE, ctx(), { internal: true })).toBeNull();
   });
 
-  test("handler:configure arming a lead row or a lead-made worker is refused and nothing is armed", () => {
-    expect(code(LEAD, "handler:arm")).toBe("LEAD_ROW_LOCKED");
-    expect(code(WORKER, "handler:arm")).toBe("LEAD_WORKER_GATED");
-    expect(code({ id: "x", role: "unreadable" }, "handler:arm")).toBe("LEAD_ROW_LOCKED");
-    expect(code({ id: "x", leadTaskId: "unreadable" }, "handler:arm")).toBe("LEAD_WORKER_GATED");
+  test("bus:start on a lead row or a lead-made worker is refused, including a damaged marker", () => {
+    expect(code(LEAD, "bus:start")).toBe("LEAD_ROW_LOCKED");
+    expect(code(WORKER, "bus:start")).toBe("LEAD_WORKER_GATED");
+    expect(code({ id: "x", role: "unreadable" }, "bus:start")).toBe("LEAD_ROW_LOCKED");
+    expect(code({ id: "x", leadTaskId: "unreadable" }, "bus:start")).toBe("LEAD_WORKER_GATED");
   });
 
   test("bus:start on a worker is refused", () => {

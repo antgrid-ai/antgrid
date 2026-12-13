@@ -32,8 +32,6 @@ export interface SnapshotNamespace {
 
 // Each supervisor's refs, trash and store live apart, so removing one
 // supervisor's data can never take another's undo point.
-export const HANDLER_SNAPSHOT_NAMESPACE: SnapshotNamespace =
-  { refPrefix: "refs/antgrid/handler-snapshot", trashDirName: "handler-trash", storeFileName: "handler-snapshots.json" };
 export const LEAD_SNAPSHOT_NAMESPACE: SnapshotNamespace =
   { refPrefix: "refs/antgrid/safety-snapshot", trashDirName: "safety-trash", storeFileName: "safety-snapshots.json" };
 

@@ -400,9 +400,8 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // never been run: cursor-agent exits 1 on every invocation without an
     // `agent login` or CURSOR_API_KEY, so nothing about that argv's reach has
     // been observed. Absence is the honest answer, and it is not only about a
-    // wrong label — ANY non-sealed reach makes the agent judge-capable, which
-    // would arm a supervisor over the user's working tree on an argv nobody
-    // has run. Naming is unaffected: a "none" call borrows an installed agent.
+    // wrong label — a non-sealed reach would let a headless run act on the
+    // user's working tree on an argv nobody has run. Naming is unaffected: a "none" call borrows an installed agent.
   },
   "github-copilot": {
     bin: "copilot",
@@ -696,20 +695,6 @@ export function schedulingModesForAgent(tool: string): ("terminal" | "chat")[] {
 }
 
 /**
- * Whether this tool can drive a headless judge — the only legal values for the
- * Handler's judge-tool override. Named rather than inlined because the callers
- * validate an UNTRUSTED wire string, and a bare index into AGENTS would type as
- * always-present and let an unknown tool through.
- */
-export function judgeCapable(tool: string): boolean {
-  // "repo", never "has a headless entry at all": a judge reads the working tree,
-  // so a sealed argv cannot serve one — and treating any one-shot capability as
-  // a judge would arm the Handler for every agent that can merely answer a
-  // question (see AgentSpec.headless).
-  return pickHeadlessFrom(agentSpec(tool)?.headless, "repo") !== null;
-}
-
-/**
  * True when a terminal-mode session of [tool] reports turn ENDS but no turn
  * START. Those are the only sessions whose "working" may be inferred from a
  * submitted keystroke: the inferred turn is guaranteed a closer, so it cannot
@@ -740,27 +725,4 @@ export function transcriptInterruptFor(
   tool: string | undefined,
 ): ((record: unknown) => boolean) | undefined {
   return tool === undefined ? undefined : agentSpec(tool)?.transcriptInterrupt;
-}
-
-/**
- * Whether an armed Handler can OBSERVE a session of [tool] in [mode] at all.
- * "Unsupported" and "armed but quiet" are different facts, and this is the only
- * thing that separates them — an unobservable terminal session arms cleanly
- * today and then never fires, which reads to the user as a broken feature
- * rather than an absent one.
- *
- * terminal: the agent's installed integration must POST /handler-event —
- *   nothing else reaches the engine from a PTY.
- * chat:     any chat driver qualifies; the engine taps the driver's own
- *   outbound frames in-process (observeChatFrameForHandler in agent-core.ts).
- *
- * Derived rather than a fourth boolean on the spec: a standalone flag is exactly
- * the kind of table that drifts from what the integration actually posts.
- */
-export function handlerObservable(tool: string | undefined, mode: "terminal" | "chat"): boolean {
-  const spec = tool === undefined ? undefined : agentSpec(tool);
-  if (!spec) return false;
-  return mode === "chat"
-    ? spec.driver !== undefined
-    : spec.observation?.handler === true;
 }

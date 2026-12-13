@@ -18,13 +18,13 @@ export type LeadPushEvent = (typeof LEAD_PUSH_EVENTS)[number];
 
 /** The routing ids ride along with the strings because this is the only
  *  per-message-type switch with Zod-narrowed access to them: a second switch in
- *  the dispatcher would have to re-narrow the union to reach `escalationId` and
- *  `sessionId`. `terminalId` is omitted rather than emitted empty — the phone
- *  treats a present key as a session it can resolve. */
+ *  the dispatcher would have to re-narrow the union to reach `sessionId`.
+ *  `terminalId` is omitted rather than emitted empty — the phone treats a
+ *  present key as a session it can resolve. */
 export interface ComposedPush {
   title: string;
   body: string;
-  kind: "agent" | "handler" | "lead";
+  kind: "agent" | "lead";
   sourceMessageId: string;
   terminalId?: string;
   taskId?: string;
@@ -41,15 +41,6 @@ export function composePush(msg: AbMessage): ComposedPush | null {
     const text = msg.message || label;
     const body = kind ? `${kind.symbol} ${text}` : text;
     return { title, body, kind: "agent", sourceMessageId: msg.id, ...(msg.sessionId ? { terminalId: msg.sessionId } : {}) };
-  }
-  if (msg.type === "handler:escalation") {
-    // HAND-MIRRORED in `handlerEscalationTitle` (app/lib/widgets/agent_notification_surfacer.dart).
-    // A nonBlocking ask is still pushed, but never titled as a stop: the work went on.
-    const title = msg.urgency === "high"
-      ? "Handler — urgent"
-      : msg.nonBlocking === true ? "Handler has a question" : "Handler needs you";
-    const body = msg.question && msg.question.length > 0 ? msg.question : "Agent needs you";
-    return { title, body, kind: "handler", sourceMessageId: msg.escalationId, terminalId: msg.terminalId };
   }
   return null;
 }

@@ -28,7 +28,6 @@ import { setMemoryLaunchGate } from "../src/agent-host";
 import { overrideCursorHelp } from "../../packages/antgrid-agents/src/agents/cursor-agent/help";
 import { withUserEnv } from "./support/user-env";
 import { runHookInvocation, type HookPost } from "../src/hook-runner";
-import { assembleContext } from "../src/handler/context";
 import { type HookCommand } from "../src/hook-command";
 
 /** Every registry key. A new agent must appear in every table below. */
@@ -1074,121 +1073,6 @@ describe("hook posts", () => {
       }),
     ).toEqual([]);
   });
-});
-
-// ---------------------------------------------------------------------------
-// Concern: handler context
-//
-// The tier<->hint invariant lives here: a transcriptPath comes back only when
-// the source is a followable FILE, never synthesized.
-// ---------------------------------------------------------------------------
-
-const CODEX_THREAD = "019f8e9e-acc9-78a2-8f61-803e7bbabac3";
-
-function claudeTranscript(texts: string[]): string {
-  const path = join(tmp("ab-spec-cl-"), "t.jsonl");
-  writeFileSync(path, texts.map((t) => JSON.stringify({ type: "user", message: { content: t } })).join("\n"), "utf8");
-  return path;
-}
-
-function codexHome(lines: object[]): string {
-  const home = tmp("ab-spec-cx-");
-  const dir = join(home, "sessions", "2026", "07", "28");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(
-    join(dir, `rollout-x-${CODEX_THREAD}.jsonl`),
-    lines.map((l) => JSON.stringify(l)).join("\n"),
-    "utf8",
-  );
-  return home;
-}
-
-function opencodeDb(texts: string[]): string {
-  const path = join(tmp("ab-spec-oc-"), "opencode.db");
-  const db = new Database(path);
-  db.exec(`
-    CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
-    CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT);
-  `);
-  texts.forEach((t, i) => {
-    db.query("INSERT INTO message VALUES (?, ?, ?, ?, ?)").run(`msg_${i}`, "ses_1", i, i, JSON.stringify({ role: "user" }));
-    db.query("INSERT INTO part VALUES (?, ?, ?, ?, ?, ?)").run(`prt_${i}`, `msg_${i}`, "ses_1", i, i, JSON.stringify({ type: "text", text: t }));
-  });
-  db.close();
-  return path;
-}
-
-describe("handler context", () => {
-  test("claude-code reads the transcript and echoes its input path", async () => {
-    const path = claudeTranscript(["hello"]);
-    const c = await assembleContext({
-      tool: "claude-code",
-      transcriptPath: path,
-      recentPty: "ignored",
-      purpose: "decide",
-    });
-    expect(c.source).toBe("transcript");
-    expect(c.text).toBe("hello");
-    expect(c.transcriptPath).toBe(path);
-  });
-
-  test("codex resolves the rollout and returns the path it found", async () => {
-    const home = codexHome([{ type: "event_msg", payload: { type: "agent_message", message: "built it" } }]);
-    const c = await assembleContext({
-      tool: "codex",
-      agentSessionId: CODEX_THREAD,
-      recentPty: "ignored",
-      purpose: "decide",
-      adapterOptions: { "codex": { codexHome: home } },
-    });
-    expect(c.source).toBe("transcript");
-    expect(c.text).toBe("built it");
-    expect(c.transcriptPath).toContain(`${CODEX_THREAD}.jsonl`);
-  });
-
-  test("codex withholds the path when the rollout exists but yields no messages", async () => {
-    const home = codexHome([{ type: "world_state", payload: {} }]);
-    const c = await assembleContext({
-      tool: "codex",
-      agentSessionId: CODEX_THREAD,
-      recentPty: "tail",
-      purpose: "decide",
-      adapterOptions: { "codex": { codexHome: home } },
-    });
-    expect(c.source).toBe("pty");
-    expect(c.transcriptPath).toBeUndefined();
-  });
-
-  test("opencode reads the db and deliberately returns NO transcriptPath", async () => {
-    const c = await assembleContext({
-      tool: "opencode",
-      agentSessionId: "ses_1",
-      recentPty: "ignored",
-      purpose: "decide",
-      adapterOptions: { "opencode": { opencodeDbPath: opencodeDb(["question", "answer"]) } },
-    });
-    expect(c.source).toBe("transcript");
-    expect(c.text).toBe("question\n---\nanswer");
-    expect(c.transcriptPath).toBeUndefined();
-  });
-
-  // The remaining agents have no transcript reader: even handed a real claude
-  // transcript, a real codex home and a real opencode db, they fall to PTY.
-  for (const key of ["cursor-agent", "github-copilot", "kilo", "kimi", "mistral-vibe"] as const) {
-    test(`${key} has no transcript reader and falls back to PTY`, async () => {
-      const c = await assembleContext({
-        tool: key,
-        transcriptPath: claudeTranscript(["hello"]),
-        agentSessionId: CODEX_THREAD,
-        recentPty: "\x1b[32m$ build ok\x1b[0m",
-        purpose: "decide",
-        adapterOptions: { "codex": { codexHome: codexHome([{ type: "event_msg", payload: { type: "agent_message", message: "built it" } }]) }, "opencode": { opencodeDbPath: opencodeDb(["question"]) } },
-      });
-      expect(c.source).toBe("pty");
-      expect(c.text).toBe("$ build ok");
-      expect(c.transcriptPath).toBeUndefined();
-    });
-  }
 });
 
 // ---------------------------------------------------------------------------

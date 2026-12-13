@@ -366,9 +366,9 @@ program
   });
 
 // antgrid calls subcommand — the headless model calls this machine spawns on the
-// user's own provider accounts: session titles, and the handler's decisions and
-// extractions. Same attachment as `watch` (host.json's port and bearer, an
-// already-running host, a ring that was recording before anyone attached), and
+// user's own provider accounts: session titles. Same attachment as `watch`
+// (host.json's port and bearer, an already-running host, a ring that was
+// recording before anyone attached), and
 // the same loopback-only reach: everything it asks for is a ControlRequest verb
 // answered in this process, so no prompt it can arm ever leaves the machine.
 program

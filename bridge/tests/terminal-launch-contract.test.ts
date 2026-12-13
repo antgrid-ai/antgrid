@@ -71,8 +71,6 @@ describe("terminal adapter launch contract", () => {
     expect(signal.aborted).toBe(false);
     expect(disposed).toEqual([1]);
     expect(f.sm.terminalObservation(entry.id)).toEqual(observation);
-    f.sm.confirmHookRun(entry.id, newRun);
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("available");
     f.sm.noteExited(entry.id, newRun);
     await Promise.resolve();
     expect(disposed).toEqual([1, 2]);
@@ -92,13 +90,9 @@ describe("terminal adapter launch contract", () => {
 
     f.sm.invalidateHookObservation(entry.id, "Agent monitoring did not respond");
     expect(f.sm.terminalObservation(entry.id)?.turnEnd).toBe(false);
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("unavailable");
 
     f.sm.restoreHookObservation(entry.id);
     expect(f.sm.terminalObservation(entry.id)).toEqual(observation);
-    // Handler availability is `confirmHookRun`'s, which the same ping calls.
-    f.sm.confirmHookRun(entry.id, f.sm.hookRunId(entry.id));
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("available");
     f.sm.flushNow();
   });
 
@@ -169,25 +163,6 @@ describe("terminal adapter launch contract", () => {
     f.sm.flushNow();
   });
 
-  it("reports installation separately from confirmed monitoring and ignores stale confirmations", async () => {
-    const f = fixture();
-    const observation = { notifications: true, titles: true, handler: true, turnStart: false, turnEnd: true, hookAlive: true };
-    prepare = () => ({ command: "owned-runtime", invocationKind: "exec", args: [], env: {}, resumed: false, promptDelivery: "none", observation });
-    const entry = f.sm.create("availability", { tool: "claude-code" });
-    await f.sm.start(entry.id);
-    const run = f.sm.hookRunId(entry.id)!;
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("unknown");
-    f.sm.confirmHookRun(entry.id, "stale");
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("unknown");
-    f.sm.confirmHookRun(entry.id, run);
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("available");
-    f.sm.invalidateHookObservation(entry.id);
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("unavailable");
-    await f.sm.stop(entry.id);
-    f.sm.confirmHookRun(entry.id, run);
-    expect(f.sm.handlerAvailability(entry.id).state).toBe("unavailable");
-    f.sm.flushNow();
-  });
   it("waits for adapter resource disposal before preparing a restart", async () => {
     const f = fixture();
     let release!: () => void;

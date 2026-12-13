@@ -80,7 +80,7 @@ import { lineForEvent } from "./session-bus/deliver-event";
 import { isRefusal } from "./session-bus/errors";
 import { neutralizeFenced } from "./session-bus/delivery";
 import type { BusInjectOutcome, QueuedLine } from "./session-bus/delivery-queue";
-import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, HANDLER_HISTORY_RECORDS, LeadRequestWire, HandlerAnswerWire, HandlerConfigureWire, HandlerDismissWire, HandlerHistoryRequestWire, HandlerInstructWire, HandlerUndoWire, PREVIEW_CHANNEL_MESSAGE_TYPES, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
+import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, LeadRequestWire, PREVIEW_CHANNEL_MESSAGE_TYPES, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
 import { startApiServer, type ApiServerHandle } from "./api-server";
 import { resolveSchedulerCaller, type SchedulerCallerDeps } from "./scheduler-caller";
 import { SchedulerRefusal, type SchedulerForAgent } from "./scheduler/agent";
@@ -107,13 +107,8 @@ import { SessionNamer } from "./session-namer";
 import { resolveStructuredTitle } from "./agent-runtime";
 import { buildTitleContext, generateTitleFromContext, type TitleGeneration } from "./agents/title-generate";
 import { TitleAttempts, type TitleOutcome } from "antgrid-agents/title-attempts";
-import { AGENTS, agentSpec, BY_HOOK_NAME, handlerObservable, isChatCapableTool, reportsTurnStart } from "./agent-runtime";
-import { DEFAULT_AGENT } from "antgrid-agents/defaults";
+import { AGENTS, agentSpec, BY_HOOK_NAME, isChatCapableTool, reportsTurnStart } from "./agent-runtime";
 import { OpenAgentPrompts } from "./agents/open-prompts";
-import { readRecentActivity } from "./handler/config";
-import { HandlerEngine, type HandlerEvent } from "./handler/engine";
-import { createEntitlementReader, type TierClaimSource } from "./entitlement";
-import { classifyTurnEndError } from "./turn-end-classify";
 import { createDispatchAdapter, createPtyAdapter } from "./session-inject/session-adapter";
 import { createStructuredAdapter, renderSnapshotText } from "./session-inject/structured-adapter";
 import { dispatchRpc } from "./rpc/methods";
@@ -158,7 +153,7 @@ interface PublishGitOptions {
 }
 
 /** All filesystem-sensitive state for one checkout. Repository-wide session,
- * handler and structured-agent coordinators intentionally live outside it. */
+ * the session and structured-agent coordinators intentionally live outside it. */
 interface CheckoutRuntime {
   checkout: CheckoutRecord;
   config: AbConfig;
@@ -389,7 +384,7 @@ export interface AgentCore {
    *  which is the honest state for a build whose delivery layer is absent. */
   setSessionBusListener(fn: ((event: SessionBusEvent) => void) | null): void;
   /** Submit one rendered session-bus line into a live session, through the same
-   *  adapter a Handler auto-reply uses. `"refused"` means it did not go in — the
+   *  adapter a supervisor reply uses. `"refused"` means it did not go in — the
    *  session has no live agent — so the caller's queue keeps the line for the
    *  next boundary rather than reporting a delivery that never happened, and
    *  `"awaiting-turn"` means it went in but nothing yet says the agent read it
@@ -487,18 +482,6 @@ export interface AgentCore {
   listSessions(includeArchived: boolean): SessionEntry[] | null;
   /** The running sessions flagged `startedWithoutMemory`; empty before sessions are initialized. */
   listStartedWithoutMemory(): SessionEntry[];
-  /** True when the Handler is ARMED on [terminalId]. A blocking prompt on an
-   *  armed slot is escalated unconditionally and that escalation is pushed, so
-   *  the agent's own question notification would buzz the phone a second time
-   *  with the same sentence. Read by the push dispatcher, which is where "one
-   *  block, one push" belongs — the notification itself must still be emitted,
-   *  because it is what puts the session's dot on "needs you" and what the
-   *  attached app renders in band. */
-  isHandlerArmed(terminalId: string): boolean;
-  /** True when the Handler will announce this work finishing — armed AND holding
-   *  a backlog, since an empty one reaches no wrap-up (`allTerminal` in
-   *  handler/backlog.ts) and must keep its own turn-end. */
-  handlerOwnsCompletion(terminalId: string): boolean;
   /** True when a work-status key is bound to the main checkout (or is not a
    *  session at all). Pre-handshake this answers true — nothing is isolated
    *  yet, so no guard should be narrowed away. */
@@ -548,14 +531,6 @@ export interface BuildAgentCoreOptions {
    *  agent with no host omits it and the gate reads FAIL-CLOSED, so an
    *  unwired core can never be driven by a phone. */
   remoteAccessEnabled?: () => boolean;
-  /** Live reading of this machine's device credential, for the entitlement gate
-   *  on paid capabilities (see entitlement.ts). Host-supplied. Absent means a
-   *  runtime that never had a token — a bare agent, a signed-out desktop, a
-   *  test — and reads as UNWIRED, which is allowed: the gate must not brick
-   *  local/offline work that no plan charges for. A credentialed machine whose
-   *  claim will not read is the fail-closed case, and it is expressed inside
-   *  {@link TierClaim}, not by this option's absence. */
-  tierClaim?: TierClaimSource;
   /** Fired when a turn-start hook pings the api-server (`POST /turn-start`), so
    *  the owning ProjectCore can reset its control-plane work status to "working"
    *  on a fresh turn. Bridge-internal — never surfaces to the app.
@@ -1078,11 +1053,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         workerPromptOptions.get(sessionId)?.get(permissionId)?.find((o) => o.optionId === optionId)?.kind
           ?? base.permissionOptionKind(sessionId, permissionId, optionId),
     };
-  };
-  /** Rows the Handler must never arm or instruct: the lead and what it made. */
-  const leadContained = (id: string): boolean => {
-    const row = sessions?.get(id);
-    return row !== undefined && (isLeadRow(row) || leadOwned(row));
   };
   const connState: ConnState = createConnState();
   let configWatchStarted = false;
@@ -1945,24 +1915,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       case "agent:prompt":
       case "agent:permission-resolve":
       case "agent:question-resolve":
-        // A human answer from the app — reset the runaway guard and clear
-        // pending escalations, mirroring what terminal:input does for PTY
-        // slots. The "\r" sentinel exists because onUserReply's CR gate is
-        // built for per-keystroke PTY input; an app-routed prompt/resolve IS
-        // a submitted answer by definition. The engine's own auto-reply calls
-        // structured.handleAgentMessage directly and never passes through
-        // here (it must not reset the guard that counts it).
-        //
-        // Only a RESOLVE retires a `resolve_in_session` escalation, and only the
-        // row for the prompt it names: it carries the permissionId/questionId the
-        // blocked driver is waiting on. A bare prompt is injected text, which such
-        // a prompt cannot consume — clearing its row would blank the "needs you"
-        // pill on a session that is still blocked.
-        handlerEngine.onUserReply(msg.sessionId, "\r", {
-          resolvedPromptId: msg.type === "agent:permission-resolve"
-            ? msg.permissionId
-            : msg.type === "agent:question-resolve" ? msg.questionId : undefined,
-        });
+        // A human answer from the app. Injected prompts call
+        // structured.handleAgentMessage directly and never pass through here.
         sessionBus.clearHalt(msg.sessionId);
         sessions?.markUserActivity(msg.sessionId);
         // A RESOLVE additionally unblocks the session: the block is gone and the
@@ -1971,8 +1925,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // from "needs you" back to "working" the instant the user replies. A bare
         // prompt is excluded; its driver emits a real `agent:turn-start`. Not
         // onTurnStart either: a resolve that raced a retraction has nothing to
-        // resume, and must not open a turn nothing will close. Named, for the
-        // same reason the escalation above is: one answer unblocks one prompt.
+        // resume, and must not open a turn nothing will close.
         if (msg.type !== "agent:prompt") {
           opts.onAnswer?.(
             msg.sessionId,
@@ -1982,15 +1935,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         void structured?.handleAgentMessage(msg);
         return;
       case "agent:cancel":
-        // Not onUserReply: a cancel is not an answer, so pending escalations
-        // stand. It does end a self-resuming park, whose only wake path was the
-        // driver's retry loop — the very loop this cancel stops.
-        handlerEngine.onTurnCancelled(msg.sessionId);
         void structured?.handleAgentMessage(msg);
         return;
       // Pure routing, deliberately: stopping ONE background task neither answers
-      // a prompt (no onUserReply — pending escalations stand) nor ends the turn
-      // the task was spawned from (no onTurnCancelled — the agent keeps working).
+      // a prompt nor ends the turn the task was spawned from — the agent keeps
+      // working.
       case "agent:task-stop":
       case "agent:set-config":
       case "agent:session-action":
@@ -2153,8 +2102,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // Only the authoritative VT may originate side effects.
         break;
       case "terminal:input": {
-        // The app sends a handler reply, an escalation chip and a composer send
-        // as one `line + CR` frame, so the split has to happen here: two
+        // The app sends a composer send as one `line + CR` frame, so the split has to happen here: two
         // relay-routed frames arrive back to back and the bridge writes them as
         // they arrive, which gives the phone no way to time the gap itself.
         const id = internalTerminalId(runtime, msg.terminalId);
@@ -2193,12 +2141,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // Only a submit is the user acting on the session; a bare keystroke is
         // typing in progress and would re-sort the list on every key.
         if (isSubmitKeystroke(msg.data)) sessions?.markUserActivity(msg.terminalId);
-        // A submitted line — isSubmitKeystroke, so a trailing CR but never
-        // alt+enter's `\x1b\r` nor a paste's embedded ones — resets the
-        // handler's runaway guard and clears the pending escalations; a bare
-        // keystroke reaches it and returns early.
-        handlerEngine.onUserReply(msg.terminalId, msg.data);
-        // ...and answers whatever the hook reported this session as blocked on.
+        // Answers whatever the hook reported this session as blocked on.
         // A terminal-mode session has no resolve frame — the keystroke IS the
         // answer — so without this its "needs you" dot outlives the block. A
         // SUBMIT additionally means "prompt started", the only turn-start an
@@ -2218,158 +2161,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           // codex runs SessionStart on its first THREAD. Internal id on purpose.
           armHookAliveProbe(id);
         }
-        break;
-      }
-      case "handler:configure": {
-        // parseMessageFast (the encrypted/local hot path) validates only the
-        // message type — every field below is still untrusted. Re-parsed as a
-        // whole rather than field by field because BacklogWire's duplicate-id
-        // refine has to run before arm() assigns the list wholesale: a shadowed
-        // item is unreachable by every transition, leaving a session that can
-        // never wrap up.
-        const parsed = HandlerConfigureWire.safeParse(msg);
-        if (parsed.success && parsed.data.armed && leadContained(parsed.data.terminalId)) {
-          // The lead's own session and what it made answer to the lead, never to a Handler. Nothing is disarmed.
-          log.warn({ component: "lead", sessionId: parsed.data.terminalId }, "handler_refused_on_lead_row");
-          handlerEngine.emitStatus();
-        } else if (parsed.success && parsed.data.armed) {
-          const { terminalId, goal, backlog, judgeTool, judgeModel, role, brief, personality } = parsed.data;
-          handlerEngine.arm({ terminalId, goal, backlog, judgeTool, judgeModel, role, brief, personality });
-        } else if (parsed.success) {
-          handlerEngine.disarm(parsed.data.terminalId);
-        } else {
-          // Reject WITHOUT disarming: a malformed arm/edit must not tear down
-          // the live armed session it failed to replace. Re-emit status so the
-          // sender's UI resyncs to the state that actually holds.
-          logger.warn("handler:configure rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:instruct": {
-        // Same re-parse discipline as handler:configure above: parseMessageFast
-        // validated the type and nothing else, and this text is interpolated into
-        // the extraction prompt.
-        const parsed = HandlerInstructWire.safeParse(msg);
-        if (parsed.success && leadContained(parsed.data.terminalId)) {
-          log.warn({ component: "lead", sessionId: parsed.data.terminalId }, "handler_refused_on_lead_row");
-          handlerEngine.emitStatus();
-        } else if (parsed.success) {
-          handlerEngine.instruct({
-            terminalId: parsed.data.terminalId, text: parsed.data.text,
-            // Forwarded rather than dropped: present, it turns this frame into the
-            // ANSWER to a standing ask, which the engine resolves and fails closed
-            // on. An older bridge's non-strict schema strips it, which is why the
-            // app sends it only to a session that advertised `askAnswer`.
-            escalationId: parsed.data.escalationId,
-            // Forwarded rather than dropped, same as above: present, this marks
-            // the frame as a NOTE beside an answer already in the session rather
-            // than the answer itself. An older bridge's non-strict schema strips
-            // it, which is why the app gates both fields on `escalationAnswer`,
-            // not on `askAnswer`.
-            delivered: parsed.data.delivered,
-            // Identity of the tapped option, resolved bridge-side against the row
-            // it names. Dropping it here would silently downgrade a tap into a
-            // sentence the user is recorded as having composed.
-            choiceId: parsed.data.choiceId,
-          });
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad instruct must not tear down the live armed session it was meant to
-          // add to. Re-emit status so the sender's UI resyncs.
-          logger.warn("handler:instruct rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:undo": {
-        // Same re-parse discipline as the two above: parseMessageFast validated the
-        // type and nothing else, and this id selects a filesystem/git operation.
-        const parsed = HandlerUndoWire.safeParse(msg);
-        if (parsed.success) {
-          // Nothing awaits an inbound frame, and undo() reports its own outcome on
-          // the wire, so it carries its own sink.
-          void handlerEngine.undo(parsed.data.snapshotId).catch((err) => {
-            logger.warn("handler:undo failed: %s", err);
-          });
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad undo must not tear down the live armed session it names nothing in.
-          // Re-emit status so the sender's UI resyncs.
-          logger.warn("handler:undo rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:dismiss": {
-        // Same re-parse discipline as the three above: parseMessageFast validated
-        // the type and nothing else, and these two ids select which report on which
-        // supervised session goes away.
-        const parsed = HandlerDismissWire.safeParse(msg);
-        if (parsed.success) {
-          handlerEngine.dismissEscalation(parsed.data.terminalId, parsed.data.escalationId);
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad dismiss must not tear down the live armed session it names a row on.
-          // Re-emit status so the sender's UI resyncs.
-          logger.warn("handler:dismiss rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:answer": {
-        // Same re-parse discipline as the four above: parseMessageFast validated
-        // the type and nothing else, and these two ids select which option on
-        // which standing ask is recorded as the user's own answer.
-        const parsed = HandlerAnswerWire.safeParse(msg);
-        if (parsed.success) {
-          handlerEngine.answerAsk({
-            terminalId: parsed.data.terminalId,
-            escalationId: parsed.data.escalationId,
-            choiceId: parsed.data.choiceId,
-          });
-        } else {
-          // Rejected WITHOUT disarming, for the same reason a malformed arm is: a
-          // bad answer must not tear down the live armed session whose question it
-          // was aimed at. Re-emit status so the sender's UI resyncs — a tap whose
-          // field names drifted across the two languages then shows up as a row
-          // that stayed put, rather than as an instruction nobody meant to send.
-          logger.warn("handler:answer rejected: malformed payload");
-          handlerEngine.emitStatus();
-        }
-        break;
-      }
-      case "handler:history:request": {
-        // Same re-parse discipline as the five above: parseMessageFast validated
-        // the type and nothing else.
-        const parsed = HandlerHistoryRequestWire.safeParse(msg);
-        if (!parsed.success) {
-          // No emitStatus here, unlike the verbs above: this one mutates
-          // nothing, so there is no state for the sender's UI to resync to. The
-          // request simply goes unanswered and the app's deadline names it.
-          logger.warn("handler:history:request rejected: malformed payload");
-          break;
-        }
-        // Read under the receiving core's OWN project id, never the one on the
-        // frame: the stream already resolved which project this peer reached,
-        // and honouring a different id here would hand it another project's log.
-        //
-        // Answered whatever the entitlement says. The gate stops Handler from
-        // RUNNING — judging, spending model calls — and these rows were written
-        // by the user's own agent onto their own disk. Refusing would lock them
-        // out of their own record rather than out of a paid capability.
-        const history = readRecentActivity(abDir, project.id, HANDLER_HISTORY_RECORDS);
-        // Answered to the CLIENT that asked, the way `terminal:history:request`
-        // answers: a page is up to HANDLER_HISTORY_RECORDS rows of prose, every
-        // attached app re-asks on each of its own reconnects, and a broadcast
-        // would spend that on every peer to be dropped by all but one on its
-        // requestId.
-        sendAbToItsChannel(createMessage("handler:history:page", {
-          projectId: project.id,
-          requestId: parsed.data.requestId,
-          records: history.records,
-          truncated: history.truncated,
-        }), client);
         break;
       }
       case "terminal:start": {
@@ -3365,15 +3156,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   // report the other as done.
   const updatingTools = new Map<string, number>();
   const lastUpdateResults = new Map<string, AbMessage>();
-  // Judging needs *a* CLI to spawn, so an unattributable slot still resolves to
-  // one. Observability must NOT: reporting the default agent's hooks for a
-  // binary we cannot identify is the "armed and quiet" lie observability exists
-  // to end, so it answers from the real key and unknown reads as unsupported.
-  const toolFor = (terminalId?: string): string => agentKeyFor(terminalId) ?? DEFAULT_AGENT;
-  // Named rather than inline in the engine's options because session-bus
-  // delivery submits through the SAME adapter: one path into a session for
-  // both, so a chat session never has a line written into a PTY it does not
-  // have.
+  // One adapter for every injected line, so a chat session never has a line
+  // written into a PTY it does not have.
   const busAdapter = createDispatchAdapter({
     isChat: (id) => sessions?.get(id)?.mode === "chat",
     pty: createPtyAdapter({
@@ -3392,8 +3176,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     chat: createStructuredAdapter({
       // Through handleAgentMessage, not driver.prompt directly: a dead or
       // missing driver then surfaces as agent:error instead of a silent
-      // throw. This path never re-enters handleAbMessage, so an auto-reply
-      // cannot reset the runaway guard that counts it.
+      // throw. This path never re-enters handleAbMessage, so an injected
+      // prompt is never mistaken for a user's own.
       prompt: (id, text, commandId) => {
         // requestId is required by AgentPromptMessage; drivers use it only
         // for send-correlation, so a fresh UUID is sufficient.
@@ -3408,40 +3192,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     }),
   });
 
-  const handlerEngine = new HandlerEngine({
-    projectId: project.id,
-    projectPath: (terminalId) => checkoutPathFor(terminalId),
-    tool: toolFor,
-    // Handler is a paid capability. The predicate is built once and reads the
-    // credential live on every call; the registry it consults is the single
-    // place the queued capabilities (devcontainer, …) get added.
-    entitlement: createEntitlementReader(opts.tierClaim),
-    observable: (terminalId) => handlerObservable(
-      agentKeyFor(terminalId), sessions?.get(terminalId)?.mode === "chat" ? "chat" : "terminal",
-    ),
-    availability: (terminalId) => sessions?.handlerAvailability(terminalId) ?? { state: "unknown" },
-    agentSessionId: (terminalId) => sessions?.get(terminalId)?.agentSessionId,
-    abDir,
-    adapter: busAdapter,
-    sendAb: (msg) => {
-      // Every arm, disarm and suspend ends in an emitStatus, and the frame lists
-      // the engine's whole session map — so mirroring it here is a copy that
-      // cannot fall behind, unlike one kept by watching the verbs that reach us.
-      if (msg.type === "handler:status") {
-        handlerArmedSlots.clear();
-        for (const s of msg.sessions) handlerArmedSlots.set(s.terminalId, s.backlog.length > 0);
-      }
-      sendAb(msg);
-    },
-    sendPush: (message, terminalId) => sendNotifying(createMessage("notification:push", {
-      notificationType: "task_complete", message, sessionId: terminalId, projectId: project.id,
-    })),
-  });
-
   /** Provisions a freshly cut worktree — copies the untracked files a `git
    *  worktree add` cannot bring and runs the project's install steps — before
    *  its agent and its services start. Eager and factory-scoped like
-   *  [handlerEngine]: the terminal reads defer, so whatever `manager` exists
+   *  like the bus adapter: the terminal reads defer, so whatever `manager` exists
    *  when a run actually spawns is the one it uses. */
   const setupRunner = new CheckoutSetupRunner({
     projectPath: project.path,
@@ -3489,30 +3243,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
    *  finds. An escaped question or permission dialog reports no completion
    *  hook on any Claude, so every prompt the turn had on screen ends here, not
    *  just the work turn. Idempotent, which matters because a CLI with the
-   *  Interrupt hook also writes the marker. Not judged: whoever interrupted is
+   *  Interrupt hook also writes the marker. Nothing else acts on it: whoever interrupted is
    *  at the keyboard, the rule a cancelled chat turn follows. */
   function endInterruptedTurn(terminalId: string): void {
     opts.onInterrupt?.(terminalId);
     openAgentPrompts.clear(terminalId);
-    handlerEngine.onPromptRetracted(terminalId);
   }
-
-  /** Slots with an ARMED Handler session, mirrored off the engine's own
-   *  `handler:status` — a full replacement snapshot that every arm, disarm and
-   *  suspend emits, so this cannot drift from the map it reflects. The engine
-   *  exposes no predicate of its own, and reading its private state from here
-   *  would be the drift.
-   *
-   *  Mirrored at the engine's sender rather than off the bus, which is where a
-   *  reader would naturally put it: `handler:status` is a REPLAY_TYPE and the
-   *  bus drops a re-publish whose payload is unchanged, so a subscriber that
-   *  attaches after the arm can wait indefinitely for a frame that never comes.
-   *
-   *  Read by {@link AgentCore.isHandlerArmed}; see it for what depends on it.
-   *
-   *  The value is whether that slot's backlog holds any items — all
-   *  {@link AgentCore.handlerOwnsCompletion} needs, and it rides on this frame. */
-  const handlerArmedSlots = new Map<string, boolean>();
 
   function registerSetupTerminal(checkoutId: string, terminalId: string): void {
     checkoutRuntimes.runtime(checkoutId)?.configuredTerminalIds.set(terminalId, terminalId);
@@ -4741,13 +4477,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         interruptConfirmer.cancel(id);
         // Drop buffered title state so a stale title from this run can't leak
         // into a restarted same-id session (start() reuses the entry id). A
-        // mode flip or restart is exempt for the same reason the handler's arming is: the
+        // mode flip or restart is exempt: the
         // agent-native conversation carries over across the runtime swap, so
         // its name — and the precedence rank protecting it — must too.
         if (!sessions?.isFlipping(id)) { namer?.forget(id); forgetTitleAttempts(id); }
-        // Reclaim the handler's per-terminal guard + pending state for the dead
-        // terminal. A mode flip or restart keeps the arming: the session outlives the PTY.
-        handlerEngine.onTerminalExit(id, { keepArmed: sessions?.isFlipping(id) });
       },
       // The owner row outlives the PTY and dies with the manager's own
       // knowledge of the terminal, never with the process. `sendStatus` routes
@@ -4856,48 +4589,15 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     // reference (onAgentSession → sessions) is a closure that resolves at call
     // time, after `sessions` is assigned. Both stay hoisted `let` bindings.
     //
-    // Chat-mode Handler event source: structured drivers emit turn/permission/
-    // question frames in-process, so tap the outbound funnel instead of relying
-    // on injected hooks. The PTY path keeps its hook POSTs; onHandlerEvent
-    // drops hook events for chat slots so claude/codex chat spawns (which reuse
-    // the terminal-mode plugin) don't fire every turn_end twice.
-    const observeChatFrameForHandler = (msg: AbMessage) => {
+    // Structured drivers emit turn frames in-process, so tap the outbound
+    // funnel instead of relying on injected hooks. The PTY path keeps its hook
+    // POSTs; onHandlerEvent drops hook events for chat slots so claude/codex
+    // chat spawns (which reuse the terminal-mode plugin) don't fire every
+    // turn_end twice.
+    const observeChatFrame = (msg: AbMessage) => {
       // Every stop reason, cancelled included: what matters here is that the
-      // agent may have committed, not whether the Handler should judge.
+      // agent may have committed.
       if (msg.type === "agent:turn-end") scheduleGitRefresh(terminalOwner(msg.sessionId).runtime);
-      let evt: HandlerEvent | null = null;
-      // "error" counts as a turn boundary, not just "end_turn": a turn that died
-      // leaves the agent idle and blocked, which is precisely when a supervising
-      // handler must act. Skipping it let an armed session go silent forever on
-      // the one outcome the user most wants to be woken for. "cancelled" stays
-      // ignored — the user cancelled it, so they are already present.
-      if (msg.type === "agent:turn-end" && (msg.stopReason === "end_turn" || msg.stopReason === "error")) {
-        // A limit or outage REPLACES the turn boundary: parking is the answer,
-        // and judging the failed turn on top would spend a judge call the
-        // provider is refusing anyway.
-        const turnEnd = msg.stopReason === "error" && msg.error
-          ? classifyTurnEndError(msg.error, Date.now())
-          : null;
-        evt = turnEnd
-          ? {
-              terminalId: msg.sessionId,
-              event: turnEnd.kind,
-              ...(turnEnd.errorClass !== undefined ? { errorClass: turnEnd.errorClass } : {}),
-              ...(turnEnd.resetsAt !== undefined ? { resetsAt: turnEnd.resetsAt } : {}),
-            }
-          : { terminalId: msg.sessionId, event: "turn_end" };
-      } else if (msg.type === "agent:permission-request") {
-        evt = { terminalId: msg.sessionId, event: "permission_request", detail: msg.title, promptId: msg.permissionId };
-      } else if (msg.type === "agent:question") {
-        evt = { terminalId: msg.sessionId, event: "question", detail: msg.prompt, promptId: msg.questionId };
-      } else if (msg.type === "agent:request-retracted") {
-        // The blocking prompt is gone — clear its forced escalation instead of
-        // leaving a "needs you" row pointing at a prompt that no longer exists.
-        handlerEngine.onPromptRetracted(msg.sessionId, msg.permissionId ?? msg.questionId);
-      }
-      if (evt) {
-        handlerEngine.handleEvent(evt).catch((err) => logger.error("Handler chat event failed: %s", err));
-      }
     };
     // The Lead's view of the same funnel. It only reads frames, and the frame is
     // always forwarded afterwards, so what the app sees is the same with the lead off.
@@ -4965,7 +4665,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           if (state) sessions?.observeScheduledSession(msg.sessionId, sessions.hookRunId(msg.sessionId), state,
             state === "failed" ? "Agent reported a turn failure" : state === "interrupted" ? "Agent turn was cancelled" : undefined);
         }
-        observeChatFrameForHandler(msg);
+        observeChatFrame(msg);
         observeChatFrameForLead(msg);
         sendAb(msg);
       },
@@ -5056,8 +4756,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             const state = evt.event === "limit_hit" ? "needs-input" : evt.event === "limit_cleared" ? "running" : "failed";
             sessions?.observeScheduledSession(sessionId, hookRunId, state,
               state === "failed" ? "Agent reported a turn failure" : undefined);
-            handlerEngine.handleEvent({ terminalId: sessionId, ...evt })
-              .catch((err) => logger.error("Handler lifecycle event failed: %s", err));
           },
           emitUpdateCheck: () => emitUpdateCheck(tool, sessionId, send),
         });
@@ -5097,10 +4795,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           case "turn-start": opts.onTurnStart?.(sessionId); break;
           case "notification":
             sendNotifying(agentNotification({ sessionId, projectId: project.id, notificationType: event.notificationType, message: event.message }));
-            break;
-          case "handler":
-            handlerEngine.handleEvent({ terminalId: sessionId, event: event.event, resetsAt: event.resetsAt, errorClass: event.errorClass })
-              .catch((error) => log.error("Agent lifecycle event failed: %s", error));
             break;
         }
       },
@@ -5202,10 +4896,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         }
       },
       onStopChat: (id) => {
-        // Mirrors onTerminalExited for PTYs: reclaim guard + pending state and
-        // auto-disarm — a stopped driver can't be supervised. Same flip
-        // exemption: swapping runtimes (or restarting) is not the session ending.
-        handlerEngine.onTerminalExit(id, { keepArmed: sessions?.isFlipping(id) });
         // A chat slot has no PTY, so onTerminalExited never runs for it and
         // nothing else would ever release its buffered title — leaving the
         // stopped conversation's name, and its rank, to veto the next one.
@@ -5250,7 +4940,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           else if (lead.isCurrentLeadRow(id)) lead.onLeadExited({ exitCode: null });
         }
       }
-      handlerEngine.emitStatus();
       sendAb(createMessage("session:updated", {
         sessions: sessions.list(true),
       }));
@@ -5478,10 +5167,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     sendAb(buildAgentHello(config, VERSION));
     // Re-sync the config-error dot on every connect (see emitConfigState).
     emitConfigState();
-    // Seed the app's Handler defaults (judge overrides) even when
-    // nothing is armed — arming is one tap and carries no payload, so it arms
-    // with whatever this snapshot seeded.
-    handlerEngine.emitStatus();
     if (lead) leadStateEmitter?.schedule(() => lead.wire());
     // Sessions are no longer auto-created on connect; the app routes the user
     // to the New Session page when the list is empty so they pick an agent.
@@ -5693,7 +5378,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         openAgentPrompts.clear(body.terminalId);
         statusShadow?.observe(body.terminalId, { kind: "turn-end" });
       }
-      // Chat slots are fed by the in-process driver tap (observeChatFrameForHandler);
+      // Chat slots are fed by the in-process driver tap (observeChatFrame);
       // the reused title plugin's hooks still POST here for claude/codex chat
       // spawns — drop those or every turn_end fires twice.
       if (sessions?.get(body.terminalId)?.mode === "chat") return;
@@ -5704,7 +5389,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // matched conversation identity, so a session with no path yet takes
       // whatever a hook reports here instead of never arming at all.
       if (body.transcriptPath) sessions?.noteTranscriptPath(body.terminalId, body.transcriptPath);
-      sessions?.confirmHookRun(body.terminalId, body.runId);
       const scheduledState = body.event === "turn_end" ? "completed"
         : body.event === "turn_failed" ? "failed"
         : body.event === "turn_interrupted" ? "interrupted"
@@ -5715,15 +5399,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           : scheduledState === "interrupted" ? "Agent turn was cancelled" : undefined);
       // The work reduction's SECOND closer: codex fires this and its Stop hook
       // independently. `turn_end` alone, never `turn_failed` — that is claude
-      // parking for the Handler, which withholds its notification on purpose.
+      // a failed turn already reports itself through its own notification.
       if (body.event === "turn_end") opts.onHookTurnEnd?.(body.terminalId);
       if (body.event === "turn_interrupted") {
         endInterruptedTurn(body.terminalId);
         return;
       }
-      // A prompt that is over is not a pause to judge, and the engine's event
-      // union carries no member for it: it retires the row the `question`
-      // raised, by the id the agent gave that one tool call.
+      // A prompt that is over closes the block its question opened.
       if (body.event === "prompt_answered") {
         // The block the `question` notification recorded is gone, and this is the
         // only thing that ever says so: a terminal-mode session's next signal is
@@ -5732,19 +5414,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         // than through `onAnswer`, which would also OPEN a turn — and an
         // interrupted question fires no Stop hook to close one again.
         opts.onUserReply?.(body.terminalId, { submitted: false, typed: false });
-        // Only ever BY ID. An id-less retraction means "every prompt on this
-        // session is gone", which is true of a driver's synchronous turn-end
-        // sweep and never of one tool call reporting its own completion — it
-        // would take an outstanding ask the user has not answered with it.
-        if (body.promptId) handlerEngine.onPromptRetracted(body.terminalId, body.promptId);
         return;
       }
-      handlerEngine.handleEvent({
-        terminalId: body.terminalId, event: body.event,
-        detail: body.detail, promptId: body.promptId,
-        transcriptPath: body.transcriptPath, sessionId: body.sessionId,
-        resetsAt: body.resetsAt, errorClass: body.errorClass,
-      }).catch((err) => log.error("Handler event failed: %s", err));
     },
     onSessionTitle: async (body) => {
       // A hook installed machine-wide (Kimi's SessionStart) also fires for an
@@ -5829,7 +5500,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     onHookAlive: (terminalId) => {
       hookAliveState.set(terminalId, "pinged");
       manager?.confirmHookAlive(terminalId);
-      sessions?.confirmHookRun(terminalId, sessions.hookRunId(terminalId));
       // A ping is proof, so it undoes the guess — nothing else reconsiders one.
       sessions?.restoreHookObservation(terminalId);
       opts.onHookChannelRestored?.(terminalId);
@@ -6233,12 +5903,6 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     },
     listStartedWithoutMemory(): SessionEntry[] {
       return sessions?.listStartedWithoutMemory() ?? [];
-    },
-    isHandlerArmed(terminalId: string): boolean {
-      return handlerArmedSlots.has(terminalId);
-    },
-    handlerOwnsCompletion(terminalId: string): boolean {
-      return handlerArmedSlots.get(terminalId) === true;
     },
     isMainCheckoutSession(id: string): boolean {
       return sessions?.isMainCheckoutSession(id) ?? true;

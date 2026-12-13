@@ -576,10 +576,8 @@ export class OpencodeDriver extends ChatSession {
       // flag set would make the next turn's first busy status report a
       // limit_cleared that cancels this failure's own park before it can wake.
       this.retrying = false;
-      // Reported BEFORE the turn-end frame: both reach the handler engine on the
-      // same serialized chain, and only a park that is already in place swallows
-      // the turn boundary instead of spending a judge call on a failure the
-      // provider is refusing anyway.
+      // Reported BEFORE the turn-end frame, so a reader of the lifecycle sees the
+      // failure's cause before the turn boundary it explains.
       if (!cancelled) this.reportTerminalFailure(p?.error, error.category);
       this.closeTurn({
         stopReason: cancelled ? "cancelled" : "error",

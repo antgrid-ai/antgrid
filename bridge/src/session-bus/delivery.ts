@@ -8,8 +8,8 @@
 // label.
 //
 // LIFT NEUTRALITY IS THE INVARIANT OF THIS FILE. A delivery can reach
-// `HandlerEngine.instruct`, which runs `authorizeInstruction` over the WHOLE
-// text: an absolute path in it grants that path for the session, any dotted
+// an instruction-authorizing caller, which runs `authorizeInstruction` over the
+// WHOLE text: an absolute path in it grants that path for the session, any dotted
 // token grants a host, and an alias phrase grants a destructive operation. The
 // fenced half is another machine's content and may grant; the wrapper must
 // grant nothing. So the fixed prose below carries no path, no dotted name and
@@ -25,11 +25,12 @@
 // grant on sight. Any kind that carries one must carry it INSIDE the fence, as
 // data.
 //
-// The kinds that take the `injectReply` path never reach `instruct`, which is
-// what keeps another machine's text from ever widening the receiving session's
-// Handler lift. Their wrappers are held to the same neutrality anyway: it costs
-// one shared helper, and a later edit that routes one of them through the
-// Handler must not be the moment the wrapper starts granting.
+// The kinds that take the `injectReply` path never reach such a caller, which is
+// what keeps another machine's text from ever widening what the receiving
+// session was authorized to do. Their wrappers are held to the same neutrality
+// anyway: it costs one shared helper, and a later edit that routes one of them
+// through an authorizing caller must not be the moment the wrapper starts
+// granting.
 
 import { authorizeInstruction, createAuthorization } from "../safety/authorization";
 import type { SessionMemberRef } from "../protocol";

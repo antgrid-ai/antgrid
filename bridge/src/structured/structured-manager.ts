@@ -314,7 +314,7 @@ export class StructuredAgentManager {
   /**
    * Dispatch one inbound agent:* control message.
    *
-   * `injected` marks a prompt the Handler wrote on the user's behalf rather than
+   * `injected` marks a prompt the bridge wrote on the user's behalf rather than
    * one the user sent. It is an option, not a wire field: the frame never leaves
    * this process (the supervisor's adapter builds it in memory), so putting it on
    * the protocol would let a remote client claim it.
@@ -443,7 +443,7 @@ export class StructuredAgentManager {
   /** `sessionId`'s slash commands, or undefined when none are available — the
    *  session isn't running, its driver reports no catalog, or discovery has
    *  produced nothing yet. All three are the same answer to the one caller that
-   *  asks (the Handler): do not claim to know this session's commands. */
+   *  asks (a supervisor): do not claim to know this session's commands. */
   commandCatalog(sessionId: string): CapCommand[] | undefined {
     return this.drivers.get(sessionId)?.commandCatalog?.();
   }

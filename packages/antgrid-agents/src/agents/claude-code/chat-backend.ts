@@ -47,9 +47,7 @@ export function prettyModelName(displayName: unknown, resolvedModel: unknown): s
 }
 
 // How long a rejection that named no reset time stays attributable to the
-// failure that follows it. Mirrors the handler's LIMIT_FALLBACK_MS — the same
-// "we were not told how long, assume this" answer on the other side of the same
-// event. Kept local so the driver layer does not import the supervisor.
+// failure that follows it: the "we were not told how long, assume this" answer.
 const UNDATED_LIMIT_TTL_MS = 30 * 60_000;
 
 type CatalogModel = { id: string; name: string; efforts?: string[] };
@@ -181,8 +179,8 @@ export class ClaudeDriver extends ChatSession {
 
   // The CLI announces a usage limit on its own `rate_limit_event` channel,
   // BEFORE the turn dies, and the failing result chunk names no cause. Holding
-  // the last rejection lets a failure be classified as a limit (which the
-  // handler lifecycle parks on) instead of a generic error.
+  // the last rejection lets a failure be classified as a limit (a session that
+  // waits rather than one that failed) instead of a generic error.
   // `at` is when WE saw it, not the CLI's clock: it is the only expiry a
   // rejection carrying no resetsAt has (see limitSnapshot).
   private rateLimited: { resetsAt?: number; at: number } | null = null;
@@ -401,14 +399,12 @@ export class ClaudeDriver extends ChatSession {
     const now = Date.now();
     // A window whose reset time has passed says nothing about THIS failure: the
     // CLI announces each rejection on its own event. Keeping it would classify
-    // an unrelated error as a limit and hand the handler a wake time already
-    // gone, which parks and resumes in the same tick.
+    // an unrelated error as a limit with a reset time already gone.
     //
     // A rejection with NO reset time needs the same expiry or it never gets one:
     // the only other reset is a turn that ends cleanly, which a session stuck
     // failing never reaches — so every later failure, including a dead backend,
-    // would report as a retryable rate limit forever. Assume the same window the
-    // handler assumes for an undated limit (keep in step with LIMIT_FALLBACK_MS).
+    // would report as a retryable rate limit forever.
     const expired = this.rateLimited.resetsAt !== undefined
       ? this.rateLimited.resetsAt * 1000 <= now
       : now - this.rateLimited.at >= UNDATED_LIMIT_TTL_MS;

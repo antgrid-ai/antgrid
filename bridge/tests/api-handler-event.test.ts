@@ -1,6 +1,6 @@
-// bridge/tests/handler/api-handler-event.test.ts
+// bridge/tests/api-handler-event.test.ts
 import { test, expect } from "bun:test";
-import { startApiServer } from "../../src/api-server";
+import { startApiServer } from "../src/api-server";
 
 function baseCtx(over: any = {}) {
   return {
@@ -142,7 +142,7 @@ test("a block the poster did NOT read as the nudge shape survives a latched turn
   // hook invocation has folded, so turn state alone would drop the one event
   // that reports a genuine mid-turn block — while that /notify goes on to record
   // it as a live "needs you". Reachable whenever the slot's last notification was
-  // a turn-end: a lost /turn-start, or Handler's own park push.
+  // a turn-end: a lost /turn-start, or a push of the bridge's own.
   const got: any[] = [];
   const asked: string[] = [];
   const h = startApiServer(baseCtx({

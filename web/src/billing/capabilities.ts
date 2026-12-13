@@ -16,12 +16,10 @@
 // past release, a hand-written admin UPDATE, or a future release wrote, and the
 // reader decides what it is willing to honour.
 //
-// Deliberately NOT the bridge's registry (bridge/src/entitlement.ts), which asks
-// what a TIER grants from a signed token claim. This one describes a single
-// account's contract and never leaves the server. The two vocabularies are
-// separate on purpose: how a negotiated capability reaches a bridge is still an
-// open question, and answering it by accident — by making these one type — is
-// the mistake worth being loud about.
+// The bridge keeps no capability registry of its own. This one describes a single
+// account's contract and never leaves the server; how a negotiated capability
+// would reach a bridge is still an open question, and answering it by accident
+// is the mistake worth being loud about.
 
 import { z } from "zod";
 

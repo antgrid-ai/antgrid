@@ -34,6 +34,12 @@ describe("lead message registration", () => {
     expect(parseMessage(raw)?.type).toBe("lead:request");
   });
 
+  test("a handler:* frame parses to null", () => {
+    const frame = { id: "x", timestamp: 0, projectId: "p", terminalId: "t" };
+    expect(parseMessage(JSON.stringify({ ...frame, type: "handler:configure", armed: true }))).toBeNull();
+    expect(parseMessage(JSON.stringify({ ...frame, type: "handler:status", sessions: [], snapshots: [] }))).toBeNull();
+  });
+
   test("lead:state is replayed to a late subscriber", () => {
     expect(block(src("message-bus.ts"), "const REPLAY_TYPES: ReadonlySet<string> = new Set([")).toContain('"lead:state"');
   });

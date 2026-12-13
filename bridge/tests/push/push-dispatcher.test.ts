@@ -29,42 +29,6 @@ test("composePush mirrors the app strings", () => {
   const agent = createMessage("notification:push", { notificationType: "task_complete", message: "built", projectId: "p1" });
   expect(composePush(agent))
     .toEqual({ title: "Task complete", body: "✅ built", kind: "agent", sourceMessageId: agent.id });
-  expect(composePush(createMessage("handler:escalation", {
-    projectId: "p1", escalationId: "e1", terminalId: "t", question: "Deploy?", reasoning: "", draftReply: "", urgency: "high", at: 1,
-  }))).toEqual({ title: "Handler — urgent", body: "Deploy?", kind: "handler", sourceMessageId: "e1", terminalId: "t" });
-});
-
-// The three titles are hand-mirrored in `handlerEscalationTitle`
-// (app/lib/screens/workspace_shell.dart) and pinned from the Dart side by
-// app/test/screens/handler_escalation_title_test.dart, which reads these very
-// literals back out of compose.ts. Changing a string here without changing it
-// there gives the user two accounts of one event, depending only on whether the
-// device was awake.
-const escalation = (over: Record<string, unknown> = {}) => createMessage("handler:escalation", {
-  projectId: "p1", escalationId: "e1", terminalId: "t", question: "Which schema?",
-  reasoning: "", draftReply: "", urgency: "normal", at: 1, ...over,
-});
-
-test("composePush: an ask is titled as a question, not as a stop", () => {
-  // Everything but the title is unchanged on purpose: `sourceMessageId` is what
-  // dedups the pushed copy against the live one, so an ask must keep spending
-  // the same id as any other escalation.
-  expect(composePush(escalation({ nonBlocking: true })))
-    .toEqual({ title: "Handler has a question", body: "Which schema?", kind: "handler", sourceMessageId: "e1", terminalId: "t" });
-});
-
-test("composePush: an escalation with no nonBlocking flag still stops the user", () => {
-  // The absent case is what every row predating the ask feature looks like, and
-  // every row an older bridge stripped the flag from and re-persisted.
-  expect(composePush(escalation())!.title).toBe("Handler needs you");
-  expect(composePush(escalation({ nonBlocking: false }))!.title).toBe("Handler needs you");
-});
-
-test("composePush: urgent outranks the ask wording", () => {
-  // Unreachable through raiseAsk, which mints `normal` for every ask — asserted
-  // so the precedence is a decision rather than an artifact of which branch
-  // happened to be written first.
-  expect(composePush(escalation({ urgency: "high", nonBlocking: true }))!.title).toBe("Handler — urgent");
 });
 
 test("composePush: sessionTitle becomes the title, the symbol and message the body", () => {
@@ -113,15 +77,15 @@ test("composePush: sessionTitle titles a permission request too", () => {
 
 test("suppressed peer → seals payload and delivers", () => {
   const { d, delivered, sealed } = harness();
-  d.onOutbound(createMessage("handler:escalation", {
-    projectId: "p1", escalationId: "e1", terminalId: "t", question: "Deploy?", reasoning: "", draftReply: "", urgency: "normal", at: 1,
+  d.onOutbound(createMessage("notification:push", {
+    notificationType: "question", message: "Which env?", sessionId: "s1", projectId: "p1",
   }));
   expect(delivered).toHaveLength(1);
   expect(delivered[0].t).toBe("tok");
   const payload = JSON.parse(sealed[0]);
   expect(payload).toEqual({
-    title: "Handler needs you", body: "Deploy?", kind: "handler",
-    projectId: "p1", machineUuid: "machine-uuid-1", terminalId: "t", sourceMessageId: "e1",
+    title: "Agent asks", body: "\u2753 Which env?", kind: "agent",
+    projectId: "p1", machineUuid: "machine-uuid-1", terminalId: "s1", sourceMessageId: expect.any(String),
     sentAt: expect.any(Number),
   });
 });
@@ -179,18 +143,12 @@ test("a push naming no session collapses per project", () => {
   expect(delivered[2].collapseKey).not.toBe(delivered[0].collapseKey);
 });
 
-test("an escalation never shares a collapse key with its session's later pushes", () => {
-  // APNs replaces on a shared key, and the session keeps pushing after it
-  // escalates; the escalation is the push that must survive.
+test("a composed agent push carries no collapse suffix", () => {
   const { d, delivered } = harness();
-  d.onOutbound(escalation({ escalationId: "e1", terminalId: "sess-1" }));
-  d.onOutbound(createMessage("notification:push", { notificationType: "idle", sessionId: "sess-1", projectId: "p1" }));
-  d.onOutbound(escalation({ escalationId: "e2", terminalId: "sess-1" }));
-  expect(delivered).toHaveLength(3);
-  expect(delivered[0].collapseKey).toMatch(WIRE_COLLAPSE_KEY);
-  expect(delivered[0].collapseKey).toBe(pushCollapseKey("pk", "machine-uuid-1", "p1", "sess-1", "e1"));
-  expect(delivered[1].collapseKey).toBe(pushCollapseKey("pk", "machine-uuid-1", "p1", "sess-1"));
-  expect(new Set(delivered.map((x) => x.collapseKey)).size).toBe(3);
+  d.onOutbound(createMessage("notification:push", {
+    notificationType: "question", message: "Which env?", sessionId: "sess-1", projectId: "p1",
+  }));
+  expect(delivered[0].collapseKey).toBe(pushCollapseKey("pk", "machine-uuid-1", "p1", "sess-1"));
 });
 
 test("the collapse key reveals no identifier to the relay", () => {
@@ -266,164 +224,6 @@ test("non-user-facing message → ignored", () => {
   d.onOutbound(createMessage("terminal:input", { terminalId: "t", data: "x" }));
   expect(delivered).toHaveLength(0);
 });
-test("an armed slot's question is pushed once, by the escalation that can answer it", () => {
-  // One hook invocation produces both: the agent's own question notification and
-  // the forced escalation the Handler raises from the same event. They carry the
-  // same sentence, so forwarding both buzzes the phone twice within milliseconds
-  // — and the escalation is the half that must survive, since it is the one
-  // carrying the escalationId the tap routes to.
-  const { d, delivered } = harness({ isHandlerArmed: () => true });
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "question", message: "Which env?", sessionId: "t1", projectId: "p1",
-  }));
-  expect(delivered).toHaveLength(0);
-  d.onOutbound(escalation({ terminalId: "t1", question: "Agent asks: Which env?", urgency: "high" }));
-  expect(delivered).toHaveLength(1);
-});
-
-test("an unarmed slot keeps its question notification", () => {
-  // Nothing else on that session ever says WHAT was asked: with no armed
-  // Handler there is no escalation, and the CLI's own permission notification
-  // reaches the phone as the same "Permission needed" every tool call gets.
-  const { d, delivered } = harness();
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "question", message: "Which env?", sessionId: "t1", projectId: "p1",
-  }));
-  expect(delivered).toHaveLength(1);
-});
-
-test("arming one slot never silences another", () => {
-  const armed: string[] = [];
-  const { d, delivered } = harness({ isHandlerArmed: (id) => { armed.push(id); return id === "t1"; } });
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "question", message: "Which env?", sessionId: "t2", projectId: "p1",
-  }));
-  // Not `origin: "agent"`, so this one is the bridge speaking — "Workspace is
-  // ready" has exactly this shape and an armed slot must not swallow it.
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "task_complete", message: "done", sessionId: "t1", projectId: "p1",
-  }));
-  expect(armed).toEqual(["t2"]);
-  expect(delivered).toHaveLength(2);
-});
-
-// ── An armed session's turn ends belong to the Handler ──
-// The agent's task_complete fires on EVERY turn of a supervised run; the
-// Handler's wrap-up, escalation and park notice cover every way one can end.
-
-const turnEnd = (over: Record<string, unknown> = {}) => createMessage("notification:push", {
-  notificationType: "task_complete", message: "built", sessionId: "t1", projectId: "p1",
-  origin: "agent", ...over,
-});
-
-test("an armed slot's turn end is not pushed — the wrap-up is the 'done'", () => {
-  const { d, delivered } = harness({ handlerOwnsCompletion: () => true });
-  d.onOutbound(turnEnd());
-  expect(delivered).toHaveLength(0);
-});
-
-test("an unarmed slot keeps its turn end", () => {
-  // Nothing else speaks for that session: with no Handler there is no wrap-up,
-  // and this notification is the only thing that ever says the work finished.
-  const { d, delivered } = harness();
-  d.onOutbound(turnEnd());
-  expect(delivered).toHaveLength(1);
-});
-
-test("an armed slot with an empty backlog keeps its turn end", () => {
-  // The 1-tap arm before a goal is stated: `allTerminal` is false for an empty
-  // backlog, so no wrap-up is coming and dropping this would silence it for good.
-  const { d, delivered } = harness({ isHandlerArmed: () => true, handlerOwnsCompletion: () => false });
-  d.onOutbound(turnEnd());
-  expect(delivered).toHaveLength(1);
-});
-
-test("the Handler's own pushes survive on the slot they are armed on", () => {
-  // Both ride `notification:push` as `task_complete` on the armed terminalId, so
-  // `origin` is the only thing keeping a type-keyed drop off the wrap-up itself.
-  const { d, delivered } = harness({ handlerOwnsCompletion: () => true });
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "task_complete", message: "Every item resolved.", sessionId: "t1", projectId: "p1",
-  }));
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "task_complete", message: "Handler: paused until 4pm", sessionId: "t1", projectId: "p1",
-  }));
-  expect(delivered).toHaveLength(2);
-});
-
-test("suppression is per slot and leaves the other kinds alone", () => {
-  const asked: string[] = [];
-  const { d, delivered } = harness({
-    handlerOwnsCompletion: (id) => { asked.push(id); return id === "t1"; },
-  });
-  d.onOutbound(turnEnd({ sessionId: "t2" }));
-  // Blocks are NOT suppressed: api-server drops some from the /handler-event
-  // channel while still pushing them, so the Handler may never have been told.
-  d.onOutbound(turnEnd({ notificationType: "awaiting_input", message: "Approve?" }));
-  expect(asked).toEqual(["t2"]);
-  expect(delivered).toHaveLength(2);
-});
-
-test("a turn end naming no session is never suppressed", () => {
-  // A service PTY names no slot, so there is no armed session to hand it to.
-  const { d, delivered } = harness({ handlerOwnsCompletion: () => true });
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "task_complete", message: "built", projectId: "p1", origin: "agent",
-  }));
-  expect(delivered).toHaveLength(1);
-});
-
-// ── An armed session's StopFailure error belongs to the Handler too ──
-// The hook posts /notify error for every StopFailure class, so the same
-// double-alert the turn-end suppression exists for applies here — keyed on
-// `isHandlerArmed` rather than `handlerOwnsCompletion`, because the Handler's
-// own park notice and escalations fire for any armed slot, backlog or not.
-
-const stopFailure = (over: Record<string, unknown> = {}) => createMessage("notification:push", {
-  notificationType: "error", message: "rate limited", sessionId: "t1", projectId: "p1",
-  origin: "agent", ...over,
-});
-
-test("an armed slot's StopFailure error is not pushed — the Handler owns the outcome", () => {
-  const { d, delivered } = harness({ isHandlerArmed: () => true });
-  d.onOutbound(stopFailure());
-  expect(delivered).toHaveLength(0);
-});
-
-test("an armed slot with an empty backlog also drops its StopFailure error", () => {
-  // The 1-tap arm before a goal is stated still gets the Handler's own park
-  // notice on a limit_hit — unlike the turn-end case, there is no wrap-up to
-  // wait for here, so this one must stay suppressed regardless of backlog.
-  const { d, delivered } = harness({ isHandlerArmed: () => true, handlerOwnsCompletion: () => false });
-  d.onOutbound(stopFailure());
-  expect(delivered).toHaveLength(0);
-});
-
-test("an unarmed slot keeps its StopFailure error", () => {
-  // Nothing else speaks for that session: with no Handler there is no park
-  // notice or wrap-up, and this notification is the only thing that ever says
-  // the agent stopped.
-  const { d, delivered } = harness();
-  d.onOutbound(stopFailure());
-  expect(delivered).toHaveLength(1);
-});
-
-test("suppression of a StopFailure error is per slot and keyed on agent origin", () => {
-  const asked: string[] = [];
-  const { d, delivered } = harness({
-    isHandlerArmed: (id) => { asked.push(id); return id === "t1"; },
-  });
-  // A different, un-owned session keeps its push.
-  d.onOutbound(stopFailure({ sessionId: "t2" }));
-  // Not `origin: "agent"`, so this is the bridge speaking and must survive
-  // even on a slot the Handler owns.
-  d.onOutbound(createMessage("notification:push", {
-    notificationType: "error", message: "internal", sessionId: "t1", projectId: "p1",
-  }));
-  expect(asked).toEqual(["t2"]);
-  expect(delivered).toHaveLength(2);
-});
-
 test("sendComposed seals per target with the lead collapse suffix", () => {
   const targets: PushTarget[] = [
     { pushToken: "t1", provider: "fcm", pushPubkey: "pk1" },
@@ -456,14 +256,4 @@ test("a lead-owned worker's notification is suppressed, another session's is not
   expect(delivered).toHaveLength(0);
   d.onOutbound(createMessage("notification:push", { notificationType: "question", message: "q", sessionId: "s1", projectId: "p1" }));
   expect(delivered).toHaveLength(1);
-});
-
-test("handler pushes still compose while the Handler exists", () => {
-  const { d, delivered, sealed } = harness();
-  d.onOutbound(createMessage("handler:escalation", {
-    projectId: "p1", escalationId: "e1", terminalId: "t", question: "Deploy?", reasoning: "", draftReply: "", urgency: "high", at: 1,
-  }));
-  expect(delivered).toHaveLength(1);
-  expect(JSON.parse(sealed[0]!).kind).toBe("handler");
-  expect(delivered[0].collapseKey).toBe(pushCollapseKey("pk", "machine-uuid-1", "p1", "t", "e1"));
 });

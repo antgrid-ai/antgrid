@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { HandlerEngine } from "../../src/handler/engine";
 import { createLeadStateEmitter } from "../../src/lead/core-binding";
 import { bootCore, createMessage, type CoreRig } from "./core-rig";
 
@@ -47,15 +46,6 @@ describe("lead observers in the core", () => {
     const seen = spyOn(rig.core.lead!, "onWorkerPermissionRequest");
     chat.send(permissionFrame("p1"));
     expect(seen).not.toHaveBeenCalled();
-  });
-
-  test("the handler tap still runs for an ordinary session", async () => {
-    rig = await bootCore({ env: ON, rows: [{ id: "p1" }] });
-    const chat = await rig.startChat("p1");
-    const handled = spyOn(HandlerEngine.prototype, "handleEvent").mockResolvedValue(undefined);
-    chat.send(createMessage("agent:turn-end", { sessionId: "p1", turnId: "t1", stopReason: "end_turn" }));
-    expect(handled).toHaveBeenCalledWith({ terminalId: "p1", event: "turn_end" });
-    handled.mockRestore();
   });
 
   test("a worker turn end reaches onWorkerTurnEnd with the report tail", async () => {

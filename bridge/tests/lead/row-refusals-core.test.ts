@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { HandlerEngine } from "../../src/handler/engine";
 import { LeadRefusal } from "../../src/lead/contracts";
 import type { AbMessage } from "../../src/protocol";
 import { bootCore, createMessage, type CoreRig } from "./core-rig";
@@ -153,30 +152,5 @@ describe("rows the lead owns, through a real core", () => {
     rig.dispatch(frame);
     await rig.waitFor(() => rig!.sent.filter((m) => m.type === "lead:result").length === 2, "two replies");
     expect(request).toHaveBeenCalledTimes(1);
-  });
-
-  test("handler:configure arming a lead row or a lead-made worker is refused and nothing is armed", async () => {
-    rig = await bootCore({ env: ON, rows: [{ id: "l1", role: "lead" }, { id: "w1", leadTaskId: "t1" }, { id: "p1" }] });
-    const arm = spyOn(HandlerEngine.prototype, "arm");
-    const disarm = spyOn(HandlerEngine.prototype, "disarm");
-    for (const terminalId of ["l1", "w1"]) {
-      rig.dispatch(createMessage("handler:configure", { terminalId, armed: true, goal: "do it" } as never));
-    }
-    expect(arm).not.toHaveBeenCalled();
-    expect(disarm).not.toHaveBeenCalled();
-    rig.dispatch(createMessage("handler:configure", { terminalId: "p1", armed: true, goal: "do it" } as never));
-    expect(arm).toHaveBeenCalledTimes(1);
-    arm.mockRestore();
-    disarm.mockRestore();
-  });
-
-  test("handler:instruct naming a lead-made worker is refused", async () => {
-    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }, { id: "p1" }] });
-    const instruct = spyOn(HandlerEngine.prototype, "instruct").mockImplementation(() => null);
-    rig.dispatch(createMessage("handler:instruct", { terminalId: "w1", text: "go" } as never));
-    expect(instruct).not.toHaveBeenCalled();
-    rig.dispatch(createMessage("handler:instruct", { terminalId: "p1", text: "go" } as never));
-    expect(instruct).toHaveBeenCalledTimes(1);
-    instruct.mockRestore();
   });
 });

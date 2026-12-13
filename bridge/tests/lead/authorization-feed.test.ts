@@ -80,9 +80,8 @@ test("recordUserText is called only from the commands directory", () => {
   for (const s of sites) expect(s.startsWith("lead/commands/")).toBe(true);
 });
 
-test("authorizeInstruction is called only from the task feed, the handler and the bus", () => {
+test("authorizeInstruction is called only from the task feed and the bus", () => {
   expect(callSites("authorizeInstruction")).toEqual([
-    "handler/engine.ts",
     "lead/task-authorization.ts",
     "session-bus/delivery.ts",
   ]);

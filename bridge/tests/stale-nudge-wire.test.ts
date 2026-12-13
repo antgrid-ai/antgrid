@@ -1,8 +1,7 @@
 // The suppression is threaded owner → core → api-server, and a missed hop is
 // SILENT: everything typechecks, the api-server suite still passes (it injects
-// the predicate directly), and the only symptom is the Handler quietly still
-// paying a context assemble plus a judge spawn for every post-completion nudge.
-// So this drives a real ProjectCore and reaches its api-server the way an
+// the predicate directly), and the only symptom is the core receiving a nudge for a turn that
+// already ended. So this drives a real ProjectCore and reaches its api-server the way an
 // injected hook does, which is the only thing that proves all three legs are
 // connected.
 import { test, expect, beforeEach, afterEach, afterAll } from "bun:test";
@@ -10,9 +9,9 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { ProjectCore } from "../../src/project-core";
-import { initialWorkStatus, reduceWorkStatus, turnStart } from "../../src/work-status";
-import type { AbMessage } from "../../src/protocol";
+import { ProjectCore } from "../src/project-core";
+import { initialWorkStatus, reduceWorkStatus, turnStart } from "../src/work-status";
+import type { AbMessage } from "../src/protocol";
 
 // The port a hook posts to is discovered from the api-server's own port file —
 // the fallback path in `hook-runner.ts`, and the only handle a test has on a

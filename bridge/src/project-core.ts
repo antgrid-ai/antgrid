@@ -589,7 +589,6 @@ export class ProjectCore {
       pairedPhones: this.deps.pairedPhones,
       deviceStats: this.deps.deviceStats,
       remoteAccessEnabled: this.deps.remoteAccessEnabled,
-      tierClaim: this.deps.tierClaim,
       onTurnStart: (sessionId) => this.noteTurnStart(sessionId),
       onTurnActivity: (sessionId) => this.noteTurnActivity(sessionId),
       onUserReply: (sessionId, replyOpts) => this.noteUserReply(sessionId, replyOpts),
@@ -606,9 +605,8 @@ export class ProjectCore {
       // frame this feeds, so `refreshSessionWork` below is what re-emits.
       sessionWorkStatusFor: (id) => this._work.sessionStatuses.get(id),
       // The same reduction, and the same question `attachRelayStream`'s push
-      // subscriber asks via `_lastNotificationRedundant` — asked here too so the
-      // Handler never pays a context assemble plus a judge spawn for a nudge on
-      // a turn that already finished.
+      // subscriber asks via `_lastNotificationRedundant` — asked here too so
+      // the core never acts on a nudge for a turn that already finished.
       isStaleIdleNudge: (id) => isStaleIdleNudge(this._work, id),
       absorbIdleNudge: (id) => {
         if (!isIdleAtPrompt(this._work, id)) return false;
@@ -782,10 +780,6 @@ export class ProjectCore {
       projectId: core.projectId,
       machineUuid: () => remote.machineDeviceId(),
       shouldFallback,
-      // Read live, never captured: a slot is armed and disarmed under a stream
-      // that outlives both.
-      isHandlerArmed: (terminalId) => core.isHandlerArmed(terminalId),
-      handlerOwnsCompletion: (terminalId) => core.handlerOwnsCompletion(terminalId),
       // The Lead announces its workers and itself; their agents' own notifications would ring twice.
       suppressAgentPush: (terminalId) => this.hiddenFromRollup(terminalId),
       // Target every registered phone that CANNOT receive this in band right

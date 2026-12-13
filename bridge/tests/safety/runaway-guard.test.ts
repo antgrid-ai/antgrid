@@ -42,7 +42,7 @@ describe("remaining", () => {
     expect(g.remaining("t")).toBe(1);
     expect(g.check("t", "b")).toBeNull();
     g.recordAutoReply("t", "b");
-    // The number the judge is shown and the verdict the guard reaches must agree:
+    // The number the model is shown and the verdict the guard reaches must agree:
     // a prompt saying one reply is left, followed by a refusal, is worse than no
     // number at all.
     expect(g.remaining("t")).toBe(0);

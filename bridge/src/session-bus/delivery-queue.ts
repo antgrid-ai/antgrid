@@ -1,6 +1,6 @@
 // Turn-boundary delivery. A rendered line waits here until the
 // session it is for is clear — no open turn, no unanswered block — and is
-// submitted through the same `SessionAdapter.injectReply` a Handler auto-reply
+// submitted through the same `SessionAdapter.injectReply` a supervisor reply
 // uses.
 //
 // Why a queue and not a direct submit: `PtySubmitQueue` orders writes per

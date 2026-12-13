@@ -26,10 +26,6 @@ The tools advertisement still separates installed `tools[]` from the full
 local probe. Keep persisted provider IDs and hook aliases stable across releases;
 hook aliases are part of existing trusted command fingerprints.
 
-Handler support and runtime readiness travel separately: the session fields in
-`src/protocol.ts` are mirrored in `app/lib/models/handler_state.dart`. Preserve
-missing availability for older peers instead of interpreting it as unsupported.
-
 Run package tests as well as bridge tests when changing adapters:
 `bun run --filter antgrid-agents test` and
 `bun run --filter antgrid-agents typecheck`.

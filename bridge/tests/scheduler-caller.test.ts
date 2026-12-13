@@ -188,12 +188,10 @@ describe("SessionManager scheduler markers", () => {
       const sm = manager();
       const s = sm.create("work", { tool: "claude-code" });
       sm.start(s.id);
-      const before = sm.handlerAvailability(s.id);
       const observation = sm.terminalObservation(s.id);
       // The calls `acceptsHookRun`'s wrapper makes for an absent run id.
       sm.isLiveRun(s.id, "");
       sm.isLiveRun(s.id, "wrong");
-      expect(sm.handlerAvailability(s.id)).toEqual(before);
       expect(sm.terminalObservation(s.id)).toEqual(observation);
     });
   });

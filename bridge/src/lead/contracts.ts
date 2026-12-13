@@ -1030,7 +1030,7 @@ export type LeadGuardVerb =
   | "session:start" | "session:stop" | "session:restart" | "session:rename" | "session:archive" | "session:unarchive"
   | "session:delete" | "session:setup" | "session:set-mode" | "session:fork"
   | "terminal:start" | "terminal:stop" | "terminal:forget" | "terminal:input" | "terminal:resize"
-  | "bus:start" | "handler:arm";
+  | "bus:start";
 export interface LeadGuardDetail {
   key?: string;
   value?: unknown;

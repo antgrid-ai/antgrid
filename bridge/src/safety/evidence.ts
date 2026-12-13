@@ -1,8 +1,7 @@
 // bridge/src/safety/evidence.ts
 
-// Citation primitives for the evidence gate. Deliberately dependency-free —
-// backlog.ts imports this, and backlog.ts is the module every other handler file
-// leans on, so a single import the other way would close a cycle.
+// Citation primitives for the evidence gate. Deliberately dependency-free, so
+// any module that gates a completion claim can import it without a cycle.
 //
 // What these can and cannot answer: together they decide whether a quote is
 // GROUNDED (it really occurs in the material the judge was shown) and whether a

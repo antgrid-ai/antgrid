@@ -16,7 +16,6 @@ import { resolveAbDir } from "./antgrid-dir";
 import { closeTerminalHistoryStore } from "./terminal-manager";
 import { VERSION } from "./version";
 import type { DeviceIdentity } from "./device";
-import type { TierClaim } from "./entitlement";
 import type { ProjectSummary, ConnectInfo, PairedPhoneSummary, KnownProject } from "./control-protocol";
 import { logger, armLogLevel, currentLogLevel } from "./logger";
 import { selfMachineLabel, selfMachineName } from "./machine-label";
@@ -212,11 +211,7 @@ export interface HostRemoteConfig {
 }
 
 export interface RemoteRuntime {
-  /** `getTier` is optional only so a test fake can honestly declare that it
-   *  holds no token claims — the real runtime always supplies it (it comes off
-   *  {@link startTokenMaintenance}). An absent one reads as an unreadable
-   *  claim, i.e. fail-closed, never as "no credentials". */
-  maint: { getToken: () => string; getTier?: () => string | null; stop: () => void };
+  maint: { getToken: () => string; stop: () => void };
 }
 
 /** The real machine OAuth runtime: mint an initial token and keep it fresh.
@@ -295,7 +290,7 @@ const CAPTURE_MAX_TTL_MS = 3_600_000;
  * The context arm's own ceiling, a twelfth of the one above.
  *
  * It is a separate number because what the two arms admit is not comparable.
- * `prompts` records the scaffold we wrote ourselves, a handler goal, a count and
+ * `prompts` records the scaffold we wrote ourselves, a goal sentence, a count and
  * a digest; `context` records the transcript and PTY scrollback a decision prompt
  * is built around, which is whatever the user typed and whatever the agent read
  * back at them — a pasted key, an `.env` the agent opened, a password entered at
@@ -3132,11 +3127,6 @@ export class HostServer {
       // Read live, not captured: a `mobile-access:set` must take effect on every
       // already-warm core's gate without restarting it.
       remoteAccessEnabled: () => this.remoteAccessPolicy.isEnabled(),
-      // Read live: the tier resolves only once the remote runtime is up, which
-      // can be after a core warmed. Deliberately NOT scoped to remote-mode
-      // cores — local is the desktop default, so a signed-in Free user opening
-      // the same project locally would otherwise route around the gate.
-      tierClaim: () => this.tierClaimNow(),
       // The Lead's pushes need the machine connection but no project stream, so
       // a core nobody has promoted still reaches the phone.
       leadPushRemote: () => (this.controlPlaneRelay ? this.remoteDepsFor(projectId) : null),
@@ -3275,24 +3265,6 @@ export class HostServer {
   /** The machine remote config, or null. */
   private remoteConfig(): HostRemoteConfig | null {
     return this.opts.remote ?? null;
-  }
-
-  /**
-   * This machine's device credential as the entitlement gate sees it.
-   *
-   * A named method rather than an inline thunk because the two halves are read
-   * off DIFFERENT sources on purpose, and collapsing them is the one edit that
-   * turns the gate inside out. `credentialed` asks the CONFIG, never
-   * `remoteRuntime`: a host whose boot-time mint failed has credentials and no
-   * runtime, and answering "not credentialed" there would hand it the unwired
-   * pass — the fail-open every offline machine could then reproduce on purpose.
-   * The tier asks the runtime, whose absence is therefore an unreadable claim.
-   */
-  private tierClaimNow(): TierClaim {
-    return {
-      credentialed: this.remoteConfig() !== null,
-      tier: this.remoteRuntime?.maint.getTier?.() ?? null,
-    };
   }
 
   /** Push the machine's current mobile-access state (relayUrl, machineName, and

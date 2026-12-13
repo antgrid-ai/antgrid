@@ -10,7 +10,7 @@ import {
 } from "../../src/safety/evidence";
 
 describe("normalizeForCitation", () => {
-  // An honest judge quoting out of a markdown pipeline delivers the same sentence
+  // An honest model quoting out of a markdown pipeline delivers the same sentence
   // in different code points. Rejecting that spends the whole gate on typography
   // and teaches nothing about whether the work happened.
   it("makes a rewritten quote equal to its plain-ASCII source", () => {

@@ -31,16 +31,6 @@ export interface PushDispatcherDeps {
    *  host-server reads it off the live machine socket's identity, which may
    *  not exist yet at construction time. */
   machineUuid: () => string;
-  /** True when the Handler is armed on that slot. One block must cost one push,
-   *  and an armed slot has two producers for the agent's question: the hook's
-   *  own `notification:push` and the forced escalation the same hook invocation
-   *  raises, which reaches here as `handler:escalation` carrying the same
-   *  sentence. Absent means unarmed, which keeps the notification — for an
-   *  unarmed session it is the only thing that ever says what was asked. */
-  isHandlerArmed?: (terminalId: string) => boolean;
-  /** True when the Handler will announce this slot's work finishing itself, so
-   *  the agent's per-turn `task_complete` is noise. Absent keeps the push. */
-  handlerOwnsCompletion?: (terminalId: string) => boolean;
   /** True for a session whose own agent notifications must not reach a phone
    *  because something else announces it (the Lead's workers and its own row). */
   suppressAgentPush?: (terminalId: string) => boolean;
@@ -54,9 +44,8 @@ export interface PushDispatcherDeps {
  * device instead of stacking. The relay forwards it to APNs only; FCM's cap of
  * four collapse keys per device would drop whole threads (relay fcm.ts).
  *
- * An escalation is its own thread, keyed by its `escalationId`: it is the one
- * push the user must answer, and the session it names keeps pushing after it,
- * so sharing the session's key would let a later "idle" erase the question.
+ * A caller that needs its own thread within one session passes `collapseSuffix`,
+ * so a later push for the session cannot erase it.
  *
  * Keyed by the phone's push pubkey because the relay never sees that key — it
  * travels only over the peer stream in push:register — so the relay, which
@@ -91,7 +80,7 @@ export function createPushDispatcher(deps: PushDispatcherDeps) {
     // Past this point every return path drops a user-facing notification, and
     // each one is otherwise indistinguishable from "the agent never notified".
     // Log at most one line per notification (composePush already filtered the
-    // firehose down to notification:push / handler:escalation).
+    // firehose down to notification:push).
     if (!deps.shouldFallback()) {
       // info, not debug: this is the ONLY signal that a notification existed
       // at all. At debug it's indistinguishable from the agent never notifying,
@@ -150,47 +139,9 @@ export function createPushDispatcher(deps: PushDispatcherDeps) {
       log.debug("push: suppressed %s for a lead session", msg.sessionId);
       return;
     }
-    // The escalation wins the pair, and it has to: it is the one carrying the
-    // escalationId the phone taps to answer. Decided here rather than at the
-    // producer because only the push layer can drop the SECOND delivery
-    // without also taking the notification's other readers with it — the
-    // session's own "needs you" dot is folded from this frame, and an attached
-    // app renders it in band.
-    if (msg.type === "notification:push"
-      && msg.notificationType === "question"
-      && msg.sessionId
-      && deps.isHandlerArmed?.(msg.sessionId)) {
-      log.debug("push: question notification not sent — the Handler is escalating it");
-      return;
-    }
-    // An armed session's per-turn "done" is noise; the Handler's wrap-up is the
-    // one the user waits on. `origin` spares the Handler's own same-shaped
-    // pushes. Blocks are left alone — the Handler may never have been told.
-    if (msg.type === "notification:push"
-      && msg.notificationType === "task_complete"
-      && msg.origin === "agent"
-      && msg.sessionId
-      && deps.handlerOwnsCompletion?.(msg.sessionId)) {
-      log.debug("push: turn-end notification not sent — the Handler owns this session's completion");
-      return;
-    }
-    // An armed Handler already announces this slot's stop on its own terms —
-    // a park notice, a wrap-up or an escalation — so the agent's own error
-    // push would be a second alert for one event. Keyed on `isHandlerArmed`
-    // rather than `handlerOwnsCompletion`: the Handler's park notice fires
-    // for any armed slot regardless of backlog, including the empty-backlog
-    // one-tap arm before a goal is stated.
-    if (msg.type === "notification:push"
-      && msg.notificationType === "error"
-      && msg.origin === "agent"
-      && msg.sessionId
-      && deps.isHandlerArmed?.(msg.sessionId)) {
-      log.debug("push: error notification not sent — the Handler owns this session's completion");
-      return;
-    }
     const composed = composePush(msg);
     if (!composed) return;
-    sendComposed(composed, composed.kind === "handler" ? composed.sourceMessageId : undefined);
+    sendComposed(composed);
   }
 
   return { onOutbound, sendComposed };

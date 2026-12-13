@@ -1,9 +1,8 @@
 // bridge/src/safety/authorization.ts
 
-// Instruction-scoped authorization. A lift is derived ONLY from the text a human
-// typed into `handler:instruct` — the arm sheet's composer and the backlog drawer's
-// both funnel through `HandlerEngine.instruct`, and that method is the single feed
-// point. Never the transcript, never judge/Assistant output: those are attacker-
+// Instruction-scoped authorization. A lift is derived ONLY from text a human
+// typed: the Lead's `taskAuthorization` (lead/task-authorization.ts) is the single
+// feed point. Never the transcript, never model or Assistant output: those are attacker-
 // influenced, and an agent that could authorize itself by writing "the user approved
 // this" into its own output would turn the advisory floor into decoration.
 //

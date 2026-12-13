@@ -2,7 +2,7 @@
 // as known-agents.ts / agent-resume.ts: one concern, one file, no per-agent
 // knowledge of its own.
 
-import { AGENTS, handlerObservable, judgeCapable } from "./agent-runtime";
+import { AGENTS } from "./agent-runtime";
 import { leadEnabled } from "./lead/enabled";
 import type { AgentKey, AgentSpec } from "antgrid-agents/contracts";
 import type { AgentDescriptor } from "./protocol";
@@ -28,11 +28,9 @@ export function buildAgentCatalog(
     label: spec.label,
     ...(spec.installUrl ? { installUrl: spec.installUrl } : {}),
     chatCapable: spec.driver !== undefined,
-    judgeCapable: runtime.judgeCapable(tool),
-    handler: {
-      terminal: runtime.handlerObservable(tool, "terminal"),
-      chat: runtime.handlerObservable(tool, "chat"),
-    },
+    // Always false: no Handler exists any more. Kept so apps that predate its removal, whose parser requires both, still list every agent.
+    judgeCapable: false,
+    handler: { terminal: false, chat: false },
     approvalPolicies: {
       terminal: spec.approvalPolicies.bypass?.terminal ? ["default", "bypass"] : ["default"],
       chat: spec.approvalPolicies.bypass?.chat ? ["default", "bypass"] : ["default"],

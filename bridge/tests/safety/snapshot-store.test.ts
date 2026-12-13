@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HANDLER_SNAPSHOT_NAMESPACE, LEAD_SNAPSHOT_NAMESPACE } from "../../src/safety/snapshot";
+import { LEAD_SNAPSHOT_NAMESPACE, type SnapshotNamespace } from "../../src/safety/snapshot";
+
+const TEST_NAMESPACE: SnapshotNamespace = {
+  refPrefix: "refs/antgrid/test-snapshot", trashDirName: "test-trash", storeFileName: "test-snapshots.json",
+};
+
 import { loadSnapshots, saveSnapshots, type StoredSnapshot } from "../../src/safety/snapshot-store";
 
 const dirs: string[] = [];
@@ -24,14 +29,14 @@ describe("snapshot store namespaces", () => {
     dirs.push(abDir);
     saveSnapshots(abDir, "p1", LEAD_SNAPSHOT_NAMESPACE, [entry]);
     expect(existsSync(join(abDir, "agents", "p1", "safety-snapshots.json"))).toBe(true);
-    expect(existsSync(join(abDir, "agents", "p1", "handler-snapshots.json"))).toBe(false);
+    expect(existsSync(join(abDir, "agents", "p1", "test-snapshots.json"))).toBe(false);
   });
 
   it("load reads only its own namespace", () => {
     const abDir = mkdtempSync(join(tmpdir(), "ab-store-"));
     dirs.push(abDir);
     saveSnapshots(abDir, "p1", LEAD_SNAPSHOT_NAMESPACE, [entry]);
-    expect(loadSnapshots(abDir, "p1", HANDLER_SNAPSHOT_NAMESPACE)).toEqual([]);
+    expect(loadSnapshots(abDir, "p1", TEST_NAMESPACE)).toEqual([]);
     expect(loadSnapshots(abDir, "p1", LEAD_SNAPSHOT_NAMESPACE)).toEqual([entry]);
   });
 });
