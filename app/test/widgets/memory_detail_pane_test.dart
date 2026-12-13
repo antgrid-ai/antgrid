@@ -3,10 +3,13 @@ import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/memory.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/widgets/memory/memory_detail_pane.dart';
+import 'package:antgrid/widgets/memory/memory_markdown.dart';
 import 'package:antgrid/widgets/memory/memory_record_details.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -84,6 +87,7 @@ void main() {
     bool page = false,
     double keyboard = 0,
     Object? forgetError,
+    bool projectRemoved = false,
   }) async {
     final h = _Harness()..forgetError = forgetError;
     final rec = record ?? _record();
@@ -103,7 +107,12 @@ void main() {
         case 'projects':
           return {
             'projects': [
-              {'project_id': 'antgrid', 'label': 'antgrid', 'memories': 1},
+              {
+                'project_id': 'antgrid',
+                'label': 'antgrid',
+                'memories': 1,
+                'cataloged': !projectRemoved,
+              },
             ],
             'memories': 1,
             'earlier_versions': earlier.length,
@@ -204,11 +213,277 @@ void main() {
     }
   });
 
-  testWidgets('tags show kind, scope and lifecycle', (tester) async {
-    await pumpPane(tester);
-    expect(find.text('Observation'), findsOneWidget);
-    expect(find.text('Project memory'), findsOneWidget);
+  testWidgets('one meta line under the title carries kind, scope, project, '
+      'agent and age', (tester) async {
+    await pumpPane(tester, record: _record(title: 'Windows rebuild'));
+    final meta = find.textContaining(
+      'Observation · Project memory · antgrid · ',
+    );
+    expect(meta, findsOneWidget);
+    expect(
+      tester.widget<Text>(meta).data,
+      matches(RegExp(r'· now$')),
+    );
+    expect(find.text('Project memory'), findsNothing);
     expect(find.text('Replaced by a newer version'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Windows rebuild')).dy,
+      lessThan(tester.getTopLeft(meta).dy),
+    );
+  });
+
+  testWidgets('a removed project is named in the meta line', (tester) async {
+    await pumpPane(tester, projectRemoved: true);
+    expect(
+      find.textContaining('Observation · Project memory · antgrid (removed) · '),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('title, meta line, lead and body share one selection area', (
+    tester,
+  ) async {
+    await pumpPane(
+      tester,
+      record: _record(title: 'Windows rebuild', description: 'Why this.'),
+    );
+    final parts = [
+      find.text('Windows rebuild'),
+      find.textContaining('Observation · Project memory · antgrid · '),
+      find.text('Why this.'),
+      find.textContaining('Delete app/build/windows', findRichText: true),
+    ];
+    final nearest = {
+      for (final part in parts)
+        tester.widget<SelectionArea>(
+          find
+              .ancestor(of: part.first, matching: find.byType(SelectionArea))
+              .first,
+        ),
+    };
+    expect(nearest, hasLength(1));
+    expect(find.byWidget(nearest.single), findsOneWidget);
+  });
+
+  testWidgets('the lead sits a step above the body, whose inline code is '
+      'body-sized', (tester) async {
+    await pumpPane(
+      tester,
+      record: _record(
+        title: 'Windows rebuild',
+        description: 'Why this matters.',
+        content: 'Run `flutter clean` first.',
+      ),
+    );
+    final t = CarbonTheme.of(tester.element(find.text('Why this matters.')));
+    final title = _paragraphStyle(tester, find.text('Windows rebuild'));
+    final lead = _paragraphStyle(tester, find.text('Why this matters.'));
+    final body = _runs(tester, _body());
+    final prose = body.firstWhere((r) => r.text.startsWith('Run')).style;
+    final code = body.firstWhere((r) => r.text == 'flutter clean').style;
+
+    expect(prose.fontSize, t.typography.body.fontSize);
+    expect(lead.fontSize, greaterThan(prose.fontSize!));
+    expect(lead.fontWeight, FontWeight.w400);
+    expect(lead.color, t.colors.textSecondary);
+    expect(title.fontSize, greaterThan(lead.fontSize!));
+
+    expect(code.fontSize, prose.fontSize);
+    expect(code.fontFamily, contains('Mono'));
+    expect(code.backgroundColor, isNotNull);
+    expect(code.backgroundColor, isNot(prose.backgroundColor));
+  }, variant: _densities);
+
+  testWidgets('the divider under the lead has equal space either side', (
+    tester,
+  ) async {
+    await pumpPane(
+      tester,
+      record: _record(title: 'T', description: 'Why this matters.'),
+    );
+    final lead = tester.getRect(find.text('Why this matters.'));
+    final rule = tester.getRect(
+      find.descendant(
+        of: find.byKey(const ValueKey('memory-lead-divider')),
+        matching: find.byType(ColoredBox),
+      ),
+    );
+    final firstBlock = tester.getRect(_body().first);
+    expect(rule.height, CarbonBorders.hairline);
+    expect(rule.top - lead.bottom, moreOrLessEquals(CarbonSpacing.spacing06));
+    expect(
+      firstBlock.top - rule.bottom,
+      moreOrLessEquals(CarbonSpacing.spacing06),
+    );
+  }, variant: _densities);
+
+  testWidgets('a body heading stays under the pane title', (tester) async {
+    await pumpPane(
+      tester,
+      record: _record(
+        title: 'Windows rebuild',
+        content: '# Big\n\nText.\n\n## Smaller\n\n### Least',
+      ),
+    );
+    final title = _paragraphStyle(tester, find.text('Windows rebuild'));
+    final body = _runs(tester, _body());
+    for (final heading in ['Big', 'Smaller', 'Least']) {
+      expect(
+        body.firstWhere((r) => r.text == heading).style.fontSize,
+        lessThan(title.fontSize!),
+        reason: heading,
+      );
+    }
+  }, variant: _densities);
+
+  testWidgets('single newlines in the body stay line breaks', (tester) async {
+    await pumpPane(tester, record: _record(content: 'first line\nsecond line'));
+    expect(
+      find.textContaining('first line\nsecond line', findRichText: true),
+      findsWidgets,
+    );
+  });
+
+  testWidgets('a long fence and a table lay out on the Carbon table', (
+    tester,
+  ) async {
+    final fence = [
+      '```',
+      for (var i = 0; i < 30; i++) 'line $i ${'x' * 240}',
+      '```',
+    ].join('\n');
+    const table =
+        '| Name | Value |\n| --- | :---: |\n| alpha | 1 |\n| beta | 2 |';
+    await pumpPane(
+      tester,
+      record: _record(content: 'Intro.\n\n$fence\n\n$table'),
+    );
+    expect(tester.takeException(), isNull);
+    final t = CarbonTheme.of(tester.element(find.byType(MemoryMarkdown)));
+    final grid = tester.widget<Table>(
+      find.descendant(
+        of: find.byType(MemoryMarkdown),
+        matching: find.byType(Table),
+      ),
+    );
+    expect(grid.border!.top.color, t.colors.borderSubtle01);
+    expect(grid.border!.top.color, isNot(t.colors.textPrimary));
+    expect(
+      grid.children.first.decoration,
+      BoxDecoration(color: t.colors.layerAccent01),
+    );
+  });
+
+  testWidgets('an earlier version reads at helper size in textSecondary', (
+    tester,
+  ) async {
+    await pumpPane(
+      tester,
+      record: _record(title: 'Now'),
+      earlier: [
+        _record(
+          id: 'e1',
+          title: 'Old',
+          content: 'Older `code` body.\n\n# Old heading',
+        ),
+      ],
+    );
+    await tester.tap(find.text('1 earlier version'));
+    await tester.pumpAndSettle();
+    final t = CarbonTheme.of(tester.element(find.text('Old')));
+    final title = _paragraphStyle(tester, find.text('Old'));
+    final body = _runs(
+      tester,
+      find.descendant(
+        of: find.byWidgetPredicate((w) => w is MemoryMarkdown && w.compact),
+        matching: find.byType(RichText),
+      ),
+    );
+    final prose = body.firstWhere((r) => r.text.startsWith('Older')).style;
+    expect(prose.fontSize, t.typography.helper.fontSize);
+    expect(prose.color, t.colors.textSecondary);
+    expect(
+      body.firstWhere((r) => r.text == 'code').style.fontSize,
+      t.typography.helper.fontSize,
+    );
+    expect(
+      body.firstWhere((r) => r.text == 'Old heading').style.fontSize,
+      lessThanOrEqualTo(title.fontSize!),
+    );
+  }, variant: _densities);
+
+  testWidgets('a refused link names the memory, not the terminal', (
+    tester,
+  ) async {
+    await pumpPane(
+      tester,
+      record: _record(content: 'See [notes](file:///tmp/notes.md).'),
+    );
+    final link = _spans(tester, _body()).firstWhere(
+      (s) => s.text == 'notes' && s.recognizer != null,
+    );
+    (link.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.pump();
+    expect(
+      find.text('Only http and https links open from a memory.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('from the terminal'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a web image in a memory is never fetched', (tester) async {
+    await pumpPane(
+      tester,
+      record: _record(content: 'See ![beacon](https://example.com/p.png).'),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MemoryMarkdown),
+        matching: find.byType(Image),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('only the current version gets the lead divider', (
+    tester,
+  ) async {
+    await pumpPane(
+      tester,
+      record: _record(title: 'T', description: 'Now.'),
+      earlier: [_record(id: 'e1', title: 'Old', description: 'Before.')],
+    );
+    await tester.tap(find.text('1 earlier version'));
+    await tester.pumpAndSettle();
+    expect(find.text('Before.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('memory-lead-divider')), findsOneWidget);
+  });
+
+  testWidgets('no summary, no lead and no divider', (tester) async {
+    await pumpPane(tester, record: _record(title: 'T'));
+    expect(find.byKey(const ValueKey('memory-lead-divider')), findsNothing);
+  });
+
+  testWidgets('the body renders markdown without raw backticks', (
+    tester,
+  ) async {
+    await pumpPane(
+      tester,
+      record: _record(content: 'Run `flutter clean` first.\n\n- one\n- two'),
+    );
+    expect(
+      find.textContaining('flutter clean', findRichText: true),
+      findsOneWidget,
+    );
+    expect(find.textContaining('`', findRichText: true), findsNothing);
+    expect(find.text('one', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('the body stays selectable', (tester) async {
+    await pumpPane(tester);
+    expect(find.byType(SelectionArea), findsWidgets);
   });
 
   testWidgets('a replaced memory carries the filled lifecycle tag', (
@@ -243,8 +518,10 @@ void main() {
       ),
     );
     expect(find.text('Only inside session abcd1234.'), findsOneWidget);
-    expect(find.text('Session abcd1234 only'), findsOneWidget);
-    expect(find.text('Session progress'), findsOneWidget);
+    expect(
+      find.textContaining('Session progress · Session abcd1234 only'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an uncited memory says so', (tester) async {
@@ -252,11 +529,14 @@ void main() {
     expect(find.text("The agent didn't cite any files."), findsOneWidget);
   });
 
-  testWidgets('a memory saved from the app reads as saved by you', (
+  testWidgets('a memory saved from the app names you in the meta line', (
     tester,
   ) async {
     await pumpPane(tester, record: _record(actor: 'app'));
-    expect(find.text('Saved by you, just now, in antgrid'), findsOneWidget);
+    expect(
+      find.text('Observation · Project memory · antgrid · you · now'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('earlier versions are listed under their disclosure', (
@@ -413,11 +693,13 @@ void main() {
     expect(h.calls.where((c) => c['op'] == 'save'), isEmpty);
   });
 
-  testWidgets('the tags stay visible in edit mode', (tester) async {
+  testWidgets('the meta line stays visible in edit mode', (tester) async {
     await pumpPane(tester);
     await tapButton(tester, 'Edit');
-    expect(find.text('Observation'), findsOneWidget);
-    expect(find.text('Project memory'), findsOneWidget);
+    expect(
+      find.textContaining('Observation · Project memory · antgrid'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Edit is disabled until search is ready', (tester) async {
@@ -648,6 +930,69 @@ void main() {
     expect(button('Retry'), findsNothing);
     expect(gone, 1);
   });
+}
+
+/// Touch density on a phone, compact on a desktop: type sizes differ per
+/// density, so a hierarchy check has to hold at both.
+final _densities = TargetPlatformVariant({
+  TargetPlatform.android,
+  TargetPlatform.windows,
+});
+
+/// The paragraphs of the current version's markdown body.
+Finder _body() => find.descendant(
+  of: find.byWidgetPredicate((w) => w is MemoryMarkdown && !w.compact),
+  matching: find.byType(RichText),
+);
+
+TextStyle _paragraphStyle(WidgetTester tester, Finder text) => tester
+    .renderObject<RenderParagraph>(
+      find.descendant(of: text, matching: find.byType(RichText)),
+    )
+    .text
+    .style!;
+
+/// Every text span painted by [paragraphs], depth first.
+List<TextSpan> _spans(WidgetTester tester, Finder paragraphs) {
+  final out = <TextSpan>[];
+  void visit(InlineSpan span) {
+    if (span is! TextSpan) return;
+    out.add(span);
+    span.children?.forEach(visit);
+  }
+
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(
+    paragraphs,
+  )) {
+    visit(paragraph.text);
+  }
+  return out;
+}
+
+/// Every run of text painted by [paragraphs], with the style it paints in:
+/// each span's style merged over its parents', as the engine resolves it.
+List<({String text, TextStyle style})> _runs(
+  WidgetTester tester,
+  Finder paragraphs,
+) {
+  final out = <({String text, TextStyle style})>[];
+  void visit(InlineSpan span, TextStyle parent) {
+    if (span is! TextSpan) return;
+    final style = parent.merge(span.style);
+    if (span.text case final text? when text.isNotEmpty) {
+      out.add((text: text, style: style));
+    }
+    for (final child in span.children ?? const <InlineSpan>[]) {
+      visit(child, style);
+    }
+  }
+
+  for (final paragraph in tester.renderObjectList<RenderParagraph>(
+    paragraphs,
+  )) {
+    visit(paragraph.text, const TextStyle());
+  }
+  return out;
 }
 
 /// The wide pane does not scroll itself, so its host does; the compact pane

@@ -9,6 +9,8 @@ import 'frame.dart';
 import 'models/stream_open.dart';
 import 'relay_service.dart';
 import 'peer_link.dart';
+import 'rpc_deadlines.dart';
+import 'rpc_failure.dart';
 import 'terminal_attachment.dart';
 import 'tunnel_stream.dart';
 import 'upload_stream.dart';
@@ -20,11 +22,16 @@ import 'upload_stream.dart';
 const int kPingSilenceSeconds = 20;
 const int kMaxMissedPongs = 2;
 
-/// Consecutive RPC timeouts on one project stream before it resets and
-/// reopens (`StreamTransport._resetForHealth`) — that stream only, never the
-/// whole link. The control transport counts nothing; its only connection-level
-/// escape is the ping above.
-const int kProjectStreamTimeoutsToReset = 3;
+/// How long a project stream may take to carry a `project:start` through to
+/// its first `stream-ready`. A cold core start is slow (the bridge registers
+/// the core before it advertises readiness), so this is far more than a warm
+/// reopen needs; the supervisor's own wait for a session is separate.
+const Duration kProjectStartAllowance = Duration(seconds: 60);
+
+/// How long an rpc stream keeps reading after its request record could not be
+/// written. A bridge that predates the kind refuses the open, FINs and stops
+/// reading, so the write can fail before the refusal that explains it is read.
+const Duration kRpcPreAcceptanceGrace = Duration(seconds: 2);
 
 /// Reopen backoff for a project stream that ended while its transport is
 /// still wanted: the first retry follows almost immediately,
@@ -191,6 +198,22 @@ class MachineSession {
   final _messageTooLarge = StreamController<MessageTooLarge>.broadcast();
   final _projectStreamEvents = StreamController<ProjectStreamEvent>.broadcast();
 
+  /// Set once the bridge refused an rpc open with the signature of a bridge
+  /// that predates the kind. Per session on purpose: a new connection brings a
+  /// new session, which probes again.
+  bool _rpcStreamsUnsupported = false;
+
+  // Unique across every transport and redial of this session: the bridge keys
+  // a scoped stream by (peer, kind, id) with no project, so per-transport
+  // counters would draw a false "duplicate id".
+  late final String _rpcPrefix = List.generate(
+    8,
+    (_) => _rpcRandom.nextInt(16).toRadixString(16),
+  ).join();
+  final Random _rpcRandom = Random.secure();
+  int _rpcCounter = 0;
+  String _nextRpcId() => 'rpc-$_rpcPrefix-${_rpcCounter++}';
+
   /// Projects the agent has told us are dialable — from a live or
   /// snapshot-replayed `stream-ready {projectId}`, or an `agent:projects`
   /// entry with `running:true`. See [_markReady]/[_markNotReady].
@@ -265,7 +288,7 @@ class MachineSession {
   Future<StreamTransport> openProject(
     String projectId,
     Map<String, dynamic> startMessage, {
-    Duration timeout = const Duration(seconds: 20),
+    Duration timeout = kProjectStartAllowance,
   }) async {
     if (_disposed) throw StateError('session disposed');
     final deadline = DateTime.now().add(timeout);
@@ -300,6 +323,7 @@ class MachineSession {
     try {
       await st._ensureBound(startMessage, _remainingUntil(deadline));
       st._handedOut = true;
+      st._holders++;
       return st;
     } catch (_) {
       // Only a transport no caller ever received and no concurrent open is
@@ -325,7 +349,25 @@ class MachineSession {
   /// Resolves once the message has been handed to the link or dropped, never
   /// when it has merely been queued behind sends already in flight. A caller
   /// that cannot wait for those to drain first must impose its own timeout.
-  Future<void> sendOnSession(
+  Future<void> sendOnSession(Map<String, dynamic> message, String channel) =>
+      sendOnSessionWithOutcome(message, channel).then((_) {});
+
+  /// [sendOnSession] with the answer a request needs: only
+  /// [SendOutcome.accepted] means the record reached the link. Never throws:
+  /// `trySend` promises that to every caller, so an unencodable message or a
+  /// throwing diagnostic hook reports [SendOutcome.failed] instead.
+  Future<SendOutcome> sendOnSessionWithOutcome(
+    Map<String, dynamic> message,
+    String channel,
+  ) {
+    try {
+      return _enqueueOnSession(message, channel);
+    } catch (_) {
+      return Future.value(SendOutcome.failed);
+    }
+  }
+
+  Future<SendOutcome> _enqueueOnSession(
     Map<String, dynamic> message,
     String channel,
   ) {
@@ -354,7 +396,7 @@ class MachineSession {
         'send dropped — no session',
         fields: {'channel': channel, 'msgType': type},
       );
-      return Future.value();
+      return Future.value(SendOutcome.notConnected);
     }
     final plaintext = jsonEncode(message);
     final bytes = utf8ByteLength(plaintext);
@@ -371,21 +413,33 @@ class MachineSession {
       if (!_messageTooLarge.isClosed) {
         _messageTooLarge.add(MessageTooLarge(type, bytes));
       }
-      return Future.value();
+      return Future.value(SendOutcome.tooLarge);
     }
     final result = _sessionSendChain.then(
       (_) => _doSendOnSession(plaintext, channel, type),
     );
-    // The chain keeps only completion order: one link's throw is its own
-    // caller's to see, and must not reject every later send behind it.
+    // The chain keeps only completion order: one link's throw must not reject
+    // every later send behind it.
     _sessionSendChain = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
   /// Writes one session-stream record queued by [sendOnSession], rechecking
   /// [_established] at dequeue: a session teardown while this send waited its
-  /// turn in [_sessionSendChain] must drop the frame.
-  Future<void> _doSendOnSession(
+  /// turn in [_sessionSendChain] must drop the frame. Never throws.
+  Future<SendOutcome> _doSendOnSession(
+    String plaintext,
+    String channel,
+    String? type,
+  ) async {
+    try {
+      return await _writeOnSession(plaintext, channel, type);
+    } catch (_) {
+      return SendOutcome.failed;
+    }
+  }
+
+  Future<SendOutcome> _writeOnSession(
     String plaintext,
     String channel,
     String? type,
@@ -411,17 +465,28 @@ class MachineSession {
           'msgType': type,
         },
       );
-      return;
+      return SendOutcome.notConnected;
     }
     final bytes = Uint8List.fromList(utf8.encode(plaintext));
-    if (!relay.isDispatchAllowed) return;
-    final outcome = await relay.sendRecord(bytes);
-    if (outcome != PeerSendOutcome.accepted || !_established) {
-      // The session went down between the send and its outcome — the peer
-      // either never saw it or has since moved on.
-      return;
+    if (!relay.isDispatchAllowed) return SendOutcome.notConnected;
+    PeerSendOutcome outcome;
+    try {
+      outcome = await relay.sendRecord(bytes);
+    } catch (_) {
+      return SendOutcome.failed;
     }
-    _emitSessionFrameRow('tx', type, frameId: _frameId(bytes), bytes: bytes.length);
+    if (outcome != PeerSendOutcome.accepted) return SendOutcome.notConnected;
+    // Accepted by the link even if the session went down meanwhile: the
+    // caller's request is failed by the teardown, not by this answer.
+    if (_established) {
+      try {
+        _emitSessionFrameRow('tx', type, frameId: _frameId(bytes), bytes: bytes.length);
+      } catch (_) {
+        // The record already left; a failing diagnostic must not report it
+        // as unsent.
+      }
+    }
+    return SendOutcome.accepted;
   }
 
   /// Detach [streamId]'s transport.
@@ -455,6 +520,11 @@ class MachineSession {
     _established = false;
     _stopLiveness();
     _cancelPendingWork();
+    // The control transport has no connection-lost hook of its own, so its
+    // establishment edge is reported here.
+    for (final s in _streams.values) {
+      s.noteEstablishedChanged();
+    }
     // Readiness is per-CONNECTION too (a fresh hello re-registers the core
     // from scratch on the bridge side) — cleared wholesale rather than left
     // for each stream's own end to trickle it away.
@@ -475,6 +545,7 @@ class MachineSession {
     // the failure for the user to retry.
     for (final s in _streams.values) {
       s.failAllPending(code: 'E_SESSION_DOWN', message: 'relay session down');
+      s._cancelRpcExchanges();
     }
   }
 
@@ -809,7 +880,7 @@ class MachineSession {
       st
           ._ensureBound(
             builder == null ? null : builder(projectId),
-            const Duration(seconds: 20),
+            kProjectStartAllowance,
           )
           .catchError((_) => st),
     );
@@ -877,6 +948,7 @@ class MachineSession {
     _readyProjects.clear();
     _tunnelSlots.failAll();
     _uploadSlots.failAll();
+    _rpcSlots.failAll();
     await _sessionDown.close();
     await _messageTooLarge.close();
     await _projectStreamEvents.close();
@@ -894,6 +966,10 @@ class MachineSession {
   final _terminalSlots = _StreamSlots(kStreamMaxTerminalAttachmentsPerPeer);
   final _tunnelSlots = _StreamSlots(kStreamMaxTunnelStreamsPerPeer);
   final _uploadSlots = _StreamSlots(kStreamMaxUploadStreamsPerPeer);
+
+  /// rpc streams fail fast over the cap: the caller falls back to the project
+  /// stream, which is always better than queueing behind eight slow replies.
+  final _rpcSlots = _StreamSlots(kStreamMaxRpcStreamsPerPeer);
 
   /// Begin driving the session: subscribe to the socket and liveness.
   /// Call once, right after construction.
@@ -1054,20 +1130,38 @@ class StreamTransport extends BufferedAgentTransport {
   int _reopenAttempt = 0;
   Future<void> _sendChain = Future<void>.value();
 
-  /// Per-project-stream RPC-timeout accounting (meaningful only when
-  /// [projectId] is non-null). Bumped on every fresh bind so an outcome from a
-  /// binding this transport has since left behind — a superseded reopen — can
-  /// never count against the current one.
+  /// Per-project-stream health accounting (meaningful only when [projectId]
+  /// is non-null). Bumped on every fresh bind so an outcome from a binding
+  /// this transport has since left behind — a superseded reopen — can never
+  /// count against the current one.
   int _bindEpoch = 0;
-  int _timeoutStreak = 0;
 
   /// Consecutive health resets with no answered RPC in between — what
   /// [_onOpen] uses to back the reopen off instead of hammering a stream that
   /// keeps timing out.
   int _healthResets = 0;
 
+  /// The one `stream.ping` allowed in flight; concurrent unanswered requests
+  /// share it instead of each asking the same question.
+  Future<void>? _probeInFlight;
+
+  /// Calls riding their own rpc stream, by rpc id. They share [pending] with
+  /// the project stream's calls but are not that stream's to fail: it ending
+  /// or being reset says nothing about a different stream's reply.
+  final Map<String, _RpcAttempt> _ownStreamCalls = {};
+  final Map<String, _StreamRpcExchange> _rpcExchanges = {};
+
+  /// Diagnostic handle: rpc exchanges this transport still tracks. Each holds
+  /// its encoded request until it ends, so this returns to zero once no
+  /// own-stream call is in flight.
+  int get liveRpcExchangeCount => _rpcExchanges.length;
+
   /// [MachineSession.openProject] calls currently waiting on this transport.
   int _openCallers = 0;
+
+  /// [MachineSession.openProject] successes on this transport not yet given
+  /// back through [release].
+  int _holders = 0;
 
   /// Set once an [MachineSession.openProject] call has returned this
   /// transport to a caller.
@@ -1103,8 +1197,14 @@ class StreamTransport extends BufferedAgentTransport {
   Future<void> send(
     Map<String, dynamic> message, {
     String channel = 'control',
+  }) => trySend(message, channel: channel).then((_) {});
+
+  @override
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
   }) => projectId == null
-      ? session.sendOnSession(message, channel)
+      ? session.sendOnSessionWithOutcome(message, channel)
       : _sendProject(message, channel);
 
   // --- project-stream bind / reopen ----------------------------------------
@@ -1129,6 +1229,11 @@ class StreamTransport extends BufferedAgentTransport {
         // inheriting a shorter caller's give-up; any other failure is the
         // bridge's answer and is shared as is.
         if (_disposed || startMessage == null) rethrow;
+        if (!DateTime.now().isBefore(deadline)) rethrow;
+      } on ProjectBindException catch (e) {
+        // The leader's own wait for the project ran out, which is its deadline
+        // and not this caller's.
+        if (e.code != 'E_TIMEOUT' || _disposed || startMessage == null) rethrow;
         if (!DateTime.now().isBefore(deadline)) rethrow;
       }
     }
@@ -1225,10 +1330,16 @@ class StreamTransport extends BufferedAgentTransport {
       c.future.ignore();
       return c;
     });
-    await session
-        .sendOnSession(startMessage, 'control')
-        .timeout(_remainingUntil(deadline));
-    await waiter.future.timeout(_remainingUntil(deadline));
+    // A raw TimeoutException would be taken by a joiner in [_ensureBound] for
+    // its own deadline running out, when it is the leader's ready-wait.
+    try {
+      await session
+          .sendOnSession(startMessage, 'control')
+          .timeout(_remainingUntil(deadline));
+      await waiter.future.timeout(_remainingUntil(deadline));
+    } on TimeoutException {
+      throw ProjectBindException('E_TIMEOUT', 'project did not start in time');
+    }
   }
 
   /// Starts the persistent read loop over [stream] and resolves once its
@@ -1249,6 +1360,9 @@ class StreamTransport extends BufferedAgentTransport {
         firstCompleter.completeError(StateError('bind timed out'));
       }
       _quietly(stream.reset());
+      // Let go of it: a transport disposed from here on would otherwise wait
+      // for the end of a stream it already reset.
+      if (identical(_peerStream, stream)) _peerStream = null;
       throw ProjectBindException(
         'E_TIMEOUT',
         'project stream bind timed out',
@@ -1371,16 +1485,31 @@ class StreamTransport extends BufferedAgentTransport {
     dispatchFromSession(json, 'control');
   }
 
-  Future<void> _sendProject(Map<String, dynamic> message, String channel) {
+  Future<SendOutcome> _sendProject(
+    Map<String, dynamic> message,
+    String channel,
+  ) {
     final result = _sendChain.then((_) => _doSendProject(message, channel));
-    // Errors are handled inside `_doSendProject` itself (it never throws), so
-    // the chain's own future is always a plain success — nothing to catch
-    // here.
-    _sendChain = result;
+    // The chain keeps only completion order: one link's throw must not reject
+    // every later send behind it.
+    _sendChain = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
 
-  Future<void> _doSendProject(
+  /// Never throws: `trySend` promises that, so an unencodable message or a
+  /// throwing diagnostic hook reports [SendOutcome.failed] instead.
+  Future<SendOutcome> _doSendProject(
+    Map<String, dynamic> message,
+    String channel,
+  ) async {
+    try {
+      return await _writeProject(message, channel);
+    } catch (_) {
+      return SendOutcome.failed;
+    }
+  }
+
+  Future<SendOutcome> _writeProject(
     Map<String, dynamic> message,
     String channel,
   ) async {
@@ -1395,10 +1524,11 @@ class StreamTransport extends BufferedAgentTransport {
         streamKind: 'project',
         msgType: type,
       );
-      return;
+      return SendOutcome.notConnected;
     }
     final stream = _peerStream;
-    if (stream == null) return; // Defensive: `_bound` implies a live stream.
+    // Defensive: `_bound` implies a live stream.
+    if (stream == null) return SendOutcome.notConnected;
     final plaintext = jsonEncode(message);
     final bytes = utf8ByteLength(plaintext);
     if (bytes > kStreamProjectAppRecordMaxBytes) {
@@ -1414,21 +1544,25 @@ class StreamTransport extends BufferedAgentTransport {
       if (!session._messageTooLarge.isClosed) {
         session._messageTooLarge.add(MessageTooLarge(type, bytes));
       }
-      return;
+      return SendOutcome.tooLarge;
     }
-    if (!_bound || !identical(_peerStream, stream)) return;
+    if (!_bound || !identical(_peerStream, stream)) {
+      return SendOutcome.notConnected;
+    }
     PeerSendOutcome outcome;
     try {
       outcome = await stream.send(Uint8List.fromList(utf8.encode(plaintext)));
     } catch (_) {
       _quietly(stream.reset());
-      return;
+      return SendOutcome.failed;
     }
     if (outcome != PeerSendOutcome.accepted) {
       // A dropped SendStream FINs; every error path resets explicitly. The
       // read loop observes the resulting end and runs `_onStreamEnded`.
       _quietly(stream.reset());
+      return SendOutcome.failed;
     }
+    return SendOutcome.accepted;
   }
 
   /// Fresh bind (first ever, or a reopen): bump the epoch that fences RPC
@@ -1437,12 +1571,11 @@ class StreamTransport extends BufferedAgentTransport {
   /// tell [MachineSession.projectStreamEvents], then begin the establishment
   /// (see [_establish]).
   ///
-  /// A stream that keeps timing out therefore reopens at 1 s, 2 s, 4 s … up to
-  /// [kProjectStreamReopenMaxBackoff] instead of hammering at 1 s; the first
-  /// answered RPC ([_noteAnswered]) clears [_healthResets] again.
+  /// A stream that keeps failing its ping therefore reopens at 1 s, 2 s, 4 s …
+  /// up to [kProjectStreamReopenMaxBackoff] instead of hammering at 1 s; the
+  /// first answered RPC ([_noteAnswered]) clears [_healthResets] again.
   void _onOpen() {
     _bindEpoch++;
-    _timeoutStreak = 0;
     if (_healthResets == 0) _reopenAttempt = 0;
     if (!_openNotified) {
       _openNotified = true;
@@ -1474,6 +1607,7 @@ class StreamTransport extends BufferedAgentTransport {
     _bound = false;
     _peerStream = null;
     _emitClosed();
+    noteEstablishedChanged();
   }
 
   /// The read loop ended (peer FIN/reset, connection loss, or our own
@@ -1501,6 +1635,13 @@ class StreamTransport extends BufferedAgentTransport {
     _bound = false;
     _peerStream = null;
     _emitClosed();
+    noteEstablishedChanged();
+    // Replies on this stream can no longer arrive; waiting out each timeout
+    // would only delay the caller learning that.
+    _failProjectStreamPending(
+      code: 'E_STREAM_RESET',
+      message: 'project stream ended',
+    );
     session._markNotReady(projectId!);
     // A bind in flight owns its own failure and reopen.
     if (session.isEstablished && _bindInFlight == null) _scheduleReopen();
@@ -1519,7 +1660,7 @@ class StreamTransport extends BufferedAgentTransport {
     _reopenTimer = Timer(delay, () {
       _reopenTimer = null;
       unawaited(
-        _ensureBound(builder(projectId!), const Duration(seconds: 20))
+        _ensureBound(builder(projectId!), kProjectStartAllowance)
             .catchError((_) => this),
       );
     });
@@ -1539,79 +1680,299 @@ class StreamTransport extends BufferedAgentTransport {
 
   // --- RPC / hydration (shared by control and project transports) ----------
 
-  /// RPC failures a project stream's own health accounting must not read as
-  /// "the bridge answered": each already means this binding produced no
-  /// application reply, so folding one into [_noteAnswered] would let a
-  /// stream that cannot carry traffic at all look healthy. Any other code is
-  /// the bridge's own application error, which proves the stream carried a
-  /// reply.
-  static const _kLocalRpcFailureCodes = {
-    'E_TIMEOUT',
-    'E_SEND_FAILED',
-    'E_SESSION_DOWN',
-    'E_STREAM_RESET',
-    'E_DISPOSED',
-  };
-
   @override
   Future<Map<String, dynamic>> request(
     String method, {
     Map<String, dynamic>? params,
-    Duration timeout = const Duration(seconds: 10),
-  }) async {
+    Duration timeout = RpcDeadline.fast,
+    bool viaOwnStream = false,
+    String? idempotencyKey,
+  }) {
+    if (viaOwnStream && projectId != null && !session._rpcStreamsUnsupported) {
+      return _requestOnOwnStream(method, params, timeout, idempotencyKey);
+    }
+    return _requestOnStream(method, params, timeout, idempotencyKey);
+  }
+
+  /// A call on this transport's ordered stream. An answer, even an error one,
+  /// proves the stream carries traffic; a fast call left unanswered asks the
+  /// stream itself with one `stream.ping` before anything is torn down, since
+  /// a single slow reply says nothing about the stream. The control transport
+  /// and long-deadline calls (the snapshot pull) never probe: their silence is
+  /// not evidence about the stream.
+  Future<Map<String, dynamic>> _requestOnStream(
+    String method,
+    Map<String, dynamic>? params,
+    Duration timeout,
+    String? idempotencyKey,
+  ) async {
     final epoch = (projectId != null && _bound) ? _bindEpoch : null;
     try {
-      final r = await super.request(method, params: params, timeout: timeout);
+      final r = await requestVia(
+        method,
+        params: params,
+        timeout: timeout,
+        idempotencyKey: idempotencyKey,
+      );
       _noteAnswered(epoch);
       return r;
     } on RpcException catch (e) {
       if (e.code == 'E_TIMEOUT') {
-        _noteTimeout(epoch);
-      } else if (!_kLocalRpcFailureCodes.contains(e.code)) {
+        if (epoch != null && timeout <= RpcDeadline.fast) {
+          unawaited(_probe(epoch));
+        }
+      } else if (classifyRpcFailure(e) == RpcFailureKind.application) {
         _noteAnswered(epoch);
       }
       rethrow;
     }
   }
 
+  /// Reports a call that got no answer, from a caller whose failure this
+  /// transport cannot see (a message verb answered by a push, not a request).
+  @override
+  void noteNoAnswer() {
+    if (projectId == null || !_bound || _disposed) return;
+    unawaited(_probe(_bindEpoch));
+  }
+
+  /// Singleflight. Never throws.
+  Future<void> _probe(int epoch) {
+    if (epoch != _bindEpoch || !_bound || _disposed) return Future<void>.value();
+    final inFlight = _probeInFlight;
+    if (inFlight != null) return inFlight;
+    final probe = _runProbe(epoch);
+    _probeInFlight = probe;
+    // Cleared by identity: a probe that outlives a reset must not clear its
+    // successor's slot.
+    unawaited(
+      probe.whenComplete(() {
+        if (identical(_probeInFlight, probe)) _probeInFlight = null;
+      }),
+    );
+    return probe;
+  }
+
+  Future<void> _runProbe(int epoch) async {
+    try {
+      await requestVia('stream.ping', timeout: RpcDeadline.probe);
+      _noteAnswered(epoch);
+    } on RpcException catch (e) {
+      if (e.code == 'E_TIMEOUT') {
+        if (epoch == _bindEpoch && _bound && !_disposed) _resetForHealth();
+      } else if (classifyRpcFailure(e) == RpcFailureKind.application) {
+        // A bridge that predates the ping answers E_UNKNOWN_METHOD: it
+        // replied, so the stream is alive.
+        _noteAnswered(epoch);
+      }
+    } catch (_) {
+      // Nothing to conclude from a failure that is not an answer or silence.
+    }
+  }
+
+  /// One call on its own rpc stream, so a large reply or a stalled project
+  /// stream cannot hold it up. A refusal arrives before the bridge reads the
+  /// request, so it never executed and the call is re-issued once on the
+  /// project stream with its full timeout.
+  Future<Map<String, dynamic>> _requestOnOwnStream(
+    String method,
+    Map<String, dynamic>? params,
+    Duration timeout,
+    String? idempotencyKey,
+  ) async {
+    final id = session._nextRpcId();
+    final attempt = _RpcAttempt();
+    _ownStreamCalls[id] = attempt;
+    try {
+      return await requestVia(
+        method,
+        params: params,
+        timeout: timeout,
+        idempotencyKey: idempotencyKey,
+        requestId: id,
+        sender: (frame) => _sendViaRpcStream(frame, attempt),
+        route: 'rpc',
+      );
+    } on _RpcStreamRefused catch (e) {
+      attempt.fallBack = true;
+      attempt.refusal = e.refusal;
+    } on RpcException catch (e) {
+      if (e.code == 'E_TIMEOUT') _rpcExchanges[id]?.cancel();
+      if (!attempt.fallBack) rethrow;
+    } finally {
+      _ownStreamCalls.remove(id);
+    }
+    _noteRpcFallback(attempt, method);
+    return _requestOnStream(method, params, timeout, idempotencyKey);
+  }
+
+  void _noteRpcFallback(_RpcAttempt attempt, String method) {
+    final refusal = attempt.refusal;
+    // INVALID is also "duplicate id" and "malformed request", which say
+    // nothing about the bridge; only its open-time wording does.
+    if (refusal != null &&
+        refusal.code == StreamRefusedCode.invalid &&
+        refusal.message == 'invalid stream open frame') {
+      session._rpcStreamsUnsupported = true;
+    }
+    session._log(
+      RelayLogLevel.info,
+      refusal != null
+          ? 'rpc stream refused — using the project stream'
+          : 'rpc stream unavailable — using the project stream',
+      fields: {
+        'method': method,
+        'code': ?refusal?.code.wireValue,
+        'reason': ?attempt.reason,
+        'rpcStreamsUnsupported': session._rpcStreamsUnsupported,
+      },
+    );
+  }
+
+  Future<SendOutcome> _sendViaRpcStream(
+    Map<String, dynamic> frame,
+    _RpcAttempt attempt,
+  ) async {
+    if (!isProjectBound) return SendOutcome.notConnected;
+    final record = _jsonRecord(frame);
+    if (record.length > kStreamRpcAppRecordMaxBytes) return SendOutcome.tooLarge;
+    final id = frame['requestId'] as String;
+    final exchange = _StreamRpcExchange(
+      transport: this,
+      requestId: id,
+      method: frame['method'] as String,
+      record: record,
+    );
+    _rpcExchanges[id] = exchange;
+    unawaited(exchange.start());
+    final result = await exchange.sent;
+    // Only an accepted exchange can still deliver a reply; any other has
+    // nothing left to tell the transport, and keeping it would pin its encoded
+    // request until the transport goes.
+    if (result.kind != _RpcSendKind.accepted &&
+        identical(_rpcExchanges[id], exchange)) {
+      _rpcExchanges.remove(id);
+    }
+    switch (result.kind) {
+      case _RpcSendKind.accepted:
+        return SendOutcome.accepted;
+      case _RpcSendKind.notConnected:
+        return SendOutcome.notConnected;
+      case _RpcSendKind.unavailable:
+        attempt.fallBack = true;
+        attempt.reason = result.reason;
+        return SendOutcome.failed;
+      case _RpcSendKind.refused:
+        attempt.fallBack = true;
+        attempt.refusal = result.refusal;
+        return SendOutcome.failed;
+      case _RpcSendKind.cancelled:
+        return SendOutcome.failed;
+    }
+  }
+
+  void _cancelRpcExchanges() {
+    for (final e in List<_StreamRpcExchange>.of(_rpcExchanges.values)) {
+      e.cancel();
+    }
+  }
+
+  void _failPendingId(String id, Object error) {
+    final c = pending.remove(id);
+    if (c != null && !c.isCompleted) c.completeError(error);
+  }
+
+  /// [failAllPending] for the project stream's own calls: a call on its own
+  /// rpc stream is not carried by the stream that just ended or was reset.
+  void _failProjectStreamPending({
+    required String code,
+    required String message,
+  }) {
+    for (final id in List<String>.of(pending.keys)) {
+      if (_ownStreamCalls.containsKey(id)) continue;
+      _failPendingId(id, RpcException(code, message));
+    }
+  }
+
+  @override
+  void noteRequestFailed(RequestFailure failure) {
+    final call = failure.route == 'rpc'
+        ? _ownStreamCalls[failure.requestId]
+        : null;
+    // An own-stream attempt the bridge never read is re-issued on the project
+    // stream, which reports its own outcome; [_noteRpcFallback] logs the
+    // switch. Reporting the attempt too would show a failure for a call that
+    // may well succeed.
+    if (call != null && (call.fallBack || failure.code == _kRpcRefusedCode)) {
+      return;
+    }
+    final replyBytes = failure.replyBytes ?? call?.replyBytes;
+    session._log(
+      failure.kind == RpcFailureKind.application
+          ? RelayLogLevel.info
+          : RelayLogLevel.warn,
+      'request failed',
+      fields: {
+        'method': failure.method,
+        'failure': failure.kind.name,
+        'code': failure.code,
+        'sent': failure.sent,
+        'elapsedMs': failure.elapsedMs,
+        'route': failure.route,
+        'streamId': streamId,
+        'projectId': projectId,
+      },
+    );
+    session.relay.netTap?.call({
+      'op': 'frame',
+      'dir': 'tx',
+      'kind': 'drop',
+      'streamId': streamId,
+      'streamKind': failure.route == 'rpc'
+          ? 'rpc'
+          : (projectId == null ? 'session' : 'project'),
+      'msgType': 'request',
+      'reason': 'request-failed',
+      'detail': {
+        'method': failure.method,
+        'failure': failure.kind.name,
+        'code': failure.code,
+        'sent': failure.sent,
+        'elapsedMs': failure.elapsedMs,
+        'replyBytes': ?replyBytes,
+      },
+    });
+  }
+
   /// No-op for the control transport (whose [epoch] is always null) or for an
   /// outcome from a binding this transport has since left behind — a
-  /// superseded reopen must not clear the streak the CURRENT binding is
-  /// counting.
+  /// superseded reopen must not clear the count the CURRENT binding is
+  /// keeping.
   void _noteAnswered(int? epoch) {
     if (epoch == null || epoch != _bindEpoch) return;
-    _timeoutStreak = 0;
     _healthResets = 0;
   }
 
-  void _noteTimeout(int? epoch) {
-    if (epoch == null || epoch != _bindEpoch || !_bound) return;
-    _timeoutStreak++;
-    if (_timeoutStreak >= kProjectStreamTimeoutsToReset) _resetForHealth();
-  }
-
-  /// Three consecutive RPC timeouts on this project stream: reset and reopen
-  /// THAT stream only, never the link — the control transport's only
-  /// connection-level escape is the ping, and a project stream wedged while
-  /// every other stream is fine is not the whole session's problem.
+  /// A fast call went unanswered and so did the ping that followed: reset and
+  /// reopen THAT stream only, never the link — the control transport's only
+  /// connection-level escape is the session ping, and a project stream wedged
+  /// while every other stream is fine is not the whole session's problem.
   void _resetForHealth() {
     final stream = _peerStream;
     session._log(
       RelayLogLevel.warn,
-      'project stream reset after consecutive RPC timeouts',
+      'project stream reset after an unanswered ping',
       fields: {
         'streamId': streamId,
         'projectId': projectId,
-        'timeouts': _timeoutStreak,
         'healthResets': _healthResets + 1,
       },
     );
-    _timeoutStreak = 0;
     _healthResets++;
     if (stream != null) _quietly(stream.reset());
-    failAllPending(
+    _failProjectStreamPending(
       code: 'E_STREAM_RESET',
-      message: 'project stream reset after repeated timeouts',
+      message: 'project stream reset after an unanswered ping',
     );
     // Mirrors what `_onStreamEnded` does for the current stream: the old
     // stream's later end is then stale and ignored, and its buffered records
@@ -1619,6 +1980,7 @@ class StreamTransport extends BufferedAgentTransport {
     _bound = false;
     _peerStream = null;
     _emitClosed();
+    noteEstablishedChanged();
     session._markNotReady(projectId!);
     // A bind in flight owns its own failure and reopen.
     if (session.isEstablished && _bindInFlight == null) _scheduleReopen();
@@ -1697,13 +2059,6 @@ class StreamTransport extends BufferedAgentTransport {
 
   @override
   void noteOrphanResponse(String? requestId, String channel) {
-    // A late reply is proof the stream carried a request all the way to an
-    // answer, even though it arrived after this transport gave up waiting —
-    // the read loop only ever dispatches from the CURRENT bound stream (see
-    // `_runStream`'s `!_bound || !identical(_peerStream, stream)` guard), so
-    // an orphan did cross this binding. It clears the timeout streak but not
-    // `_healthResets`: a stream this slow is not yet proven healthy.
-    if (projectId != null && _bound) _timeoutStreak = 0;
     session.relay.netTap?.call({
       'op': 'frame',
       'dir': 'rx',
@@ -1750,6 +2105,7 @@ class StreamTransport extends BufferedAgentTransport {
   /// pull's end, both were discarded as stale.
   void _establish() {
     beginEstablishment();
+    noteEstablishedChanged();
     unawaited(refreshSnapshot());
   }
 
@@ -1845,12 +2201,27 @@ class StreamTransport extends BufferedAgentTransport {
     }
   }
 
+  /// Gives back one [MachineSession.openProject] hold on this project
+  /// transport. It disposes itself once no holder is left and no open is still
+  /// waiting on it: a caller superseded while its open was in flight cannot
+  /// dispose a transport that a concurrent open is about to hand to someone
+  /// else, yet the last one out never leaves it reopening with no owner.
+  ///
+  /// Only this transport goes; the session and every other stream stay. A
+  /// no-op for the control transport, which no open hands out.
+  Future<void> release() async {
+    if (projectId == null || _disposed) return;
+    if (_holders > 0) _holders--;
+    if (_holders <= 0 && _openCallers == 0) await dispose();
+  }
+
   @override
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
     _snapshotGen++;
     failAllPending();
+    _cancelRpcExchanges();
     clearHydrators();
     snapshotCache.clear();
     await outbound.close();
@@ -1963,6 +2334,12 @@ abstract class _StreamExchange {
   int get maxRecordBytes;
   int get maxQueuedBytes;
   int? get rawAfterRecords => null;
+
+  /// Called when the first record could not be written. Return true to keep
+  /// reading instead of resetting and failing `SEND_FAILED`: the rpc kind
+  /// needs the bridge's refusal, which an old bridge writes and then stops
+  /// reading, so the write can fail before the reason is read.
+  bool keepReadingAfterSendFailure(PeerStream stream, Object? error) => false;
 
   /// Extra precondition beyond `projectId != null` (terminal:
   /// `NO_PROJECT_STREAM` when `!isProjectBound`).
@@ -2152,6 +2529,10 @@ abstract class _StreamExchange {
         return;
       }
       if (outcome != PeerSendOutcome.accepted) {
+        if (keepReadingAfterSendFailure(stream, sendError)) {
+          await _readRecords(stream);
+          return;
+        }
         reset(stream);
         fail('SEND_FAILED', error: sendError);
         await _readRecords(stream);
@@ -2767,5 +3148,216 @@ class _StreamUploadExchange extends _StreamExchange implements UploadExchange {
     // half ends (it counts the stream against its cap until then), but
     // `result` itself must not wait on that drain.
     fail('CANCELLED');
+  }
+}
+
+/// Where a call stood when its rpc stream could not carry it, so the caller
+/// knows whether to fall back to the project stream.
+class _RpcAttempt {
+  /// The request never reached the bridge's handler, so the same call may be
+  /// re-issued on the project stream.
+  bool fallBack = false;
+  StreamRefused? refusal;
+
+  /// Why the stream could not carry the call when no refusal says so
+  /// (`CAP_EXCEEDED`, `STREAM_OPEN_FAILED`, …).
+  String? reason;
+
+  /// Size of this call's error reply record, for its failure report.
+  int? replyBytes;
+}
+
+const String _kRpcRefusedCode = 'E_RPC_REFUSED';
+
+/// A bridge refusal of the rpc open, delivered through the pending call after
+/// its send was accepted.
+class _RpcStreamRefused extends RpcException {
+  _RpcStreamRefused(this.refusal)
+    : super(_kRpcRefusedCode, 'rpc stream refused: ${refusal.message}');
+
+  final StreamRefused refusal;
+}
+
+enum _RpcSendKind { accepted, notConnected, unavailable, refused, cancelled }
+
+class _RpcSendResult {
+  const _RpcSendResult(this.kind, {this.refusal, this.reason});
+  final _RpcSendKind kind;
+  final StreamRefused? refusal;
+  final String? reason;
+}
+
+/// One `request` riding its own native stream: the open frame, one request
+/// record, FIN, then at most one response record. [sent] settles once the
+/// request's fate on the way out is known, which is what arms the caller's
+/// reply timer; the reply itself reaches the caller through the transport's
+/// pending table like any other response.
+class _StreamRpcExchange extends _StreamExchange {
+  _StreamRpcExchange({
+    required StreamTransport transport,
+    required this.requestId,
+    required this.method,
+    required Uint8List record,
+  }) : _record = record,
+       super(
+         transport,
+         slots: transport.session._rpcSlots,
+         policy: _SlotPolicy.failFast,
+         kind: 'rpc',
+         tapId: requestId,
+       );
+
+  final String requestId;
+  final String method;
+  final Uint8List _record;
+
+  final _sent = Completer<_RpcSendResult>();
+  Future<_RpcSendResult> get sent => _sent.future;
+
+  bool _accepted = false;
+  bool _responded = false;
+  Timer? _grace;
+
+  void _settleSent(
+    _RpcSendKind kind, {
+    StreamRefused? refusal,
+    String? reason,
+  }) {
+    if (!_sent.isCompleted) {
+      _sent.complete(_RpcSendResult(kind, refusal: refusal, reason: reason));
+    }
+  }
+
+  @override
+  StreamOpen openFrame(String projectId) =>
+      RpcStreamOpen(projectId, requestId);
+
+  // At least the bridge's largest reply: a record over this cap fails the
+  // whole link, not just this stream.
+  @override
+  int get maxRecordBytes => kStreamRpcBridgeRecordMaxBytes;
+  @override
+  int get maxQueuedBytes => kStreamRpcAppRecordMaxBytes + 4;
+
+  @override
+  String? precondition() => transport.isProjectBound ? null : 'NO_PROJECT_STREAM';
+
+  @override
+  Uint8List? firstRecord() => _record;
+
+  @override
+  bool keepReadingAfterSendFailure(PeerStream stream, Object? error) {
+    _grace = Timer(kRpcPreAcceptanceGrace, () {
+      if (_ended) return;
+      reset(stream);
+      fail('SEND_FAILED', error: error);
+    });
+    return true;
+  }
+
+  @override
+  Future<bool> afterFirstRecord(PeerStream stream) async {
+    _accepted = true;
+    // The record is written, which is all acceptance means: the reply timer
+    // must not also wait on the FIN, and the read loop must not either, or a
+    // FIN that never completes would hide a reply already on its way.
+    _settleSent(_RpcSendKind.accepted);
+    unawaited(
+      stream.finish().catchError((Object e) {
+        // A failed FIN only matters if no answer follows, which the read loop
+        // then reports.
+        session._log(
+          RelayLogLevel.info,
+          'rpc stream finish failed',
+          fields: {'method': method, 'error': '$e'},
+        );
+      }),
+    );
+    return true;
+  }
+
+  @override
+  bool onRecord(Uint8List record, {required bool first}) {
+    // A second record, or any record when the request never left, is a
+    // breach: the bridge answers once and only to a request it read.
+    if (!first || !_accepted) return false;
+    final json = _tryDecodeJsonRecord(_safeUtf8Decode(record));
+    if (json == null ||
+        json['type'] != 'response' ||
+        json['requestId'] != requestId) {
+      return false;
+    }
+    _responded = true;
+    // Kept only while the call is still waiting: an orphan reply after a
+    // timeout has no failure left to describe.
+    if (json['ok'] != true) {
+      transport._ownStreamCalls[requestId]?.replyBytes = record.length;
+    }
+    transport.dispatchDecoded(json, 'control');
+    return true;
+  }
+
+  @override
+  String get protocolCode => 'E_RPC_STREAM_ENDED';
+
+  @override
+  Future<void> onRecordsDone(Object? error) async {
+    _grace?.cancel();
+    if (identical(transport._rpcExchanges[requestId], this)) {
+      transport._rpcExchanges.remove(requestId);
+    }
+    if (!_accepted) {
+      // Our half never finished; the bridge's is over.
+      final stream = _stream;
+      if (stream != null) _quietly(stream.reset());
+    }
+    if (_ended) return;
+    if (_responded) {
+      _markEnded();
+    } else {
+      fail('E_RPC_STREAM_ENDED', error: error);
+    }
+  }
+
+  @override
+  void fail(String code, {Object? error, StreamRefused? refusal}) {
+    if (!_markEnded()) return;
+    _grace?.cancel();
+    if (refusal != null) {
+      _settleSent(_RpcSendKind.refused, refusal: refusal);
+      if (_accepted) transport._failPendingId(requestId, _RpcStreamRefused(refusal));
+      return;
+    }
+    switch (code) {
+      case 'NO_PROJECT_STREAM':
+        _settleSent(_RpcSendKind.notConnected);
+      case 'CAP_EXCEEDED' || 'NO_PROJECT' || 'STREAM_OPEN_FAILED' || 'SEND_FAILED':
+        _settleSent(_RpcSendKind.unavailable, reason: code);
+      case 'CANCELLED':
+        _settleSent(_RpcSendKind.cancelled);
+      default:
+        // Never accepted means never executed, so the project stream may carry
+        // it; accepted means the bridge may have run it.
+        _settleSent(
+          _accepted ? _RpcSendKind.accepted : _RpcSendKind.unavailable,
+          reason: code,
+        );
+    }
+    if (_accepted) {
+      transport._failPendingId(
+        requestId,
+        RpcException('E_RPC_STREAM_ENDED', 'rpc stream ended without a response'),
+      );
+    }
+  }
+
+  @override
+  void endCancelled() => fail('CANCELLED');
+
+  @override
+  void cancel() {
+    if (_cancelRequested || _ended) return;
+    super.cancel();
+    _settleSent(_RpcSendKind.cancelled);
   }
 }

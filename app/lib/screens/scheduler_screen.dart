@@ -15,6 +15,7 @@ import '../models/session_target.dart';
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
 import '../demo/demo_identity.dart';
+import '../connection/supervisor_state.dart';
 import '../providers/account_machines.dart';
 import '../providers/demo_mode.dart';
 import '../providers/scheduler.dart';
@@ -22,6 +23,7 @@ import '../providers/agent_catalog.dart' show agentLabelsProvider;
 import '../providers/scheduler_drafts.dart';
 import '../providers/scheduler_timezone.dart';
 import '../providers/sessions.dart';
+import '../providers/supervisor_status.dart';
 import '../providers/ui_attention_providers.dart';
 import '../util/detached.dart';
 import '../utils/platform_utils.dart';
@@ -125,8 +127,14 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
       });
     } catch (error) {
       if (!mounted || generation != _generation) return;
+      // The 5 s poll is the retry: a machine that is not connected right now
+      // is shown by the connecting or offline state, not as a failure. While
+      // it is connected nothing else would ever explain the empty screen.
+      final quiet =
+          schedulerConnectionError(error) &&
+          !ref.read(schedulerConnectedProvider);
       setState(() {
-        _error = schedulerError(error, machineName: _machineName);
+        if (!quiet) _error = schedulerError(error, machineName: _machineName);
         _loading = false;
       });
     } finally {
@@ -170,8 +178,12 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     } catch (error) {
       if (mounted && generation == _generation) {
         setState(
-          () => _actionError =
-              "That didn't work. ${schedulerError(error, machineName: _machineName)}",
+          () => _actionError = schedulerActionErrorCopy(
+            error,
+            _machineName,
+            () =>
+                "That didn't work. ${schedulerError(error, machineName: _machineName)}",
+          ),
         );
       }
     } finally {
@@ -303,6 +315,14 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     ref.watch(schedulerDraftsProvider.select((drafts) => drafts.length));
     final machineName = machines[machine ?? kLocalMachineKey] ?? 'this machine';
     final noMachine = machines.isEmpty;
+    final status = machine == null
+        ? null
+        : ref.watch(supervisorStatusProvider(machine)).value;
+    final knownOffline =
+        machine != null && ref.watch(machineKnownOfflineProvider(machine));
+    // Climbing, not merely not connected: an unknown or blocked machine has no
+    // connection coming that a "Connecting" label could honestly promise.
+    final waiting = status is Climbing && !knownOffline;
     return AbCarbonScope(
       child: Builder(
         builder: (scoped) {
@@ -343,14 +363,19 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                           localTimezone,
                         ),
                       ),
-                    if (_error != null && !noMachine)
+                    if (_error != null && !noMachine && !waiting)
                       banner(
                         CarbonNotification(
                           kind: CarbonNotificationKind.error,
                           subtitle: _error!,
                         ),
                       ),
-                    if (!_loading && !connected && _error == null && !noMachine)
+                    if (!_loading &&
+                        !connected &&
+                        _error == null &&
+                        !noMachine &&
+                        !waiting &&
+                        (machine == null || knownOffline))
                       banner(
                         CarbonNotification(
                           subtitle:
@@ -422,16 +447,22 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
                                     enterDemoScheduler(ref.container),
                               ),
                             )
-                          : _loading
-                          ? const Center(
+                          : _loading || (waiting && snapshot == null)
+                          ? Center(
                               child: CarbonLoading(
-                                message: 'Loading schedules…',
+                                message: waiting
+                                    ? 'Connecting to $machineName…'
+                                    : 'Loading schedules…',
                               ),
                             )
                           : snapshot == null
                           ? _emptyState(
                               title: 'Machine unavailable',
-                              subtitle: _error,
+                              // A failure kept quiet while disconnected leaves
+                              // no error to explain the empty screen.
+                              subtitle:
+                                  _error ??
+                                  'Connect $machineName to manage schedules.',
                               // A phone signed in to an account whose only
                               // machine is offline has no other way to see the
                               // Scheduler work. Desktop is left alone: its

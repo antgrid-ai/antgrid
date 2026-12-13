@@ -13,6 +13,8 @@
 // explicit surface write (leaveNewSession / a session-row tap).
 import 'dart:async';
 
+import 'package:carbon_flutter/carbon_flutter.dart' show CarbonModal;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
@@ -33,6 +35,7 @@ import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/screens/app_settings_screen.dart';
 import 'package:antgrid/screens/app_shell.dart';
 import 'package:antgrid/screens/new_session_screen.dart';
 import 'package:antgrid/screens/workspace_shell.dart';
@@ -140,6 +143,75 @@ void main() {
     expect(
       containerOf(tester).read(workbenchSurfaceProvider),
       WorkbenchSurface.appSettings,
+    );
+  });
+
+  AppSettingsScreen settingsScreen(WidgetTester tester) => tester.widget(
+    find.byType(AppSettingsScreen, skipOffstage: false),
+  );
+
+  testWidgets('on a phone, settings opens as the full-screen page', (
+    tester,
+  ) async {
+    await tester.pumpWidget(host(baseOverrides()));
+    await pumpLanding(tester);
+
+    containerOf(
+      tester,
+    ).read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.appSettings);
+    await pumpLanding(tester);
+
+    expect(settingsScreen(tester).presentation, AppSettingsPresentation.page);
+    expect(find.byType(CarbonModal), findsNothing);
+  });
+
+  group('on desktop', () {
+    setUp(() => debugDefaultTargetPlatformOverride = TargetPlatform.windows);
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    testWidgets('settings opens as a dialog over the New Session screen', (
+      tester,
+    ) async {
+      await tester.pumpWidget(host(baseOverrides()));
+      await pumpLanding(tester);
+
+      containerOf(tester)
+          .read(workbenchSurfaceProvider.notifier)
+          .set(WorkbenchSurface.appSettings);
+      await pumpLanding(tester);
+
+      expect(find.byType(CarbonModal), findsOneWidget);
+      expect(
+        settingsScreen(tester).presentation,
+        AppSettingsPresentation.dialog,
+      );
+      expect(find.byType(NewSessionScreen), findsOneWidget);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    // Routing on appSettings itself would mount WorkspaceShell behind the
+    // dialog, and its session bootstrap can move the surface and close it.
+    testWidgets(
+      'with a project focused, the screen settings opened over stays mounted',
+      (tester) async {
+        await tester.pumpWidget(
+          host(baseOverrides(surface: WorkbenchSurface.newSession)),
+        );
+        await pumpLanding(tester);
+        final c = containerOf(tester);
+        c.read(selectedTargetProvider.notifier).set(LocalProject('p1'));
+        await tester.pump();
+
+        c
+            .read(workbenchSurfaceProvider.notifier)
+            .set(WorkbenchSurface.appSettings);
+        await pumpLanding(tester);
+
+        expect(find.byType(CarbonModal), findsOneWidget);
+        expect(find.byType(NewSessionScreen), findsOneWidget);
+        expect(find.byType(WorkspaceShell), findsNothing);
+        debugDefaultTargetPlatformOverride = null;
+      },
     );
   });
 

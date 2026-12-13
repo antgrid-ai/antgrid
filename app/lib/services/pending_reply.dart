@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../connection/supervisor_state.dart';
+
 /// One in-flight request/reply pair, bounded by a hard timeout.
 ///
 /// Every service that sends a wire message and awaits a matching reply needs
@@ -11,8 +13,11 @@ import 'dart:async';
 /// is what stops the next request path from shipping with no timer at all.
 class PendingReply<T> {
   final Completer<T> _completer = Completer<T>();
-  late final Timer _timer;
+  Timer? _timer;
+  final Duration _timeout;
   final void Function()? _onAbandon;
+  final void Function()? _onTimeout;
+  final Object Function()? _timeoutError;
 
   /// [onAbandon] runs on ANY abnormal completion — a timeout, or an explicit
   /// [fail] (including one driven by `ProjectSession`'s down/up registry, not
@@ -29,19 +34,33 @@ class PendingReply<T> {
   /// [timeoutError] overrides the failure value for services with a typed
   /// error contract (e.g. upload's `UploadException`); the default is a
   /// [TimeoutException].
+  ///
+  /// [armed] false defers the timer to [arm]. A caller that registers the reply
+  /// before the send is accepted must not charge the wait for acceptance
+  /// against the bridge's time to answer.
   PendingReply({
     required Duration timeout,
     void Function()? onTimeout,
     void Function()? onAbandon,
     Object Function()? timeoutError,
-  }) : _onAbandon = onAbandon {
-    _timer = Timer(timeout, () {
+    bool armed = true,
+  }) : _timeout = timeout,
+       _onAbandon = onAbandon,
+       _onTimeout = onTimeout,
+       _timeoutError = timeoutError {
+    if (armed) arm();
+  }
+
+  /// Starts the hard timeout. Idempotent, and a no-op once completed.
+  void arm() {
+    if (_timer != null || _completer.isCompleted) return;
+    _timer = Timer(_timeout, () {
       if (_completer.isCompleted) return;
       _onAbandon?.call();
-      onTimeout?.call();
+      _onTimeout?.call();
       _completer.completeError(
-        timeoutError?.call() ??
-            TimeoutException('No reply from the agent', timeout),
+        _timeoutError?.call() ??
+            TimeoutException('No reply from the agent', _timeout),
       );
     });
   }
@@ -51,13 +70,13 @@ class PendingReply<T> {
 
   void complete(T value) {
     if (_completer.isCompleted) return;
-    _timer.cancel();
+    _timer?.cancel();
     _completer.complete(value);
   }
 
   void fail(Object error) {
     if (_completer.isCompleted) return;
-    _timer.cancel();
+    _timer?.cancel();
     _onAbandon?.call();
     _completer.completeError(error);
   }
@@ -74,4 +93,18 @@ class SessionDownException implements Exception {
 
   @override
   String toString() => 'The connection to the machine dropped. Reconnecting.';
+}
+
+/// Raised when a send never left this process because the machine was not
+/// connected. A subtype of [SessionDownException] so every existing
+/// `on SessionDownException` that suppresses a banner keeps doing so.
+class NotConnectedException extends SessionDownException {
+  const NotConnectedException({this.blocked});
+
+  /// Why the connection cannot come back on its own, when the supervisor has
+  /// stopped climbing.
+  final BlockReason? blocked;
+
+  @override
+  String toString() => "Not sent — the machine isn't connected.";
 }

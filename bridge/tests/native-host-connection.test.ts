@@ -9,6 +9,7 @@ import {
   encodeStreamOpen,
 } from "antgrid-wire";
 import { MessageBus } from "../src/message-bus";
+import { createMessage, type AbMessage, type RpcRequest } from "../src/protocol";
 import { STREAM_RECORD_SLICE_BYTES } from "../src/peer/stream-records";
 import { lengthPrefix, until } from "./support/fake-bi-stream";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -1178,6 +1179,69 @@ function fakeUploadServer() {
     }),
   };
 }
+
+function rpcOpenRecords(projectId: string, requestId: string): number[][] {
+  const open = Array.from(encodeStreamOpen({ kind: "rpc", projectId, requestId }));
+  const request = Array.from(Buffer.from(JSON.stringify(createMessage("request", {
+    requestId, method: "state.snapshot", deadlineMs: 10_000,
+  })), "utf8"));
+  return [lengthPrefix(open.length), open, lengthPrefix(request.length), request];
+}
+
+/** Answers every request with an ok response naming the method, recording
+ *  who asked: proves the rpc kind reaches the project's own server through
+ *  the real handler table, not the request protocol itself (see
+ *  rpc-streams.test.ts for that). */
+function fakeRpcServer() {
+  const calls: Array<{ peerId: string; request: RpcRequest }> = [];
+  return {
+    calls,
+    handle: async (peerId: string, request: RpcRequest): Promise<AbMessage | null> => {
+      calls.push({ peerId, request });
+      return createMessage("response", { requestId: request.requestId, ok: true, result: { method: request.method } });
+    },
+  };
+}
+
+test("an rpc open reaches the project's rpc server and its one response record comes back on the same stream", async () => {
+  const f = fixture(undefined, undefined, () => true);
+  const bus = new MessageBus();
+  const rpc = fakeRpcServer();
+  const handle = f.client.attachStream(bus, { projectId: "p1", rpc });
+  const peer = connection(f.endpointId);
+  try {
+    const slot = await establishedSlot(f, peer);
+    await openProjectStream(peer, "p1");
+    const requestId = "rpc-wiring-1";
+    const stream = laterStream(rpcOpenRecords("p1", requestId));
+    peer.pushLaterStream(stream.stream);
+    await until(() => stream.written.length > 0);
+
+    expect(stream.refusalCode()).toBeUndefined();
+    expect(rpc.calls).toHaveLength(1);
+    expect(rpc.calls[0]!.peerId).toBe(slot);
+    const all = Buffer.concat(stream.written.map((bytes) => Buffer.from(bytes)));
+    const record = JSON.parse(all.subarray(4, 4 + all.readUInt32BE(0)).toString("utf8"));
+    expect(record).toMatchObject({ type: "response", requestId, ok: true, result: { method: "state.snapshot" } });
+    expect(peer.closeCodes()).toEqual([]);
+  } finally { handle.detach(); f.client.close(); }
+});
+
+test("a project attached with no rpc server refuses an rpc open NOT_ALLOWED, so the app falls back to the project stream", async () => {
+  const f = fixture(undefined, undefined, () => true);
+  const bus = new MessageBus();
+  const handle = f.client.attachStream(bus, { projectId: "p1" });
+  const peer = connection(f.endpointId);
+  try {
+    await establishedSlot(f, peer);
+    await openProjectStream(peer, "p1");
+    const stream = laterStream(rpcOpenRecords("p1", "rpc-wiring-2"));
+    peer.pushLaterStream(stream.stream);
+    await until(() => stream.written.length > 0);
+    expect(stream.refusalCode()).toBe("NOT_ALLOWED");
+    expect(peer.closeCodes()).toEqual([]);
+  } finally { handle.detach(); f.client.close(); }
+});
 
 test("retiring a peer drops its bindings in every registry", async () => {
   const f = fixture(undefined, undefined, () => true);

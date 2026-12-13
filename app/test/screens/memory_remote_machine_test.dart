@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:antgrid/connection/supervisor_state.dart';
 import 'package:antgrid/demo/demo_identity.dart'
     show kDemoEntryLabel, kDemoMachineName;
 import 'package:antgrid/design/ab_theme.dart';
@@ -16,6 +17,7 @@ import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/recent_agents.dart';
 import 'package:antgrid/providers/relay_connection.dart';
 import 'package:antgrid/providers/scheduler.dart';
+import 'package:antgrid/providers/supervisor_status.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/screens/memory_screen.dart';
@@ -126,6 +128,10 @@ Future<(_Rig, _Context)> _mount(
   /// sample reaches the sample's own store.
   bool answerLocal = true,
   Future<List<InventoryAgent>>? pendingAccounts,
+
+  /// The supervisor's view of a machine, for the connecting state.
+  Map<String, SupervisorStatus?> supervisor = const {},
+  Map<String, bool> knownOffline = const {},
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -183,6 +189,14 @@ Future<(_Rig, _Context)> _mount(
           id,
         ).overrideWith((ref) => ref.watch(connectedProviders[id]!)),
         controlPlaneClientForProvider(id).overrideWith((ref) async => null),
+        if (supervisor.containsKey(id))
+          supervisorStatusProvider(
+            id,
+          ).overrideWith((ref) => Stream.value(supervisor[id])),
+        if (knownOffline.containsKey(id))
+          machineKnownOfflineProvider(
+            id,
+          ).overrideWithValue(knownOffline[id]!),
         memoryRequestProvider(
           MemoryTarget.machine(machineId: id),
         ).overrideWithValue(recorder(id, handlers[id] ?? _healthy)),
@@ -522,6 +536,55 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a machine still being dialed reads as connecting, not offline', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      recents: [_recent('m1', 'Laptop', _t0)],
+      connected: {'m1': false},
+      supervisor: {'m1': const Climbing(ConnRung.coords)},
+      knownOffline: {'m1': false},
+      handlers: {
+        'm1': (_) async =>
+            throw const MemoryException('NOT_CONNECTED', 'offline'),
+      },
+    );
+    await tester.pumpUntil(
+      () => find.text('Connecting to Laptop…').evaluate().isNotEmpty,
+      reason: 'the connecting label',
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Connecting to Laptop…'), findsOneWidget);
+    expect(find.text('Laptop is offline'), findsNothing);
+    expect(find.byType(CarbonButton).evaluate().where((e) {
+      final label = (e.widget as CarbonButton).label;
+      return label == 'Reconnect and retry' || label == 'Retry';
+    }), isEmpty);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a dialed machine the relay reports gone reads as offline', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      recents: [_recent('m1', 'Laptop', _t0)],
+      connected: {'m1': false},
+      supervisor: {'m1': const Climbing(ConnRung.coords)},
+      knownOffline: {'m1': true},
+      handlers: {
+        'm1': (_) async =>
+            throw const MemoryException('NOT_CONNECTED', 'offline'),
+      },
+    );
+    await tester.pumpUntil(
+      () => find.text('Laptop is offline').evaluate().isNotEmpty,
+      reason: 'the offline machine message',
+    );
+    expect(find.text('Reconnect and retry'), findsOneWidget);
+    expect(find.textContaining('Connecting to'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a status error while offline is retried when the machine '

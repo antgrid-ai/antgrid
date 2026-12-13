@@ -1,9 +1,7 @@
-// Per-project-stream RPC-timeout accounting: three consecutive timeouts on
-// ONE project's own native stream reset and reopen that stream, never the
-// whole link — a project riding a wedged stream is not the same failure as a
-// session with a dead control plane, whose own escape is the app's
-// wedge-probe ping (`kPingSilenceSeconds`/`kMaxMissedPongs`). The control
-// transport counts nothing at all.
+// Project-stream health: a fast call left unanswered asks the stream itself
+// with one `stream.ping` (`RpcDeadline.probe`); only an unanswered ping resets
+// and reopens THAT stream, never the whole link. The control transport and
+// slow calls never probe.
 import 'dart:async';
 import 'dart:convert';
 
@@ -34,6 +32,26 @@ Future<StreamTransport> openReady(
   return opening;
 }
 
+List<Map<String, dynamic>> requestsOn(FakePeerStream s, String method) {
+  final all = [
+    for (final r in s.sent) jsonDecode(utf8.decode(r)) as Map<String, dynamic>,
+  ];
+  return [
+    for (final m in all)
+      if (m['type'] == 'request' && m['method'] == method) m,
+  ];
+}
+
+void respond(FakePeerStream s, Map<String, dynamic> request, Map<String, dynamic> body) =>
+    s.injectJson({
+      'type': 'response',
+      'requestId': request['requestId'],
+      ...body,
+    });
+
+Matcher rpcCode(String code) =>
+    isA<RpcException>().having((e) => e.code, 'code', code);
+
 void main() {
   Future<MachineSession> establish(FakeLiveRelay relay) => establishSession(
     relay,
@@ -44,11 +62,37 @@ void main() {
     },
   );
 
-  test('three timeouts on project X reset only X', () async {
+  const fastTimeout = Duration(milliseconds: 10);
+  const probeWait = Duration(seconds: 6);
+
+  test('one fast timeout sends one stream.ping and an answer keeps the stream',
+      () async {
     final relay = FakeLiveRelay();
     final session = await establish(relay);
+    final x = await openReady(relay, session, 'X');
+    final streamX = relay.openedStreams.firstWhere(
+      (s) => s.open == const ProjectStreamOpen('X'),
+    );
 
-    final transportX = await openReady(relay, session, 'X');
+    await expectLater(x.request('a', timeout: fastTimeout), throwsA(rpcCode('E_TIMEOUT')));
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    final pings = requestsOn(streamX, 'stream.ping');
+    expect(pings, hasLength(1));
+    expect(pings.single['deadlineMs'], RpcDeadline.probe.inMilliseconds);
+
+    respond(streamX, pings.single, {'ok': true, 'result': <String, dynamic>{}});
+    await Future<void>.delayed(probeWait);
+    expect(streamX.resetCalled, isFalse);
+    expect(x.isEstablished, isTrue);
+
+    await session.dispose();
+    await relay.closeStreams();
+  });
+
+  test('an unanswered ping resets only that project stream', () async {
+    final relay = FakeLiveRelay();
+    final session = await establish(relay);
+    final x = await openReady(relay, session, 'X');
     final streamX = relay.openedStreams.firstWhere(
       (s) => s.open == const ProjectStreamOpen('X'),
     );
@@ -56,13 +100,12 @@ void main() {
     final streamY = relay.openedStreams.firstWhere(
       (s) => s.open == const ProjectStreamOpen('Y'),
     );
-
-    final terminal = transportX.openTerminalAttachment(
+    final terminal = x.openTerminalAttachment(
       requestId: 'term-1',
       checkoutId: 'main',
       subscribe: {'type': 'terminal:subscribe', 'requestId': 'term-1'},
     );
-    final tunnel = transportX.openTunnelTcp(connId: 'tun-1', port: 3000);
+    final tunnel = x.openTunnelTcp(connId: 'tun-1', port: 3000);
     await Future<void>.delayed(const Duration(milliseconds: 20));
     final terminalStream = relay.openedStreams.firstWhere(
       (s) => s.open is TerminalStreamOpen,
@@ -70,69 +113,36 @@ void main() {
     final tunnelStream = relay.openedStreams.firstWhere(
       (s) => s.open is TunnelTcpStreamOpen,
     );
-
     final events = <ProjectStreamEvent>[];
     final eventsSub = session.projectStreamEvents.listen(events.add);
 
-    // A fourth, longer-lived RPC is still pending when the reset fires — it
-    // proves `failAllPending(code: 'E_STREAM_RESET')` sweeps it.
-    final longLived = transportX.request(
-      'agent.noop',
-      timeout: const Duration(milliseconds: 500),
-    );
-    final shortTimeouts = [
-      transportX.request('a', timeout: const Duration(milliseconds: 10)),
-      transportX.request('b', timeout: const Duration(milliseconds: 10)),
-      transportX.request('c', timeout: const Duration(milliseconds: 10)),
-    ];
-    for (final f in shortTimeouts) {
-      await expectLater(
-        f,
-        throwsA(
-          isA<RpcException>().having((e) => e.code, 'code', 'E_TIMEOUT'),
-        ),
-      );
-    }
-    await expectLater(
-      longLived,
-      throwsA(
-        isA<RpcException>().having((e) => e.code, 'code', 'E_STREAM_RESET'),
-      ),
-    );
+    // Still pending when the reset fires: the reset must sweep it.
+    final longLived = x.request('agent.noop', timeout: const Duration(seconds: 30));
+    unawaited(longLived.then((_) {}, onError: (Object _) {}));
+    await expectLater(x.request('a', timeout: fastTimeout), throwsA(rpcCode('E_TIMEOUT')));
 
+    await expectLater(longLived, throwsA(rpcCode('E_STREAM_RESET')));
     expect(streamX.resetCalled, isTrue);
     expect(streamY.resetCalled, isFalse);
     expect(terminalStream.resetCalled, isFalse);
     expect(tunnelStream.resetCalled, isFalse);
-    // projectStreamEvents is an async broadcast stream: the close notice
-    // lands a turn after the reset that queued it.
     await Future<void>.delayed(Duration.zero);
     expect(events, contains((projectId: 'X', open: false)));
-    expect(
-      relay.closeCalled,
-      isFalse,
-      reason: 'a wedged project stream resets that stream, never the link',
-    );
+    expect(relay.closeCalled, isFalse);
 
-    // The bind resync: X reopens on its own (with backoff) and re-pulls its
-    // durable-state snapshot once the fresh stream binds.
+    // X reopens on its own (with backoff) and re-pulls its snapshot.
     await Future<void>.delayed(const Duration(milliseconds: 1100));
     relay.injectRecord(
       encodeFromAgent(jsonEncode({'type': 'stream-ready', 'projectId': 'X'})),
     );
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    final reopenedStream = relay.openedStreams.lastWhere(
+    final reopened = relay.openedStreams.lastWhere(
       (s) => s.open == const ProjectStreamOpen('X'),
     );
-    expect(identical(reopenedStream, streamX), isFalse);
-    reopenedStream.injectStreamReady('X');
+    expect(identical(reopened, streamX), isFalse);
+    reopened.injectStreamReady('X');
     await Future<void>.delayed(const Duration(milliseconds: 20));
-
-    bool sawSnapshotRequest(FakePeerStream s) => s.sent.any((record) {
-      final m = jsonDecode(utf8.decode(record)) as Map<String, dynamic>;
-      return m['type'] == 'request' && m['method'] == 'state.snapshot';
-    });
-    expect(sawSnapshotRequest(reopenedStream), isTrue);
+    expect(requestsOn(reopened, 'state.snapshot'), isNotEmpty);
 
     await eventsSub.cancel();
     await terminal.close();
@@ -141,170 +151,144 @@ void main() {
     tunnelStream.end();
     await session.dispose();
     await relay.closeStreams();
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
-  // A completed RPC clears the timeout streak whether the bridge answered it
-  // with a result or with its own application-level error — either way the
-  // stream carried a reply, which is all the health count cares about.
-  for (final case_ in [
-    (
-      label: 'an answered RPC clears the streak',
-      response: {'ok': true, 'result': <String, dynamic>{}},
-    ),
-    (
-      label: 'an application error clears the streak',
-      response: {
-        'ok': false,
-        'error': {'code': 'E_NOT_FOUND', 'message': 'not found'},
-      },
-    ),
-  ]) {
-    test(case_.label, () async {
-      final relay = FakeLiveRelay();
-      final session = await establish(relay);
-      final transportX = await openReady(relay, session, 'X');
-      final streamX = relay.openedStreams.firstWhere(
-        (s) => s.open == const ProjectStreamOpen('X'),
-      );
-
-      Future<void> timeOut() => expectLater(
-        transportX.request('x', timeout: const Duration(milliseconds: 10)),
-        throwsA(isA<RpcException>()),
-      );
-
-      await timeOut();
-      await timeOut();
-
-      final answered = transportX.request(
-        'y',
-        timeout: const Duration(seconds: 5),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      final sentReq =
-          jsonDecode(utf8.decode(streamX.sent.last)) as Map<String, dynamic>;
-      streamX.injectJson({
-        'type': 'response',
-        'requestId': sentReq['requestId'],
-        ...case_.response,
-      });
-      if (case_.response['ok'] == true) {
-        await answered;
-      } else {
-        await expectLater(
-          answered,
-          throwsA(
-            isA<RpcException>().having((e) => e.code, 'code', 'E_NOT_FOUND'),
-          ),
-        );
-      }
-
-      await timeOut();
-      await timeOut();
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-      expect(
-        streamX.resetCalled,
-        isFalse,
-        reason: 'the completed RPC in between must clear the streak',
-      );
-
-      await session.dispose();
-      await relay.closeStreams();
-    });
-  }
-
-  test('a late reply clears the streak', () async {
+  test('E_UNKNOWN_METHOD from a bridge without the ping counts as an answer',
+      () async {
     final relay = FakeLiveRelay();
     final session = await establish(relay);
-    final transportX = await openReady(relay, session, 'X');
+    final x = await openReady(relay, session, 'X');
     final streamX = relay.openedStreams.firstWhere(
       (s) => s.open == const ProjectStreamOpen('X'),
     );
-
-    final first = transportX.request(
-      'x1',
-      timeout: const Duration(milliseconds: 10),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-    final firstSent =
-        jsonDecode(utf8.decode(streamX.sent.last)) as Map<String, dynamic>;
-    await expectLater(first, throwsA(isA<RpcException>()));
-
-    await expectLater(
-      transportX.request('x2', timeout: const Duration(milliseconds: 10)),
-      throwsA(isA<RpcException>()),
-    );
-
-    // The first request's late reply lands as an orphan and clears the
-    // streak — `StreamTransport.noteOrphanResponse`.
-    streamX.injectJson({
-      'type': 'response',
-      'requestId': firstSent['requestId'],
-      'ok': true,
-      'result': <String, dynamic>{},
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 10));
-
-    await expectLater(
-      transportX.request('x3', timeout: const Duration(milliseconds: 10)),
-      throwsA(isA<RpcException>()),
-    );
-    await expectLater(
-      transportX.request('x4', timeout: const Duration(milliseconds: 10)),
-      throwsA(isA<RpcException>()),
-    );
+    await expectLater(x.request('a', timeout: fastTimeout), throwsA(rpcCode('E_TIMEOUT')));
     await Future<void>.delayed(const Duration(milliseconds: 30));
+    respond(streamX, requestsOn(streamX, 'stream.ping').single, {
+      'ok': false,
+      'error': {'code': 'E_UNKNOWN_METHOD', 'message': 'unknown method'},
+    });
+    await Future<void>.delayed(probeWait);
     expect(streamX.resetCalled, isFalse);
 
     await session.dispose();
     await relay.closeStreams();
   });
 
-  test('a timeout from an earlier binding is not counted', () async {
+  test('concurrent timeouts share one probe', () async {
     final relay = FakeLiveRelay();
     final session = await establish(relay);
-    final transportX = await openReady(relay, session, 'X');
-
-    // Outlives the rebind below, so its own timeout fires under the NEW
-    // binding's epoch.
-    final stale = transportX.request(
-      'stale',
-      timeout: const Duration(milliseconds: 1500),
+    final x = await openReady(relay, session, 'X');
+    final streamX = relay.openedStreams.firstWhere(
+      (s) => s.open == const ProjectStreamOpen('X'),
     );
-
-    // A rebind with nothing to do with RPC timeouts — the bridge ending the
-    // stream on its own — still bumps the epoch the same way a health reset
-    // does.
-    relay.openedStreams
-        .firstWhere((s) => s.open == const ProjectStreamOpen('X'))
-        .end();
-    await Future<void>.delayed(const Duration(milliseconds: 1100));
-    relay.injectRecord(
-      encodeFromAgent(jsonEncode({'type': 'stream-ready', 'projectId': 'X'})),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    relay.openedStreams
-        .lastWhere((s) => s.open == const ProjectStreamOpen('X'))
-        .injectStreamReady('X');
+    await Future.wait([
+      for (final m in ['a', 'b', 'c'])
+        expectLater(x.request(m, timeout: fastTimeout), throwsA(rpcCode('E_TIMEOUT'))),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final pings = requestsOn(streamX, 'stream.ping');
+    expect(pings, hasLength(1));
+    respond(streamX, pings.single, {'ok': true, 'result': <String, dynamic>{}});
     await Future<void>.delayed(const Duration(milliseconds: 20));
 
-    await expectLater(stale, throwsA(isA<RpcException>()));
+    await session.dispose();
+    await relay.closeStreams();
+  });
 
-    final newStream = relay.openedStreams
-        .where((s) => s.open == const ProjectStreamOpen('X'))
-        .last;
-    Future<void> timeOut() => expectLater(
-      transportX.request('x', timeout: const Duration(milliseconds: 10)),
-      throwsA(isA<RpcException>()),
+  test('a call longer than the fast class never probes', () async {
+    final relay = FakeLiveRelay();
+    final session = await establish(relay);
+    final x = await openReady(relay, session, 'X');
+    final streamX = relay.openedStreams.firstWhere(
+      (s) => s.open == const ProjectStreamOpen('X'),
     );
-    await timeOut();
-    await timeOut();
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await expectLater(
+      x.request('heavy', timeout: RpcDeadline.fast + const Duration(milliseconds: 1)),
+      throwsA(rpcCode('E_TIMEOUT')),
+    );
+    expect(requestsOn(streamX, 'stream.ping'), isEmpty);
+
+    await session.dispose();
+    await relay.closeStreams();
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('a request failed by the stream ending does not probe', () async {
+    final relay = FakeLiveRelay();
+    final session = await establish(relay);
+    final x = await openReady(relay, session, 'X');
+    final streamX = relay.openedStreams.firstWhere(
+      (s) => s.open == const ProjectStreamOpen('X'),
+    );
+    final pendingCall = x.request('a', timeout: const Duration(seconds: 5));
+    final expectation = expectLater(pendingCall, throwsA(rpcCode('E_STREAM_RESET')));
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    streamX.end();
+    await expectation;
+    expect(requestsOn(streamX, 'stream.ping'), isEmpty);
+
+    await session.dispose();
+    await relay.closeStreams();
+  });
+
+  test('the control transport never probes or closes the link', () async {
+    final relay = FakeLiveRelay();
+    final session = await establishSession(relay, handshaker: FakeHandshaker());
+    final control = session.control;
+    for (var i = 0; i < 5; i++) {
+      await expectLater(
+        control.request('config:read', timeout: fastTimeout),
+        throwsA(rpcCode('E_TIMEOUT')),
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(
-      newStream.resetCalled,
-      isFalse,
-      reason: 'the stale timeout belonged to a binding this stream has since '
-          'left behind',
+      relay.sent.where((f) => f.json['method'] == 'stream.ping'),
+      isEmpty,
     );
+    expect(relay.closeCalled, isFalse);
+
+    await session.dispose();
+    await relay.closeStreams();
+  });
+
+  test('three no-answers reported through noteNoAnswer reset on an unanswered '
+      'ping', () async {
+    final relay = FakeLiveRelay();
+    final session = await establish(relay);
+    final x = await openReady(relay, session, 'X');
+    final streamX = relay.openedStreams.firstWhere(
+      (s) => s.open == const ProjectStreamOpen('X'),
+    );
+    for (var i = 0; i < 3; i++) {
+      x.noteNoAnswer();
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(requestsOn(streamX, 'stream.ping'), hasLength(1));
+    await Future<void>.delayed(probeWait);
+    expect(streamX.resetCalled, isTrue);
+    expect(relay.closeCalled, isFalse);
+
+    await session.dispose();
+    await relay.closeStreams();
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('noteNoAnswer with an answered ping does not reset', () async {
+    final relay = FakeLiveRelay();
+    final session = await establish(relay);
+    final x = await openReady(relay, session, 'X');
+    final streamX = relay.openedStreams.firstWhere(
+      (s) => s.open == const ProjectStreamOpen('X'),
+    );
+    for (var i = 0; i < 3; i++) {
+      x.noteNoAnswer();
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    respond(streamX, requestsOn(streamX, 'stream.ping').single, {
+      'ok': true,
+      'result': <String, dynamic>{},
+    });
+    await Future<void>.delayed(probeWait);
+    expect(streamX.resetCalled, isFalse);
 
     await session.dispose();
     await relay.closeStreams();
@@ -313,7 +297,7 @@ void main() {
   test('repeated health resets back off', () async {
     final relay = FakeLiveRelay();
     final session = await establish(relay);
-    await openReady(relay, session, 'X');
+    final x = await openReady(relay, session, 'X');
 
     int projectStartsSent() => relay.sent.where((f) {
       final m = jsonDecode(decodeFromPhone(f.payload));
@@ -325,16 +309,11 @@ void main() {
     // project rebinds at once (`MachineSession._markReady`), which would hide
     // the backoff timer entirely.
     Future<Duration> resetAndTimeToReopen() async {
-      for (var i = 0; i < 3; i++) {
-        await expectLater(
-          session.projectTransport('X')!.request(
-            'x',
-            timeout: const Duration(milliseconds: 10),
-          ),
-          throwsA(isA<RpcException>()),
-        );
-      }
       final before = projectStartsSent();
+      x.noteNoAnswer();
+      while (x.isEstablished) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
       final sw = Stopwatch()..start();
       while (projectStartsSent() == before) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -348,7 +327,7 @@ void main() {
           .lastWhere((s) => s.open == const ProjectStreamOpen('X'))
           .injectStreamReady('X');
       await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(session.projectTransport('X')!.isEstablished, isTrue);
+      expect(x.isEstablished, isTrue);
       return sw.elapsed;
     }
 
@@ -363,30 +342,35 @@ void main() {
 
     await session.dispose();
     await relay.closeStreams();
-  });
+  }, timeout: const Timeout(Duration(seconds: 60)));
 
-  test('timeouts on the control transport never close the link', () async {
+  test('a stream whose writes never complete still times out, probes and '
+      'resets', () async {
     final relay = FakeLiveRelay();
-    final session = await establishSession(relay, handshaker: FakeHandshaker());
-    final control = session.control;
-    for (var i = 0; i < 5; i++) {
-      await expectLater(
-        control.request(
-          'config:read',
-          timeout: const Duration(milliseconds: 10),
-        ),
-        throwsA(isA<RpcException>()),
-      );
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    expect(
-      relay.closeCalled,
-      isFalse,
-      reason: 'the control transport\'s only connection-level escape is the '
-          'ping, never an RPC timeout',
+    final session = await establish(relay);
+    final x = await openReady(relay, session, 'X');
+    final streamX = relay.openedStreams.firstWhere(
+      (s) => s.open == const ProjectStreamOpen('X'),
     );
+    // The bridge stopped reading: flow control holds every write open, so no
+    // send is ever accepted and no reply timer would ever start.
+    streamX.sendStall = Completer<void>();
+
+    final sw = Stopwatch()..start();
+    await expectLater(
+      x.request('a', timeout: const Duration(milliseconds: 50)),
+      throwsA(rpcCode('E_TIMEOUT')),
+    );
+    expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
+    expect(streamX.resetCalled, isFalse, reason: 'one silence is not proof');
+
+    // The ping queues behind the stuck write; its own unaccepted send is the
+    // unanswered ping.
+    await Future<void>.delayed(probeWait);
+    expect(streamX.resetCalled, isTrue);
+    expect(x.isEstablished, isFalse);
 
     await session.dispose();
     await relay.closeStreams();
-  });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

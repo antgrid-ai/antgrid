@@ -251,6 +251,58 @@ void main() {
   );
 
   test(
+    'the checkout bound does not run while the link is down, and starts on '
+    'the next establishment',
+    () async {
+      final transport = FakeAgentTransport()..setEstablishedQuietly(false);
+      final session = await newSession(transport);
+      final service = newService(
+        session,
+        checkoutAttachTimeout: _checkoutBound,
+      );
+      final subscription = service.stateStream.listen((_) {});
+
+      await Future<void>.delayed(_pastBound);
+      expect(service.currentState.attach, isNot(CheckoutAttachStatus.failed));
+
+      transport.setEstablishedQuietly(true);
+      await Future<void>.delayed(_pastBound);
+      expect(service.currentState.attach, CheckoutAttachStatus.failed);
+
+      await subscription.cancel();
+      await service.dispose();
+      await session.close();
+    },
+  );
+
+  test(
+    'a link lost part-way through the checkout bound pauses it',
+    () async {
+      final transport = FakeAgentTransport();
+      final session = await newSession(transport);
+      final service = newService(
+        session,
+        checkoutAttachTimeout: _checkoutBound,
+      );
+      final subscription = service.stateStream.listen((_) {});
+
+      // Not established, yet never reported down: a project stream reopening
+      // onto a live machine session.
+      transport.setEstablishedQuietly(false);
+      await Future<void>.delayed(_pastBound);
+      expect(service.currentState.attach, isNot(CheckoutAttachStatus.failed));
+
+      transport.setEstablishedQuietly(true);
+      await Future<void>.delayed(_pastBound);
+      expect(service.currentState.attach, CheckoutAttachStatus.failed);
+
+      await subscription.cancel();
+      await service.dispose();
+      await session.close();
+    },
+  );
+
+  test(
     'retrying checkout hydration sends a fresh frame subscription',
     () async {
       final transport = FakeAgentTransport();

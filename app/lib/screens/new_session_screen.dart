@@ -188,7 +188,7 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
     final paneMotion = CarbonMotion.resolve(carbon, CarbonMotion.moderate02);
     final width = MediaQuery.sizeOf(context).width;
     final isMobile = width < kCompactBreakpoint;
-    final surface = ref.watch(workbenchSurfaceProvider);
+    final surface = ref.watch(paneSurfaceProvider);
     // Only at phone width and on touch tablets can the drawer be closed, so
     // only there does a surface need its own way to reopen it.
     final surfaceChild = _surfaceChild(

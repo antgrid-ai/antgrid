@@ -64,6 +64,10 @@ void main() {
 
   for (final c in streamKindCases()) {
     group(c.kind, () {
+      // A rule the kind opts out of shows as skipped with its reason.
+      void rule(String key, String name, Future<void> Function() body) =>
+          test(name, body, skip: c.skip[key]);
+
       test('open frame fields', () async {
         final transport = await bindProject();
         c.open(transport, 0);
@@ -74,7 +78,7 @@ void main() {
         expect(opened.maxQueuedBytes, c.maxQueuedBytes);
       });
 
-      test('openStream throws fails STREAM_OPEN_FAILED; no reset; nothing '
+      rule('open-failed', 'openStream throws fails STREAM_OPEN_FAILED; no reset; nothing '
           'reaches failureStream', () async {
         final transport = await bindProject();
         final failures = <PeerLinkFailure>[];
@@ -87,7 +91,7 @@ void main() {
         await sub.cancel();
       });
 
-      test('a refusal as the first record fails REFUSED and finishes the '
+      rule('refusal', 'a refusal as the first record fails REFUSED and finishes the '
           'stream', () async {
         final transport = await bindProject();
         final handle = c.open(transport, 0);
@@ -98,7 +102,7 @@ void main() {
         expect(stream.finishCalled, isTrue);
       });
 
-      test('cap exceeded then freed', () async {
+      rule('cap', 'cap exceeded then freed', () async {
         final transport = await bindProject();
         final fillers = [for (var i = 0; i < c.cap; i++) c.open(transport, i)];
         // Listen before any filler can end, or a kind whose end is a future
@@ -132,7 +136,7 @@ void main() {
         await pump();
       });
 
-      test('cancel before open never opens a stream; slot freed', () async {
+      rule('cancel-before-open', 'cancel before open never opens a stream; slot freed', () async {
         if (c.failsFastAtCap) return; // fail-fast has no queueing phase
         final transport = await bindProject();
         final fillers = [for (var i = 0; i < c.cap; i++) c.open(transport, i)];
@@ -168,7 +172,7 @@ void main() {
         await pump();
       });
 
-      test('cancel during open resets once it resolves; slot held until '
+      rule('cancel-during-open', 'cancel during open resets once it resolves; slot held until '
           'drain', () async {
         final transport = await bindProject();
         final gate = relay.gateOpen();
@@ -183,7 +187,7 @@ void main() {
         await pump();
       });
 
-      test('send failure resets and holds the slot until drain', () async {
+      rule('send-failure', 'send failure resets and holds the slot until drain', () async {
         final transport = await bindProject();
         final handle = c.open(transport, 0);
         final stream = relay.openedStreams.single;
@@ -200,7 +204,7 @@ void main() {
         await pump();
       });
 
-      test('protocol breach resets, fails the kind\'s protocol code, and '
+      rule('breach', 'protocol breach resets, fails the kind\'s protocol code, and '
           'holds the slot until the bridge half ends', () async {
         final transport = await bindProject();
         final handles = [for (var i = 0; i < c.cap; i++) c.open(transport, i)];
@@ -249,7 +253,7 @@ void main() {
         });
       }
 
-      test('cancel after open ${c.kind == 'terminal' ? 'finishes' : 'resets'} '
+      rule('cancel-after-open', 'cancel after open ${c.kind == 'terminal' ? 'finishes' : 'resets'} '
           'the stream and holds the slot until the bridge half ends', () async {
         final transport = await bindProject();
         final handles = [for (var i = 0; i < c.cap; i++) c.open(transport, i)];
@@ -300,11 +304,13 @@ void main() {
             ? 'STREAM_LOST'
             : c.kind == 'upload'
             ? 'STREAM_ENDED'
+            : c.kind == 'rpc'
+            ? 'E_RPC_STREAM_ENDED'
             : null;
         expect(await c.failureCode(handle), expected);
       });
 
-      test('lifecycle taps tag every step streamKind:<kind>', () async {
+      rule('taps', 'lifecycle taps tag every step streamKind:<kind>', () async {
         final captured = <Map<String, Object?>>[];
         relay = FakeLiveRelay(netTap: captured.add);
         final transport = await bindProject();

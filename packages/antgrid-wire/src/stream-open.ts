@@ -86,12 +86,27 @@ export const UploadStreamOpen = z.strictObject({
   mimeType: z.string().min(1).max(STREAM_UPLOAD_MAX_MIME_TYPE_LENGTH).optional(),
 });
 
+// One stream per `request`: the app writes exactly one request record and the
+// bridge answers with at most one response record, so a large answer never
+// queues behind project-stream verbs. `requestId` must equal the request
+// record's own `requestId`. No `checkoutId`: RPC methods are project-scoped.
+// Every admission refusal is written before the request record is read, and a
+// malformed request is refused INVALID without running, so a refused request
+// never executed and the app may re-issue it once on the project stream. A
+// bridge predating this kind refuses it INVALID "invalid stream open frame".
+export const RpcStreamOpen = z.strictObject({
+  kind: z.literal("rpc"),
+  projectId: StreamId,
+  requestId: StreamId,
+});
+
 export const StreamOpen = z.discriminatedUnion("kind", [
   SessionStreamOpen,
   ProjectStreamOpen,
   TerminalStreamOpen,
   TunnelTcpStreamOpen,
   UploadStreamOpen,
+  RpcStreamOpen,
 ]);
 
 export type SessionStreamOpen = z.infer<typeof SessionStreamOpen>;
@@ -99,6 +114,7 @@ export type ProjectStreamOpen = z.infer<typeof ProjectStreamOpen>;
 export type TerminalStreamOpen = z.infer<typeof TerminalStreamOpen>;
 export type TunnelTcpStreamOpen = z.infer<typeof TunnelTcpStreamOpen>;
 export type UploadStreamOpen = z.infer<typeof UploadStreamOpen>;
+export type RpcStreamOpen = z.infer<typeof RpcStreamOpen>;
 export type StreamOpen = z.infer<typeof StreamOpen>;
 export type StreamOpenKind = StreamOpen["kind"];
 
@@ -110,11 +126,14 @@ export type StreamOpenKind = StreamOpen["kind"];
 //     stream itself opened before the project has a relay-registered core.
 //   NOT_ALLOWED: remote access is off, the project is unknown or unsafe, or
 //     the peer's project binding does not authorize this stream (a terminal,
-//     tunnel or upload open with no open project stream for the same
+//     tunnel, upload or rpc open with no open project stream for the same
 //     projectId).
-//   CAP_EXCEEDED: a per-peer cap below (terminals, tunnels or uploads) is
+//   CAP_EXCEEDED: a per-peer cap below (terminals, tunnels, uploads or rpc) is
 //     already at its limit.
-//   INVALID: the open frame failed to parse or exceeded STREAM_OPEN_MAX_BYTES.
+//   INVALID: the open frame failed to parse or exceeded STREAM_OPEN_MAX_BYTES,
+//     a scoped open repeats an id the peer already holds open ("duplicate
+//     id"), or an rpc stream's one request record is not the request its open
+//     named.
 export const StreamRefusedCode = z.enum([
   "NOT_READY",
   "NOT_ALLOWED",
@@ -141,8 +160,10 @@ export const STREAM_MAX_TERMINAL_ATTACHMENTS_PER_PEER = 64;
 export const STREAM_MAX_TUNNEL_STREAMS_PER_PEER = 128;
 export const STREAM_MAX_PENDING_OPENS_PER_PEER = 16;
 // Sum invariant, restated here because a new per-peer cap has to keep it true:
-// 32 + 64 + 128 + 4 (uploads) + 1 (session) = 229 < 256.
+// 32 + 64 + 128 + 4 (uploads) + 8 (rpc) + 1 (session) = 237 < 256, and
+// 237 + STREAM_MAX_PENDING_OPENS_PER_PEER (16) = 253 still fits.
 export const STREAM_MAX_UPLOAD_STREAMS_PER_PEER = 4;
+export const STREAM_MAX_RPC_STREAMS_PER_PEER = 8;
 
 // Per-record caps for the project stream, asymmetric by direction:
 // the app sends small verbs and reads back potentially large payloads
@@ -150,6 +171,11 @@ export const STREAM_MAX_UPLOAD_STREAMS_PER_PEER = 4;
 // its own send cap stays far below it.
 export const STREAM_PROJECT_APP_RECORD_MAX_BYTES = 1_500_000;
 export const STREAM_PROJECT_BRIDGE_RECORD_MAX_BYTES = MAX_TRANSFER_BYTES;
+
+// An rpc stream carries the same request the project stream would and the
+// same answer back, so it takes the project stream's per-direction caps.
+export const STREAM_RPC_APP_RECORD_MAX_BYTES = STREAM_PROJECT_APP_RECORD_MAX_BYTES;
+export const STREAM_RPC_BRIDGE_RECORD_MAX_BYTES = MAX_TRANSFER_BYTES;
 
 // Per-record caps for the terminal attachment stream. The app-to-bridge
 // direction only ever carries the four small subscribe/ack/unsubscribe/

@@ -491,6 +491,10 @@ void main() {
       c.read(navControllerProvider).current,
       const NavLocation(surface: WorkbenchSurface.newSession),
     );
+    // Written here, not left to AppShell's landing reconciler: where settings
+    // is a dialog the pane behind it does not change on close, so nothing
+    // rebuilds to run that reconciler.
+    expect(c.read(workbenchSurfaceProvider), WorkbenchSurface.newSession);
     expect(c.read(navControllerProvider).canBack, isTrue);
   });
 }

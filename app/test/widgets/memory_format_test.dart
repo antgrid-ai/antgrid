@@ -38,12 +38,32 @@ void main() {
 
   test('memoryMetaLine', () {
     expect(
-      memoryMetaLine(project: 'P', agent: 'you', created: now.subtract(const Duration(hours: 3)), now: now),
-      'P  ·  you  ·  3h ago',
+      memoryMetaLine(project: 'P', created: now.subtract(const Duration(hours: 3)), now: now),
+      'P · 3h',
     );
     expect(
-      memoryMetaLine(project: 'P', agent: 'you', created: null),
-      'P  ·  you',
+      memoryMetaLine(project: 'P', created: null),
+      'P',
+    );
+  });
+
+  test('memoryDetailMetaLine spells the age out where the list row does not', () {
+    expect(
+      memoryDetailMetaLine(rec(), project: 'P', projectRemoved: false, agent: 'Codex', now: now),
+      'Note · Project memory · P · Codex · 3h ago',
+    );
+    expect(
+      memoryDetailMetaLine(rec(), project: 'P', projectRemoved: true, agent: 'you', now: now),
+      'Note · Project memory · P (removed) · you · 3h ago',
+    );
+    expect(
+      memoryDetailMetaLine(
+        rec(extra: {'created_at': 'not a date'}),
+        project: 'P',
+        projectRemoved: false,
+        agent: 'Codex',
+      ),
+      'Note · Project memory · P · Codex',
     );
   });
 
@@ -69,20 +89,8 @@ void main() {
     expect(memoryAppliesText(rec(extra: {'applicability': '  '}), project: 'P'), 'Not stated. Agents treat it as a general note for P.');
   });
 
-  test('memorySavedLine and memoryEarlierWhen', () {
-    expect(
-      memorySavedLine(rec(), agent: 'codex', project: 'P', projectRemoved: false, now: now),
-      'Saved by codex, 3 hours ago, in P',
-    );
-    expect(
-      memorySavedLine(rec(), agent: 'codex', project: 'P', projectRemoved: true, now: now),
-      'Saved by codex, 3 hours ago, in P (project removed from Antgrid)',
-    );
+  test('memoryEarlierWhen', () {
     final undated = rec(extra: {'created_at': 'not a date'});
-    expect(
-      memorySavedLine(undated, agent: 'you', project: 'P', projectRemoved: false),
-      'Saved by you, in P',
-    );
     expect(memoryEarlierWhen(rec(), agent: 'codex', now: now), 'Saved by codex, 3 hours ago');
     expect(memoryEarlierWhen(undated, agent: 'codex'), 'Saved by codex');
   });

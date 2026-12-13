@@ -21,6 +21,7 @@ class StreamKindCase {
     required this.failureCode,
     required this.cancel,
     required this.sendsFirstRecord,
+    this.skip = const {},
   });
 
   final String kind;
@@ -46,6 +47,15 @@ class StreamKindCase {
   /// never sends a first record for a SEND_FAILED test to target — that kind
   /// resends failures through its first raw slice instead.
   final bool sendsFirstRecord;
+
+  /// Admission rules (the first word of the test name in
+  /// `stream_admission_test.dart`'s `rule(...)`) that do not describe this
+  /// kind, with the reason. The rpc kind is not an exchange its caller drives
+  /// directly: a refusal, a cap or an open failure falls back to the project
+  /// stream instead of surfacing, and nothing cancels one except its timeout,
+  /// so those rows, and the slot each way of ending gives back, live in
+  /// `machine_session_rpc_stream_test.dart`.
+  final Map<String, String> skip;
 }
 
 List<StreamKindCase> streamKindCases() => [
@@ -114,5 +124,32 @@ List<StreamKindCase> streamKindCases() => [
       }
     },
     cancel: (h) => (h as UploadExchange).cancel(),
+  ),
+  StreamKindCase(
+    kind: 'rpc',
+    cap: kStreamMaxRpcStreamsPerPeer,
+    failsFastAtCap: true,
+    maxRecordBytes: kStreamRpcBridgeRecordMaxBytes,
+    maxQueuedBytes: kStreamRpcAppRecordMaxBytes + 4,
+    sendsFirstRecord: true,
+    skip: const {
+      'open-failed': 'falls back to the project stream',
+      'refusal': 'falls back to the project stream',
+      'cap': 'falls back to the project stream',
+      'cancel-before-open': 'an rpc call has no cancel of its own',
+      'cancel-during-open': 'an rpc call has no cancel of its own',
+      'send-failure': 'keeps reading for the refusal first',
+      'breach': 'surfaces as E_RPC_STREAM_ENDED',
+      'cancel-after-open': 'an rpc call has no cancel of its own',
+      'taps': 'drives a cancel; the rpc row ends on its timeout instead',
+    },
+    open: (t, i) => t
+        .request('m$i', viaOwnStream: true, timeout: const Duration(seconds: 30))
+        .then<Object?>((_) => null, onError: (Object e) => e),
+    failureCode: (h) async {
+      final r = await (h as Future<Object?>);
+      return r is RpcException ? r.code : null;
+    },
+    cancel: (h) {},
   ),
 ];

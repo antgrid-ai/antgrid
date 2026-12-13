@@ -40,6 +40,11 @@ StreamOpen _openFrom(Map<String, dynamic> json) {
         checkoutId: json['checkoutId'] as String?,
         mimeType: json['mimeType'] as String?,
       );
+    case 'rpc':
+      return RpcStreamOpen(
+        json['projectId'] as String,
+        json['requestId'] as String,
+      );
     default:
       throw StateError('unknown stream-open kind ${json['kind']}');
   }
@@ -122,6 +127,7 @@ void main() {
     expect(kStreamMaxTunnelStreamsPerPeer, caps['maxTunnelStreamsPerPeer']);
     expect(kStreamMaxPendingOpensPerPeer, caps['maxPendingOpensPerPeer']);
     expect(kStreamMaxUploadStreamsPerPeer, caps['maxUploadStreamsPerPeer']);
+    expect(kStreamMaxRpcStreamsPerPeer, caps['maxRpcStreamsPerPeer']);
     final uploadRecords = _map(streamOpen['uploadRecords']);
     expect(kStreamUploadBridgeRecordMaxBytes, uploadRecords['bridgeMaxRecordBytes']);
     expect(kStreamUploadMaxFileNameLength, uploadRecords['maxFileNameLength']);
@@ -139,6 +145,9 @@ void main() {
     final tunnelRecords = _map(streamOpen['tunnelRecords']);
     expect(kStreamTunnelTcpRecordMaxBytes, tunnelRecords['maxRecordBytes']);
     expect(tunnelRecords.keys, unorderedEquals(['maxRecordBytes']));
+    final rpcRecords = _map(streamOpen['rpcRecords']);
+    expect(kStreamRpcAppRecordMaxBytes, rpcRecords['appMaxRecordBytes']);
+    expect(kStreamRpcBridgeRecordMaxBytes, rpcRecords['bridgeMaxRecordBytes']);
   });
 
   test('Dart encodes every stream-open kind golden vector', () {
@@ -152,6 +161,7 @@ void main() {
       'tunnel-tcp',
       'upload',
       'upload-with-checkout-and-mime',
+      'rpc',
     ]);
     for (final sample in opens) {
       final json = _map(sample['json']);

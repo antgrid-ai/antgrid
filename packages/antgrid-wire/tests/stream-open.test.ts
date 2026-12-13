@@ -4,9 +4,11 @@ import {
   PEER_MAX_BRIDGE_RECORD_BYTES,
   PEER_MAX_RECORD_BYTES,
   ProjectStreamOpen,
+  RpcStreamOpen,
   STREAM_MAX_BIDI_STREAMS_PER_CONNECTION,
   STREAM_MAX_PENDING_OPENS_PER_PEER,
   STREAM_MAX_PROJECTS_PER_PEER,
+  STREAM_MAX_RPC_STREAMS_PER_PEER,
   STREAM_MAX_TERMINAL_ATTACHMENTS_PER_PEER,
   STREAM_MAX_TUNNEL_STREAMS_PER_PEER,
   STREAM_MAX_UPLOAD_STREAMS_PER_PEER,
@@ -14,6 +16,8 @@ import {
   STREAM_OPEN_MAX_ID_LENGTH,
   STREAM_PROJECT_APP_RECORD_MAX_BYTES,
   STREAM_PROJECT_BRIDGE_RECORD_MAX_BYTES,
+  STREAM_RPC_APP_RECORD_MAX_BYTES,
+  STREAM_RPC_BRIDGE_RECORD_MAX_BYTES,
   STREAM_TERMINAL_APP_RECORD_MAX_BYTES,
   STREAM_TERMINAL_BRIDGE_RECORD_MAX_BYTES,
   STREAM_TUNNEL_TCP_RECORD_MAX_BYTES,
@@ -83,6 +87,19 @@ describe("StreamOpen: every kind round-trips and rejects unknown fields", () => 
       UploadStreamOpen.parse({ kind: "upload", projectId: "proj-1", requestId: "req-1", fileName: "a" }),
     ).toThrow(); // size missing
   });
+
+  test("rpc: projectId and requestId only", () => {
+    const value = { kind: "rpc", projectId: "proj-1", requestId: "rpc-1" } as const;
+    expect(StreamOpen.parse(value)).toEqual(value);
+    expect(RpcStreamOpen.parse(value)).toEqual(value);
+    expect(() => RpcStreamOpen.parse({ kind: "rpc", projectId: "proj-1" })).toThrow();
+    // RPC methods are project-scoped, so a checkout on the open is a mistake, not a hint.
+    expect(StreamOpen.safeParse({ ...value, checkoutId: "chk-1" }).success).toBe(false);
+    expect(
+      StreamOpen.safeParse({ ...value, requestId: "r".repeat(STREAM_OPEN_MAX_ID_LENGTH + 1) }).success,
+    ).toBe(false);
+    expect(StreamOpen.safeParse({ ...value, requestId: "" }).success).toBe(false);
+  });
 });
 
 describe("UploadStreamOpen: size and length rejections", () => {
@@ -136,6 +153,7 @@ test("the longest valid open frame, fully JSON-escaped, fits STREAM_OPEN_MAX_BYT
     { kind: "project", projectId: id },
     { kind: "terminal", projectId: id, checkoutId: id, requestId: id },
     { kind: "tunnel-tcp", projectId: id, connId: id },
+    { kind: "rpc", projectId: id, requestId: id },
   ];
   for (const sample of samples) {
     expect(StreamOpen.safeParse(sample).success).toBe(true);
@@ -166,6 +184,7 @@ describe("encodeStreamOpen / decodeStreamOpen", () => {
       { kind: "tunnel-tcp", projectId: "proj-1", connId: "conn-1" },
       { kind: "upload", projectId: "proj-1", requestId: "req-1", fileName: "notes.txt", size: 12 },
       { kind: "upload", projectId: "proj-1", checkoutId: "chk-1", requestId: "req-1", fileName: "notes.txt", mimeType: "text/plain", size: 0 },
+      { kind: "rpc", projectId: "proj-1", requestId: "rpc-1" },
     ];
     for (const open of samples) {
       expect(decodeStreamOpen(encodeStreamOpen(open))).toEqual(open);
@@ -228,25 +247,33 @@ test("stream cap constants hold their accepted values, and stay under the QUIC b
   expect(STREAM_MAX_TUNNEL_STREAMS_PER_PEER).toBe(128);
   expect(STREAM_MAX_PENDING_OPENS_PER_PEER).toBe(16);
   expect(STREAM_MAX_UPLOAD_STREAMS_PER_PEER).toBe(4);
+  expect(STREAM_MAX_RPC_STREAMS_PER_PEER).toBe(8);
   // One peer at every application cap at once, plus its session stream, must
   // fit the QUIC limit, or QUIC flow control stalls an open the application
   // should have refused in-band:
-  // 32 + 64 + 128 + 4 + 1 (session) = 229 < 256.
-  expect(
-    1 +
-      STREAM_MAX_PROJECTS_PER_PEER +
-      STREAM_MAX_TERMINAL_ATTACHMENTS_PER_PEER +
-      STREAM_MAX_TUNNEL_STREAMS_PER_PEER +
-      STREAM_MAX_UPLOAD_STREAMS_PER_PEER,
-  ).toBe(229);
+  // 32 + 64 + 128 + 4 + 8 (rpc) + 1 (session) = 237 < 256.
   expect(
     1 +
       STREAM_MAX_PROJECTS_PER_PEER +
       STREAM_MAX_TERMINAL_ATTACHMENTS_PER_PEER +
       STREAM_MAX_TUNNEL_STREAMS_PER_PEER +
       STREAM_MAX_UPLOAD_STREAMS_PER_PEER +
+      STREAM_MAX_RPC_STREAMS_PER_PEER,
+  ).toBe(237);
+  expect(
+    1 +
+      STREAM_MAX_PROJECTS_PER_PEER +
+      STREAM_MAX_TERMINAL_ATTACHMENTS_PER_PEER +
+      STREAM_MAX_TUNNEL_STREAMS_PER_PEER +
+      STREAM_MAX_UPLOAD_STREAMS_PER_PEER +
+      STREAM_MAX_RPC_STREAMS_PER_PEER +
       STREAM_MAX_PENDING_OPENS_PER_PEER,
   ).toBeLessThanOrEqual(STREAM_MAX_BIDI_STREAMS_PER_CONNECTION);
+});
+
+test("rpc record caps mirror the project stream's in both directions", () => {
+  expect(STREAM_RPC_APP_RECORD_MAX_BYTES).toBe(STREAM_PROJECT_APP_RECORD_MAX_BYTES);
+  expect(STREAM_RPC_BRIDGE_RECORD_MAX_BYTES).toBe(MAX_TRANSFER_BYTES);
 });
 
 test("upload record and length caps hold their fixed values", () => {

@@ -5,7 +5,7 @@
  * Machine control traffic rides the session stream and never reaches this file.
  *
  * This registry is plugged into `PeerStreamAcceptor` as the `project`
- * handler, and into the terminal, tunnel and upload registries as
+ * handler, and into the terminal, tunnel, upload and rpc registries as
  * `projectBinding`: those never open or promote a core, only look up whatever
  * this registry already has attached.
  */
@@ -21,6 +21,7 @@ import { createMessage, parseMessageFast, type AbMessage } from "./protocol";
 import type { Channel, MessageBus } from "./message-bus";
 import type { TunnelStreamServer } from "./tunnel-manager";
 import type { UploadStreamServer } from "./file-upload";
+import type { RpcStreamServer } from "./rpc/rpc-stream-server";
 import type { netwatch } from "./netwatch";
 import {
   StreamRecordReader,
@@ -79,11 +80,11 @@ export interface TerminalStreamHooks {
   subscribeSettled(peerId: string, requestId: string, attachmentId: string | undefined): void;
 }
 
-/** What the terminal, tunnel and upload registries need from a project's
- *  entry to admit and route their own stream kind without opening or
- *  promoting a core themselves. Each registry is typed against only the slice
- *  it uses (a tunnel or upload stream carries no bus traffic, so neither calls
- *  `dispatch`). */
+/** What the terminal, tunnel, upload and rpc registries need from a
+ *  project's entry to admit and route their own stream kind without opening
+ *  or promoting a core themselves. Each registry is typed against only the
+ *  slice it uses (a tunnel, upload or rpc stream carries no bus traffic, so
+ *  none of them calls `dispatch`). */
 export interface ProjectBinding {
   /** The peer holds an open project stream for this project — the single
    *  per-peer admission point, root AGENTS.md's checkout-routing invariant. */
@@ -95,7 +96,7 @@ export interface ProjectBinding {
   refusalFor(peerId: string): StreamRefusal | undefined;
   /** Per-RECEIVER gate for a stream already admitted: the mirror of
    *  `refusalFor` for outbound records (a tunnel reply record or raw byte,
-   *  or an upload result). */
+   *  an upload result, or an rpc response). */
   mayDeliverTo(peerId: string): boolean;
   /** Re-runs `refusalFor`, then `entry.bus.dispatchInbound(msg, "control",
    *  "relay", peerId)`. False when the entry has gone or `refusalFor` now
@@ -107,6 +108,9 @@ export interface ProjectBinding {
   /** The project's upload server, or null if the entry is gone or declared
    *  none — either way the registry refuses the stream NOT_ALLOWED. */
   uploads(): UploadStreamServer | null;
+  /** The project's rpc server, or null if the entry is gone or declared
+   *  none — either way the registry refuses the stream NOT_ALLOWED. */
+  rpc(): RpcStreamServer | null;
 }
 
 /** What `TerminalStreamRegistry` needs from a project's entry, on top of the
@@ -124,6 +128,11 @@ export type TunnelProjectBinding = ScopedProjectBinding & Pick<ProjectBinding, "
  *  traffic either, only the per-receiver gate and the project's own
  *  {@link UploadStreamServer}. */
 export type UploadProjectBinding = ScopedProjectBinding & Pick<ProjectBinding, "mayDeliverTo" | "uploads">;
+
+/** What `RpcStreamRegistry` needs from a project's entry: the same shape as
+ *  {@link UploadProjectBinding}. The request is answered by the core through
+ *  {@link RpcStreamServer}, never dispatched onto the bus. */
+export type RpcProjectBinding = ScopedProjectBinding & Pick<ProjectBinding, "mayDeliverTo" | "rpc">;
 
 /** What one app session looks like to everything outside the relay client. No
  *  key material ever leaves that file. */
@@ -175,6 +184,10 @@ export interface AttachStreamOpts {
   /** The project's upload server; absent => upload streams for this project
    *  are refused NOT_ALLOWED. */
   uploads?: UploadStreamServer;
+  /** The project's own-stream request server; absent => rpc streams for this
+   *  project are refused NOT_ALLOWED, and the app falls back to sending the
+   *  request on the project stream. */
+  rpc?: RpcStreamServer;
   /** Outbound authorization: consulted on EVERY frame this stream would send.
    *  Read live so a `mobile-access:set` takes effect without tearing the
    *  stream down. Absent = always deliver. */
@@ -623,7 +636,7 @@ export class ProjectStreamRegistry {
     for (const entry of this.entries) entry.opts.onPeerSessionGone?.(peerId);
   }
 
-  // ---- Lookup for terminal/tunnel/upload admission ----------------------------
+  // ---- Lookup for terminal/tunnel/upload/rpc admission ------------------------
 
   /** Lookup only — never opens or promotes a core. `null` once the project
    *  has no live entry, which every registry treats as `NOT_READY`. */
@@ -653,6 +666,7 @@ export class ProjectStreamRegistry {
       },
       tunnels: () => (live() ? entry.opts.tunnels ?? null : null),
       uploads: () => (live() ? entry.opts.uploads ?? null : null),
+      rpc: () => (live() ? entry.opts.rpc ?? null : null),
     };
   }
 

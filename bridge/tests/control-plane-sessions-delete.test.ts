@@ -315,3 +315,165 @@ test("awaitColdDeletes drains this project's deletes and only this project's", a
   expect(otherSettled).toBe(false);
   map.clear();
 });
+
+// --- idempotent retries -------------------------------------------------------
+// A phone whose answer was lost retries with the same idempotencyKey; the host
+// must answer it from the first attempt rather than delete again.
+
+function keyedReq(requestId: string, key: string, extra: Record<string, unknown> = {}) {
+  return { ...delReqWith("projWarm", "a", extra), requestId, idempotencyKey: key };
+}
+/** A warm core whose deleteSession counts calls and answers via `impl`. */
+function warmCore(h: HostServer, impl: (opts: any) => boolean | Promise<boolean> = () => true) {
+  const calls: any[] = [];
+  seedCatalog(h, "projWarm");
+  (h as any).cores.set("projWarm", {
+    core: {
+      deleteSession: (_id: string, opts: any) => { calls.push(opts); return impl(opts); },
+      revokeClipboardAccess: () => {},
+      shutdown: async () => {},
+    },
+    path: "/p", mode: "local", lastFocusedMs: 0,
+  });
+  return calls;
+}
+
+test("a keyed retry after success is answered from the first attempt, re-stamped", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  const calls = warmCore(h);
+
+  const first = (await h.handleSessionsDeleteRpc(keyedReq("rq1", "k1"))) as any;
+  const retry = (await h.handleSessionsDeleteRpc(keyedReq("rq2", "k1"))) as any;
+
+  expect(calls).toHaveLength(1);
+  expect(retry.ok).toBe(true);
+  expect(retry.result).toEqual({ deleted: true });
+  expect(retry.requestId).toBe("rq2");
+  expect(retry.id).not.toBe(first.id);
+});
+
+test("concurrent keyed duplicates delete once and both askers are answered", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  let finish: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const calls = warmCore(h, async () => { await gate; return true; });
+  const published: any[] = [];
+  const bus = { publish: (res: any) => { published.push(res); } } as any;
+
+  h.dispatchControlPlaneInbound(keyedReq("rq1", "k1"), "control", bus);
+  h.dispatchControlPlaneInbound(keyedReq("rq2", "k1"), "control", bus);
+  await Bun.sleep(10);
+  expect(published).toHaveLength(0);
+  finish();
+  for (let i = 0; i < 50 && published.length < 2; i++) await Bun.sleep(5);
+
+  expect(calls).toHaveLength(1);
+  expect(published.map((r) => r.requestId).sort()).toEqual(["rq1", "rq2"]);
+  for (const res of published) expect(res).toMatchObject({ type: "response", ok: true, result: { deleted: true } });
+});
+
+test("without a key every request runs the delete, as before", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  const calls = warmCore(h);
+  await h.handleSessionsDeleteRpc(delReqWith("projWarm", "a", {}));
+  const second = (await h.handleSessionsDeleteRpc(delReqWith("projWarm", "a", {}))) as any;
+  expect(calls).toHaveLength(2);
+  expect(second.ok).toBe(true);
+});
+
+test("a cached success is not replayed once mobile access is switched off", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  warmCore(h);
+  expect(((await h.handleSessionsDeleteRpc(keyedReq("rq1", "k1"))) as any).ok).toBe(true);
+
+  await setMobileAccess(h, false);
+  const retry = (await h.handleSessionsDeleteRpc(keyedReq("rq2", "k1"))) as any;
+  expect(retry.ok).toBe(false);
+  expect(retry.error.code).toBe("NOT_ALLOWED");
+});
+
+test("a joiner is refused when mobile access is switched off while it waits", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  let finish: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const calls = warmCore(h, async () => { await gate; return true; });
+
+  const leader = h.handleSessionsDeleteRpc(keyedReq("rq1", "k1")) as Promise<any>;
+  const joiner = h.handleSessionsDeleteRpc(keyedReq("rq2", "k1")) as Promise<any>;
+  await setMobileAccess(h, false);
+  finish();
+  expect((await leader).ok).toBe(true);
+  const res = await joiner;
+  expect(res.ok).toBe(false);
+  expect(res.error.code).toBe("NOT_ALLOWED");
+  expect(res.requestId).toBe("rq2");
+  expect(calls).toHaveLength(1);
+});
+
+test("a refusal is never cached: the keyed retry runs the delete again", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  let dirty = true;
+  const calls = warmCore(h, () => {
+    if (dirty) throw new WorktreeError("WORKTREE_DIRTY", "This session's worktree has uncommitted changes.");
+    return true;
+  });
+
+  const first = (await h.handleSessionsDeleteRpc(keyedReq("rq1", "k1"))) as any;
+  expect(first.error.code).toBe("WORKTREE_DIRTY");
+  dirty = false;
+  const retry = (await h.handleSessionsDeleteRpc(keyedReq("rq2", "k1"))) as any;
+  expect(retry.ok).toBe(true);
+  expect(calls).toHaveLength(2);
+});
+
+test("a joiner whose leader was refused runs its own delete", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  let finish: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  let n = 0;
+  const calls = warmCore(h, async () => {
+    if (++n === 1) {
+      await gate;
+      throw new WorktreeError("WORKTREE_DIRTY", "This session's worktree has uncommitted changes.");
+    }
+    return true;
+  });
+
+  const leader = h.handleSessionsDeleteRpc(keyedReq("rq1", "k1")) as Promise<any>;
+  const joiner = h.handleSessionsDeleteRpc(keyedReq("rq2", "k1")) as Promise<any>;
+  finish();
+  expect((await leader).error.code).toBe("WORKTREE_DIRTY");
+  const res = await joiner;
+  expect(res.ok).toBe(true);
+  expect(res.requestId).toBe("rq2");
+  expect(calls).toHaveLength(2);
+});
+
+test("escalating force or deleteBranch under the same key runs a new delete", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  const calls = warmCore(h);
+  await h.handleSessionsDeleteRpc(keyedReq("rq1", "k1"));
+  await h.handleSessionsDeleteRpc(keyedReq("rq2", "k1", { force: true }));
+  await h.handleSessionsDeleteRpc(keyedReq("rq3", "k1", { force: true, deleteBranch: true }));
+  expect(calls.map((o) => [o.force, o.deleteBranch])).toEqual([[undefined, undefined], [true, undefined], [true, true]]);
+});
+
+test("the same idempotency key from another peer is its own action", async () => {
+  const h = host!;
+  await setMobileAccess(h, true);
+  const calls = warmCore(h);
+
+  await h.handleSessionsDeleteRpc(keyedReq("rq1", "k1"), "phone-a");
+  await h.handleSessionsDeleteRpc(keyedReq("rq2", "k1"), "phone-b");
+  expect(calls).toHaveLength(2);
+  await h.handleSessionsDeleteRpc(keyedReq("rq3", "k1"), "phone-b");
+  expect(calls).toHaveLength(2);
+});

@@ -191,4 +191,34 @@ void main() {
 
     await session.close();
   });
+
+  test('read() while not connected fails at once and leaves no loading flag',
+      () async {
+    final t = FakeAgentTransport();
+    final session = await newSession(t);
+    final svc = ConfigService.fromSession(session);
+    t.setEstablished(false);
+
+    await expectLater(svc.read(), throwsA(isA<NotConnectedException>()));
+    expect(svc.currentState.loading, isFalse);
+    expect(t.sent.where((m) => m['type'] == 'config:read'), isEmpty);
+
+    await svc.dispose();
+    await session.close();
+  });
+
+  test('a write the link refuses is not-sent, never a timeout', () async {
+    final t = FakeAgentTransport()
+      ..forcedSendOutcome = SendOutcome.notConnected;
+    final session = await newSession(t);
+    final svc = ConfigService.fromSession(session);
+
+    await expectLater(
+      svc.save(const AbConfig()),
+      throwsA(isA<NotConnectedException>()),
+    );
+
+    await svc.dispose();
+    await session.close();
+  });
 }

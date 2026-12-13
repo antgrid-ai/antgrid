@@ -26,7 +26,7 @@ class CarbonMachineSelector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = CarbonTheme.of(context).colors;
-    final dot = connected ? colors.supportSuccess : colors.iconSecondary;
+    final dot = colors.iconSecondary;
     return ConstrainedBox(
       // Capped only where the row has room to spare. A narrow header already
       // bounds the selector to what is left beside the title, and a cap on
@@ -34,20 +34,26 @@ class CarbonMachineSelector extends StatelessWidget {
       constraints: wide
           ? const BoxConstraints(maxWidth: CarbonSpacing.spacing05 * 15)
           : const BoxConstraints(),
-      // The connection dot sits inside the trigger, beside the name it
-      // qualifies, so the two read and click as one control.
+      // The dot appears only when the machine is offline, inside the trigger
+      // beside the name it qualifies, so the two read and click as one
+      // control. Connected is the unremarkable state and shows nothing.
       child: CarbonMenuButton(
         kind: CarbonButtonKind.ghost,
+        // The name is a value, not a link.
+        neutral: true,
         label: name,
         maxLines: 1,
-        leading: DecoratedBox(
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: connected ? dot : null,
-            border: connected ? null : Border.all(color: dot),
-          ),
-          child: const SizedBox.square(dimension: CarbonSpacing.spacing03),
-        ),
+        leading: connected
+            ? null
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: dot),
+                ),
+                child: const SizedBox.square(
+                  dimension: CarbonSpacing.spacing03,
+                ),
+              ),
         triggerSemanticLabel:
             'Machine: $name${connected ? '' : ', offline'}, change',
         semanticLabel: 'Machines',

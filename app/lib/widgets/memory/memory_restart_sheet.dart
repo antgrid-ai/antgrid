@@ -1,11 +1,14 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../../design/app_toast.dart';
 import '../../models/agent_work_status.dart';
 import '../../models/memory.dart';
 import '../../providers/providers.dart';
+import '../../providers/sessions.dart' show sessionActionMachineName;
+import '../../services/pending_reply.dart' show NotConnectedException;
 import '../../services/sessions_service.dart';
 import '../../util/detached.dart';
 
@@ -127,6 +130,11 @@ class _MemoryRestartSheetState extends ConsumerState<MemoryRestartSheet> {
         _rowKey(s),
   };
   final Map<String, _RowResult> _results = {};
+
+  /// The request id of each row whose last restart got no answer. Pressing
+  /// Restart again resends it, and the bridge answers from its record instead
+  /// of restarting a second time.
+  final Map<String, String> _unansweredIds = {};
   bool _running = false;
 
   void _toggle(String key) {
@@ -135,12 +143,26 @@ class _MemoryRestartSheetState extends ConsumerState<MemoryRestartSheet> {
     });
   }
 
-  Future<_RowResult> _restartOne(SessionsService service, String id) async {
+  Future<_RowResult> _restartOne(
+    SessionsService service,
+    MemorySessionWithoutMemory s,
+    String? machine,
+  ) async {
+    final key = _rowKey(s);
+    final requestId = _unansweredIds[key] ?? const Uuid().v4();
     try {
-      return _classify(await service.restartForMemory(id));
+      final result = _classify(
+        await service.restartForMemory(s.sessionId, requestId: requestId),
+      );
+      _unansweredIds.remove(key);
+      return result;
+    } on NotConnectedException {
+      _unansweredIds.remove(key);
+      return _RowResult(sessionNotSentCopy(machine), _Outcome.failed);
     } catch (_) {
       // A reply timeout and a torn-down service both land here: either way the
       // restart's outcome is unknown, which is not the same as refused.
+      _unansweredIds[key] = requestId;
       return _noAnswer;
     }
   }
@@ -167,6 +189,10 @@ class _MemoryRestartSheetState extends ConsumerState<MemoryRestartSheet> {
       // Closing the sheet cancels the rest of the run: later projects would
       // otherwise be restarted after the user said Cancel.
       if (!mounted) return;
+      // The sheet's machine, which need not be the one in focus.
+      final machine = target.machineId == null
+          ? 'this computer'
+          : sessionActionMachineName(container, registrationId);
       final service = await warmServiceFor(
         container,
         registrationId,
@@ -176,7 +202,7 @@ class _MemoryRestartSheetState extends ConsumerState<MemoryRestartSheet> {
       final answers = service == null
           ? [for (final _ in rows) _unreachable]
           : await Future.wait([
-              for (final s in rows) _restartOne(service, s.sessionId),
+              for (final s in rows) _restartOne(service, s, machine),
             ]);
       if (!mounted) return;
       setState(() {

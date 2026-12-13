@@ -70,7 +70,8 @@
       "maxTerminalAttachmentsPerPeer": 64,
       "maxTunnelStreamsPerPeer": 128,
       "maxPendingOpensPerPeer": 16,
-      "maxUploadStreamsPerPeer": 4
+      "maxUploadStreamsPerPeer": 4,
+      "maxRpcStreamsPerPeer": 8
     },
     "projectRecords": {
       "appMaxRecordBytes": 1500000,
@@ -88,6 +89,10 @@
     },
     "tunnelRecords": {
       "maxRecordBytes": 4096
+    },
+    "rpcRecords": {
+      "appMaxRecordBytes": 1500000,
+      "bridgeMaxRecordBytes": 33554432
     },
     "opens": [
       {
@@ -148,6 +153,14 @@
           "fileName": "notes.txt",
           "mimeType": "text/plain",
           "size": 0
+        }
+      },
+      {
+        "name": "rpc",
+        "json": {
+          "kind": "rpc",
+          "projectId": "proj-1",
+          "requestId": "rpc-1"
         }
       }
     ],
@@ -397,6 +410,30 @@
           "size": 1,
           "uploadId": "u"
         }
+      },
+      {
+        "name": "rpc-missing-request",
+        "json": {
+          "kind": "rpc",
+          "projectId": "proj-1"
+        }
+      },
+      {
+        "name": "rpc-with-checkout",
+        "json": {
+          "kind": "rpc",
+          "projectId": "proj-1",
+          "checkoutId": "chk-1",
+          "requestId": "rpc-1"
+        }
+      },
+      {
+        "name": "rpc-overlong-id",
+        "json": {
+          "kind": "rpc",
+          "projectId": "proj-1",
+          "requestId": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
       }
     ],
     "rejectedRefusals": [
@@ -482,6 +519,16 @@
         },
         "streamKind": "upload",
         "streamId": "req-1"
+      },
+      {
+        "name": "rpc",
+        "open": {
+          "kind": "rpc",
+          "projectId": "proj-1",
+          "requestId": "rpc-1"
+        },
+        "streamKind": "rpc",
+        "streamId": "rpc-1"
       }
     ]
   },

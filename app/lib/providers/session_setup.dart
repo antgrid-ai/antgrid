@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
+import '../design/app_toast.dart';
 import '../models/session_entry.dart';
 import '../services/pending_reply.dart';
 import '../services/sessions_service.dart';
+import '../util/detached.dart';
 import 'providers.dart';
 import 'sessions.dart';
 
@@ -130,7 +133,17 @@ SessionSetupPhase sessionSetupPhase(SessionSetup? setup) =>
 /// Outcome of a [runSessionSetupAction]. Mirrors [SessionModeResult]: the
 /// banner is the only surface these verbs have, so a refusal has to arrive with
 /// something to render rather than collapsing to a bare failure.
-typedef SessionSetupResult = ({bool ok, String? error});
+///
+/// [retry] is set only when the verb was sent and went unanswered: it resends
+/// the same request, which the bridge answers from its record rather than
+/// running the verb again.
+class SessionSetupResult {
+  const SessionSetupResult({required this.ok, this.error, this.retry});
+
+  final bool ok;
+  final String? error;
+  final Future<SessionSetupResult> Function()? retry;
+}
 
 /// Setup state for [sessionId], or null when the session has none — every
 /// shared session, a bridge predating the feature, and an isolated session
@@ -225,31 +238,65 @@ Future<SessionSetupResult> runSessionSetupAction(
   required String entryId,
   required String sessionId,
   required SessionSetupAction action,
+  String? requestId,
 }) async {
+  final machine = sessionActionMachineName(container, entryId);
+  final id = requestId ?? const Uuid().v4();
+  Future<SessionSetupResult> again() => runSessionSetupAction(
+    container,
+    entryId: entryId,
+    sessionId: sessionId,
+    action: action,
+    requestId: id,
+  );
   final service = await warmServiceFor(
     container,
     entryId,
     (s) => s.sessionsService,
   );
   if (service == null) {
-    return (ok: false, error: 'This project isn\'t connected right now.');
+    return SessionSetupResult(ok: false, error: 'This project isn\'t connected right now.', retry: null);
   }
   try {
-    await service.setup(sessionId, action);
-    return (ok: true, error: null);
+    await service.setup(sessionId, action, requestId: id);
+    return SessionSetupResult(ok: true, error: null, retry: null);
   } on SessionOperationException catch (e) {
-    return (ok: false, error: e.message ?? e.errorCode);
+    return SessionSetupResult(ok: false, error: e.message ?? e.errorCode, retry: null);
+  } on NotConnectedException {
+    return SessionSetupResult(ok: false, error: sessionNotSentCopy(machine), retry: null);
   } on TimeoutException {
-    return (
-      ok: false,
-      error: 'The machine didn\'t answer. Setup may still be running.',
-    );
+    return SessionSetupResult(ok: false, error: 'The machine didn\'t answer. Setup may still be running.', retry: again);
   } on SessionDownException catch (e) {
-    return (ok: false, error: e.toString());
+    return SessionSetupResult(ok: false, error: e.toString(), retry: again);
   } on StateError {
     // The project's services were torn down under the request (a host restart,
     // an LRU eviction). Nothing was necessarily lost on the bridge, so this
     // says what is known rather than claiming the action failed.
-    return (ok: false, error: 'This project reconnected. Try again.');
+    return SessionSetupResult(ok: false, error: 'This project reconnected. Try again.', retry: null);
   }
+}
+
+/// Tells the user a setup verb did not succeed, with Retry when it may still
+/// have taken effect. Takes the toaster, not a context, so it can speak after
+/// the pane that asked has gone.
+void reportSessionSetupFailure(
+  AppToaster? toaster,
+  SessionSetupAction verb,
+  SessionSetupResult result,
+) {
+  final retry = result.retry;
+  toaster?.show(
+    AppToast(
+      title: '${sessionSetupFailureCopy(verb)} — ${result.error}',
+      kind: ToastKind.error,
+      actionLabel: retry == null ? null : 'Retry',
+      onAction: retry == null
+          ? null
+          : () => detached('SessionSetup', 'retry session:setup', () async {
+              final again = await retry();
+              if (!again.ok) reportSessionSetupFailure(toaster, verb, again);
+            }),
+    ),
+    duration: const Duration(seconds: 8),
+  );
 }

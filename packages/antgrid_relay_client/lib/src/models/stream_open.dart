@@ -29,6 +29,7 @@ const int kStreamMaxProjectsPerPeer = 32;
 const int kStreamMaxTerminalAttachmentsPerPeer = 64;
 const int kStreamMaxTunnelStreamsPerPeer = 128;
 const int kStreamMaxUploadStreamsPerPeer = 4;
+const int kStreamMaxRpcStreamsPerPeer = 8;
 const int kStreamMaxPendingOpensPerPeer = 16;
 
 /// Largest single `AbMessage` JSON the bridge writes on any stream
@@ -43,6 +44,11 @@ const int kStreamProjectAppRecordMaxBytes = 1500000;
 /// Bridge → app: the app's `maxRecordBytes` for a project-stream open. Equal
 /// to [kMaxTransferBytes] — the asymmetry is by direction, not by stream.
 const int kStreamProjectBridgeRecordMaxBytes = kMaxTransferBytes;
+
+/// An rpc stream carries the project stream's request and answer, so it takes
+/// the project stream's per-direction record caps.
+const int kStreamRpcAppRecordMaxBytes = kStreamProjectAppRecordMaxBytes;
+const int kStreamRpcBridgeRecordMaxBytes = kMaxTransferBytes;
 
 /// The app's write-queue bound for its session stream (`PeerLink.sendFrame`).
 /// Sized for the app side, which only ever sends small control-plane
@@ -239,6 +245,36 @@ final class UploadStreamOpen extends StreamOpen {
       Object.hash(kind, projectId, checkoutId, requestId, fileName, size, mimeType);
 }
 
+/// One stream per `request`: the app writes one request record and FINs, the
+/// bridge answers with at most one response record. `requestId` must equal the
+/// request record's own `requestId`. No `checkoutId`: rpc methods are
+/// project-scoped.
+final class RpcStreamOpen extends StreamOpen {
+  final String projectId;
+  final String requestId;
+
+  const RpcStreamOpen(this.projectId, this.requestId);
+
+  @override
+  String get kind => 'rpc';
+
+  @override
+  Map<String, dynamic> toJson() => {
+    'kind': kind,
+    'projectId': projectId,
+    'requestId': requestId,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is RpcStreamOpen &&
+      other.projectId == projectId &&
+      other.requestId == requestId;
+
+  @override
+  int get hashCode => Object.hash(kind, projectId, requestId);
+}
+
 /// `"0"` for the session stream (which carries no id of its own); `id` for
 /// every other stream, mirroring the bridge's `NETWATCH_SESSION_STREAM_LABEL`
 /// fallback in `streamLabelOf` (`bridge/src/peer/stream-dispatch.ts`). Hand
@@ -252,6 +288,7 @@ const String kSessionStreamLabel = '0';
   TerminalStreamOpen(:final requestId) => (kind: 'terminal', id: requestId),
   TunnelTcpStreamOpen(:final connId) => (kind: 'tunnel-tcp', id: connId),
   UploadStreamOpen(:final requestId) => (kind: 'upload', id: requestId),
+  RpcStreamOpen(:final requestId) => (kind: 'rpc', id: requestId),
 };
 
 /// Why a stream open was refused. Dart cannot read a QUIC reset code, so every

@@ -275,6 +275,50 @@ void main() {
       expect(drop['msgType'], 'file:read');
       expect(drop['frameId'], 'm-7');
     });
+
+    test('trySend reports what happened to the frame', () async {
+      final cap = _Capture();
+      final t = LocalTransport(
+        port: agent.port,
+        token: _token,
+        appPid: 1,
+        netTap: cap.tap,
+      );
+      expect(await t.trySend({'id': 'a', 'type': 'x'}), SendOutcome.notConnected);
+      await t.connect();
+      expect(await t.trySend({'id': 'b', 'type': 'x'}), SendOutcome.accepted);
+      await t.dispose();
+      expect(await t.trySend({'id': 'c', 'type': 'x'}), SendOutcome.failed);
+      expect(cap.only('no-channel')['frameId'], 'a');
+      expect(cap.only('send-failed')['frameId'], 'c');
+    });
+
+    test('a failed request leaves a row with its method and stage', () async {
+      final cap = _Capture();
+      final t = LocalTransport(
+        port: agent.port,
+        token: _token,
+        appPid: 1,
+        netTap: cap.tap,
+      );
+      addTearDown(t.dispose);
+
+      await expectLater(
+        t.request('file.read'),
+        throwsA(
+          isA<RpcException>().having((e) => e.code, 'code', 'E_NOT_CONNECTED'),
+        ),
+      );
+      final row = cap.only('request-failed');
+      expect(row['dir'], 'tx');
+      expect(row['transport'], 'local');
+      expect(row['msgType'], 'request');
+      final detail = row['detail'] as Map;
+      expect(detail['method'], 'file.read');
+      expect(detail['failure'], 'notSent');
+      expect(detail['code'], 'E_NOT_CONNECTED');
+      expect(detail['sent'], false);
+    });
   });
 
   test(

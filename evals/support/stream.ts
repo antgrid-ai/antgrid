@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { decodeStreamRefused, encodeStreamOpen, type StreamRefused } from "antgrid-wire";
 import type { RelayClient } from "../helpers/relay-client";
 import { createMessage, type AbMessage } from "../../bridge/src/protocol";
 
@@ -45,6 +46,55 @@ export async function firstProjectStream(
     if (entry?.running) break;
   }
   return app.openProjectStream(projectId, Math.max(1, deadline - Date.now()));
+}
+
+function lengthPrefixed(bytes: Uint8Array): Buffer {
+  const out = Buffer.alloc(4 + bytes.length);
+  out.writeUInt32BE(bytes.length, 0);
+  out.set(bytes, 4);
+  return out;
+}
+
+/** What one `rpc` stream ended with: the bridge's in-band refusal, its one
+ *  `response` record, or neither (a bare FIN: gated or past `deadlineMs`). */
+export interface RpcStreamOutcome {
+  refusal?: StreamRefused;
+  response?: { type: "response"; requestId: string; ok: boolean; result?: any; error?: { code: string; message: string } };
+  records: number;
+  ended: "fin" | "error" | "timeout";
+}
+
+/**
+ * Opens a `kind:"rpc"` stream carrying exactly one `request` record, written
+ * right behind the open frame as the app does (no wait for an ack), and reads
+ * the stream to its end. The request's `requestId` is the open's, as the
+ * bridge requires.
+ */
+export async function rpcOnOwnStream(
+  app: RelayClient,
+  projectId: string,
+  request: { method: string; params?: unknown; deadlineMs?: number; requestId?: string },
+  timeoutMs = 8_000,
+): Promise<RpcStreamOutcome> {
+  const requestId = request.requestId ?? `rpc-eval-${randomBytes(6).toString("hex")}`;
+  const open = encodeStreamOpen({ kind: "rpc", projectId, requestId });
+  const record = createMessage("request", {
+    requestId,
+    method: request.method,
+    ...(request.params === undefined ? {} : { params: request.params }),
+    deadlineMs: request.deadlineMs ?? timeoutMs,
+  } as never);
+  const bytes = Buffer.concat([
+    lengthPrefixed(open),
+    lengthPrefixed(new TextEncoder().encode(JSON.stringify(record))),
+  ]);
+  const { records, ended } = await app.openNativeStreamRaw(bytes, { framed: false, timeoutMs });
+  const outcome: RpcStreamOutcome = { records: records.length, ended };
+  const first = records[0];
+  if (first === undefined) return outcome;
+  const refusal = decodeStreamRefused(first);
+  if (refusal) return { ...outcome, refusal };
+  return { ...outcome, response: JSON.parse(Buffer.from(first).toString("utf8")) };
 }
 
 /**

@@ -110,7 +110,12 @@ void main() {
           'projectId': 'proj-e',
         }, timeout: const Duration(seconds: 2));
 
-        await expectLater(impatient, throwsA(isA<TimeoutException>()));
+        await expectLater(
+          impatient,
+          throwsA(
+            isA<ProjectBindException>().having((e) => e.code, 'code', 'E_TIMEOUT'),
+          ),
+        );
 
         await injectControl({'type': 'stream-ready', 'projectId': 'proj-e'});
         await Future<void>.delayed(const Duration(milliseconds: 20));

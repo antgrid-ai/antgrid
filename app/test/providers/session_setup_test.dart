@@ -6,6 +6,7 @@
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/cached_sessions.dart';
+import 'package:antgrid/providers/providers.dart' show focusedMachineNameProvider;
 import 'package:antgrid/providers/session_setup.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/services/sessions_service.dart';
@@ -41,6 +42,7 @@ ProviderContainer _container({
   final container = ProviderContainer(
     overrides: [
       selectedRegistrationIdProvider.overrideWith((ref) => _projectId),
+      focusedMachineNameProvider.overrideWithValue(null),
       freshSessionsStateProvider.overrideWithValue(
         live == null
             ? null
@@ -154,6 +156,7 @@ void main() {
 
       expect(result.ok, isFalse);
       expect(result.error, isNotEmpty);
+      expect(result.retry, isNull);
     },
   );
 }

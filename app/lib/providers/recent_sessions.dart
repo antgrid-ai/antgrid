@@ -3,6 +3,7 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart'
 import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
 
 import '../demo/demo_identity.dart';
 import '../design/app_toast.dart';
@@ -11,6 +12,7 @@ import '../models/recent_session_row.dart';
 import '../services/account_agents_api.dart';
 import '../services/control_plane_client.dart';
 import '../services/session_delete_policy.dart';
+import '../services/pending_reply.dart' show NotConnectedException;
 import '../services/sessions_service.dart' show SessionOperationException;
 import '../util/detached.dart';
 import '../utils/platform_utils.dart' show isMobilePlatform;
@@ -461,11 +463,18 @@ const _kTransportRpcCodes = {
 /// refusal is raised as [SessionOperationException] on BOTH paths rather than
 /// collapsed to [RecentSessionDeleteOutcome.failed]: the refusal is what tells
 /// the caller which second question to ask, and the enum has no room for it.
+///
+/// [idempotencyKey] lets the bridge answer a repeat from the first attempt
+/// instead of running it again: a caller that may retry an
+/// [RecentSessionDeleteOutcome.outcomeUnknown] delete mints the key itself and
+/// passes the same one to every attempt. Without one each call gets a fresh
+/// key.
 Future<RecentSessionDeleteOutcome> deleteRecentSession(
   ProviderContainer ref,
   RecentSessionRow row, {
   bool? force,
   bool? deleteBranch,
+  String? idempotencyKey,
 }) async {
   final o = row.origin;
   final store = ref.read(cachedSessionsStoreProvider);
@@ -485,6 +494,7 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
         row.session.id,
         force: force,
         deleteBranch: deleteBranch,
+        requestId: idempotencyKey,
       );
       // Only a CONFIRMED removal drops the draft. An outcome-unknown
       // delete can still fail at the bridge, and a draft discarded for a
@@ -501,6 +511,10 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
       };
     } on SessionOperationException {
       rethrow;
+    } on NotConnectedException {
+      // Never sent: the same answer as a remote machine that could not be
+      // reached, not a failure of the delete.
+      return RecentSessionDeleteOutcome.offline;
     } catch (_) {
       return RecentSessionDeleteOutcome.failed;
     }
@@ -517,6 +531,7 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
       row.session.id,
       force: force,
       deleteBranch: deleteBranch,
+      idempotencyKey: idempotencyKey ?? const Uuid().v4(),
     );
   } on RpcException catch (e) {
     // Transport failures carry no bridge code and their message is a developer
@@ -537,8 +552,9 @@ Future<RecentSessionDeleteOutcome> deleteRecentSession(
     return RecentSessionDeleteOutcome.offline;
   }
   if (result.outcome == RemoteCommandOutcome.outcomeUnknown) {
-    // Reconcile through a fresh read. The mutation itself is never replayed:
-    // only the bridge's authoritative session list may decide whether the row
+    // Reconcile through a fresh read. The mutation is never replayed here — only
+    // a Retry the user presses, under the same key, repeats it — and only the
+    // bridge's authoritative session list may decide whether the row
     // disappears.
     _repeekRemoteSessions(ref, o.machineUuid!, o.projectId, o.registrationId);
     return RecentSessionDeleteOutcome.outcomeUnknown;

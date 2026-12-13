@@ -75,6 +75,18 @@ void main() {
     });
   });
 
+  group('compactAge', () {
+    String c(Duration d) => compactAge(now.subtract(d), now: now);
+    test('buckets without "ago"', () {
+      expect(c(const Duration(seconds: 59)), 'now');
+      expect(c(const Duration(minutes: 20)), '20m');
+      expect(c(const Duration(hours: 3)), '3h');
+      expect(c(const Duration(days: 14)), '2w');
+      expect(c(const Duration(days: 60)), '2mo');
+      expect(c(const Duration(minutes: -5)), 'now');
+    });
+  });
+
   group('absoluteTime', () {
     test('afternoon uses 12-hour PM', () {
       expect(

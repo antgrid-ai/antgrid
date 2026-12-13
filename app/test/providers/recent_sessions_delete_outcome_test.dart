@@ -83,6 +83,24 @@ void main() {
     expect(stores.cachedSessionsStore.get(_registrationId), isEmpty);
   });
 
+  test('every attempt carries a key and a retry reuses the one it is given', () async {
+    transport.requestHandler = (method, params) => {'deleted': true};
+
+    await deleteRecentSession(container, _row());
+    await deleteRecentSession(container, _row());
+    await deleteRecentSession(container, _row(), idempotencyKey: 'fixed');
+
+    final keys = [
+      for (final o in transport.requestOptions)
+        if (o.method == 'sessions.delete') o.idempotencyKey,
+    ];
+    expect(keys, hasLength(3));
+    expect(keys[0], isNotNull);
+    expect(keys[1], isNotNull);
+    expect(keys[0], isNot(keys[1]));
+    expect(keys[2], 'fixed');
+  });
+
   // A lost answer says nothing about whether the removal happened, so the row
   // is reconciled by an idempotent re-read rather than pruned on a guess.
   test('a lost answer is unresolved and reconciled by a re-peek', () async {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/pending_nav.dart';
 import '../models/settings_section.dart';
 import '../utils/agent_focus_coordinator.dart';
+import '../utils/platform_utils.dart';
 import 'providers.dart';
 import 'value_controller.dart';
 import 'terminal_demand.dart';
@@ -45,6 +46,42 @@ final workbenchSurfaceProvider =
     NotifierProvider<ValueController<WorkbenchSurface>, WorkbenchSurface>(
       () => ValueController(WorkbenchSurface.workspace),
     );
+
+/// Whether App settings presents as a modal over the workbench. Touch devices
+/// keep the full-screen page: a phone has no room for the section list beside
+/// the content, and a tablet keeps the touch layout the rest of the app uses.
+bool get appSettingsOpensAsDialog => !isMobilePlatform;
+
+/// The surface the workbench pane shows: [workbenchSurfaceProvider], except
+/// that where settings opens as a dialog, appSettings floats over the pane and
+/// the pane keeps the surface it was opened from.
+///
+/// Watch this, not [workbenchSurfaceProvider], for anything that asks what
+/// stays mounted and live behind the dialog. Ask [workbenchSurfaceProvider]
+/// instead whether the user is reading a session: a transcript under the
+/// dialog is not being read, so its unread marks and notifications stand.
+/// Routing the pane on appSettings would swap Memory, the Scheduler
+/// or New Session for a WorkspaceShell behind the dialog; that unmounts the
+/// widget focus returns to on close, and a mounting WorkspaceShell's session
+/// bootstrap can rewrite the surface, which closes the dialog it opened under.
+final paneSurfaceProvider = NotifierProvider<PaneSurface, WorkbenchSurface>(
+  PaneSurface.new,
+);
+
+class PaneSurface extends Notifier<WorkbenchSurface> {
+  // A field, not `stateOrNull`: the notifier outlives its rebuilds, and the
+  // value must be the last surface actually shown, whatever build sees.
+  WorkbenchSurface _shown = WorkbenchSurface.workspace;
+
+  @override
+  WorkbenchSurface build() {
+    final surface = ref.watch(workbenchSurfaceProvider);
+    if (surface != WorkbenchSurface.appSettings || !appSettingsOpensAsDialog) {
+      _shown = surface;
+    }
+    return _shown;
+  }
+}
 
 /// A settings block a navigation named, waiting for the settings screen to
 /// scroll it into view.

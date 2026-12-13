@@ -3,6 +3,7 @@ import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
+import 'package:antgrid/providers/providers.dart' show focusedMachineNameProvider;
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
@@ -48,6 +49,8 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         selectedRegistrationIdProvider.overrideWithValue(_projectId),
+        // No recent-agents store in a widget test.
+        focusedMachineNameProvider.overrideWithValue(null),
         projectSessionProvider.overrideWith((ref, id) async => projectSession),
       ],
     );

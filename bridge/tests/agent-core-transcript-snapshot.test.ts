@@ -1,4 +1,4 @@
-import { test, expect, beforeEach, afterEach, afterAll } from "bun:test";
+import { test, expect, beforeEach, afterEach, afterAll, spyOn } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { buildAgentCore, type AgentCore } from "../src/agent-core";
 import { MessageBus } from "../src/message-bus";
 import { loadPairedPhones } from "../src/paired-phones";
 import { createMessage, type AbMessage } from "../src/protocol";
+import { StructuredAgentManager } from "../src/structured/structured-manager";
 
 let prevAbDir: string | undefined;
 let abDir: string;
@@ -192,4 +193,144 @@ test("drops session.transcriptSnapshot from a remote phone while mobile access i
     expect(res.ok).toBe(true);
     expect((res.result as { frames?: unknown[] })?.frames).toEqual([]);
   }
+});
+
+// The driver is a closure detail of the core, so the read is stubbed on the
+// manager's prototype: every frame below is what a running driver would have
+// re-derived, and the call count is the number of driver reads.
+const TRANSCRIPT = [
+  { type: "agent:text", sessionId: "s1", turnId: "t1", text: "one" },
+  { type: "agent:text", sessionId: "s1", turnId: "t2", text: "two" },
+  { type: "agent:usage", sessionId: "s1" },
+  { type: "agent:text", sessionId: "s1", turnId: "t3", text: "three" },
+] as unknown as AbMessage[];
+
+async function localCore(): Promise<{ bus: MessageBus; sent: AbMessage[] }> {
+  core = await buildAgentCore({
+    folder: tempFolder(),
+    mode: "local",
+    identity: { deviceId: "agent-dev", deviceName: "agent-dev", createdAt: new Date().toISOString() },
+  });
+  const bus = new MessageBus();
+  const sent: AbMessage[] = [];
+  bus.subscribe({ deliver: (m) => sent.push(m) });
+  core.attachTransport(bus);
+  core.onHandshakeComplete();
+  await waitForServices(sent);
+  return { bus, sent };
+}
+
+async function ask(bus: MessageBus, sent: AbMessage[], requestId: string, params: unknown): Promise<AbMessage & { type: "response" }> {
+  bus.dispatchInbound(
+    createMessage("request", { requestId, method: "session.transcriptSnapshot", params }),
+    "control",
+    "loopback",
+  );
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    const res = findResponse(sent, requestId);
+    if (res?.type === "response") return res;
+    await new Promise((r) => setTimeout(r, 15));
+  }
+  throw new Error(`no response to ${requestId}`);
+}
+
+function stubTranscript(frames: AbMessage[], liveTurnId: string | null = null) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const read = spyOn(StructuredAgentManager.prototype, "getTranscriptSnapshot").mockImplementation(async () => {
+    await gate;
+    return frames;
+  });
+  const live = spyOn(StructuredAgentManager.prototype, "liveTurnId").mockImplementation(() => liveTurnId);
+  const prompts = spyOn(StructuredAgentManager.prototype, "liveFrames").mockImplementation(() => []);
+  return {
+    read,
+    release,
+    restore() { read.mockRestore(); live.mockRestore(); prompts.mockRestore(); },
+  };
+}
+
+test("concurrent transcript asks for one session share a single driver read", async () => {
+  const { bus, sent } = await localCore();
+  const stub = stubTranscript(TRANSCRIPT);
+  try {
+    sent.length = 0;
+    const first = ask(bus, sent, "c1", { sessionId: "s1" });
+    const second = ask(bus, sent, "c2", { sessionId: "s1", limitTurns: 1 });
+    await new Promise((r) => setTimeout(r, 50));
+    stub.release();
+    const [a, b] = await Promise.all([first, second]);
+    expect(stub.read).toHaveBeenCalledTimes(1);
+    // Each asker still gets its own slice of the one read.
+    expect((a.result as { frames: unknown[] }).frames).toHaveLength(4);
+    expect((b.result as { frames: unknown[] }).frames).toHaveLength(1);
+
+    // The read is forgotten once it settles: a later ask reads afresh.
+    await ask(bus, sent, "c3", { sessionId: "s1" });
+    expect(stub.read).toHaveBeenCalledTimes(2);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("no paging params return the whole read with hasEarlier false", async () => {
+  const { bus, sent } = await localCore();
+  const stub = stubTranscript(TRANSCRIPT, "t3");
+  stub.release();
+  try {
+    const res = await ask(bus, sent, "u1", { sessionId: "s1" });
+    expect(res.ok).toBe(true);
+    expect(res.result).toMatchObject({ frames: TRANSCRIPT, hasEarlier: false, oldestTurnId: "t1", activeTurnId: "t3", live: [] });
+  } finally {
+    stub.restore();
+  }
+});
+
+test("limitTurns returns the tail and beforeTurnId the page before it", async () => {
+  const { bus, sent } = await localCore();
+  const stub = stubTranscript(TRANSCRIPT, "t3");
+  stub.release();
+  try {
+    const tail = await ask(bus, sent, "p1", { sessionId: "s1", limitTurns: 2 });
+    expect(tail.result).toMatchObject({
+      frames: TRANSCRIPT.slice(1),
+      hasEarlier: true,
+      oldestTurnId: "t2",
+      activeTurnId: "t3",
+      live: [],
+      update: { running: false },
+    });
+
+    const earlier = await ask(bus, sent, "p2", { sessionId: "s1", limitTurns: 2, beforeTurnId: "t2" });
+    expect(earlier.ok).toBe(true);
+    const result = earlier.result as Record<string, unknown>;
+    expect(result).toMatchObject({ frames: TRANSCRIPT.slice(0, 1), hasEarlier: false, oldestTurnId: "t1", update: { running: false } });
+    // An earlier page carries none of the tail, so none of the tail's state.
+    expect("activeTurnId" in result).toBe(false);
+    expect("live" in result).toBe(false);
+  } finally {
+    stub.restore();
+  }
+});
+
+test("a cursor the current read does not contain answers E_STALE_CURSOR", async () => {
+  const { bus, sent } = await localCore();
+  const stub = stubTranscript(TRANSCRIPT);
+  stub.release();
+  try {
+    const res = await ask(bus, sent, "s1", { sessionId: "s1", limitTurns: 2, beforeTurnId: "gone" });
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe("E_STALE_CURSOR");
+  } finally {
+    stub.restore();
+  }
+});
+
+test("beforeTurnId without limitTurns, or an out-of-range limit, is E_BAD_PARAMS", async () => {
+  const { bus, sent } = await localCore();
+  const noLimit = await ask(bus, sent, "b1", { sessionId: "s1", beforeTurnId: "t1" });
+  expect(noLimit.error?.code).toBe("E_BAD_PARAMS");
+  const tooMany = await ask(bus, sent, "b2", { sessionId: "s1", limitTurns: 201 });
+  expect(tooMany.error?.code).toBe("E_BAD_PARAMS");
 });

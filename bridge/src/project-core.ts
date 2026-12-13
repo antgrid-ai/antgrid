@@ -913,6 +913,7 @@ export class ProjectCore {
       onPeerStreamClosed: (peerId) => this.noteClientGone(peerId),
       tunnels: core.tunnelStreams,
       uploads: core.uploadStreams,
+      rpc: core.rpcStreams,
     });
 
     // Mark this connection as REMOTE for the core's mobile-access gate, and let

@@ -6,9 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/models/file_tree_models.dart';
 import 'package:antgrid/models/preferences_models.dart';
 import 'package:antgrid/project/project_session.dart';
+import 'package:antgrid/services/pending_reply.dart';
 import 'package:antgrid/services/file_service.dart';
 import 'package:antgrid/services/operational_notice.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
+import 'package:antgrid_relay_client/antgrid_relay_client.dart';
 import '../helpers/counting_file_node.dart';
 import '../helpers/fake_agent_transport.dart';
 import '../helpers/prefs_test_mock.dart';
@@ -45,6 +47,11 @@ void _emitRootTree(FakeAgentTransport t, Map<String, dynamic> payload) {
 
 List<Map<String, dynamic>> _treeRequests(FakeAgentTransport t) =>
     t.sent.where((m) => m['type'] == 'file:tree:root:request').toList();
+
+/// The newest frame of [type]: other frames (a tree subscription) may be sent
+/// after a request that is itself sent a turn later.
+Map<String, dynamic> sentOfType(FakeAgentTransport t, String type) =>
+    t.sent.lastWhere((m) => m['type'] == type);
 
 /// Drains pending microtasks WITHOUT a real `Timer` — unlike
 /// `Future<void>.delayed(Duration.zero)`, which schedules through the OS
@@ -2402,6 +2409,7 @@ void main() {
         svc.setIncludeIgnoredInTree(false);
         final future = svc.find('needle', includeIgnored: true);
         await Future<void>.delayed(FileService.findDebounce);
+        await Future<void>.delayed(Duration.zero);
         final sent = t.sent.lastWhere((m) => m['type'] == 'file:find');
         // find()'s caller decides, not the tree's override — an @-mention
         // caller passing true here is not downstream of the tree at all.
@@ -2483,8 +2491,9 @@ void main() {
 
       svc.loadHistory();
       expect(svc.currentState.git.history.initialLoad, isTrue);
-      expect(t.sent.last['type'], 'git:log');
-      expect(t.sent.last['skip'], 0);
+      await Future<void>.delayed(Duration.zero);
+      expect(sentOfType(t, 'git:log')['type'], 'git:log');
+      expect(sentOfType(t, 'git:log')['skip'], 0);
 
       t.emit('git:log-result', {
         'projectId': 'p',
@@ -2507,8 +2516,9 @@ void main() {
       expect(svc.currentState.git.history.hasMore, isTrue);
 
       svc.loadMoreHistory();
-      expect(t.sent.last['type'], 'git:log');
-      expect(t.sent.last['skip'], 1);
+      await Future<void>.delayed(Duration.zero);
+      expect(sentOfType(t, 'git:log')['type'], 'git:log');
+      expect(sentOfType(t, 'git:log')['skip'], 1);
 
       t.emit('git:log-result', {
         'projectId': 'p',
@@ -2804,8 +2814,9 @@ void main() {
 
         svc.toggleCommitExpanded('sha1');
         expect(svc.currentState.git.history.expandedShas, {'sha1'});
-        expect(t.sent.last['type'], 'git:commit-files');
-        expect(t.sent.last['sha'], 'sha1');
+        await Future<void>.delayed(Duration.zero);
+        expect(sentOfType(t, 'git:commit-files')['type'], 'git:commit-files');
+        expect(sentOfType(t, 'git:commit-files')['sha'], 'sha1');
 
         t.emit('git:commit-files-result', {
           'projectId': 'p',
@@ -2841,9 +2852,10 @@ void main() {
       svc.requestCommitDiff('sha1', 'a.txt');
       expect(svc.currentState.git.diffLoading, isTrue);
       expect(svc.currentState.git.diffCommitSha, 'sha1');
-      expect(t.sent.last['type'], 'git:commit-diff');
-      expect(t.sent.last['sha'], 'sha1');
-      expect(t.sent.last['path'], 'a.txt');
+      await Future<void>.delayed(Duration.zero);
+      expect(sentOfType(t, 'git:commit-diff')['type'], 'git:commit-diff');
+      expect(sentOfType(t, 'git:commit-diff')['sha'], 'sha1');
+      expect(sentOfType(t, 'git:commit-diff')['path'], 'a.txt');
 
       // A working-tree diff-content reply for the SAME path must not
       // overwrite the commit-scoped one that's in flight.
@@ -2893,6 +2905,7 @@ void main() {
       expect(t.sent.where((m) => m['type'] == 'file:find'), isEmpty);
 
       await Future<void>.delayed(FileService.findDebounce);
+      await Future<void>.delayed(Duration.zero);
       final sent = t.sent.singleWhere((m) => m['type'] == 'file:find');
       expect(sent['query'], 'foo');
       // Never rely on the bridge's Zod default (F1) — every field the wire
@@ -2934,6 +2947,7 @@ void main() {
         final second = svc.find('fo', includeIgnored: false);
 
         await Future<void>.delayed(FileService.findDebounce);
+        await Future<void>.delayed(Duration.zero);
         final sends = t.sent.where((m) => m['type'] == 'file:find').toList();
         expect(sends, hasLength(1));
         expect(sends.single['query'], 'fo');
@@ -2963,6 +2977,7 @@ void main() {
         final first = svc.find('f', includeIgnored: true);
         expect(first, throwsA(isA<FileFindSuperseded>()));
         await Future<void>.delayed(FileService.findDebounce);
+        await Future<void>.delayed(Duration.zero);
         final firstSent = t.sent.singleWhere((m) => m['type'] == 'file:find');
 
         final second = svc.find('fo', includeIgnored: true);
@@ -2980,6 +2995,7 @@ void main() {
         await Future<void>.delayed(Duration.zero);
 
         await Future<void>.delayed(FileService.findDebounce);
+        await Future<void>.delayed(Duration.zero);
         final secondSent = t.sent.lastWhere((m) => m['type'] == 'file:find');
         expect(secondSent['requestId'], isNot(firstSent['requestId']));
         t.emit('file:find-result', {
@@ -3026,6 +3042,7 @@ void main() {
 
         final inFlight = svc.find('f', includeIgnored: false);
         await Future<void>.delayed(FileService.findDebounce);
+        await Future<void>.delayed(Duration.zero);
         expect(t.sent.where((m) => m['type'] == 'file:find'), hasLength(1));
         // Registered BEFORE dispose — see the still-debouncing test above for
         // why the order matters here, not just style.
@@ -3052,6 +3069,7 @@ void main() {
 
         final future = svc.find('x', includeIgnored: false);
         await Future<void>.delayed(FileService.findDebounce);
+        await Future<void>.delayed(Duration.zero);
         final sent = t.sent.singleWhere((m) => m['type'] == 'file:find');
         t.emit('file:find-result', {
           'projectId': 'p',
@@ -3083,6 +3101,7 @@ void main() {
       // error before anything is listening from reporting itself unhandled.
       expect(future, throwsA(isA<FileFindSuperseded>()));
       await Future<void>.delayed(FileService.findDebounce);
+      await Future<void>.delayed(Duration.zero);
       final sent = t.sent.singleWhere((m) => m['type'] == 'file:find');
       expect(sent['checkoutId'], 'wt-1');
 
@@ -3551,6 +3570,327 @@ void main() {
       final result = await resolveWith({'exists': false, 'timedOut': true});
       expect(result.exists, isFalse);
       expect(result.timedOut, isTrue);
+    });
+  });
+  group('connection and answer kept apart', () {
+    late FakeAgentTransport t;
+    late ProjectSession session;
+    late FileService svc;
+    late List<OperationalNotice> feedback;
+
+    setUp(() async {
+      t = FakeAgentTransport();
+      session = await _newSession(t);
+      svc = FileService.fromSession(
+        session,
+        gitSyncTimeout: const Duration(milliseconds: 60),
+        gitActionTimeout: const Duration(milliseconds: 60),
+      );
+      feedback = <OperationalNotice>[];
+      svc.gitOpFeedback.listen(feedback.add);
+    });
+
+    tearDown(() async {
+      await svc.dispose();
+      await session.close();
+    });
+
+    Future<void> settle() => Future<void>.delayed(
+      const Duration(milliseconds: 150),
+    );
+
+    test('a commit that cannot be sent says so and clears the flag', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      expect(await svc.commit('msg'), isFalse);
+      await settle();
+
+      await Future<void>.delayed(Duration.zero);
+      expect(feedback.single, (
+        message: "Not sent — the machine isn't connected.",
+        failed: true,
+      ));
+      expect(svc.currentState.git.committing, isFalse);
+      expect(t.sent.where((m) => m['type'] == 'git:commit'), isEmpty);
+    });
+
+    test('a commit lost after it was sent reads as unconfirmed', () async {
+      final result = svc.commit('msg');
+      await Future<void>.delayed(Duration.zero);
+      expect(t.sent.where((m) => m['type'] == 'git:commit'), hasLength(1));
+
+      t.emitState(TransportState.disconnected);
+
+      expect(await result, isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(feedback.single, (
+        message: 'Connection dropped before the machine confirmed the commit.',
+        failed: true,
+      ));
+      expect(svc.currentState.git.committing, isFalse);
+    });
+
+    test('a commit nobody answers keeps the timed out copy', () async {
+      expect(await svc.commit('msg'), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(feedback.single, (message: 'Commit timed out', failed: true));
+    });
+
+    test('a commit reuses the request id it was given', () async {
+      unawaited(svc.commit('msg', requestId: 'again-1'));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        t.sent.singleWhere((m) => m['type'] == 'git:commit')['requestId'],
+        'again-1',
+      );
+    });
+
+    test('a commit waits for the connection instead of failing at once', () async {
+      t.setEstablished(false);
+
+      final result = svc.commit('msg');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(t.sent.where((m) => m['type'] == 'git:commit'), isEmpty);
+      expect(feedback, isEmpty);
+
+      t.setEstablished(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(t.sent.where((m) => m['type'] == 'git:commit'), hasLength(1));
+      t.emit('git:commit-result', {'projectId': 'p', 'success': true});
+      expect(await result, isTrue);
+    });
+
+    test('a push that cannot be sent clears the spinner with a notice', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      svc.push();
+      await settle();
+
+      expect(svc.currentState.git.syncing, isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(feedback.single, (
+        message: "Not sent — the machine isn't connected.",
+        failed: true,
+      ));
+    });
+
+    test('a pull lost after it was sent names the pull', () async {
+      svc.pull();
+      await Future<void>.delayed(Duration.zero);
+      t.emitState(TransportState.disconnected);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.currentState.git.syncing, isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(feedback.single, (
+        message: 'Connection dropped before the machine confirmed the pull.',
+        failed: true,
+      ));
+    });
+
+    test('an unanswered push keeps the timed out copy', () async {
+      svc.push();
+      await settle();
+
+      await Future<void>.delayed(Duration.zero);
+      expect(feedback.single, (message: 'Push timed out', failed: true));
+    });
+
+    test('a stage that cannot be sent never sends the commit', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      expect(await svc.commitPaths(['a.dart'], 'msg'), isFalse);
+
+      await Future<void>.delayed(Duration.zero);
+      expect(feedback.single, (
+        message: "Not sent — the machine isn't connected.",
+        failed: true,
+      ));
+      expect(svc.currentState.git.committing, isFalse);
+    });
+
+    List<Map<String, dynamic>> sentReads(String type) =>
+        t.sent.where((m) => m['type'] == type).toList();
+
+    test('a diff refused while connected clears the spinner like a timeout', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      svc.requestDiff('a.dart');
+      expect(svc.currentState.git.diffLoading, isTrue);
+      await settle();
+
+      expect(svc.currentState.git.diffLoading, isFalse);
+      expect(feedback, isEmpty);
+    });
+
+    test('a diff asked for while disconnected keeps loading and goes on reconnect', () async {
+      t.setEstablishedQuietly(false);
+
+      svc.requestDiff('a.dart');
+      await settle();
+      expect(svc.currentState.git.diffLoading, isTrue);
+      expect(sentReads('git:diff'), isEmpty);
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(sentReads('git:diff'), hasLength(1));
+      expect(svc.currentState.git.diffLoading, isTrue);
+    });
+
+    test('a parked diff is sent once when a stream reset also re-sends it', () async {
+      t.setEstablishedQuietly(false);
+      svc.requestDiff('a.dart');
+      await settle();
+
+      // The relay path marks the session up and re-sends in one turn.
+      t.setEstablishedQuietly(true);
+      svc.reissueAfterStreamReset();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(sentReads('git:diff'), hasLength(1));
+    });
+
+    test('a closed diff is not re-sent on reconnect', () async {
+      t.setEstablishedQuietly(false);
+      svc.requestDiff('a.dart');
+      await settle();
+      svc.clearDiff();
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(sentReads('git:diff'), isEmpty);
+    });
+
+    test('history refused while connected shows the timeout error', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      svc.loadHistory();
+      await settle();
+
+      final history = svc.currentState.git.history;
+      expect(history.loadingMore, isFalse);
+      expect(history.error, contains('timed out'));
+    });
+
+    test('history asked for while disconnected keeps loading, then loads', () async {
+      t.setEstablishedQuietly(false);
+
+      svc.loadHistory();
+      await settle();
+
+      var history = svc.currentState.git.history;
+      expect(history.initialLoad, isTrue);
+      expect(history.loadingMore, isTrue);
+      expect(history.error, isNull);
+      expect(sentReads('git:log'), isEmpty);
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(sentReads('git:log').single['skip'], 0);
+      history = svc.currentState.git.history;
+      expect(history.initialLoad, isTrue);
+      expect(history.error, isNull);
+    });
+
+    test('history lost after it was sent loads again on reconnect', () async {
+      svc.loadHistory();
+      await Future<void>.delayed(Duration.zero);
+      expect(sentReads('git:log'), hasLength(1));
+
+      t.emitState(TransportState.disconnected);
+      await Future<void>.delayed(Duration.zero);
+      expect(svc.currentState.git.history.error, isNull);
+      expect(svc.currentState.git.history.initialLoad, isTrue);
+
+      t.emitState(TransportState.connected);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(sentReads('git:log'), hasLength(2));
+    });
+
+    test('history nobody answers keeps the timeout error', () async {
+      svc.loadHistory();
+      await settle();
+
+      expect(svc.currentState.git.history.error, contains('timed out'));
+    });
+
+    test('a commit file list refused while connected shows its error', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      svc.toggleCommitExpanded('abc');
+      await settle();
+
+      final history = svc.currentState.git.history;
+      expect(history.filesLoadingShas, isEmpty);
+      expect(history.filesErrorBySha['abc'], contains('timed out'));
+    });
+
+    test('a commit file list asked for while disconnected loads on reconnect', () async {
+      t.setEstablishedQuietly(false);
+
+      svc.toggleCommitExpanded('abc');
+      await settle();
+
+      var history = svc.currentState.git.history;
+      expect(history.filesLoadingShas, {'abc'});
+      expect(history.filesErrorBySha, isEmpty);
+      expect(sentReads('git:commit-files'), isEmpty);
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(sentReads('git:commit-files').single['sha'], 'abc');
+      history = svc.currentState.git.history;
+      expect(history.filesLoadingShas, {'abc'});
+    });
+
+    test('a commit diff refused while connected clears the spinner', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      svc.requestCommitDiff('abc', 'a.dart');
+      await settle();
+
+      expect(svc.currentState.git.diffLoading, isFalse);
+      expect(feedback, isEmpty);
+    });
+
+    test('a commit diff asked for while disconnected goes on reconnect', () async {
+      t.setEstablishedQuietly(false);
+
+      svc.requestCommitDiff('abc', 'a.dart');
+      await settle();
+      expect(svc.currentState.git.diffLoading, isTrue);
+
+      t.setEstablishedQuietly(true);
+      await Future<void>.delayed(Duration.zero);
+
+      final sent = sentReads('git:commit-diff').single;
+      expect(sent['sha'], 'abc');
+      expect(sent['path'], 'a.dart');
+    });
+
+    test('resolveTerminalPath fails at once when not connected', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      await expectLater(
+        svc.resolveTerminalPath('a.ts'),
+        throwsA(isA<NotConnectedException>()),
+      );
+    });
+
+    test('find fails at once when not connected', () async {
+      t.forcedSendOutcome = SendOutcome.notConnected;
+
+      await expectLater(
+        svc.find('x', includeIgnored: false),
+        throwsA(isA<NotConnectedException>()),
+      );
     });
   });
 }

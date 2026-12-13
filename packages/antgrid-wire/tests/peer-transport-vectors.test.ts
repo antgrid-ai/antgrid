@@ -10,9 +10,12 @@ import {
   PEER_QUIC_KEEP_ALIVE_INTERVAL_MS,
   PEER_QUIC_MAX_IDLE_TIMEOUT_MS,
   SESSION_FRAME_TYPES,
+  STREAM_MAX_RPC_STREAMS_PER_PEER,
   STREAM_MAX_UPLOAD_STREAMS_PER_PEER,
   STREAM_PROJECT_APP_RECORD_MAX_BYTES,
   STREAM_PROJECT_BRIDGE_RECORD_MAX_BYTES,
+  STREAM_RPC_APP_RECORD_MAX_BYTES,
+  STREAM_RPC_BRIDGE_RECORD_MAX_BYTES,
   STREAM_TERMINAL_APP_RECORD_MAX_BYTES,
   STREAM_TERMINAL_BRIDGE_RECORD_MAX_BYTES,
   STREAM_TUNNEL_TCP_RECORD_MAX_BYTES,
@@ -64,6 +67,7 @@ test("peer transport fixture covers every stream-open kind and refusal code", ()
     "tunnel-tcp",
     "upload",
     "upload-with-checkout-and-mime",
+    "rpc",
   ]);
   for (const sample of streamOpen.opens) {
     expect(StreamOpen.parse(sample.json)).toEqual(sample.json);
@@ -122,6 +126,21 @@ test("peer transport fixture's caps.maxUploadStreamsPerPeer and uploadRecords eq
   });
 });
 
+test("peer transport fixture's caps.maxRpcStreamsPerPeer and rpcRecords equal the wire package's own constants", () => {
+  expect(fixture.streamOpen.caps.maxRpcStreamsPerPeer).toBe(STREAM_MAX_RPC_STREAMS_PER_PEER);
+  expect(fixture.streamOpen.rpcRecords).toEqual({
+    appMaxRecordBytes: STREAM_RPC_APP_RECORD_MAX_BYTES,
+    bridgeMaxRecordBytes: STREAM_RPC_BRIDGE_RECORD_MAX_BYTES,
+  });
+});
+
+test("peer transport fixture's rejectedOpens cover every rpc rejection row", () => {
+  const names = fixture.streamOpen.rejectedOpens.map((o: { name: string }) => o.name);
+  for (const expected of ["rpc-missing-request", "rpc-with-checkout", "rpc-overlong-id"]) {
+    expect(names, `missing rejectedOpens row: ${expected}`).toContain(expected);
+  }
+});
+
 test("peer transport fixture's rejectedOpens cover every upload rejection row named in the contract", () => {
   const names = fixture.streamOpen.rejectedOpens.map((o: { name: string }) => o.name);
   for (const expected of [
@@ -147,6 +166,7 @@ test("peer transport fixture's streamOpen.labels match every kind's own registry
   expect(byName.get("terminal")).toMatchObject({ streamKind: "terminal", streamId: "req-1" });
   expect(byName.get("tunnel-tcp")).toMatchObject({ streamKind: "tunnel-tcp", streamId: "conn-1" });
   expect(byName.get("upload")).toMatchObject({ streamKind: "upload", streamId: "req-1" });
+  expect(byName.get("rpc")).toMatchObject({ streamKind: "rpc", streamId: "rpc-1" });
   // Every label's `open` must itself be a valid StreamOpen — the generator
   // hand-writes these labels (bridge's streamLabelOf is ELv2 and can't be
   // imported here), so this is the only check that they stay in sync with it.

@@ -570,8 +570,12 @@ class _ScheduleEditorState extends ConsumerState<ScheduleEditor> {
     } catch (error) {
       if (mounted) {
         setState(
-          () => _error =
-              "Couldn't save the schedule. ${caughtErrorCopy(error, 'Try again.')}",
+          () => _error = schedulerActionErrorCopy(
+            error,
+            _machineName,
+            () =>
+                "Couldn't save the schedule. ${caughtErrorCopy(error, 'Try again.')}",
+          ),
         );
       }
     } finally {

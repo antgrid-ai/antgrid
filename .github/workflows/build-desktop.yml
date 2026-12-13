@@ -724,6 +724,13 @@ jobs:
       # and that is a losing trade against the 10 GB budget (see FLUTTER_VERSION
       # above). The pub cache below is kept explicitly.
 
+      # flutter-action unpacks the SDK with `unzip`, which the Windows image
+      # stopped putting on PATH in 20261207 (actions/runner-images#15504,
+      # subosito/flutter-action#408). Drop this once either side ships a fix.
+      - name: Ensure unzip is on PATH
+        shell: bash
+        run: command -v unzip || choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable

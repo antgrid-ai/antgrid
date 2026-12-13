@@ -1,3 +1,4 @@
+import 'package:antgrid_relay_client/antgrid_relay_client.dart' show SendOutcome;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid/models/terminal_models.dart';
@@ -166,6 +167,28 @@ void main() {
     await session.close();
   });
 
+  test('a start that never left settles as stopped at once', () async {
+    final t = FakeAgentTransport()
+      ..forcedSendOutcome = SendOutcome.notConnected;
+    final session = await newSession(t);
+    final svc = TerminalService.fromSession(
+      session,
+      terminalStartTimeout: const Duration(seconds: 30),
+    );
+
+    svc.createAdHocTerminal('terminal-1', name: 'Terminal 1');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      svc.currentState.tabs['terminal-1']!.sessionState,
+      TerminalSessionState.exited,
+    );
+    expect(t.sent.where((m) => m['type'] == 'terminal:start'), isEmpty);
+
+    await svc.dispose();
+    await session.close();
+  });
+
   test('delete before start acknowledgement cannot revive the tab', () async {
     final t = FakeAgentTransport();
     final session = await newSession(t);
@@ -329,6 +352,92 @@ void main() {
         await session.close();
       },
     );
+
+    test('branches asked while the link is down fail at once as not sent',
+        () async {
+      final t = FakeAgentTransport()..setEstablishedQuietly(false);
+      final session = await newSession(t);
+      final svc = TerminalService.fromSession(session);
+      final errors = <String>[];
+      svc.gitErrors.listen(errors.add);
+
+      svc.requestBranches();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.currentState.gitBranchesLoading, isFalse);
+      expect(errors.single, startsWith('Not sent'));
+      expect(t.sent.where((m) => m['type'] == 'git:list-branches'), isEmpty);
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('a checkout the transport refused is reported as not sent, not as a '
+        'timeout', () async {
+      final t = FakeAgentTransport()..forcedSendOutcome = SendOutcome.failed;
+      final session = await newSession(t);
+      final svc = TerminalService.fromSession(
+        session,
+        gitActionTimeout: const Duration(seconds: 30),
+      );
+      final errors = <String>[];
+      svc.gitErrors.listen(errors.add);
+
+      svc.checkoutBranch('feature');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(svc.currentState.gitBranchesLoading, isFalse);
+      expect(errors.single, startsWith('Not sent'));
+
+      await svc.dispose();
+      await session.close();
+    });
+
+    test('branches whose link drops after the send do not claim nothing was '
+        'sent', () async {
+      final t = FakeAgentTransport();
+      final session = await newSession(t);
+      final svc = TerminalService.fromSession(
+        session,
+        gitActionTimeout: const Duration(seconds: 30),
+      );
+      final errors = <String>[];
+      svc.gitErrors.listen(errors.add);
+
+      svc.requestBranches();
+      await Future<void>.delayed(Duration.zero);
+      t.setEstablishedQuietly(false);
+      await session.close();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(errors.single, isNot(startsWith('Not sent')));
+      expect(errors.single, contains('dropped'));
+
+      await svc.dispose();
+    });
+
+    test('a checkout whose link drops after the send says the outcome is '
+        'unknown', () async {
+      final t = FakeAgentTransport();
+      final session = await newSession(t);
+      final svc = TerminalService.fromSession(
+        session,
+        gitActionTimeout: const Duration(seconds: 30),
+      );
+      final errors = <String>[];
+      svc.gitErrors.listen(errors.add);
+
+      svc.checkoutBranch('feature');
+      await Future<void>.delayed(Duration.zero);
+      t.setEstablishedQuietly(false);
+      await session.close();
+      await Future<void>.delayed(Duration.zero);
+
+      expect(errors.single, isNot(startsWith('Not sent')));
+      expect(errors.single, contains('may not have finished'));
+
+      await svc.dispose();
+    });
 
     test('a refused checkout is announced', () async {
       final t = FakeAgentTransport();

@@ -21,14 +21,21 @@ String relativeTime(DateTime when, {DateTime? now}) {
 /// long form. Future timestamps clamp to "now" so a skewed clock never prints
 /// a negative age.
 String compactRelativeTime(DateTime when, {DateTime? now}) {
+  final age = compactAge(when, now: now);
+  return age == 'now' ? age : '$age ago';
+}
+
+/// [compactRelativeTime] without the "ago" ("now", "5m", "3w"), for a meta
+/// line that already reads as an age.
+String compactAge(DateTime when, {DateTime? now}) {
   final d = (now ?? DateTime.now()).difference(when);
   if (d.inSeconds < 60) return 'now';
-  if (d.inMinutes < 60) return '${d.inMinutes}m ago';
-  if (d.inHours < 24) return '${d.inHours}h ago';
-  if (d.inDays < 7) return '${d.inDays}d ago';
-  if (d.inDays < 30) return '${d.inDays ~/ 7}w ago';
-  if (d.inDays < 365) return '${d.inDays ~/ 30}mo ago';
-  return '${d.inDays ~/ 365}y ago';
+  if (d.inMinutes < 60) return '${d.inMinutes}m';
+  if (d.inHours < 24) return '${d.inHours}h';
+  if (d.inDays < 7) return '${d.inDays}d';
+  if (d.inDays < 30) return '${d.inDays ~/ 7}w';
+  if (d.inDays < 365) return '${d.inDays ~/ 30}mo';
+  return '${d.inDays ~/ 365}y';
 }
 
 /// Shortest age label for the one-line history rows ("now", "5 min", "3 h",

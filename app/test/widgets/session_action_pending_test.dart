@@ -70,6 +70,7 @@ void main() {
   Widget host(Widget child) => ProviderScope(
     overrides: [
       selectedRegistrationIdProvider.overrideWith((_) => _projectId),
+      focusedMachineNameProvider.overrideWithValue(null),
       projectSessionProvider(_projectId).overrideWith((ref) async => session),
       activeSessionProvider.overrideWithValue(_session()),
       terminalStateProvider.overrideWith(

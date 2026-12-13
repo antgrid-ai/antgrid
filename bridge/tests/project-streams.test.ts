@@ -14,7 +14,8 @@ import { MessageBus, type Channel } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
 import { netwatch } from "../src/netwatch";
 import { STREAM_RESET_SCOPED, STREAM_STOP_SCOPED } from "../src/peer/stream-dispatch";
-import { type PeerSessionView } from "../src/project-streams";
+import { ProjectStreamRegistry, type PeerSessionView } from "../src/project-streams";
+import type { RpcStreamServer } from "../src/rpc/rpc-stream-server";
 import { flush } from "./support/fake-bi-stream";
 import { ed25519Pair, TestPeerSessionOwner } from "./test-peer-session-owner";
 
@@ -350,6 +351,26 @@ describe("ProjectStreamRegistry", () => {
     bus.publishOnly(routed, "control", "relay", PEER_A);
     await flush();
     expect(() => stream.read()).toThrow(); // a bound terminal stream took it instead
+  });
+
+  test("projectBinding's rpc() is the attached server only while that entry lives, and null for an entry that declared none", () => {
+    const registry = new ProjectStreamRegistry({
+      remoteAccessEnabled: () => true,
+      projectCataloged: () => true,
+      peerSession: () => null,
+      sendSessionMessage: () => {},
+      retirePeer: () => {},
+    });
+    const server: RpcStreamServer = { handle: async () => null };
+    const handle = registry.attach(new MessageBus(), { projectId: PROJECT, rpc: server });
+    const binding = registry.projectBinding(PROJECT)!;
+    expect(binding.rpc()).toBe(server);
+    handle.detach();
+    // A binding captured before the detach must not keep serving: the rpc
+    // registry re-reads it after the request record arrives.
+    expect(binding.rpc()).toBeNull();
+    registry.attach(new MessageBus(), { projectId: PROJECT });
+    expect(registry.projectBinding(PROJECT)!.rpc()).toBeNull();
   });
 
   test("detach() finishes every binding and fires projectDetached once, never onPeerStreamClosed", async () => {

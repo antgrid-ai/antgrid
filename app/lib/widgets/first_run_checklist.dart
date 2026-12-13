@@ -98,7 +98,7 @@ class FirstRunSetupSection extends ConsumerWidget {
         : null;
     final setupOnCanvas =
         detectingAgent &&
-        ref.watch(workbenchSurfaceProvider) == WorkbenchSurface.newSession &&
+        ref.watch(paneSurfaceProvider) == WorkbenchSurface.newSession &&
         ref.watch(newSessionNeedsAgentSetupProvider);
     final duration = CarbonMotion.resolve(context, CarbonMotion.fast02);
     return DecoratedBox(

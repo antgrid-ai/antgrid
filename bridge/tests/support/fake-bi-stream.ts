@@ -11,6 +11,7 @@ import type { AbMessage } from "../../src/protocol";
 import type { ProjectBinding } from "../../src/project-streams";
 import type { TunnelStreamServer } from "../../src/tunnel-manager";
 import type { UploadStreamServer } from "../../src/file-upload";
+import type { RpcStreamServer } from "../../src/rpc/rpc-stream-server";
 
 export function flush(times = 3): Promise<void> {
   return (async () => {
@@ -254,6 +255,7 @@ export interface FakeProjectBinding extends ProjectBinding {
   setMayDeliver(v: boolean): void;
   setTunnels(s: TunnelStreamServer | null): void;
   setUploads(s: UploadStreamServer | null): void;
+  setRpc(s: RpcStreamServer | null): void;
   /** Every projectId the surrounding test's own `projectBinding(id)` lookup
    *  closure was called with — pushed by that closure, not by this object. */
   lookups: string[];
@@ -269,6 +271,7 @@ export function createFakeProjectBinding(): FakeProjectBinding {
   let mayDeliver = true;
   let tunnels: TunnelStreamServer | null = null;
   let uploads: UploadStreamServer | null = null;
+  let rpc: RpcStreamServer | null = null;
   const dispatched: Array<{ msg: AbMessage; peerId: string }> = [];
   return {
     lookups: [],
@@ -281,11 +284,13 @@ export function createFakeProjectBinding(): FakeProjectBinding {
     dispatch: (msg, peerId) => { dispatched.push({ msg, peerId }); return true; },
     tunnels: () => tunnels,
     uploads: () => uploads,
+    rpc: () => rpc,
     setHasOpenStream(peerId: string, v: boolean): void { if (v) closedStreams.delete(peerId); else closedStreams.add(peerId); },
     setRefusal(r?: StreamRefusal): void { refusal = r; },
     setMayDeliver(v: boolean): void { mayDeliver = v; },
     setTunnels(s: TunnelStreamServer | null): void { tunnels = s; },
     setUploads(s: UploadStreamServer | null): void { uploads = s; },
+    setRpc(s: RpcStreamServer | null): void { rpc = s; },
   };
 }
 

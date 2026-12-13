@@ -10,6 +10,8 @@ export 'src/tunnel_stream.dart';
 export 'src/upload_stream.dart';
 export 'src/frame.dart';
 export 'src/relay_auth.dart';
+export 'src/rpc_deadlines.dart';
+export 'src/rpc_failure.dart';
 export 'src/relay_slot.dart';
 export 'src/models/connection_state.dart';
 export 'src/models/device_identity.dart';

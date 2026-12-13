@@ -459,6 +459,27 @@ void main() {
       expect(await answer, isFalse);
     });
 
+    // Chat, the file viewer, Preview and Memory open this sheet as well as
+    // the terminal, so its copy must not name any one of them.
+    testWidgets('names no surface in its warning', (tester) async {
+      await open(tester, Uri.parse('https://example.com/a'));
+
+      final body = find.byKey(terminalHyperlinkConfirmBodyKey);
+      expect(
+        find.descendant(
+          of: body,
+          matching: find.text(
+            "You didn't type this link. Check where it goes before you open it.",
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: body, matching: find.textContaining('terminal')),
+        findsNothing,
+      );
+    });
+
     // The caller has no Carbon scope, so anything the route inherits from it
     // would be a stray Antgrid widget or the fallback theme.
     testWidgets('renders on Carbon alone, whoever opened it', (tester) async {

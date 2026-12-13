@@ -19,6 +19,10 @@ String memoryErrorCode(Object error) => switch (error) {
 String memoryOfflineBannerCopy(String machine) =>
     "$machine is offline. Changes can't be saved until it reconnects.";
 
+/// Shown over a remote machine's memories while it is being reached.
+String memoryConnectingBannerCopy(String machine) =>
+    "Connecting to $machine… Changes can't be saved until it's connected.";
+
 /// Never shows a [MemoryException] message: the backend words it with
 /// "record", "revision" and "operation key", none of which the app uses. Every
 /// code maps to app copy instead.
@@ -66,6 +70,10 @@ String memoryErrorCopy(
       return machine == null
           ? "This machine isn't connected. Connect it to see its memories."
           : "$machine isn't connected. Open Antgrid on that computer, then reconnect.";
+    case 'E_TIMEOUT':
+      return "The machine didn't answer. Try again.";
+    case 'TRANSPORT':
+      return 'The connection dropped. Try again.';
     case 'NO_MACHINE':
       return 'Open Memory from a connected machine.';
     case kDemoRefusalCode:

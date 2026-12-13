@@ -14,6 +14,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'rpc_deadlines.dart';
 import 'terminal_attachment.dart';
 import 'tunnel_stream.dart';
 import 'upload_stream.dart';
@@ -47,6 +48,12 @@ class RemoteRequestResult<T> {
 
 const remoteCommandOutcomeUnknownMessage =
     'Connection lost; execution could not be confirmed';
+
+/// What became of one [AgentTransport.trySend]. Only [accepted] means the
+/// frame was handed to the link or socket; every other value means it never
+/// left, so a caller may fail fast instead of waiting for a reply that cannot
+/// come.
+enum SendOutcome { accepted, notConnected, tooLarge, failed }
 
 /// A decoded inbound message routed off a specific channel.
 class InboundMessage {
@@ -83,18 +90,41 @@ abstract class AgentTransport {
   /// wait out the traffic ahead of it must impose its own timeout.
   Future<void> send(Map<String, dynamic> message, {String channel = 'control'});
 
+  /// Like [send], but reports whether the frame was handed off. Never throws.
+  /// [SendOutcome.accepted] means it reached the link or socket; anything else
+  /// means it never left.
+  Future<SendOutcome> trySend(
+    Map<String, dynamic> message, {
+    String channel = 'control',
+  });
+
   /// Issue a request/response RPC against the agent. Returns the decoded
-  /// `result` map on success; throws [RpcException] on `ok: false` or
-  /// timeout. Default timeout 10s.
+  /// `result` map on success; throws [RpcException] on `ok: false`, failure
+  /// or timeout.
+  ///
+  /// Fails at once with `E_NOT_CONNECTED` when the transport is not
+  /// established: a request is never queued for a later connection. [timeout]
+  /// (default [RpcDeadline.fast]) starts when the send is accepted, not when
+  /// this is called, and is sent to the bridge as `deadlineMs` so it can skip
+  /// an answer nobody is waiting for. The wait for acceptance is bounded by
+  /// the same [timeout] (`E_TIMEOUT`), so a call never waits more than twice
+  /// it in all. [idempotencyKey] lets the bridge replay
+  /// a stored answer to a repeated mutating call.
   ///
   /// Each transport implements correlation by `requestId`. On a remote project
-  /// transport, a timeout counts toward that stream's own health accounting —
-  /// three consecutive ones reset and reopen the stream (never the link). On
+  /// transport an unanswered fast request makes the stream send one ping; only
+  /// an unanswered ping resets and reopens that stream (never the link). On
   /// the control transport and on loopback, a timeout is only a failed call.
+  ///
+  /// [viaOwnStream] is honoured only by a project `StreamTransport`, which
+  /// then carries this call on a stream of its own so a large or slow answer
+  /// cannot stall the project stream. Every other implementer ignores it.
   Future<Map<String, dynamic>> request(
     String method, {
     Map<String, dynamic>? params,
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = RpcDeadline.fast,
+    bool viaOwnStream = false,
+    String? idempotencyKey,
   });
 
   /// Sends one RPC while preserving the distinction between a request that
@@ -103,11 +133,14 @@ abstract class AgentTransport {
   /// mutation: not established short-circuits to [RemoteRequestResult.notSent],
   /// an application-level refusal ([RpcException] carrying the bridge's typed
   /// error) rethrows, and any other transport failure or timeout reports
-  /// [RemoteRequestResult.outcomeUnknown].
+  /// [RemoteRequestResult.outcomeUnknown]. Anything that is neither an
+  /// [RpcException] nor a timeout is a local fault and propagates.
   Future<RemoteRequestResult<Map<String, dynamic>>> requestWithOutcome(
     String method, {
     Map<String, dynamic>? params,
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = RpcDeadline.fast,
+    bool viaOwnStream = false,
+    String? idempotencyKey,
   });
 
   /// `true` once the transport can carry an RPC — a local session from the
@@ -116,6 +149,21 @@ abstract class AgentTransport {
   /// connected: a project transport stays connected while its stream is
   /// unbound, where a send would silently drop.
   bool get isEstablished;
+
+  /// Completes now when [isEstablished], else at the next false-to-true edge.
+  /// Fails with `RpcException('E_DISPOSED')` when the transport is disposed
+  /// first. Never times out on its own: a caller bounds it.
+  Future<void> whenEstablished();
+
+  /// Emits the new value on every change of [isEstablished], deduplicated
+  /// against the last value emitted. Broadcast, with no replay: seed from
+  /// [isEstablished]. Closed on dispose.
+  Stream<bool> get establishedChanges;
+
+  /// Reports that a call routed through this transport got no answer, so a
+  /// transport that can tell a dead stream from a slow handler may check on
+  /// it. Default does nothing.
+  void noteNoAnswer();
 
   /// Counts establishments: the session's own for the control transport, each
   /// stream bind for a project transport. A revision number a service obtained

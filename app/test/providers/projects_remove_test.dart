@@ -17,6 +17,7 @@ import 'package:antgrid/storage/project_store.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/fake_agent_transport.dart';
 import '../helpers/prefs_test_mock.dart';
 
 AbProject _project(String id) => AbProject(
@@ -171,6 +172,76 @@ void main() {
       expect(cachedSessions.get('p2').map((s) => s.id), ['b']);
     },
   );
+
+  test('remove waits for a warm project that is still coming up before '
+      'stopping its sessions', () async {
+    final projectStore = await ProjectStore.open();
+    await projectStore.upsert(_project('p1'));
+    final cachedSessions = await CachedSessionsStore.open();
+    final pendingForgets = await PendingForgetsStore.open();
+    final transport = FakeAgentTransport()..setEstablished(false);
+    final session = ProjectSession(
+      projectId: 'p1',
+      transport: transport,
+      mode: ProjectSessionMode.local,
+      cachedSessionsStore: cachedSessions,
+      onClose: transport.dispose,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        projectStoreProvider.overrideWithValue(projectStore),
+        pendingForgetsStoreProvider.overrideWithValue(pendingForgets),
+        cachedSessionsStoreProvider.overrideWithValue(cachedSessions),
+        projectStatusCacheProvider.overrideWithValue(statusCache),
+        projectSessionRegistryProvider.overrideWith(
+          () => ProjectSessionRegistryController(
+            ProjectSessionRegistry(
+              localCap: 10,
+              relayCap: 30,
+              onEvict: (_) async {},
+            ),
+          ),
+        ),
+        projectSessionProvider('p1').overrideWith((ref) async => session),
+      ],
+    );
+    addTearDown(container.dispose);
+    addTearDown(cachedSessions.close);
+    container
+        .read(projectSessionRegistryProvider.notifier)
+        .touch('p1', isLocal: true);
+    expect(session.isUp, isFalse);
+
+    var answered = 0;
+    final responder = Timer.periodic(const Duration(milliseconds: 5), (_) {
+      for (final m in List.of(transport.sent).skip(answered)) {
+        answered++;
+        if (m['type'] == 'session:list') {
+          transport.emit('session:list:result', {
+            'requestId': m['requestId'],
+            'sessions': [_session('a').toJson()],
+          });
+        } else if (m['type'] == 'session:stop') {
+          transport.emit('session:result', {
+            'requestId': m['requestId'],
+            'ok': false,
+            'error': 'gone',
+          });
+        }
+      }
+    });
+    addTearDown(responder.cancel);
+
+    final removal = container.read(projectsProvider.notifier).remove('p1');
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    transport.setEstablished(true);
+    await removal;
+
+    expect(
+      transport.sent.where((m) => m['type'] == 'session:stop'),
+      isNotEmpty,
+    );
+  });
 }
 
 class _BlockingStatusCache implements ProjectStatusCache {

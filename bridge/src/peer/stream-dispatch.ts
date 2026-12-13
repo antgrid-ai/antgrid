@@ -9,7 +9,7 @@
  * touching admission order.
  *
  * `ScopedStreamRegistry` below is the shared admission path for every
- * project-scoped kind (terminal, tunnel-tcp, upload): the per-peer
+ * project-scoped kind (terminal, tunnel-tcp, upload, rpc): the per-peer
  * cap, the safe-id/catalog checks, the project's own binding lookup and its
  * per-sender gate, duplicate-id detection, teardown and the writer-failure
  * mapping all live once here. A kind supplies only its cap/priority/reset
@@ -131,6 +131,7 @@ export function streamLabelOf(open: StreamOpen): StreamDiagnosticLabel {
     case "terminal": return { kind: open.kind, id: open.requestId };
     case "tunnel-tcp": return { kind: open.kind, id: open.connId };
     case "upload": return { kind: open.kind, id: open.requestId };
+    case "rpc": return { kind: open.kind, id: open.requestId };
   }
 }
 
@@ -310,7 +311,7 @@ export class PeerStreamAcceptor {
 
 // ---------------------------------------------------------------------------
 // Generic admission for every project-scoped kind (terminal, tunnel-tcp,
-// upload). See `bridge/AGENTS.md`'s project-streams.ts entry for
+// upload, rpc). See `bridge/AGENTS.md`'s project-streams.ts entry for
 // what a "project's binding" means; this is the consumer side of it.
 // ---------------------------------------------------------------------------
 
@@ -328,7 +329,7 @@ export interface ScopedProjectBinding {
  *  antgrid-wire (the cap) or the kind's own file (the rest), never a literal
  *  inlined here. */
 export interface ScopedStreamSpec {
-  readonly kinds: readonly ("terminal" | "tunnel-tcp" | "upload")[];
+  readonly kinds: readonly ("terminal" | "tunnel-tcp" | "upload" | "rpc")[];
   readonly cap: number;
   readonly capMessage: string;
   readonly priority: number;
@@ -396,8 +397,8 @@ export function openScopedWriter(
 /**
  * The shared admission path for a project-scoped stream kind. Registers one
  * `StreamHandler` per kind (`handlerFor`) into `PeerStreamAcceptor`'s handler
- * table; `native-host-connection.ts` wires terminal, tunnel-tcp and upload
- * through one instance each.
+ * table; `native-host-connection.ts` wires terminal, tunnel-tcp, upload and
+ * rpc through one instance each.
  *
  * `handlerFor`'s admission order (every step before any read from the
  * stream): the per-peer cap; the kind's own open-frame validation; the safe-id
@@ -475,8 +476,8 @@ export abstract class ScopedStreamRegistry<
     return undefined;
   }
 
-  /** After the shared gate passes: server availability (tunnels()/uploads()
-   *  null → NOT_ALLOWED). */
+  /** After the shared gate passes: server availability (tunnels()/uploads()/
+   *  rpc() null → NOT_ALLOWED). */
   protected available(_project: P, _open: O): StreamRefusal | undefined {
     return undefined;
   }

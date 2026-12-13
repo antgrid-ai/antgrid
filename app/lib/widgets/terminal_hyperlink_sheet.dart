@@ -72,7 +72,7 @@ class _TerminalHyperlinkConfirm extends StatelessWidget {
           ),
           const SizedBox(height: CarbonSpacing.spacing03),
           Text(
-            'This link was printed by the terminal, not typed by you.',
+            "You didn't type this link. Check where it goes before you open it.",
             style: t.typography.helper.copyWith(color: t.colors.textHelper),
           ),
         ],

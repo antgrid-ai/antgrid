@@ -154,13 +154,20 @@ ListConfig markdownListConfig() => ListConfig(
 CheckBoxConfig markdownCheckBoxConfig() =>
     CheckBoxConfig(builder: (checked) => _TaskMarker(checked: checked));
 
-ImgConfig markdownImageConfig({ValueChanged<String>? onOpen}) => ImgConfig(
+/// [fetchRemote] false renders a web image as its chip instead of loading it:
+/// for text an agent wrote, where fetching on view would let the text call
+/// out to any server with whatever it put in the URL.
+ImgConfig markdownImageConfig({
+  ValueChanged<String>? onOpen,
+  bool fetchRemote = true,
+}) => ImgConfig(
   builder: (url, attributes) => _MarkdownImage(
     url: url,
     alt: attributes['alt'] ?? '',
     width: double.tryParse(attributes['width'] ?? ''),
     height: double.tryParse(attributes['height'] ?? ''),
     onOpen: onOpen,
+    fetchRemote: fetchRemote,
   ),
 );
 
@@ -310,6 +317,7 @@ class _MarkdownImage extends StatelessWidget {
     this.width,
     this.height,
     this.onOpen,
+    this.fetchRemote = true,
   });
 
   final String url;
@@ -317,6 +325,7 @@ class _MarkdownImage extends StatelessWidget {
   final double? width;
   final double? height;
   final ValueChanged<String>? onOpen;
+  final bool fetchRemote;
 
   /// Case-insensitively, because a scheme is case-insensitive and `HTTPS://`
   /// appears in real documents — matching it as written would send a web image
@@ -328,7 +337,7 @@ class _MarkdownImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (_isRemote) {
+    if (fetchRemote && _isRemote) {
       // Decoded no wider than a comfortable reading width: the full source
       // resolution costs memory the pane rarely shows — a 4000px photo is
       // ~48MB of ARGB. It paints at that decoded size, never stretched.
@@ -414,45 +423,58 @@ final _inlineCodeGenerator = SpanNodeGeneratorWithTag(
 ///
 /// Not used by the chat transcript: a newline in a message is meant.
 final MarkdownGenerator markdownDocumentGenerator = MarkdownGenerator(
-  generators: [
-    _inlineCodeGenerator,
-    SpanNodeGeneratorWithTag(
-      tag: MarkdownTag.h1.name,
-      generator: (e, config, visitor) => _RuledHeadingNode(config.h1, visitor),
-    ),
-    SpanNodeGeneratorWithTag(
-      tag: MarkdownTag.h2.name,
-      generator: (e, config, visitor) => _RuledHeadingNode(config.h2, visitor),
-    ),
-    SpanNodeGeneratorWithTag(
-      tag: MarkdownTag.table.name,
-      generator: (e, config, visitor) => _DocTableNode(visitor),
-    ),
-    for (final section in [MarkdownTag.thead, MarkdownTag.tbody])
-      SpanNodeGeneratorWithTag(
-        tag: section.name,
-        generator: (e, config, visitor) =>
-            _TableSectionNode(header: section == MarkdownTag.thead),
-      ),
-    for (final cell in [MarkdownTag.th, MarkdownTag.td])
-      SpanNodeGeneratorWithTag(
-        tag: cell.name,
-        generator: (e, config, visitor) => _TableCellNode(
-          align: e.attributes['align'] ?? '',
-          style: cell == MarkdownTag.th
-              ? config.p.textStyle.copyWith(
-                  fontWeight: FontWeight.w600,
-                  height: _cellHeight,
-                )
-              : config.p.textStyle.copyWith(height: _cellHeight),
-        ),
-      ),
-  ],
+  generators: _documentNodeGenerators,
   textGenerator: (node, config, visitor) =>
       node is m.Text && node.text.contains('\n')
       ? TextNode(text: joinSoftBreaks(node.text), style: config.p.textStyle)
       : null,
 );
+
+/// [markdownDocumentGenerator]'s tables and ruled headings for plain text an
+/// agent wrote, where a single newline is a line break it meant.
+///
+/// Top-level blocks carry no margin of their own, so the caller spaces them:
+/// the package default puts half a gap above the first block too, which
+/// pushes it off whatever sits above the text.
+final MarkdownGenerator markdownPlainTextDocumentGenerator = MarkdownGenerator(
+  generators: _documentNodeGenerators,
+  linesMargin: EdgeInsets.zero,
+);
+
+final List<SpanNodeGeneratorWithTag> _documentNodeGenerators = [
+  _inlineCodeGenerator,
+  SpanNodeGeneratorWithTag(
+    tag: MarkdownTag.h1.name,
+    generator: (e, config, visitor) => _RuledHeadingNode(config.h1, visitor),
+  ),
+  SpanNodeGeneratorWithTag(
+    tag: MarkdownTag.h2.name,
+    generator: (e, config, visitor) => _RuledHeadingNode(config.h2, visitor),
+  ),
+  SpanNodeGeneratorWithTag(
+    tag: MarkdownTag.table.name,
+    generator: (e, config, visitor) => _DocTableNode(visitor),
+  ),
+  for (final section in [MarkdownTag.thead, MarkdownTag.tbody])
+    SpanNodeGeneratorWithTag(
+      tag: section.name,
+      generator: (e, config, visitor) =>
+          _TableSectionNode(header: section == MarkdownTag.thead),
+    ),
+  for (final cell in [MarkdownTag.th, MarkdownTag.td])
+    SpanNodeGeneratorWithTag(
+      tag: cell.name,
+      generator: (e, config, visitor) => _TableCellNode(
+        align: e.attributes['align'] ?? '',
+        style: cell == MarkdownTag.th
+            ? config.p.textStyle.copyWith(
+                fontWeight: FontWeight.w600,
+                height: _cellHeight,
+              )
+            : config.p.textStyle.copyWith(height: _cellHeight),
+      ),
+    ),
+];
 
 /// Joins a paragraph's soft-wrapped lines, eating the indentation a wrapped
 /// list item or quote carries on its continuation lines.

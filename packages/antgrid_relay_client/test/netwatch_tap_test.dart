@@ -251,5 +251,26 @@ void main() {
       expect(drop['reason'], 'unrecognized-plaintext');
       expect(drop['channel'], 'control');
     });
+
+    test('a request that got no answer leaves one request-failed row', () async {
+      await expectLater(
+        session.control.request('config:read', timeout: const Duration(milliseconds: 20)),
+        throwsA(isA<RpcException>()),
+      );
+
+      final row = capture.drops.singleWhere(
+        (e) => e['reason'] == 'request-failed',
+      );
+      expect(row['dir'], 'tx');
+      expect(row['streamKind'], 'session');
+      expect(row['streamId'], session.control.streamId);
+      expect(row['msgType'], 'request');
+      final detail = row['detail'] as Map<String, Object?>;
+      expect(detail['method'], 'config:read');
+      expect(detail['failure'], 'noAnswer');
+      expect(detail['code'], 'E_TIMEOUT');
+      expect(detail['sent'], isTrue);
+      expect(detail['elapsedMs'], isA<int>());
+    });
   });
 }

@@ -1,10 +1,9 @@
-import 'dart:async';
-
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/app_toast.dart';
+import '../models/session_entry.dart';
 import '../models/terminal_models.dart';
 import '../project/checkout_readiness.dart';
 import '../project/project_session_registry.dart';
@@ -15,12 +14,12 @@ import '../providers/providers.dart';
 import '../providers/session_setup.dart';
 import '../providers/session_start_hold.dart';
 import '../providers/sessions.dart';
-import '../services/pending_reply.dart' show SessionDownException;
-import '../services/sessions_service.dart' show SessionOperationException;
+import '../services/remote_call.dart' show kUserActionConnectWait;
 import '../util/ab_log.dart';
 import '../util/detached.dart';
 import '../widgets/carbon_empty_state.dart';
 import '../widgets/carbon_pane_surface.dart';
+import '../widgets/session_action_notice.dart';
 import '../widgets/session_start_refusal.dart';
 import '../widgets/terminal_view_wrapper.dart';
 
@@ -260,6 +259,8 @@ class _StoppedSessionEmptyStateState
     // mid-warm can't retarget the start at another project's session.
     final container = ref.container;
     final entryId = container.read(selectedRegistrationIdProvider);
+    final machine = container.read(focusedMachineNameProvider);
+    final toaster = AppToaster.maybeOf(context);
     final svc = entryId == null
         ? null
         : await warmServiceFor(container, entryId, (s) => s.sessionsService);
@@ -280,31 +281,25 @@ class _StoppedSessionEmptyStateState
       }
       return;
     }
-    try {
-      await svc.start(sessionId, raiseRefusal: true);
-    } on SessionOperationException catch (error) {
-      // The bridge ANSWERED, and the answer was no — most often because this
-      // session's isolated checkout is gone. That is a different sentence from
-      // the timeout below, which invites a retry: retrying a refusal just earns
-      // the same refusal.
-      if (mounted) reportStartRefusal(AppToaster.maybeOf(context), error);
-    } on TimeoutException catch (_) {
-      // The button the user just pressed is still on screen and the session is
-      // still stopped, so a silent swallow reads as a dropped tap. A dropped
-      // reply doesn't prove the start failed — the bridge may have spawned the
-      // PTY anyway, in which case `session:updated` replaces this empty state
-      // on its own — so the copy invites a retry without claiming either way.
-      if (mounted) {
-        showAppToast(
-          context,
-          "The agent didn't answer. If the session doesn't come up in a moment, "
-          'try again.',
-          kind: ToastKind.error,
-        );
-      }
-    } on SessionDownException catch (e) {
-      if (mounted) showAppToast(context, e.toString(), kind: ToastKind.error);
-    }
+    // A refusal is the bridge's answer and is not worth a retry: it would earn
+    // the same refusal. An unanswered start is different — the bridge may have
+    // spawned the PTY anyway, in which case `session:updated` replaces this
+    // empty state on its own — so the copy invites a retry without claiming
+    // either way, and Retry resends the same id.
+    await runSessionAction<SessionEntry?>(
+      toaster,
+      machine: machine,
+      unknownMessage:
+          "The agent didn't answer. If the session doesn't come up in a "
+          'moment, try again.',
+      run: (id) => svc.start(
+        sessionId,
+        raiseRefusal: true,
+        requestId: id,
+        connectWait: kUserActionConnectWait,
+      ),
+      onRefused: (error) => reportStartRefusal(toaster, error),
+    );
   }
 
   @override
@@ -429,11 +424,7 @@ class _ProvisioningSessionStateState
       if (container.read(activeSessionIdProvider) != widget.sessionId) return;
       // Nothing else on screen changes when a setup verb is refused, so a log
       // line alone would make a refusal indistinguishable from a dropped press.
-      showAppToast(
-        context,
-        '${sessionSetupFailureCopy(verb)} — ${result.error}',
-        kind: ToastKind.error,
-      );
+      reportSessionSetupFailure(AppToaster.maybeOf(context), verb, result);
     } finally {
       // The success path usually never reaches the setState: releasing the
       // agent spawns the PTY, which flips `running` and renders the terminal

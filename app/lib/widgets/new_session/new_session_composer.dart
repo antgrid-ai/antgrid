@@ -76,20 +76,23 @@ bool newSessionCanStart({
 /// under every session in the folder.
 String _abortCopy(NewSessionStartAbort abort) {
   final switched = abort.branchSwitchedTo;
-  final left = switched == null
-      ? ''
-      : ' The folder was already switched to "$switched".';
   final detail = abort.detail;
-  final why = detail == null
-      ? ''
-      : (detail.endsWith('.') ? ' $detail' : ' $detail.');
-  return '${_abortReasonCopy(abort.reason)}$why$left';
+  return [
+    _abortReasonCopy(abort),
+    if (detail != null) detail.endsWith('.') ? detail : '$detail.',
+    if (switched != null) 'The folder was already switched to "$switched".',
+  ].where((part) => part.isNotEmpty).join(' ');
 }
 
 /// [NewSessionStartAbortReason.cancelled] is the user's own doing, so it reads
 /// as a confirmation; the rest describe something that happened TO the start,
 /// and each names what was and wasn't left behind on the machine.
-String _abortReasonCopy(NewSessionStartAbortReason reason) => switch (reason) {
+///
+/// An unanswered create is resent under the same id, so its copy says a retry
+/// is safe instead of sending the user to check for a duplicate first. An
+/// unanswered start is not an abort at all: its session exists, and it is
+/// offered a same-id Retry on the app-wide toaster by `startNewSession`.
+String _abortReasonCopy(NewSessionStartAbort abort) => switch (abort.reason) {
   NewSessionStartAbortReason.cancelled => 'Start cancelled.',
   NewSessionStartAbortReason.intentChanged =>
     'The setup changed while the session was starting, so nothing was '
@@ -106,14 +109,22 @@ String _abortReasonCopy(NewSessionStartAbortReason reason) => switch (reason) {
   NewSessionStartAbortReason.startedAfterSwitch =>
     'You switched projects while the session was starting. It launched — find '
         'it in the project you started it from.',
+  NewSessionStartAbortReason.replyTimedOut when abort.createUnanswered =>
+    "The machine didn't answer in time. If the desktop app restarted, check "
+        "that project's sessions before retrying.",
   NewSessionStartAbortReason.replyTimedOut =>
     "The machine didn't answer in time. Check that project's sessions before "
         'starting another one.',
+  NewSessionStartAbortReason.sessionDown when abort.createUnanswered =>
+    'The connection to the machine dropped while starting. If the desktop '
+        "app restarted, check that project's sessions before retrying.",
   NewSessionStartAbortReason.sessionDown =>
     'The connection to the machine dropped while starting. Check that '
         "project's sessions before starting another one.",
   NewSessionStartAbortReason.copyFailed =>
     "Couldn't copy the attached files, so the session wasn't started.",
+  // The detail is the whole sentence: nothing left the device.
+  NewSessionStartAbortReason.notSent => '',
 };
 
 /// Minimum row slack (hint intrinsic width + trailing gap, with margin)
@@ -685,6 +696,10 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
         .takeAbort();
     if (abort == null) return;
     _reportedAbort = abort;
+    if (abort.createUnanswered) {
+      _offerCreateRetry(abort);
+      return;
+    }
     showAppToast(
       context,
       _abortCopy(abort),
@@ -701,6 +716,38 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
               abort.branchSwitchedTo == null
           ? null
           : const Duration(seconds: 8),
+    );
+  }
+
+  /// Retry sends the same draft again, which reuses the unanswered create's id
+  /// (`newSessionUnknownCreateProvider`), so the bridge answers from the first
+  /// attempt instead of making a second session.
+  ///
+  /// The toast can outlive this composer — a resize or a navigation rebuilds
+  /// it — so a Retry pressed after that runs the start without it, and the
+  /// composer then mounted reports how it ended.
+  void _offerCreateRetry(NewSessionStartAbort abort) {
+    final container = ref.container;
+    final submit = widget.submit;
+    AppToaster.maybeOf(context)?.show(
+      AppToast(
+        title: _abortCopy(abort),
+        kind: ToastKind.error,
+        actionLabel: 'Retry',
+        onAction: () {
+          if (mounted) {
+            detached('NewSessionComposer', 'retry the unanswered create', _submit);
+            return;
+          }
+          if (container.read(newSessionStartInFlightProvider)) return;
+          detached(
+            'NewSessionComposer',
+            'retry the unanswered create',
+            () => submit(container),
+          );
+        },
+      ),
+      duration: const Duration(seconds: 8),
     );
   }
 

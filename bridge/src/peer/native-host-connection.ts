@@ -17,6 +17,7 @@ import { PeerStreamAcceptor, readStreamOpen, STREAM_RESET_SCOPED, type ScopedStr
 import { TerminalStreamRegistry } from "./terminal-streams";
 import { TunnelStreamRegistry } from "./tunnel-streams";
 import { UploadStreamRegistry } from "./upload-streams";
+import { RpcStreamRegistry } from "./rpc-streams";
 import type { ProjectBinding } from "../project-streams";
 import type { AbMessage } from "../protocol";
 import { StreamRecordWriter, StreamRecordReader, StreamProtocolViolation, type PeerRecordFailure, type StreamSendOutcome } from "./stream-records";
@@ -34,9 +35,9 @@ export interface NativePeerOptions extends PeerSessionOwnerOptions {
   licenseApiUrl: string;
   getLicenseToken: () => Promise<string> | string;
   remoteAccessEnabled: () => boolean;
-  /** `HostServer.seenProjects.has`, threaded through to `TerminalStreamRegistry`
-   *  and `TunnelStreamRegistry`. Absent fails every terminal- or
-   *  tunnel-stream open closed, `NOT_ALLOWED`. */
+  /** `HostServer.seenProjects.has`, threaded through to every project-scoped
+   *  registry (terminal, tunnel, upload, rpc). Absent fails every such open
+   *  closed, `NOT_ALLOWED`. */
   projectCataloged?: (projectId: string) => boolean;
   lifecycle?: {
     now?: () => number;
@@ -118,7 +119,8 @@ export class NativePeerSessions extends PeerSessionOwner {
   private readonly terminalStreams: TerminalStreamRegistry;
   private readonly tunnelStreams: TunnelStreamRegistry;
   private readonly uploadStreams: UploadStreamRegistry;
-  /** The three project-scoped registries, for the teardown loops every one of
+  private readonly rpcStreams: RpcStreamRegistry;
+  /** The project-scoped registries, for the teardown loops every one of
    *  them needs alike (`retirePeer`, `terminalProjectDetached`). */
   private readonly scopedStreams: readonly { projectDetached(projectId: string): void; dropPeer(peerId: string): void }[];
   private readonly lease: AuthorizationLease;
@@ -194,7 +196,8 @@ export class NativePeerSessions extends PeerSessionOwner {
     this.terminalStreams = new TerminalStreamRegistry(scoped);
     this.tunnelStreams = new TunnelStreamRegistry(scoped);
     this.uploadStreams = new UploadStreamRegistry(scoped);
-    this.scopedStreams = [this.terminalStreams, this.tunnelStreams, this.uploadStreams];
+    this.rpcStreams = new RpcStreamRegistry(scoped);
+    this.scopedStreams = [this.terminalStreams, this.tunnelStreams, this.uploadStreams, this.rpcStreams];
   }
 
   connect(): void {
@@ -473,6 +476,7 @@ export class NativePeerSessions extends PeerSessionOwner {
         terminal: this.terminalStreams.handlerFor("terminal"),
         "tunnel-tcp": this.tunnelStreams.handlerFor("tunnel-tcp"),
         upload: this.uploadStreams.handlerFor("upload"),
+        rpc: this.rpcStreams.handlerFor("rpc"),
       },
       schedule: this.nativeOpts.lifecycle?.schedule,
       diagnostic: (type, detail, stream) => this.recordDiagnostic({ dir: "event", kind: "lifecycle", transport: "iroh", msgType: type, detail,
