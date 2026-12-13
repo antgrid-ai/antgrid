@@ -275,8 +275,6 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       }
     }
 
-    // Messages bound by the user's own choice stay with their task; only the
-    // ones the lead bound itself may move with a replaced draft.
     for (const goal of input.goals) {
       if (!ids.has(goal.userMessageId)) {
         throw new LeadRefusal("INVALID_ARGUMENT", "A goal's userMessageId must be one of userMessageIds.");
@@ -311,7 +309,12 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
 
     if (draftId) {
       d.tasks = d.tasks.filter((t) => t.id !== draftId);
-      for (const m of d.userMessages) if (m.taskId === draftId) { m.taskId = null; m.binding = null; }
+      // The replacement keeps the draft's id, so messages the user put on this
+      // task stay with it; only the ones the lead bound itself and no longer
+      // cites are let go.
+      for (const m of d.userMessages) {
+        if (m.taskId === draftId && m.binding === "lead" && !ids.has(m.id)) { m.taskId = null; m.binding = null; }
+      }
     }
     const id = draftId ?? randomUUID();
     const goalIds = input.goals.map(() => randomUUID());

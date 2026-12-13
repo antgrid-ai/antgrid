@@ -90,6 +90,40 @@ describe("lead tool refusals", () => {
     expect(rig.svc.state().tasks).toHaveLength(1);
   });
 
+  test("replacing a draft keeps the messages the user put on it", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId, msgId } = await draft(id);
+    const owned = await say("also handle the logout bug", taskId);
+    const r = await rig.call(id, "create_task", taskArgs(msgId, { replaceDraftId: taskId, title: "Fix login properly" }));
+    expect(r.ok).toBe(true);
+    const m = rig.svc.state().userMessages.find((x) => x.id === owned)!;
+    expect(m.taskId).toBe(taskId);
+    expect(m.binding).toBe("explicit");
+    expect(code(await rig.call(id, "bind_message", { userMessageId: owned, taskId }))).toBe("MESSAGE_NOT_BOUND");
+  });
+
+  test("replacing a draft lets go of a message the lead no longer cites", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const first = await say();
+    const second = await say("and tidy the login page");
+    const both = taskArgs(first, {
+      userMessageIds: [first, second],
+      goals: [
+        { title: "Fix it", quote: "fix the login bug", userMessageId: first, proof: { kind: "report" } },
+        { title: "Tidy", quote: "tidy the login page", userMessageId: second, proof: { kind: "report" } },
+      ],
+      plan: [{ goal: 0, text: "Fix it" }],
+    });
+    expect((await rig.call(id, "create_task", both)).ok).toBe(true);
+    const taskId = rig.svc.state().tasks[0]!.id;
+    expect((await rig.call(id, "create_task", taskArgs(first, { replaceDraftId: taskId }))).ok).toBe(true);
+    const dropped = rig.svc.state().userMessages.find((x) => x.id === second)!;
+    expect(dropped.taskId).toBeNull();
+    expect(rig.svc.state().userMessages.find((x) => x.id === first)!.taskId).toBe(taskId);
+  });
+
   test("replaceDraftId on a started task is TASK_NOT_DRAFT", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
