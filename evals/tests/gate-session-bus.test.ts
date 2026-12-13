@@ -14,6 +14,7 @@ import {
   REPLY_MARKER,
   apiPort,
   awaitDeliveryLines,
+  busCall,
   busCallFor,
   countMarkers,
   hookDoneMarker,
@@ -24,6 +25,7 @@ import {
   postJson,
   prepareBusProject,
   startSession,
+  sinkRunId,
   sinkText,
   sleep,
   untilAsync,
@@ -400,10 +402,23 @@ test("the notify budget refuses through the real route and survives a restart", 
     expect(rateLimited.body.code).toBe("NOTIFY_RATE");
     expect(rateLimited.body.error).toContain(String(MAX_NOTIFIES_PER_PAIR_HOUR));
     expect(rateLimited.body.error).toContain("rolling-hour");
+    const priorRunId = await sinkRunId(bridge.sinkPath, sender);
     await bridge.restart();
+    // The old process died with the bridge, so its run id names nothing. The
+    // sender is a new live run with its own id, which is who a caller must be.
+    try {
+      await startSession(bridge, sender);
+    } catch {
+      // Already running again: the session resumed on its own.
+    }
+    const freshRunId = await untilAsync(async () => {
+      const id = await sinkRunId(bridge.sinkPath, sender, 500);
+      return id !== undefined && id !== priorRunId ? id : undefined;
+    }, 30_000, "the restarted sender to announce a new run id");
     const afterRestart = await untilAsync(async () => {
-      const answer = await busCallFor(bridge, "notify", {
+      const answer = await busCall(bridge.abDir, "notify", {
         terminalId: sender,
+        runId: freshRunId,
         body: { to: localTarget(bridge, rateTarget), summary: "still limited", text: "after restart" },
       });
       return answer.body.code === "NOTIFY_RATE" ? answer : undefined;
