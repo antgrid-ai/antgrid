@@ -1091,9 +1091,13 @@ export class HostServer {
   }
 
   /** Opens every catalog project with Lead work to resume, so its workers come
-   *  back and its pushes and advert flow without anyone opening it. */
+   *  back and its pushes and advert flow without anyone opening it. Pushes need
+   *  no project stream (see ProjectCoreDeps.leadPushRemote). */
   private async warmLeadProjects(): Promise<void> {
     if (!leadEnabled(this.opts.env)) return;
+    // The scan reads every catalog project's store synchronously; yielding first
+    // keeps it off the start-up path the app's first requests are on.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     const candidates: Array<[string, SeenProject]> = [];
     for (const [id, seen] of this.seenProjects) {
       if (!isSafeProjectId(id) || !existsSync(seen.path) || this.cores.has(id)) continue;
@@ -3133,6 +3137,9 @@ export class HostServer {
       // cores — local is the desktop default, so a signed-in Free user opening
       // the same project locally would otherwise route around the gate.
       tierClaim: () => this.tierClaimNow(),
+      // The Lead's pushes need the machine connection but no project stream, so
+      // a core nobody has promoted still reaches the phone.
+      leadPushRemote: () => (this.controlPlaneRelay ? this.remoteDepsFor(projectId) : null),
       // Read live and given to every mode: the control plane can come up long
       // after a local core warmed, and the session bus asks for this the moment
       // a machine is added to one of its sessions — which is a local core's

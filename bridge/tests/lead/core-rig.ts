@@ -52,6 +52,7 @@ export async function bootCore(o: {
   rows?: SeedRow[];
   remote?: boolean;
   seedFiles?: (abDir: string, projectId: string) => void;
+  leadPushSend?: (composed: unknown, suffix: string) => void;
 } = {}): Promise<CoreRig> {
   const prevAbDir = process.env.ANTGRID_DIR;
   const abDir = mkdtempSync(join(tmpdir(), "antgrid-lead-core-"));
@@ -123,6 +124,7 @@ export async function bootCore(o: {
     mode: o.remote ? "remote" : "local",
     identity: { deviceId: "lead-core", deviceName: "lead-core", createdAt: new Date().toISOString() },
     env: o.env ?? {},
+    ...(o.leadPushSend ? { leadPushSend: o.leadPushSend as never } : {}),
     ...(o.remote ? { machineId: () => "m1", remoteAccessEnabled: () => true } : {}),
   });
   const bus = new MessageBus();

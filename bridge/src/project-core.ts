@@ -54,6 +54,9 @@ export interface ProjectCoreRemoteDeps {
 
 export interface ProjectCoreDeps extends BuildAgentCoreOptions {
   remote?: ProjectCoreRemoteDeps; // Required when mode === "remote".
+  /** The machine's push deps while its connection is up, else null. Read per
+   *  send: the connection can come up long after a core warmed. */
+  leadPushRemote?: () => ProjectCoreRemoteDeps | null;
   /** This machine's account-scoped device id, supplied by the host for cores of EVERY
    *  mode. The session bus needs it on a local core too: a desktop-opened
    *  project is `mode === "local"` and still has to stamp its own half of every
@@ -648,11 +651,7 @@ export class ProjectCore {
       queueBusLine: (line: Omit<QueuedLine, "queuedAt">) => this.deliveries?.queue(line),
       forgetBusLines: (sessionId: string) => this.deliveries?.forget(sessionId),
       relayUrl: this.deps.relayUrl,
-      leadPushSend: (c, suffix) => {
-        const sink = this.leadPushSink;
-        if (!sink) { log.debug("lead push %s not sent: no relay stream attached", c.leadEvent); return; }
-        sink(c, suffix);
-      },
+      leadPushSend: (c, suffix) => this.sendLeadPush(c, suffix),
     });
     this.core = core;
     // The advert and the rollup fold the Lead in, so a Lead-only change must
@@ -760,6 +759,87 @@ export class ProjectCore {
     this.relayFirstRegister = this.attachRelayStream(core, bus, remote).firstRegister;
   }
 
+  /** No project stream is attached to a warmed or desktop-opened core, but the
+   *  Lead runs unattended and its pushes must still reach the phone, so without
+   *  a stream they go through the machine's connection directly. */
+  private sendLeadPush(c: ComposedPush, suffix: string): void {
+    const sink = this.leadPushSink;
+    if (sink) { sink(c, suffix); return; }
+    const remote = this.deps.leadPushRemote?.() ?? null;
+    const live = this.core;
+    if (!remote || !live) { log.debug("lead push %s not sent: no machine connection", c.leadEvent); return; }
+    this.buildPushDispatcher(live, remote, () => true).sendComposed(c, suffix);
+  }
+
+  /** The seal-and-forward push path, shared by the stream-attached dispatcher
+   *  and the Lead's, which has no stream to ride. */
+  private buildPushDispatcher(
+    core: AgentCore,
+    remote: ProjectCoreRemoteDeps,
+    shouldFallback: () => boolean,
+  ) {
+    return createPushDispatcher({
+      projectId: core.projectId,
+      machineUuid: () => remote.machineDeviceId(),
+      shouldFallback,
+      // Read live, never captured: a slot is armed and disarmed under a stream
+      // that outlives both.
+      isHandlerArmed: (terminalId) => core.isHandlerArmed(terminalId),
+      handlerOwnsCompletion: (terminalId) => core.handlerOwnsCompletion(terminalId),
+      // The Lead announces its workers and itself; their agents' own notifications would ring twice.
+      suppressAgentPush: (terminalId) => this.hiddenFromRollup(terminalId),
+      // Target every registered phone that CANNOT receive this in band right
+      // now, which is the question push actually answers. A device is in band
+      // only while it holds an established native session AND that session's
+      // client has not backgrounded itself; anything else — no session, a
+      // retired one, a backgrounded one — is a push target. Asking it per
+      // device is what keeps a sibling from suppressing the fallback: a desktop
+      // app establishes a session exactly like a phone but registers no push
+      // token, so "some session exists" would silence the phone in the user's
+      // pocket. Delivery never needs the socket (the relay forwards to FCM/APNs
+      // blindly), which is also why a host restart — no sessions at all — still
+      // targets every registered phone rather than guessing by `lastSeenAt`,
+      // stale in exactly that window.
+      resolveTargets: () => {
+        // Push carries project activity off this machine, so it rides the same
+        // machine switch as every inbound verb — a token+pubkey alone must not
+        // leak notifications from a machine that isn't mobile-reachable.
+        // Fail-closed: an unwired host provider means no push.
+        if (!(this.deps.remoteAccessEnabled?.() ?? false)) return [];
+        const inBand = new Set(
+          remote.establishedPeers()
+            .filter((p) => core.clientFocusPaused(p.peerId) !== true)
+            .map((p) => p.peerPubkey),
+        );
+        const paired = core.pairedPhones.list();
+        // Key too: a re-sign-in keeps the device id but mints a fresh key.
+        const candidates = paired.filter(
+          (p) => !inBand.has(p.phonePubkey) && !remote.accountDisowns(p.phoneDeviceId, p.phonePubkey),
+        );
+        const targets = candidates.flatMap((p) =>
+          p.pushToken && p.pushPubkey
+            ? [{ pushToken: p.pushToken, provider: p.pushProvider ?? "fcm", pushPubkey: p.pushPubkey }]
+            : [],
+        );
+        if (targets.length === 0) {
+          // The dispatcher can only report THAT it dropped the notification. A
+          // pruned token and no phone at all are indistinguishable in host.log
+          // without this.
+          log.warn(
+            "push: no eligible phone for project %s (in band: %d, paired: %d, away and not revoked: %d) — need a registered phone with a push token",
+            core.projectId,
+            inBand.size,
+            paired.length,
+            candidates.length,
+          );
+        }
+        return targets;
+      },
+      seal: (json, pubkey) => sealPush(json, pubkey),
+      deliver: (token, provider, blob, collapseKey) => remote.sendPushDeliver({ pushToken: token, provider, blob, collapseKey }),
+    });
+  }
+
   /** Attach an already-built core+bus as a host-local native project stream and wire
    *  its tunnel-stream server, remote-peer provider, and fallback push
    *  path. The stream is an ADDITIVE bus subscriber, so the live loopback
@@ -854,73 +934,14 @@ export class ProjectCore {
     // FCM/APNs forward (push:deliver). This is an ADDITIVE bus subscriber — it
     // does NOT replace the stream's own live subscription (attachStream above);
     // the live path handles the online case and the dispatcher no-ops then.
-    const dispatcher = createPushDispatcher({
-      projectId: core.projectId,
-      machineUuid: () => remote.machineDeviceId(),
-      // Fire when NO attached client can receive in-band: no native session
-      // at all, OR every client that has declared a focus state is backgrounded
-      // (`appFocusPaused` is that conjunction, so one device in the user's hand
-      // keeps push quiet while its backgrounded sibling would not). NOT
-      // connState.suppressed — that's the heavy-stream gate, whose `peerOnline`
-      // defaults true, so it reads "can receive in-band" for a phone that has
-      // never connected and mutes push after a host restart.
-      shouldFallback: () => !peerConnected || core.connState.appFocusPaused,
-      // Read live, never captured: a slot is armed and disarmed under a stream
-      // that outlives both.
-      isHandlerArmed: (terminalId) => core.isHandlerArmed(terminalId),
-      handlerOwnsCompletion: (terminalId) => core.handlerOwnsCompletion(terminalId),
-      // The Lead announces its workers and itself; their agents' own notifications would ring twice.
-      suppressAgentPush: (terminalId) => this.hiddenFromRollup(terminalId),
-      // Target every registered phone that CANNOT receive this in band right
-      // now, which is the question push actually answers. A device is in band
-      // only while it holds an established native session AND that session's
-      // client has not backgrounded itself; anything else — no session, a
-      // retired one, a backgrounded one — is a push target. Asking it per
-      // device is what keeps a sibling from suppressing the fallback: a desktop
-      // app establishes a session exactly like a phone but registers no push
-      // token, so "some session exists" would silence the phone in the user's
-      // pocket. Delivery never needs the socket (the relay forwards to FCM/APNs
-      // blindly), which is also why a host restart — no sessions at all — still
-      // targets every registered phone rather than guessing by `lastSeenAt`,
-      // stale in exactly that window.
-      resolveTargets: () => {
-        // Push carries project activity off this machine, so it rides the same
-        // machine switch as every inbound verb — a token+pubkey alone must not
-        // leak notifications from a machine that isn't mobile-reachable.
-        // Fail-closed: an unwired host provider means no push.
-        if (!(this.deps.remoteAccessEnabled?.() ?? false)) return [];
-        const inBand = new Set(
-          remote.establishedPeers()
-            .filter((p) => core.clientFocusPaused(p.peerId) !== true)
-            .map((p) => p.peerPubkey),
-        );
-        const paired = core.pairedPhones.list();
-        // Key too: a re-sign-in keeps the device id but mints a fresh key.
-        const candidates = paired.filter(
-          (p) => !inBand.has(p.phonePubkey) && !remote.accountDisowns(p.phoneDeviceId, p.phonePubkey),
-        );
-        const targets = candidates.flatMap((p) =>
-          p.pushToken && p.pushPubkey
-            ? [{ pushToken: p.pushToken, provider: p.pushProvider ?? "fcm", pushPubkey: p.pushPubkey }]
-            : [],
-        );
-        if (targets.length === 0) {
-          // The dispatcher can only report THAT it dropped the notification. A
-          // pruned token and no phone at all are indistinguishable in host.log
-          // without this.
-          log.warn(
-            "push: no eligible phone for project %s (in band: %d, paired: %d, away and not revoked: %d) — need a registered phone with a push token",
-            core.projectId,
-            inBand.size,
-            paired.length,
-            candidates.length,
-          );
-        }
-        return targets;
-      },
-      seal: (json, pubkey) => sealPush(json, pubkey),
-      deliver: (token, provider, blob, collapseKey) => remote.sendPushDeliver({ pushToken: token, provider, blob, collapseKey }),
-    });
+    // Fires when NO attached client can receive in-band: no native session
+    // at all, OR every client that has declared a focus state is backgrounded
+    // (`appFocusPaused` is that conjunction, so one device in the user's hand
+    // keeps push quiet while its backgrounded sibling would not). NOT
+    // connState.suppressed — that's the heavy-stream gate, whose `peerOnline`
+    // defaults true, so it reads "can receive in-band" for a phone that has
+    // never connected and mutes push after a host restart.
+    const dispatcher = this.buildPushDispatcher(core, remote, () => !peerConnected || core.connState.appFocusPaused);
     const unsubscribePush = bus.subscribe({
       deliver: (msg) => {
         // The work-status subscriber (subscribed in start(), before this one)

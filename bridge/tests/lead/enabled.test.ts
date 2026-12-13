@@ -26,6 +26,13 @@ describe("the lead flag", () => {
     expect(existsSync(join(abDir, "agents", rig.core.projectId, "lead.json"))).toBe(false);
   });
 
+  test("with the flag off no push planner exists and nothing is pushed", async () => {
+    const pushes: unknown[] = [];
+    rig = await bootCore({ env: {}, leadPushSend: (c) => pushes.push(c) });
+    expect(rig.core.lead).toBeNull();
+    expect(pushes).toEqual([]);
+  });
+
   test("with the flag on a LeadService is built", async () => {
     rig = await bootCore({ env: { ANTGRID_LEAD: "1" } });
     expect(rig.core.lead).not.toBeNull();

@@ -99,3 +99,30 @@ test("a failing open does not stop the next candidate", async () => {
   await (host as any).warmLeadProjects();
   expect(opened).toEqual([a, b]);
 });
+
+/** Counts catalog scans: every store read happens inside one. */
+function watchScans(host: HostServer): { scans: () => number } {
+  let scans = 0;
+  const seen = (host as any).seenProjects as Map<string, unknown>;
+  const original = seen[Symbol.iterator].bind(seen);
+  seen[Symbol.iterator] = () => { scans++; return original(); };
+  return { scans: () => scans };
+}
+
+test("with the lead off no store is read", async () => {
+  const { host } = hostWith({});
+  catalogProject(host, withTask({}));
+  const { scans } = watchScans(host);
+  await (host as any).warmLeadProjects();
+  expect(scans()).toBe(0);
+});
+
+test("the catalog scan does not run synchronously inside start-up", async () => {
+  const { host } = hostWith(ON);
+  catalogProject(host, withTask({}));
+  const { scans } = watchScans(host);
+  const warming = (host as any).warmLeadProjects() as Promise<void>;
+  expect(scans()).toBe(0);
+  await warming;
+  expect(scans()).toBe(1);
+});

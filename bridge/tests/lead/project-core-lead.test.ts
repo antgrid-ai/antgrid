@@ -61,6 +61,8 @@ describe("ProjectCore with a lead", () => {
     publish({ type: "notification:push", notificationType: "question", sessionId: "w1", message: "?" });
     expect(Object.keys(pc.sessionWorkStatuses)).toEqual(["s1"]);
     expect(pc.workRunningCount).toBe(1);
+    // The unfiltered map is what the branch-switch guard reads: a working lead worker still blocks it.
+    expect(Object.keys(pc.mainSessionWorkStatuses).sort()).toEqual(["L", "s1", "w1"]);
     expect(pc.workStatus).not.toBe("attention");
     expect(pc.sessionAttention.w1).toBeUndefined();
   });
