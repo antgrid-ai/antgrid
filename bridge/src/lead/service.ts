@@ -56,7 +56,10 @@ import {
 import {
   addGoalAction,
   addToTask,
+  autoCloseFinished,
   cancelTask,
+  closePreview,
+  closeTask,
   discardDraft,
   dropGoal,
   editDraft,
@@ -79,10 +82,7 @@ import {
   type Result,
 } from "./commands/tasks";
 import {
-  autoCloseFinished,
   closeLead,
-  closePreview,
-  closeTask,
   onLeadExited,
   onUserPromptToWorker,
   onWorkerExited,
@@ -152,6 +152,8 @@ export interface LeadServiceDeps {
   autoCloseIntervalMs?: number;
   leadToolStatus?(tool: string): LeadToolStatus;
   workerToolAvailable?(tool: string): boolean;
+  /** The two checks above are synchronous, so whatever they read (which tools are installed) is refreshed here, before each call into the service and at boot. */
+  refreshToolAvailability?(): Promise<void>;
   gatedChatMode?(tool: string | undefined, modeId: string): boolean;
   workerLaunchMode?(sessionId: string): string | undefined;
   ledger?: SnapshotLedger;
@@ -191,7 +193,7 @@ export interface LeadCtx {
   resetStore(): Promise<void>;
 }
 
-function defaultLeadToolStatus(tool: string): LeadToolStatus {
+export function staticLeadToolStatus(tool: string): LeadToolStatus {
   const spec = (AGENTS as Record<string, { lead?: { capable?: boolean } } | undefined>)[tool];
   if (!spec) return "unknown";
   return spec.lead?.capable === true ? "ok" : "not_capable";
@@ -221,8 +223,8 @@ export class LeadService implements LeadServiceHost {
   private readonly noticeListeners = new Set<(n: LeadNotice) => void>();
   private readonly secrets = new Map<string, { secret: string; runId: string }>();
   private readonly leases = new Map<string, { until: number; local: boolean }>();
-  private readonly activity = new Map<string, number>();
-  private lastActivityPersist = 0;
+  /** Per worker: one busy worker must not hide another's activity inside its own window. */
+  private readonly activityPersistedAt = new Map<string, number>();
   private lastWriteFailing = false;
   private shutdown = false;
   private disposed = false;
@@ -241,7 +243,7 @@ export class LeadService implements LeadServiceHost {
       reportError:
         deps.reportError ??
         ((err, context) => log.error({ context, errorName: errorName(err) }, "lead_unexpected")),
-      leadToolStatus: deps.leadToolStatus ?? defaultLeadToolStatus,
+      leadToolStatus: deps.leadToolStatus ?? staticLeadToolStatus,
     };
     const now = deps.now ?? Date.now;
     this.store = new LeadStore(deps.abDir, deps.projectId, deps.storeIo);
@@ -541,15 +543,17 @@ export class LeadService implements LeadServiceHost {
   /** Updates memory only. It is persisted at a turn end, or at most once per
    *  ACTIVITY_PERSIST_MS, and never pushes a state frame by itself. */
   onWorkerItem(sessionId: string, at: number): void {
-    this.activity.set(sessionId, at);
-    if (this.shutdown || this.store.unreadable || at - this.lastActivityPersist < ACTIVITY_PERSIST_MS) return;
-    this.lastActivityPersist = at;
+    if (this.shutdown || this.store.unreadable) return;
+    const last = this.activityPersistedAt.get(sessionId);
+    if (last !== undefined && at - last < ACTIVITY_PERSIST_MS) return;
     const w = this.store.state().workers.find((x) => x.sessionId === sessionId);
     if (!w) return;
+    this.activityPersistedAt.set(sessionId, at);
     void this.mutate(
       (d) => {
         const t = d.tasks.find((x) => x.id === w.taskId);
-        if (t) t.lastActivityAt = at;
+        // Two workers share a task, so a late report from one must not move the clock back.
+        if (t) t.lastActivityAt = Math.max(t.lastActivityAt ?? 0, at);
       },
       { silent: true },
     ).catch((err) => this.deps.reportError(err, "lead:onWorkerItem"));
@@ -681,6 +685,7 @@ export class LeadService implements LeadServiceHost {
         this.deps.reportError(err, `lead:${name}`);
       }
     };
+    await step("toolAvailability", () => this.deps.refreshToolAvailability?.());
     await step("checkLeadTool", () => this.checkLeadTool());
     await step("recover", () => this.recover());
     await step("startLead", async () => {
@@ -702,8 +707,17 @@ export class LeadService implements LeadServiceHost {
   /** Waits out the start-up pass, and gives a store that failed to read only
    *  transiently another chance first. */
   private async settle(): Promise<void> {
+    await this.refreshAvailability();
     await this.retryTransientLoad();
     await this.ready;
+  }
+
+  private async refreshAvailability(): Promise<void> {
+    try {
+      await this.deps.refreshToolAvailability?.();
+    } catch (err) {
+      this.deps.reportError(err, "lead:refreshToolAvailability");
+    }
   }
 
   private async retryTransientLoad(): Promise<void> {

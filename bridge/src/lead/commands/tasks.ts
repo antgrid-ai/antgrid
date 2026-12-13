@@ -3,20 +3,24 @@
 // authorization-feed.test.ts scans for every call site.
 
 import { randomUUID } from "node:crypto";
+import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import {
+  DONE_AUTO_CLOSE_MS,
   LeadRefusal,
   MAX_GOALS_PER_TASK,
   NOW_TEXT_MAX,
   TITLE_MAX,
   authorizes,
   shortTitle,
+  type ClosePreview,
   type HistoryEvent,
   type LeadApproval,
   type LeadGoal,
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
+  type LeadWorker,
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
@@ -29,6 +33,9 @@ import type { LeadCtx } from "../service";
 
 export type Actor = "lead" | "user";
 export type Result = Record<string, unknown>;
+
+const log = logger.child({ component: "lead" });
+const CLOSE_HELD_CODE = "WORKTREE_DELETE_HELD";
 
 /** Messages bound to one task that the user may add before it is "full". */
 const MAX_BOUND_MESSAGES = 50;
@@ -1057,4 +1064,147 @@ export async function resetStore(ctx: LeadCtx, actor: Actor): Promise<Result> {
   requireUser(actor, "reset the store");
   await ctx.resetStore();
   return {};
+}
+
+// ---------------------------------------------------------------------------
+// Close task, auto-close and cleanup
+// ---------------------------------------------------------------------------
+
+interface Copy {
+  worker: LeadWorker;
+  removable: boolean;
+  reason?: "unmerged" | "uncommitted";
+}
+
+async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<Copy[]> {
+  const base = task.integration?.base;
+  const out: Copy[] = [];
+  for (const worker of workers) {
+    const cwd = worker.profile.checkoutPath;
+    const status = await ctx.git(cwd, ["status", "--porcelain=v1", "-uall"]);
+    if (status.exitCode !== 0 || status.stdout.trim().length > 0) {
+      out.push({ worker, removable: false, reason: "uncommitted" });
+      continue;
+    }
+    const tip = worker.branch ? await gitOut(ctx, ctx.projectPath, ["rev-parse", worker.branch]) : null;
+    const merged = tip && base ? (await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip, base])).exitCode === 0 : false;
+    const checkoutId = ctx.deps.sessions.get(worker.sessionId)?.checkoutId;
+    const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
+    const owned = record?.leadOwnerTaskId === task.id;
+    out.push(merged && owned ? { worker, removable: true } : { worker, removable: false, reason: "unmerged" });
+  }
+  return out;
+}
+
+export async function closePreview(ctx: LeadCtx, taskId: string): Promise<ClosePreview> {
+  const task = findTask(ctx.read(), taskId);
+  if (!isFinished(task)) throw new LeadRefusal("TASK_NOT_FINISHED", "Only a finished task can be closed.");
+  const copies = await inspectCopies(ctx, task, ctx.read().workers.filter((w) => w.taskId === taskId && !w.gone));
+  return {
+    removable: copies.filter((c) => c.removable).length,
+    kept: copies.filter((c) => !c.removable).map((c) => ({ branch: c.worker.branch ?? "", reason: c.reason ?? "unmerged" })),
+  };
+}
+
+export async function cleanupCopies(
+  ctx: LeadCtx,
+  task: LeadTask,
+  workers: readonly LeadWorker[],
+): Promise<{ removed: number; kept: { branch: string; reason: "unmerged" | "uncommitted" | "held" }[]; held: { branch: string; reason: string }[] }> {
+  const copies = await inspectCopies(ctx, task, workers);
+  let removed = 0;
+  const kept: { branch: string; reason: "unmerged" | "uncommitted" | "held" }[] = [];
+  const held: { branch: string; reason: string }[] = [];
+  const goneIds: string[] = [];
+  for (const c of copies) {
+    const id = c.worker.sessionId;
+    const branch = c.worker.branch ?? "";
+    ctx.ledger.retire(id);
+    const checkoutId = ctx.deps.sessions.get(id)?.checkoutId;
+    if (c.removable && checkoutId) {
+      try {
+        await ctx.deps.worktrees.remove({ checkoutId, force: true, deleteBranch: true });
+        await ctx.deps.sessions.delete(id);
+        removed += 1;
+        goneIds.push(id);
+        continue;
+      } catch (err) {
+        const code = (err as { code?: string }).code ?? "ERROR";
+        log.warn({ taskId: task.id, workerId: id, code }, "lead_cleanup_failed");
+        held.push({ branch, reason: code === CLOSE_HELD_CODE ? "held" : code });
+        kept.push({ branch, reason: "held" });
+      }
+    } else {
+      kept.push({ branch, reason: c.reason ?? "unmerged" });
+    }
+    try { ctx.deps.sessions.archive(id); } catch { /* the row may already be gone */ }
+  }
+  if (goneIds.length > 0) {
+    await ctx.mutate((d) => {
+      for (const w of d.workers) if (goneIds.includes(w.sessionId)) w.gone = true;
+    });
+  }
+  return { removed, kept, held };
+}
+
+export async function closeTask(
+  ctx: LeadCtx,
+  actor: Actor,
+  input: { taskId: string },
+  cause: "user" | "auto" = "user",
+): Promise<Result> {
+  requireUser(actor, "close a task");
+  const attemptId = randomUUID();
+  const claim = await ctx.mutate(
+    (d) => {
+      const t = findTask(d, input.taskId);
+      if (!isFinished(t)) throw new LeadRefusal("TASK_NOT_FINISHED", "Only a finished task can be closed.");
+      notBusy(t);
+      t.busy = { op: "close_task", attemptId, since: ctx.now() };
+      const live = d.workers.filter((w) => w.taskId === t.id && !w.gone);
+      for (const w of live) w.wantRunning = false;
+      return { workers: live, task: t as LeadTask };
+    },
+    { durable: true },
+  );
+  try {
+    await stopWorkerSessions(ctx, claim.workers.map((w) => w.sessionId));
+    const result = await cleanupCopies(ctx, claim.task, claim.workers);
+    await ctx.mutate((d) => {
+      const t = d.tasks.find((x) => x.id === input.taskId);
+      if (!t || t.busy?.attemptId !== attemptId) return;
+      const at = ctx.now();
+      delete t.busy;
+      t.closedAt = at;
+      hist(t, at, cause === "auto" ? "auto_closed" : "task_closed", cause === "auto" ? "Closed after 7 days." : "Task closed.");
+      withdrawApprovals(d, at, (a) => a.taskId === t.id);
+      resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind !== "cleanup_held");
+      for (const h of result.held) raiseNeedsYou(d, at, { taskId: t.id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
+    });
+    if (cause === "auto") ctx.event("auto_closed", { t: claim.task.title });
+    return { removed: result.removed, kept: result.kept };
+  } catch (err) {
+    await ctx.mutate((d) => {
+      const t = d.tasks.find((x) => x.id === input.taskId);
+      if (t?.busy?.attemptId === attemptId) delete t.busy;
+    }).catch(() => undefined);
+    throw err;
+  }
+}
+
+export async function autoCloseFinished(ctx: LeadCtx): Promise<string[]> {
+  const now = ctx.now();
+  const due = ctx.read().tasks.filter(
+    (t) => t.closedAt === undefined && isFinished(t) && !t.busy && t.finishedAt !== undefined && now - t.finishedAt >= DONE_AUTO_CLOSE_MS,
+  );
+  const closed: string[] = [];
+  for (const t of due) {
+    try {
+      await closeTask(ctx, "user", { taskId: t.id }, "auto");
+      closed.push(t.id);
+    } catch (err) {
+      ctx.deps.reportError(err, "lead:autoClose");
+    }
+  }
+  return closed;
 }

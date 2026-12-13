@@ -152,7 +152,7 @@ test("a failed retry raises a new cleanup_held", async () => {
 test("a task finished seven days ago closes itself on the check", async () => {
   const { taskId } = await cancelledWithWorker();
   const autoClose = (rig.svc as unknown as { ctx: any }).ctx;
-  const { autoCloseFinished } = await import("../../src/lead/commands/workers");
+  const { autoCloseFinished } = await import("../../src/lead/commands/tasks");
   expect(await autoCloseFinished(autoClose)).toEqual([]);
   clock.t += DONE_AUTO_CLOSE_MS + 1;
   expect(await autoCloseFinished(autoClose)).toEqual([taskId]);

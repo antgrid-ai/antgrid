@@ -4,7 +4,7 @@ import {
   type LeadGuardContext, type LeadServiceHost, type WorkerPermissionInfo,
 } from "./lead/contracts";
 import { leadEnabled } from "./lead/enabled";
-import { createLeadService, type LeadService } from "./lead/service";
+import { createLeadService, staticLeadToolStatus, type LeadService } from "./lead/service";
 import { leadVerbRefusal } from "./lead/session-guards";
 import { leadInstructions } from "./lead/instructions";
 import {
@@ -105,7 +105,7 @@ import { SessionNamer } from "./session-namer";
 import { resolveStructuredTitle } from "./agent-runtime";
 import { buildTitleContext, generateTitleFromContext, type TitleGeneration } from "./agents/title-generate";
 import { TitleAttempts, type TitleOutcome } from "antgrid-agents/title-attempts";
-import { AGENTS, agentSpec, BY_HOOK_NAME, handlerObservable, reportsTurnStart } from "./agent-runtime";
+import { AGENTS, agentSpec, BY_HOOK_NAME, handlerObservable, isChatCapableTool, reportsTurnStart } from "./agent-runtime";
 import { DEFAULT_AGENT } from "antgrid-agents/defaults";
 import { OpenAgentPrompts } from "./agents/open-prompts";
 import { readRecentActivity } from "./handler/config";
@@ -981,6 +981,13 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     return result instanceof Promise ? result.then(sweep) : sweep(result);
   }
   const env = opts.env ?? process.env;
+  // The service's tool checks are synchronous while detection is not, so the
+  // result of the last probe is kept here and refreshed ahead of each call. A
+  // scripted driver stands in for the vendor, so nothing needs installing then.
+  let installedTools: ReadonlySet<string> | undefined;
+  const scriptedLeadDrivers = evalLeadScriptPath(env) !== undefined;
+  const leadToolInstalled = (tool: string): boolean =>
+    scriptedLeadDrivers || installedTools === undefined || installedTools.has(tool);
   // Built before the session manager and closed over it lazily: the manager's
   // start guard asks the service which row is the current lead.
   const lead: LeadService | null = leadEnabled(env)
@@ -1020,6 +1027,18 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           log.error({ component: "lead", context, errorName: errorName(err) }, "lead_unexpected");
           captureBridgeError(err, context);
         },
+        refreshToolAvailability: async () => {
+          installedTools = new Set((await detectAvailableTools()).map((t) => t.tool));
+        },
+        // An agent this machine does not have reads as unknown: to the user the
+        // two are the same, and only the registry-wide facts differ.
+        leadToolStatus: (tool) => {
+          const known = staticLeadToolStatus(tool);
+          if (known === "unknown") return known;
+          if (!leadToolInstalled(tool)) return "unknown";
+          return known === "ok" && isChatCapableTool(tool) ? "ok" : "not_capable";
+        },
+        workerToolAvailable: (tool) => leadToolInstalled(tool) && isChatCapableTool(tool),
         gatedChatMode: (tool, modeId) =>
           agentSpec(tool ?? "")?.chatPermissionModes?.some((m) => m.id === modeId && m.gated) === true,
         workerLaunchMode: (id) => agentSpec(sessions?.get(id)?.tool ?? "")?.leadWorkerChatMode,

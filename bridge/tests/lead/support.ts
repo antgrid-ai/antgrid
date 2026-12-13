@@ -35,6 +35,9 @@ export interface Rig {
   errors: unknown[];
   removed: string[];
   deliverable: Set<string> | "all";
+  sessions: LeadSessionsPort;
+  /** Runs when a row is started, before the start is recorded. */
+  onStart?: (id: string) => void;
   records: Map<string, { path: string; branch: string | null; leadOwnerTaskId?: string }>;
   secretFor(leadId: string): string;
   call(leadId: string, name: string, args?: unknown): Promise<LeadToolResult>;
@@ -77,6 +80,7 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
       return row;
     },
     start: (id) => {
+      rig.onStart?.(id);
       started.push(id);
       const r = rows.get(id);
       if (r) r.running = true;
@@ -117,7 +121,7 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
     ...over,
   });
   Object.assign(rig, {
-    svc, repo, abDir, rows, injected, started, stopped, errors, removed, records,
+    svc, repo, abDir, rows, sessions, injected, started, stopped, errors, removed, records,
     secretFor: (leadId: string) => svc.toolSecret(leadId)?.secret ?? svc.mintToolSecret(leadId, "run1"),
     call: (leadId: string, name: string, args: unknown = {}) =>
       svc.tool({ terminalId: leadId, secret: svc.toolSecret(leadId)?.secret }, name, args),
@@ -136,4 +140,76 @@ export async function openLeadRow(rig: Rig): Promise<string> {
   const id = String(r.sessionId);
   rig.svc.mintToolSecret(id, "run1");
   return id;
+}
+
+export async function until(pred: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (pred()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+/** A draft task made by the Lead from one fresh user message. */
+export async function draftTask(rig: Rig, leadId: string, n = 1): Promise<{ r: LeadToolResult; msgId: string; taskId: string }> {
+  const text = `please fix bug number ${n}`;
+  const said = await rig.svc.request({ kind: "say", text } as never, LOCAL);
+  const msgId = String(said.messageId);
+  const r = await rig.call(leadId, "create_task", {
+    title: `Fix bug ${n}`, short: `Bug ${n}`, areas: [`area-${n}`], userMessageIds: [msgId],
+    goals: [{ title: "Fix it", quote: `fix bug number ${n}`, userMessageId: msgId, proof: { kind: "report" } }],
+    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+  });
+  const taskId = r.ok ? String((r.result as { taskId?: string }).taskId) : "";
+  return { r, msgId, taskId };
+}
+
+/** An open Lead with one started task and one running worker. */
+export async function working(r: Rig) {
+  const id = await openLeadRow(r);
+  const { taskId } = await draftTask(r, id);
+  await r.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+  const goalId = r.svc.state().tasks[0]!.goals[0]!.id;
+  await r.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  return { id, taskId, workerId: r.svc.state().workers[0]!.sessionId };
+}
+
+export interface Again {
+  svc: LeadService;
+  started: string[];
+  injected: QueuedLine[];
+  order: string[];
+  errors: unknown[];
+}
+
+/** A second service over the same files, as after a bridge restart: no row is running. */
+export function restartedService(r: Rig, over: Partial<LeadServiceDeps> = {}, track: LeadService[] = []): Again {
+  const out: Again = { svc: undefined as never, started: [], injected: [], order: [], errors: [] };
+  out.svc = new LeadService({
+    projectId: "p", projectPath: r.repo, abDir: r.abDir,
+    sessions: {
+      get: (i) => r.rows.get(i), list: () => [...r.rows.values()], create: () => { throw new Error("no"); },
+      start: (i) => { out.started.push(i); const row = r.rows.get(i); if (row) row.running = true; },
+      stop: () => {}, archive: () => {}, delete: () => true,
+      isRunning: (i) => r.rows.get(i)?.running === true, isLiveRun: (i) => r.rows.get(i)?.running === true,
+    },
+    worktrees: {
+      recordFor: async (_p, c) => { out.order.push(`recordFor:${c}`); return r.records.get(c); },
+      remove: async () => {},
+    },
+    delivery: { busDeliverable: () => true },
+    inject: (line) => { out.injected.push(line); return "submitted" as never; },
+    answerPermission: () => {},
+    onStoreLoaded: () => { out.order.push("loaded"); },
+    reportError: (err) => out.errors.push(err),
+    leadToolStatus: () => "ok",
+    ...over,
+  });
+  track.push(out.svc);
+  return out;
+}
+
+export function stopEverything(r: Rig): void {
+  for (const row of r.rows.values()) row.running = false;
 }

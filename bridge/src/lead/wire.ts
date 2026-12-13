@@ -1,5 +1,8 @@
 import {
+  LEAD_STATE_MAX_BYTES,
   LeadRefusal,
+  SHORT_TITLE_MAX,
+  TASK_WIRE_TARGET_BYTES,
   USER_MESSAGE_PREVIEW_MAX,
   type LeadApproval,
   type LeadApprovalWire,
@@ -93,6 +96,44 @@ function startedTaskWire(
   };
 }
 
+function byteSize(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
+}
+
+/**
+ * The stored goal cap is far above what fits the frame ceiling across a full
+ * task list, so a started task sheds goal detail until it is near its share.
+ * `n`/`m` still carry the whole count and `get_task` the whole list.
+ */
+function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
+  if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
+  let goals = task.goals.filter((g) => g.state === "open" || g.state === "active");
+  const withGoals = (): LeadTaskWire => ({ ...task, goals });
+  if (byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) {
+    goals = goals.map((g) => (g.title.length > SHORT_TITLE_MAX ? { ...g, title: `${g.title.slice(0, SHORT_TITLE_MAX - 1)}…` } : g));
+  }
+  while (goals.length > 0 && byteSize(withGoals()) > TASK_WIRE_TARGET_BYTES) goals = goals.slice(0, -1);
+  return withGoals();
+}
+
+/** Last resort when many tasks together still overflow: goal rows go before any task does. */
+function fitFrame(frame: LeadStateWire): LeadStateWire {
+  let size = byteSize(frame);
+  if (size <= LEAD_STATE_MAX_BYTES) return frame;
+  const tasks = [...frame.tasks];
+  const order = tasks
+    .map((t, i) => ({ i, bytes: t.state === "draft" ? 0 : byteSize(t.goals) }))
+    .sort((a, b) => b.bytes - a.bytes);
+  for (const { i, bytes } of order) {
+    if (size <= LEAD_STATE_MAX_BYTES || bytes === 0) break;
+    const t = tasks[i]!;
+    if (t.state === "draft") continue;
+    tasks[i] = { ...t, goals: [] };
+    size -= bytes - 2;
+  }
+  return { ...frame, tasks };
+}
+
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
   const { history: _h, historyDropped: _d, stall: _s, integration: _i, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
@@ -164,7 +205,7 @@ export function buildLeadStateWire(input: {
   const visibleIds = new Set(visible.map((t) => t.id));
   const tasks = visible.map((t) => {
     const ids = idsByTask.get(t.id) ?? [];
-    return t.state === "draft" ? draftWire(t, state, ids) : startedTaskWire(t, state, ids);
+    return t.state === "draft" ? draftWire(t, state, ids) : fitTaskWire(startedTaskWire(t, state, ids));
   });
 
   const exitedByWorker = new Map<string, LeadNeedsYou>();
@@ -184,7 +225,7 @@ export function buildLeadStateWire(input: {
       : undefined
     : undefined;
 
-  return {
+  return fitFrame({
     projectId,
     at: now,
     ...(input.storeWriteFailing ? { storeWriteFailing: true } : {}),
@@ -204,7 +245,7 @@ export function buildLeadStateWire(input: {
     workers,
     userMessages: state.userMessages.slice(-WIRE_USER_MESSAGES_MAX).map(userMessageWire),
     quiet,
-  };
+  });
 }
 
 /** `get_task`: everything the light frame leaves out, minus the bridge-only ring and evidence output. */

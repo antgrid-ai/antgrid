@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
-import { AREA_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, NOW_TEXT_MAX, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
+import { AREA_MAX, GOAL_REF_MAX, LEAD_STATE_MAX_BYTES, MAX_GOALS_PER_TASK, NOW_TEXT_MAX, TASK_WIRE_TARGET_BYTES, SHORT_TITLE_MAX, TITLE_MAX } from "../../src/lead/contracts";
 import { buildLeadStateWire } from "../../src/lead/wire";
 import { goal, message, needsYou, store, task } from "./wire-fixtures";
 
-// A started task carries at most a screenful of goals in practice; the stored
-// cap is higher, but the light frame has to hold for the tasks a Lead really keeps.
-const GOALS_AT_CAP = 8;
+const GOALS_AT_CAP = MAX_GOALS_PER_TASK;
 
-test("twenty tasks serialize to 64 KB or less", () => {
+test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
   const tasks = [];
   const messages = [];
   const items = [];
@@ -42,4 +40,7 @@ test("twenty tasks serialize to 64 KB or less", () => {
   const bytes = Buffer.byteLength(JSON.stringify(w));
   expect(bytes).toBeLessThanOrEqual(LEAD_STATE_MAX_BYTES);
   expect(w.tasks).toHaveLength(20);
+  for (const t of w.tasks) expect(Buffer.byteLength(JSON.stringify(t))).toBeLessThanOrEqual(TASK_WIRE_TARGET_BYTES);
+  // The count survives even where rows are shed.
+  expect(w.tasks[0]).toMatchObject({ m: GOALS_AT_CAP });
 });

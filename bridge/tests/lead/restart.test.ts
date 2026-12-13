@@ -2,8 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { LeadService, type LeadServiceDeps } from "../../src/lead/service";
-import type { QueuedLine } from "../../src/session-bus/delivery-queue";
-import { git, LOCAL, makeRig, openLeadRow, type Rig } from "./support";
+import { git, LOCAL, makeRig, restartedService, stopEverything, working, type Again, type Rig } from "./support";
 
 let rig: Rig;
 let extras: LeadService[] = [];
@@ -13,60 +12,7 @@ afterEach(() => {
   rig?.cleanup();
 });
 
-async function working(r: Rig) {
-  const id = await openLeadRow(r);
-  const said = await r.svc.request({ kind: "say", text: "fix the login bug" } as never, LOCAL);
-  const msgId = String(said.messageId);
-  await r.call(id, "create_task", {
-    title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
-    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
-  });
-  const taskId = r.svc.state().tasks[0]!.id;
-  await r.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-  const goalId = r.svc.state().tasks[0]!.goals[0]!.id;
-  await r.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
-  return { id, taskId, workerId: r.svc.state().workers[0]!.sessionId };
-}
-
-interface Again {
-  svc: LeadService;
-  started: string[];
-  injected: QueuedLine[];
-  order: string[];
-  errors: unknown[];
-}
-
-/** A second service over the same files, as after a bridge restart: no row is running. */
-function restarted(r: Rig, over: Partial<LeadServiceDeps> = {}): Again {
-  const out: Again = { svc: undefined as never, started: [], injected: [], order: [], errors: [] };
-  out.svc = new LeadService({
-    projectId: "p", projectPath: r.repo, abDir: r.abDir,
-    sessions: {
-      get: (i) => r.rows.get(i), list: () => [...r.rows.values()], create: () => { throw new Error("no"); },
-      start: (i) => { out.started.push(i); const row = r.rows.get(i); if (row) row.running = true; },
-      stop: () => {}, archive: () => {}, delete: () => true,
-      isRunning: (i) => r.rows.get(i)?.running === true, isLiveRun: (i) => r.rows.get(i)?.running === true,
-    },
-    worktrees: {
-      recordFor: async (_p, c) => { out.order.push(`recordFor:${c}`); return r.records.get(c); },
-      remove: async () => {},
-    },
-    delivery: { busDeliverable: () => true },
-    inject: (line) => { out.injected.push(line); return "submitted" as never; },
-    answerPermission: () => {},
-    onStoreLoaded: () => { out.order.push("loaded"); },
-    reportError: (err) => out.errors.push(err),
-    leadToolStatus: () => "ok",
-    ...over,
-  });
-  extras.push(out.svc);
-  return out;
-}
-
-function stopEverything(r: Rig): void {
-  for (const row of r.rows.values()) row.running = false;
-}
+const restarted = (r: Rig, over: Partial<LeadServiceDeps> = {}): Again => restartedService(r, over, extras);
 
 const claim = (r: Rig, taskId: string) =>
   (r.svc as unknown as { ctx: { mutate(fn: (d: any) => void): Promise<void> } }).ctx.mutate((d) => {
@@ -307,6 +253,43 @@ test("a disposed service refuses late writes", async () => {
   rig.svc.dispose();
   await expect(ctx.mutate((d) => { d.tasks.find((t: any) => t.id === taskId).title = "late"; })).rejects.toBeDefined();
   expect(rig.svc.state().tasks[0]!.title).not.toBe("late");
+});
+
+const mutateState = (r: Rig, fn: (d: any) => void) =>
+  (r.svc as unknown as { ctx: { mutate(f: (d: any) => void): Promise<void> } }).ctx.mutate(fn);
+
+for (const [name, change] of [
+  ["a held task", (d: any) => { d.tasks[0].hold = { kind: "stuck", since: 1 }; }],
+  ["a paused task", (d: any) => { d.tasks[0].state = "paused"; }],
+  ["a finished task", (d: any) => { d.tasks[0].state = "done"; d.tasks[0].finishedAt = 5; }],
+  ["a worker already marked gone", (d: any) => { d.workers[0].gone = true; }],
+  ["a worker that was stopped on purpose", (d: any) => { d.workers[0].wantRunning = false; }],
+] as const) {
+  test(`start does not resume the worker of ${name}`, async () => {
+    rig = makeRig();
+    const { workerId } = await working(rig);
+    await mutateState(rig, change);
+    stopEverything(rig);
+    const again = restarted(rig);
+    await again.svc.start();
+    expect(again.started).not.toContain(workerId);
+    expect(again.errors).toEqual([]);
+  });
+}
+
+test("exits after beginShutdown raise nothing", async () => {
+  rig = makeRig();
+  const { id, workerId } = await working(rig);
+  rig.svc.beginShutdown();
+  rig.svc.onWorkerExited(workerId, { exitCode: 1 });
+  rig.svc.onLeadExited({ exitCode: 1 });
+  await new Promise((r) => setTimeout(r, 50));
+  const state = rig.svc.state();
+  expect(state.needsYou).toEqual([]);
+  expect(state.lead!.status).toBe("running");
+  expect(state.lead!.sessionId).toBe(id);
+  expect(state.workers[0]!.wantRunning).toBe(true);
+  expect(state.tasks[0]!.hold).toBeUndefined();
 });
 
 function rmPrev(r: Rig): void {

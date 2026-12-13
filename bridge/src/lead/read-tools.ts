@@ -165,11 +165,31 @@ export async function readLeadFile(
 
 type Engine = "rg" | "git" | "walk";
 let cachedRg: boolean | undefined;
+let rgCommand: readonly string[] = ["rg"];
+
+/** The bridge bundles no ripgrep, so the engine is whatever `rg` is on PATH.
+ *  Swapping the command prefix lets a test drive the engine path with a stand-in
+ *  without depending on the machine having ripgrep. */
+export function setLeadRgCommand(command: readonly string[] | undefined): void {
+  rgCommand = command ?? ["rg"];
+  cachedRg = undefined;
+}
+
+const withRgCommand = (args: string[]): string[] => [...rgCommand, ...args.slice(1)];
+
+/** Same `--hidden` plus `.git` floor the listing engine uses, so a search
+ *  sees exactly the files the fallbacks do. */
+export function buildLeadSearchArgs(pattern: string, glob: string | undefined): string[] {
+  const args = ["rg", "--json", "-n", "--hidden", "--glob", "!/.git/**"];
+  if (glob) args.push("--glob", glob);
+  args.push("-e", pattern, "--", ".");
+  return args;
+}
 
 async function hasRg(): Promise<boolean> {
   if (cachedRg !== undefined) return cachedRg;
   try {
-    const p = Bun.spawn(["rg", "--version"], { stdout: "pipe", stderr: "pipe" });
+    const p = Bun.spawn([...rgCommand, "--version"], { stdout: "pipe", stderr: "pipe" });
     await p.exited;
     cachedRg = p.exitCode === 0;
   } catch {
@@ -276,7 +296,7 @@ async function listUnder(
     files.length = 0;
     truncated = false;
     if (engine === "rg") {
-      const args = [...buildFindRipgrepArgs(false, [])];
+      const args = withRgCommand(buildFindRipgrepArgs(false, []));
       if (glob) args.push("--glob", glob);
       const r = await streamLines(args, dir, "\n", (l) => add(l));
       if (r.started && (r.exitCode === 0 || r.exitCode === 1)) break;
@@ -336,9 +356,7 @@ export async function searchLead(
   };
 
   if (await hasRg()) {
-    const args = ["rg", "--json", "-n", "--hidden", "--glob", "!/.git/**"];
-    if (a.glob) args.push("--glob", a.glob);
-    args.push("-e", a.pattern, "--", ".");
+    const args = withRgCommand(buildLeadSearchArgs(a.pattern, a.glob));
     const r = await streamLines(args, dir, "\n", async (line) => {
       let ev: any;
       try {
