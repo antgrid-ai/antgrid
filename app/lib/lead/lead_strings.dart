@@ -43,5 +43,406 @@ String leadErrorText(String? code) => switch (code) {
   'TASK_BUSY' => kLeadTaskBusy,
   'LEAD_DISABLED' => kLeadDisabled,
   'TASK_FULL' => kLeadTaskFull,
+  'UNKNOWN_TASK' ||
+  'UNKNOWN_GOAL' ||
+  'UNKNOWN_WORKER' ||
+  'UNKNOWN_APPROVAL' ||
+  'UNKNOWN_MESSAGE' => kLeadGone,
+  'TASK_NOT_DRAFT' => kLeadTaskAlreadyStarted,
+  'TASK_FINISHED' || 'GOAL_FINISHED' => kLeadAlreadyFinished,
+  'TASK_NOT_ACTIVE' => kLeadTaskNotRunning,
+  'LEAD_NOT_OPEN' => kLeadNotRunning,
+  'APPROVE_ONCE_ONLY' => kLeadApproveOnceOnly,
+  'LEAD_STORE_UNREADABLE' => kLeadStoreUnreadable,
   _ => kLeadRequestRefused,
 };
+
+const String kLeadGone = "That's no longer there.";
+const String kLeadTaskAlreadyStarted = 'That task has already started.';
+const String kLeadAlreadyFinished = "That's already finished.";
+const String kLeadTaskNotRunning = "That task isn't running.";
+const String kLeadNotRunning = "The lead isn't running.";
+const String kLeadApproveOnceOnly = 'This one can only be approved once.';
+const String kLeadStoreUnreadable = "The lead's data couldn't be read.";
+const String kLeadReset = 'Reset';
+
+// ---- Shared words ----------------------------------------------------------
+
+const String kLeadNewTask = 'New task';
+const String kLeadRename = 'Rename';
+const String kLeadEdit = 'Edit';
+const String kLeadRemove = 'Remove';
+const String kLeadCancel = 'Cancel';
+const String kLeadStart = 'Start';
+const String kLeadRetry = 'Retry';
+const String kLeadMerge = 'Merge';
+const String kLeadReply = 'Reply';
+const String kLeadPause = 'Pause';
+const String kLeadResume = 'Resume';
+const String kLeadDeny = 'Deny';
+const String kLeadOpenItsTerminal = 'Open its terminal';
+
+// ---- Confirm ---------------------------------------------------------------
+
+const String kLeadConfirmIntro =
+    "Here's how I read it. Nothing runs until you press Start.";
+const String kLeadConfirmGoalsHeading =
+    'What you asked for · the task is done when each goal has proof';
+const String kLeadAddGoal = '+ Add a goal';
+const String kLeadAllowedCommandsHeading =
+    'Commands allowed without asking · from your words';
+const String kLeadConfirmReplyHint = 'Or reply to change anything';
+const String kLeadConfirmReplyPlaceholder =
+    "e.g. use Codex for both, and don't merge: open a PR instead";
+const String kLeadDetails = 'Details ▸';
+
+/// "{i} · {title} “{quote}”"; the quote is left off when there is none.
+String leadGoalRow(int i, String title, String? quote) =>
+    quote == null || quote.isEmpty
+    ? '$i · $title'
+    : '$i · $title “$quote”';
+
+String leadOnlyAfterGoals(String list) => 'Only after goals $list are done';
+
+String leadCompactGoals(int m, String firstTitle) =>
+    '$m ${m == 1 ? 'goal' : 'goals'} · $firstTitle';
+
+// ---- Lead chat -------------------------------------------------------------
+
+const String kLeadClosedChat = 'This lead is closed. Its chat stays readable.';
+const String kLeadComposerPlaceholderDesktop =
+    'Message the lead · type # to pick a task';
+const String kLeadComposerPlaceholderPhone = 'Message the lead';
+const String kLeadRemoveTaskAria = 'Remove task';
+const String kLeadWrongTask = 'Wrong task?';
+const String kLeadMakeSeparateTask = 'Make it a separate task';
+const String kLeadMakePartOfAnother = 'Make it part of another task';
+
+String leadTargetChip(String task) => '→ $task ×';
+String leadPickerRow(String task, String stateWord) => '$task · $stateWord';
+String leadCardNote(String time, String preview) =>
+    '+ from you · $time · $preview';
+
+// ---- Task card, strip, panel -----------------------------------------------
+
+const String kLeadQueuedSlot = 'Queued · Starts when a slot frees up';
+const String kLeadOpenTasksAria = 'Open tasks';
+const String kLeadTasksAria = 'Tasks';
+const String kLeadNeedsYouPinnedAria = 'Needs you, pinned';
+const String kLeadGoalsAria = 'Goals';
+const String kLeadMoreAria = 'More';
+const String kLeadTaskMenuAria =
+    "Task menu: Rename, Move up, Cancel task, Show how it's done";
+const String kLeadClosePanelAria = 'Close task panel';
+const String kLeadAnswerIt = 'Answer it';
+const String kLeadStepInArrow = 'Step in ▸';
+const String kLeadAddToTask = 'Add to this task…';
+const String kLeadMoreProofSafeguards = 'More ▸ Proof · Safeguards';
+const String kLeadMoveUp = 'Move up';
+const String kLeadCancelTask = 'Cancel task';
+const String kLeadShowHowItsDone = "Show how it's done";
+
+String leadCardTitle(String title, int n, int m) => '$title · $n of $m';
+String leadNowLine(String now, String ago) => 'Now: $now · $ago';
+String leadNeedsYouCard(String question) => 'Needs you: $question';
+String leadDoneCardTitle(int n, int m) => 'Done · $n of $m';
+String leadFoldedDone(String title, String? summary) =>
+    summary == null || summary.isEmpty
+    ? '$title · Done'
+    : '$title · Done · $summary';
+String leadQueuedStarts(String dependency) =>
+    'Queued · Starts when $dependency finishes';
+
+String leadChip(String short, int n, int m) => '$short $n/$m';
+String leadChipQueued(String short) => '$short Queued';
+String leadChipDone(String short) => '$short Done';
+String leadChipNeedsYouTitle(String task) => '$task · needs you';
+
+/// Collapsed strip label. The phone's arrow points up because its strip opens
+/// upward.
+String leadStripCollapsed(int n, int needsYou, {required bool phone}) {
+  final arrow = phone ? '▴' : '▸';
+  if (needsYou == 0) return '$n tasks $arrow';
+  final verb = needsYou == 1 ? 'needs' : 'need';
+  return '$n tasks · $needsYou $verb you $arrow';
+}
+
+String leadDoneToggle(int n, {required bool open}) =>
+    '$n done ${open ? '▾' : '▸'}';
+
+String leadDoneStripRow(String task, String time, String? summary) =>
+    summary == null || summary.isEmpty
+    ? '$task · Done $time ▸'
+    : '$task · Done $time · $summary ▸';
+
+String leadFirstWordsQuote(String firstWords) => '“$firstWords…”';
+String leadWaitsOn(String goalRef) => 'Waits on $goalRef';
+String leadAddedFromWords(String time, {String? after}) => after == null
+    ? 'Added $time from your words'
+    : 'Added $time from your words · after $after';
+
+// ---- Approval card ---------------------------------------------------------
+
+const String kLeadApproveTitle = 'Approve once · Approve for this task';
+const String kLeadApproveOptionsAria = 'Approve options';
+const String kLeadApprovePhoneAria = 'Approve: once, or for this task';
+const String kLeadApproveMenu = 'Approve ▾';
+const String kLeadApproveOnce = 'Approve once';
+const String kLeadApproveForTask = 'Approve for this task';
+const String kLeadApprovalDefaultQuestion = 'An agent wants to run a command.';
+const String kLeadFirstApprovalLine =
+    "It wants to run a command you haven't allowed.";
+const String kLeadApprovalWhere = "Runs in this task's own copy";
+const String kLeadBlocksMerge = 'Blocks the merge.';
+const String kLeadApprovalLock =
+    "Only these buttons approve it. A chat message can't.";
+
+String leadApprovalHeader(String task, String goalTitle) =>
+    'Needs you · $task › $goalTitle';
+String leadSince(String time) => 'since $time';
+String leadApprovalWhereTouches(String touches) =>
+    "Runs in this task's own copy · $touches";
+String leadBlocksText(String text) => 'Blocks $text.';
+String leadBlocksTask(String task) => 'Blocks $task.';
+
+// ---- Needs-you cards -------------------------------------------------------
+
+const String kLeadStuckTitle = 'Stuck a second time';
+const String kLeadStuckBody =
+    'The new plan made no progress either, so the lead stopped and is asking you.';
+const String kLeadStuckHintLabel =
+    "The lead's suggested hint (edit before sending)";
+const String kLeadStepInButton = 'Step in';
+const String kLeadStopTask = 'Stop task';
+const String kLeadSendHint = 'Send hint';
+const String kLeadDropGoal = 'Drop this goal';
+
+String leadStuckBlocks(List<String> goalRefs) =>
+    'Blocks ${leadJoinAnd(goalRefs)}. Your other tasks keep working.';
+
+const String kLeadRunawayTitle = 'The lead was paused';
+const String kLeadRunawayAria = 'The lead paused itself';
+const String kLeadSeeMessages = 'See messages';
+const String kLeadLetItContinue = 'Let it continue';
+
+String leadRunawayBody(int count, String task) =>
+    'I paused the lead: $count messages in 2 minutes on $task. That looks like a loop.';
+String leadRunawayWaits(String task) =>
+    '$task finishes its current step, then waits. Your other tasks keep working.';
+
+const String kLeadHandToFresh = 'Hand to a fresh agent';
+const String kLeadRestart = 'Restart';
+
+String leadWorkerStoppedTitle(String goal) => '$goal stopped unexpectedly';
+
+/// The body split around the command the worker was running, which renders in
+/// mono: `lead` + `during` + `tail`.
+({String lead, String? during, String tail}) leadWorkerExitParts(
+  int? code,
+  String? during,
+) {
+  if (code == null) {
+    return (
+      lead: 'It stopped unexpectedly.',
+      during: null,
+      tail: ' Its work is kept.',
+    );
+  }
+  if (during == null || during.isEmpty) {
+    return (
+      lead: 'It stopped with exit $code.',
+      during: null,
+      tail: ' Its work is kept.',
+    );
+  }
+  return (
+    lead: 'It stopped with exit $code during ',
+    during: during,
+    tail: '. Its work is kept.',
+  );
+}
+
+String leadWorkerExitBody(int? code, String? during) {
+  final p = leadWorkerExitParts(code, during);
+  return '${p.lead}${p.during ?? ''}${p.tail}';
+}
+
+String leadBlocksTaskOthers(String task) =>
+    'Blocks $task. Your other tasks keep working.';
+
+const String kLeadNoProofTitle = 'Marked done without proof';
+const String kLeadNoProofNote =
+    "Mark done anyway closes it without proof. The task's summary will say so.";
+const String kLeadMarkDoneAnyway = 'Mark done anyway';
+const String kLeadAskForProof = 'Ask for proof';
+
+String leadNoProofBody(String goalRef, String sha7) =>
+    "The lead says $goalRef is done, but there's no test result since its last commit ($sha7).";
+String leadNoProofStaysOpen(String goalRef, {required bool hasMerge}) =>
+    hasMerge
+    ? '${leadGoalRefCap(goalRef)} stays open, and the merge waits for it.'
+    : '${leadGoalRefCap(goalRef)} stays open.';
+
+const String kLeadNeedsYouLead = 'Needs you · the lead';
+const String kLeadStoppedTitle = 'The lead stopped';
+const String kLeadStoppedBody =
+    "The lead's agent exited. Your tasks, goals and approvals are kept.";
+const String kLeadStoppedNote =
+    'Your tasks finish their current step, then wait. Nothing new starts until the lead is back.';
+const String kLeadSeeWhatsRunning = "See what's running";
+const String kLeadRestartLead = 'Restart lead';
+const String kLeadCloseLead = 'Close lead';
+
+/// Body for a stopped lead whose `detail.reason` says why it cannot restart;
+/// null for a reason this app does not know, so the plain body shows.
+String? leadStoppedReasonBody(String? reason, String tool) => switch (reason) {
+  'LEAD_VENDOR_UNKNOWN' =>
+    "This computer doesn't have the lead's agent ($tool) anymore. Your tasks are kept.",
+  'LEAD_NOT_CAPABLE' =>
+    "$tool can't be the lead on this computer anymore. Your tasks are kept.",
+  _ => null,
+};
+
+String leadBaseBlockedTitle(String task) => "Can't merge $task yet";
+const String kLeadBaseBlockedPartial =
+    'Your project folder may be half-updated. Check it before you retry.';
+
+/// Body for a `base_blocked` card by `detail.reason`. An unknown reason reads
+/// as the generic merge failure so a newer bridge's reason still shows a body.
+String leadBaseBlockedBody(
+  String? reason, {
+  String base = 'the base branch',
+  String path = 'another folder',
+}) => switch (reason) {
+  'BASE_DIRTY' =>
+    'Your project folder has uncommitted changes. Commit or stash them, then retry.',
+  'BASE_MOVED' => '$base changed while merging. Retry to merge again.',
+  'BASE_CHECKED_OUT_ELSEWHERE' =>
+    '$base is checked out in another folder ($path). Switch it there, then retry.',
+  'NOT_FAST_FORWARD' =>
+      '$base has new commits. The lead will bring them in first.',
+  'INTEGRATE_FAILED' =>
+    "Git couldn't merge it. Retry, or check the project folder.",
+  'INTERRUPTED' => 'Antgrid closed while merging. Retry to finish.',
+  'busy' => 'Git is busy in your project folder. Retry in a moment.',
+  'git_settings_changed' =>
+    "A test run changed this copy's Git settings or hooks. Check them, then retry.",
+  'final_check_failed' =>
+    'Tests failed on $base after the merge. The lead will fix it forward.',
+  _ => "Git couldn't merge it. Retry, or check the project folder.",
+};
+
+String leadFinalCheckBlockedTitle(String task) =>
+    "Couldn't run the final check for $task";
+String leadCleanupHeldTitle(String task) => "Couldn't clean up $task";
+
+// ---- Cancel confirmation ---------------------------------------------------
+
+const String kLeadKeepWorking = 'Keep working';
+
+String leadCancelConfirmTitle(String task) => 'Cancel $task?';
+
+String leadCancelConfirmBody(
+  int commits,
+  List<String> branches, {
+  String base = 'development',
+}) {
+  final n = commits == 1 ? '1 commit' : '$commits commits';
+  final where = branches.length > 1
+      ? 'on branches ${leadJoinAnd(branches)}'
+      : branches.length == 1
+      ? 'on branch ${branches.first}'
+      : '';
+  return where.isEmpty
+      ? "It has $n that aren't on $base."
+      : "It has $n that aren't on $base. They stay $where.";
+}
+
+// ---- Ledger ----------------------------------------------------------------
+
+const String kLeadLedger = 'Ledger';
+const String kLeadProofHeading = 'Proof';
+const String kLeadProofCaption = 'what each goal needs to count as done';
+const String kLeadLedgerOpen = 'Open ▸';
+const String kLeadNeedsReport =
+    "needs the agent's findings, quoted from its output";
+const String kLeadSafeguardsHeading = 'Safeguards';
+const String kLeadSafeguardsCaption = 'only the ones that changed something';
+const String kLeadSafeguardSaved = 'A copy was saved first.';
+const String kLeadUndoUntilNextCommit = 'Undo · until its next commit';
+const String kLeadHowItsDoneIntro =
+    'The lead picked these agents. You never need to manage them.';
+const String kLeadHowItsDoneHidden =
+    "These sessions stay out of your session list. Turn on “Show lead's sessions” in the SESSIONS ▾ menu to list them.";
+
+String leadLedgerMerge(String question) => 'Merge · $question';
+String leadProofRun(String sha7, String time) =>
+    'Run by Antgrid at $sha7, $time. Marked stale if it commits again.';
+String leadNeedsCommand(String command) =>
+    'needs $command to pass at its latest commit';
+String leadNeedsMerge(String base) =>
+    'needs a merge commit on $base and a passing final check';
+String leadRoutineToggle(int n) => '$n routine ▸';
+String leadSafeguardHeld(String goal) =>
+    "$goal · held a command you haven't allowed and asked you";
+String leadOwnCopy(String branch) => 'its own copy · $branch';
+
+// ---- Done card -------------------------------------------------------------
+
+const String kLeadReview = 'Review';
+const String kLeadCloseTask = 'Close task';
+const String kLeadAllowedRerun = 'your allowed commands, rerun after the merge';
+const String kLeadCheckItYourself = 'Check it yourself ▸';
+const String kLeadReopenGoal = 'Reopen a goal';
+const String kLeadUnmergedKept = 'Unmerged work is kept.';
+
+/// Header line of the Done card; the merge sentence is left out when the task
+/// had no merge goal.
+String leadDoneHeader(
+  String task,
+  int m, {
+  required bool merged,
+  String base = 'development',
+}) => merged
+    ? "$task is done: all $m goals passed, it's merged into $base, and tests pass after the merge."
+    : '$task is done: all $m goals passed.';
+
+String leadDoneFinalCheckTitle(String base, String time) =>
+    'Tests pass on $base after the merge · $time';
+String leadDoneCommandLine(String command, String summary) =>
+    '$command $summary';
+String leadAtSha(String sha7) => 'at $sha7';
+String leadMergeCommit(String sha7, String base) =>
+    'merge commit $sha7 on $base';
+String leadChanged(List<String> areas) => 'Changed: ${areas.join(' · ')}';
+
+/// What closing the task cleans up, from `close_preview`.
+String leadClosePreviewLine(int removable) => switch (removable) {
+  <= 0 => kLeadUnmergedKept,
+  1 => 'Cleans up 1 copy. $kLeadUnmergedKept',
+  _ => 'Cleans up $removable copies. $kLeadUnmergedKept',
+};
+
+// ---- Developer setting -----------------------------------------------------
+
+const String kLeadRawTranscriptTitle = "Show the lead's raw transcript";
+const String kLeadRawTranscriptCaption =
+    'For diagnosing the lead. Shows the messages and tool calls its chat normally hides.';
+
+// ---- Helpers ---------------------------------------------------------------
+
+/// 'A' / 'A and B' / 'A, B and C'.
+String leadJoinAnd(List<String> items) => switch (items.length) {
+  0 => '',
+  1 => items.first,
+  2 => '${items[0]} and ${items[1]}',
+  _ => '${items.sublist(0, items.length - 1).join(', ')} and ${items.last}',
+};
+
+/// [ref] with its first character upper-cased, for the start of a sentence.
+String leadGoalRefCap(String ref) =>
+    ref.isEmpty ? ref : '${ref[0].toUpperCase()}${ref.substring(1)}';
+
+/// [s] cut to [max] characters with "…" appended when it was cut.
+String leadCut(String s, int max) =>
+    s.length <= max ? s : '${s.substring(0, max)}…';

@@ -1,0 +1,534 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../constants/breakpoints.dart';
+import '../design/app_toast.dart';
+import '../models/lead_state.dart';
+import '../models/project_catalog.dart' show kLocalMachineKey;
+import '../models/session_target.dart';
+import '../models/workspace_view.dart';
+import '../navigation/nav_controller.dart';
+import '../navigation/nav_location.dart';
+import '../providers/agent_transport.dart';
+import '../providers/lead.dart';
+import '../providers/open_target_session.dart';
+import '../providers/providers.dart';
+import '../providers/sessions.dart';
+import '../providers/ui_attention_providers.dart';
+import '../providers/value_controller.dart';
+import '../providers/visible_surface.dart';
+import '../services/lead_service.dart';
+import '../services/pending_reply.dart' show SessionDownException;
+import '../util/device_id.dart';
+import 'lead_strings.dart';
+
+// The enums are the models' own; re-exported so widgets import one file.
+export '../models/lead_state.dart'
+    show LeadTaskState, LeadNeedsYouKind, LeadProofKind, LeadGoalState;
+
+/// A task that is done or cancelled.
+bool leadTaskFinished(LeadTaskModel t) =>
+    t.state == LeadTaskState.done || t.state == LeadTaskState.cancelled;
+
+/// A task past confirmation that is not finished. Closed tasks never arrive in
+/// a frame, so they need no check.
+bool leadTaskActive(LeadTaskModel t) =>
+    t.state != LeadTaskState.draft && !leadTaskFinished(t);
+
+/// The goal the task is on now: the first active one, else the first open one.
+LeadGoalModel? leadCurrentGoal(LeadTaskModel t) {
+  for (final g in t.goals) {
+    if (g.state == LeadGoalState.active) return g;
+  }
+  for (final g in t.goals) {
+    if (g.state == LeadGoalState.open) return g;
+  }
+  return null;
+}
+
+// ---- Requests --------------------------------------------------------------
+
+sealed class LeadOutcome {
+  const LeadOutcome();
+}
+
+final class LeadOk extends LeadOutcome {
+  const LeadOk(this.result);
+  final Map<String, Object?> result;
+}
+
+final class LeadRefused extends LeadOutcome {
+  const LeadRefused(this.code);
+  final String code;
+}
+
+final class LeadUnreachable extends LeadOutcome {
+  const LeadUnreachable();
+}
+
+typedef LeadRequestFn = Future<LeadOutcome> Function(Map<String, Object?> action);
+
+/// Overridable in tests. The default forwards `{kind, ...fields}` to the focused
+/// project's [LeadService.request] and maps the result; null while that
+/// project's session is not ready, so callers read it as unreachable.
+///
+/// The service is taken off the session rather than from the throwing
+/// per-project façade, which would throw inside a provider whenever the
+/// session is still resolving.
+final leadRequestFnProvider = Provider<LeadRequestFn?>((ref) {
+  final session = focusedSessionOrNull(ref);
+  if (session == null) return null;
+  final service = session.leadService;
+  return (action) async {
+    if (session.isClosed) return const LeadUnreachable();
+    final fields = {...action}..remove('kind');
+    try {
+      final r = await service.request(action['kind']! as String, fields);
+      if (r.ok) return LeadOk(r.result ?? const {});
+      return LeadRefused(r.errorCode ?? 'INTERNAL');
+    } on LeadRequestTimeout {
+      return const LeadUnreachable();
+    } on SessionDownException {
+      return const LeadUnreachable();
+    } catch (_) {
+      return const LeadUnreachable();
+    }
+  };
+});
+
+/// The machine key the Lead support map is written under for the focused
+/// project: [kLocalMachineKey] for a local project, else the machine uuid.
+String? _focusedMachineKey(SessionTarget? target) => switch (target) {
+  null => null,
+  LocalProject() => kLocalMachineKey,
+  RemoteProject(:final machineUuid) => machineUuid,
+  RemoteTarget(:final agentDeviceId) => baseDeviceUuid(agentDeviceId),
+};
+
+/// Whether the focused project's machine can run a Lead; the one app-side gate.
+final focusedLeadSupportedProvider = Provider<bool>((ref) {
+  final key = _focusedMachineKey(ref.watch(selectedTargetProvider));
+  if (key == null) return false;
+  return leadSupportedOn(ref.watch(machineLeadSupportProvider), key);
+});
+
+/// The focused project's lead state; null while none has arrived or the
+/// machine has no Lead support.
+final focusedLeadStateProvider = Provider<LeadStateModel?>((ref) {
+  if (!ref.watch(focusedLeadSupportedProvider)) return null;
+  final entryId = ref.watch(selectedRegistrationIdProvider);
+  if (entryId == null) return null;
+  return ref.watch(leadStateProvider(entryId)).value;
+});
+
+/// The focused project's full task (`get_task`; a draft answers locally).
+final focusedLeadTaskDetailProvider = Provider.autoDispose
+    .family<AsyncValue<LeadTaskDetailModel?>, String>((ref, taskId) {
+      final entryId = ref.watch(selectedRegistrationIdProvider);
+      if (entryId == null || !ref.watch(focusedLeadSupportedProvider)) {
+        return const AsyncData(null);
+      }
+      return ref.watch(
+        leadTaskDetailProvider((entryId: entryId, taskId: taskId)),
+      );
+    });
+
+enum LeadChatMode { none, current, past }
+
+/// How the transcript of [sessionId] should present: as the project's current
+/// Lead chat, as a closed one, or as an ordinary session.
+final leadChatModeProvider = Provider.family<LeadChatMode, String>((
+  ref,
+  sessionId,
+) {
+  if (!ref.watch(focusedLeadSupportedProvider)) return LeadChatMode.none;
+  final role = ref.watch(
+    freshSessionsStateProvider.select((s) {
+      if (s == null) return null;
+      for (final e in s.sessions) {
+        if (e.id == sessionId) return e.role;
+      }
+      return null;
+    }),
+  );
+  if (role == null) return LeadChatMode.none;
+  final run = ref.watch(focusedLeadStateProvider)?.lead;
+  if (role == 'lead' &&
+      run != null &&
+      run.sessionId == sessionId &&
+      run.status != LeadRunStatus.closed) {
+    return LeadChatMode.current;
+  }
+  return LeadChatMode.past;
+});
+
+// ---- Actions ---------------------------------------------------------------
+
+enum LeadApprovalDecision {
+  deny('deny'),
+  approveOnce('approve_once'),
+  approveTask('approve_task');
+
+  const LeadApprovalDecision(this.wire);
+  final String wire;
+}
+
+/// Every user action on the Lead, encoded as its `lead:request` action. Widgets
+/// call these and never the service, so a failure toasts in one place and
+/// nothing here sends a request twice: the service already resends once.
+class LeadActions {
+  LeadActions._(this._toaster, this._request);
+
+  /// Captures the toaster and the request function before any await, so a
+  /// reply landing after the widget is gone can still toast.
+  factory LeadActions.of(BuildContext context, WidgetRef ref) => LeadActions._(
+    AppToaster.maybeOf(context),
+    ref.read(leadRequestFnProvider),
+  );
+
+  final AppToaster? _toaster;
+  final LeadRequestFn? _request;
+
+  /// An already-answered item shows nothing: the next `lead:state` drops it.
+  /// [toastOnFailure] false silences every failure, for background reads.
+  Future<LeadOutcome> send(
+    Map<String, Object?> action, {
+    bool toastOnFailure = true,
+  }) async {
+    final request = _request;
+    LeadOutcome outcome;
+    if (request == null) {
+      outcome = const LeadUnreachable();
+    } else {
+      try {
+        outcome = await request(action);
+      } catch (_) {
+        outcome = const LeadUnreachable();
+      }
+    }
+    if (toastOnFailure) {
+      switch (outcome) {
+        case LeadOk():
+          break;
+        case LeadRefused(:final code):
+          if (code != 'ALREADY_ANSWERED') _toast(leadErrorText(code));
+        case LeadUnreachable():
+          _toast(kLeadCouldNotReach);
+      }
+    }
+    return outcome;
+  }
+
+  void _toast(String text) =>
+      _toaster?.showMessage(text, kind: ToastKind.error);
+
+  Future<LeadOutcome> say(String text, {String? targetTaskId}) => send({
+    'kind': LeadActionKind.say,
+    'text': text,
+    'targetTaskId': ?targetTaskId,
+  });
+
+  Future<LeadOutcome> rebindMessage(String userMessageId, String? taskId) =>
+      send({
+        'kind': LeadActionKind.rebindMessage,
+        'userMessageId': userMessageId,
+        'taskId': taskId,
+      });
+
+  Future<LeadOutcome> startTask(String taskId) =>
+      send({'kind': LeadActionKind.startTask, 'taskId': taskId});
+
+  Future<LeadOutcome> discardDraft(String taskId) =>
+      send({'kind': LeadActionKind.discardDraft, 'taskId': taskId});
+
+  Future<LeadOutcome> editDraft(
+    String taskId, {
+    String? title,
+    List<({String goalId, String title})>? goalEdits,
+    List<String>? removeGoalIds,
+    List<String>? removeAllowedCommands,
+  }) => send({
+    'kind': LeadActionKind.editDraft,
+    'taskId': taskId,
+    'title': ?title,
+    if (goalEdits != null)
+      'goalEdits': [
+        for (final e in goalEdits) {'goalId': e.goalId, 'title': e.title},
+      ],
+    'removeGoalIds': ?removeGoalIds,
+    'removeAllowedCommands': ?removeAllowedCommands,
+  });
+
+  Future<LeadOutcome> addGoal(String taskId, String text) => send({
+    'kind': LeadActionKind.addGoal,
+    'taskId': taskId,
+    'text': text,
+  });
+
+  Future<LeadOutcome> addToTask(String taskId, String text) => send({
+    'kind': LeadActionKind.addToTask,
+    'taskId': taskId,
+    'text': text,
+  });
+
+  Future<LeadOutcome> renameTask(String taskId, String title) => send({
+    'kind': LeadActionKind.renameTask,
+    'taskId': taskId,
+    'title': title,
+  });
+
+  Future<LeadOutcome> moveUp(String taskId) =>
+      send({'kind': LeadActionKind.moveUp, 'taskId': taskId});
+
+  Future<LeadOutcome> pauseTask(String taskId) =>
+      send({'kind': LeadActionKind.pauseTask, 'taskId': taskId});
+
+  Future<LeadOutcome> resumeTask(String taskId) =>
+      send({'kind': LeadActionKind.resumeTask, 'taskId': taskId});
+
+  Future<LeadOutcome> cancelTask(String taskId, {required bool confirmed}) =>
+      send({
+        'kind': LeadActionKind.cancelTask,
+        'taskId': taskId,
+        'confirmed': confirmed,
+      });
+
+  Future<LeadOutcome> closeTask(String taskId) =>
+      send({'kind': LeadActionKind.closeTask, 'taskId': taskId});
+
+  Future<LeadOutcome> reopenGoal(String goalId) =>
+      send({'kind': LeadActionKind.reopenGoal, 'goalId': goalId});
+
+  Future<LeadOutcome> answerApproval(
+    String approvalId,
+    LeadApprovalDecision decision,
+  ) => send({
+    'kind': LeadActionKind.answerApproval,
+    'approvalId': approvalId,
+    'decision': decision.wire,
+  });
+
+  /// [choice] is the wire choice for the item's kind; a `send_hint` carries its
+  /// words as the top-level `text`.
+  Future<LeadOutcome> answerNeedsYou(
+    String needsYouId,
+    String choice, {
+    String? hintText,
+  }) => send({
+    'kind': LeadActionKind.answerNeedsYou,
+    'needsYouId': needsYouId,
+    'choice': choice,
+    'text': ?hintText,
+  });
+
+  Future<LeadOutcome> dropGoal(String goalId) =>
+      send({'kind': LeadActionKind.dropGoal, 'goalId': goalId});
+
+  Future<LeadOutcome> stepIn(String sessionId) =>
+      send({'kind': LeadActionKind.stepIn, 'sessionId': sessionId});
+
+  Future<LeadOutcome> resetStore() =>
+      send({'kind': LeadActionKind.resetStore});
+
+  Future<LeadOutcome> undoSafeguard(String safeguardId) => send({
+    'kind': LeadActionKind.undoSafeguard,
+    'safeguardId': safeguardId,
+  });
+}
+
+// ---- Reads -----------------------------------------------------------------
+
+/// `get_evidence`: the full row including its output tail. Never toasts; a
+/// failure yields null.
+final leadEvidenceProvider = FutureProvider.autoDispose
+    .family<LeadEvidenceModel?, String>((ref, evidenceId) async {
+      final request = ref.watch(leadRequestFnProvider);
+      if (request == null) return null;
+      final outcome = await _quietly(
+        request,
+        {'kind': LeadActionKind.getEvidence, 'evidenceId': evidenceId},
+      );
+      if (outcome is! LeadOk) return null;
+      return LeadEvidenceModel.fromJson(Map<String, dynamic>.from(outcome.result));
+    });
+
+class LeadClosePreviewView {
+  const LeadClosePreviewView({required this.removable, required this.kept});
+
+  final int removable;
+  final List<({String branch, String reason})> kept;
+}
+
+/// The sorted session ids of a task's workers, so a change in who works on it
+/// forces the close preview to be asked again.
+String leadWorkerSig(LeadStateModel s, String taskId) {
+  final ids = [
+    for (final w in s.workers)
+      if (w.taskId == taskId) w.sessionId,
+  ]..sort();
+  return ids.join(',');
+}
+
+/// `close_preview`. The [workerSig] key re-requests it when the task's workers
+/// change.
+final leadClosePreviewProvider = FutureProvider.autoDispose
+    .family<LeadClosePreviewView?, ({String taskId, String workerSig})>((
+      ref,
+      key,
+    ) async {
+      final request = ref.watch(leadRequestFnProvider);
+      if (request == null) return null;
+      final outcome = await _quietly(
+        request,
+        {'kind': LeadActionKind.closePreview, 'taskId': key.taskId},
+      );
+      if (outcome is! LeadOk) return null;
+      final removable = outcome.result['removable'];
+      final kept = outcome.result['kept'];
+      if (removable is! num) return null;
+      return LeadClosePreviewView(
+        removable: removable.toInt(),
+        kept: [
+          if (kept is List)
+            for (final k in kept)
+              if (k is Map && k['branch'] is String)
+                (
+                  branch: k['branch'] as String,
+                  reason: k['reason'] is String ? k['reason'] as String : '',
+                ),
+        ],
+      );
+    });
+
+Future<LeadOutcome> _quietly(
+  LeadRequestFn request,
+  Map<String, Object?> action,
+) async {
+  try {
+    return await request(action);
+  } catch (_) {
+    return const LeadUnreachable();
+  }
+}
+
+// ---- UI selection state ----------------------------------------------------
+
+typedef LeadPanelTarget = ({String sessionId, String taskId});
+
+/// Which task the desktop panel shows, for which Lead chat.
+final leadPanelTaskProvider =
+    NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>(
+      () => ValueController(null),
+    );
+
+/// Set by "Answer it"; the Lead chat scrolls the pinned card into view, then
+/// clears it.
+final leadRevealApprovalProvider =
+    NotifierProvider<ValueController<String?>, String?>(
+      () => ValueController(null),
+    );
+
+/// The composer's target chip, per Lead chat (keyed by session id). A card's
+/// "Reply" and the `#` picker set it.
+final leadComposerTargetProvider =
+    NotifierProvider.family<ValueController<String?>, String?, String>(
+      (sessionId) => ValueController<String?>(null),
+    );
+
+/// Client-only navigation to a worker session.
+void openLeadWorkerSession(WidgetRef ref, String sessionId) {
+  final container = ref.container;
+  if (!focusSessionInFocusedProject(container, sessionId)) return;
+  container
+      .read(workbenchSurfaceProvider.notifier)
+      .set(WorkbenchSurface.workspace);
+  container
+      .read(navControllerProvider.notifier)
+      .commit(
+        NavLocation(
+          target: container.read(selectedTargetProvider),
+          surface: WorkbenchSurface.workspace,
+          sessionId: sessionId,
+        ),
+      );
+}
+
+/// "Open the diff": the task's most recent worker (running first, else the
+/// latest in state order), then the Git tab. With no worker, the Git tab only.
+void openLeadTaskDiff(WidgetRef ref, LeadStateModel s, String taskId) {
+  LeadWorkerModel? pick;
+  for (final w in s.workers) {
+    if (w.taskId != taskId) continue;
+    if (w.running) {
+      pick = w;
+    } else if (pick == null || !pick.running) {
+      pick = w;
+    }
+  }
+  if (pick != null) openLeadWorkerSession(ref, pick.sessionId);
+  revealWorkspaceView(ref, WorkspaceView.git);
+}
+
+// ---- View lease ------------------------------------------------------------
+
+/// Tells the bridge a Lead view is on screen so pushes stay quiet. The 60 s
+/// refresh lives in the service; this only signals.
+class LeadViewLease extends ConsumerStatefulWidget {
+  const LeadViewLease({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<LeadViewLease> createState() => _LeadViewLeaseState();
+}
+
+class _LeadViewLeaseState extends ConsumerState<LeadViewLease>
+    with WidgetsBindingObserver {
+  LeadService? _service;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _set(true);
+  }
+
+  void _set(bool visible) {
+    if (!visible) {
+      _service?.setViewVisible(false);
+      return;
+    }
+    final service = focusedServiceOrNull(ref.container, (s) => s.leadService);
+    if (!identical(service, _service)) _service?.setViewVisible(false);
+    _service = service;
+    service?.setViewVisible(true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    switch (state) {
+      case AppLifecycleState.resumed:
+        _set(true);
+      case AppLifecycleState.paused || AppLifecycleState.hidden:
+        _set(false);
+      case AppLifecycleState.inactive || AppLifecycleState.detached:
+        break;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    // The service captured while visible, not a fresh lookup: focus may have
+    // moved to another project since, and its lease is not ours to drop.
+    _service?.setViewVisible(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Whether the layout is the phone's.
+bool leadIsPhone(BuildContext c) =>
+    MediaQuery.sizeOf(c).width < kCompactBreakpoint;

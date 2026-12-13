@@ -32,6 +32,12 @@ final _kSidebarGroupBy = scopedStorageKey('antgrid.sidebar_group_by.v1');
 final _kHideGitIgnoredFiles = scopedStorageKey(
   'antgrid.hide_git_ignored_files.v1',
 );
+final _kLeadFirstApprovalSeen = scopedStorageKey(
+  'antgrid.lead_first_approval_seen.v1',
+);
+final _kShowLeadRawTranscript = scopedStorageKey(
+  'antgrid.show_lead_raw_transcript.v1',
+);
 
 /// Every key AppSettings persists. The WithCache instance backing app settings
 /// must allow exactly these — reads/writes of any other key throw.
@@ -50,6 +56,8 @@ final appSettingsPrefsKeys = <String>{
   _kSidebarHidden,
   _kSidebarGroupBy,
   _kHideGitIgnoredFiles,
+  _kLeadFirstApprovalSeen,
+  _kShowLeadRawTranscript,
 };
 
 /// How the session sidebar and the phone home arrange sessions.
@@ -69,6 +77,8 @@ class AppSettings {
     this.sidebarHidden = false,
     this.sidebarGroupBy = SidebarGroupBy.date,
     this.hideGitIgnoredFiles = false,
+    this.leadFirstApprovalSeen = false,
+    this.showLeadRawTranscript = false,
   });
 
   final String? defaultRelayUrl;
@@ -104,6 +114,14 @@ class AppSettings {
   /// until focus lands on it.
   final bool hideGitIgnoredFiles;
 
+  /// Whether the one-time "it wants to run a command you haven't allowed" line
+  /// has already been shown on an approval card. One-way: it is never cleared.
+  final bool leadFirstApprovalSeen;
+
+  /// Developer toggle: shows the lead's chat untouched (prefix lines,
+  /// deliveries and work machinery included) for diagnosing it.
+  final bool showLeadRawTranscript;
+
   static const defaults = AppSettings();
 
   AppSettings copyWith({
@@ -119,6 +137,8 @@ class AppSettings {
     bool? sidebarHidden,
     SidebarGroupBy? sidebarGroupBy,
     bool? hideGitIgnoredFiles,
+    bool? leadFirstApprovalSeen,
+    bool? showLeadRawTranscript,
   }) {
     return AppSettings(
       defaultRelayUrl: clearDefaultRelayUrl
@@ -135,6 +155,10 @@ class AppSettings {
       sidebarHidden: sidebarHidden ?? this.sidebarHidden,
       sidebarGroupBy: sidebarGroupBy ?? this.sidebarGroupBy,
       hideGitIgnoredFiles: hideGitIgnoredFiles ?? this.hideGitIgnoredFiles,
+      leadFirstApprovalSeen:
+          leadFirstApprovalSeen ?? this.leadFirstApprovalSeen,
+      showLeadRawTranscript:
+          showLeadRawTranscript ?? this.showLeadRawTranscript,
     );
   }
 
@@ -163,6 +187,10 @@ class AppSettings {
       ),
       hideGitIgnoredFiles:
           prefs.getBool(_kHideGitIgnoredFiles) ?? d.hideGitIgnoredFiles,
+      leadFirstApprovalSeen:
+          prefs.getBool(_kLeadFirstApprovalSeen) ?? d.leadFirstApprovalSeen,
+      showLeadRawTranscript:
+          prefs.getBool(_kShowLeadRawTranscript) ?? d.showLeadRawTranscript,
     );
   }
 }
@@ -272,6 +300,17 @@ class AppSettingsService extends Notifier<AppSettings> {
     await _prefs.setBool(_kHideGitIgnoredFiles, hidden);
   }
 
+  Future<void> setLeadFirstApprovalSeen() async {
+    if (state.leadFirstApprovalSeen) return;
+    state = state.copyWith(leadFirstApprovalSeen: true);
+    await _prefs.setBool(_kLeadFirstApprovalSeen, true);
+  }
+
+  Future<void> setShowLeadRawTranscript(bool on) async {
+    state = state.copyWith(showLeadRawTranscript: on);
+    await _prefs.setBool(_kShowLeadRawTranscript, on);
+  }
+
   /// Restores what the Appearance section shows — theme and accent — and
   /// nothing else. A button inside that section that also reached privacy or
   /// connection settings would silently undo an analytics opt-out for someone
@@ -307,6 +346,8 @@ class AppSettingsService extends Notifier<AppSettings> {
       _prefs.remove(_kSidebarHidden),
       _prefs.remove(_kSidebarGroupBy),
       _prefs.remove(_kHideGitIgnoredFiles),
+      _prefs.remove(_kLeadFirstApprovalSeen),
+      _prefs.remove(_kShowLeadRawTranscript),
     ]);
   }
 }
