@@ -3,6 +3,7 @@ import {
   capEventText,
   forEachJsonlLine,
   userEvent,
+  type HandoffEvent,
   type HandoffEventsFn,
 } from "../handoff/events";
 
@@ -57,6 +58,22 @@ function effectResult(state: Rec): { output: string; isError: boolean } | undefi
   return undefined;
 }
 
+/** 3.2.2's `/rewind` summary marks its model-context message with the
+ * checkpoint details; its text also wears the compaction tags, but it belongs
+ * to its own `summary` checkpoint, never to an earlier compaction. */
+const isRewindSummary = (content: unknown): boolean =>
+  Array.isArray(content) && content.some((part) => isRec(part) && isRec(part._meta) && part._meta.vibe_summary !== undefined);
+
+/** A `/rewind` summary replaces one side of a user message, and its checkpoint
+ * carries the text: `from_here` ends the history, `up_to_here` starts it. */
+function rewindSummaryEvent(details: unknown, at: string): HandoffEvent {
+  const summary = isRec(details) ? str(details.summary)?.trim() : undefined;
+  const note = isRec(details) && details.scope === "up_to_here"
+    ? "Vibe summarized everything before this point"
+    : "Vibe summarized the conversation from this point on";
+  return { kind: "compaction", note, ...(summary ? { summary: capEventText(summary) } : {}), at };
+}
+
 /** Vibe 3: the projection history, with the summary for its latest compaction
  * taken from the model context, which is the only place Vibe keeps it. */
 async function unifiedEvents(dir: string, manifest: Parameters<HandoffEventsFn>[1], sink: Parameters<HandoffEventsFn>[2], signal: AbortSignal): Promise<void> {
@@ -64,6 +81,7 @@ async function unifiedEvents(dir: string, manifest: Parameters<HandoffEventsFn>[
   if (manifest.files.some((file) => file.name === UNIFIED_CONTEXT)) {
     await forEachJsonlLine(join(dir, UNIFIED_CONTEXT), (_lineNo, value) => {
       if (!isRec(value) || !isRec(value.message) || value.message.role !== "user") return;
+      if (isRewindSummary(value.message.content)) return;
       summary = compactionSummary(contentText(value.message.content)) ?? summary;
     }, signal);
   }
@@ -77,6 +95,8 @@ async function unifiedEvents(dir: string, manifest: Parameters<HandoffEventsFn>[
     if (isCompaction(value)) {
       const text = lineNo === lastCompaction ? summary : undefined;
       sink({ kind: "compaction", ...(text ? { summary: capEventText(text) } : { note: "Vibe compacted here; only its latest summary is kept" }), at });
+    } else if (value.type === "checkpoint" && value.kind === "summary") {
+      sink(rewindSummaryEvent(value.details, at));
     } else if (value.type === "message" && value.role === "user") {
       const text = contentText(value.content).trim();
       if (text) sink(userEvent(text, at));
