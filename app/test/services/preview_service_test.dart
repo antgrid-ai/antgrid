@@ -417,6 +417,121 @@ void main() {
       await session.close();
     });
 
+    group('a listener the OS took', () {
+      test('is re-bound on the same port and the tab is owed a reload',
+          () async {
+        final t = FakeAgentTransport();
+        final session = await newFakeProjectSession(t);
+        final svc = session.previewService;
+        final port = await freePort();
+        await svc.openTab(port, path: '/dashboard');
+        final tab = svc.currentState.activeTab!;
+
+        await svc.debugForwarder(port)!.debugDropListeners();
+        await expectRefused(port);
+        final emitted = svc.stateStream.first;
+        await svc.reviveListener(port);
+        await emitted;
+
+        expect(svc.currentState.activeTab?.currentUrl, tab.currentUrl);
+        expect(svc.takeListenerRevived(port), isTrue);
+        expect(svc.takeListenerRevived(port), isFalse);
+        await connectLoopback(port);
+        await _waitUntil(() => t.tunnelTcpOpens.length == 2);
+        expect(t.tunnelTcpOpens.last.probe, isFalse);
+
+        await svc.closeTab(port);
+        await session.close();
+      });
+
+      test('moves the tab to a new local port when its port was taken',
+          () async {
+        final t = FakeAgentTransport();
+        final session = await newFakeProjectSession(t);
+        final svc = session.previewService;
+        final port = await freePort();
+        await svc.openTab(port, path: '/dashboard?x=1');
+
+        await svc.debugForwarder(port)!.debugDropListeners();
+        await squat(port);
+        await svc.reviveListener(port);
+
+        final moved = svc.currentState.activeTab!;
+        expect(moved.port, port);
+        expect(moved.localPort, isNot(port));
+        expect(
+          moved.currentUrl,
+          'http://localhost:${moved.localPort}/dashboard?x=1',
+        );
+        expect(svc.takeListenerRevived(port), isFalse);
+
+        await svc.closeTab(port);
+        await session.close();
+      });
+
+      test('a healthy listener is left alone', () async {
+        final t = FakeAgentTransport();
+        final session = await newFakeProjectSession(t);
+        final svc = session.previewService;
+        final port = await freePort();
+        await svc.openTab(port);
+        final before = svc.currentState;
+
+        await svc.reviveListener(port);
+
+        expect(svc.currentState, same(before));
+        expect(svc.takeListenerRevived(port), isFalse);
+        expect(t.tunnelTcpOpens, hasLength(1));
+
+        await svc.closeTab(port);
+        await session.close();
+      });
+
+      test('is re-bound when the app resumes', () async {
+        final t = FakeAgentTransport();
+        final session = await newFakeProjectSession(t);
+        final svc = session.previewService..activate();
+        final port = await freePort();
+        await svc.openTab(port);
+        await svc.debugForwarder(port)!.debugDropListeners();
+
+        session.setLifecyclePaused(true);
+        await Future<void>.delayed(Duration.zero);
+        session.setLifecyclePaused(false);
+
+        await _waitUntil(() => svc.takeListenerRevived(port));
+        await connectLoopback(port);
+
+        await svc.closeTab(port);
+        await session.close();
+      });
+
+      test('is re-bound when a rebuilt session adopts it', () async {
+        final handoff = PreviewHandoff();
+        addTearDown(handoff.clear);
+        final oldSession = await newFakeProjectSession(FakeAgentTransport());
+        final oldSvc = PreviewService.fromSession(oldSession, handoff: handoff);
+        final port = await freePort();
+        await oldSvc.openTab(port);
+        await oldSvc.debugForwarder(port)!.debugDropListeners();
+        await oldSvc.dispose();
+        await oldSession.close();
+        await expectRefused(port);
+
+        final newT = FakeAgentTransport();
+        final newSession = await newFakeProjectSession(newT);
+        final newSvc = PreviewService.fromSession(newSession, handoff: handoff);
+
+        await _waitUntil(() => newSvc.takeListenerRevived(port));
+        await connectLoopback(port);
+        await _waitUntil(() => newT.tunnelTcpOpens.isNotEmpty);
+
+        await newSvc.closeTab(port);
+        await newSvc.dispose();
+        await newSession.close();
+      });
+    });
+
     test('closing a tab releases its forwarded port', () async {
       final t = FakeAgentTransport();
       final session = await newFakeProjectSession(t);

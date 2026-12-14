@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:antgrid_relay_client/antgrid_relay_client.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 
 import '../util/ab_log.dart';
@@ -26,10 +27,14 @@ class PreviewPortForwarder {
   TunnelTcpOpener? _open;
   final String Function() _mintConnId;
 
+  /// IPv4 first, then IPv6 when the host has it.
   final List<ServerSocket> _servers = [];
   final Set<_Connection> _live = {};
   int _port = 0;
   bool _closed = false;
+
+  _SelfProbe? _probe;
+  Future<bool>? _ensuring;
 
   /// The port the WebView must load. Differs from the requested one only when
   /// that port was already taken locally.
@@ -105,6 +110,27 @@ class PreviewPortForwarder {
   }
 
   void _accept(Socket socket) {
+    final probe = _probe;
+    if (probe != null) {
+      final source = probe.sourcePort;
+      // The accept and the probe's connect complete as two separate events in
+      // either order, so until the probe knows its own source port nothing
+      // accepted can be told apart from a WebView connection.
+      if (source == null) {
+        probe.held.add(socket);
+        return;
+      }
+      if (socket.remotePort == source &&
+          socket.remoteAddress.type == probe.family) {
+        socket.destroy();
+        if (!probe.accepted.isCompleted) probe.accepted.complete(true);
+        return;
+      }
+    }
+    _admit(socket);
+  }
+
+  void _admit(Socket socket) {
     final open = _open;
     if (_closed || open == null) {
       if (open == null) {
@@ -137,19 +163,117 @@ class PreviewPortForwarder {
   /// transport they were opened on.
   void rebind(TunnelTcpOpener? open) => _open = open;
 
+  /// Whether every bound loopback listener still delivers connections to this
+  /// forwarder, found by connecting to each one and waiting for that very
+  /// connection to be accepted here; it never reaches the tunnel.
+  ///
+  /// iOS reclaims a suspended app's listening sockets without telling the
+  /// owner (Apple TN2277): the `ServerSocket` stream reports no error, and the
+  /// WebView's loads are refused until the port is bound again. A connection
+  /// that is accepted somewhere else, by another process that took the port,
+  /// also counts as not listening.
+  Future<bool> isListening() async {
+    if (_closed || _servers.isEmpty) return false;
+    final addresses = [
+      InternetAddress.loopbackIPv4,
+      if (_servers.length > 1) InternetAddress.loopbackIPv6,
+    ];
+    for (final address in addresses) {
+      if (!await _acceptsOwnConnection(address)) return false;
+    }
+    return true;
+  }
+
+  static const _probeTimeout = Duration(seconds: 1);
+
+  Future<bool> _acceptsOwnConnection(InternetAddress address) async {
+    final probe = _SelfProbe(address.type);
+    _probe = probe;
+    Socket? socket;
+    try {
+      socket = await Socket.connect(address, _port, timeout: _probeTimeout);
+      probe.sourcePort = socket.port;
+      probe.held
+        ..forEach(_accept)
+        ..clear();
+      return await probe.accepted.future.timeout(
+        _probeTimeout,
+        onTimeout: () => false,
+      );
+    } on SocketException {
+      return false;
+    } finally {
+      socket?.destroy();
+      if (identical(_probe, probe)) _probe = null;
+      probe.held.forEach(_admit);
+    }
+  }
+
+  /// Binds the listeners again when [isListening] finds them gone, preferring
+  /// the port already in use so the tab's origin, and with it its cookies and
+  /// storage, stays the same. Connections already accepted are left alone.
+  /// Returns whether it re-bound; [port] then says where. Concurrent calls
+  /// share one check.
+  Future<bool> ensureListening() =>
+      _ensuring ??= _ensureListening().whenComplete(() => _ensuring = null);
+
+  Future<bool> _ensureListening() async {
+    if (await isListening() || _closed) return false;
+    await _closeListeners();
+    if (_closed) return false;
+    await start(_port);
+    if (_closed) {
+      await _closeListeners();
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _closeListeners() async {
+    final stale = List.of(_servers);
+    _servers.clear();
+    for (final server in stale) {
+      try {
+        await server.close();
+      } on Object {
+        // A reclaimed socket may fail to close; the port is free either way.
+      }
+    }
+  }
+
+  /// Stands in for the OS reclaiming the listeners: they stop accepting while
+  /// this forwarder still believes it is bound.
+  @visibleForTesting
+  Future<void> debugDropListeners() async {
+    for (final server in _servers) {
+      await server.close();
+    }
+  }
+
   /// Stops listening and aborts every live connection.
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    for (final server in _servers) {
-      await server.close();
-    }
-    _servers.clear();
+    await _closeListeners();
     for (final connection in _live.toList()) {
       connection.end(abort: true);
     }
     _live.clear();
   }
+}
+
+/// The forwarder's own connection to one of its listeners, in flight.
+class _SelfProbe {
+  _SelfProbe(this.family);
+
+  final InternetAddressType family;
+
+  /// The probe's local port, which the listener sees as the remote port.
+  int? sourcePort;
+
+  /// Connections accepted before [sourcePort] was known.
+  final List<Socket> held = [];
+  final Completer<bool> accepted = Completer<bool>();
 }
 
 /// One accepted socket paired with its tunnel channel. An end in either
