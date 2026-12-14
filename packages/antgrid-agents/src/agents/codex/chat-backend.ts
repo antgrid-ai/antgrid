@@ -319,7 +319,7 @@ export class CodexDriver extends ChatSession {
         .filter((p) => p?.allowed !== false && p?.id)
         .map((p) => ({
           id: String(p.id),
-          name: String(p.id),
+          name: PROFILE_NAMES[String(p.id)] ?? String(p.id),
           ...(p?.description ? { description: String(p.description) } : {}),
         }));
     }
@@ -864,6 +864,14 @@ export class CodexDriver extends ChatSession {
     this.emitPlan(turnId, [{ text: String(p?.item?.text ?? ""), status: "pending" }]);
   }
 }
+
+// Display names for codex's built-in permission profiles; the id still goes
+// back on turn/start. The raw ":danger-full-access" read as "approve
+// everything", but a profile sets only the sandbox: codex still asks before
+// MCP tool calls, and the browser plugin asks before each site.
+const PROFILE_NAMES: Record<string, string> = {
+  ":danger-full-access": "Full access",
+};
 
 // codex-rs app-server's per-call ceiling for thread/turns/list pages.
 const CODEX_TURNS_PAGE_MAX = 100;

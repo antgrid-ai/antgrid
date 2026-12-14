@@ -31,6 +31,7 @@ function makeFakeEndpoint(opts?: { onRequest?: (method: string, params: any) => 
     ] },
     "permissionProfile/list": { data: [
       { id: ":workspace", allowed: true },
+      { id: ":danger-full-access", allowed: true },
       { id: "locked", description: "not allowed", allowed: false },
     ] },
     "skills/list": { data: [
@@ -865,7 +866,11 @@ describe("capabilities discovery", () => {
     expect(caps.models).toEqual([
       { id: "gpt-5.2", name: "GPT-5.2", efforts: ["low", "high"], defaultEffort: "medium" },
     ]); // hidden model filtered
-    expect(caps.modes).toEqual([{ id: ":workspace", name: ":workspace" }]); // allowed:false filtered
+    // allowed:false filtered; full access gets a display name, its id unchanged.
+    expect(caps.modes).toEqual([
+      { id: ":workspace", name: ":workspace" },
+      { id: ":danger-full-access", name: "Full access" },
+    ]);
     expect(caps.commands.map((c: any) => c.id)).toEqual(["skill:code-review", "builtin:compact", "builtin:review"]);
   });
 
