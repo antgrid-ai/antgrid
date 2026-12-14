@@ -38,7 +38,7 @@ void main() {
           controlPlaneStateProvider('work').overrideWith(
             (_) => Stream.value(
               const ControlPlaneState(
-                toolsReceived: true,
+                toolsAdvert: AdvertStatus.received,
                 tools: [AdvertisedTool(tool: 'codex', label: 'Codex')],
               ),
             ),

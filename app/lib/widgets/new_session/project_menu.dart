@@ -8,8 +8,9 @@ import '../../providers/new_session_picker.dart';
 import '../../providers/project_composer.dart';
 import '../../providers/project_index.dart';
 import '../../providers/supervisor_status.dart';
+import '../../services/control_plane_client.dart' show AdvertStatus;
 import '../../utils/platform_utils.dart';
-import '../ab_status_helpers.dart' show emptyAdvertHint;
+import '../ab_status_helpers.dart' show emptyAdvertHint, projectsUnlistedCopy;
 import '../picker_popup.dart';
 import 'where_line_picker.dart';
 
@@ -136,6 +137,16 @@ class _ProjectChipState extends ConsumerState<ProjectChip> {
     // for a machine that is actually unreachable.
     if (cp.hasError) {
       return const _ProjectMenuContent(errorText: 'Machine offline');
+    }
+    // A connected machine's list is neither "offline" nor "none" until its
+    // advert has landed.
+    switch (cp.value?.projectsAdvert) {
+      case AdvertStatus.pending:
+        return const _ProjectMenuContent(loading: true);
+      case AdvertStatus.missing:
+        return const _ProjectMenuContent(errorText: projectsUnlistedCopy);
+      case AdvertStatus.received || AdvertStatus.unknown || null:
+        break;
     }
     return _ProjectMenuContent(
       emptyText: emptyAdvertHint(cp.value?.remoteAccessEnabled),

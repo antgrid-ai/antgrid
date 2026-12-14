@@ -127,6 +127,9 @@ class MachineConnection {
   Stream<SupervisorStatus?> get statusStream =>
       seededStream(() => _status, _statuses.stream);
 
+  /// The status [statusStream] would seed a new listener with.
+  SupervisorStatus? get status => _status;
+
   void _publishStatus(SupervisorStatus? status) {
     _status = status;
     if (!_statuses.isClosed) _statuses.add(status);

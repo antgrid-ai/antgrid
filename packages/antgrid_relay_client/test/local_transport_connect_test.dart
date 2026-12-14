@@ -106,4 +106,17 @@ void main() {
     final hello = await agent.hello.future;
     expect(hello.containsKey('capabilities'), isFalse);
   });
+
+  test('a refused snapshot still ends with an unanswered marker', () async {
+    final agent = _HelloRecorder();
+    await agent.start();
+    addTearDown(agent.close);
+    final t = LocalTransport(port: agent.port, token: 't', appPid: 1);
+    addTearDown(t.dispose);
+    await t.connect();
+    // Subscribed after connect, as a reader built later is: the marker must
+    // come from the replay cache.
+    final first = await t.messages.first;
+    expect(SnapshotEnd.from(first)?.answered, isFalse);
+  });
 }
