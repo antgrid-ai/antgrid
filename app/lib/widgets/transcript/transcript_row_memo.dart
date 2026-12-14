@@ -27,8 +27,7 @@ bool sameRowInputs(TranscriptRow a, TranscriptRow b) {
     (ToolCallRowData a, ToolCallRowData b) =>
       identical(a.item, b.item) && a.nested == b.nested,
     (ExploreGroupRowData a, ExploreGroupRowData b) =>
-      a.turnId == b.turnId &&
-          a.live == b.live &&
+      a.live == b.live &&
           a.expanded == b.expanded &&
           a.items.length == b.items.length &&
           _sameItems(a.items, b.items),

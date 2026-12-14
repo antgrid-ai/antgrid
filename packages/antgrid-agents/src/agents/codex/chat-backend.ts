@@ -522,7 +522,7 @@ export class CodexDriver extends ChatSession {
         && typeof p.item.processId === "string" && p.item.processId.length > 0) {
         this.liveExecs.set(String(p.item.id ?? ""), {
           processId: p.item.processId,
-          title: firstLine(codexCommandScript(p.item).script) || "shell",
+          title: firstLine(codexCommandScript(p.item)) || "shell",
           startedAt: Date.now(),
         });
       }

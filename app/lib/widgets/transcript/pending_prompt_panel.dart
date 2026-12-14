@@ -181,6 +181,13 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
         child: SingleChildScrollView(key: ValueKey(promptId), child: child),
       );
 
+  Widget _questionPrompt(BuildContext context, AgentQuestion question) =>
+      _bounded(
+        context,
+        question.questionId,
+        _prompt(context, question.prompt),
+      );
+
   Widget _detail(BuildContext context, String text) => DecoratedBox(
     decoration: BoxDecoration(color: CarbonTheme.of(context).layer(2)),
     child: Padding(
@@ -289,11 +296,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _bounded(
-          context,
-          question.questionId,
-          _prompt(context, question.prompt),
-        ),
+        _questionPrompt(context, question),
         const SizedBox(height: CarbonSpacing.spacing05),
         if (stacked) ...[
           field,
@@ -320,11 +323,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _bounded(
-          context,
-          question.questionId,
-          _prompt(context, question.prompt),
-        ),
+        _questionPrompt(context, question),
         const SizedBox(height: CarbonSpacing.spacing05),
         _buttons([
           for (var i = 0; i < question.options.length; i++)
@@ -354,11 +353,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _bounded(
-          context,
-          question.questionId,
-          _prompt(context, question.prompt),
-        ),
+        _questionPrompt(context, question),
         const SizedBox(height: CarbonSpacing.spacing03),
         for (final option in question.options)
           CarbonCheckbox(

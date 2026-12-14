@@ -6,7 +6,7 @@ import {
   type PlanStatus, type ToolStatus,
 } from "../../structured/tool-card";
 import {
-  classifyShellCommand, displayPath, firstLine, isReadOnlyScript, relativizeDisplay, unwrapShellDetailed,
+  displayPath, firstLine, isReadOnlyScript, shellDisplay, unwrapShellDetailed,
   type ToolDisplay,
 } from "../../structured/tool-display";
 
@@ -62,11 +62,10 @@ export function mapTokenBreakdown(b: any): AgentUsageBreakdown {
 /** What a commandExecution ran, as a plain script: codex's own parse when it
  *  split the command into exactly one action, else the command with any
  *  `sh -c` / `powershell -Command` wrapper removed. */
-export function codexCommandScript(raw: any): { script: string; powershell: boolean } {
-  const unwrapped = unwrapShellDetailed(String(raw?.command ?? ""));
+export function codexCommandScript(raw: any): string {
   const acts = wellTypedActions(raw?.commandActions);
-  if (acts.length === 1) return { script: acts[0].command, powershell: unwrapped.powershell };
-  return unwrapped;
+  if (acts.length === 1) return acts[0].command;
+  return unwrapShellDetailed(String(raw?.command ?? "")).script;
 }
 
 function wellTypedActions(v: unknown): any[] {
@@ -76,39 +75,15 @@ function wellTypedActions(v: unknown): any[] {
     && (a.type === "read" || a.type === "listFiles" || a.type === "search" || a.type === "unknown"));
 }
 
-// codex's parser sees the argv, not the shell, so a redirection or a
-// substitution in the script means the "read" it reported also writes or
-// executes something else. A backslash before a quote is refused outright:
-// it is a path separator on Windows and an escape elsewhere, and guessing
-// wrong would hide a quote from this scan.
-function hasSubstitutionOrRedirect(script: string): boolean {
-  let quote: string | null = null;
-  for (let i = 0; i < script.length; i++) {
-    const c = script[i];
-    const next = script[i + 1];
-    if (c === "\\" && quote !== "'" && (next === "'" || next === '"')) return true;
-    if (quote === "'") { if (c === "'") quote = null; continue; }
-    if (c === "`") return true;
-    if (c === "$" && (next === "(" || next === "{")) return true;
-    if (quote === '"') { if (c === '"') quote = null; continue; }
-    if (c === "'" || c === '"') quote = c;
-    else if (c === ">" || c === "<") return true;
-  }
-  return false;
-}
-
 function codexCommandDisplay(raw: any, cwd: string | undefined): ToolDisplay | undefined {
   const rel = (p: unknown) => displayPath(String(p), cwd);
-  // codex drops tee/xargs/awk and similar from a pipeline it summarises, so its
-  // reduced `action.command` is never classified and its actions are only
-  // believed when the whole unwrapped command is read-only.
-  const full = unwrapShellDetailed(String(raw?.command ?? ""));
-  const { script, powershell } = full;
+  const { script, powershell } = unwrapShellDetailed(String(raw?.command ?? ""));
+  const windows = powershell || /^[A-Za-z]:/.test(String(raw?.cwd ?? ""));
   const acts = wellTypedActions(raw?.commandActions);
-  if (
-    acts.length > 0 && acts.every((a) => a.type !== "unknown") && !hasSubstitutionOrRedirect(script)
-    && isReadOnlyScript(full.script, { windows: full.powershell || /^[A-Za-z]:/.test(String(raw?.cwd ?? "")) })
-  ) {
+  // codex parses the argv, not the shell, and drops tee/xargs/awk and similar
+  // from a pipeline it summarises, so its actions are only believed when the
+  // whole unwrapped command is read-only.
+  if (acts.length > 0 && acts.every((a) => a.type !== "unknown") && isReadOnlyScript(script, { windows })) {
     const a = acts[0];
     let d: ToolDisplay | undefined;
     if (a.type === "read") {
@@ -129,11 +104,7 @@ function codexCommandDisplay(raw: any, cwd: string | undefined): ToolDisplay | u
       return d;
     }
   }
-  const windows = powershell || /^[A-Za-z]:/.test(String(raw?.cwd ?? ""));
-  const hit = classifyShellCommand(script, { windows });
-  if (hit) return relativizeDisplay(hit, cwd);
-  if (script.trim() === "") return undefined;
-  return { action: "run", target: firstLine(script) };
+  return shellDisplay(raw?.command, undefined, cwd, { windows });
 }
 
 function fileChangeKind(c: any): string {

@@ -124,12 +124,7 @@ export class OpencodeDriver extends ChatSession {
       this.rootSessionId = resumeId;
       try {
         const history = await this.client.messages(resumeId);
-        this.emitTranscriptReplay(opencodeResumeReplay(
-          this.sessionId,
-          history,
-          (p, m) => this.modelContextWindows.get(`${p}/${m}`),
-      this.cwd,
-        ));
+        this.emitTranscriptReplay(this.replay(history));
         this.syncContextFromHistory(history);
       } catch {
         // History read failed; continue with the live session anyway — the next
@@ -151,7 +146,10 @@ export class OpencodeDriver extends ChatSession {
   // start(resumeId) already uses for cold-start resume-replay.
   protected async transcriptSnapshot(): Promise<AbMessage[]> {
     if (!this.rootSessionId) return [];
-    const history = await this.client.messages(this.rootSessionId);
+    return this.replay(await this.client.messages(this.rootSessionId));
+  }
+
+  private replay(history: any[]): AbMessage[] {
     return opencodeResumeReplay(
       this.sessionId,
       history,
@@ -233,12 +231,7 @@ export class OpencodeDriver extends ChatSession {
     const nextHistory = await this.client.messages(this.rootSessionId);
     this.endTurn();
     this.emitSessionReset();
-    this.emitTranscriptReplay(opencodeResumeReplay(
-      this.sessionId,
-      nextHistory,
-      (p, m) => this.modelContextWindows.get(`${p}/${m}`),
-      this.cwd,
-    ));
+    this.emitTranscriptReplay(this.replay(nextHistory));
     this.syncContextFromHistory(nextHistory);
   }
 

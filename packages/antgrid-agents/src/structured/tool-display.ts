@@ -22,10 +22,6 @@ export interface ToolDisplay {
   more?: number;
 }
 
-/** Actions the app folds into an "Explored" group. Mirrored by hand as
- *  `kExploreActions` in app/lib/widgets/transcript/explore_items.dart. */
-export const EXPLORE_ACTIONS: ReadonlySet<string> = new Set(["read", "list", "search"]);
-
 function normalizeSlashes(p: string): string {
   return p.replace(/^\\\\\?\\/, "").replace(/\\/g, "/");
 }
@@ -60,9 +56,20 @@ export function displayPath(p: string, cwd?: string, home: string = homedir()): 
 
 /** First non-blank line, whitespace collapsed, marked when more lines follow. */
 export function firstLine(s: string, max = 120): string {
-  const lines = s.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
-  let out = (lines[0] ?? "").replace(/\s+/g, " ");
-  if (lines.length > 1) out += " …";
+  // Walks to the first non-blank line instead of splitting: the input is often
+  // a heredoc carrying a whole file.
+  let line = "";
+  let next = 0;
+  while (line === "" && next <= s.length) {
+    const nl = s.indexOf("\n", next);
+    const end = nl < 0 ? s.length : nl;
+    line = s.slice(next, end).trim();
+    next = end + 1;
+  }
+  let out = line.replace(/\s+/g, " ");
+  const rest = /\S/g;
+  rest.lastIndex = next;
+  if (line !== "" && rest.test(s)) out += " …";
   return out.length > max ? out.slice(0, max - 1) + "…" : out;
 }
 
@@ -83,8 +90,9 @@ function isDoubleQuotedWord(body: string): boolean {
   return !/(?:^|[^\\])(?:\\\\)*["$`]/.test(body);
 }
 
-/** `unwrapShell` plus whether the script came out of a PowerShell wrapper. A
- *  command that only looks like a wrapper is returned unchanged. */
+/** The script inside `bash -lc '…'` / `powershell -Command '…'`, and whether
+ *  it came out of a PowerShell wrapper. A command that is not such a wrapper,
+ *  or only looks like one, is returned unchanged. */
 export function unwrapShellDetailed(command: string): { script: string; powershell: boolean } {
   const posix = POSIX_WRAP.exec(command);
   if (posix) {
@@ -108,12 +116,6 @@ export function unwrapShellDetailed(command: string): { script: string; powershe
     }
   }
   return { script: command, powershell: false };
-}
-
-/** The script inside `bash -lc '…'` / `powershell -Command '…'`, or the input
- *  unchanged when it is not such a wrapper. */
-export function unwrapShell(command: string): string {
-  return unwrapShellDetailed(command).script;
 }
 
 type Segment = string[];
@@ -271,7 +273,6 @@ function parseArgs(args: string[], exact: ReadonlySet<string>, ps: ReadonlySet<s
       continue;
     }
     bools.add(t.toLowerCase());
-    bools.add(t);
   }
   return { flags, positionals, bools };
 }

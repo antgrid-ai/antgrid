@@ -5,7 +5,7 @@
 import type { AgentError } from "../../protocol";
 import { agentError } from "../../structured/agent-error";
 import type { ToolKind } from "../../structured/tool-card";
-import { displayPath, firstLine, shellDisplay, type ToolDisplay } from "../../structured/tool-display";
+import { displayPath, firstLine, shellDisplay, type ToolAction, type ToolDisplay } from "../../structured/tool-display";
 
 type AbItemToolUse = { id: string; name: string; input: any };
 
@@ -33,22 +33,15 @@ export function claudeToolDisplay(name: string, input: any, cwd?: string): ToolD
     const t = str(v);
     return t === undefined ? undefined : firstLine(t);
   };
+  const one = (action: ToolAction, target: string | undefined): ToolDisplay | undefined =>
+    target === undefined ? undefined : { action, target };
   switch (name) {
     case "Bash":
       if (typeof inp.command !== "string") return undefined;
       return shellDisplay(inp.command, inp.description, cwd, { background: inp.run_in_background === true });
-    case "Read": case "NotebookRead": {
-      const target = rel(inp.file_path ?? inp.notebook_path);
-      return target === undefined ? undefined : { action: "read", target };
-    }
-    case "Write": {
-      const target = rel(inp.file_path);
-      return target === undefined ? undefined : { action: "write", target };
-    }
-    case "Edit": case "MultiEdit": case "NotebookEdit": {
-      const target = rel(inp.file_path ?? inp.notebook_path);
-      return target === undefined ? undefined : { action: "edit", target };
-    }
+    case "Read": case "NotebookRead": return one("read", rel(inp.file_path ?? inp.notebook_path));
+    case "Write": return one("write", rel(inp.file_path));
+    case "Edit": case "MultiEdit": case "NotebookEdit": return one("edit", rel(inp.file_path ?? inp.notebook_path));
     case "Glob": {
       const target = fl(inp.pattern);
       if (target === undefined) return undefined;
@@ -62,27 +55,14 @@ export function claudeToolDisplay(name: string, input: any, cwd?: string): ToolD
       return { action: "search", target, ...(scope !== undefined ? { scope } : {}) };
     }
     case "LS": return { action: "list", target: rel(inp.path ?? ".") ?? "." };
-    case "WebFetch": {
-      const target = str(inp.url);
-      return target === undefined ? undefined : { action: "fetch", target };
-    }
-    case "WebSearch": {
-      const target = fl(inp.query);
-      return target === undefined ? undefined : { action: "web", target };
-    }
-    case "Agent": case "Task": {
-      const target = fl(inp.description);
-      return target === undefined ? undefined : { action: "task", target };
-    }
+    case "WebFetch": return one("fetch", str(inp.url));
+    case "WebSearch": return one("web", fl(inp.query));
+    case "Agent": case "Task": return one("task", fl(inp.description));
     case "TodoWrite": return { action: "todo" };
-    case "TaskOutput": case "BashOutput": case "BashOutputTool": case "AgentOutput": case "AgentOutputTool": {
-      const target = str(inp.task_id) ?? str(inp.bash_id);
-      return target === undefined ? undefined : { action: "output", target };
-    }
-    case "TaskStop": case "KillShell": case "KillBash": {
-      const target = str(inp.task_id) ?? str(inp.shell_id);
-      return target === undefined ? undefined : { action: "stop", target };
-    }
+    case "TaskOutput": case "BashOutput": case "BashOutputTool": case "AgentOutput": case "AgentOutputTool":
+      return one("output", str(inp.task_id) ?? str(inp.bash_id));
+    case "TaskStop": case "KillShell": case "KillBash":
+      return one("stop", str(inp.task_id) ?? str(inp.shell_id));
     case "AskUserQuestion": return { action: "ask" };
     case "ExitPlanMode": return { action: "plan" };
   }

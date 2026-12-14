@@ -3,9 +3,8 @@ import '../../models/agent_event.dart';
 // Kept free of Flutter imports so transcript_rows.dart, which derives rows
 // without widgets, can group items.
 
-/// Actions that group into an "Explored" row. Mirrors EXPLORE_ACTIONS in
-/// packages/antgrid-agents/src/structured/tool-display.ts by hand; keep in
-/// lockstep.
+/// Actions that group into an "Explored" row, out of the `ToolAction`
+/// vocabulary in packages/antgrid-agents/src/structured/tool-display.ts.
 const Set<String> kExploreActions = {'read', 'list', 'search'};
 
 /// Whether [i] may join an exploration group. Keys off `display.action`, never

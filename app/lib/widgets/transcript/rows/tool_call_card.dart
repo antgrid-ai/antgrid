@@ -82,7 +82,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
         TranscriptDisclosureRow(
           expanded: hasBody ? showBody : null,
           onTap: hasBody && item.error == null ? widget.onToggle : null,
-          leading: CarbonIcon(_kindIcon(item.toolKind)),
+          leading: CarbonIcon(_icon(item)),
           title: headerSpan != null
               ? Text.rich(
                   headerSpan,
@@ -466,6 +466,22 @@ class _ToolCallCardState extends State<ToolCallCard> {
       ],
     );
   }
+
+  // The action first, so the same action reads the same whichever backend's
+  // toolKind it arrived under (a codex `cat` is a read, not a terminal).
+  CarbonIcons _icon(AgentItem item) => switch (item.display?.action) {
+    'read' ||
+    'edit' ||
+    'write' ||
+    'create' ||
+    'delete' ||
+    'move' ||
+    'view' => CarbonIcons.document,
+    'list' || 'search' => CarbonIcons.search,
+    'call' => CarbonIcons.serverDns,
+    'run' => CarbonIcons.terminal,
+    _ => _kindIcon(item.toolKind),
+  };
 
   CarbonIcons _kindIcon(String? toolKind) => switch (toolKind) {
     'edit' => CarbonIcons.document,

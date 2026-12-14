@@ -46,13 +46,7 @@ void main() {
         List<AgentItem> items, {
         bool live = false,
         bool expanded = false,
-      }) => ExploreGroupRowData(
-        turnId: 't',
-        items: items,
-        live: live,
-        expanded: expanded,
-        groupKey: 'a',
-      );
+      }) => ExploreGroupRowData(items: items, live: live, expanded: expanded);
       memo.widgetFor(group([a, b]), 0, 0, build);
       memo.widgetFor(group([a, b]), 0, 0, build);
       expect(builds, 1);

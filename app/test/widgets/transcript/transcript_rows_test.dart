@@ -817,7 +817,7 @@ String _describe(TranscriptRow r) {
     ToolCallRowData() =>
       'Tool ${r.rowKey} item=${id(r.item)} nested=${r.nested}',
     ExploreGroupRowData() =>
-      'Explore ${r.rowKey} turn=${r.turnId} live=${r.live} '
+      'Explore ${r.rowKey} live=${r.live} '
           'expanded=${r.expanded} items=${r.items.map(id).join(',')}',
     PlanRowData() => 'Plan ${r.rowKey} item=${id(r.item)}',
     SubtaskRowData() => 'Subtask ${r.rowKey} item=${id(r.item)}',

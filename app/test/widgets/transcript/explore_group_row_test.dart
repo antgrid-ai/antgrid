@@ -17,7 +17,6 @@ AgentItem _read(String id, String path) => AgentItem(
 
 ExploreGroupRowData _data({bool live = false, bool expanded = false}) =>
     ExploreGroupRowData(
-      turnId: 't1',
       items: [
         _read('a', 'a.ts'),
         _read('b', 'b.ts'),
@@ -29,7 +28,6 @@ ExploreGroupRowData _data({bool live = false, bool expanded = false}) =>
       ],
       live: live,
       expanded: expanded,
-      groupKey: 'a',
     );
 
 Future<void> _pump(WidgetTester tester, Widget child) => tester.pumpWidget(

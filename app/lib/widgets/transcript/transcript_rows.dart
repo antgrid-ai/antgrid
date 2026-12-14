@@ -57,20 +57,17 @@ class ToolCallRowData extends TranscriptRow {
 /// one header. [items] is the whole span, including reasoning sandwiched
 /// between the calls.
 class ExploreGroupRowData extends TranscriptRow {
-  final String turnId;
   final List<AgentItem> items;
   final bool live;
   final bool expanded;
-
-  /// The first exploration item's id, which stays put as the run grows.
-  final String groupKey;
   const ExploreGroupRowData({
-    required this.turnId,
     required this.items,
     required this.live,
     required this.expanded,
-    required this.groupKey,
   });
+
+  /// The first exploration item's id, which stays put as the run grows.
+  String get groupKey => items.first.itemId;
   @override
   String get rowKey => 'explore:$groupKey';
 }
@@ -174,8 +171,9 @@ class _TurnRows {
   final List<String> anchorIds;
   final List<AgentTokenUsage?> anchorUsages;
 
-  final List<String> groupKeys;
-  final List<bool> groupExpanded;
+  /// The turn's exploration groups, kept apart from [rows] so [holdsFor] does
+  /// not scan every row of every turn.
+  final List<ExploreGroupRowData> groups;
 
   const _TurnRows({
     required this.turn,
@@ -184,8 +182,7 @@ class _TurnRows {
     required this.turnUsage,
     required this.anchorIds,
     required this.anchorUsages,
-    required this.groupKeys,
-    required this.groupExpanded,
+    required this.groups,
   });
 
   // Usage is compared per value, not by map identity: every live agent:usage
@@ -201,10 +198,8 @@ class _TurnRows {
     if (!identical(turn, t) || expanded != exp) return false;
     // Before the open-turn early return: a group toggled inside a streaming
     // turn must re-derive, and the turn object itself did not change.
-    for (var i = 0; i < groupKeys.length; i++) {
-      if (expandedGroupIds.contains(groupKeys[i]) != groupExpanded[i]) {
-        return false;
-      }
+    for (final g in groups) {
+      if (expandedGroupIds.contains(g.groupKey) != g.expanded) return false;
     }
     if (t.stopReason == null) return true;
     if (!identical(state.usageByTurn[t.turnId], turnUsage)) return false;
@@ -287,8 +282,7 @@ _TurnRows _deriveTurn(
 }) {
   final settled = turn.stopReason != null;
   final turnRows = <TranscriptRow>[];
-  final groupKeys = <String>[];
-  final groupExpanded = <bool>[];
+  final groups = <ExploreGroupRowData>[];
 
   if (expanded) {
     final items = turn.items;
@@ -299,37 +293,30 @@ _TurnRows _deriveTurn(
         // The run ends at its last exploration item, so reasoning before the
         // first or after the last call stays outside the group.
         var last = i;
-        var count = 1;
         for (var j = i + 1; j < items.length; j++) {
           final next = items[j];
           if (next.parentItemId != item.parentItemId) break;
           if (isExploreItem(next)) {
             last = j;
-            count++;
           } else if (next.kind != 'reasoning') {
             break;
           }
         }
-        if (count >= 2) {
+        if (last > i) {
           final span = items.sublist(i, last + 1);
-          final groupKey = item.itemId;
-          final open = expandedGroupIds.contains(groupKey);
+          final open = expandedGroupIds.contains(item.itemId);
           // A stale running child in a settled turn must not spin forever.
           final live =
               !settled &&
               (span.any((s) => s.status == 'running' || s.status == 'pending') ||
                   identical(items[last], items.last));
-          groupKeys.add(groupKey);
-          groupExpanded.add(open);
-          turnRows.add(
-            ExploreGroupRowData(
-              turnId: turn.turnId,
-              items: span,
-              live: live,
-              expanded: open,
-              groupKey: groupKey,
-            ),
+          final group = ExploreGroupRowData(
+            items: span,
+            live: live,
+            expanded: open,
           );
+          groups.add(group);
+          turnRows.add(group);
           if (open) {
             for (final child in span) {
               turnRows.add(
@@ -462,8 +449,7 @@ _TurnRows _deriveTurn(
     turnUsage: turnUsage,
     anchorIds: anchorIds,
     anchorUsages: anchorUsages,
-    groupKeys: groupKeys,
-    groupExpanded: groupExpanded,
+    groups: groups,
   );
 }
 

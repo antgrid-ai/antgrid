@@ -1,7 +1,7 @@
 import { describe, it, expect } from "bun:test";
 import {
-  displayPath, firstLine, unwrapShell, classifyShellCommand, shellDisplay, clipStrings,
-  EXPLORE_ACTIONS, isReadOnlyScript,
+  displayPath, firstLine, unwrapShellDetailed, classifyShellCommand, shellDisplay, clipStrings,
+  isReadOnlyScript,
 } from "../src/structured/tool-display";
 import { toolCall } from "../src/structured/tool-card";
 
@@ -33,6 +33,9 @@ describe("firstLine", () => {
   it("takes the first non-blank line, collapses whitespace, marks more", () => {
     expect(firstLine("\n  a   b \nc")).toBe("a b …");
     expect(firstLine("single")).toBe("single");
+    expect(firstLine("a\r\n\r\n  \n")).toBe("a");
+    expect(firstLine("\r\na\r\nb")).toBe("a …");
+    expect(firstLine(" \n \n")).toBe("");
   });
   it("clips with an ellipsis", () => {
     const out = firstLine("x".repeat(200), 10);
@@ -41,7 +44,8 @@ describe("firstLine", () => {
   });
 });
 
-describe("unwrapShell", () => {
+describe("unwrapShellDetailed", () => {
+  const unwrapShell = (c: string) => unwrapShellDetailed(c).script;
   it("unwraps zsh double-quoted scripts", () => {
     expect(unwrapShell('/bin/zsh -lc "echo \\"hi\\" \\$x"')).toBe('echo "hi" $x');
   });
@@ -200,9 +204,6 @@ describe("clipStrings", () => {
 });
 
 describe("wiring", () => {
-  it("EXPLORE_ACTIONS is read/list/search", () => {
-    expect([...EXPLORE_ACTIONS].sort()).toEqual(["list", "read", "search"]);
-  });
   it("toolCall carries display only when given", () => {
     expect(toolCall({ itemId: "a", toolKind: "shell" })).not.toHaveProperty("display");
     expect(toolCall({ itemId: "a", toolKind: "read", display: { action: "read", target: "x" } }).display)

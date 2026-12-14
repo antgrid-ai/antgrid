@@ -184,8 +184,7 @@ export function mapPart(
       const state = part.state ?? {};
       const display = opencodeToolDisplay(String(part.tool ?? ""), state.input, ctx.cwd);
       return toolCall({
-        itemId, toolKind: kind,
-        ...(display ? { display } : {}),
+        itemId, toolKind: kind, display,
         status: mapToolStatus(state.status),
         title: String(state.title ?? part.tool ?? "tool"),
         rawInput: state.input,
@@ -202,9 +201,9 @@ export function mapPart(
       const target = files.length > 0 ? displayPath(String(files[0]), ctx.cwd) : undefined;
       return toolCall({
         itemId, toolKind: "edit", status: "completed", title: "Edit files",
-        ...(target
-          ? { display: { action: "edit" as const, target, ...(files.length > 1 ? { more: files.length - 1 } : {}) } }
-          : {}),
+        display: target
+          ? { action: "edit", target, ...(files.length > 1 ? { more: files.length - 1 } : {}) }
+          : undefined,
         content: files.map((f) => ({ type: "diff" as const, path: String(f), newText: "" })),
       });
     }
