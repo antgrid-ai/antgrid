@@ -36,24 +36,41 @@ import 'sidebar/sidebar_section_header.dart';
 import 'sidebar/sidebar_sessions.dart';
 import 'update_row.dart';
 
+/// How much of the sidebar a drawer shows beyond its navigation.
+enum DrawerContent {
+  /// Desktop and touch tablets: the session list, the machine scope switch and
+  /// a refresh action for a pointer that cannot pull.
+  full,
+
+  /// A phone over a session: the session list, so switching sessions does not
+  /// mean a trip back to the phone home. The scope switch stays on that home,
+  /// which is where a phone chooses what the list shows, and pull to refresh
+  /// stands in for the refresh button.
+  sessions,
+
+  /// A phone over its home, which already shows the needs-you cards, the
+  /// session list and the scope switch behind the drawer.
+  navOnly,
+}
+
 /// Always-visible (desktop) / slide-in (mobile) sidebar: navigation, the
 /// sessions that need the user, every session across the machines in scope, and
 /// the machine scope switch. Width is fixed at 288px on desktop; on mobile it
 /// fills the natural Scaffold drawer width.
 ///
-/// [navOnly] is the phone's slide-in drawer: navigation and the account only,
-/// because the phone home already carries the needs-you cards, the session list
-/// and the scope switch, and repeating them here would give two lists to keep
-/// in step. Touch platforms only: a narrow mouse window has no pull to refresh
-/// and keeps the sidebar body's refresh and empty-state recovery actions.
+/// The phone's lighter [DrawerContent]s are for touch platforms only: a narrow
+/// mouse window has no pull to refresh and keeps the sidebar body's refresh and
+/// empty-state recovery actions.
 class ProjectsDrawer extends ConsumerWidget {
-  const ProjectsDrawer({super.key, this.navOnly = false});
+  const ProjectsDrawer({super.key, this.content = DrawerContent.full});
 
-  final bool navOnly;
+  final DrawerContent content;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final demo = ref.watch(demoModeProvider);
+    final navOnly = content == DrawerContent.navOnly;
+    final full = content == DrawerContent.full;
     return AbCarbonScope(
       child: Builder(
         builder: (context) {
@@ -84,7 +101,9 @@ class ProjectsDrawer extends ConsumerWidget {
                 // the text scale, so it needs no scaling.
                 minBodyExtent: navOnly ? 0 : t.minTarget,
                 header: const _TopChrome(),
-                body: navOnly ? const SizedBox.shrink() : const _Body(),
+                body: navOnly
+                    ? const SizedBox.shrink()
+                    : _Body(refreshAction: full),
                 // Docked here, not on the New Session canvas: the drawer is the
                 // only desktop surface mounted on both routes, and the last
                 // setup steps are performed from inside a session.
@@ -101,7 +120,7 @@ class ProjectsDrawer extends ConsumerWidget {
                 pinned: demo
                     ? const []
                     : [
-                        if (!navOnly)
+                        if (full)
                           MachineScopeButton(
                             // A mouse cannot pull to refresh, so the scope menu
                             // carries the refresh the touch gesture has.
@@ -256,11 +275,16 @@ class _NavActions extends ConsumerWidget {
 }
 
 class _Body extends ConsumerWidget {
-  const _Body();
+  const _Body({required this.refreshAction});
+
+  final bool refreshAction;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final list = _SidebarList(mode: ref.watch(sidebarGroupByProvider));
+    final list = _SidebarList(
+      mode: ref.watch(sidebarGroupByProvider),
+      refreshAction: refreshAction,
+    );
     // Demo: the gesture has nothing to pull from, and leaving it wired would
     // put a spinner on a surface that must never reach the network.
     if (ref.watch(demoModeProvider)) return list;
@@ -293,9 +317,13 @@ class _Body extends ConsumerWidget {
 }
 
 class _SidebarList extends ConsumerStatefulWidget {
-  const _SidebarList({required this.mode});
+  const _SidebarList({required this.mode, required this.refreshAction});
 
   final SidebarGroupBy mode;
+
+  /// Whether the header may offer a refresh button when the scope menu, which
+  /// otherwise carries it, hides itself.
+  final bool refreshAction;
 
   @override
   ConsumerState<_SidebarList> createState() => _SidebarListState();
@@ -328,6 +356,7 @@ class _SidebarListState extends ConsumerState<_SidebarList> {
     // account, which would leave a mouse user with no way to re-fetch; the
     // header then offers it instead.
     final needsRefresh =
+        widget.refreshAction &&
         !ref.watch(demoModeProvider) &&
         scopeCandidates(ref.watch(machineDirectoryProvider)).length <= 1;
     // A scrollable even when short, so pull-to-refresh has something to grab.
