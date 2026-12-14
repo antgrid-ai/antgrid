@@ -125,6 +125,37 @@ describe("agent:* inbound control plane", () => {
       .toBe("agent:question-resolve");
   });
 
+  it("round-trips question-resolve extras and the reply response", () => {
+    const parsed = parseMessage(JSON.stringify(createMessage("agent:question-resolve", {
+      sessionId: "s1", questionId: "q1", answer: "", other: "Mine", notes: "why", skipped: true, response: "talk first",
+    })));
+    expect(parsed?.type).toBe("agent:question-resolve");
+    if (parsed?.type === "agent:question-resolve") {
+      expect(parsed).toMatchObject({ other: "Mine", notes: "why", skipped: true, response: "talk first" });
+    }
+  });
+
+  it("round-trips agent:question with a group, header, flags and previews", () => {
+    const parsed = parseMessage(JSON.stringify(createMessage("agent:question", {
+      sessionId: "s1", questionId: "q1", kind: "single_select", prompt: "Pick",
+      header: "Colour", group: { id: "g-1", index: 0, count: 2, reply: true },
+      allowOther: true, allowSkip: true, allowNotes: true,
+      options: [{ id: "0", label: "Red", description: "warm", preview: "+--+" }],
+    })));
+    expect(parsed?.type).toBe("agent:question");
+    if (parsed?.type === "agent:question") {
+      expect(parsed.header).toBe("Colour");
+      expect(parsed.group).toEqual({ id: "g-1", index: 0, count: 2, reply: true });
+      expect(parsed.allowOther && parsed.allowSkip && parsed.allowNotes).toBe(true);
+      expect(parsed.options?.[0]?.preview).toBe("+--+");
+    }
+  });
+
+  it("rejects a question-resolve whose answer is an object", () => {
+    const bad = { id: "00000000-0000-0000-0000-000000000000", timestamp: 0, type: "agent:question-resolve", sessionId: "s", questionId: "q", answer: { a: 1 } };
+    expect(parseMessage(JSON.stringify(bad))).toBeNull();
+  });
+
   it("rejects a session-action with an unknown action", () => {
     const bad = { id: "00000000-0000-0000-0000-000000000000", timestamp: 0, type: "agent:session-action", sessionId: "s", action: "wipe" };
     expect(parseMessage(JSON.stringify(bad))).toBeNull();

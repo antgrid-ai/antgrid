@@ -3,11 +3,30 @@ import { isChatCapableTool } from "../agent-runtime";
 import type { AgentRuntime } from "antgrid-agents/runtime";
 import { createAgentRunScope, AgentOutputEventSchema, type OwnedAgentRunScope, type AgentOutputEvent } from "antgrid-agents/contracts";
 import type { CapCommand } from "antgrid-agents/structured/chat-session";
+import { z } from "zod";
+import { AgentQuestionAnswerExtras } from "antgrid-agents/payloads";
 import type { ApprovalPolicy } from "antgrid-agents/contracts";
+import { logger } from "../logger";
 
 import type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
 export type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
 export type ChatStartOutcome = "ready" | "cancelled";
+
+const log = logger.child({ component: "structured-manager" });
+
+const QuestionResolveExtrasSchema = AgentQuestionAnswerExtras.extend({ response: z.string().optional() });
+
+// Inbound frames are unvalidated, so one badly typed extra drops them all
+// rather than forwarding a partial answer the user never composed.
+function questionExtrasOf(msg: Record<string, unknown>): z.infer<typeof QuestionResolveExtrasSchema> | undefined {
+  const picked: Record<string, unknown> = {};
+  for (const key of ["other", "notes", "skipped", "response"]) {
+    if (msg[key] !== undefined) picked[key] = msg[key];
+  }
+  if (Object.keys(picked).length === 0) return undefined;
+  const parsed = QuestionResolveExtrasSchema.safeParse(picked);
+  return parsed.success ? parsed.data : undefined;
+}
 
 export type DriverFactory = (
   sessionId: string,
@@ -381,9 +400,19 @@ export class StructuredAgentManager {
         case "agent:permission-resolve":
           this.drivers.get(msg.sessionId)?.resolvePermission(msg.permissionId, msg.optionId);
           break;
-        case "agent:question-resolve":
-          this.drivers.get(msg.sessionId)?.resolveQuestion(msg.questionId, msg.answer);
+        case "agent:question-resolve": {
+          // parseMessageFast validates nothing, so the answer's shape is unchecked here.
+          const answer: unknown = msg.answer;
+          if (typeof answer !== "string" && !(Array.isArray(answer) && answer.every((a) => typeof a === "string"))) {
+            log.warn("agent:question-resolve with a malformed answer ignored (session %s)", msg.sessionId);
+            break;
+          }
+          const driver = this.drivers.get(msg.sessionId);
+          const extras = questionExtrasOf(msg as Record<string, unknown>);
+          if (extras) driver?.resolveQuestion(msg.questionId, answer as string | string[], extras);
+          else driver?.resolveQuestion(msg.questionId, answer as string | string[]);
           break;
+        }
         case "agent:set-config":
           this.drivers.get(msg.sessionId)?.setConfig(msg.key, msg.value);
           if (typeof msg.value === "string") {

@@ -206,9 +206,9 @@ function claudeStopFailureEvent(errorClass: string): "limit_hit" | "turn_failed"
 // agree cannot work — it only makes the second one longer.
 const MAX_QUESTION_DETAIL_CHARS = 400;
 
-// The tool allows 1-4 questions and only the first is surfaced, mirroring the
-// chat backend's read of the identical tool_input. A question with no text of
-// its own still names its block through the header the dialog shows above it.
+// The tool allows 1-4 questions; the push and attention text name only the
+// first. A question with no text of its own still names its block through the
+// header the dialog shows above it.
 function askedQuestion(input: ClaudePayload): string {
   const asked = input.tool_input?.questions?.[0];
   return (asked?.question ?? asked?.header ?? "").trim().slice(0, MAX_QUESTION_DETAIL_CHARS);

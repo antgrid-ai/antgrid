@@ -175,6 +175,39 @@ describe("StructuredAgentManager", () => {
     expect(calls).toContain("q:q9:yes");
   });
 
+  describe("question-resolve extras", () => {
+    async function resolveWith(extra: Record<string, unknown>) {
+      const calls: unknown[][] = [];
+      const factory = () => ({
+        start: async () => {}, prompt: async () => {}, cancel: async () => false, compact: async () => {},
+        resolvePermission: () => {},
+        resolveQuestion: (...args: unknown[]) => { calls.push(args); },
+        dispose: () => {},
+      } as any);
+      const mgr = new StructuredAgentManager({ driverFactory: factory, sendMessage: () => {}, onAgentSession: () => {} });
+      await mgr.startChat({ sessionId: "s1", tool: "codex" });
+      await mgr.handleAgentMessage({ ...createMessage("agent:question-resolve", { sessionId: "s1", questionId: "q9", answer: "yes" }), ...extra } as AbMessage);
+      return calls;
+    }
+
+    it("passes two arguments for a legacy frame", async () => {
+      expect(await resolveWith({})).toEqual([["q9", "yes"]]);
+    });
+
+    it("forwards valid extras", async () => {
+      expect(await resolveWith({ other: "x", skipped: true })).toEqual([["q9", "yes", { other: "x", skipped: true }]]);
+    });
+
+    it("drops every extra when one is invalid", async () => {
+      expect(await resolveWith({ other: "x", notes: 5, skipped: true })).toEqual([["q9", "yes", undefined]]);
+    });
+
+    it("ignores a resolve whose answer is not a string or string array", async () => {
+      expect(await resolveWith({ answer: { a: 1 } })).toEqual([]);
+      expect(await resolveWith({ answer: ["a", 2] })).toEqual([]);
+    });
+  });
+
   it("emits agent:error when a driver call rejects", async () => {
     const factory = (sessionId: string, _tool: string, _send: (m: AbMessage) => void, _resumeId?: string) => ({
       start: async () => sessionId,

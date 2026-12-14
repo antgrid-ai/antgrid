@@ -220,6 +220,23 @@ export const AgentPermissionRequestMessage = z.object({
   })),
 });
 
+export const AgentQuestionOption = z.object({
+  id: z.string(),
+  label: z.string(),
+  description: z.string().optional(),
+  // Markdown/ASCII mockup (Claude AskUserQuestion); clients show it preformatted in mono.
+  preview: z.string().optional(),
+});
+
+// Frames sharing `group.id` are one form: the agent is answered only when every member is.
+export const AgentQuestionGroup = z.object({
+  id: z.string(),
+  index: z.number().int().nonnegative(),
+  count: z.number().int().positive(),
+  // The group accepts a question-resolve carrying `response` (a freeform reply) instead of answers.
+  reply: z.boolean().optional(),
+});
+
 export const AgentQuestionMessage = z.object({
   type: z.literal("agent:question"),
   sessionId: z.string(),
@@ -227,11 +244,15 @@ export const AgentQuestionMessage = z.object({
   itemId: z.string().optional(),
   kind: z.enum(["text", "single_select", "multi_select"]),
   prompt: z.string(),
-  // The answer is sensitive (codex requestUserInput isSecret) — clients should
-  // mask input. Rendering is deferred to the UI cycle; carrying it now means
-  // that cycle needs no bridge change.
+  // Clients mask the answer field (codex requestUserInput isSecret).
   isSecret: z.boolean().optional(),
-  options: z.array(z.object({ id: z.string(), label: z.string(), description: z.string().optional() })).optional(),
+  options: z.array(AgentQuestionOption).optional(),
+  header: z.string().optional(),
+  group: AgentQuestionGroup.optional(),
+  // Each flag licenses the matching resolve field below; a client sends none it was not offered.
+  allowOther: z.boolean().optional(),
+  allowSkip: z.boolean().optional(),
+  allowNotes: z.boolean().optional(),
 });
 
 // A previously sent permission-request/question is no longer answerable
@@ -342,10 +363,20 @@ export const AgentPermissionResolveMessage = z.object({
   optionId: z.string(),
 });
 
+export const AgentQuestionAnswerExtras = z.object({
+  other: z.string().optional(),
+  notes: z.string().optional(),
+  skipped: z.boolean().optional(),
+});
+export type QuestionAnswerExtras = z.infer<typeof AgentQuestionAnswerExtras>;
+
 export const AgentQuestionResolveMessage = z.object({
   type: z.literal("agent:question-resolve"),
   sessionId: z.string(),
   questionId: z.string(),
   answer: z.union([z.string(), z.array(z.string())]),
+  ...AgentQuestionAnswerExtras.shape,
+  // A freeform reply, sent by the client to a group that advertises `reply`.
+  response: z.string().optional(),
 });
 

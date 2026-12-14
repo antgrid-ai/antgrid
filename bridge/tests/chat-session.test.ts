@@ -106,6 +106,16 @@ class TestSession extends ChatSession {
   ): string {
     return this.askQuestion({ kind: "single_select", prompt: "?" }, answer, o);
   }
+  groupQuestion(
+    answer: (v: string | string[] | null, extras?: Record<string, unknown>) => void,
+    req: Record<string, unknown>,
+    group: unknown,
+    of?: { index: number; count: number },
+    labels?: readonly string[],
+  ): string {
+    return this.askQuestion({ kind: "single_select", prompt: "?", ...req } as any, answer as any, { group: group as any, ...(of ? { of } : {}), ...(labels ? { labels } : {}) });
+  }
+  group(o?: { onReply?: (text: string) => void }): any { return this.promptGroup(o); }
   guard(call: Promise<unknown>, axis: string, id: string, revert: () => void): void {
     this.guardPick(call, axis, id, revert);
   }
@@ -376,6 +386,76 @@ describe("ChatSession prompt retraction", () => {
     const free = s.question((v) => got.push(v));
     s.resolveQuestion(free, "1");
     expect(got).toEqual(["No", ["a.ts", "b.ts"], "Yes", "1"]);
+  });
+
+  describe("question groups", () => {
+    const questions = (sent: AbMessage[]) => sent.filter((m) => m.type === "agent:question") as any[];
+
+    it("a bare group stays wire-identical to an ungrouped question", async () => {
+      const { s, sent } = make();
+      await s.start();
+      s.groupQuestion(() => {}, {}, s.group());
+      expect(questions(sent)[0].group).toBeUndefined();
+    });
+
+    it("adds the group to the frame only when given its position, with reply when it can", async () => {
+      const { s, sent } = make();
+      await s.start();
+      const plain = s.group();
+      s.groupQuestion(() => {}, {}, plain, { index: 1, count: 2 });
+      const replyable = s.group({ onReply: () => {} });
+      s.groupQuestion(() => {}, {}, replyable, { index: 0, count: 1 });
+      const [a, b] = questions(sent);
+      expect(a.group).toEqual({ id: expect.any(String), index: 1, count: 2 });
+      expect(b.group).toEqual({ id: expect.any(String), index: 0, count: 1, reply: true });
+      expect(a.group.id).not.toBe(b.group.id);
+    });
+
+    it("sanitizes extras against what the frame offered", async () => {
+      const { s } = make();
+      await s.start();
+      const got: Array<unknown> = [];
+      const id = s.groupQuestion((_v, extras) => got.push(extras), { allowOther: true }, s.group(), { index: 0, count: 1 });
+      s.resolveQuestion(id, "", { other: " x ", notes: "n", skipped: true });
+      const blank = s.groupQuestion((_v, extras) => got.push(extras), { allowOther: true }, s.group(), { index: 0, count: 1 });
+      s.resolveQuestion(blank, "", { other: "   " });
+      expect(got).toEqual([{ other: "x" }, undefined]);
+    });
+
+    it("never runs free text through the label translation", async () => {
+      const { s } = make();
+      await s.start();
+      const got: Array<unknown> = [];
+      const id = s.groupQuestion((_v, extras) => got.push(extras), { allowOther: true }, s.group(), undefined, ["Yes", "No"]);
+      s.resolveQuestion(id, "x", { other: "1" });
+      expect(got).toEqual([{ other: "1" }]);
+    });
+
+    it("leaves a question pending when a reply targets a group that cannot take one", async () => {
+      const { s, sent } = make();
+      await s.start();
+      const id = s.groupQuestion(() => {}, {}, s.group(), { index: 0, count: 1 });
+      const retractions = sent.filter((m) => m.type === "agent:request-retracted").length;
+      s.resolveQuestion(id, "", { response: "hello" });
+      expect(s.liveFrames().filter((m) => m.type === "agent:question")).toHaveLength(1);
+      expect(sent.filter((m) => m.type === "agent:request-retracted")).toHaveLength(retractions);
+    });
+
+    it("a reply settles the whole group without answering its members, once", async () => {
+      const { s, sent } = make();
+      await s.start();
+      const replies: string[] = [];
+      const answers: unknown[] = [];
+      const group = s.group({ onReply: (t: string) => replies.push(t) });
+      const a = s.groupQuestion((v) => answers.push(v), {}, group, { index: 0, count: 2 });
+      s.groupQuestion((v) => answers.push(v), {}, group, { index: 1, count: 2 });
+      s.resolveQuestion(a, "", { response: "  talk  " });
+      s.resolveQuestion(a, "", { response: "again" });
+      expect(replies).toEqual(["talk"]);
+      expect(answers).toEqual([]);
+      expect(sent.filter((m) => m.type === "agent:request-retracted")).toHaveLength(2);
+      expect(s.liveFrames().filter((m) => m.type === "agent:question")).toEqual([]);
+    });
   });
 
   it("an answer for an unknown prompt is dropped unless the backend claims it", async () => {

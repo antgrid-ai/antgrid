@@ -16,6 +16,7 @@ import { adoptLiveTurn, claudeResumeReplay } from "./resume-replay";
 import { readClaudeTranscript } from "./transcript-read";
 import { logger } from "../../host";
 import { PERMISSION_MODES } from "./permission-modes";
+import { buildAskUserQuestionInput, readAskQuestions, type AskReply } from "./ask-user-question";
 const log = logger.child({ component: "claude-driver" });
 
 // The SDK's `displayName` is a bare family name ("Sonnet"); the version lives
@@ -1012,27 +1013,77 @@ export class ClaudeDriver extends ChatSession {
     };
   }
 
-  private handleAskUserQuestion(input: any, _options: any): Promise<Awaited<ReturnType<CanUseTool>>> {
-    // v1 surfaces only the first question (the tool allows 1-4). The SDK's
-    // documented feedback channel is AskUserQuestionInput.answers — a map keyed
-    // by the question TEXT — echoed back via updatedInput.
-    const q = (Array.isArray(input?.questions) ? input.questions[0] : undefined) ?? {};
-    const opts: any[] = Array.isArray(q.options) ? q.options : [];
+  // The SDK's feedback channel is AskUserQuestionInput.answers (keyed by the
+  // question TEXT) echoed back via updatedInput. Every question of the call
+  // rides one prompt group and the SDK is answered only once all have settled,
+  // so a client that answers one at a time never produces a partial answer.
+  private handleAskUserQuestion(input: any, options: any): Promise<Awaited<ReturnType<CanUseTool>>> {
+    const qs = readAskQuestions(input);
+    if (qs.length === 0) return Promise.resolve({ behavior: "deny", message: "AskUserQuestion carried no questions." });
+    const signal: AbortSignal | undefined = options?.signal;
+    if (signal?.aborted) return Promise.resolve({ behavior: "deny", message: "question dismissed", interrupt: true });
+    const toolUseID: string | undefined = options?.toolUseID;
     return new Promise((resolve) => {
-      this.askQuestion({
-        kind: opts.length ? "single_select" : "text",
-        prompt: String(q.question ?? q.header ?? "?"),
-        ...(opts.length ? { options: opts.map((o, idx) => ({ id: String(idx), label: String(o?.label ?? ""), description: o?.description })) } : {}),
-      }, (value) => {
-        if (value == null) { resolve({ behavior: "deny", message: "question dismissed", interrupt: true }); return; }
-        const answer = Array.isArray(value) ? (value[0] ?? "") : value;
-        resolve({ behavior: "allow", updatedInput: { ...input, answers: { [String(q.question ?? "")]: answer } } });
-      }, {
-        single: true,
-        // The app answers with the synthetic index id; the SDK's answers map is
-        // keyed by question text and takes the LABEL as its value.
-        ...(opts.length ? { labels: opts.map((o) => String(o?.label ?? "")) } : {}),
+      let settled = false;
+      const onAbort = () => group.retract();
+      const finish = (result: Awaited<ReturnType<CanUseTool>>) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        resolve(result);
+      };
+      const turnId = this.activeTurnId ?? "";
+      // The reply is shown as a live bubble only: a mid-turn user entry in
+      // history would split the turn when a resume replays it.
+      const group = this.promptGroup({
+        onReply: (text) => {
+          this.emitItem(`user:${turnId}:${toolUseID ?? ""}`, { kind: "message", role: "user", text }, { turnId });
+          finish({ behavior: "allow", updatedInput: { ...input, answers: {}, response: text } });
+        },
       });
+      const replies: AskReply[] = [];
+      let answered = 0;
+      try {
+        qs.forEach((q, i) => {
+          this.askQuestion({
+            ...(toolUseID ? { itemId: `tool:${toolUseID}` } : {}),
+            kind: q.options.length ? (q.multiSelect ? "multi_select" : "single_select") : "text",
+            prompt: q.question || q.header || "?",
+            ...(q.header ? { header: q.header } : {}),
+            ...(q.options.length
+              ? {
+                options: q.options.map((o, idx) => ({
+                  id: String(idx),
+                  label: o.label,
+                  ...(o.description ? { description: o.description } : {}),
+                  ...(o.preview ? { preview: o.preview } : {}),
+                })),
+              }
+              : {}),
+            allowOther: q.options.length > 0,
+            allowSkip: true,
+            allowNotes: true,
+          }, (value, extras) => {
+            if (settled) return;
+            if (value == null) {
+              finish({ behavior: "deny", message: "question dismissed", interrupt: true });
+              group.retract();
+              return;
+            }
+            if (!replies[i]) answered++;
+            replies[i] = { value, ...(extras ? { extras } : {}) };
+            if (answered === qs.length) {
+              finish({ behavior: "allow", updatedInput: buildAskUserQuestionInput(input, qs, replies) });
+            }
+          }, { group, of: { index: i, count: qs.length }, single: !q.multiSelect });
+        });
+      } catch (error) {
+        log.warn({ error }, "AskUserQuestion could not be raised");
+        finish({ behavior: "deny", message: "The question could not be shown to the user." });
+        group.retract();
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
     });
   }
 

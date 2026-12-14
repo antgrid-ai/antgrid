@@ -12,6 +12,9 @@ import { logger } from "./logger";
 import { errorName, lineKey } from "./line-key";
 import { selfMachineLabel, selfMachineName } from "./machine-label";
 const log = logger.child({ component: "agent-core" });
+// A driver deletes a prompt before it sends the retraction, so a prompt still
+// listed here is a different one, and the run is still waiting on the user.
+const isOpenPromptFrame = (f: AbMessage) => f.type === "agent:question" || f.type === "agent:permission-request";
 // A machine's project streams share each physical viewer's terminal budget.
 const terminalConnectionBudgets = new Map<ClientKey, { bytes: number; users: number }>();
 import { TerminalManager, type TerminalSpawnConfig } from "./terminal-manager";
@@ -4716,7 +4719,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         if ("sessionId" in msg && typeof msg.sessionId === "string") {
           const state = msg.type === "agent:turn-start" ? "running"
             : msg.type === "agent:permission-request" || msg.type === "agent:question" ? "needs-input"
-            : msg.type === "agent:request-retracted" ? "running"
+            : msg.type === "agent:request-retracted" ? (structured?.liveFrames(msg.sessionId)?.some(isOpenPromptFrame) ? undefined : "running")
             : msg.type === "agent:turn-end" ? msg.stopReason === "end_turn" ? "completed" : msg.stopReason === "cancelled" ? "interrupted" : "failed"
             : msg.type === "agent:error" ? "failed" : undefined;
           if (state) sessions?.observeScheduledSession(msg.sessionId, sessions.hookRunId(msg.sessionId), state,

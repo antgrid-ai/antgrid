@@ -1,4 +1,5 @@
 import type { AbMessage } from "../protocol";
+import type { QuestionAnswerExtras } from "../payloads";
 import type { CapCommand } from "./chat-session";
 
 // Structural type the manager needs from a driver (CodexDriver satisfies it).
@@ -31,7 +32,11 @@ export interface StructuredDriver {
   // client replaces its prompts with it — one missing is one answered elsewhere.
   liveFrames?(): AbMessage[];
   resolvePermission(permissionId: string, optionId: string): void;
-  resolveQuestion(questionId: string, answer: string | string[]): void;
+  resolveQuestion(
+    questionId: string,
+    answer: string | string[],
+    extras?: QuestionAnswerExtras & { response?: string },
+  ): void;
   // Stop one background task (agent:task-stop). Optional for the same reason as
   // getTranscriptSnapshot above: presence IS the capability, so there is no
   // second list to keep in lockstep. The verb is unreachable for a driver that

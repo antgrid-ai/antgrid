@@ -528,6 +528,141 @@ describe("ClaudeDriver permissions", () => {
   });
 });
 
+describe("ClaudeDriver AskUserQuestion groups", () => {
+  async function started() {
+    const h = makeDriver();
+    const p = h.driver.start();
+    h.fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "m", slash_commands: [], skills: [] });
+    await p;
+    return h;
+  }
+
+  const input = () => ({
+    questions: [
+      { question: "Pick one", header: "One", multiSelect: false, options: [{ label: "A" }, { label: "B" }] },
+      { question: "Pick many", header: "Many", multiSelect: true, options: [{ label: "Small" }, { label: "Medium" }, { label: "Large" }] },
+      {
+        question: "Layout",
+        multiSelect: false,
+        options: [{ label: "Flat", description: "no nesting", preview: "[a][b]" }, { label: "Tree", preview: "a\n b" }],
+      },
+    ],
+  });
+
+  async function raise(opts: Record<string, unknown> = { toolUseID: "t3", requestId: "r3" }) {
+    const h = await started();
+    const cut = (h.driver as any).makeCanUseTool();
+    const decision: Promise<any> = cut("AskUserQuestion", input(), opts);
+    const frames = () => h.sent.filter((m) => m.type === "agent:question") as any[];
+    return { ...h, decision, frames, ids: () => frames().map((f) => f.questionId as string) };
+  }
+
+  const pending = (p: Promise<unknown>) =>
+    Promise.race([p.then(() => "settled"), new Promise((r) => setTimeout(() => r("pending"), 5))]);
+
+  it("raises every question as one group with the full question shape", async () => {
+    const { frames } = await raise();
+    const fs = frames();
+    expect(fs).toHaveLength(3);
+    expect(new Set(fs.map((f) => f.group.id)).size).toBe(1);
+    expect(fs.map((f) => f.group.index)).toEqual([0, 1, 2]);
+    expect(fs.every((f) => f.group.count === 3 && f.group.reply === true)).toBe(true);
+    expect(fs.every((f) => f.itemId === "tool:t3")).toBe(true);
+    expect(fs.map((f) => f.kind)).toEqual(["single_select", "multi_select", "single_select"]);
+    expect(fs[0].header).toBe("One");
+    expect(fs[2].options[0]).toMatchObject({ id: "0", label: "Flat", description: "no nesting", preview: "[a][b]" });
+    expect(fs.every((f) => f.allowOther && f.allowSkip && f.allowNotes)).toBe(true);
+    expect(fs.every((f) => f.labels === undefined)).toBe(true);
+  });
+
+  it("answers the SDK only when every question has settled", async () => {
+    const { driver, decision, ids } = await raise();
+    const [a, b, c] = ids();
+    driver.resolveQuestion(a, "1");
+    driver.resolveQuestion(b, ["0", "2"]);
+    expect(await pending(decision)).toBe("pending");
+    driver.resolveQuestion(c, "1", { notes: "  because  " });
+    const res = await decision;
+    expect(res.behavior).toBe("allow");
+    expect(res.updatedInput.answers).toEqual({ "Pick one": "B", "Pick many": "Small, Large", Layout: "Tree" });
+    expect(res.updatedInput.annotations).toEqual({ Layout: { notes: "because", preview: "a\n b" } });
+  });
+
+  it("carries free text verbatim and maps a skip to No preference", async () => {
+    const { driver, decision, ids } = await raise();
+    const [a, b, c] = ids();
+    driver.resolveQuestion(a, "", { other: "1" });
+    driver.resolveQuestion(b, [], { skipped: true });
+    driver.resolveQuestion(c, "", { other: "Mine" });
+    const res = await decision;
+    expect(res.updatedInput.answers).toEqual({ "Pick one": "1", "Pick many": "[No preference]", Layout: "Mine" });
+  });
+
+  it("a reply withdraws the whole group and answers with the response", async () => {
+    const { driver, decision, ids, sent } = await raise();
+    driver.resolveQuestion(ids()[0], "", { response: "talk first" });
+    const res = await decision;
+    expect(res.behavior).toBe("allow");
+    expect(res.updatedInput.answers).toEqual({});
+    expect(res.updatedInput.response).toBe("talk first");
+    expect(sent.filter((m) => m.type === "agent:request-retracted")).toHaveLength(3);
+    const bubbles = sent.filter((m: any) => m.type === "agent:item-added" && m.item?.role === "user" && m.item?.text === "talk first");
+    expect(bubbles).toHaveLength(1);
+  });
+
+  it("the SDK abort signal withdraws the group and denies with an interrupt", async () => {
+    const ac = new AbortController();
+    const { decision, sent } = await raise({ toolUseID: "t3", requestId: "r3", signal: ac.signal });
+    ac.abort();
+    const res = await decision;
+    expect(res).toMatchObject({ behavior: "deny", interrupt: true });
+    expect(sent.filter((m) => m.type === "agent:request-retracted")).toHaveLength(3);
+  });
+
+  it("an already-aborted signal denies without raising anything", async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const { decision, frames } = await raise({ toolUseID: "t3", requestId: "r3", signal: ac.signal });
+    expect(await decision).toMatchObject({ behavior: "deny", interrupt: true });
+    expect(frames()).toHaveLength(0);
+  });
+
+  it("turn-end retraction denies with an interrupt", async () => {
+    const { driver, decision } = await raise();
+    (driver as any).retractAllPending();
+    expect(await decision).toMatchObject({ behavior: "deny", interrupt: true });
+  });
+
+  it("liveFrames re-serves every member with its group and previews", async () => {
+    const { driver } = await raise();
+    const live = driver.liveFrames().filter((m) => m.type === "agent:question") as any[];
+    expect(live).toHaveLength(3);
+    expect(live.every((f) => f.group?.count === 3)).toBe(true);
+    expect(live[2].options[0].preview).toBe("[a][b]");
+  });
+
+  it("an input with no questions denies without interrupting", async () => {
+    const h = await started();
+    const cut = (h.driver as any).makeCanUseTool();
+    const res = await cut("AskUserQuestion", { questions: [] }, { toolUseID: "t4", requestId: "r4" });
+    expect(res.behavior).toBe("deny");
+    expect("interrupt" in res).toBe(false);
+  });
+
+  it("drops malformed optional fields instead of failing the frame", async () => {
+    const h = await started();
+    const cut = (h.driver as any).makeCanUseTool();
+    const decision = cut("AskUserQuestion", {
+      questions: [{ question: "Q", options: [{ label: "A", description: null, preview: 5 }, { label: "B" }] }],
+    }, { toolUseID: "t5", requestId: "r5" });
+    const q = h.sent.find((m) => m.type === "agent:question") as any;
+    expect(q.options[0].description).toBeUndefined();
+    expect(q.options[0].preview).toBeUndefined();
+    h.driver.resolveQuestion(q.questionId, "0");
+    expect((await decision).updatedInput.answers).toEqual({ Q: "A" });
+  });
+});
+
 describe("ClaudeDriver control", () => {
   async function started() {
     const h = makeDriver();

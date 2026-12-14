@@ -11,6 +11,7 @@
 // state (the live turn id, the current selection, the disposed flag) that a
 // message-passing seam would have to re-expose accessor by accessor.
 
+import type { QuestionAnswerExtras } from "../payloads";
 import { createMessage, createTranscriptReplay, type AbMessage, type AgentBackgroundTask, type AgentError, type AgentItem } from "../protocol";
 import { resolveConfigPick, type ConfigPick } from "./set-config";
 import type { AgentUsageBreakdown } from "./normalize";
@@ -62,14 +63,21 @@ export interface PromptGroup {
 class PromptGroupImpl implements PromptGroup {
   readonly ids = new Set<string>();
   done = false;
-  constructor(private readonly fire: (g: PromptGroupImpl) => void) {}
+  constructor(
+    private readonly fire: (g: PromptGroupImpl) => void,
+    readonly id: string,
+    /** Present when the provider can take a freeform reply in place of answers. */
+    readonly onReply?: (text: string) => void,
+  ) {}
   retract(): void {
     this.fire(this);
   }
 }
 
 interface Pending<V> {
-  answer: (value: V | null) => void;
+  answer: (value: V | null, extras?: QuestionAnswerExtras) => void;
+  /** Which resolve extras the frame advertised; anything else a client sends is dropped. */
+  allow?: { other: boolean; skip: boolean; notes: boolean };
   /** The prompt as it went to the app, re-served by [liveFrames] to a client
    *  that was away when it was raised. */
   frame: AbMessage;
@@ -126,7 +134,11 @@ export interface QuestionRequest {
   kind: "text" | "single_select" | "multi_select";
   prompt: string;
   isSecret?: boolean;
-  options?: ReadonlyArray<{ id: string; label: string; description?: string }>;
+  header?: string;
+  allowOther?: boolean;
+  allowSkip?: boolean;
+  allowNotes?: boolean;
+  options?: ReadonlyArray<{ id: string; label: string; description?: string; preview?: string }>;
 }
 
 export abstract class ChatSession implements StructuredDriver {
@@ -159,6 +171,7 @@ export abstract class ChatSession implements StructuredDriver {
   private pendingQuestions = new Map<string, Pending<string | string[]>>();
   private approvalCounter = 0;
   private questionCounter = 0;
+  private groupCounter = 0;
   /** The last session-level agent:usage, re-served by [liveFrames]: the meter
    *  is latest-wins and otherwise stays stale until the next turn reports. */
   private lastUsage?: AbMessage;
@@ -230,9 +243,9 @@ export abstract class ChatSession implements StructuredDriver {
   /** Push a validated selection to the provider. The optimistic write has
    *  already happened; `prev` is what to restore if the provider refuses. */
   protected applySelection(_pick: ConfigPick, _prev: SelectionSnapshot): void {}
-  /** Answer for a questionId the session has no pending entry for. opencode
-   *  replies anyway (its ids are the provider's own, and a retracted prompt the
-   *  user still answered is worth forwarding); every other backend drops it. */
+  /** Answer for a questionId the session has no pending entry for. Dropped by
+   *  default; a backend whose ids are the provider's own may override it to
+   *  forward a retracted prompt the user still answered. */
   protected resolveUnknownQuestion(_questionId: string, _answer: string | string[]): void {}
 
   // ==========================================================================
@@ -340,8 +353,8 @@ export abstract class ChatSession implements StructuredDriver {
   }
 
   // An answer retracts the prompt too: only the client that answered knows it
-  // is gone, and every other client — plus a reconnect snapshot read before
-  // the answer landed — would otherwise keep a card nothing clears. Sent before
+  // is gone, and every other client â€” plus a reconnect snapshot read before
+  // the answer landed â€” would otherwise keep a card nothing clears. Sent before
   // the backend hears the answer, so the card leaves ahead of what follows it.
   resolvePermission(permissionId: string, optionId: string): void {
     const pending = this.pendingApprovals.get(permissionId);
@@ -352,13 +365,24 @@ export abstract class ChatSession implements StructuredDriver {
     pending.answer(optionId);
   }
 
-  resolveQuestion(questionId: string, answer: string | string[]): void {
+  resolveQuestion(
+    questionId: string,
+    answer: string | string[],
+    extras?: QuestionAnswerExtras & { response?: string },
+  ): void {
     const pending = this.pendingQuestions.get(questionId);
     if (!pending) return this.resolveUnknownQuestion(questionId, answer);
+    const response = extras?.response?.trim();
+    if (response) {
+      if (pending.group?.onReply) this.replyGroup(pending.group, response);
+      else log.warn({ questionId }, "Reply to a question whose group takes no reply; ignored");
+      return;
+    }
+    const sanitized = sanitizeExtras(extras, pending.allow);
     this.pendingQuestions.delete(questionId);
     this.settleGroup(questionId, pending.group);
     this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, questionId }));
-    pending.answer(translateAnswer(answer, pending));
+    pending.answer(translateAnswer(answer, pending), sanitized);
   }
 
   dispose(): Promise<void> {
@@ -545,8 +569,8 @@ export abstract class ChatSession implements StructuredDriver {
 
   /** Open a retraction group; `retract()` withdraws every still-open prompt in
    *  it (each answered with null) and emits their agent:request-retracted. */
-  protected promptGroup(): PromptGroup {
-    return new PromptGroupImpl((g) => this.retractGroup(g));
+  protected promptGroup(o?: { onReply?: (text: string) => void }): PromptGroup {
+    return new PromptGroupImpl((g) => this.retractGroup(g), `g-${this.groupCounter++}`, o?.onReply);
   }
 
   /** Emit agent:permission-request. `permissionId` is supplied only by a
@@ -577,8 +601,8 @@ export abstract class ChatSession implements StructuredDriver {
    *  index id the app echoes back into the label the backend answers by. */
   protected askQuestion(
     req: QuestionRequest,
-    answer: (value: string | string[] | null) => void,
-    o?: { labels?: readonly string[]; group?: PromptGroup; single?: boolean },
+    answer: (value: string | string[] | null, extras?: QuestionAnswerExtras) => void,
+    o?: { labels?: readonly string[]; group?: PromptGroup; single?: boolean; of?: { index: number; count: number } },
   ): string {
     const questionId = req.questionId ?? `q-${this.questionCounter++}`;
     const g = o?.group as PromptGroupImpl | undefined;
@@ -589,12 +613,22 @@ export abstract class ChatSession implements StructuredDriver {
       kind: req.kind,
       prompt: req.prompt,
       ...(req.isSecret ? { isSecret: true } : {}),
-      ...(req.options ? { options: req.options as Array<{ id: string; label: string; description?: string }> } : {}),
+      ...(req.options
+        ? { options: req.options as Array<{ id: string; label: string; description?: string; preview?: string }> }
+        : {}),
+      ...(req.header ? { header: req.header } : {}),
+      ...(req.allowOther ? { allowOther: true } : {}),
+      ...(req.allowSkip ? { allowSkip: true } : {}),
+      ...(req.allowNotes ? { allowNotes: true } : {}),
+      ...(g && o?.of
+        ? { group: { id: g.id, index: o.of.index, count: o.of.count, ...(g.onReply ? { reply: true } : {}) } }
+        : {}),
     });
     this.pendingQuestions.set(questionId, {
       answer,
       group: g,
       frame,
+      allow: { other: !!req.allowOther, skip: !!req.allowSkip, notes: !!req.allowNotes },
       ...(o?.labels ? { labels: o.labels } : {}),
       ...(o?.single ? { single: true } : {}),
     });
@@ -648,6 +682,22 @@ export abstract class ChatSession implements StructuredDriver {
         question.answer(null);
       }
     }
+  }
+
+  // Retracts without answering: the provider is told the user replied in
+  // words, not that any one question was answered or dismissed.
+  private replyGroup(group: PromptGroupImpl, text: string): void {
+    if (group.done) return;
+    group.done = true;
+    for (const id of [...group.ids]) {
+      if (this.pendingApprovals.delete(id)) {
+        this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, permissionId: id }));
+      } else if (this.pendingQuestions.delete(id)) {
+        this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, questionId: id }));
+      }
+    }
+    group.ids.clear();
+    group.onReply!(text);
   }
 
   private settleGroup(id: string, group: PromptGroupImpl | undefined): void {
@@ -764,6 +814,20 @@ export abstract class ChatSession implements StructuredDriver {
   }
 }
 
+function sanitizeExtras(
+  extras: QuestionAnswerExtras | undefined,
+  allow: Pending<unknown>["allow"],
+): QuestionAnswerExtras | undefined {
+  if (!extras || !allow) return undefined;
+  const out: QuestionAnswerExtras = {};
+  const other = allow.other ? extras.other?.trim() : undefined;
+  if (other) out.other = other;
+  const notes = allow.notes ? extras.notes?.trim() : undefined;
+  if (notes) out.notes = notes;
+  if (allow.skip && extras.skipped === true) out.skipped = true;
+  return Object.keys(out).length ? out : undefined;
+}
+
 function translateAnswer(answer: string | string[], p: Pending<string | string[]>): string | string[] {
   const value = p.single && Array.isArray(answer) ? (answer[0] ?? "") : answer;
   const labels = p.labels;
@@ -772,8 +836,10 @@ function translateAnswer(answer: string | string[], p: Pending<string | string[]
   // LABEL. A value that isn't a valid index passes through unchanged â€” a caller
   // that already sent a label still works.
   const toLabel = (v: string): string => {
+    // Number("") is 0, so only an all-digit string may name an option index.
+    if (!/^\d+$/.test(v)) return v;
     const i = Number(v);
-    return Number.isInteger(i) && i >= 0 && i < labels.length ? labels[i]! : v;
+    return i < labels.length ? labels[i]! : v;
   };
   return Array.isArray(value) ? value.map(toLabel) : toLabel(value);
 }
