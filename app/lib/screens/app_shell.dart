@@ -697,7 +697,7 @@ class _ControlPlaneReaperState extends ConsumerState<ControlPlaneReaper> {
     ref.read(agentCatalogProvider.notifier).merge(state.agents);
     // Per machine, unlike the merged catalog: whether THIS bridge can run a
     // Lead decides which machine's surfaces show.
-    if (state.toolsReceived) {
+    if (state.toolsAdvert == AdvertStatus.received) {
       ref
           .read(machineAgentDescriptorsProvider.notifier)
           .setMachine(uuid, state.agents);

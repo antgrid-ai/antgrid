@@ -193,6 +193,11 @@ void main() {
     _expectRead(_tsKeys('LeadNeedsYouSchema'), 'LeadNeedsYouModel');
   });
 
+  test('the worker question and task base schemas are read in full', () {
+    _expectRead(_tsKeys('LeadWorkerQuestionSchema'), 'LeadWorkerQuestionModel');
+    _expectRead(_tsKeys('LeadTaskBaseSchema'), 'LeadTaskBaseModel');
+  });
+
   test('LeadUserMessageWire keys are all read by LeadUserMessageModel', () {
     _expectRead(_tsKeys('LeadUserMessageWire'), 'LeadUserMessageModel');
   });

@@ -106,6 +106,8 @@ export interface ChatSessionOpts {
   sessionId: string;
   sendMessage: (m: AbMessage) => void;
   onAgentSession?: (id: string) => void;
+  /** The backend's process ended on its own after start() resolved. */
+  onExited?: (exit: { exitCode: number | null }) => void;
 }
 
 /** A permission prompt as a backend describes it. `permissionId` is supplied
@@ -133,6 +135,7 @@ export interface QuestionRequest {
 
 export abstract class ChatSession implements StructuredDriver {
   private readonly onAgentSession?: (id: string) => void;
+  private readonly onExited?: (exit: { exitCode: number | null }) => void;
   protected readonly sessionId: string;
   protected readonly send: (m: AbMessage) => void;
   protected abstract readonly profile: ChatSessionProfile;
@@ -148,6 +151,12 @@ export abstract class ChatSession implements StructuredDriver {
   /** Set by dispose(); every async continuation must check it before emitting. */
   protected disposed = false;
   private disposal?: Promise<void>;
+  private started = false;
+  private settleStart!: () => void;
+  /** Resolves once start() has returned or thrown. */
+  protected readonly startSettled = new Promise<void>((resolve) => { this.settleStart = resolve; });
+  private ended = false;
+  private endedReason?: string;
   private hasBackgroundTasks = false;
 
   // --- items ---
@@ -188,6 +197,7 @@ export abstract class ChatSession implements StructuredDriver {
 
   constructor(opts: ChatSessionOpts) {
     this.onAgentSession = opts.onAgentSession;
+    this.onExited = opts.onExited;
     this.sessionId = opts.sessionId;
     this.send = (message) => {
       if (!this.disposed) opts.sendMessage(message);
@@ -247,12 +257,20 @@ export abstract class ChatSession implements StructuredDriver {
     // loading state for this session before the backend has booted at all —
     // claude's SDK does not even spawn its subprocess until the first prompt.
     this.emitCapabilities();
-    const id = await this.startBackend(resumeId);
+    let id: string;
+    try {
+      id = await this.startBackend(resumeId);
+      if (this.ended) throw new Error(this.endedReason ?? "The agent's process has ended.");
+      this.started = true;
+    } finally {
+      this.settleStart();
+    }
     if (id && !this.disposed) this.onAgentSession?.(id);
   }
 
   async prompt(text: string, commandId?: string): Promise<void> {
     if (this.disposed) throw new Error("Agent session is disposed");
+    if (this.ended) throw new Error("The agent's process has ended. Start the session again.");
     await this.preparePrompt();
     if (this.disposed) throw new Error("Agent session is disposed");
     // compact drives its own lifecycle (same contract as agent:session-action).
@@ -513,6 +531,23 @@ export abstract class ChatSession implements StructuredDriver {
     });
     this.lastUsage = frame;
     this.send(frame);
+  }
+
+  /** The backend's process is gone. Before start() resolves the failure is
+   *  start()'s to report; afterwards the frames go out first because the host
+   *  stops accepting events synchronously inside onExited. */
+  protected endSession(exit: { exitCode: number | null; error: AgentError }): void {
+    if (this.disposed || this.ended) return;
+    this.ended = true;
+    this.endedReason = exit.error.message;
+    if (!this.started) return;
+    this.emitError(exit.error);
+    if (this.activeTurnId) this.closeTurn({ stopReason: "error", error: exit.error });
+    this.onExited?.({ exitCode: exit.exitCode });
+  }
+
+  protected exitMessage(label: string, code: number | null): string {
+    return `${label} session ended unexpectedly${code !== null ? ` (exit ${code})` : ""}`;
   }
 
   protected emitError(error: AgentError): void {

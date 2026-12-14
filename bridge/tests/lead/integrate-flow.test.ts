@@ -89,7 +89,7 @@ test("base moved by another task's merge returns base_moved and raises no needs-
   expect(r.ok && (r.result as { status: string }).status).toBe("base_moved");
   expect(rig.svc.state().needsYou.filter((n) => n.kind === "base_blocked")).toHaveLength(0);
   expect(t.task().busy).toBeUndefined();
-  expect(events()).toContain('Merge development into the copy for task "Fix login" again');
+  expect(events()).toContain('The copy for task "Fix login" must contain the new development again');
 });
 
 test("integrate refuses TASK_BUSY under another claim", async () => {

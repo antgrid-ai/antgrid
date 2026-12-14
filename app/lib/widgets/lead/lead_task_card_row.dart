@@ -81,6 +81,17 @@ String _needsYouTitle(LeadNeedsYouModel n, LeadTaskModel task) {
     ),
     LeadNeedsYouKind.approval ||
     LeadNeedsYouKind.unknown => kLeadApprovalDefaultQuestion,
+    LeadNeedsYouKind.workerQuestion => kLeadQuestionRowTitle,
+    LeadNeedsYouKind.workerFailed => leadWorkerFailedTitle(
+      switch (n.detail['agent']) {
+        final String a when a.isNotEmpty => a,
+        _ => kLeadAnAgent,
+      },
+      switch (n.detail['reason']) {
+        final String r => r,
+        _ => null,
+      },
+    ),
   };
 }
 

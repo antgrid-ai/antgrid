@@ -132,7 +132,7 @@ export interface ClaudeDriverOpts {
   sendMessage: (m: AbMessage) => void;
   model?: string;
   // Injected so tests supply a fake query; agent-core passes real spawnClaude.
-  spawn: (args: { canUseTool: CanUseTool; onElicitation: OnElicitation; abort: AbortController; resume?: string }) => { query: ClaudeQueryLike; controller: PromptStreamController };
+  spawn: (args: { canUseTool: CanUseTool; onElicitation: OnElicitation; abort: AbortController; resume?: string; onExit?: (code: number | null) => void }) => { query: ClaudeQueryLike; controller: PromptStreamController };
   // Project cwd — needed to locate Claude Code's on-disk transcript for
   // cold-resume backfill (getTranscriptSnapshot). Omitted by tests that don't
   // exercise disk backfill (then the in-memory fallback is used).
@@ -153,6 +153,7 @@ export interface ClaudeDriverOpts {
   // consume loop dies unexpectedly — the SDK's own stderr callback otherwise
   // has no other sink (see agent-core's factory ring buffer).
   stderrTail?: () => string;
+  onExited?: (exit: { exitCode: number | null }) => void;
 }
 
 export class ClaudeDriver extends ChatSession {
@@ -243,6 +244,11 @@ export class ClaudeDriver extends ChatSession {
   private readonly lead?: ClaudeDriverOpts["lead"];
   private readonly worker: boolean;
   private leadFailed = false;
+  // Recorded by the child's own exit event, which fires before the SDK's
+  // iterator ends or throws; undefined until then.
+  private childExitCode: number | null | undefined;
+  // The CLI's error tag on the current turn's main-thread assistant message.
+  private turnApiError?: string;
   private readonly readTranscript: (cwd: string, agentSessionId: string) => Promise<any[]> | any[];
   private resumeRequested?: string;
   // The Claude session id whose on-disk transcript backfills a cold resume.
@@ -251,7 +257,7 @@ export class ClaudeDriver extends ChatSession {
   private agentSessionId?: string;
 
   constructor(opts: ClaudeDriverOpts) {
-    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage });
+    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage, onExited: opts.onExited });
     this.spawnFn = opts.spawn;
     this.selModel = opts.model;
     this.modelExplicit = !!opts.model;
@@ -271,7 +277,8 @@ export class ClaudeDriver extends ChatSession {
     // Anchor on-disk transcript backfill to the resumed id up front (its file
     // holds the pre-resume conversation), before init reports anything.
     this.agentSessionId = resumeId;
-    const spawned = this.spawnFn({ canUseTool: this.makeCanUseTool(), onElicitation: this.elicitMcp, abort: this.abort, resume: resumeId });
+    const spawned = this.spawnFn({ canUseTool: this.makeCanUseTool(), onElicitation: this.elicitMcp, abort: this.abort, resume: resumeId,
+      onExit: (code) => { this.childExitCode = code; } });
     this.q = spawned.query;
     this.controller = spawned.controller;
     // Stored (not fire-and-forget) so dispose() can await the loop actually
@@ -323,6 +330,8 @@ export class ClaudeDriver extends ChatSession {
   // rejection here would surface as an unhandled promise rejection instead.
   private async consumeLoop(): Promise<void> {
     if (!this.q) return;
+    let thrown: unknown;
+    let threw = false;
     try {
       for await (const chunk of this.q) {
         if (this.disposed) break;
@@ -330,24 +339,32 @@ export class ClaudeDriver extends ChatSession {
         catch (err) { log.error("claude chunk handler threw for %s: %s", (chunk as any)?.type, err); }
       }
     } catch (err) {
-      // dispose() closes the query/aborts the controller, which the SDK
-      // surfaces as an iterator error — not a real failure, so stay silent.
-      if (this.disposed || this.leadFailed) return;
-      log.warn("claude consume loop ended for session %s: %s", this.sessionId, err);
-      const tail = this.stderrTail?.() ?? "";
-      const message = tail
-        ? `claude session ended unexpectedly: ${err instanceof Error ? err.message : String(err)}\nstderr: ${tail.slice(-STDERR_TAIL_MAX_CHARS)}`
-        : `claude session ended unexpectedly: ${err instanceof Error ? err.message : String(err)}`;
-      this.emitError(mapFailureError(message, this.limitSnapshot()));
-      // The stream died mid-turn: no `result` chunk is coming, so onResult never
-      // fires and the app's active turn would spin forever. Close it out here —
-      // mirrors onResult's teardown minus the usage frame the dead stream can't
-      // supply.
-      if (this.activeTurnId) {
-        this.closeTurn({ stopReason: "error", error: mapFailureError(message, this.limitSnapshot()) });
-      }
-      this.clearBackgroundTasks();
+      threw = true;
+      thrown = err;
     }
+    // A stream that ends at once is still reported as an exit: the SDK spawns
+    // lazily, so start() itself never waits on the process.
+    await this.startSettled;
+    // dispose() closes the query/aborts the controller, which the SDK
+    // surfaces as an iterator error - not a real failure, so stay silent.
+    if (this.disposed || this.leadFailed) return;
+    const code = this.childExitCode !== undefined ? this.childExitCode : parseExitCode(thrown);
+    let message: string;
+    if (threw) {
+      log.warn("claude consume loop ended for session %s: %s", this.sessionId, thrown);
+      const tail = this.stderrTail?.() ?? "";
+      const reason = thrown instanceof Error ? thrown.message : String(thrown);
+      message = tail
+        ? `claude session ended unexpectedly: ${reason}\nstderr: ${tail.slice(-STDERR_TAIL_MAX_CHARS)}`
+        : `claude session ended unexpectedly: ${reason}`;
+    } else {
+      log.warn("claude consume loop ended for session %s without an error", this.sessionId);
+      message = this.exitMessage("claude", code);
+    }
+    // No `result` chunk is coming, so endSession also closes the turn the app
+    // would otherwise show spinning forever.
+    this.clearBackgroundTasks();
+    this.endSession({ exitCode: code, error: mapFailureError(message, this.limitSnapshot()) });
   }
 
   // Async so the init path (below) can await model discovery before flushing
@@ -836,7 +853,14 @@ export class ClaudeDriver extends ChatSession {
     if (this.history.length > HISTORY_MAX_ENTRIES) this.history.splice(0, this.history.length - HISTORY_MAX_ENTRIES);
   }
 
+  protected override clearTurnState(): void {
+    super.clearTurnState();
+    this.turnApiError = undefined;
+  }
+
   private onAssistant(c: any): void {
+    // A subagent's failure must not label the main turn.
+    if (typeof c?.error === "string" && c.parent_tool_use_id == null) this.turnApiError = c.error;
     const turnId = this.activeTurnId ?? "";
     const { text, thinking, toolUses } = mapAssistantContent(c?.message?.content ?? []);
     if (thinking) this.emitItem(`reason:${c.uuid}`, { kind: "reasoning", role: "assistant", text: thinking }, { turnId });
@@ -923,7 +947,7 @@ export class ClaudeDriver extends ChatSession {
     this.closeTurn({
       stopReason,
       turnId,
-      ...(stopReason === "error" ? { error: mapResultError(c, limited) } : {}),
+      ...(stopReason === "error" ? { error: mapResultError(c, limited, this.turnApiError) } : {}),
     });
     // Do NOT end the prompt stream here: one persistent query serves the whole
     // session, so stdin stays open across turns; end() happens only in dispose().
@@ -1114,4 +1138,9 @@ export function leadInitViolation(init: any, toolNames: readonly string[]): stri
   const strayServers = servers.filter((n) => n !== LEAD_MCP_SERVER);
   if (strayServers.length) return leadViolation("toolsMismatch", `mcp servers ${strayServers.join(",")}`);
   return undefined;
+}
+
+function parseExitCode(err: unknown): number | null {
+  const m = /exited with code (-?\d+)/.exec(err instanceof Error ? err.message : String(err ?? ""));
+  return m ? Number(m[1]) : null;
 }

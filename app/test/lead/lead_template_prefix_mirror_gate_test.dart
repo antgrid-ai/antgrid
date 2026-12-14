@@ -26,6 +26,14 @@ void main() {
     );
   });
 
+  test('the question templates start with kLeadQuestionPrefix', () {
+    expect(
+      source.contains('`$kLeadQuestionPrefix'),
+      isTrue,
+      reason: '$_path: no template literal starts with $kLeadQuestionPrefix',
+    );
+  });
+
   test('the event template starts with kLeadEventPrefix', () {
     expect(
       source.contains('"$kLeadEventPrefix'),

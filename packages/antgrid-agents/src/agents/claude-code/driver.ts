@@ -69,11 +69,12 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
       sendMessage: ctx.send,
       cwd: ctx.projectPath,
       lead: { toolNames: lead.mcp.toolNames, onReadOnlyViolation: lead.onReadOnlyViolation },
-      spawn: ({ canUseTool, onElicitation, abort, resume }) =>
-        spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume,
+      spawn: ({ canUseTool, onElicitation, abort, resume, onExit }) =>
+        spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume, onExit,
           onStderr: pushStderr, abortController: abort, extraEnv: chatAug.env,
           lead }),
       onSessionId: ctx.onAgentSession,
+      onExited: ctx.onExited,
       stderrTail: () => stderrLines.join("\n"),
     });
   }
@@ -89,8 +90,8 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
     sendMessage: ctx.send,
     cwd: ctx.projectPath,
     ...(ctx.worker ? { worker: true } : {}),
-    spawn: ({ canUseTool, onElicitation, abort, resume }) =>
-      spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume,
+    spawn: ({ canUseTool, onElicitation, abort, resume, onExit }) =>
+      spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume, onExit,
         approvalPolicy,
         ...(ctx.worker ? { worker: true } : {}),
         ...(allowedTools ? { allowedTools } : {}),
@@ -101,6 +102,7 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
         },
         extraEnv: chatAug.env }),
     onSessionId: ctx.onAgentSession,
+    onExited: ctx.onExited,
     stderrTail: () => stderrLines.join("\n"),
   });
 }

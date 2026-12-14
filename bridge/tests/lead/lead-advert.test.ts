@@ -94,6 +94,22 @@ test("needsYouQuestion uses the card titles", () => {
   for (const k of LeadNeedsYouKindSchema.options) expect(q(k).length).toBeGreaterThan(0);
 });
 
+test("a worker question is its prompt on one line, cut to 120", () => {
+  const s = store();
+  const q = (prompt: string) => needsYouQuestion({ kind: "worker_question", taskId: null, question: { prompt } }, s);
+  expect(q("Which\n  database   should I use?")).toBe("Which database should I use?");
+  expect(q("x".repeat(300))).toHaveLength(120);
+  expect(needsYouQuestion({ kind: "worker_question", taskId: null }, s)).toBe("An agent has a question.");
+});
+
+test("a failed agent names itself and whether it is sign-in", () => {
+  const s = store();
+  const q = (detail?: Record<string, string>) => needsYouQuestion({ kind: "worker_failed", taskId: null, detail }, s);
+  expect(q({ agent: "Claude Code", reason: "sign_in" })).toBe("Claude Code can't sign in");
+  expect(q({ agent: "Codex", reason: "unknown" })).toBe("Codex keeps failing");
+  expect(q()).toBe("An agent keeps failing");
+});
+
 let rig: Rig | undefined;
 afterEach(() => {
   rig?.cleanup();
@@ -111,7 +127,7 @@ test("an unreadable store advertises the reset summary", () => {
     worktrees: { recordFor: async () => undefined, remove: async () => {} },
     delivery: { busDeliverable: () => true },
     inject: () => "submitted" as never,
-    answerPermission: () => {},
+    answerPermission: () => {}, answerQuestion: () => {},
     reportError: () => {},
     leadToolStatus: () => "ok",
   } as never);

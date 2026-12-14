@@ -145,12 +145,29 @@ enum LeadNeedsYouKind {
   cancelConfirm('cancel_confirm'),
   cleanupHeld('cleanup_held'),
   finalCheckBlocked('final_check_blocked'),
+  workerQuestion('worker_question'),
+  workerFailed('worker_failed'),
   unknown('unknown');
 
   const LeadNeedsYouKind(this.wire);
   final String wire;
 
   static LeadNeedsYouKind fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadQuestionKind {
+  text('text'),
+  singleSelect('single_select'),
+  multiSelect('multi_select'),
+  unknown('unknown');
+
+  const LeadQuestionKind(this.wire);
+  final String wire;
+
+  static LeadQuestionKind fromWire(String? s) => values.firstWhere(
     (v) => v.wire == s && v != unknown,
     orElse: () => unknown,
   );
@@ -359,6 +376,39 @@ class LeadIntegrationModel {
       partial: _bool(json['partial']),
       at: _int(json['at']),
       finalCheck: _str(json['finalCheck']),
+    );
+  }
+}
+
+/// The branch a task merges into (or, for a report-only task, works from) and
+/// who chose it.
+@immutable
+class LeadTaskBaseModel {
+  const LeadTaskBaseModel({
+    required this.branch,
+    required this.by,
+    required this.at,
+    this.quote,
+    this.sourceMessageId,
+  });
+
+  final String branch;
+
+  /// `default`, `lead` or `user`.
+  final String by;
+  final int at;
+  final String? quote;
+  final String? sourceMessageId;
+
+  static LeadTaskBaseModel? fromJson(Map<String, dynamic> json) {
+    final branch = json['branch'];
+    if (branch is! String) return null;
+    return LeadTaskBaseModel(
+      branch: branch,
+      by: _str(json['by']) ?? 'default',
+      at: _int(json['at']) ?? 0,
+      quote: _str(json['quote']),
+      sourceMessageId: _str(json['sourceMessageId']),
     );
   }
 }
@@ -621,6 +671,7 @@ class LeadTaskDetailModel {
     this.doneSummary,
     this.doneWithoutProof = false,
     this.integration,
+    this.base,
     this.finalCheck = const [],
     this.historyDropped,
     this.safeguards = const [],
@@ -656,6 +707,10 @@ class LeadTaskDetailModel {
   final String? doneSummary;
   final bool doneWithoutProof;
   final LeadIntegrationModel? integration;
+  final LeadTaskBaseModel? base;
+
+  /// The base once a merge has been attempted, else the one chosen for it.
+  String? get baseBranch => integration?.base ?? base?.branch;
 
   /// Evidence ids of the final check, in run order.
   final List<String> finalCheck;
@@ -699,6 +754,7 @@ class LeadTaskDetailModel {
     final now = json['now'];
     final hold = json['hold'];
     final integration = json['integration'];
+    final base = json['base'];
     final plan = json['plan'];
     return LeadTaskDetailModel(
       id: id,
@@ -734,6 +790,9 @@ class LeadTaskDetailModel {
       doneWithoutProof: _bool(json['doneWithoutProof']),
       integration: integration is Map<String, dynamic>
           ? LeadIntegrationModel.fromJson(integration)
+          : null,
+      base: base is Map<String, dynamic>
+          ? LeadTaskBaseModel.fromJson(base)
           : null,
       finalCheck: _evidenceIds(json['finalCheck']),
       historyDropped: _int(json['historyDropped']),
@@ -819,6 +878,10 @@ class LeadTaskModel {
   /// Hash of the raw task map, so a detail fetch can key on whether this
   /// task's summary changed rather than on every state frame.
   final int summaryHash;
+
+  /// Where this task merges to: the merge's own base once one ran, else the
+  /// draft's choice.
+  String? get baseBranch => integration?.base ?? draft?.base?.branch;
 
   static LeadTaskModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
@@ -997,6 +1060,75 @@ class LeadApprovalModel {
 }
 
 @immutable
+class LeadQuestionOption {
+  const LeadQuestionOption({
+    required this.id,
+    required this.label,
+    this.description,
+  });
+
+  final String id;
+  final String label;
+  final String? description;
+}
+
+/// A question a worker asked, which only the owner answers.
+@immutable
+class LeadWorkerQuestionModel {
+  const LeadWorkerQuestionModel({
+    required this.questionId,
+    required this.kind,
+    required this.prompt,
+    this.isSecret = false,
+    this.options = const [],
+    this.more = 0,
+  });
+
+  final String questionId;
+  final LeadQuestionKind kind;
+  final String prompt;
+  final bool isSecret;
+  final List<LeadQuestionOption> options;
+
+  /// Options the worker offered beyond those carried here.
+  final int more;
+
+  static LeadWorkerQuestionModel? fromJson(Map<String, dynamic> json) {
+    final questionId = json['questionId'];
+    final prompt = json['prompt'];
+    if (questionId is! String || prompt is! String) return null;
+    final options = <LeadQuestionOption>[];
+    final raw = json['options'];
+    if (raw is List) {
+      for (final o in raw) {
+        if (o is! Map<String, dynamic>) continue;
+        final option = _option(o);
+        if (option != null) options.add(option);
+      }
+    }
+    return LeadWorkerQuestionModel(
+      questionId: questionId,
+      kind: LeadQuestionKind.fromWire(_str(json['kind'])),
+      prompt: prompt,
+      isSecret: _bool(json['isSecret']),
+      options: options,
+      more: _int(json['more']) ?? 0,
+    );
+  }
+
+  static LeadQuestionOption? _option(Map<String, dynamic> json) {
+    final id = json['id'];
+    final label = json['label'];
+    if (id is! String || label is! String) return null;
+    return LeadQuestionOption(
+      id: id,
+      label: label,
+      description: _str(json['description']),
+    );
+  }
+}
+
+@immutable
 class LeadNeedsYouModel {
   const LeadNeedsYouModel({
     required this.id,
@@ -1007,6 +1139,7 @@ class LeadNeedsYouModel {
     this.workerId,
     required this.since,
     this.detail = const {},
+    this.question,
     this.resolvedAt,
   });
 
@@ -1022,6 +1155,9 @@ class LeadNeedsYouModel {
 
   /// Strings, numbers and booleans only.
   final Map<String, Object> detail;
+
+  /// Set for a [LeadNeedsYouKind.workerQuestion].
+  final LeadWorkerQuestionModel? question;
   final int? resolvedAt;
 
   static LeadNeedsYouModel? fromJson(Map<String, dynamic> json) {
@@ -1030,6 +1166,7 @@ class LeadNeedsYouModel {
     final since = _int(json['since']);
     if (id is! String || kind is! String || since == null) return null;
     final rawDetail = json['detail'];
+    final question = json['question'];
     return LeadNeedsYouModel(
       id: id,
       taskId: _str(json['taskId']),
@@ -1045,6 +1182,9 @@ class LeadNeedsYouModel {
                 (e.value is String || e.value is num || e.value is bool))
               e.key as String: e.value as Object,
       },
+      question: question is Map<String, dynamic>
+          ? LeadWorkerQuestionModel.fromJson(question)
+          : null,
       resolvedAt: _int(json['resolvedAt']),
     );
   }
@@ -1071,6 +1211,7 @@ class LeadWorkerModel {
     required this.wantRunning,
     required this.inControl,
     this.inControlSince,
+    this.inControlByTyping = false,
     this.exited,
   });
 
@@ -1084,6 +1225,9 @@ class LeadWorkerModel {
   final bool wantRunning;
   final bool inControl;
   final int? inControlSince;
+
+  /// The owner took control by typing into the worker, not by stepping in.
+  final bool inControlByTyping;
   final LeadWorkerExit? exited;
 
   static LeadWorkerModel? fromJson(Map<String, dynamic> json) {
@@ -1115,6 +1259,7 @@ class LeadWorkerModel {
       wantRunning: wantRunning,
       inControl: inControl,
       inControlSince: _int(json['inControlSince']),
+      inControlByTyping: json['inControlVia'] == 'typed',
       exited: exited is Map
           ? LeadWorkerExit(
               code: _int(exited['code']),

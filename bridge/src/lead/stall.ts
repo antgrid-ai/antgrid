@@ -33,10 +33,10 @@ export class StallTracker {
   onTurnEnd(
     stall: StallCounter,
     key: string,
-    ctx: { limitHit: boolean; goalDoneSinceStall: boolean; now: number },
+    ctx: { failed: boolean; asked?: boolean; goalDoneSinceStall: boolean; now: number },
   ): { next: StallCounter; step: StallStep } {
-    // A provider limit or outage says nothing about the worker, so it neither counts nor resets.
-    if (ctx.limitHit) return { next: stall, step: "none" };
+    // A failed turn says nothing about progress, so it neither counts nor resets.
+    if (ctx.failed) return { next: stall, step: "none" };
 
     if (!stall.recentProgressKeys.includes(key)) {
       const next: StallCounter = {
@@ -50,6 +50,9 @@ export class StallTracker {
       }
       return { next, step: "progress" };
     }
+
+    // A turn spent waiting on the user's answer says nothing about whether the worker is stuck.
+    if (ctx.asked) return { next: stall, step: "none" };
 
     // A key seen within the memory is not progress: a file toggled back and
     // forth would otherwise reset the count on every turn.

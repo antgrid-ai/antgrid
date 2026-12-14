@@ -187,6 +187,31 @@ describe("lead push planner", () => {
     ]);
   });
 
+  test("a worker question pushes as needs you, and not while a local view is live", async () => {
+    const r = rig();
+    r.task("T1", "Dark mode");
+    r.planner.seed();
+    r.need("n1", "worker_question", "T1", { question: { prompt: "Which database?" } });
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.c).toMatchObject({ leadEvent: "needs_you", title: "Dark mode needs you" });
+    expect(r.sent[0]!.c.body.endsWith(" Tap to open.")).toBe(true);
+    r.wire.quiet = true;
+    r.need("n2", "worker_question", "T1", { question: { prompt: "Again?" } });
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+  });
+
+  test("a failed agent pushes with its name", async () => {
+    const r = rig();
+    r.task("T1", "T");
+    r.planner.seed();
+    r.need("n1", "worker_failed", "T1", { detail: { agent: "Claude Code", reason: "sign_in" } });
+    await r.fire();
+    expect(r.sent[0]!.c.leadEvent).toBe("needs_you");
+    expect(r.sent[0]!.c.body).toBe("Claude Code can't sign in. Tap to open.");
+  });
+
   test("an approval and its mirror ring once", async () => {
     const r = rig();
     r.task("T1", "T");

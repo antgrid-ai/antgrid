@@ -15,6 +15,7 @@ import {
 } from "./lead/core-binding";
 import { evalLeadScriptPath, scriptedLeadDriverFor, type ScriptedDriverRole } from "./lead/eval-drivers";
 import { leadViolationCode } from "antgrid-agents/lead-profile";
+import type { DriverExit } from "antgrid-agents/contracts";
 import { resolveMcpCommand } from "./hook-command";
 import { TerminalClipboardRouter, type ClipboardOwner } from "./terminal-clipboard/router";
 import { TerminalClipboardMessageSchema, CLIPBOARD_INBOUND_TYPES, type ClipboardContext } from "./terminal-clipboard/protocol";
@@ -944,6 +945,19 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   // Ids whose next running-to-stopped flip was asked for (by the lead service or a
   // person), so the exit observer below reports only the flips nobody asked for.
   const expectedStops = new Set<string>();
+  // The driver's exit code, held only for the synchronous stop it triggers:
+  // SessionManager.changed() notifies observers inside that call, so the
+  // onChange loop reads it there and nothing outlives it, Lead on or off.
+  const chatExits = new Map<string, DriverExit>();
+  function onChatExited(id: string, runId: string | undefined, tool: string, exit: DriverExit): void {
+    log.warn({ sessionId: id, tool, exitCode: exit.exitCode }, "chat_agent_exited");
+    chatExits.set(id, exit);
+    try {
+      sessions?.chatExited(id, runId);
+    } finally {
+      chatExits.delete(id);
+    }
+  }
   /** The delete both the control-plane verb and the lead service's own cleanup run through. */
   function deleteRow(id: string, options?: DeleteSessionOptions): boolean | Promise<boolean> {
     if (!sessions) return false;
@@ -1014,6 +1028,14 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           opts.onAnswer?.(sessionId, permissionId);
           void structured?.handleAgentMessage(
             createMessage("agent:permission-resolve", { sessionId, permissionId, optionId }),
+          );
+        },
+        answerQuestion: (sessionId, questionId, answer) => {
+          // A bridge-made answer must unblock the work-status reduction, and with
+          // it the Lead's held lines, the way an app resolve does.
+          opts.onAnswer?.(sessionId, questionId);
+          void structured?.handleAgentMessage(
+            createMessage("agent:question-resolve", { sessionId, questionId, answer }),
           );
         },
         reportError: (err, context) => {
@@ -1846,6 +1868,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           workerPromptOptions.get(guarded.sessionId)?.delete(guarded.detail.permissionId);
         } else if (guarded.verb === "agent:prompt" && leadOwned(row) && msg.type === "agent:prompt") {
           lead?.onUserPromptToWorker(guarded.sessionId, msg.text);
+        } else if (msg.type === "agent:question-resolve" && leadOwned(row)) {
+          // Before the forward below: ChatSession.resolveQuestion emits its
+          // retraction synchronously, and the service must already know why.
+          lead?.onWorkerQuestionAnsweredInSession(guarded.sessionId, msg.questionId, msg.answer);
         }
       }
     }
@@ -4686,7 +4712,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           void (async () => {
             let reportTail = "";
             try {
-              reportTail = lastAssistantReport((await structured?.getTranscriptSnapshot(sessionId)) ?? []);
+              // An errored turn wrote no report; the last assistant text belongs to an earlier turn.
+              if (info.stopReason !== "error") reportTail = lastAssistantReport((await structured?.getTranscriptSnapshot(sessionId)) ?? []);
             } catch (err) {
               log.warn({ component: "lead", errorName: errorName(err) }, "lead_report_unreadable");
             }
@@ -4720,10 +4747,25 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           });
           return;
         }
+        case "agent:question":
+          if (!lead.isLeadOwned(msg.sessionId)) return;
+          lead.onWorkerQuestion(msg.sessionId, {
+            questionId: msg.questionId,
+            ...(msg.itemId !== undefined ? { itemId: msg.itemId } : {}),
+            kind: msg.kind,
+            prompt: msg.prompt,
+            ...(msg.isSecret !== undefined ? { isSecret: msg.isSecret } : {}),
+            ...(msg.options ? { options: msg.options } : {}),
+          });
+          return;
         case "agent:request-retracted":
-          if (!msg.permissionId || !lead.isLeadOwned(msg.sessionId)) return;
-          workerPromptOptions.get(msg.sessionId)?.delete(msg.permissionId);
-          lead.onWorkerRequestRetracted(msg.sessionId, msg.permissionId);
+          if (!lead.isLeadOwned(msg.sessionId)) return;
+          if (msg.permissionId) {
+            workerPromptOptions.get(msg.sessionId)?.delete(msg.permissionId);
+            lead.onWorkerRequestRetracted(msg.sessionId, msg.permissionId);
+          } else if (msg.questionId) {
+            lead.onWorkerQuestionRetracted(msg.sessionId, msg.questionId);
+          }
           return;
       }
     };
@@ -4829,6 +4871,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             const state = evt.event === "limit_hit" ? "needs-input" : evt.event === "limit_cleared" ? "running" : "failed";
             sessions?.observeScheduledSession(sessionId, hookRunId, state,
               state === "failed" ? "Agent reported a turn failure" : undefined);
+          },
+          onExited: (exit) => {
+            if (run && !run.isCurrent()) return;
+            onChatExited(sessionId, hookRunId, tool, exit);
           },
           emitUpdateCheck: () => emitUpdateCheck(tool, sessionId, send),
         });
@@ -5009,8 +5055,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         for (const id of stopped) {
           // A restart or mode swap stops the old run on purpose.
           if (expectedStops.delete(id) || sessions.isFlipping(id)) continue;
-          if (lead.isLeadOwned(id)) lead.onWorkerExited(id, { exitCode: null });
-          else if (lead.isCurrentLeadRow(id)) lead.onLeadExited({ exitCode: null });
+          const exitCode = chatExits.get(id)?.exitCode ?? null;
+          if (lead.isLeadOwned(id)) lead.onWorkerExited(id, { exitCode });
+          else if (lead.isCurrentLeadRow(id)) lead.onLeadExited({ exitCode });
         }
       }
       sendAb(createMessage("session:updated", {

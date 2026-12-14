@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AbMessageSchema } from "../../src/protocol";
-import { LeadStateWireSchema, LeadTaskDetailSchema, LeadRefusal, USER_MESSAGE_PREVIEW_MAX, type LeadStoreState } from "../../src/lead/contracts";
+import { LeadStateWireSchema, LeadStoreStateSchema, LeadTaskDetailSchema, isReportOnly, LeadRefusal, USER_MESSAGE_PREVIEW_MAX, type LeadStoreState } from "../../src/lead/contracts";
 import { buildLeadStateWire, buildLeadTaskDetail, firstWords } from "../../src/lead/wire";
 import { approval, evidence, goal, message, needsYou, store, task } from "./wire-fixtures";
 
@@ -134,9 +134,9 @@ describe("buildLeadStateWire", () => {
     const t = task({ id: "t1" });
     const stateOf = (s: LeadStoreState) => (wire(s).tasks[0] as any).state;
     expect(stateOf(store({ tasks: [t] }))).toBe("working");
-    expect(stateOf(store({ tasks: [t], workers: [{ ...base, inControl: { since: 2 } }] }))).toBe("in_control");
+    expect(stateOf(store({ tasks: [t], workers: [{ ...base, inControl: { since: 2, via: "step_in" } }] }))).toBe("in_control");
     const n = needsYou({ taskId: "t1" });
-    expect(stateOf(store({ tasks: [t], workers: [{ ...base, inControl: { since: 2 } }], needsYou: [n] }))).toBe("needs_you");
+    expect(stateOf(store({ tasks: [t], workers: [{ ...base, inControl: { since: 2, via: "step_in" } }], needsYou: [n] }))).toBe("needs_you");
     expect(stateOf(store({ tasks: [t], needsYou: [{ ...n, resolvedAt: 3 }] }))).toBe("working");
     expect((wire(store({ tasks: [t], needsYou: [n] })).tasks[0] as any).needsYouIds).toEqual([n.id]);
   });
@@ -209,6 +209,80 @@ describe("buildLeadTaskDetail", () => {
       throw new Error("expected a refusal");
     } catch (e) {
       expect((e as LeadRefusal).code).toBe("UNKNOWN_TASK");
+    }
+  });
+});
+
+describe("lead state wire details", () => {
+  const profile = { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } };
+  const worker = (over: Record<string, unknown> = {}) => ({
+    sessionId: "w1", taskId: "t1", goalIds: [], tool: "claude-code", name: "w", branch: "b",
+    checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true, profile, ...over,
+  });
+
+  test("a held worker says how the user took control", () => {
+    const t = task({ id: "t1" });
+    const w = wire(store({
+      tasks: [t],
+      workers: [
+        worker({ sessionId: "a", startedAt: 5, inControl: { since: 2, via: "typed" } }),
+        worker({ sessionId: "b", startedAt: 4, inControl: { since: 2, via: "step_in" } }),
+        worker({ sessionId: "c", startedAt: 3 }),
+      ],
+    }));
+    const by = Object.fromEntries(w.workers.map((x) => [x.sessionId, x]));
+    expect(by.a!.inControlVia).toBe("typed");
+    expect(by.b!.inControlVia).toBe("step_in");
+    expect("inControlVia" in by.c!).toBe(false);
+    expect(LeadStateWireSchema.safeParse(w).success).toBe(true);
+    expect(AbMessageSchema.safeParse({ type: "lead:state", id: crypto.randomUUID(), timestamp: 1, ...w }).success).toBe(true);
+  });
+
+  test("a worker_question needs-you round-trips and only the newest three keep options", () => {
+    const options = [{ id: "a", label: "A" }, { id: "b", label: "B" }];
+    const rows = Array.from({ length: 5 }, (_, i) => needsYou({
+      taskId: "t1", kind: "worker_question", since: 10 + i, workerId: "w1",
+      question: { questionId: `q${i}`, kind: "single_select", prompt: "p".repeat(500), options },
+    }));
+    const s = store({ tasks: [task({ id: "t1" })], needsYou: rows });
+    expect(LeadStoreStateSchema.safeParse(JSON.parse(JSON.stringify(s))).success).toBe(true);
+    const w = wire(s);
+    expect(LeadStateWireSchema.safeParse(w).success).toBe(true);
+    const bySince = [...w.needsYou].sort((a, b) => b.since - a.since);
+    for (const n of bySince.slice(0, 3)) expect(n.question!.options).toHaveLength(2);
+    for (const n of bySince.slice(3)) {
+      expect(n.question!.options).toBeUndefined();
+      expect(n.question!.more).toBe(2);
+      expect(n.question!.prompt).toHaveLength(200);
+    }
+  });
+
+  test("a started task's wire carries its base and a draft's carries base without integration", () => {
+    const base = { branch: "release", by: "user", at: 1 };
+    // The wire names the branch the merge targeted, which is what the Done card reports.
+    const started = task({ id: "t1", base: { ...base, branch: "main" }, integration: { base: "release", state: "merged", mergedSha: "a".repeat(40) } });
+    const pending = task({ id: "t3", order: 2, integration: { base: "", state: "pending" } });
+    const draft = task({ id: "t2", state: "draft", order: 1, base });
+    const w = wire(store({ tasks: [started, draft, pending] }));
+    const byId = Object.fromEntries(w.tasks.map((t) => [t.id, t as any]));
+    expect(byId.t1.integration.base).toBe("release");
+    expect("base" in byId.t3.integration).toBe(false);
+    expect(LeadStateWireSchema.safeParse(w).success).toBe(true);
+    expect(byId.t2.base).toEqual(base);
+    expect("integration" in byId.t2).toBe(false);
+  });
+
+  test("reportOnly follows isReportOnly for mixed and report-only goal sets", () => {
+    const sets: [ReturnType<typeof goal>[], boolean][] = [
+      [[goal({ proof: { kind: "report" } })], true],
+      [[goal({ proof: { kind: "report" } }), goal({ proof: { kind: "merge" } })], false],
+      [[goal({ proof: { kind: "report" } }), goal({ state: "dropped" })], true],
+      [[goal({ proof: { kind: "report" }, state: "dropped" })], false],
+    ];
+    for (const [goals, expected] of sets) {
+      const t = task({ id: "t1", goals });
+      expect(isReportOnly(t)).toBe(expected);
+      expect((wire(store({ tasks: [t] })).tasks[0] as any).reportOnly).toBe(expected);
     }
   });
 });

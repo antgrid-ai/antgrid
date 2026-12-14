@@ -21,6 +21,8 @@ function eventForKind(kind: LeadNeedsYouKind): Exclude<LeadPushEvent, "done"> {
     case "final_check_blocked":
     case "cleanup_held":
     case "cancel_confirm":
+    case "worker_question":
+    case "worker_failed":
       return "needs_you";
     case "stuck":
       return "stuck";

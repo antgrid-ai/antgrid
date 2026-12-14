@@ -3,6 +3,8 @@ import 'package:antgrid/models/lead_messages.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../lead/lead_fixtures.dart' show leadDraftDetail;
+
 Map<String, dynamic> _goal(
   String id, {
   String proofKind = 'commands',
@@ -113,6 +115,87 @@ Map<String, dynamic> _draft() => {
 };
 
 void main() {
+  test('a worker question parses, and an unknown kind maps to unknown', () {
+    LeadNeedsYouModel? parse(Map<String, dynamic> question) =>
+        LeadNeedsYouModel.fromJson({
+          'id': 'ny',
+          'kind': 'worker_question',
+          'since': 1,
+          'question': question,
+        });
+    final n = parse({
+      'questionId': 'q1',
+      'kind': 'multi_select',
+      'prompt': 'Which?',
+      'isSecret': true,
+      'options': [
+        {'id': 'a', 'label': 'A', 'description': 'first'},
+        {'id': 'b', 'label': 'B'},
+        {'label': 'no id'},
+      ],
+      'more': 2,
+    })!;
+    expect(n.kind, LeadNeedsYouKind.workerQuestion);
+    final q = n.question!;
+    expect(q.kind, LeadQuestionKind.multiSelect);
+    expect(q.isSecret, isTrue);
+    expect(q.more, 2);
+    expect([for (final o in q.options) o.id], ['a', 'b']);
+    expect(q.options.first.description, 'first');
+    expect(
+      parse({'questionId': 'q', 'kind': 'future', 'prompt': 'p'})!.question!.kind,
+      LeadQuestionKind.unknown,
+    );
+    expect(parse({'kind': 'text', 'prompt': 'p'})!.question, isNull);
+    expect(
+      LeadNeedsYouModel.fromJson({'id': 'x', 'kind': 'worker_failed', 'since': 1})!
+          .kind,
+      LeadNeedsYouKind.workerFailed,
+    );
+  });
+
+  test('a draft base and a started task integration base give baseBranch', () {
+    final withBase = LeadTaskModel.fromJson({
+      ...leadDraftDetail('d'),
+      'short': 'D',
+      'base': {'branch': 'main', 'by': 'user', 'at': 5, 'quote': 'into main'},
+    })!;
+    expect(withBase.draft!.base!.by, 'user');
+    expect(withBase.draft!.base!.quote, 'into main');
+    expect(withBase.baseBranch, 'main');
+    expect(withBase.draft!.baseBranch, 'main');
+
+    final started = LeadTaskModel.fromJson(
+      _task('1', extra: {
+        'integration': {'state': 'merged', 'base': 'release'},
+      }),
+    )!;
+    expect(started.baseBranch, 'release');
+
+    expect(LeadTaskModel.fromJson(_task('2'))!.baseBranch, isNull);
+    expect(
+      LeadTaskModel.fromJson({...leadDraftDetail('d'), 'short': 'D'})!.baseBranch,
+      isNull,
+    );
+    expect(LeadTaskBaseModel.fromJson({'by': 'user'}), isNull);
+  });
+
+  test('inControlVia typed marks control by typing', () {
+    LeadWorkerModel worker(String? via) => LeadWorkerModel.fromJson({
+      'sessionId': 'w',
+      'taskId': 't',
+      'tool': 'claude',
+      'checkoutKind': 'worktree',
+      'running': true,
+      'wantRunning': true,
+      'inControl': true,
+      'inControlVia': ?via,
+    })!;
+    expect(worker('typed').inControlByTyping, isTrue);
+    expect(worker('step_in').inControlByTyping, isFalse);
+    expect(worker(null).inControlByTyping, isFalse);
+  });
+
   test('parses the canvas story state', () {
     final tasks = [
       _task(

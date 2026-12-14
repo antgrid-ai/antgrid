@@ -65,3 +65,19 @@ test("a start that fails leaves the worker stopped and raises worker_exited", as
   expect(open[0]!.workerId).toBe(w.sessionId);
   expect(rig.svc.state().tasks[0]!.busy).toBeUndefined();
 });
+
+test("a task with no base cuts its agent's copy from the project's HEAD, and a task with one from its base", async () => {
+  const { taskId, start } = await startedTask();
+  const base = rig.svc.state().tasks[0]!.integration?.base;
+  expect(base).toBeTruthy();
+  const specs: { baseBranch?: string }[] = [];
+  const real = rig.sessions.create;
+  rig.sessions.create = (name, spec) => {
+    specs.push({ ...(spec?.baseBranch !== undefined ? { baseBranch: spec.baseBranch } : {}) });
+    return real(name, spec);
+  };
+  expect((await start()).ok).toBe(true);
+  await mutateOf(rig)((d) => { delete d.tasks.find((t: any) => t.id === taskId).integration; });
+  expect((await start()).ok).toBe(true);
+  expect(specs).toEqual([{ baseBranch: base }, {}]);
+});

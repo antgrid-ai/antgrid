@@ -1,6 +1,7 @@
 import {
   TITLE_MAX,
   type LeadAdvertSummary,
+  type LeadNeedsYou,
   type LeadNeedsYouKind,
   type LeadStoreState,
 } from "./contracts";
@@ -24,7 +25,14 @@ export const UNREADABLE_LEAD_ADVERT: LeadAdvertSummary = Object.freeze({
 /** The words of one wait, shared by the advert and the push planner so a
  *  sidebar row and the notification for the same event never disagree. */
 export function needsYouQuestion(
-  item: { kind: LeadNeedsYouKind; taskId: string | null; goalId?: string; approvalId?: string },
+  item: {
+    kind: LeadNeedsYouKind;
+    taskId: string | null;
+    goalId?: string;
+    approvalId?: string;
+    question?: { prompt: string };
+    detail?: LeadNeedsYou["detail"];
+  },
   state: LeadStoreState,
 ): string {
   const task = item.taskId ? state.tasks.find((t) => t.id === item.taskId) : undefined;
@@ -65,6 +73,15 @@ export function needsYouQuestion(
     case "cancel_confirm":
       text = `Cancel ${taskName}?`;
       break;
+    case "worker_question":
+      text = item.question?.prompt.replace(/\s+/g, " ").trim() || "An agent has a question.";
+      break;
+    case "worker_failed": {
+      const named = item.detail?.agent;
+      const agent = typeof named === "string" && named ? named : "An agent";
+      text = item.detail?.reason === "sign_in" ? `${agent} can't sign in` : `${agent} keeps failing`;
+      break;
+    }
     default: {
       const never: never = item.kind;
       return never;

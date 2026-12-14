@@ -10,6 +10,7 @@ import {
   LeadRefusal,
   MAX_GOALS_PER_TASK,
   NOW_TEXT_MAX,
+  isReportOnly,
   TITLE_MAX,
   authorizes,
   shortTitle,
@@ -20,11 +21,12 @@ import {
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
+  type LeadTaskBase,
   type LeadWorker,
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
-import { taskSlug } from "../branch-names";
+import { leadBranchStem, taskSlug } from "../branch-names";
 import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { ring } from "../store";
 import { proofLine as joinProofLine } from "../proof-runner";
@@ -130,6 +132,65 @@ export async function gitOut(ctx: LeadCtx, cwd: string, args: string[]): Promise
   return r.exitCode === 0 ? r.stdout.trim() : null;
 }
 
+/** Local branch names, most recently committed first; null when git fails. */
+async function localBranches(ctx: LeadCtx): Promise<string[] | null> {
+  // %(refname), not :short, so a tag with the same name cannot make a name ambiguous.
+  const out = await gitOut(ctx, ctx.projectPath, ["for-each-ref", "--sort=-committerdate", "--format=%(refname)", "refs/heads"]);
+  if (out === null) return null;
+  return out
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("refs/heads/"))
+    .map((l) => l.slice("refs/heads/".length));
+}
+
+/** Exact and case-sensitive: refs are case-insensitive on Windows, so show-ref would accept "Main". */
+async function localBranchExists(ctx: LeadCtx, name: string): Promise<boolean> {
+  return ((await localBranches(ctx)) ?? []).includes(name);
+}
+
+// The base becomes a bare git argument (rev-list base..branch, merge-base), so
+// this guards against option injection. Never remove it as redundant.
+const BRANCH_NAME_OK = /^[^-\s][^\s]{0,199}$/;
+const branchNameOk = (name: string): boolean => BRANCH_NAME_OK.test(name) && !name.includes("..") && name !== "HEAD";
+
+async function isLeadBranch(ctx: LeadCtx, state: LeadStoreState, name: string, stem?: string): Promise<boolean> {
+  if (state.workers.some((w) => w.branch === name)) return true;
+  const s = stem ?? (await leadBranchStem(ctx.git, ctx.projectPath));
+  return name.startsWith(`${s}/`);
+}
+
+const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}]/u.test(c);
+
+/** A case-insensitive token match on the raw quote: "merge into main." names main, "domain" and "main-old" do not. */
+function namesBranch(quote: string, branch: string): boolean {
+  const q = quote.toLowerCase();
+  const b = branch.toLowerCase();
+  let from = 0;
+  for (;;) {
+    const i = q.indexOf(b, from);
+    if (i < 0) return false;
+    const before = i === 0 ? undefined : q[i - 1];
+    const after = q[i + b.length];
+    const startOk = before === undefined || !(isWordChar(before) || before === "_" || before === "/" || before === "-" || before === ".");
+    const endOk =
+      after === undefined ||
+      !(isWordChar(after) || after === "_" || after === "/" || after === "-" || (after === "." && isWordChar(q[i + b.length + 1])));
+    if (startOk && endOk) return true;
+    from = i + 1;
+  }
+}
+
+/** development when it exists, else the branch the project folder is on. */
+async function defaultBase(ctx: LeadCtx): Promise<string | null> {
+  if (await localBranchExists(ctx, "development")) return "development";
+  const head = await gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]);
+  return head !== null && branchNameOk(head) ? head : null;
+}
+
+const BASE_REQUIRED_TEXT = "This task merges, so it needs a branch to merge into. The user can pick one on the draft card.";
+const AGENT_BRANCH_TEXT = "That branch belongs to an agent. Pick the branch the work should land on.";
+
 /** The only writer of user text. Module-private: a tool argument must never reach it. */
 function recordUserText(
   draft: LeadStoreState,
@@ -216,9 +277,9 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         t.now = { text: text.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
       }
     }
-    return out.map((t) => ({ title: t.title, goals: goalList(t) }));
+    return out.map((t) => ({ title: t.title, goals: goalList(t), base: t.integration?.base ?? "" }));
   });
-  for (const t of started) ctx.event("task_started", { t: t.title, goals: t.goals });
+  for (const t of started) ctx.event("task_started", { t: t.title, goals: t.goals, base: t.base });
 }
 
 // ---------------------------------------------------------------------------
@@ -243,14 +304,28 @@ type CreateTaskInput = {
   plan: { goal: number; text: string }[];
   dependsOnTaskId?: string;
   replaceDraftId?: string;
+  base?: { branch: string; quote: string; userMessageId: string };
 };
 
 export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskInput): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead proposes tasks.");
+  // Git reads stay outside the store lock.
+  if (input.base) {
+    if (!branchNameOk(input.base.branch) || !(await localBranchExists(ctx, input.base.branch))) {
+      throw new LeadRefusal(
+        "BASE_NOT_FOUND",
+        `There is no local branch ${input.base.branch}. Ask the user which existing branch to merge into, or leave base out.`,
+      );
+    }
+    if (await isLeadBranch(ctx, ctx.read(), input.base.branch)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+  }
+  // Best effort: a failing git must not stop the proposal.
+  const fallback = await defaultBase(ctx).catch(() => null);
   return ctx.mutate((d) => {
     const at = ctx.now();
     let draftOrder: number | undefined;
     let draftId: string | undefined;
+    let oldBase: LeadTaskBase | undefined;
     if (input.replaceDraftId !== undefined) {
       const old = d.tasks.find((t) => t.id === input.replaceDraftId);
       if (!old) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${input.replaceDraftId}.`);
@@ -262,6 +337,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       }
       draftOrder = old.order;
       draftId = old.id;
+      oldBase = old.base;
     }
     if (input.dependsOnTaskId !== undefined && !d.tasks.some((t) => t.id === input.dependsOnTaskId && t.id !== draftId)) {
       throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${input.dependsOnTaskId}.`);
@@ -295,6 +371,13 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         );
       }
     }
+    if (input.base) {
+      const m = ids.has(input.base.userMessageId) ? messageById(d, input.base.userMessageId) : undefined;
+      if (!m || !authorizes(m) || !quoteIn(input.base.quote, m.text) || !namesBranch(input.base.quote, input.base.branch)) {
+        throw new LeadRefusal("QUOTE_NOT_FOUND", "base must quote the user's own words that name the branch.");
+      }
+      if (d.workers.some((w) => w.branch === input.base!.branch)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+    }
     if (input.goals.filter((g) => g.proof.kind === "merge").length > 1) {
       throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
     }
@@ -317,6 +400,18 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       for (const m of d.userMessages) {
         if (m.taskId === draftId && m.binding === "lead" && !ids.has(m.id)) { m.taskId = null; m.binding = null; }
       }
+    }
+    let base: LeadTaskBase | undefined;
+    let baseKept: string | undefined;
+    if (oldBase?.by === "user") {
+      base = oldBase;
+      if (input.base && input.base.branch !== oldBase.branch) baseKept = oldBase.branch;
+    } else if (input.base) {
+      base = { branch: input.base.branch, by: "lead", at, quote: input.base.quote.slice(0, 500), sourceMessageId: input.base.userMessageId };
+    } else if (oldBase?.by === "lead") {
+      base = oldBase;
+    } else if (fallback !== null) {
+      base = { branch: fallback, by: "default", at };
     }
     const id = draftId ?? randomUUID();
     const goalIds = input.goals.map(() => randomUUID());
@@ -347,6 +442,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       approvedCommands: [],
       plan: { steps: input.plan.map((p) => ({ goalId: goalIds[p.goal]!, text: p.text, state: "next" as const })) },
       ...(input.dependsOnTaskId ? { dependsOnTaskId: input.dependsOnTaskId } : {}),
+      ...(base ? { base } : {}),
       stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
       history: [],
       safeguards: [],
@@ -357,8 +453,34 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       const m = messageById(d, mid);
       if (m.taskId === null) { m.taskId = id; m.binding = "lead"; }
     }
-    return { taskId: id, state: "draft" };
+    return {
+      taskId: id,
+      state: "draft",
+      base: task.base?.branch ?? null,
+      baseBy: task.base?.by ?? null,
+      ...(baseKept !== undefined
+        ? { baseKept, note: `The user picked ${baseKept} on the draft card, so it stays. Ask the user to change it there.` }
+        : {}),
+    };
   });
+}
+
+export async function listBranches(ctx: LeadCtx): Promise<Result> {
+  try {
+    const all = await localBranches(ctx);
+    if (all === null) return { branches: [], readFailed: true };
+    const state = ctx.read();
+    const stem = await leadBranchStem(ctx.git, ctx.projectPath);
+    const branches: string[] = [];
+    for (const b of all) {
+      if (!branchNameOk(b) || (await isLeadBranch(ctx, state, b, stem))) continue;
+      branches.push(b);
+      if (branches.length >= 300) break;
+    }
+    return { branches };
+  } catch {
+    return { branches: [], readFailed: true };
+  }
 }
 
 export async function bindMessage(ctx: LeadCtx, actor: Actor, input: { userMessageId: string; taskId: string }): Promise<Result> {
@@ -397,6 +519,12 @@ export async function addGoalTool(
     }
     if (task.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
     checkProof(task, input.proof);
+    if (input.proof.kind === "merge" && task.state !== "draft" && !task.integration?.base) {
+      throw new LeadRefusal(
+        "BASE_REQUIRED",
+        "This task started without a branch to merge into, so it cannot get a merge goal. Propose a new task for work that merges.",
+      );
+    }
     if (input.proof.kind === "merge" && task.goals.some((g) => g.proof.kind === "merge" && g.state !== "dropped")) {
       throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
     }
@@ -557,13 +685,14 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
 
 /** Commits on a worker branch that are not on the base, and copies with uncommitted work. */
 export async function unmergedWork(ctx: LeadCtx, task: LeadTask): Promise<{ commits: number; branches: string[]; dirty: number }> {
-  const base = task.integration?.base;
+  // With no base the copy is compared against the commit the project folder is on.
+  const ref = task.integration?.base ?? "HEAD";
   const branches: string[] = [];
   let commits = 0;
   let dirty = 0;
   for (const w of ctx.read().workers.filter((x) => x.taskId === task.id)) {
-    if (base && w.branch) {
-      const n = await gitOut(ctx, ctx.projectPath, ["rev-list", "--count", `${base}..${w.branch}`]);
+    if (w.branch) {
+      const n = await gitOut(ctx, ctx.projectPath, ["rev-list", "--count", `${ref}..${w.branch}`]);
       const count = n === null ? 0 : Number.parseInt(n, 10) || 0;
       if (count > 0) { commits += count; branches.push(w.branch); }
     }
@@ -587,19 +716,24 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
         raiseNeedsYou(d, ctx.now(), {
           taskId: t.id,
           kind: "cancel_confirm",
-          detail: { commits: u.commits, branches: u.branches.join(", ").slice(0, 500) },
+          detail: {
+            commits: u.commits,
+            branches: u.branches.join(", ").slice(0, 500),
+            ...(before.integration?.base ? { base: before.integration.base } : {}),
+          },
         });
       }
     });
     throw new LeadRefusal("NEEDS_CONFIRM", "Cancelling needs the user's confirmation. The user was asked.", {
       commits: u.commits,
       branches: u.branches,
+      ...(before.integration?.base ? { base: before.integration.base } : {}),
     });
   }
 
   if (!input.confirmed) {
     const u = await unmergedWork(ctx, before);
-    if (u.commits > 0 || u.dirty > 0) return { needsConfirm: true, commits: u.commits, branches: u.branches };
+    if (u.commits > 0 || u.dirty > 0) return { needsConfirm: true, commits: u.commits, branches: u.branches, ...(before.integration?.base ? { base: before.integration.base } : {}) };
   }
 
   const attemptId = randomUUID();
@@ -645,6 +779,11 @@ export async function stopWorkerSessions(ctx: LeadCtx, ids: readonly string[]): 
       }
     }),
   );
+  // A stopped agent can no longer take an answer, and the user or the Lead
+  // caused the stop, so the card goes quietly.
+  const asked = (n: LeadNeedsYou): boolean => n.kind === "worker_question" && n.workerId !== undefined && ids.includes(n.workerId);
+  // Every write notifies the app, so a stop with no open question writes nothing.
+  if (openNeedsYou(ctx.read(), asked)) await ctx.mutate((d) => resolveNeedsYou(d, ctx.now(), asked));
 }
 
 // ---------------------------------------------------------------------------
@@ -826,6 +965,13 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
         .filter((a) => a.taskId === task.id && a.state === "open")
         .map((a) => ({ id: a.id, command: a.command, state: a.state })),
       ...(task.dependsOnTaskId ? { dependsOnTaskId: task.dependsOnTaskId } : {}),
+      base: (task.integration?.base ?? task.base?.branch)
+        ? { branch: task.integration?.base ?? task.base!.branch, by: task.base?.by ?? "default" }
+        : null,
+      // Ids only: the question text reaches the Lead inside a fenced report.
+      openQuestions: state.needsYou
+        .filter((n) => !n.resolvedAt && n.kind === "worker_question" && n.taskId === task.id)
+        .map((n) => ({ needsYouId: n.id, workerId: n.workerId, since: n.since })),
     });
   }
   return {
@@ -900,17 +1046,19 @@ export async function startTask(ctx: LeadCtx, actor: Actor, input: { taskId: str
   const draft = findTask(ctx.read(), input.taskId);
   if (draft.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
   // Read outside the store lock: git can take as long as it likes.
-  const dev = await ctx.git(ctx.projectPath, ["show-ref", "--verify", "--quiet", "refs/heads/development"]);
-  let base: string | null = dev.exitCode === 0 ? "development" : null;
-  if (base === null) base = await gitOut(ctx, ctx.projectPath, ["symbolic-ref", "--short", "HEAD"]);
-  if (!base) throw new LeadRefusal("INVALID_ARGUMENT", "The project folder is not on a branch, so there is nothing to merge into.");
-  const chosen = base;
+  const pick = draft.base?.branch ?? (await defaultBase(ctx));
+  if (pick && !(await localBranchExists(ctx, pick))) {
+    throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${pick} no longer exists. The user can pick another branch on the draft card.`);
+  }
+  if (!pick && !isReportOnly(draft)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
   const title = await ctx.mutate((d) => {
     requireLeadOpen(d);
     const t = findTask(d, input.taskId);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
+    if ((t.base?.branch ?? null) !== (draft.base?.branch ?? null)) throw new LeadRefusal("TASK_BUSY", "The task changed while it was starting. Try again.");
+    if (!pick && !isReportOnly(t)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
     t.state = "queued";
-    t.integration = { base: chosen, state: "pending" };
+    if (pick) t.integration = { base: pick, state: "pending" };
     return t.title;
   });
   await assignSlots(ctx);
@@ -940,13 +1088,28 @@ export async function editDraft(
     goalEdits?: { goalId: string; title: string }[];
     removeGoalIds?: string[];
     removeAllowedCommands?: string[];
+    base?: string;
   },
 ): Promise<Result> {
   requireUser(actor, "edit a draft");
+  let stem = "";
+  if (input.base !== undefined) {
+    if (!branchNameOk(input.base) || !(await localBranchExists(ctx, input.base))) {
+      throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${input.base}.`);
+    }
+    stem = await leadBranchStem(ctx.git, ctx.projectPath);
+  }
   await ctx.mutate((d) => {
     const t = findTask(d, input.taskId);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
     const at = ctx.now();
+    if (input.base !== undefined) {
+      if (d.workers.some((w) => w.branch === input.base) || input.base.startsWith(`${stem}/`)) {
+        throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+      }
+      // The owner's own act, so it needs no quote.
+      t.base = { branch: input.base, by: "user", at };
+    }
     if (input.title !== undefined) {
       t.title = input.title;
       t.short = input.short ?? shortTitle(input.title);
@@ -1114,7 +1277,7 @@ interface Copy {
 }
 
 async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<Copy[]> {
-  const base = task.integration?.base;
+  const ref = task.integration?.base ?? "HEAD";
   const out: Copy[] = [];
   for (const worker of workers) {
     const cwd = worker.profile.checkoutPath;
@@ -1124,7 +1287,7 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
       continue;
     }
     const tip = worker.branch ? await gitOut(ctx, ctx.projectPath, ["rev-parse", worker.branch]) : null;
-    const merged = tip && base ? (await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip, base])).exitCode === 0 : false;
+    const merged = tip ? (await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip, ref])).exitCode === 0 : false;
     const checkoutId = ctx.deps.sessions.get(worker.sessionId)?.checkoutId;
     const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
     const owned = record?.leadOwnerTaskId === task.id;

@@ -40,9 +40,23 @@ void main() {
       'LEAD_NOT_OPEN': "The lead isn't running.",
       'APPROVE_ONCE_ONLY': 'This one can only be approved once.',
       'LEAD_STORE_UNREADABLE': "The lead's data couldn't be read.",
+      'ANSWER_IS_OPTION_NUMBER': 'Pick that option instead of typing its number.',
+      'BASE_NOT_FOUND': 'That branch no longer exists. Pick another one.',
+      'BASE_REQUIRED': 'Pick the branch this task merges into.',
     };
     table.forEach((code, text) => expect(leadErrorText(code), text));
     expect(leadErrorText('SOMETHING_ELSE'), "The lead couldn't do that.");
+  });
+
+  test('leadCancelConfirmBody without a base says the commits are not merged', () {
+    expect(
+      leadCancelConfirmBody(2, ['x'], base: null),
+      "It has 2 commits that aren't merged. They stay on branch x.",
+    );
+    expect(
+      leadCancelConfirmBody(1, [], base: 'main'),
+      "It has 1 commit that aren't on main.",
+    );
   });
 
   test('leadJoinAnd joins one, two and three', () {

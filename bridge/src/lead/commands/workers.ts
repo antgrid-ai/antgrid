@@ -8,8 +8,7 @@ import { randomUUID } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import { stripAnsi } from "../../ansi";
 import { logger } from "../../logger";
-import type { AgentError } from "../../protocol";
-import { classifyTurnEndError } from "../../turn-end-classify";
+import { AGENTS } from "antgrid-agents/builtins";
 import {
   LEAD_WORKER_TOOLS,
   LeadRefusal,
@@ -17,6 +16,7 @@ import {
   MAX_WORKERS_PER_TASK,
   REPORT_TAIL_CHARS,
   type LeadClientInfo,
+  type LeadStoreState,
   type LeadTask,
   type LeadWorker,
   type WorkerTurnEndInfo,
@@ -25,6 +25,7 @@ import { nextLeadBranch } from "../branch-names";
 import { gateOutbound, type GateOutcome } from "../outbound-gate";
 import type { LeadCtx } from "../service";
 import { progressKey } from "../stall";
+import { escalatesToUser, turnOutcome, turnOutcomeLabel } from "../turn-outcome";
 import { ring } from "../store";
 import { taskAuthorization } from "../task-authorization";
 import { renderLeadReport, renderWorkerPreamble } from "../templates";
@@ -49,6 +50,14 @@ import {
   type Actor,
   type Result,
 } from "./tasks";
+
+/** Drops the failure count and closes the card that count raised, so a retry,
+ *  a stop or an exit leaves nothing asking about an agent that is no longer failing. */
+export function clearWorkerFailed(d: LeadStoreState, at: number, sessionId: string): void {
+  const row = d.workers.find((x) => x.sessionId === sessionId);
+  if (row) delete row.failedTurns;
+  resolveNeedsYou(d, at, (n) => n.kind === "worker_failed" && n.workerId === sessionId);
+}
 
 // Kept so existing importers of the worker commands still resolve closeTask.
 export { closeTask } from "./tasks";
@@ -163,7 +172,7 @@ function liveWorker(ctx: LeadCtx, workerId: string): LeadWorker {
 export async function startWorker(
   ctx: LeadCtx,
   actor: Actor,
-  input: { taskId: string; goalIds: string[]; tool: string; name: string; instruction: string; baseBranch?: string },
+  input: { taskId: string; goalIds: string[]; tool: string; name: string; instruction: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts agents.");
   if (!LEAD_WORKER_TOOLS.includes(input.tool) || ctx.deps.workerToolAvailable?.(input.tool) === false) {
@@ -181,14 +190,8 @@ export async function startWorker(
   if (live.filter((w) => w.taskId === task.id).length >= MAX_WORKERS_PER_TASK || live.length >= MAX_WORKERS_PER_LEAD) {
     throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
-  let base = task.integration?.base ?? "";
-  if (input.baseBranch !== undefined) {
-    const ok = await ctx.git(ctx.projectPath, ["show-ref", "--verify", "--quiet", `refs/heads/${input.baseBranch}`]);
-    if (ok.exitCode !== 0) throw new LeadRefusal("INVALID_ARGUMENT", "baseBranch must be an existing local branch.");
-    base = input.baseBranch;
-  }
-  if (!base) throw new LeadRefusal("TASK_NOT_ACTIVE", "This task has no base branch yet.");
-  const chosenBase = base;
+  // A report-only task has no base: its copy is cut from the project's HEAD commit.
+  const base = task.integration?.base ?? "";
 
   const branch = await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name);
   const attemptId = randomUUID();
@@ -212,14 +215,14 @@ export async function startWorker(
       mode: "chat",
       isolation: "worktree",
       approvalPolicy: "default",
-      baseBranch: chosenBase,
+      ...(base ? { baseBranch: base } : {}),
       leadWorker: { taskId: task.id, branch },
     });
     sessionId = entry.id;
     const checkoutId = ctx.deps.sessions.get(entry.id)?.checkoutId ?? entry.checkoutId;
     const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
     if (!record) throw new Error("The agent's copy was not registered.");
-    const profile = await profileFor(ctx, task, chosenBase, record.path, branch, checkoutId!);
+    const profile = await profileFor(ctx, task, base, record.path, branch, checkoutId!);
 
     const committed = await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
@@ -272,7 +275,7 @@ export async function startWorker(
     const preamble = renderWorkerPreamble({
       checkoutPath: record.path,
       branch,
-      baseBranch: chosenBase,
+      baseBranch: base,
       allowedCommands: task.allowedCommands.map((a) => a.command),
     });
     const outcome = await sendThroughGate(ctx, task.id, entry.id, `${preamble}\n\n${input.instruction}`);
@@ -314,6 +317,12 @@ export async function sendToWorker(ctx: LeadCtx, actor: Actor, input: { workerId
   const w = liveWorker(ctx, input.workerId);
   if (w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly. Do not message it.");
   const task = findTask(ctx.read(), w.taskId);
+  if (openNeedsYou(ctx.read(), (n) => n.kind === "worker_failed" && n.workerId === w.sessionId)) {
+    throw new LeadRefusal(
+      "WORKER_FAILED",
+      "This agent failed twice and the user was asked. Wait until Antgrid says it can try again, or start another agent for the task.",
+    );
+  }
   assertCanSend(ctx, task, "send");
   const outcome = await sendThroughGate(ctx, task.id, w.sessionId, input.text);
   if (outcome.status === "refused") throw gateRefusal(outcome);
@@ -332,6 +341,7 @@ export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: 
       row.wantRunning = false;
       row.stoppedAt = ctx.now();
     }
+    clearWorkerFailed(d, ctx.now(), w.sessionId);
     if (t) hist(t, ctx.now(), "worker_stopped", `Agent stopped: ${w.name}`.slice(0, 200));
   });
   await stopWorkerSessions(ctx, [w.sessionId]);
@@ -451,29 +461,34 @@ const LOCAL_ONLY = "Step in on your computer.";
 export async function stepIn(ctx: LeadCtx, actor: Actor, client: LeadClientInfo, input: { sessionId: string }): Promise<Result> {
   requireUser(actor, "step in");
   if (!client.local) throw new LeadRefusal("LEAD_ROW_LOCKED", LOCAL_ONLY);
-  await markInControl(ctx, input.sessionId, true);
+  const task = findTask(ctx.read(), liveWorker(ctx, input.sessionId).taskId);
+  if (await markInControl(ctx, input.sessionId, "step_in")) ctx.event("user_stepped_in", { t: task.title });
   return {};
 }
 
-async function markInControl(ctx: LeadCtx, sessionId: string, announce: boolean): Promise<void> {
+/** True only for the call that actually took control, so a caller announces a take-over once. */
+async function markInControl(ctx: LeadCtx, sessionId: string, via: "step_in" | "typed"): Promise<boolean> {
   const w = liveWorker(ctx, sessionId);
-  if (w.inControl) return;
-  const task = findTask(ctx.read(), w.taskId);
+  if (w.inControl) return false;
   const baseSha = await gitOut(ctx, w.profile.checkoutPath, ["rev-parse", "HEAD"]);
-  await ctx.mutate((d) => {
+  return ctx.mutate((d) => {
     const row = d.workers.find((x) => x.sessionId === sessionId);
-    if (!row || row.inControl) return;
+    if (!row || row.inControl) return false;
     const at = ctx.now();
-    row.inControl = { since: at, ...(baseSha ? { baseSha } : {}) };
+    row.inControl = { since: at, via, ...(baseSha ? { baseSha } : {}) };
     const t = d.tasks.find((x) => x.id === row.taskId);
-    if (t) hist(t, at, "user_stepped_in", "The user took control of an agent.");
+    if (t) {
+      hist(t, at, "user_stepped_in", via === "typed" ? "The user typed to an agent and took control of it." : "The user took control of an agent.");
+    }
+    return true;
   });
-  if (announce) ctx.event("user_stepped_in", { t: task.title });
 }
 
-export async function returnToLead(ctx: LeadCtx, actor: Actor, client: LeadClientInfo, input: { sessionId: string }): Promise<Result> {
+// Any client the remote-access gate admitted may hand control back, because that
+// only resumes what the Lead could already do; stepping in stays on this machine
+// because only this machine can type to the agent.
+export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionId: string }): Promise<Result> {
   requireUser(actor, "return control");
-  if (!client.local) throw new LeadRefusal("LEAD_ROW_LOCKED", LOCAL_ONLY);
   const w = liveWorker(ctx, input.sessionId);
   if (!w.inControl) throw new LeadRefusal("INVALID_ARGUMENT", "The user is not in control of this agent.");
   const task = findTask(ctx.read(), w.taskId);
@@ -499,9 +514,9 @@ export function onUserPromptToWorker(ctx: LeadCtx, sessionId: string): void {
   const w = ctx.read().workers.find((x) => x.sessionId === sessionId);
   if (!w || w.gone) return;
   const task = ctx.read().tasks.find((t) => t.id === w.taskId);
-  void markInControl(ctx, sessionId, false)
-    .then(() => {
-      if (task) ctx.event("user_prompted_worker", { t: task.title });
+  void markInControl(ctx, sessionId, "typed")
+    .then((took) => {
+      if (took && task) ctx.event("user_prompted_worker", { t: task.title });
     })
     .catch((err) => ctx.deps.reportError(err, "lead:onUserPromptToWorker"));
 }
@@ -521,11 +536,15 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   const task = worker ? state.tasks.find((t) => t.id === worker.taskId) : undefined;
   if (!worker || !task || worker.gone) return;
 
+  const outcome = turnOutcome(info);
   const tail = stripAnsi(info.reportTail).slice(-REPORT_TAIL_CHARS);
-  const ringBuf = ctx.reports.get(sessionId) ?? [];
-  ringBuf.push(tail);
-  if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
-  ctx.reports.set(sessionId, ringBuf);
+  // A failed turn's tail is stale text from an earlier turn, so it is neither cited nor reported.
+  if (!outcome.failed) {
+    const ringBuf = ctx.reports.get(sessionId) ?? [];
+    ringBuf.push(tail);
+    if (ringBuf.length > REPORT_RING) ringBuf.splice(0, ringBuf.length - REPORT_RING);
+    ctx.reports.set(sessionId, ringBuf);
+  }
 
   const cwd = worker.profile.checkoutPath;
   const base = task.integration?.base ?? "";
@@ -537,25 +556,56 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   const [behindRaw, aheadRaw] = (counts ?? "0 0").split(/\s+/);
   const dirtyCount = status ? status.split("\n").filter((l) => l.length > 0).length : 0;
 
-  const limitHit = info.error !== undefined && classifyTurnEndError(info.error as AgentError, info.at)?.kind === "limit_hit";
   const live = state.workers.filter((w) => w.taskId === task.id && !w.gone);
   const goalsDone = task.goals.filter((g) => g.state === "done").length;
   const countStalls = !worker.inControl && !isFinished(task);
-  const key = countStalls
+  const key = countStalls && !outcome.failed
     ? await progressKey(ctx.git, live.map((w) => ({ sessionId: w.sessionId, checkoutPath: w.profile.checkoutPath, base })), goalsDone)
     : "";
 
-  const outcome = await ctx.mutate((d) => {
+  const excerpt = outcome.excerpt;
+  const result = await ctx.mutate((d) => {
     const t = d.tasks.find((x) => x.id === task.id);
     const w = d.workers.find((x) => x.sessionId === sessionId);
-    if (!t || !w) return { step: "none" as const, progressed: false };
-    w.lastReportAt = info.at;
+    if (!t || !w) return { step: "none" as const, progressed: false, raised: false };
+    // Read before lastReportAt moves: a question raised since the previous report belongs to this turn.
+    const asked = d.needsYou.some(
+      (n) => n.kind === "worker_question" && n.workerId === sessionId && n.since >= (w.lastReportAt ?? w.startedAt),
+    );
+    if (!outcome.failed) w.lastReportAt = info.at;
     if (tip) w.lastHeadSha = tip;
-    if (!countStalls || t.state !== "working") return { step: "none" as const, progressed: false };
-    const sinceStall = goalsDone > (ctx.stallGoalCount.get(t.id) ?? goalsDone);
-    const r = ctx.stall.onTurnEnd(t.stall, key, { limitHit, goalDoneSinceStall: sinceStall, now: ctx.now() });
-    t.stall = r.next;
     const at = ctx.now();
+    let raised = false;
+    if (outcome.kind === "finished") {
+      clearWorkerFailed(d, at, sessionId);
+    } else if (
+      escalatesToUser(outcome) &&
+      !w.inControl &&
+      w.wantRunning &&
+      t.state === "working" &&
+      !openNeedsYou(d, (n) => n.kind === "worker_exited" && n.workerId === sessionId)
+    ) {
+      w.failedTurns = {
+        count: (w.failedTurns?.count ?? 0) + 1,
+        kind: outcome.kind === "sign_in" ? "sign_in" : "unknown",
+        at,
+        ...(excerpt ? { message: excerpt } : {}),
+      };
+      if (w.failedTurns.count >= 2 && !openNeedsYou(d, (n) => n.kind === "worker_failed" && n.workerId === sessionId)) {
+        hist(t, at, "worker_failed", `Agent failed twice: ${w.name}`);
+        raiseNeedsYou(d, at, {
+          taskId: t.id,
+          kind: "worker_failed",
+          workerId: sessionId,
+          detail: { agent: (AGENTS as Record<string, { label?: string } | undefined>)[w.tool]?.label ?? w.tool, reason: outcome.kind, ...(excerpt ? { message: excerpt } : {}) },
+        });
+        raised = true;
+      }
+    }
+    if (!countStalls || t.state !== "working") return { step: "none" as const, progressed: false, raised };
+    const sinceStall = goalsDone > (ctx.stallGoalCount.get(t.id) ?? goalsDone);
+    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked, goalDoneSinceStall: sinceStall, now: ctx.now() });
+    t.stall = r.next;
     if (r.step === "replan") {
       ctx.stallGoalCount.set(t.id, goalsDone);
       hist(t, at, "stall", "No progress over several turns; the lead was asked to change the plan.");
@@ -564,11 +614,27 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       hist(t, at, "stuck", "Stuck a second time; the user was asked.");
       raiseNeedsYou(d, at, { taskId: t.id, kind: "stuck", workerId: sessionId });
     }
-    return { step: r.step, progressed: r.step === "progress" };
+    return { step: r.step, progressed: r.step === "progress", raised };
   });
-  if (outcome.progressed) ctx.runaway.recordProgress(sessionId);
-  if (outcome.step === "replan") ctx.event("stall_1", { t: task.title });
-  if (outcome.step === "stuck") ctx.event("stall_2", { t: task.title });
+  if (outcome.failed) {
+    // Category and count only: the message text can carry anything the tool printed.
+    const rawCategory = (info.error as { category?: unknown } | undefined)?.category;
+    log.warn(
+      {
+        component: "lead",
+        outcome: outcome.kind,
+        category: typeof rawCategory === "string" ? rawCategory.slice(0, 40) : undefined,
+        count: ctx.read().workers.find((x) => x.sessionId === sessionId)?.failedTurns?.count,
+      },
+      "lead_worker_turn_failed",
+    );
+  }
+  if (result.progressed) ctx.runaway.recordProgress(sessionId);
+  if (result.step === "replan") ctx.event("stall_1", { t: task.title });
+  if (result.step === "stuck") ctx.event("stall_2", { t: task.title });
+  if (result.raised) {
+    ctx.event("worker_failed", { t: task.title, w: worker.name, reason: outcome.kind === "sign_in" ? "sign-in" : "an error" });
+  }
 
   ctx.queueLead(
     "lead-report",
@@ -583,7 +649,9 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       behind: Number.parseInt(behindRaw ?? "0", 10) || 0,
       baseBranch: base,
       dirtyCount,
-      reportTail: tail,
+      outcome: turnOutcomeLabel(outcome, info.at),
+      reportTail: outcome.failed ? "" : tail,
+      ...(outcome.failed ? { failure: { ...(excerpt ? { excerpt } : {}) } } : {}),
     }),
   );
   // The commits this turn made may have outdated a goal that was already done.
@@ -605,6 +673,12 @@ export function onWorkerExited(ctx: LeadCtx, sessionId: string, info: { exitCode
       const at = ctx.now();
       row.wantRunning = false;
       row.stoppedAt = at;
+      const open = d.needsYou.filter((n) => n.resolvedAt === undefined && n.kind === "worker_question" && n.workerId === sessionId);
+      if (open.length > 0) {
+        resolveNeedsYou(d, at, (n) => n.kind === "worker_question" && n.workerId === sessionId);
+        hist(t, at, "question_withdrawn", "Withdrawn: the agent stopped.");
+      }
+      clearWorkerFailed(d, at, sessionId);
       if (isFinished(t)) return;
       hist(t, at, "worker_exited", `Agent stopped unexpectedly: ${row.name}`.slice(0, 200));
       raiseNeedsYou(d, at, {

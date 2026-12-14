@@ -54,6 +54,9 @@ String leadErrorText(String? code) => switch (code) {
   'LEAD_NOT_OPEN' => kLeadNotRunning,
   'APPROVE_ONCE_ONLY' => kLeadApproveOnceOnly,
   'LEAD_STORE_UNREADABLE' => kLeadStoreUnreadable,
+  'ANSWER_IS_OPTION_NUMBER' => kLeadQuestionPickOption,
+  'BASE_NOT_FOUND' => kLeadBaseGone,
+  'BASE_REQUIRED' => kLeadBaseRequired,
   _ => kLeadRequestRefused,
 };
 
@@ -96,8 +99,6 @@ String leadEditGoalAria(int i) => 'Edit goal $i';
 const String kLeadAllowedCommandsHeading =
     'Commands allowed without asking · from your words';
 const String kLeadConfirmReplyHint = 'Or reply to change anything';
-const String kLeadConfirmReplyPlaceholder =
-    "e.g. use Codex for both, and don't merge: open a PR instead";
 const String kLeadDetails = 'Details ▸';
 
 /// "{i} · {title} “{quote}”"; the quote is left off when there is none.
@@ -354,7 +355,7 @@ String leadCancelConfirmTitle(String task) => 'Cancel $task?';
 String leadCancelConfirmBody(
   int commits,
   List<String> branches, {
-  String base = 'development',
+  String? base,
 }) {
   final n = commits == 1 ? '1 commit' : '$commits commits';
   final where = branches.length > 1
@@ -362,9 +363,10 @@ String leadCancelConfirmBody(
       : branches.length == 1
       ? 'on branch ${branches.first}'
       : '';
+  final unmerged = base == null ? "aren't merged" : "aren't on $base";
   return where.isEmpty
-      ? "It has $n that aren't on $base."
-      : "It has $n that aren't on $base. They stay $where.";
+      ? 'It has $n that $unmerged.'
+      : 'It has $n that $unmerged. They stay $where.';
 }
 
 // ---- Ledger ----------------------------------------------------------------
@@ -492,11 +494,10 @@ const String kLeadFirstRunSub =
 String leadPickerTool(String tool) => 'Lead: $tool';
 String leadPickerConcurrency(int n) => '$n at a time';
 const String kLeadFirstRunPlaceholder =
-    'e.g. add per-IP rate limiting to relay hello, keep tests green, then merge into development';
-const String kLeadSuggestionTests = 'Fix the failing bridge tests and open a PR';
-const String kLeadSuggestionReview = 'Review PR #371 and list the risks';
-String leadSuggestionFinish(String session) =>
-    'Finish what I started in $session';
+    'e.g. add a dark mode setting, keep the tests passing, then merge';
+const String kLeadSuggestionTests = 'Fix the failing tests, then merge';
+const String kLeadSuggestionReview = 'Review the recent commits and list the risks';
+const String kLeadSuggestionExplain = 'Explain how this project is put together';
 const String kLeadShowGoals = 'Show me the goals';
 const String kLeadPickerGroupCan = 'Lead runs on';
 const String kLeadPickerGroupCannot = "Can't be the lead";
@@ -556,3 +557,56 @@ String leadInControl(String goal) =>
 const String kLeadReturn = 'Return to lead';
 const String kLeadStepIn = 'Step in';
 String leadStepInPlaceholder(String tool) => 'Message $tool in this copy';
+
+// ---- Worker questions ------------------------------------------------------
+
+const String kLeadQuestionTitle = 'The agent asks';
+const String kLeadQuestionRowTitle = 'Question from the agent';
+const String kLeadQuestionSend = 'Send';
+const String kLeadQuestionOtherHint = 'Or answer in your own words';
+const String kLeadQuestionAnswerHint = 'Your answer';
+const String kLeadQuestionPickAny = 'Pick any that apply';
+String kLeadQuestionMore(int n) => n == 1
+    ? 'And 1 more option in its terminal.'
+    : 'And $n more options in its terminal.';
+const String kLeadQuestionPickOption =
+    'Pick that option instead of typing its number.';
+const String kLeadStateWaitingForYou = 'Waiting for your answer';
+
+// ---- Worker failed ---------------------------------------------------------
+
+String leadWorkerFailedTitle(String agent, String? reason) => reason == 'sign_in'
+    ? "$agent can't sign in"
+    : '$agent keeps failing';
+String leadWorkerFailedBody(String agent, String? reason) => reason == 'sign_in'
+    ? 'Its last two turns failed to sign in. Sign in to $agent on your computer, then press Retry.'
+    : 'Its last two turns ended with an error. Open its terminal to see more, then press Retry.';
+const String kLeadWorkerFailedNote =
+    'The lead sends it nothing until you press Retry.';
+const String kLeadAnAgent = 'The agent';
+
+// ---- Base branch -----------------------------------------------------------
+
+const String kLeadMergesIntoPrefix = 'Merges into ';
+const String kLeadWorksFromPrefix = 'Works from ';
+const String kLeadChangeBase = 'Change';
+const String kLeadMergesIntoLabel = 'Merges into';
+const String kLeadWorksFromLabel = 'Works from';
+const String kLeadNoBaseReportOnly = 'Works from the checked-out commit';
+const String kLeadBaseRequired = 'Pick the branch this task merges into.';
+const String kLeadBaseGone = 'That branch no longer exists. Pick another one.';
+const String kLeadBranchesUnavailable = "Couldn't read the branches.";
+const String kLeadNoBranches = 'No branches';
+
+// ---- Step in ---------------------------------------------------------------
+
+const String kLeadWaitsForYou = 'The lead now waits for you';
+
+// ---- Done card -------------------------------------------------------------
+
+String leadDoneLocalMerge(String base) => 'Merged locally into $base \u00b7 not pushed';
+String leadDonePushed(String base) => 'Merged into $base \u00b7 pushed';
+const String kLeadPush = 'Push';
+const String kLeadPublishBranch = 'Publish branch';
+const String kLeadPushing = 'Pushing\u2026';
+const String kLeadPublishing = 'Publishing\u2026';

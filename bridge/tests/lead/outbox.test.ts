@@ -56,7 +56,7 @@ const rep = (n: number) => ({
   kind: "lead-report",
   text: renderLeadReport({
     taskTitle: "t", goalTitles: [], workerName: "w", tool: "x", branch: "b", shortSha: "s", ahead: 0, behind: 0,
-    baseBranch: "d", dirtyCount: 0, reportTail: `report ${n}`,
+    baseBranch: "d", dirtyCount: 0, reportTail: `report ${n}`, outcome: "finished",
   }),
 });
 const user = (n: number) => ({ id: `u-${n}`, sessionId: LEAD, kind: "lead-user", text: `[Antgrid · message ${n}]\nhi` });

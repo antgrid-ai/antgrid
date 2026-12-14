@@ -25,6 +25,7 @@ class TestSession extends ChatSession {
   rejectSelection = false;
   readonly applied: ConfigPick[] = [];
   readonly reverts: Array<() => void> = [];
+  startGate?: Promise<void>;
 
   constructor(opts: ChatSessionOpts & { profile?: Partial<ChatSessionProfile> }) {
     super(opts);
@@ -39,6 +40,7 @@ class TestSession extends ChatSession {
 
   protected async startBackend(resumeId?: string): Promise<string> {
     this.calls.push(`start:${resumeId ?? ""}`);
+    await this.startGate;
     return "native-id";
   }
   protected async sendPrompt(text: string, commandId?: string): Promise<void> {
@@ -84,6 +86,12 @@ class TestSession extends ChatSession {
     this.capModes = [{ id: "safe", name: "Safe" }];
     this.capCommands = [{ id: "builtin:compact", name: "compact" }];
     this.capabilitiesReady();
+  }
+  end(exit: { exitCode: number | null; message?: string }): void {
+    this.endSession({
+      exitCode: exit.exitCode,
+      error: { category: "unknown", message: exit.message ?? this.exitMessage("test", exit.exitCode), retryable: false },
+    });
   }
   open(turnId?: string | null): void { this.openTurn(turnId); }
   close(o: Parameters<ChatSession["closeTurn"]>[0]): void { this.closeTurn(o); }
@@ -213,6 +221,84 @@ describe("ChatSession turn lifecycle", () => {
     expect(s.calls).toContain("interrupt:");
     await s.prompt("hi");
     expect(await s.cancel()).toBe(true);
+  });
+});
+
+describe("ChatSession process exit", () => {
+  function makeExiting() {
+    const sent: AbMessage[] = [];
+    const exits: Array<{ exitCode: number | null }> = [];
+    const order: string[] = [];
+    const s = new TestSession({
+      sessionId: "s1",
+      sendMessage: (m) => { sent.push(m); order.push(m.type); },
+      onExited: (e) => { exits.push(e); order.push("exited"); },
+    });
+    return { s, sent, exits, order };
+  }
+
+  it("emits the error, closes the open turn, then reports the exit once, in that order", async () => {
+    const { s, sent, exits, order } = makeExiting();
+    await s.start();
+    await s.prompt("go");
+    order.length = 0;
+    s.end({ exitCode: 1 });
+    expect(order).toEqual(["agent:error", "agent:turn-end", "exited"]);
+    const end = sent.find((m) => m.type === "agent:turn-end");
+    expect(end?.type === "agent:turn-end" && end.stopReason).toBe("error");
+    expect(exits).toEqual([{ exitCode: 1 }]);
+  });
+
+  it("reports an idle exit without a turn-end", async () => {
+    const { s, exits, order } = makeExiting();
+    await s.start();
+    order.length = 0;
+    s.end({ exitCode: null });
+    expect(order).toEqual(["agent:error", "exited"]);
+    expect(exits).toEqual([{ exitCode: null }]);
+  });
+
+  it("a second end is a no-op", async () => {
+    const { s, exits, order } = makeExiting();
+    await s.start();
+    s.end({ exitCode: 1 });
+    const before = order.length;
+    s.end({ exitCode: 2 });
+    expect(order.length).toBe(before);
+    expect(exits).toEqual([{ exitCode: 1 }]);
+  });
+
+  it("is silent after dispose()", async () => {
+    const { s, exits, order } = makeExiting();
+    await s.start();
+    await s.dispose();
+    order.length = 0;
+    s.end({ exitCode: 1 });
+    expect(order).toEqual([]);
+    expect(exits).toEqual([]);
+  });
+
+  it("refuses a prompt after the exit and opens no turn", async () => {
+    const { s, order } = makeExiting();
+    await s.start();
+    s.end({ exitCode: 1 });
+    order.length = 0;
+    await expect(s.prompt("again")).rejects.toThrow("The agent's process has ended. Start the session again.");
+    expect(order).not.toContain("agent:turn-start");
+  });
+
+  it("an exit while the backend is still starting emits nothing and start() rejects with the reason", async () => {
+    const { s, exits, order } = makeExiting();
+    let release!: () => void;
+    s.startGate = new Promise<void>((r) => { release = r; });
+    const starting = s.start();
+    await flush();
+    order.length = 0;
+    s.end({ exitCode: 3 });
+    release();
+    await expect(starting).rejects.toThrow("test session ended unexpectedly (exit 3)");
+    expect(order).toEqual([]);
+    expect(exits).toEqual([]);
   });
 });
 

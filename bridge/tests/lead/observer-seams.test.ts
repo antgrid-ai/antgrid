@@ -77,6 +77,159 @@ describe("lead observers in the core", () => {
     expect(exited).not.toHaveBeenCalled();
   });
 
+  test("a worker whose agent process exits reads as stopped and is reported with its exit code", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const first = await rig.startChat("w1");
+    const exited = spyOn(rig.core.lead!, "onWorkerExited");
+    first.exited!({ exitCode: 3 });
+    await rig.waitFor(() => exited.mock.calls.length > 0, "onWorkerExited");
+    expect(exited.mock.calls[0]![0]).toBe("w1");
+    expect(exited.mock.calls[0]![1]).toEqual({ exitCode: 3 });
+    expect(rig.manager().list(true).find((e) => e.id === "w1")?.running).toBe(false);
+    await rig.manager().start("w1");
+    await rig.waitFor(() => rig!.chats.get("w1") !== first, "a fresh driver");
+  });
+
+  test("an exit from a replaced run is ignored", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const old = await rig.startChat("w1");
+    await rig.manager().stop("w1");
+    await rig.manager().start("w1");
+    await rig.waitFor(() => rig!.chats.get("w1") !== old, "the replacement driver");
+    const exited = spyOn(rig.core.lead!, "onWorkerExited");
+    old.exited!({ exitCode: 1 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(exited).not.toHaveBeenCalled();
+    expect(rig.manager().list(true).find((e) => e.id === "w1")?.running).toBe(true);
+  });
+
+  test("an ordinary chat session that exits is stopped and not reported to the lead", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "p1" }] });
+    const chat = await rig.startChat("p1");
+    const worker = spyOn(rig.core.lead!, "onWorkerExited");
+    const lead = spyOn(rig.core.lead!, "onLeadExited");
+    chat.exited!({ exitCode: 2 });
+    await rig.waitFor(() => rig!.manager().list(true).find((e) => e.id === "p1")?.running === false, "the stop");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(worker).not.toHaveBeenCalled();
+    expect(lead).not.toHaveBeenCalled();
+  });
+
+  test("with the lead off, an ordinary chat session that exits is stopped and can start again", async () => {
+    rig = await bootCore({ env: { ANTGRID_LEAD: "0" }, rows: [{ id: "p1" }] });
+    const first = await rig.startChat("p1");
+    first.exited!({ exitCode: 1 });
+    await rig.waitFor(() => rig!.manager().list(true).find((e) => e.id === "p1")?.running === false, "the stop");
+    await rig.manager().start("p1");
+    await rig.waitFor(() => rig!.chats.get("p1") !== first, "a fresh driver");
+    expect(rig.manager().list(true).find((e) => e.id === "p1")?.running).toBe(true);
+  });
+
+  test("the lead's own agent exiting calls onLeadExited with its code", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "L1", role: "lead" }] });
+    spyOn(rig.core.lead!, "isCurrentLeadRow").mockImplementation((id: string) => id === "L1");
+    const chat = await rig.startChat("L1");
+    const lead = spyOn(rig.core.lead!, "onLeadExited");
+    chat.exited!({ exitCode: 9 });
+    await rig.waitFor(() => lead.mock.calls.length > 0, "onLeadExited");
+    expect(lead.mock.calls[0]![0]).toEqual({ exitCode: 9 });
+  });
+
+  const questionFrame = (sessionId: string) => createMessage("agent:question", {
+    sessionId, questionId: "q1", kind: "text", prompt: "Which one?",
+  });
+
+  test("a worker question reaches onWorkerQuestion and is still forwarded", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const chat = await rig.startChat("w1");
+    const seen = spyOn(rig.core.lead!, "onWorkerQuestion").mockImplementation(() => {});
+    chat.send(questionFrame("w1"));
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0]![0]).toBe("w1");
+    expect(seen.mock.calls[0]![1]).toMatchObject({ questionId: "q1", kind: "text", prompt: "Which one?" });
+    expect(rig.sent.some((m) => m.type === "agent:question" && m.sessionId === "w1")).toBe(true);
+  });
+
+  test("a question retraction reaches onWorkerQuestionRetracted and a permission retraction does not", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const chat = await rig.startChat("w1");
+    const question = spyOn(rig.core.lead!, "onWorkerQuestionRetracted").mockImplementation(() => {});
+    const permission = spyOn(rig.core.lead!, "onWorkerRequestRetracted").mockImplementation(() => {});
+    chat.send(createMessage("agent:request-retracted", { sessionId: "w1", questionId: "q1" }));
+    expect(question).toHaveBeenCalledWith("w1", "q1");
+    expect(permission).not.toHaveBeenCalled();
+    chat.send(createMessage("agent:request-retracted", { sessionId: "w1", permissionId: "p1" }));
+    expect(permission).toHaveBeenCalledWith("w1", "p1");
+    expect(question).toHaveBeenCalledTimes(1);
+  });
+
+  test("an ordinary session reaches no question observer", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "p1" }] });
+    const chat = await rig.startChat("p1");
+    const asked = spyOn(rig.core.lead!, "onWorkerQuestion");
+    const retracted = spyOn(rig.core.lead!, "onWorkerQuestionRetracted");
+    const answered = spyOn(rig.core.lead!, "onWorkerQuestionAnsweredInSession");
+    chat.send(questionFrame("p1"));
+    chat.send(createMessage("agent:request-retracted", { sessionId: "p1", questionId: "q1" }));
+    rig.dispatch(createMessage("agent:question-resolve", { sessionId: "p1", questionId: "q1", answer: "x" }));
+    expect(asked).not.toHaveBeenCalled();
+    expect(retracted).not.toHaveBeenCalled();
+    expect(answered).not.toHaveBeenCalled();
+  });
+
+  test("an answer given in a worker's session is announced before the agent sees it", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }], remote: true });
+    const chat = await rig.startChat("w1");
+    const order: string[] = [];
+    const seen = spyOn(rig.core.lead!, "onWorkerQuestionAnsweredInSession").mockImplementation(() => { order.push("announced"); });
+    const resolve = chat.questions.push.bind(chat.questions);
+    chat.questions.push = (...items) => { order.push("answered"); return resolve(...items); };
+    rig.dispatch(createMessage("agent:question-resolve", { sessionId: "w1", questionId: "q1", answer: "yes" }), "relay", "phone1");
+    await rig.waitFor(() => chat.questions.length > 0, "the answer to reach the agent");
+    expect(seen).toHaveBeenCalledWith("w1", "q1", "yes");
+    expect(order).toEqual(["announced", "answered"]);
+    expect(chat.questions).toEqual([["q1", "yes"]]);
+  });
+
+  test("a card answer reaches the worker's agent and does not read as answered in its session", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const chat = await rig.startChat("w1");
+    const answered = spyOn(rig.core.lead!, "onWorkerQuestionAnsweredInSession");
+    const deps = (rig.core.lead as unknown as { ctx: { deps: { answerQuestion: (s: string, q: string, a: string | string[]) => void } } }).ctx.deps;
+    deps.answerQuestion("w1", "q1", ["0", "2"]);
+    await rig.waitFor(() => chat.questions.length > 0, "the answer to reach the agent");
+    expect(chat.questions).toEqual([["q1", ["0", "2"]]]);
+    expect(answered).not.toHaveBeenCalled();
+  });
+
+  test("a question answer on the lead's own row is still refused", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "l1", role: "lead" }] });
+    const answered = spyOn(rig.core.lead!, "onWorkerQuestionAnsweredInSession");
+    rig.dispatch(createMessage("agent:question-resolve", { sessionId: "l1", questionId: "q1", answer: "x" }));
+    const err = rig.sent.find((m) => m.type === "agent:error" && m.sessionId === "l1");
+    expect((err as { error: { raw?: { code?: string } } }).error.raw?.code).toBe("LEAD_ROW_LOCKED");
+    expect(answered).not.toHaveBeenCalled();
+  });
+
+  const assistantText = (text: string) => createMessage("agent:item-added", {
+    sessionId: "w1", turnId: "t0", itemId: "i1", item: { itemId: "i1", kind: "message", role: "assistant", text },
+  });
+
+  test("an errored turn passes no report text and a finished one passes the last", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const chat = await rig.startChat("w1");
+    chat.snapshot = [assistantText("old text")];
+    const ended = spyOn(rig.core.lead!, "onWorkerTurnEnd").mockImplementation(() => {});
+    chat.send(createMessage("agent:turn-end", {
+      sessionId: "w1", turnId: "t1", stopReason: "error", error: { category: "auth", message: "x", retryable: false },
+    }));
+    await rig.waitFor(() => ended.mock.calls.length > 0, "the errored turn end");
+    expect(ended.mock.calls[0]![1]).toMatchObject({ stopReason: "error", reportTail: "" });
+    chat.send(createMessage("agent:turn-end", { sessionId: "w1", turnId: "t2", stopReason: "end_turn" }));
+    await rig.waitFor(() => ended.mock.calls.length > 1, "the finished turn end");
+    expect(ended.mock.calls[1]![1]).toMatchObject({ reportTail: "old text" });
+  });
+
   test("shutdown calls beginShutdown before closing sessions", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
     await rig.startChat("w1");

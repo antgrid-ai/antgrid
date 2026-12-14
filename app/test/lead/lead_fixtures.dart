@@ -1,5 +1,6 @@
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
@@ -133,6 +134,7 @@ Map<String, Object?> leadTaskJson(
   String firstWords = 'do the thing',
   int safeguardCount = 0,
   int routineCount = 0,
+  Map<String, Object?>? integration,
 }) => {
   'id': id,
   'title': title ?? 'Task $id',
@@ -152,6 +154,7 @@ Map<String, Object?> leadTaskJson(
   'doneSummary': ?doneSummary,
   'dependsOnTaskId': ?dependsOnTaskId,
   'busy': false,
+  'integration': ?integration,
   'needsYouIds': needsYouIds,
   'safeguardCount': safeguardCount,
   'routineCount': routineCount,
@@ -213,6 +216,7 @@ Map<String, Object?> leadWorkerJson({
   String? branch = 'lead/rate-limit',
   bool running = true,
   bool inControl = false,
+  String? inControlVia,
 }) => {
   'sessionId': sessionId,
   'taskId': taskId,
@@ -223,6 +227,7 @@ Map<String, Object?> leadWorkerJson({
   'running': running,
   'wantRunning': running,
   'inControl': inControl,
+  'inControlVia': ?inControlVia,
 };
 
 Map<String, Object?> leadUserMessageJson(
@@ -537,6 +542,7 @@ Map<String, Object?> leadDraftJson({
   String id = 'd1',
   String title = 'Add a settings toggle',
   int order = 6,
+  bool withBase = true,
 }) => {
   'id': id,
   'title': title,
@@ -586,6 +592,8 @@ Map<String, Object?> leadDraftJson({
   'plan': {'steps': const <Map<String, Object?>>[]},
   'safeguards': const <Map<String, Object?>>[],
   'needsYouIds': const <String>[],
+  if (withBase)
+    'base': {'branch': 'development', 'by': 'default', 'at': leadAt(11, 40)},
 };
 
 /// Overrides every Lead provider a widget reads, so a widget test needs no
@@ -597,8 +605,12 @@ List<Override> leadTestOverrides({
   List<Map<String, Object?>>? sentLog,
   LeadOutcome Function(Map<String, Object?> action)? reply,
   bool supported = true,
+  LeadBaseGit? baseGit,
+  VoidCallback? push,
 }) => [
   focusedLeadSupportedProvider.overrideWithValue(supported),
+  focusedProjectGitProvider.overrideWith((ref) => Stream.value(baseGit)),
+  focusedProjectPushProvider.overrideWithValue(push),
   focusedLeadStateProvider.overrideWithValue(supported ? state : null),
   focusedLeadTaskDetailProvider.overrideWith(
     (ref, taskId) => AsyncData(details?[taskId]),

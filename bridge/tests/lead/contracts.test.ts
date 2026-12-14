@@ -2,6 +2,9 @@ import { expect, test } from "bun:test";
 import { z } from "zod";
 import {
   isCurrentLead,
+  isReportOnly,
+  LeadActionSchema,
+  LeadWorkerSchema,
   isLeadRow,
   LEAD_ERRORS,
   LEAD_TOOL_SPECS,
@@ -105,4 +108,48 @@ test("leadWorkerTools comes from the registry and leaves out opencode", () => {
   expect(
     leadWorkerTools({ agents: { a: { leadWorker: true }, b: {}, c: { leadWorker: true } } }),
   ).toEqual(["a", "c"]);
+});
+
+const toolInput = (name: string) => LEAD_TOOL_SPECS.find((t) => t.name === name)!.input;
+
+test("create_task accepts a base and rejects an unknown key inside it", () => {
+  const input = (base: unknown) => ({
+    title: "T", short: "T", areas: [], userMessageIds: ["m1"],
+    goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" } }],
+    allowedCommands: [], plan: [], base,
+  });
+  const good = { branch: "release", quote: "merge into release", userMessageId: "m1" };
+  expect(toolInput("create_task").safeParse(input(good)).success).toBe(true);
+  expect(toolInput("create_task").safeParse(input({ ...good, extra: 1 })).success).toBe(false);
+});
+
+test("start_worker no longer takes a base branch", () => {
+  const ok = { taskId: "t", goalIds: ["g"], tool: "codex", name: "w", instruction: "go" };
+  expect(toolInput("start_worker").safeParse(ok).success).toBe(true);
+  expect(toolInput("start_worker").safeParse({ ...ok, baseBranch: "main" }).success).toBe(false);
+});
+
+test("app actions: list_branches, edit_draft base and answer optionIds parse", () => {
+  expect(LeadActionSchema.safeParse({ kind: "list_branches" }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "edit_draft", taskId: "t", base: "main" }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "answer_needs_you", needsYouId: "n", choice: "answer", optionIds: ["a"] }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "answer_needs_you", needsYouId: "n", choice: "answer", optionIds: [] }).success).toBe(false);
+});
+
+test("isReportOnly ignores dropped goals and is false with no live goals", () => {
+  const g = (kind: string, state = "open") => ({ state, proof: { kind } }) as any;
+  expect(isReportOnly({ goals: [] })).toBe(false);
+  expect(isReportOnly({ goals: [g("report", "dropped")] })).toBe(false);
+  expect(isReportOnly({ goals: [g("report"), g("commands", "dropped")] })).toBe(true);
+  expect(isReportOnly({ goals: [g("report"), g("merge")] })).toBe(false);
+});
+
+test("a worker in control must say how the user took over", () => {
+  const worker = {
+    sessionId: "s", taskId: "t", goalIds: [], tool: "codex", name: "w", branch: null, checkoutKind: "project",
+    startedAt: 1, wantRunning: true,
+    profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+  };
+  expect(LeadWorkerSchema.safeParse({ ...worker, inControl: { since: 2 } }).success).toBe(false);
+  expect(LeadWorkerSchema.safeParse({ ...worker, inControl: { since: 2, via: "typed" } }).success).toBe(true);
 });

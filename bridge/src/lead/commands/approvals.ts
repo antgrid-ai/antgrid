@@ -39,7 +39,8 @@ import {
   type Actor,
   type Result,
 } from "./tasks";
-import { handToFresh, restartLead, restartWorker, retryCleanup, sendThroughGate } from "./workers";
+import { answerWorkerQuestion } from "./questions";
+import { clearWorkerFailed, handToFresh, restartLead, restartWorker, retryCleanup, sendThroughGate } from "./workers";
 import { retryBlockedIntegration } from "./proof";
 
 const log = logger.child({ component: "lead" });
@@ -296,12 +297,14 @@ const CHOICES: Record<LeadNeedsYouKind, readonly string[]> = {
   cleanup_held: ["retry"],
   lead_stopped: ["restart_lead"],
   cancel_confirm: ["cancel_task", "keep_working"],
+  worker_question: ["answer"],
+  worker_failed: ["stop_task", "retry"],
 };
 
 export async function answerNeedsYou(
   ctx: LeadCtx,
   actor: Actor,
-  input: { needsYouId: string; choice: string; text?: string },
+  input: { needsYouId: string; choice: string; text?: string; optionIds?: string[] },
 ): Promise<Result> {
   requireUser(actor, "answer this");
   const ny = ctx.read().needsYou.find((n) => n.id === input.needsYouId);
@@ -322,6 +325,36 @@ export async function answerNeedsYou(
     case "runaway:stop_task":
       await stopTask(ctx, ny);
       return {};
+    case "worker_failed:stop_task":
+      await stopTask(ctx, ny);
+      await ctx.mutate((d) => {
+        if (ny.workerId) clearWorkerFailed(d, ctx.now(), ny.workerId);
+      });
+      return {};
+    case "worker_failed:retry": {
+      const task = taskOf();
+      const worker = ctx.read().workers.find((w) => w.sessionId === ny.workerId);
+      if (!task || !worker) {
+        await resolve();
+        return {};
+      }
+      // Re-checked under the lock: a finished turn, an exit or a second tap may have
+      // closed the card since it was read, and the Lead must hear one retry, not two.
+      const retried = await ctx.mutate((d) => {
+        if (!openNeedsYou(d, (n) => n.id === ny.id)) return false;
+        const at = ctx.now();
+        clearWorkerFailed(d, at, worker.sessionId);
+        const t = d.tasks.find((x) => x.id === task.id);
+        if (t) hist(t, at, "worker_retried", "The user asked the agent to try again.");
+        return true;
+      });
+      if (!retried) throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: "resolved" });
+      ctx.event("worker_retry", { t: task.title, w: worker.name });
+      ctx.outbox.drain(worker.sessionId);
+      return {};
+    }
+    case "worker_question:answer":
+      return answerWorkerQuestion(ctx, ny, { ...(input.text !== undefined ? { text: input.text } : {}), ...(input.optionIds ? { optionIds: input.optionIds } : {}) });
     case "stuck:send_hint":
       return sendHint(ctx, ny, input.text);
     case "runaway:let_continue": {

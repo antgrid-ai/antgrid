@@ -29,3 +29,40 @@ test("rejects an empty or malformed tool list", () => {
   expect(() => buildLeadInstructions([])).toThrow();
   expect(() => buildLeadInstructions(["a.b"])).toThrow();
 });
+
+test("the first instruction leaves files and method to the agent", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("Start one agent per task.");
+  expect(text).toContain("Do not add files or a method of your own; the agent makes its own plan.");
+  expect(text).not.toContain("files likely involved");
+  expect(text).not.toContain("usually one or two");
+});
+
+test("a stall is answered with the lead's own levers", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("call update_plan to record what changes before you send to or start any agent");
+  expect(text).toContain("Never tell the agent how to build it.");
+  expect(text).not.toContain("different approach");
+});
+
+test("integrate and the plan ask for outcomes, not steps", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("the agent's branch must contain the latest base branch");
+  expect(text).toContain("Antgrid merges only by fast-forward");
+  expect(text).toContain("a plan of one step per goal that says what it delivers and in what order, not how to build it");
+  expect(text).not.toContain("merge the base branch into its own branch");
+  expect(text).not.toContain("a plan of a few steps per goal");
+});
+
+test("the text says the lead cannot push or open pull requests", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("- Neither you nor the agents can push, open pull requests or publish anything;");
+});
+
+test("the text covers questions, turn outcomes and the merge base", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("Each report says how the agent's turn ended.");
+  expect(text).toContain("When an agent asks the user a question, Antgrid shows it to the user on a card and tells you.");
+  expect(text).toContain("pass base with that branch and their words");
+  expect(text).toContain("Leave the how to the agent.");
+});

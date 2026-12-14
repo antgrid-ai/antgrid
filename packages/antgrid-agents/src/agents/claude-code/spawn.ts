@@ -53,6 +53,8 @@ export interface SpawnClaudeOpts {
   onElicitation?: OnElicitation;
   onStderr: (line: string) => void;
   abortController: AbortController;
+  /** Fires with the child's exit code (null for a signal). Registered before the SDK sees the child so the code is known by the time its iterator ends. */
+  onExit?: (code: number | null) => void;
   extraArgs?: Record<string, string | null>;
   extraEnv?: Record<string, string>;
   approvalPolicy?: ApprovalPolicy;
@@ -180,6 +182,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       spawnClaudeCodeProcess: (options) => {
         const child = spawn(options.command, nativeClaudeArgs(options.args),
           { cwd: options.cwd, env: options.env, signal: options.signal, stdio: "pipe", windowsHide: true });
+        child.once("exit", (code) => opts.onExit?.(code));
         child.stderr.on("data", (chunk: Buffer) => opts.onStderr(chunk.toString()));
         return child;
       },

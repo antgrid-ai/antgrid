@@ -390,6 +390,35 @@ describe("lead service: the user takes control and gives it back", () => {
     await expect(rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, LOCAL)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   });
 
+  test("a phone can hand back an agent the computer took", async () => {
+    rig = makeRig();
+    const { workerId } = await working(rig);
+    await rig.svc.request({ kind: "step_in", sessionId: workerId } as never, LOCAL);
+    expect(rig.svc.state().workers[0]!.inControl?.via).toBe("step_in");
+    await rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, REMOTE);
+    expect(rig.svc.state().workers[0]!.inControl).toBeUndefined();
+    expect(rig.svc.state().tasks[0]!.history.some((h) => h.kind === "user_returned")).toBe(true);
+    expect(leadEvents(rig)).toContain("returned control of the agent");
+    await expect(rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, REMOTE)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+  });
+
+  test("typing to an agent takes control once and tells the lead once", async () => {
+    rig = makeRig();
+    const { id, workerId } = await working(rig);
+    const state = () => rig.svc.state();
+    rig.svc.onUserPromptToWorker(workerId, "a");
+    await until(() => state().workers[0]!.inControl !== undefined, "typed control");
+    expect(state().workers[0]!.inControl?.via).toBe("typed");
+    expect(state().tasks[0]!.history.some((h) => h.text === "The user typed to an agent and took control of it.")).toBe(true);
+    rig.svc.onUserPromptToWorker(workerId, "b");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(leadEvents(rig).split("now has control of it").length - 1).toBe(1);
+    const refused = await rig.call(id, "send_to_worker", { workerId, text: "hello" });
+    expect(refused.ok === false && refused.error.code).toBe("WORKER_BUSY_USER");
+    await rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, REMOTE);
+    expect(state().workers[0]!.inControl).toBeUndefined();
+  });
+
   test("lines for a worker wait while the task is held, the user is in control, or the lead is not running", async () => {
     rig = makeRig();
     const { workerId, taskId } = await working(rig);
@@ -498,6 +527,28 @@ describe("lead service: workers", () => {
     await until(() => rig.svc.state().tasks[0]!.stall.noProgressTurnEnds === 1, "the stall count");
     expect(rig.svc.state().workers[0]!.lastReportAt).toBeDefined();
     expect(rig.injected.filter((l) => l.kind === "lead-report").length).toBe(2);
+  });
+
+  test("a turn in which the agent asked the user a question does not count as no progress", async () => {
+    rig = makeRig();
+    const { workerId } = await working(rig);
+    const stall = () => rig.svc.state().tasks[0]!.stall;
+    rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "First.", at: Date.now() });
+    await until(() => stall().recentProgressKeys.length === 1, "the first key");
+    await new Promise((r) => setTimeout(r, 5));
+
+    rig.svc.onWorkerQuestion(workerId, { questionId: "q1", kind: "text", prompt: "Which database?" });
+    await until(() => openItem(rig, "worker_question") !== undefined, "the question");
+    await new Promise((r) => setTimeout(r, 5));
+    const second = Date.now();
+    rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "Waiting for an answer.", at: second });
+    await until(() => rig.svc.state().workers[0]!.lastReportAt === second, "the second turn");
+    expect(stall().noProgressTurnEnds).toBe(0);
+
+    // The question belongs to the turn it was asked in; the next idle turn counts again.
+    await new Promise((r) => setTimeout(r, 5));
+    rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "Still waiting.", at: Date.now() });
+    await until(() => stall().noProgressTurnEnds === 1, "the stall count");
   });
 
   test("a hand_to_fresh choice makes a new row in the old copy with the preamble", async () => {

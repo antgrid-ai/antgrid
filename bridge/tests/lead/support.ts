@@ -115,7 +115,7 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
       injected.push(line);
       return "submitted" as never;
     },
-    answerPermission: () => {},
+    answerPermission: () => {}, answerQuestion: () => {},
     reportError: (err) => errors.push(err),
     leadToolStatus: () => "ok",
     ...over,
@@ -200,7 +200,7 @@ export function restartedService(r: Rig, over: Partial<LeadServiceDeps> = {}, tr
     },
     delivery: { busDeliverable: () => true },
     inject: (line) => { out.injected.push(line); return "submitted" as never; },
-    answerPermission: () => {},
+    answerPermission: () => {}, answerQuestion: () => {},
     onStoreLoaded: () => { out.order.push("loaded"); },
     reportError: (err) => out.errors.push(err),
     leadToolStatus: () => "ok",

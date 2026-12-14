@@ -323,6 +323,8 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         buttons = [_Btn(kLeadRetry, _act(_kRetry))];
       case LeadNeedsYouKind.approval ||
           LeadNeedsYouKind.cancelConfirm ||
+          LeadNeedsYouKind.workerQuestion ||
+          LeadNeedsYouKind.workerFailed ||
           LeadNeedsYouKind.unknown:
         return const SizedBox.shrink();
     }

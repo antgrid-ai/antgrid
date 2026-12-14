@@ -353,7 +353,7 @@ async function claimIntegrate(
   }
 
   const base = task.integration?.base;
-  if (!base) throw new LeadRefusal("TASK_NOT_ACTIVE", "This task has no base branch yet.");
+  if (!base) throw new LeadRefusal("BASE_REQUIRED", "This task has no branch to merge into, so it cannot merge.");
   const branchRef = `refs/heads/${branch}`;
   if (!(await revParse(ctx.git, ctx.projectPath, branchRef))) {
     throw new LeadRefusal("INTEGRATE_FAILED", `Branch ${branch} could not be found.`);
@@ -365,7 +365,7 @@ async function claimIntegrate(
       if (answers) await ctx.mutate((d) => resolveNeedsYou(d, ctx.now(), (n) => n.id === answers));
       return { status: "base_moved" };
     }
-    throw new LeadRefusal("BRANCH_BEHIND_BASE", `Branch ${branch} does not contain ${base}. Have the agent merge ${base} first.`);
+    throw new LeadRefusal("BRANCH_BEHIND_BASE", `Branch ${branch} does not contain the latest ${base}. Ask the agent to bring ${base} into its branch first.`);
   }
 
   const behind: string[] = [];
@@ -379,7 +379,7 @@ async function claimIntegrate(
     }
   }
   if (behind.length > 0) {
-    throw new LeadRefusal("UNMERGED_WORKER_BRANCHES", `Merge ${behind.join(", ")} into ${branch} first.`, { branches: behind });
+    throw new LeadRefusal("UNMERGED_WORKER_BRANCHES", `${branch} does not contain the work on ${behind.join(", ")}. One branch must contain all of the task's work first.`, { branches: behind });
   }
 
   const copy = worker.profile.checkoutPath;

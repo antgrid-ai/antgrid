@@ -3,8 +3,8 @@ import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type LeadGit, type StallCounter }
 import { progressKey, StallTracker } from "../../src/lead/stall";
 
 const fresh = (): StallCounter => ({ noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] });
-const ctx = (over: Partial<{ limitHit: boolean; goalDoneSinceStall: boolean }> = {}) => ({
-  limitHit: false, goalDoneSinceStall: false, now: 1000, ...over,
+const ctx = (over: Partial<{ failed: boolean; asked: boolean; goalDoneSinceStall: boolean }> = {}) => ({
+  failed: false, goalDoneSinceStall: false, now: 1000, ...over,
 });
 
 /** Feeds keys one turn-end at a time and returns the last step. */
@@ -62,10 +62,10 @@ test("limit_hit neither counts nor resets", () => {
   const t = new StallTracker();
   const before = feed(t, fresh(), ["A", "A", "A"]).stall;
   expect(before.noProgressTurnEnds).toBe(2);
-  const hit = t.onTurnEnd(before, "A", ctx({ limitHit: true }));
+  const hit = t.onTurnEnd(before, "A", ctx({ failed: true }));
   expect(hit.step).toBe("none");
   expect(hit.next).toEqual(before);
-  const newKey = t.onTurnEnd(before, "Z", ctx({ limitHit: true }));
+  const newKey = t.onTurnEnd(before, "Z", ctx({ failed: true }));
   expect(newKey.next).toEqual(before);
 });
 
@@ -135,4 +135,16 @@ test("a failed git call contributes ? and differs from an empty result", async (
   const failing = fakeGit({ "/a:rev-parse HEAD": "t", "/a:diff --stat": "" });
   expect(await progressKey(failing, parts, 0)).not.toBe(await progressKey(empty, parts, 0));
   expect(await progressKey(failing, parts, 0)).toBe(await progressKey(failing, parts, 0));
+});
+
+test("a turn that asked the user does not count, and a new key still resets", () => {
+  const t = new StallTracker();
+  const s = feed(t, fresh(), ["A", "A"]).stall;
+  expect(s.noProgressTurnEnds).toBe(1);
+  const asked = t.onTurnEnd(s, "A", ctx({ asked: true }));
+  expect(asked.step).toBe("none");
+  expect(asked.next.noProgressTurnEnds).toBe(1);
+  const fresher = t.onTurnEnd(s, "Z", ctx({ asked: true }));
+  expect(fresher.step).toBe("progress");
+  expect(fresher.next.noProgressTurnEnds).toBe(0);
 });

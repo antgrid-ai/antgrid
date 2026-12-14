@@ -186,6 +186,11 @@ export interface DriverWorkerProfile {
   gitRoots: { common: string; worktreeId: string; branchFamily: string };
 }
 
+export interface DriverExit {
+  /** Null for a death by signal or when the code is unknown. */
+  exitCode: number | null;
+}
+
 /**
  * Everything a chat driver needs that StructuredAgentManager does not carry:
  * the project it runs in, and the bridge-side sinks it writes back into. The
@@ -216,6 +221,8 @@ export interface DriverCtx {
    *  the session's observer parks instead of going silent. Optional: a driver with no
    *  structured signal for it changes nothing by leaving it unused. */
   onLifecycle?: (evt: DriverLifecycleEvent) => void;
+  /** The backend's own process ended after start() resolved, without dispose(). The host marks the slot stopped. Never called after dispose(), after a Lead read-only stop, or for a process that dies before start() resolves (start() rejects instead). */
+  onExited?: (exit: DriverExit) => void;
   /** Fire the advisory "a newer <tool> exists" nudge for this start. */
   emitUpdateCheck: () => void;
 }

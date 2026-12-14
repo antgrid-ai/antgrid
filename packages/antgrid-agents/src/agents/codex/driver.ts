@@ -48,7 +48,8 @@ export function codexWorkerWritableRoots(roots: DriverWorkerProfile["gitRoots"])
   ];
 }
 
-type CodexProcess ={ endpoint: CodexEndpoint; failureDiagnosis: Promise<string | null>; kill: () => Promise<void> };
+// `exited` is optional so a test double without a real process stays valid.
+type CodexProcess = { endpoint: CodexEndpoint; failureDiagnosis: Promise<string | null>; kill: () => Promise<void>; exited?: Promise<number> };
 
 export function createDriver(
   ctx: DriverCtx,
@@ -74,6 +75,7 @@ export function createDriver(
   let guidance: Promise<string | undefined> | undefined;
   const driver = new CodexDriver({
     onAgentSession: ctx.onAgentSession,
+    onExited: ctx.onExited,
     sessionId: ctx.sessionId,
     endpoint,
     sendMessage: ctx.send,
@@ -127,6 +129,7 @@ export function createDriver(
         args,
         env: chatAug.env,
       });
+      void spawned.exited?.then((code) => driver.processExited(code), () => driver.processExited(null));
       for (const register of registrations) register(spawned.endpoint);
       ctx.emitUpdateCheck();
       return start(resumeId);

@@ -276,21 +276,44 @@ void main() {
     expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
   });
 
-  testWidgets('suggestions fill the field and Finish what I started names the latest session',
+  testWidgets('each suggestion fills the field and can be sent as it is',
+      (tester) async {
+    await pump(tester, const SingleChildScrollView(child: LeadFirstRun()));
+    String text() =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+    for (final s in [
+      kLeadSuggestionTests,
+      kLeadSuggestionReview,
+      kLeadSuggestionExplain,
+    ]) {
+      await tester.tap(find.text(s));
+      await tester.pump();
+      expect(text(), s);
+      final button = tester.widget<CarbonButton>(
+        find.widgetWithText(CarbonButton, kLeadShowGoals),
+      );
+      expect(button.onPressed, isNotNull);
+    }
+  });
+
+  testWidgets('the suggestions and the placeholder name no project work',
       (tester) async {
     await pump(
       tester,
       const SingleChildScrollView(child: LeadFirstRun()),
       recent: [_recent('Relay limits')],
     );
-    String text() =>
-        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
-    await tester.tap(find.text(kLeadSuggestionTests));
-    await tester.pump();
-    expect(text(), kLeadSuggestionTests);
-    await tester.tap(find.text(leadSuggestionFinish('Relay limits')));
-    await tester.pump();
-    expect(text(), leadSuggestionFinish('Relay limits'));
+    expect(find.textContaining('Relay limits'), findsNothing);
+    for (final s in [
+      kLeadSuggestionTests,
+      kLeadSuggestionReview,
+      kLeadSuggestionExplain,
+      kLeadFirstRunPlaceholder,
+    ]) {
+      for (final word in ['PR', '#', 'pull request', 'bridge']) {
+        expect(s.contains(word), isFalse, reason: '"$s" contains $word');
+      }
+    }
   });
 
   testWidgets('switching tabs keeps the content below the tabs at the same y',

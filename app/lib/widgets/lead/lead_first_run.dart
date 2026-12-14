@@ -13,7 +13,6 @@ import '../../models/agent_descriptor.dart';
 import '../../models/lead_state.dart';
 import '../../models/project_catalog.dart' show kLocalMachineKey;
 import '../../providers/lead.dart';
-import '../../providers/lead_sidebar.dart';
 import '../../providers/lead_summary.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/providers.dart';
@@ -158,12 +157,6 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
         : descs.firstWhereOrNull((d) => d.tool == openRun.tool) ?? chosen;
     final n = _concurrency ?? openRun?.concurrency ?? _kDefaultConcurrency;
 
-    final recent = entryId == null
-        ? null
-        : ref
-              .watch(listedRecentSessionsProvider)
-              .firstWhereOrNull((r) => r.origin.registrationId == entryId);
-
     final canSubmit =
         !_busy && entryId != null && chosen != null && _text.text.trim().isNotEmpty;
 
@@ -288,8 +281,7 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
           children: [
             suggestion(kLeadSuggestionTests),
             suggestion(kLeadSuggestionReview),
-            if (recent != null)
-              suggestion(leadSuggestionFinish(recent.session.name)),
+            suggestion(kLeadSuggestionExplain),
           ],
         ),
         const SizedBox(height: CarbonSpacing.spacing05),

@@ -27,8 +27,11 @@ export interface SeedRow {
 export interface FakeChat {
   send: (m: AbMessage) => void;
   resolved: Array<[string, string]>;
+  questions: Array<[string, string | string[]]>;
   snapshot: AbMessage[];
   augment: () => { args: string[]; env: Record<string, string> };
+  /** The driver's report that its process ended, as the core handed it to the driver. */
+  exited?: (exit: { exitCode: number | null }) => void;
 }
 
 export interface CoreRig {
@@ -103,8 +106,8 @@ export async function bootCore(o: {
     return originalOnChange.call(this, fn);
   });
   const chats = new Map<string, FakeChat>();
-  const driverSpy = spyOn(agentRuntime, "createDriver").mockImplementation(((_tool: string, ctx: { sessionId: string; send: (m: AbMessage) => void; chatAugment: FakeChat["augment"] }) => {
-    const chat: FakeChat = { send: ctx.send, resolved: [], snapshot: [], augment: ctx.chatAugment };
+  const driverSpy = spyOn(agentRuntime, "createDriver").mockImplementation(((_tool: string, ctx: { sessionId: string; send: (m: AbMessage) => void; chatAugment: FakeChat["augment"]; onExited?: FakeChat["exited"] }) => {
+    const chat: FakeChat = { send: ctx.send, resolved: [], questions: [], snapshot: [], augment: ctx.chatAugment, exited: ctx.onExited };
     chats.set(ctx.sessionId, chat);
     const driver: StructuredDriver = {
       start: async () => {},
@@ -112,7 +115,7 @@ export async function bootCore(o: {
       cancel: async () => false,
       setConfig: () => {},
       resolvePermission: (permissionId, optionId) => { chat.resolved.push([permissionId, optionId]); },
-      resolveQuestion: () => {},
+      resolveQuestion: (qid: string, answer: string | string[]) => { chat.questions.push([qid, answer]); },
       getTranscriptSnapshot: async () => chat.snapshot,
       dispose: () => {},
     } as StructuredDriver;

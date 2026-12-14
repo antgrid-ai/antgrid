@@ -113,6 +113,21 @@ void main() {
     expect(_labels(out), ['u1', 'a1']);
   });
 
+  test('drops question deliveries, alone or leading a merged batch', () {
+    final rows = <TranscriptRow>[
+      _user(1),
+      _reply(1),
+      _user(3, text: '${kLeadQuestionPrefix}Rate limit": its agent asked.'),
+      _user(
+        4,
+        text:
+            '${kLeadQuestionPrefix}Rate limit": answered.\n\n$kLeadEventPrefix (newest last).',
+      ),
+    ];
+    final out = LeadRowMerger().merge(rows, _state(const []), raw: false);
+    expect(_labels(out), ['u1', 'a1']);
+  });
+
   test('drops tool, reasoning, fold and usage rows', () {
     final rows = <TranscriptRow>[
       _user(1),

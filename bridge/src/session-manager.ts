@@ -650,8 +650,9 @@ export class SessionManager {
   private readonly projectPath: string;
   private agentSpec: AgentSpec;
   // Running state for chat sessions, which have no PTY to query for `has(id)`.
-  // Set in start()'s chat branch, cleared in stop()'s — the PTY-less analogue of
-  // `tm.has(id)`, and best-effort (a crashed driver surfaces via agent:error).
+  // Set in start()'s chat branch; cleared by stop(), by a failed start, and by
+  // chatExited() when the driver reports that its process ended. The PTY-less
+  // analogue of `tm.has(id)`.
   private runningChat = new Set<string>();
   private terminalPreparing = new Map<string, Promise<void>>();
   private terminalRunIds = new Map<string, string>();
@@ -3228,6 +3229,19 @@ export class SessionManager {
     this.stopTerminal(id);
     this.changed();
     return preparationStopped;
+  }
+
+  /**
+   * A chat driver reports that its process ended on its own. Only the live run
+   * of a running chat row counts: a replaced run's late exit must not stop the
+   * run that superseded it. Goes through stop() so the row, the run binding and
+   * the driver are released exactly as for a requested stop.
+   */
+  chatExited(id: string, runId: string | undefined): boolean {
+    if (runId === undefined || this.entries.get(id)?.mode !== "chat"
+      || !this.runningChat.has(id) || !this.isLiveRun(id, runId)) return false;
+    void Promise.resolve(this.stop(id)).catch((err) => log.warn("chat exit cleanup failed: %s", err));
+    return true;
   }
 
   /**

@@ -1,6 +1,7 @@
 import {
   LEAD_STATE_MAX_BYTES,
   LeadRefusal,
+  isReportOnly,
   SHORT_TITLE_MAX,
   TASK_WIRE_TARGET_BYTES,
   USER_MESSAGE_PREVIEW_MAX,
@@ -25,6 +26,8 @@ const WIRE_WORKERS_MAX = 32;
 const WIRE_USER_MESSAGES_MAX = 100;
 const WIRE_COMMAND_MAX = 500;
 const FIRST_WORDS = 8;
+const FULL_QUESTIONS = 3;
+const OLD_QUESTION_PROMPT_MAX = 200;
 
 /** The first words of a message, for the task card's anchor line. The app adds the ellipsis. */
 export function firstWords(text: string): string {
@@ -86,13 +89,19 @@ function startedTaskWire(
     ...(task.doneSummary !== undefined ? { doneSummary: task.doneSummary } : {}),
     ...(task.doneWithoutProof !== undefined ? { doneWithoutProof: task.doneWithoutProof } : {}),
     ...(task.integration
-      ? { integration: { state: task.integration.state, ...(task.integration.mergedSha ? { mergedSha: task.integration.mergedSha } : {}) } }
+      ? {
+          integration: {
+            state: task.integration.state,
+            ...(task.integration.mergedSha ? { mergedSha: task.integration.mergedSha } : {}),
+            ...(task.integration.base ? { base: task.integration.base } : {}),
+          },
+        }
       : {}),
     ...(task.dependsOnTaskId ? { dependsOnTaskId: task.dependsOnTaskId } : {}),
     needsYouIds,
     safeguardCount: task.safeguards.length,
     routineCount: task.safeguards.filter((s) => s.routine).length,
-    reportOnly: live.length > 0 && live.every((g) => g.proof.kind === "report"),
+    reportOnly: isReportOnly(task),
   };
 }
 
@@ -131,7 +140,25 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
     tasks[i] = { ...t, goals: [] };
     size -= bytes - 2;
   }
-  return { ...frame, tasks };
+  let needsYou = frame.needsYou;
+  if (size > LEAD_STATE_MAX_BYTES) {
+    // Last resort after goals: option lists go oldest first, and the rows themselves stay.
+    needsYou = [...needsYou];
+    const oldestFirst = needsYou
+      .map((n, i) => ({ n, i }))
+      .filter(({ n }) => n.question?.options && n.question.options.length > 0)
+      .sort((a, b) => a.n.since - b.n.since);
+    for (const { n, i } of oldestFirst) {
+      if (size <= LEAD_STATE_MAX_BYTES) break;
+      const q = n.question!;
+      const before = byteSize(n);
+      const { options: _o, ...rest } = q;
+      const next = { ...n, question: { ...rest, more: (q.more ?? 0) + (q.options?.length ?? 0) } };
+      needsYou[i] = next;
+      size -= before - byteSize(next);
+    }
+  }
+  return { ...frame, tasks, needsYou };
 }
 
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
@@ -148,6 +175,35 @@ function approvalWire(a: LeadApproval): LeadApprovalWire {
     : rest;
 }
 
+/**
+ * Questions arrive in bursts from multi-field forms, and the 64 KB frame must
+ * still hold a full task list while fitFrame never sheds needsYou rows. Only
+ * the newest open questions keep their options; older ones shrink to a prompt
+ * and a count of what was cut.
+ */
+function needsYouWire(rows: LeadNeedsYou[]): LeadNeedsYou[] {
+  const newestQuestions = new Set(
+    rows
+      .filter((n) => n.kind === "worker_question" && n.question)
+      .sort((a, b) => b.since - a.since)
+      .slice(0, FULL_QUESTIONS)
+      .map((n) => n.id),
+  );
+  return rows.map((n) => {
+    if (n.kind !== "worker_question" || !n.question || newestQuestions.has(n.id)) return n;
+    const { options, ...rest } = n.question;
+    const more = (n.question.more ?? 0) + (options?.length ?? 0);
+    return {
+      ...n,
+      question: {
+        ...rest,
+        prompt: rest.prompt.slice(0, OLD_QUESTION_PROMPT_MAX),
+        ...(more > 0 ? { more } : {}),
+      },
+    };
+  });
+}
+
 function workerWire(w: LeadWorker, running: boolean, exited: LeadNeedsYou | undefined): LeadWorkerWire {
   return {
     sessionId: w.sessionId,
@@ -159,7 +215,7 @@ function workerWire(w: LeadWorker, running: boolean, exited: LeadNeedsYou | unde
     running,
     wantRunning: w.wantRunning,
     inControl: w.inControl !== undefined,
-    ...(w.inControl ? { inControlSince: w.inControl.since } : {}),
+    ...(w.inControl ? { inControlSince: w.inControl.since, inControlVia: w.inControl.via } : {}),
     ...(exited
       ? {
           exited: {
@@ -241,7 +297,7 @@ export function buildLeadStateWire(input: {
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, WIRE_APPROVALS_MAX)
       .map(approvalWire),
-    needsYou: [...unresolved].sort((a, b) => b.since - a.since).slice(0, WIRE_NEEDS_YOU_MAX),
+    needsYou: needsYouWire([...unresolved].sort((a, b) => b.since - a.since).slice(0, WIRE_NEEDS_YOU_MAX)),
     workers,
     userMessages: state.userMessages.slice(-WIRE_USER_MESSAGES_MAX).map(userMessageWire),
     quiet,

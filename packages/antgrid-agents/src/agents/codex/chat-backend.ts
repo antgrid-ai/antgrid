@@ -50,6 +50,7 @@ export interface CodexEndpoint {
 
 export interface CodexDriverOpts {
   onAgentSession?: (id: string) => void;
+  onExited?: (exit: { exitCode: number | null }) => void;
   sessionId: string;
   endpoint: CodexEndpoint;
   sendMessage: (msg: AbMessage) => void;
@@ -139,7 +140,7 @@ export class CodexDriver extends ChatSession {
   private leadFailed = false;
 
   constructor(opts: CodexDriverOpts) {
-    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage, onAgentSession: opts.onAgentSession });
+    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage, onAgentSession: opts.onAgentSession, onExited: opts.onExited });
     this.ep = opts.endpoint;
     this.cwd = opts.cwd;
     this.selModel = opts.model;
@@ -660,6 +661,17 @@ export class CodexDriver extends ChatSession {
     // The prompts these groups covered are withdrawn by the session's own
     // retraction pass; only the rpcId index is ours to drop.
     this.retractors.clear();
+  }
+
+  /** The codex process ended. Intentional teardown is silent because dispose()
+   *  raises the disposed flag before the process is killed. */
+  processExited(code: number | null): void {
+    if (this.leadFailed) return;
+    this.clearBackgroundTasks();
+    this.endSession({
+      exitCode: code,
+      error: agentError({ category: "unknown", message: this.exitMessage("codex", code), retryable: false }),
+    });
   }
 
   private registerHandlers(): void {

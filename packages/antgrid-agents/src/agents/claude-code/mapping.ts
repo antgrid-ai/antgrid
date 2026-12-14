@@ -87,11 +87,33 @@ export function mapFailureError(message: string, limited?: ClaudeRateLimit): Age
   });
 }
 
-export function mapResultError(chunk: any, limited?: ClaudeRateLimit): AgentError {
-  // SDKResultError carries `errors: string[]` (no `result` field — that's
-  // SDKResultSuccess only). Joining errors gives the actual failure reason
-  // instead of the generic subtype fallback.
+/**
+ * `apiError` is the `error` tag the CLI puts on the turn's assistant message;
+ * the result chunk itself rarely names the cause. An explicit auth signal wins
+ * over a cached limit snapshot because an undated rejection lingers for 30
+ * minutes and would otherwise relabel a sign-in failure as a wait.
+ */
+export function mapResultError(chunk: any, limited?: ClaudeRateLimit, apiError?: string): AgentError {
+  // SDKResultError carries `errors: string[]`; an is_error SDKResultSuccess
+  // carries the failure text in `result`. Joining errors gives the actual
+  // reason instead of the generic subtype fallback.
   const errors: string[] = Array.isArray(chunk?.errors) ? chunk.errors.filter(Boolean) : [];
-  const msg = errors.length ? errors.join("; ") : `turn failed (${chunk?.subtype ?? "error"})`;
-  return mapFailureError(msg, limited);
+  const resultText = chunk?.is_error && typeof chunk?.result === "string" ? chunk.result.trim() : "";
+  const message = errors.join("; ") || resultText || `turn failed (${chunk?.subtype ?? "error"})`;
+  const status = typeof chunk?.api_error_status === "number" ? chunk.api_error_status : undefined;
+  const httpStatus = status !== undefined ? { httpStatus: status } : {};
+  if (apiError === "authentication_failed" || apiError === "oauth_org_not_allowed" || status === 401) {
+    return agentError({ category: "auth", message, retryable: false, ...httpStatus });
+  }
+  if (limited) return { ...mapFailureError(message, limited), ...httpStatus };
+  if (apiError === "rate_limit" || status === 429) {
+    return agentError({ category: "rate_limited", message, retryable: true, ...httpStatus });
+  }
+  if (apiError === "overloaded" || apiError === "server_error" || (status !== undefined && status >= 500)) {
+    return agentError({ category: "server_error", message, retryable: true, ...httpStatus });
+  }
+  if (chunk?.terminal_reason === "prompt_too_long") {
+    return agentError({ category: "context_overflow", message, retryable: false, ...httpStatus });
+  }
+  return agentError({ category: "unknown", message, retryable: false, ...httpStatus });
 }

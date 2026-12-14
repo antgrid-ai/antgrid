@@ -12,10 +12,11 @@ const kLeadRowWrongTask = 'lead.wrong_task';
 const kLeadRowCancelConfirm = 'lead.cancel_confirm';
 const kLeadRowStoreUnreadable = 'lead.store_unreadable';
 
-/// How the bridge's report and event deliveries begin; the gate test reads the
-/// bridge templates and fails when either drifts.
+/// How the bridge's report, event and question deliveries begin; the gate test
+/// reads the bridge templates and fails when one drifts.
 const kLeadReportPrefix = 'Antgrid report for task "';
 const kLeadEventPrefix = 'Antgrid events for this project';
+const kLeadQuestionPrefix = 'Antgrid question from task "';
 
 // Within one insertion point: a link right after the reply it belongs to, then
 // task rows, then the time-placed rows, so a later row never jumps a card.
@@ -61,7 +62,9 @@ class LeadRowMerger {
       r is PromptMarkerRowData;
 
   static bool _isDelivery(String text) =>
-      text.startsWith(kLeadReportPrefix) || text.startsWith(kLeadEventPrefix);
+      text.startsWith(kLeadReportPrefix) ||
+      text.startsWith(kLeadEventPrefix) ||
+      text.startsWith(kLeadQuestionPrefix);
 
   /// Steps 1 and 2: the conversation filter and the prefix strip. [ids] gets
   /// each user message id mapped to its index in the result.

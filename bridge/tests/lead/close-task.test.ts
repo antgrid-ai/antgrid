@@ -166,7 +166,7 @@ test("the interval check closes a due task and skips a busy one", async () => {
     projectId: "p", projectPath: rig.repo, abDir: rig.abDir,
     sessions: { get: (i) => rig.rows.get(i), list: () => [...rig.rows.values()], create: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
     worktrees: { recordFor: async (_p, c) => rig.records.get(c), remove: async ({ checkoutId }) => { rig.removed.push(checkoutId); } },
-    delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {},
+    delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
     leadToolStatus: () => "ok", now: () => clock.t, autoCloseIntervalMs: 10,
   });
   try {
@@ -190,7 +190,7 @@ test("dispose clears the auto-close interval", async () => {
     projectId: "p", projectPath: rig.repo, abDir: rig.abDir,
     sessions: { get: () => undefined, list: () => [], create: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
     worktrees: { recordFor: async () => undefined, remove: async () => {} },
-    delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {},
+    delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
     leadToolStatus: () => "ok", autoCloseIntervalMs: 10,
   });
   await again.start();

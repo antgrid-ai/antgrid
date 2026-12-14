@@ -39,6 +39,7 @@ export const LEAD_ERRORS = {
   UNKNOWN_WORKER: 404,
   UNKNOWN_APPROVAL: 404,
   UNKNOWN_MESSAGE: 404,
+  BASE_NOT_FOUND: 404,
   PATH_NOT_ALLOWED: 403,
   PATH_NOT_FOUND: 404,
   TASK_NOT_DRAFT: 409,
@@ -53,6 +54,7 @@ export const LEAD_ERRORS = {
   COMMAND_NOT_SINGLE_LINE: 422,
   APPROVE_ONCE_ONLY: 409,
   ALREADY_ANSWERED: 409,
+  ANSWER_IS_OPTION_NUMBER: 422,
   CONCURRENCY_LIMIT: 409,
   WORKER_LIMIT: 409,
   TOOL_NOT_WORKER_CAPABLE: 422,
@@ -65,6 +67,7 @@ export const LEAD_ERRORS = {
   RUNAWAY: 429,
   TASK_HELD: 409,
   WORKER_GONE: 410,
+  WORKER_FAILED: 409,
   // proof / integrate
   PROOF_MISSING: 422,
   PROOF_STALE: 409,
@@ -74,6 +77,7 @@ export const LEAD_ERRORS = {
   BRANCH_BEHIND_BASE: 409,
   UNMERGED_WORKER_BRANCHES: 409,
   BASE_CHECKED_OUT_ELSEWHERE: 409,
+  BASE_REQUIRED: 409,
   BASE_DIRTY: 409,
   BASE_MOVED: 409,
   NOT_FAST_FORWARD: 409,
@@ -304,8 +308,36 @@ export const LeadNeedsYouKindSchema = z.enum([
   "cancel_confirm",
   "cleanup_held",
   "final_check_blocked",
+  "worker_question",
+  "worker_failed",
 ]);
 export type LeadNeedsYouKind = z.infer<typeof LeadNeedsYouKindSchema>;
+
+export const QUESTION_PROMPT_MAX = 1000;
+export const QUESTION_OPTION_ID_MAX = 200;
+export const QUESTION_LABEL_MAX = 120;
+export const QUESTION_DESCRIPTION_MAX = 200;
+export const QUESTION_OPTIONS_MAX = 10;
+
+// Inline strings, not Str(): Str is declared further down and would throw at module load here.
+export const LeadWorkerQuestionSchema = z.object({
+  questionId: z.string().min(1).max(200),
+  kind: z.enum(["text", "single_select", "multi_select"]),
+  prompt: z.string().max(QUESTION_PROMPT_MAX),
+  isSecret: z.boolean().optional(),
+  options: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(QUESTION_OPTION_ID_MAX),
+        label: z.string().max(QUESTION_LABEL_MAX),
+        description: z.string().max(QUESTION_DESCRIPTION_MAX).optional(),
+      }),
+    )
+    .max(QUESTION_OPTIONS_MAX)
+    .optional(),
+  more: z.number().int().nonnegative().optional(),
+});
+export type LeadWorkerQuestion = z.infer<typeof LeadWorkerQuestionSchema>;
 
 export const LeadNeedsYouSchema = z.object({
   id: Id,
@@ -316,6 +348,7 @@ export const LeadNeedsYouSchema = z.object({
   workerId: Id.optional(),
   since: Ms,
   detail: z.record(z.string(), z.union([z.string().max(500), z.number(), z.boolean()])).optional(),
+  question: LeadWorkerQuestionSchema.optional(),
   resolvedAt: Ms.optional(),
 });
 export type LeadNeedsYou = z.infer<typeof LeadNeedsYouSchema>;
@@ -356,6 +389,7 @@ export const HistoryEventSchema = z.object({
     "user_stepped_in", "user_returned",
     "integrated", "integrate_refused", "integrate_interrupted", "final_check", "final_check_blocked",
     "proof_interrupted", "worker_resumed", "worker_adopted", "auto_closed",
+    "question_asked", "question_answered", "question_withdrawn", "worker_failed", "worker_retried",
   ]),
   goalId: Id.optional(),
   text: z.string().max(200),
@@ -398,6 +432,15 @@ export const TaskStateSchema = z.enum([
 export type TaskState = z.infer<typeof TaskStateSchema>;
 export const StoredTaskStateSchema = z.enum(["draft", "queued", "working", "paused", "done", "cancelled"]);
 
+export const LeadTaskBaseSchema = z.object({
+  branch: z.string().min(1).max(200),
+  by: z.enum(["default", "lead", "user"]),
+  at: Ms,
+  quote: z.string().max(500).optional(),
+  sourceMessageId: Id.optional(),
+});
+export type LeadTaskBase = z.infer<typeof LeadTaskBaseSchema>;
+
 export const LeadTaskSchema = z.object({
   id: Id,
   title: z.string().min(1).max(TITLE_MAX),
@@ -420,6 +463,7 @@ export const LeadTaskSchema = z.object({
   now: z.object({ text: z.string().max(NOW_TEXT_MAX), at: Ms, by: z.enum(["lead", "bridge"]) }).optional(),
   lastActivityAt: Ms.optional(),
   dependsOnTaskId: Id.optional(),
+  base: LeadTaskBaseSchema.optional(),
   stall: StallCounterSchema,
   hold: z.object({ kind: z.enum(["runaway", "stuck", "lead_stopped"]), since: Ms }).optional(),
   busy: z
@@ -438,6 +482,12 @@ export const LeadTaskSchema = z.object({
   safeguards: z.array(LeadSafeguardSchema).max(MAX_SAFEGUARDS_PER_TASK),
 });
 export type LeadTask = z.infer<typeof LeadTaskSchema>;
+
+/** True when every live goal is proved by a report, so nothing is merged. */
+export function isReportOnly(task: Pick<LeadTask, "goals">): boolean {
+  const live = task.goals.filter((g) => g.state !== "dropped");
+  return live.length > 0 && live.every((g) => g.proof.kind === "report");
+}
 
 /** The strip chip label when the Lead wrote none: leading words that fit. */
 export function shortTitle(title: string): string {
@@ -481,7 +531,15 @@ export const LeadWorkerSchema = z.object({
   stoppedAt: Ms.optional(),
   wantRunning: z.boolean(),
   gone: z.boolean().optional(),
-  inControl: z.object({ since: Ms, baseSha: z.string().optional() }).optional(),
+  inControl: z.object({ since: Ms, via: z.enum(["step_in", "typed"]), baseSha: z.string().optional() }).optional(),
+  failedTurns: z
+    .object({
+      count: z.number().int().nonnegative(),
+      kind: z.enum(["sign_in", "unknown"]),
+      message: z.string().max(200).optional(),
+      at: Ms,
+    })
+    .optional(),
   lastReportAt: Ms.optional(),
   lastHeadSha: z.string().optional(),
   profile: DriverWorkerProfileSchema,
@@ -593,7 +651,7 @@ export const LEAD_TOOL_SPECS = [
     name: "get_state",
     area: "read",
     description:
-      "Returns every open task with its goals, workers, git facts, open approvals and the user messages not yet bound to a task. Call it before deciding what to do next.",
+      "Returns every open task with its goals, base branch, workers, git facts, open approvals, the ids of open agent questions and the user messages not yet bound to a task. Call it before deciding what to do next.",
     input: S({}),
   },
   {
@@ -626,7 +684,7 @@ export const LEAD_TOOL_SPECS = [
     name: "create_task",
     area: "tasks",
     description:
-      "Proposes a task as a draft the user confirms with Start. Each goal quotes the user's own words, and allowed commands must appear in a message the user typed. Pass replaceDraftId to rewrite a draft that has not started.",
+      "Proposes a task as a draft the user confirms with Start. Each goal quotes the user's own words, and allowed commands must appear in a message the user typed. Pass base only when the user named the branch the work merges into: an existing local branch, with the quote of their words that names it. Without it Antgrid uses development if that branch exists, else the checked-out branch. A branch the user picked on the draft card always stays. Pass replaceDraftId to rewrite a draft that has not started.",
     input: S({
       title: Str(1, TITLE_MAX),
       short: Str(1, SHORT_TITLE_MAX),
@@ -649,6 +707,7 @@ export const LEAD_TOOL_SPECS = [
       allowedCommands: z.array(S({ command: Cmd, userMessageId: Id })).max(MAX_ALLOWED_COMMANDS),
       plan: z.array(S({ goal: z.number().int().min(0), text: Str(1, PLAN_STEP_MAX) })).max(MAX_PLAN_STEPS),
       dependsOnTaskId: Id.optional(),
+      base: S({ branch: Str(1, 200), quote: Str(1, 500), userMessageId: Id }).optional(),
       replaceDraftId: Id.optional(),
     }),
   },
@@ -678,7 +737,7 @@ export const LEAD_TOOL_SPECS = [
     name: "update_plan",
     area: "tasks",
     description:
-      "Replaces a task's plan steps. Use it to answer a stall with a different approach; it does not count as progress.",
+      "Replaces a task's plan: one step per goal saying what it delivers, in order, not how to build it. After a stall, call it to record what changes before you send to or start an agent; it does not count as progress.",
     input: S({ taskId: Id, steps: z.array(PlanStepInput).min(1).max(MAX_PLAN_STEPS) }),
   },
   {
@@ -705,7 +764,6 @@ export const LEAD_TOOL_SPECS = [
       tool: Str(1, 64),
       name: Str(1, 40),
       instruction: Str(1, LEAD_LINE_MAX),
-      baseBranch: Str(1, 200).optional(),
     }),
   },
   {
@@ -833,7 +891,9 @@ export const LeadTaskWire = z.object({
   lastActivityAt: Ms.optional(),
   doneSummary: z.string().max(120).optional(),
   doneWithoutProof: z.boolean().optional(),
-  integration: z.object({ state: IntegrationRecordSchema.shape.state, mergedSha: z.string().optional() }).optional(),
+  integration: z
+    .object({ state: IntegrationRecordSchema.shape.state, mergedSha: z.string().optional(), base: z.string().max(200).optional() })
+    .optional(),
   dependsOnTaskId: Id.optional(),
   needsYouIds: z.array(Id).max(MAX_NEEDS_YOU_KEPT),
   safeguardCount: z.number().int().nonnegative(),
@@ -866,6 +926,7 @@ export const LeadWorkerWire = z.object({
   wantRunning: z.boolean(),
   inControl: z.boolean(),
   inControlSince: Ms.optional(),
+  inControlVia: z.enum(["step_in", "typed"]).optional(),
   exited: z.object({ code: z.number().int().nullable(), during: z.string().max(64).optional() }).optional(),
 });
 export type LeadWorkerWire = z.infer<typeof LeadWorkerWire>;
@@ -937,7 +998,7 @@ export type LeadAdvertSummary = z.infer<typeof LeadAdvertSummarySchema>;
 
 const NeedsYouChoice = z.enum([
   "stop_task", "send_hint", "let_continue", "hand_to_fresh", "restart", "mark_done_anyway",
-  "ask_for_proof", "retry", "restart_lead", "cancel_task", "keep_working",
+  "ask_for_proof", "retry", "restart_lead", "cancel_task", "keep_working", "answer",
 ]);
 
 export const LeadActionSchema = z.discriminatedUnion("kind", [
@@ -960,7 +1021,9 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
     goalEdits: z.array(z.object({ goalId: Id, title: Str(1, TITLE_MAX) })).max(MAX_GOALS_PER_TASK).optional(),
     removeGoalIds: z.array(Id).max(MAX_GOALS_PER_TASK).optional(),
     removeAllowedCommands: z.array(Cmd).max(MAX_ALLOWED_COMMANDS).optional(),
+    base: Str(1, 200).optional(),
   }),
+  z.object({ kind: z.literal("list_branches") }),
   z.object({ kind: z.literal("add_goal"), taskId: Id, text: Str(1, 500) }),
   z.object({ kind: z.literal("add_to_task"), taskId: Id, text: Str(1, USER_TEXT_MAX) }),
   z.object({ kind: z.literal("rename_task"), taskId: Id, title: Str(1, TITLE_MAX) }),
@@ -972,7 +1035,10 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("close_preview"), taskId: Id }),
   z.object({ kind: z.literal("reopen_goal"), goalId: Id }),
   z.object({ kind: z.literal("answer_approval"), approvalId: Id, decision: z.enum(["deny", "approve_once", "approve_task"]) }),
-  z.object({ kind: z.literal("answer_needs_you"), needsYouId: Id, choice: NeedsYouChoice, text: Str(1, 1000).optional() }),
+  z.object({ kind: z.literal("answer_needs_you"), needsYouId: Id, choice: NeedsYouChoice,
+    text: Str(1, 1000).optional(),
+    optionIds: z.array(Str(1, QUESTION_OPTION_ID_MAX)).min(1).max(QUESTION_OPTIONS_MAX).optional(),
+  }),
   z.object({ kind: z.literal("drop_goal"), goalId: Id }),
   z.object({ kind: z.literal("step_in"), sessionId: Id }),
   z.object({ kind: z.literal("return_to_lead"), sessionId: Id }),
@@ -1014,6 +1080,15 @@ export interface WorkerTurnEndInfo {
   error?: unknown;
   reportTail: string;
   at: number;
+}
+/** The agent:question payload without its type and session id. */
+export interface WorkerQuestionInfo {
+  questionId: string;
+  itemId?: string;
+  kind: "text" | "single_select" | "multi_select";
+  prompt: string;
+  isSecret?: boolean;
+  options?: { id: string; label: string; description?: string }[];
 }
 export interface WorkerPermissionInfo {
   permissionId: string;
@@ -1066,6 +1141,9 @@ export interface LeadServiceApi {
   onWorkerItem(sessionId: string, at: number): void;
   onWorkerPermissionRequest(sessionId: string, req: WorkerPermissionInfo): "auto_allowed" | "held";
   onWorkerRequestRetracted(sessionId: string, permissionId: string): void;
+  onWorkerQuestion(sessionId: string, info: WorkerQuestionInfo): void;
+  onWorkerQuestionRetracted(sessionId: string, questionId: string): void;
+  onWorkerQuestionAnsweredInSession(sessionId: string, questionId: string, answer: string | string[]): void;
   onWorkerExited(sessionId: string, info: { exitCode: number | null; during?: string }): void;
   onLeadExited(info: { exitCode: number | null }): void;
   onUserPromptToWorker(sessionId: string, text: string): void;

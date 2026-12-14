@@ -46,6 +46,7 @@ abstract final class LeadActionKind {
   static const startTask = 'start_task';
   static const discardDraft = 'discard_draft';
   static const editDraft = 'edit_draft';
+  static const listBranches = 'list_branches';
   static const addGoal = 'add_goal';
   static const addToTask = 'add_to_task';
   static const renameTask = 'rename_task';
@@ -80,6 +81,7 @@ abstract final class LeadActionKind {
     startTask,
     discardDraft,
     editDraft,
+    listBranches,
     addGoal,
     addToTask,
     renameTask,

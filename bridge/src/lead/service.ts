@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { AGENTS } from "antgrid-agents/builtins";
 import { errorName } from "../line-key";
+import { sanitizeProvenanceLabel } from "../session-bus/delivery";
 import { logger } from "../logger";
 import { createKeyedLock } from "../keyed-lock";
 import { LEAD_SNAPSHOT_NAMESPACE } from "../safety/snapshot";
@@ -40,6 +41,7 @@ import {
   type LeadStoreState,
   type LeadToolResult,
   type WorkerPermissionInfo,
+  type WorkerQuestionInfo,
   type WorkerTurnEndInfo,
 } from "./contracts";
 import { sweepHandlerData } from "./handler-sweep";
@@ -58,6 +60,11 @@ import {
   onWorkerRequestRetracted,
 } from "./commands/approvals";
 import {
+  onWorkerQuestion,
+  onWorkerQuestionAnsweredInSession,
+  onWorkerQuestionRetracted,
+} from "./commands/questions";
+import {
   addGoalAction,
   addToTask,
   autoCloseFinished,
@@ -70,6 +77,7 @@ import {
   getEvidenceAction,
   getTaskAction,
   hist,
+  listBranches,
   moveTask,
   pauseTask,
   rebindMessage,
@@ -80,7 +88,9 @@ import {
   say,
   startTask,
   undoSafeguard,
+  openNeedsYou,
   raiseNeedsYou,
+  resolveNeedsYou,
   withdrawApprovals,
   type Actor,
   type Result,
@@ -152,6 +162,8 @@ export interface LeadServiceDeps {
   inject(line: QueuedLine): BusInjectOutcome;
   /** Answers a worker's open permission prompt with one of its own options. */
   answerPermission(sessionId: string, permissionId: string, optionId: string): void;
+  /** Answers a worker's open question; a list for a multi-select. */
+  answerQuestion(sessionId: string, questionId: string, answer: string | string[]): void;
   reportError?(err: unknown, context: string): void;
   onStoreLoaded?(): void;
   git?: LeadGit;
@@ -196,6 +208,8 @@ export interface LeadCtx {
   readonly reports: Map<string, string[]>;
   readonly bridgeStopped: Set<string>;
   readonly promptOptions: Map<string, WorkerPermissionInfo["options"]>;
+  /** `${sessionId}\0${questionId}` of a question answered in the agent's own session whose card is not yet resolved; it makes a card answer arriving meanwhile lose. */
+  readonly answeredInSession: Set<string>;
   readonly noProofSeen: Map<string, string>;
   readonly stallGoalCount: Map<string, number>;
   read(): LeadStoreState;
@@ -315,6 +329,7 @@ export class LeadService implements LeadServiceHost {
       reports,
       bridgeStopped: new Set(),
       promptOptions: new Map(),
+      answeredInSession: new Set(),
       noProofSeen: new Map(),
       stallGoalCount: new Map(),
       read: () => this.store.state(),
@@ -391,6 +406,8 @@ export class LeadService implements LeadServiceHost {
     if (state.lead?.status !== "running") return false;
     const task = state.tasks.find((t) => t.id === worker.taskId);
     if (!task || task.state !== "working" || task.hold) return false;
+    // Lines queued before a second failure wait here; the retry answer drains them.
+    if (openNeedsYou(state, (n) => n.kind === "worker_failed" && n.workerId === id)) return false;
     return worker.inControl === undefined;
   }
 
@@ -546,7 +563,8 @@ export class LeadService implements LeadServiceHost {
       case "answer_needs_you": return answerNeedsYou(c, u, a);
       case "drop_goal": return dropGoal(c, u, a.goalId);
       case "step_in": return stepIn(c, u, client, a);
-      case "return_to_lead": return returnToLead(c, u, client, a);
+      case "return_to_lead": return returnToLead(c, u, a);
+      case "list_branches": return listBranches(c);
       case "view": return this.view(a.visible, client);
       case "get_task": return getTaskAction(c, a);
       case "get_evidence": return getEvidenceAction(c, a);
@@ -602,6 +620,21 @@ export class LeadService implements LeadServiceHost {
   onWorkerRequestRetracted(sessionId: string, permissionId: string): void {
     if (this.store.unreadable) return;
     onWorkerRequestRetracted(this.ctx, sessionId, permissionId);
+  }
+
+  onWorkerQuestion(sessionId: string, info: WorkerQuestionInfo): void {
+    if (this.store.unreadable) return;
+    onWorkerQuestion(this.ctx, sessionId, info);
+  }
+
+  onWorkerQuestionRetracted(sessionId: string, questionId: string): void {
+    if (this.store.unreadable) return;
+    onWorkerQuestionRetracted(this.ctx, sessionId, questionId);
+  }
+
+  onWorkerQuestionAnsweredInSession(sessionId: string, questionId: string, answer: string | string[]): void {
+    if (this.store.unreadable || this.shutdown) return;
+    onWorkerQuestionAnsweredInSession(this.ctx, sessionId, questionId, answer);
   }
 
   onWorkerExited(sessionId: string, info: { exitCode: number | null; during?: string }): void {
@@ -898,7 +931,17 @@ export class LeadService implements LeadServiceHost {
       for (const t of d.tasks) delete t.busy;
 
       const withdrawn = d.approvals.filter((a) => a.kind === "worker_prompt" && a.state === "open");
+      const withdrawnQuestions: string[] = [];
       withdrawApprovals(d, at, (a) => a.kind === "worker_prompt");
+      for (const n of d.needsYou) {
+        if (n.resolvedAt !== undefined || n.kind !== "worker_question") continue;
+        const t = n.taskId ? d.tasks.find((x) => x.id === n.taskId) : undefined;
+        if (t) {
+          hist(t, at, "question_withdrawn", "Withdrawn: Antgrid restarted.");
+          withdrawnQuestions.push(`a question from the agent on task "${sanitizeProvenanceLabel(t.title) ?? "unnamed"}"`);
+        }
+      }
+      resolveNeedsYou(d, at, (n) => n.kind === "worker_question");
 
       // Whatever the Lead's own status, a worker that was meant to run resumes.
       const toResume: { id: string; name: string }[] = [];
@@ -907,7 +950,7 @@ export class LeadService implements LeadServiceHost {
         if (!w.wantRunning || w.gone || !t || t.state !== "working" || t.hold) continue;
         toResume.push({ id: w.sessionId, name: w.name });
       }
-      return { toResume, withdrawn: withdrawn.map((a) => a.command) };
+      return { toResume, withdrawn: [...withdrawn.map((a) => a.command), ...withdrawnQuestions] };
     });
 
     const resumed: { id: string; name: string }[] = [];
