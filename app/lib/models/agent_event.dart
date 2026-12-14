@@ -343,6 +343,10 @@ class AgentPermissionRequest implements AgentEvent {
   final String? itemId;
   final String title;
   final String? reason;
+
+  /// The exact thing being approved (a shell command), verbatim and unbounded,
+  /// shown as code beneath the short [title].
+  final String? detail;
   final List<PermissionOption> options;
   const AgentPermissionRequest({
     required this.sessionId,
@@ -351,6 +355,7 @@ class AgentPermissionRequest implements AgentEvent {
     required this.options,
     this.itemId,
     this.reason,
+    this.detail,
   });
 }
 
@@ -636,6 +641,7 @@ AgentEvent? parseAgentEvent(Map<String, dynamic> json) {
         itemId: json['itemId'] as String?,
         title: json['title'] as String? ?? '',
         reason: json['reason'] as String?,
+        detail: json['detail'] as String?,
         options: opts is List
             ? opts
                   .whereType<Map<String, dynamic>>()

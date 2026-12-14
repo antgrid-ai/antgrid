@@ -4696,7 +4696,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           ? { terminalId: msg.sessionId, ...lifecycle }
           : { terminalId: msg.sessionId, event: "turn_end" };
       } else if (msg.type === "agent:permission-request") {
-        evt = { terminalId: msg.sessionId, event: "permission_request", detail: msg.title, promptId: msg.permissionId };
+        evt = {
+          terminalId: msg.sessionId, event: "permission_request",
+          detail: msg.detail ? `${msg.title}\n${msg.detail}` : msg.title, promptId: msg.permissionId,
+        };
       } else if (msg.type === "agent:question") {
         evt = { terminalId: msg.sessionId, event: "question", detail: msg.prompt, promptId: msg.questionId };
       } else if (msg.type === "agent:request-retracted") {

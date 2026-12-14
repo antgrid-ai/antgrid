@@ -103,12 +103,14 @@ void main() {
       'sessionId': 's',
       'permissionId': 'p1',
       'title': 'Run?',
+      'detail': 'rm -rf build',
       'options': [
         {'optionId': 'ok', 'label': 'Allow', 'kind': 'allow_once'},
       ],
     });
     expect(perm, isA<AgentPermissionRequest>());
     expect((perm as AgentPermissionRequest).options.first.optionId, 'ok');
+    expect(perm.detail, 'rm -rf build');
   });
 
   test('parses agent:question with options', () {

@@ -629,7 +629,11 @@ export class CodexDriver extends ChatSession {
 
     this.ep.onRequest("item/commandExecution/requestApproval", (p, rpcId) =>
       this.handleApproval(p, rpcId, {
-        title: p?.command ?? "Run command?",
+        // `command` is the whole `/bin/zsh -lc "…"` string, file bodies and
+        // all when codex writes a file through a heredoc, so it travels as
+        // the detail rather than as a title that has to fit on one line.
+        title: "Run command?",
+        ...(typeof p?.command === "string" && p.command.length > 0 ? { detail: p.command } : {}),
         options: [
           { optionId: "ok", label: "Allow", kind: "allow_once" },
           { optionId: "always", label: "Allow for session", kind: "allow_always" },
@@ -806,6 +810,7 @@ export class CodexDriver extends ChatSession {
 
   private handleApproval(p: any, rpcId: number | string | undefined, opts: {
     title: string;
+    detail?: string;
     options: Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
     reply: (optionId: string | null) => unknown;
   }): Promise<unknown> {
@@ -817,6 +822,7 @@ export class CodexDriver extends ChatSession {
         itemId: p?.itemId,
         title: opts.title,
         reason: p?.reason ?? undefined,
+        ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
         options: opts.options,
       }, (o) => {
         this.retractors.delete(key);

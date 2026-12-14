@@ -319,6 +319,17 @@ describe("CodexDriver", () => {
     expect(reply).toEqual({ decision: "accept" });
   });
 
+  it("command approval keeps the title short and carries the command verbatim as detail", async () => {
+    const { fire, reqHandlers, sent } = await startedDriver();
+    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    const command = "/bin/zsh -lc \"cd site\ncat > index.html <<'EOF'\n<!doctype html>\n<html></html>\nEOF\"";
+    void reqHandlers.get("item/commandExecution/requestApproval")!({ itemId: "i1", command });
+    const perm = sent.find((m) => m.type === "agent:permission-request");
+    if (perm?.type !== "agent:permission-request") throw new Error("no permission request");
+    expect(perm.title).toBe("Run command?");
+    expect(perm.detail).toBe(command);
+  });
+
   it("command approval offers allow-for-session and maps it to acceptForSession", async () => {
     const { fire, reqHandlers, sent, driver } = await startedDriver();
     fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });

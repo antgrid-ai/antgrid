@@ -300,7 +300,9 @@ export class ProjectCore {
     let raw: unknown;
     switch (msg.type) {
       case "notification:push": raw = msg.message; break;
-      case "agent:permission-request": raw = msg.reason ? `${msg.title}: ${msg.reason}` : msg.title; break;
+      case "agent:permission-request":
+        raw = [msg.title, msg.reason, msg.detail].filter((s) => s).join(": ");
+        break;
       case "agent:question": raw = msg.prompt; break;
       case "agent:error": raw = msg.error?.message; break;
       default: return;

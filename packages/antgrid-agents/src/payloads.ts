@@ -202,6 +202,9 @@ export const AgentPermissionRequestMessage = z.object({
   itemId: z.string().optional(),
   title: z.string(),
   reason: z.string().optional(),
+  // The exact thing being approved (a shell command), verbatim and unbounded,
+  // so `title` can stay a short summary. Rendered as code, never abridged.
+  detail: z.string().optional(),
   options: z.array(z.object({
     optionId: z.string(),
     label: z.string(),
