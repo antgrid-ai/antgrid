@@ -180,17 +180,24 @@ class _RichComposerState extends State<RichComposer> {
           ),
           child: FleatherTheme(
             data: buildComposerTheme(context),
-            child: FleatherEditor(
-              controller: widget.controller.fleather,
-              focusNode: _focus,
-              clipboardManager: _clipboardManager,
-              // Insets come from the parent surface; the prompt marker beside
-              // the editor is seated against the first line's top edge.
-              padding: EdgeInsets.zero,
-              maxHeight: _maxEditorHeight,
-              scrollable: true,
-              expands: false,
-              textCapitalization: TextCapitalization.sentences,
+            // The cap is applied here because FleatherEditor drops its own
+            // maxHeight whenever scrollable is true, and then grows with the
+            // text until the composer's control row, send key included, is
+            // pushed off screen.
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: _maxEditorHeight),
+              child: FleatherEditor(
+                controller: widget.controller.fleather,
+                focusNode: _focus,
+                clipboardManager: _clipboardManager,
+                // Insets come from the parent surface; the prompt marker
+                // beside the editor is seated against the first line's top
+                // edge.
+                padding: EdgeInsets.zero,
+                scrollable: true,
+                expands: false,
+                textCapitalization: TextCapitalization.sentences,
+              ),
             ),
           ),
         ),
