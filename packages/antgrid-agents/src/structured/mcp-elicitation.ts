@@ -36,6 +36,33 @@ function persistScopes(meta: any): ElicitationPersist[] {
   return (["session", "always"] as const).filter((s) => list.includes(s));
 }
 
+const PERSIST_LABELS: Record<ElicitationPersist, string> = {
+  session: "Allow for session",
+  always: "Always allow",
+};
+
+/** Permission options for a confirm plan: Allow, any offered scopes, Deny. */
+export function confirmOptions(persist: readonly ElicitationPersist[]) {
+  return [
+    { optionId: "ok", label: "Allow", kind: "allow_once" as const },
+    ...persist.map((s) => ({ optionId: s, label: PERSIST_LABELS[s], kind: "allow_always" as const })),
+    { optionId: "no", label: "Deny", kind: "reject" as const },
+  ];
+}
+
+/** The elicitation result for a confirmOptions answer; null = retracted. The
+ *  remembered scope rides back in _meta.persist, where codex and the browser
+ *  plugin both read it. */
+export function confirmReply(optionId: string | null) {
+  if (optionId === null) return { action: "cancel" as const };
+  if (optionId === "no") return { action: "decline" as const };
+  return {
+    action: "accept" as const,
+    content: {},
+    ...(optionId === "ok" ? {} : { _meta: { persist: optionId } }),
+  };
+}
+
 export function planElicitation(p: any): ElicitationPlan {
   const message = String(p?.message ?? "");
   if (p?.mode === "url") {
@@ -55,14 +82,14 @@ export function planElicitation(p: any): ElicitationPlan {
   }
   if (p?.mode === "form") {
     const props = p?.requestedSchema?.properties;
-    // A form with no fields asks only accept-or-decline. Codex sends every
-    // MCP tool-call approval this way (its own and the browser plugin's), so
-    // it must surface as Allow/Deny: a JSON text prompt left `{}` as the only
-    // answer that accepted.
-    if (props && typeof props === "object" && Object.keys(props).length === 0) {
-      return { mode: "confirm", message, persist: persistScopes(p?._meta) };
-    }
     if (props && typeof props === "object") {
+      // A form with no fields asks only accept-or-decline. Codex sends every
+      // MCP tool-call approval this way (its own and the browser plugin's), so
+      // it must surface as Allow/Deny: a JSON text prompt left `{}` as the
+      // only answer that accepted.
+      if (Object.keys(props).length === 0) {
+        return { mode: "confirm", message, persist: persistScopes(p?._meta) };
+      }
       const questions: FlatQuestion[] = [];
       let flat = true;
       for (const [name, schema] of Object.entries<any>(props)) {

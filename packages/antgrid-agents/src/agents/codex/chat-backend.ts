@@ -8,7 +8,7 @@ import {
   mapTokenBreakdown,
 } from "./mapping";
 import { codexResumeReplay } from "./resume-replay";
-import { planElicitation, type FlatQuestion } from "../../structured/mcp-elicitation";
+import { confirmOptions, confirmReply, planElicitation, type FlatQuestion } from "../../structured/mcp-elicitation";
 import { agentError } from "../../structured/agent-error";
 import { firstLine } from "../../structured/tool-display";
 import {
@@ -769,17 +769,8 @@ export class CodexDriver extends ChatSession {
     if (plan.mode === "confirm") {
       return this.handleApproval(p, rpcId, {
         title: plan.message || `Allow the ${String(p?.serverName ?? "MCP")} server to continue?`,
-        options: [
-          { optionId: "ok", label: "Allow", kind: "allow_once" },
-          ...(plan.persist.includes("session") ? [{ optionId: "session", label: "Allow for session", kind: "allow_always" as const }] : []),
-          ...(plan.persist.includes("always") ? [{ optionId: "always", label: "Always allow", kind: "allow_always" as const }] : []),
-          { optionId: "no", label: "Deny", kind: "reject" },
-        ],
-        // The scope rides back in _meta.persist, where codex and the browser
-        // plugin both read it. null = retracted -> cancel.
-        reply: (o) => o === null ? { action: "cancel" }
-          : o === "no" ? { action: "decline" }
-          : { action: "accept", content: {}, ...(o === "session" || o === "always" ? { _meta: { persist: o } } : {}) },
+        options: confirmOptions(plan.persist),
+        reply: confirmReply,
       });
     }
     return new Promise((resolve) => {
@@ -814,9 +805,6 @@ export class CodexDriver extends ChatSession {
         return;
       }
       const content: Record<string, unknown> = {};
-      // planElicitation never yields an empty form (a field-less one is a
-      // confirm), so this is a defensive cancel, not a silent auto-accept.
-      if (plan.questions.length === 0) return resolve({ action: "cancel" });
       this.collectAnswers(rpcId, plan.questions, {
         question: (fq) => ({ req: questionRequest(fq) }),
         onAnswer: (fq, v) => { content[fq.name] = fq.coerce(v); },
