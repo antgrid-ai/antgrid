@@ -34,6 +34,7 @@ import { renderLeadUser } from "../templates";
 import { buildLeadTaskDetail, firstWords } from "../wire";
 import type { LeadCtx } from "../service";
 import { checkGoal, refreshFreshness } from "./proof";
+import { withdrawStoppedWorkerQuestions } from "./questions";
 
 export type Actor = "lead" | "user";
 export type Result = Record<string, unknown>;
@@ -768,7 +769,14 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
 }
 
 /** Stops sessions the bridge itself decided to stop, so their exit raises nothing. */
-export async function stopWorkerSessions(ctx: LeadCtx, ids: readonly string[]): Promise<void> {
+export async function stopWorkerSessions(
+  ctx: LeadCtx,
+  ids: readonly string[],
+  why = "the agent was stopped",
+): Promise<void> {
+  // Before the stop, so the history names who stopped it rather than the bare
+  // stop the session manager reports afterwards.
+  for (const id of ids) await withdrawStoppedWorkerQuestions(ctx, id, why);
   for (const id of ids) ctx.bridgeStopped.add(id);
   await Promise.all(
     ids.map(async (id) => {
@@ -779,11 +787,6 @@ export async function stopWorkerSessions(ctx: LeadCtx, ids: readonly string[]): 
       }
     }),
   );
-  // A stopped agent can no longer take an answer, and the user or the Lead
-  // caused the stop, so the card goes quietly.
-  const asked = (n: LeadNeedsYou): boolean => n.kind === "worker_question" && n.workerId !== undefined && ids.includes(n.workerId);
-  // Every write notifies the app, so a stop with no open question writes nothing.
-  if (openNeedsYou(ctx.read(), asked)) await ctx.mutate((d) => resolveNeedsYou(d, ctx.now(), asked));
 }
 
 // ---------------------------------------------------------------------------

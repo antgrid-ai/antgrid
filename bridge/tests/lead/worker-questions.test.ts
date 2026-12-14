@@ -5,6 +5,8 @@ import { buildLeadStateWire } from "../../src/lead/wire";
 import type { LeadCtx } from "../../src/lead/service";
 import type { LeadNeedsYou, WorkerQuestionInfo } from "../../src/lead/contracts";
 import { LeadService } from "../../src/lead/service";
+import { LeadPushPlanner } from "../../src/lead/push";
+import type { ComposedPush } from "../../src/push/compose";
 import { LOCAL, makeRig, restartedService, stopEverything, until, working, type Rig } from "./support";
 
 let rig: Rig;
@@ -289,4 +291,120 @@ test("oversized questions store without making the next load unreadable", async 
   const again = restartedService(rig, {}, extras);
   expect((again.svc as unknown as { store: { unreadable: unknown } }).store.unreadable).toBeNull();
   expect(again.svc.state().needsYou.some((n) => n.kind === "worker_question")).toBe(true);
+});
+
+test("a worker the user has stepped into still raises a question card and a push", async () => {
+  rigWithAnswers();
+  const { workerId, taskId } = await working(rig);
+  const sent: ComposedPush[] = [];
+  const planner = new LeadPushPlanner({ api: rig.svc, projectLabel: () => "p", send: (c) => sent.push(c) });
+  planner.seed();
+  try {
+    await rig.svc.request({ kind: "step_in", sessionId: workerId } as never, LOCAL);
+    expect(rig.svc.state().workers[0]!.inControl).toBeDefined();
+    const ny = await ask(workerId);
+    expect(ny).toMatchObject({ kind: "worker_question", taskId, workerId });
+    await until(() => sent.length > 0, "the push");
+    expect(sent[0]).toMatchObject({ leadEvent: "needs_you" });
+  } finally {
+    planner.dispose();
+  }
+});
+
+test("what the agents retract while Antgrid shuts down is withdrawn by the next start, not as the agent's choice", async () => {
+  rigWithAnswers();
+  const { workerId, taskId } = await working(rig);
+  await ask(workerId);
+  rig.svc.beginShutdown();
+  rig.svc.onWorkerQuestionRetracted(workerId, "q1");
+  rig.svc.onWorkerQuestion(workerId, { questionId: "q2", kind: "text", prompt: "Asked during shutdown?" });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(openRows(rig).map((n) => n.question!.questionId)).toEqual(["q1"]);
+  expect(history(rig)).not.toContain("The agent withdrew its question.");
+
+  stopEverything(rig);
+  const again = restartedService(rig, {}, extras);
+  await again.svc.start();
+  const texts = again.svc.state().tasks.find((t) => t.id === taskId)!.history.map((h) => h.text);
+  expect(texts).toContain("Withdrawn: Antgrid restarted.");
+  expect(texts).not.toContain("The agent withdrew its question.");
+  expect(again.injected.map((l) => l.text).join("\n")).toContain('a question from the agent on task "Fix bug 1"');
+});
+
+test("a worker stopped on purpose has its open question withdrawn, the user sees why and the Lead is told", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  await ask(workerId);
+  rig.svc.onWorkerStopped(workerId);
+  await until(() => openRows(rig).length === 0, "the card to go");
+  expect(history(rig)).toContain("question_withdrawn: Withdrawn: the agent was stopped.");
+  await until(() => events(rig).includes("so Antgrid withdrew its open question"), "the Lead event");
+});
+
+test("the Lead stopping a worker withdraws its question with that reason", async () => {
+  rigWithAnswers();
+  const { id, workerId } = await working(rig);
+  await ask(workerId);
+  const r = await rig.call(id, "stop_worker", { workerId });
+  expect(r.ok).toBe(true);
+  expect(openRows(rig)).toHaveLength(0);
+  expect(history(rig)).toContain("question_withdrawn: Withdrawn: the Lead stopped this agent.");
+  // The stop the session manager reports afterwards finds nothing left to withdraw.
+  rig.svc.onWorkerStopped(workerId);
+  await new Promise((r) => setTimeout(r, 50));
+  expect(history(rig).split("question_withdrawn").length - 1).toBe(1);
+});
+
+/** Run ids as the session manager hands them out: one per start of the worker's driver. */
+function liveRuns(workerId: string) {
+  const live = { current: "run-a" };
+  const fallback = rig.sessions.isLiveRun;
+  rig.sessions.isLiveRun = (id, runId) => (id === workerId ? runId === live.current : fallback(id, runId));
+  return live;
+}
+
+test("a restarted agent reusing a question id gets its own card, and the stale card cannot answer it", async () => {
+  const answers = rigWithAnswers();
+  const { workerId } = await working(rig);
+  const live = liveRuns(workerId);
+  const stale = await ask(workerId, { questionId: "q-0", prompt: "Old question?", runId: "run-a" });
+  await until(() => reports(rig).length === 1, "the first question report");
+
+  live.current = "run-b";
+  rig.svc.onWorkerQuestion(workerId, { questionId: "q-0", kind: "text", prompt: "New question?", runId: "run-b" });
+  await until(() => openRows(rig).some((n) => n.question!.prompt === "New question?"), "the new card");
+  await until(() => reports(rig).length === 2, "the new question report");
+  expect(openRows(rig).map((n) => n.question!.prompt)).toEqual(["New question?"]);
+  expect(history(rig)).toContain("Withdrawn: the agent was restarted.");
+
+  expect(await code(answer(stale, { text: "meant for the old one" }))).toBe("ALREADY_ANSWERED");
+  expect(answers).toEqual([]);
+  await answer(openRows(rig)[0]!, { text: "for the new one" });
+  expect(answers).toEqual([[workerId, "q-0", "for the new one"]]);
+});
+
+test("a card from an earlier run of the agent is withdrawn when answered, and the answer goes nowhere", async () => {
+  const answers = rigWithAnswers();
+  const { workerId } = await working(rig);
+  const live = liveRuns(workerId);
+  const stale = await ask(workerId, { questionId: "q-0", runId: "run-a" });
+  live.current = "run-b";
+  const refused = await answer(stale, { text: "too late" }).then(() => undefined, (err: { code?: string; detail?: { state?: string } }) => err);
+  expect(refused?.code).toBe("ALREADY_ANSWERED");
+  expect(refused?.detail?.state).toBe("withdrawn");
+  expect(answers).toEqual([]);
+  expect(openRows(rig)).toHaveLength(0);
+  expect(history(rig)).toContain("Withdrawn: the agent was restarted.");
+  expect(history(rig)).not.toContain("Answered on the card");
+});
+
+test("the same question from the same run still raises one card", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  liveRuns(workerId);
+  await ask(workerId, { runId: "run-a" });
+  rig.svc.onWorkerQuestion(workerId, { questionId: "q1", kind: "text", prompt: "Which database?", runId: "run-a" });
+  await new Promise((r) => setTimeout(r, 50));
+  expect(rig.svc.state().needsYou.filter((n) => n.kind === "worker_question")).toHaveLength(1);
+  expect(reports(rig)).toHaveLength(1);
 });

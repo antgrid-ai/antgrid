@@ -63,6 +63,7 @@ import {
   onWorkerQuestion,
   onWorkerQuestionAnsweredInSession,
   onWorkerQuestionRetracted,
+  withdrawStoppedWorkerQuestions,
 } from "./commands/questions";
 import {
   addGoalAction,
@@ -100,6 +101,7 @@ import {
   onLeadExited,
   onUserPromptToWorker,
   onWorkerExited,
+  noteWorkerTurnEnding,
   onWorkerTurnEnd,
   openLead,
   pauseLead,
@@ -110,6 +112,7 @@ import {
   setConcurrency,
   stepIn,
   stopAll,
+  WORKER_FAILED_AFTER,
 } from "./commands/workers";
 import { recoverOperations, startFinalCheck } from "./commands/proof";
 import { LEAD_TOOLS, unknownTool } from "./tools";
@@ -210,6 +213,10 @@ export interface LeadCtx {
   readonly promptOptions: Map<string, WorkerPermissionInfo["options"]>;
   /** `${sessionId}\0${questionId}` of a question answered in the agent's own session whose card is not yet resolved; it makes a card answer arriving meanwhile lose. */
   readonly answeredInSession: Set<string>;
+  /** The driver run each open question row was asked in, by row id. Drivers number their questions from zero again on every start, so the ids alone cannot tell a new question from a stale card. */
+  readonly questionRuns: Map<string, string>;
+  /** Per worker, the `at` of each failed turn end that could raise the failed-agent card and is not yet decided. */
+  readonly failingTurnEnds: Map<string, number[]>;
   readonly noProofSeen: Map<string, string>;
   readonly stallGoalCount: Map<string, number>;
   read(): LeadStoreState;
@@ -330,6 +337,8 @@ export class LeadService implements LeadServiceHost {
       bridgeStopped: new Set(),
       promptOptions: new Map(),
       answeredInSession: new Set(),
+      questionRuns: new Map(),
+      failingTurnEnds: new Map(),
       noProofSeen: new Map(),
       stallGoalCount: new Map(),
       read: () => this.store.state(),
@@ -408,6 +417,10 @@ export class LeadService implements LeadServiceHost {
     if (!task || task.state !== "working" || task.hold) return false;
     // Lines queued before a second failure wait here; the retry answer drains them.
     if (openNeedsYou(state, (n) => n.kind === "worker_failed" && n.workerId === id)) return false;
+    // The turn end is delivered as work status before its card can be decided
+    // (that waits on git), so a failure that would reach the card holds lines already.
+    const undecided = this.ctx.failingTurnEnds.get(id)?.length ?? 0;
+    if (undecided > 0 && (worker.failedTurns?.count ?? 0) + undecided >= WORKER_FAILED_AFTER) return false;
     return worker.inControl === undefined;
   }
 
@@ -589,6 +602,11 @@ export class LeadService implements LeadServiceHost {
 
   // -- worker and lead events ---------------------------------------------
 
+  onWorkerTurnEnding(sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
+    if (this.store.unreadable || this.shutdown) return;
+    noteWorkerTurnEnding(this.ctx, sessionId, info);
+  }
+
   onWorkerTurnEnd(sessionId: string, info: WorkerTurnEndInfo): void {
     onWorkerTurnEnd(this.ctx, sessionId, info);
   }
@@ -622,14 +640,24 @@ export class LeadService implements LeadServiceHost {
     onWorkerRequestRetracted(this.ctx, sessionId, permissionId);
   }
 
+  // Shutdown disposes every driver, and each retracts its open questions as it
+  // goes; those are not the agent's choice, and the next start withdraws them
+  // itself with the real reason.
   onWorkerQuestion(sessionId: string, info: WorkerQuestionInfo): void {
-    if (this.store.unreadable) return;
+    if (this.store.unreadable || this.shutdown) return;
     onWorkerQuestion(this.ctx, sessionId, info);
   }
 
   onWorkerQuestionRetracted(sessionId: string, questionId: string): void {
-    if (this.store.unreadable) return;
+    if (this.store.unreadable || this.shutdown) return;
     onWorkerQuestionRetracted(this.ctx, sessionId, questionId);
+  }
+
+  onWorkerStopped(sessionId: string): void {
+    if (this.store.unreadable || this.shutdown) return;
+    void withdrawStoppedWorkerQuestions(this.ctx, sessionId, "the agent was stopped").catch((err) =>
+      this.deps.reportError(err, "lead:onWorkerStopped"),
+    );
   }
 
   onWorkerQuestionAnsweredInSession(sessionId: string, questionId: string, answer: string | string[]): void {

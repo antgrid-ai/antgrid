@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,6 +39,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   List<String>? _branches;
   bool _branchesLoading = false;
   bool _branchesFailed = false;
+  int _basePicks = 0;
 
   @override
   void didUpdateWidget(LeadConfirmCard old) {
@@ -158,33 +160,36 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   Widget _basePicker(BuildContext context, LeadTaskDetailModel draft) {
     final current = draft.base?.branch;
     final branches = _branches ?? const <String>[];
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () =>
-            setState(() => _pickingBase = false),
-      },
-      child: CarbonDropdown<String>(
-        semanticLabel: widget.task.reportOnly
-            ? kLeadWorksFromLabel
-            : kLeadMergesIntoLabel,
-        value: current,
-        options: [
-          if (current != null && !branches.contains(current))
-            CarbonOption(value: current, label: current),
-          for (final b in branches) CarbonOption(value: b, label: b),
-        ],
-        loading: _branchesLoading,
-        listErrorText: _branchesFailed ? kLeadBranchesUnavailable : null,
-        emptyText: kLeadNoBranches,
-        autofocus: true,
-        onChanged: _busy
-            ? null
-            : (b) => unawaited(() async {
-                final ok = await _run(
-                  (a) => a.editDraft(widget.task.id, base: b),
-                );
-                if (ok && mounted) setState(() => _pickingBase = false);
-              }()),
+    void close() => setState(() => _pickingBase = false);
+    return _PickerDismissal(
+      picks: () => _basePicks,
+      onDismiss: close,
+      child: CallbackShortcuts(
+        bindings: {const SingleActivator(LogicalKeyboardKey.escape): close},
+        child: CarbonDropdown<String>(
+          semanticLabel: widget.task.reportOnly
+              ? kLeadWorksFromLabel
+              : kLeadMergesIntoLabel,
+          value: current,
+          options: [
+            if (current != null && !branches.contains(current))
+              CarbonOption(value: current, label: current),
+            for (final b in branches) CarbonOption(value: b, label: b),
+          ],
+          loading: _branchesLoading,
+          listErrorText: _branchesFailed ? kLeadBranchesUnavailable : null,
+          emptyText: kLeadNoBranches,
+          autofocus: true,
+          onChanged: _busy
+              ? null
+              : (b) => unawaited(() async {
+                  _basePicks++;
+                  final ok = await _run(
+                    (a) => a.editDraft(widget.task.id, base: b),
+                  );
+                  if (ok && mounted) setState(() => _pickingBase = false);
+                }()),
+        ),
       ),
     );
   }
@@ -561,6 +566,86 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
       ),
     );
   }
+}
+
+/// Closes the base picker on a tap outside both its field and its open list,
+/// and after a tap on the list that picked nothing new.
+///
+/// The dropdown reports only a changed value, so re-picking the current branch
+/// closes its list silently; and a tap outside closes only the list. Without
+/// this, either leaves a touch user on a bare field that only Escape removes.
+class _PickerDismissal extends StatefulWidget {
+  const _PickerDismissal({
+    required this.picks,
+    required this.onDismiss,
+    required this.child,
+  });
+
+  /// How many changes the dropdown has reported, so a list tap that started
+  /// an edit is told apart from one that did not.
+  final ValueGetter<int> picks;
+  final VoidCallback onDismiss;
+  final Widget child;
+
+  @override
+  State<_PickerDismissal> createState() => _PickerDismissalState();
+}
+
+class _PickerDismissalState extends State<_PickerDismissal> {
+  /// The tap-region groups inside the picker. The dropdown's list lives in
+  /// the overlay, outside this widget's region, but shares a group with the
+  /// field, which is how a tap on it is recognised as part of the picker.
+  Set<Object> _groups() {
+    final groups = <Object>{};
+    void visit(RenderObject o) {
+      if (o is RenderTapRegion && o.groupId != null) groups.add(o.groupId!);
+      o.visitChildren(visit);
+    }
+
+    final root = context.findRenderObject();
+    if (root != null) visit(root);
+    return groups;
+  }
+
+  static bool _onList(Offset position, int viewId, Set<Object> groups) {
+    if (groups.isEmpty) return false;
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, position, viewId);
+    return result.path.any((e) {
+      final target = e.target;
+      return target is RenderTapRegion && groups.contains(target.groupId);
+    });
+  }
+
+  void _tapOutside(PointerDownEvent down) {
+    final groups = _groups();
+    if (!_onList(down.position, down.viewId, groups)) {
+      widget.onDismiss();
+      return;
+    }
+    // A row commits on release, so whether this tap picked anything is known
+    // only once the list has had a frame to close.
+    final picks = widget.picks();
+    final router = WidgetsBinding.instance.pointerRouter;
+    void route(PointerEvent e) {
+      if (e is! PointerUpEvent && e is! PointerCancelEvent) return;
+      router.removeRoute(e.pointer, route);
+      if (e is PointerCancelEvent) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.picks() != picks) return;
+        // The press point, not the release: a scroll that ends off the list
+        // leaves the list open under where it started.
+        if (!_onList(down.position, down.viewId, groups)) widget.onDismiss();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+
+    router.addRoute(down.pointer, route);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      TapRegion(onTapOutside: _tapOutside, child: widget.child);
 }
 
 /// A one-line text field that submits on Enter and gives up on Escape or when

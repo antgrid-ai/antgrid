@@ -4708,6 +4708,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           if (!lead.isLeadOwned(msg.sessionId)) return;
           const sessionId = msg.sessionId;
           const info = { stopReason: msg.stopReason, ...(msg.error ? { error: msg.error } : {}), at: Date.now() };
+          // Now, before the frame is forwarded: forwarding it can release the outbox.
+          lead.onWorkerTurnEnding(sessionId, info);
           // The report is read after the turn closes, so the service is told once it has the text.
           void (async () => {
             let reportTail = "";
@@ -4747,8 +4749,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           });
           return;
         }
-        case "agent:question":
+        case "agent:question": {
           if (!lead.isLeadOwned(msg.sessionId)) return;
+          const runId = sessions?.hookRunId(msg.sessionId);
           lead.onWorkerQuestion(msg.sessionId, {
             questionId: msg.questionId,
             ...(msg.itemId !== undefined ? { itemId: msg.itemId } : {}),
@@ -4756,8 +4759,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             prompt: msg.prompt,
             ...(msg.isSecret !== undefined ? { isSecret: msg.isSecret } : {}),
             ...(msg.options ? { options: msg.options } : {}),
+            ...(runId !== undefined ? { runId } : {}),
           });
           return;
+        }
         case "agent:request-retracted":
           if (!lead.isLeadOwned(msg.sessionId)) return;
           if (msg.permissionId) {
@@ -5054,7 +5059,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         for (const [id, running] of next) if (running) expectedStops.delete(id);
         for (const id of stopped) {
           // A restart or mode swap stops the old run on purpose.
-          if (expectedStops.delete(id) || sessions.isFlipping(id)) continue;
+          if (expectedStops.delete(id) || sessions.isFlipping(id)) {
+            // The driver is disposed with its retractions muted, so whatever it
+            // still asked would otherwise wait on a card nothing can answer.
+            if (lead.isLeadOwned(id)) lead.onWorkerStopped(id);
+            continue;
+          }
           const exitCode = chatExits.get(id)?.exitCode ?? null;
           if (lead.isLeadOwned(id)) lead.onWorkerExited(id, { exitCode });
           else if (lead.isCurrentLeadRow(id)) lead.onLeadExited({ exitCode });

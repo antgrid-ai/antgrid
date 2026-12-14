@@ -1089,6 +1089,8 @@ export interface WorkerQuestionInfo {
   prompt: string;
   isSecret?: boolean;
   options?: { id: string; label: string; description?: string }[];
+  /** The worker's driver run that asked, when the session manager knows it. */
+  runId?: string;
 }
 export interface WorkerPermissionInfo {
   permissionId: string;
@@ -1137,6 +1139,8 @@ export interface LeadServiceApi {
   request(action: LeadAction, client: LeadClientInfo): Promise<Record<string, unknown>>;
   tool(caller: { terminalId?: string; secret?: string }, name: unknown, rawArgs: unknown): Promise<LeadToolResult>;
   mintToolSecret(leadSessionId: string, runId: string): string;
+  /** Called synchronously before the turn end is forwarded, ahead of {@link onWorkerTurnEnd}. */
+  onWorkerTurnEnding(sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void;
   onWorkerTurnEnd(sessionId: string, info: WorkerTurnEndInfo): void;
   onWorkerItem(sessionId: string, at: number): void;
   onWorkerPermissionRequest(sessionId: string, req: WorkerPermissionInfo): "auto_allowed" | "held";
@@ -1145,6 +1149,8 @@ export interface LeadServiceApi {
   onWorkerQuestionRetracted(sessionId: string, questionId: string): void;
   onWorkerQuestionAnsweredInSession(sessionId: string, questionId: string, answer: string | string[]): void;
   onWorkerExited(sessionId: string, info: { exitCode: number | null; during?: string }): void;
+  /** A worker's driver was stopped on purpose: by a person, the Lead, the bridge or a restart. */
+  onWorkerStopped(sessionId: string): void;
   onLeadExited(info: { exitCode: number | null }): void;
   onUserPromptToWorker(sessionId: string, text: string): void;
   isLeadOwned(sessionId: string): boolean;

@@ -12,12 +12,13 @@ import {
   QUESTION_OPTION_ID_MAX,
   QUESTION_PROMPT_MAX,
   type LeadNeedsYou,
+  type LeadStoreState,
   type LeadWorkerQuestion,
   type WorkerQuestionInfo,
 } from "../contracts";
 import type { LeadCtx } from "../service";
 import { renderWorkerQuestion, renderWorkerQuestionAnswered } from "../templates";
-import { hist, isFinished, raiseNeedsYou, resolveNeedsYou, type Result } from "./tasks";
+import { hist, isFinished, openNeedsYou, raiseNeedsYou, resolveNeedsYou, type Result } from "./tasks";
 
 const HISTORY_TEXT_MAX = 200;
 
@@ -25,18 +26,57 @@ const answerKey = (sessionId: string, questionId: string): string => `${sessionI
 
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 
+const isOpenQuestionOf = (n: LeadNeedsYou, sessionId: string): boolean =>
+  n.resolvedAt === undefined && n.kind === "worker_question" && n.workerId === sessionId;
+
+/** A row whose recorded run is no longer the worker's live run asks a driver that is gone. */
+function askedByLiveRun(ctx: LeadCtx, n: LeadNeedsYou): boolean {
+  const run = ctx.questionRuns.get(n.id);
+  return run === undefined || (n.workerId !== undefined && ctx.deps.sessions.isLiveRun(n.workerId, run));
+}
+
+/** The open card for a question of the worker's live run; a stale card with the same id never matches. */
 const openQuestionRow = (
+  ctx: LeadCtx,
   state: { needsYou: LeadNeedsYou[] },
   sessionId: string,
   questionId: string,
 ): LeadNeedsYou | undefined =>
   state.needsYou.find(
-    (n) =>
-      n.resolvedAt === undefined &&
-      n.kind === "worker_question" &&
-      n.workerId === sessionId &&
-      n.question?.questionId === questionId,
+    (n) => isOpenQuestionOf(n, sessionId) && n.question?.questionId === questionId && askedByLiveRun(ctx, n),
   );
+
+/** Inside a mutate: closes every open question card of the worker, with the
+ *  reason in each task's history. Returns the titles of the tasks it touched. */
+export function withdrawWorkerQuestionRows(
+  ctx: LeadCtx,
+  d: LeadStoreState,
+  at: number,
+  sessionId: string,
+  why: string,
+): string[] {
+  const titles: string[] = [];
+  for (const n of d.needsYou) {
+    if (!isOpenQuestionOf(n, sessionId)) continue;
+    n.resolvedAt = at;
+    ctx.questionRuns.delete(n.id);
+    const t = n.taskId ? d.tasks.find((x) => x.id === n.taskId) : undefined;
+    if (t && !titles.includes(t.title)) {
+      hist(t, at, "question_withdrawn", `Withdrawn: ${why}.`);
+      titles.push(t.title);
+    }
+  }
+  return titles;
+}
+
+/** A worker's driver ended, so nothing is left to take an answer: its cards go,
+ *  the user sees why in the history, and the Lead is told. */
+export async function withdrawStoppedWorkerQuestions(ctx: LeadCtx, sessionId: string, why: string): Promise<void> {
+  // Every write notifies the app, so a stop with no open question writes nothing.
+  if (!openNeedsYou(ctx.read(), (n) => isOpenQuestionOf(n, sessionId))) return;
+  const titles = await ctx.mutate((d) => withdrawWorkerQuestionRows(ctx, d, ctx.now(), sessionId, why));
+  for (const t of titles) ctx.event("worker_question_closed", { t });
+}
 
 /** Clipped here and never on parse: a store that fails its parse is unreadable. */
 function storedQuestion(info: WorkerQuestionInfo): LeadWorkerQuestion {
@@ -76,17 +116,27 @@ export function onWorkerQuestion(ctx: LeadCtx, sessionId: string, info: WorkerQu
   const question = storedQuestion(info);
   void ctx
     .mutate((d) => {
-      if (openQuestionRow(d, sessionId, question.questionId)) return false;
+      const sameId = d.needsYou.filter((n) => isOpenQuestionOf(n, sessionId) && n.question?.questionId === question.questionId);
+      if (sameId.some((n) => ctx.questionRuns.get(n.id) === info.runId)) return false;
       const t = d.tasks.find((x) => x.id === task.id);
       if (!t || isFinished(t)) return false;
       const at = ctx.now();
-      raiseNeedsYou(d, at, {
+      // The same id from a later run is a new question; the card left from the earlier run can no longer be answered.
+      if (sameId.length > 0) {
+        for (const n of sameId) {
+          n.resolvedAt = at;
+          ctx.questionRuns.delete(n.id);
+        }
+        hist(t, at, "question_withdrawn", "Withdrawn: the agent was restarted.");
+      }
+      const row = raiseNeedsYou(d, at, {
         taskId: t.id,
         ...(worker.goalIds[0] ? { goalId: worker.goalIds[0] } : {}),
         kind: "worker_question",
         workerId: sessionId,
         question,
       });
+      if (info.runId !== undefined) ctx.questionRuns.set(row.id, info.runId);
       hist(t, at, "question_asked", `Agent asked: ${oneLine(question.prompt)}`.slice(0, HISTORY_TEXT_MAX));
       return true;
     })
@@ -118,10 +168,11 @@ export function onWorkerQuestionAnsweredInSession(
   void ctx
     .mutate((d) => {
       try {
-        const row = openQuestionRow(d, sessionId, questionId);
+        const row = openQuestionRow(ctx, d, sessionId, questionId);
         if (!row?.question) return undefined;
         const at = ctx.now();
         row.resolvedAt = at;
+        ctx.questionRuns.delete(row.id);
         const t = row.taskId ? d.tasks.find((x) => x.id === row.taskId) : undefined;
         const shown = describeAnswer(row.question, answer);
         if (t) {
@@ -160,10 +211,11 @@ export function onWorkerQuestionRetracted(ctx: LeadCtx, sessionId: string, quest
   void ctx
     .mutate((d) => {
       // Already resolved by the card, the session, a cancel or a close: nothing to withdraw.
-      const row = openQuestionRow(d, sessionId, questionId);
+      const row = openQuestionRow(ctx, d, sessionId, questionId);
       if (!row) return undefined;
       const at = ctx.now();
       row.resolvedAt = at;
+      ctx.questionRuns.delete(row.id);
       const t = row.taskId ? d.tasks.find((x) => x.id === row.taskId) : undefined;
       if (t) hist(t, at, "question_withdrawn", "The agent withdrew its question.");
       return t?.title;
@@ -227,6 +279,14 @@ export async function answerWorkerQuestion(
     const at = ctx.now();
     resolveNeedsYou(d, at, (n) => n.id === ny.id);
     const t = row.taskId ? d.tasks.find((x) => x.id === row.taskId) : undefined;
+    // The agent was restarted since it asked, and a new run may already ask
+    // something else under the same id; the answer must not reach that one.
+    if (!askedByLiveRun(ctx, row)) {
+      ctx.questionRuns.delete(row.id);
+      if (t) hist(t, at, "question_withdrawn", "Withdrawn: the agent was restarted.");
+      return undefined;
+    }
+    ctx.questionRuns.delete(row.id);
     if (t) {
       hist(
         t,
@@ -237,6 +297,7 @@ export async function answerWorkerQuestion(
     }
     return { taskTitle: t?.title ?? "" };
   });
+  if (!done) throw new LeadRefusal("ALREADY_ANSWERED", "The agent no longer waits for this answer.", { state: "withdrawn" });
 
   ctx.deps.answerQuestion(workerId, q.questionId, value);
   ctx.queueLead(

@@ -31,6 +31,7 @@ import { taskAuthorization } from "../task-authorization";
 import { renderLeadReport, renderWorkerPreamble } from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
 import { refreshFreshness } from "./proof";
+import { withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
 import {
   assignSlots,
   cleanupCopies,
@@ -51,8 +52,15 @@ import {
   type Result,
 } from "./tasks";
 
-/** Drops the failure count and closes the card that count raised, so a retry,
- *  a stop or an exit leaves nothing asking about an agent that is no longer failing. */
+/** Failed turns in a row (sign-in or unknown) that raise the failed-agent card. */
+export const WORKER_FAILED_AFTER = 2;
+
+const WORKER_FAILED_MESSAGE =
+  "This agent failed twice and the user was asked. Wait until Antgrid says it can try again, or start another agent for the task.";
+
+/** Drops the failure count and closes the card that count raised. Only the
+ *  user's answer, a finished turn, an exit or the task ending may call it: the
+ *  Lead stopping the agent must not, or it could restart it past the card. */
 export function clearWorkerFailed(d: LeadStoreState, at: number, sessionId: string): void {
   const row = d.workers.find((x) => x.sessionId === sessionId);
   if (row) delete row.failedTurns;
@@ -303,6 +311,12 @@ async function putAway(ctx: LeadCtx, sessionId: string): Promise<void> {
   try { ctx.deps.sessions.archive(sessionId); } catch { /* row may be gone */ }
 }
 
+function assertNotFailed(ctx: LeadCtx, workerId: string): void {
+  if (openNeedsYou(ctx.read(), (n) => n.kind === "worker_failed" && n.workerId === workerId)) {
+    throw new LeadRefusal("WORKER_FAILED", WORKER_FAILED_MESSAGE);
+  }
+}
+
 /** The refusals every delivery shares: a task that is not running, held, busy or waiting on a new plan. */
 function assertCanSend(ctx: LeadCtx, task: LeadTask, what: "start" | "send"): void {
   notBusy(task);
@@ -317,12 +331,7 @@ export async function sendToWorker(ctx: LeadCtx, actor: Actor, input: { workerId
   const w = liveWorker(ctx, input.workerId);
   if (w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly. Do not message it.");
   const task = findTask(ctx.read(), w.taskId);
-  if (openNeedsYou(ctx.read(), (n) => n.kind === "worker_failed" && n.workerId === w.sessionId)) {
-    throw new LeadRefusal(
-      "WORKER_FAILED",
-      "This agent failed twice and the user was asked. Wait until Antgrid says it can try again, or start another agent for the task.",
-    );
-  }
+  assertNotFailed(ctx, w.sessionId);
   assertCanSend(ctx, task, "send");
   const outcome = await sendThroughGate(ctx, task.id, w.sessionId, input.text);
   if (outcome.status === "refused") throw gateRefusal(outcome);
@@ -341,10 +350,9 @@ export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: 
       row.wantRunning = false;
       row.stoppedAt = ctx.now();
     }
-    clearWorkerFailed(d, ctx.now(), w.sessionId);
     if (t) hist(t, ctx.now(), "worker_stopped", `Agent stopped: ${w.name}`.slice(0, 200));
   });
-  await stopWorkerSessions(ctx, [w.sessionId]);
+  await stopWorkerSessions(ctx, [w.sessionId], "the Lead stopped this agent");
   return { stopped: true };
 }
 
@@ -352,6 +360,7 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
   const w = liveWorker(ctx, input.workerId);
   if (ctx.deps.sessions.isRunning(w.sessionId)) throw new LeadRefusal("WORKER_RUNNING", "That agent is still running.");
   if (actor === "lead" && w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly.");
+  if (actor === "lead") assertNotFailed(ctx, w.sessionId);
   const task = findTask(ctx.read(), w.taskId);
   notBusy(task);
   if (actor === "lead" ? task.state !== "working" : isFinished(task)) {
@@ -525,9 +534,37 @@ export function onUserPromptToWorker(ctx: LeadCtx, sessionId: string): void {
 // Worker events
 // ---------------------------------------------------------------------------
 
+/** Runs before the turn end is forwarded: forwarding it as work status can
+ *  drain the outbox before {@link workerTurnEnd} has decided on the card. */
+export function noteWorkerTurnEnding(ctx: LeadCtx, sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
+  if (!escalatesToUser(turnOutcome({ ...info, reportTail: "" }))) return;
+  if (!ctx.read().workers.some((w) => w.sessionId === sessionId && !w.gone)) return;
+  const pending = ctx.failingTurnEnds.get(sessionId) ?? [];
+  pending.push(info.at);
+  ctx.failingTurnEnds.set(sessionId, pending);
+}
+
+/** True when the turn end had been noted as undecided. */
+function settleTurnEnding(ctx: LeadCtx, sessionId: string, at: number): boolean {
+  const pending = ctx.failingTurnEnds.get(sessionId);
+  const i = pending?.indexOf(at) ?? -1;
+  if (!pending || i < 0) return false;
+  pending.splice(i, 1);
+  if (pending.length === 0) ctx.failingTurnEnds.delete(sessionId);
+  return true;
+}
+
 export function onWorkerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEndInfo): void {
-  if (ctx.shuttingDown()) return;
-  void workerTurnEnd(ctx, sessionId, info).catch((err) => ctx.deps.reportError(err, "lead:onWorkerTurnEnd"));
+  if (ctx.shuttingDown()) {
+    settleTurnEnding(ctx, sessionId, info.at);
+    return;
+  }
+  void workerTurnEnd(ctx, sessionId, info)
+    .catch((err) => ctx.deps.reportError(err, "lead:onWorkerTurnEnd"))
+    .finally(() => {
+      // Lines held only for this decision go now; an open card still holds them in canDeliver.
+      if (settleTurnEnding(ctx, sessionId, info.at)) ctx.outbox.drain(sessionId);
+    });
 }
 
 async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEndInfo): Promise<void> {
@@ -591,7 +628,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
         at,
         ...(excerpt ? { message: excerpt } : {}),
       };
-      if (w.failedTurns.count >= 2 && !openNeedsYou(d, (n) => n.kind === "worker_failed" && n.workerId === sessionId)) {
+      if (w.failedTurns.count >= WORKER_FAILED_AFTER && !openNeedsYou(d, (n) => n.kind === "worker_failed" && n.workerId === sessionId)) {
         hist(t, at, "worker_failed", `Agent failed twice: ${w.name}`);
         raiseNeedsYou(d, at, {
           taskId: t.id,
@@ -660,11 +697,16 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
 
 export function onWorkerExited(ctx: LeadCtx, sessionId: string, info: { exitCode: number | null; during?: string }): void {
   if (ctx.shuttingDown()) return;
-  if (ctx.bridgeStopped.delete(sessionId)) return;
   const state = ctx.read();
   const w = state.workers.find((x) => x.sessionId === sessionId);
   const task = w ? state.tasks.find((t) => t.id === w.taskId) : undefined;
-  if (!w || !task || !w.wantRunning) return;
+  if (ctx.bridgeStopped.delete(sessionId) || !w || !task || !w.wantRunning) {
+    // Not an exit to report, yet a question it left open can no longer be answered.
+    void withdrawStoppedWorkerQuestions(ctx, sessionId, "the agent stopped").catch((err) =>
+      ctx.deps.reportError(err, "lead:onWorkerExited"),
+    );
+    return;
+  }
   void ctx
     .mutate((d) => {
       const row = d.workers.find((x) => x.sessionId === sessionId);
@@ -673,11 +715,7 @@ export function onWorkerExited(ctx: LeadCtx, sessionId: string, info: { exitCode
       const at = ctx.now();
       row.wantRunning = false;
       row.stoppedAt = at;
-      const open = d.needsYou.filter((n) => n.resolvedAt === undefined && n.kind === "worker_question" && n.workerId === sessionId);
-      if (open.length > 0) {
-        resolveNeedsYou(d, at, (n) => n.kind === "worker_question" && n.workerId === sessionId);
-        hist(t, at, "question_withdrawn", "Withdrawn: the agent stopped.");
-      }
+      withdrawWorkerQuestionRows(ctx, d, at, sessionId, "the agent stopped");
       clearWorkerFailed(d, at, sessionId);
       if (isFinished(t)) return;
       hist(t, at, "worker_exited", `Agent stopped unexpectedly: ${row.name}`.slice(0, 200));

@@ -105,7 +105,7 @@ abstract class ScriptedBase implements StructuredDriver {
   async cancel(): Promise<boolean> { return false; }
   setConfig(): void {}
   resolvePermission(_permissionId: string, _optionId: string): void {}
-  resolveQuestion(): void {}
+  resolveQuestion(_questionId: string, _answer: string | string[]): void {}
   dispose(): void {}
   protected nextTurnId(): string { return `scripted-${this.sessionId}-${++this.turn}`; }
 }

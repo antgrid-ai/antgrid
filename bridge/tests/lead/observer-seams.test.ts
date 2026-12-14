@@ -77,6 +77,47 @@ describe("lead observers in the core", () => {
     expect(exited).not.toHaveBeenCalled();
   });
 
+  test("a stop the core itself issues tells the lead the worker was stopped", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }, { id: "p1" }] });
+    await rig.startChat("w1");
+    await rig.startChat("p1");
+    const stopped = spyOn(rig.core.lead!, "onWorkerStopped").mockImplementation(() => {});
+    rig.dispatch(createMessage("session:stop", { requestId: "s1", sessionId: "w1" }));
+    rig.dispatch(createMessage("session:stop", { requestId: "s2", sessionId: "p1" }));
+    await rig.waitFor(() => stopped.mock.calls.length > 0, "onWorkerStopped");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stopped.mock.calls.map((c) => c[0])).toEqual(["w1"]);
+  });
+
+  test("a worker question carries the run that asked it, and a restart asks from a new run", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const first = await rig.startChat("w1");
+    const seen = spyOn(rig.core.lead!, "onWorkerQuestion").mockImplementation(() => {});
+    first.send(questionFrame("w1"));
+    const runA = (seen.mock.calls[0]![1] as { runId?: string }).runId;
+    expect(runA).toBe(rig.manager().hookRunId("w1"));
+    expect(runA).toBeTruthy();
+    await rig.manager().stop("w1");
+    const second = await rig.startChat("w1");
+    second.send(questionFrame("w1"));
+    const runB = (seen.mock.calls[1]![1] as { runId?: string }).runId;
+    expect(runB).toBeTruthy();
+    expect(runB).not.toBe(runA);
+  });
+
+  test("a worker turn end is noted before the frame is forwarded", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const chat = await rig.startChat("w1");
+    const forwardedAtNote: boolean[] = [];
+    const ending = spyOn(rig.core.lead!, "onWorkerTurnEnding").mockImplementation(() => {
+      forwardedAtNote.push(rig!.sent.some((m) => m.type === "agent:turn-end"));
+    });
+    chat.send(createMessage("agent:turn-end", { sessionId: "w1", turnId: "t1", stopReason: "error", error: { category: "auth", message: "x", retryable: false } }));
+    expect(ending).toHaveBeenCalledTimes(1);
+    expect(ending.mock.calls[0]![1]).toMatchObject({ stopReason: "error", error: { category: "auth" } });
+    expect(forwardedAtNote).toEqual([false]);
+  });
+
   test("a worker whose agent process exits reads as stopped and is reported with its exit code", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
     const first = await rig.startChat("w1");

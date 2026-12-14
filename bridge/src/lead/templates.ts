@@ -292,6 +292,7 @@ export type LeadEventName =
   | "done_anyway"
   | "could_not_deliver"
   | "worker_question_withdrawn"
+  | "worker_question_closed"
   | "worker_failed"
   | "worker_retry";
 
@@ -373,6 +374,8 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   done_anyway: (a) => `The user marked goal "${g(a)}" done without proof.`,
   could_not_deliver: (a) => `Antgrid could not deliver your message to the agent on task "${t(a)}".`,
   worker_question_withdrawn: (a) => `The agent on task "${t(a)}" withdrew its question to the user.`,
+  worker_question_closed: (a) =>
+    `The agent on task "${t(a)}" was stopped, so Antgrid withdrew its open question to the user.`,
   worker_failed: (a) =>
     `Agent ${name(String(a.w ?? ""))} on task "${t(a)}" failed twice (${oneLine(a.reason, 20)}). Antgrid asked the user and holds your messages to it until the user retries. You may start another agent for the task.`,
   worker_retry: (a) =>

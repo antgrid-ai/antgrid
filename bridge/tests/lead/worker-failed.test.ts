@@ -122,21 +122,76 @@ test("stopping the task from the card pauses it and clears the count", async () 
   expect(open("worker_failed")).toHaveLength(0);
 });
 
-test("an agent that exits leaves only the exit card, and the lead stopping it clears the failure card", async () => {
+test("an agent that exits leaves only the exit card", async () => {
   rig = makeRig();
   const { workerId } = await working(rig);
   await failTimes(workerId, 2);
   rig.svc.onWorkerExited(workerId, { exitCode: 1 });
   await until(() => open("worker_exited").length === 1, "exit card");
   expect(open("worker_failed")).toHaveLength(0);
+});
 
-  rig.cleanup();
+test("the lead stopping a failed agent keeps the card, and it cannot restart or message it until the user retries", async () => {
   rig = makeRig();
-  const second = await working(rig);
-  await failTimes(second.workerId, 2);
-  expect(open("worker_failed")).toHaveLength(1);
-  const stopped = await rig.call(second.id, "stop_worker", { workerId: second.workerId });
+  const { id, workerId } = await working(rig);
+  await failTimes(workerId, 2);
+  const stopped = await rig.call(id, "stop_worker", { workerId });
   expect(stopped.ok).toBe(true);
+  expect(open("worker_failed")).toHaveLength(1);
+  expect(state().workers[0]!.failedTurns?.count).toBe(2);
+
+  const restarted = await rig.call(id, "restart_worker", { workerId });
+  expect(restarted.ok === false && restarted.error.code).toBe("WORKER_FAILED");
+  expect(rig.rows.get(workerId)!.running).toBe(false);
+  const sent = await rig.call(id, "send_to_worker", { workerId, text: "try again" });
+  expect(sent.ok === false && sent.error.code).toBe("WORKER_FAILED");
+
+  await rig.svc.request({ kind: "answer_needs_you", needsYouId: open("worker_failed")[0]!.id, choice: "retry" } as never, LOCAL);
+  const again = await rig.call(id, "restart_worker", { workerId });
+  expect(again.ok).toBe(true);
+  expect(rig.rows.get(workerId)!.running).toBe(true);
+});
+
+const toWorker = (workerId: string) => rig.injected.filter((l) => l.sessionId === workerId).map((l) => l.text).join("\n");
+
+/** The core's order: the turn end is noted, then forwarded as work status, which
+ *  releases the outbox at once; the card is decided later, after git. */
+function endTurnAsTheCoreDoes(workerId: string, info: { stopReason: "error"; error: unknown; at: number }): void {
+  rig.svc.onWorkerTurnEnding(workerId, info);
+  rig.deliverable = "all";
+  rig.svc.deliveryEdges([workerId], []);
+  rig.svc.onWorkerTurnEnd(workerId, { ...info, reportTail: "" });
+}
+
+test("a line queued while the second failing turn runs waits for the user's retry", async () => {
+  rig = makeRig();
+  const { id, workerId } = await working(rig);
+  await failTimes(workerId, 1);
+  rig.deliverable = new Set();
+  const sent = await rig.call(id, "send_to_worker", { workerId, text: "queued during the doomed turn" });
+  expect(sent.ok).toBe(true);
+
+  endTurnAsTheCoreDoes(workerId, { stopReason: "error", error: AUTH, at: Date.now() });
+  expect(toWorker(workerId)).not.toContain("queued during the doomed turn");
+  await until(() => open("worker_failed").length === 1, "the failed card");
+  await new Promise((r) => setTimeout(r, 30));
+  expect(toWorker(workerId)).not.toContain("queued during the doomed turn");
+
+  await rig.svc.request({ kind: "answer_needs_you", needsYouId: open("worker_failed")[0]!.id, choice: "retry" } as never, LOCAL);
+  await until(() => toWorker(workerId).includes("queued during the doomed turn"), "held line delivered after the retry");
+});
+
+test("a line queued during a first failing turn still reaches the agent", async () => {
+  rig = makeRig();
+  const { id, workerId } = await working(rig);
+  rig.deliverable = new Set();
+  const sent = await rig.call(id, "send_to_worker", { workerId, text: "after the first failure" });
+  expect(sent.ok).toBe(true);
+
+  endTurnAsTheCoreDoes(workerId, { stopReason: "error", error: AUTH, at: Date.now() });
+  expect(toWorker(workerId)).toContain("after the first failure");
+  await until(() => state().workers[0]!.failedTurns?.count === 1, "the first failure");
+  expect((rig.svc as unknown as { ctx: { failingTurnEnds: Map<string, number[]> } }).ctx.failingTurnEnds.size).toBe(0);
   expect(open("worker_failed")).toHaveLength(0);
 });
 

@@ -18,9 +18,12 @@ Future<LeadTaskModel> _pump(
   bool reportOnly = false,
   List<Map<String, Object?>>? sent,
   LeadOutcome Function(Map<String, Object?>)? reply,
+  bool phone = false,
 }) async {
   tester.view.devicePixelRatio = 1;
-  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.physicalSize = phone
+      ? const Size(390, 844)
+      : const Size(1280, 800);
   addTearDown(tester.view.reset);
   final json = leadDraftJson(withBase: withBase);
   if (reportOnly) {
@@ -39,12 +42,12 @@ Future<LeadTaskModel> _pump(
       child: MaterialApp(
         builder: appToastHostBuilder,
         home: AbCarbonScope(
-          density: CarbonDensity.compact,
+          density: phone ? CarbonDensity.touch : CarbonDensity.compact,
           child: Scaffold(
             body: SingleChildScrollView(
               child: Center(
                 child: SizedBox(
-                  width: 700,
+                  width: phone ? 360 : 700,
                   child: LeadConfirmCard(task: task, full: full),
                 ),
               ),
@@ -281,6 +284,108 @@ void main() {
     expect(sent, [
       {'kind': 'list_branches'},
     ]);
+  });
+
+  LeadOutcome branches(Map<String, Object?> a) => a['kind'] == 'list_branches'
+      ? LeadOk({
+          'branches': [
+            'development',
+            for (var i = 0; i < 12; i++) 'feature-$i',
+          ],
+        })
+      : const LeadOk({});
+
+  Future<void> openPicker(WidgetTester tester) async {
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CarbonDropdown<String>), findsOneWidget);
+  }
+
+  for (final phone in [false, true]) {
+    final surface = phone ? 'phone' : 'desktop';
+
+    testWidgets('$surface: a tap outside the closed picker puts the base '
+        'line back without editing', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _pump(tester, sent: sent, reply: branches, phone: phone);
+      await openPicker(tester);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(CarbonDropdown<String>), findsNothing);
+      expect(_link('Change'), findsOneWidget);
+      expect(sent, [
+        {'kind': 'list_branches'},
+      ]);
+    });
+
+    testWidgets('$surface: a tap outside the open list closes the picker too', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await _pump(tester, sent: sent, reply: branches, phone: phone);
+      await openPicker(tester);
+      await tester.tap(find.byType(CarbonDropdown<String>));
+      await tester.pumpAndSettle();
+      expect(find.text('feature-0'), findsOneWidget);
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(find.text('feature-0'), findsNothing);
+      expect(find.byType(CarbonDropdown<String>), findsNothing);
+      expect(sent.where((m) => m['kind'] == 'edit_draft'), isEmpty);
+    });
+
+    testWidgets('$surface: re-picking the current branch closes the picker', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await _pump(tester, sent: sent, reply: branches, phone: phone);
+      await openPicker(tester);
+      await tester.tap(find.byType(CarbonDropdown<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('development').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(CarbonDropdown<String>), findsNothing);
+      expect(_link('Change'), findsOneWidget);
+      expect(sent.where((m) => m['kind'] == 'edit_draft'), isEmpty);
+    });
+
+    testWidgets('$surface: scrolling the open list keeps the picker', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await _pump(tester, sent: sent, reply: branches, phone: phone);
+      await openPicker(tester);
+      await tester.tap(find.byType(CarbonDropdown<String>));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('feature-1'), const Offset(0, -600));
+      await tester.pumpAndSettle();
+      expect(find.byType(CarbonDropdown<String>), findsOneWidget);
+      expect(find.text('feature-11'), findsOneWidget);
+      await tester.tap(find.text('feature-11'));
+      await tester.pumpAndSettle();
+      expect(sent.last, {
+        'kind': 'edit_draft',
+        'taskId': 'd1',
+        'base': 'feature-11',
+      });
+      expect(find.byType(CarbonDropdown<String>), findsNothing);
+    });
+  }
+
+  testWidgets('a refused base edit keeps the picker open', (tester) async {
+    await _pump(
+      tester,
+      reply: (a) => a['kind'] == 'list_branches'
+          ? branches(a)
+          : const LeadRefused('TASK_BUSY'),
+    );
+    await openPicker(tester);
+    await tester.tap(find.byType(CarbonDropdown<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('feature-0'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CarbonDropdown<String>), findsOneWidget);
   });
 
   testWidgets('opening another edit closes the base picker', (tester) async {
