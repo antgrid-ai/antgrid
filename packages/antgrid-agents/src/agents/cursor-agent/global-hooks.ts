@@ -9,17 +9,13 @@ export function cursorHookCommand(
   command: HookCommand,
   event: "session-start" | "stop",
 ): string {
-  // No call operator: cursor-agent parses this command string into an argv and
-  // spawns the first token as the executable (cross-spawn; the Windows shell is
-  // cmd.exe, never PowerShell) — it does NOT wrap it in a `& <command>`
-  // invocation. A leading `&` would be the program name — a bogus executable to
-  // the tokenizer and a syntax error to cmd.exe ("& was unexpected at this
-  // time") — so it must be omitted.
-  // Double quotes on every platform for the same tokenizer reason: it strips
-  // double quotes (the format proven on Windows), while POSIX single quotes
-  // are shell syntax — under the tokenizer model they'd survive into the
-  // program path as literal bytes and the hook would silently never spawn.
-  // Double quotes stay valid even if a build does route through a POSIX shell.
+  // No call operator: on POSIX cursor-agent runs the string under sh (payload on
+  // a heredoc), where a leading `&` is a syntax error. On Windows it runs the
+  // string inside PowerShell and adds the `& ` itself when the command starts
+  // with a quote, piping the payload in (hooks/dist/transport.js, read from
+  // 2026.12.04 and 2026.12.10), so ours would only be redundant there.
+  // Double quotes on every platform: valid under both shells, and the form
+  // whose payload delivery has been seen live on Windows.
   return hookShellCommand(command, "cursor", event, {
     callOperator: false,
     forceDoubleQuotes: true,
