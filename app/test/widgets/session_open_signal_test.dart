@@ -10,6 +10,7 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/session_start_hold.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
+import 'package:antgrid/providers/visible_surface.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/session_row.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -89,6 +90,7 @@ void main() {
     Set<String> held = const {},
     SessionEntry? session,
     String entryId = _projectId,
+    GlobalKey<ScaffoldState>? drawerScaffold,
   }) async {
     final cache = await CachedSessionsStore.open();
     final projectSession = ProjectSession(
@@ -115,6 +117,7 @@ void main() {
         .read(projectSessionRegistryProvider.notifier)
         .touch(_projectId, isLocal: true);
 
+    final row = SessionRow(entryId: entryId, session: session ?? _stopped());
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
@@ -122,10 +125,9 @@ void main() {
           builder: appToastHostBuilder,
           home: AbCarbonScope(
             child: Scaffold(
-              body: SessionRow(
-                entryId: entryId,
-                session: session ?? _stopped(),
-              ),
+              key: drawerScaffold,
+              drawer: drawerScaffold == null ? null : Drawer(child: row),
+              body: drawerScaffold == null ? row : const SizedBox.expand(),
             ),
           ),
         ),
@@ -169,6 +171,91 @@ void main() {
       expect(_ofType(transport, 'session:focus'), isNotEmpty);
       expect(container.read(activeSessionIdProvider), _sessionId);
       await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('a tap in the phone drawer', () {
+    Future<(ProviderContainer, GlobalKey<ScaffoldState>)> pumpInOpenDrawer(
+      WidgetTester tester,
+      FakeAgentTransport transport, {
+      String entryId = _projectId,
+    }) async {
+      final key = GlobalKey<ScaffoldState>();
+      final container = await pumpRow(
+        tester,
+        transport,
+        session: _stopped().copyWith(running: true),
+        entryId: entryId,
+        drawerScaffold: key,
+      );
+      key.currentState!.openDrawer();
+      await tester.pumpAndSettle();
+      expect(key.currentState!.isDrawerOpen, isTrue);
+      return (container, key);
+    }
+
+    testWidgets('closes the drawer at once and asks for the agent page', (
+      tester,
+    ) async {
+      final transport = FakeAgentTransport();
+      final (container, key) = await pumpInOpenDrawer(tester, transport);
+
+      await tester.tap(find.byType(SessionRow));
+      await tester.pump();
+      // Shut before the open has done anything visible.
+      expect(key.currentState!.isDrawerOpen, isFalse);
+      await tester.pump();
+
+      expect(container.read(activeSessionIdProvider), _sessionId);
+      final stamp = container.read(pendingAgentPageProvider);
+      expect(stamp?.value, isTrue);
+      expect(stamp?.target, container.read(selectedTargetProvider));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('still reports a failed open after the drawer has gone', (
+      tester,
+    ) async {
+      final transport = FakeAgentTransport();
+      final (container, _) = await pumpInOpenDrawer(
+        tester,
+        transport,
+        entryId: 'gone-project',
+      );
+
+      await tester.tap(find.byType(SessionRow));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SessionRow), findsNothing);
+      expect(
+        find.text(
+          'Could not open "Fix auth bug" — its project is no longer '
+          'available.',
+        ),
+        findsOneWidget,
+      );
+      expect(container.read(pendingAgentPageProvider), isNull);
+
+      await tester.pump(const Duration(seconds: 9));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a row outside a drawer leaves the page alone', (tester) async {
+      final transport = FakeAgentTransport();
+      final container = await pumpRow(
+        tester,
+        transport,
+        session: _stopped().copyWith(running: true),
+      );
+
+      await tester.tap(find.byType(SessionRow));
+      await tester.pumpAndSettle();
+
+      expect(container.read(activeSessionIdProvider), _sessionId);
+      expect(container.read(pendingAgentPageProvider), isNull);
       await tester.pumpWidget(const SizedBox());
     });
   });

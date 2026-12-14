@@ -28,6 +28,7 @@ import 'control_plane.dart';
 import 'demo_mode.dart';
 import 'device_provisioning.dart';
 import 'host_status.dart' show hostUpGenerationProvider;
+import 'machine_directory.dart' show machineDirectoryProvider, scopeCandidates;
 import 'projects.dart';
 import 'recent_agents.dart';
 import 'new_session_attachments.dart';
@@ -274,7 +275,12 @@ final selectedSourceIdProvider =
     );
 
 /// The source the picker is actually rendering: the selected source when it is
-/// still present, otherwise the first available source.
+/// still present, otherwise the first one a session could start on, otherwise
+/// the first available source.
+///
+/// The fallback is what a phone opens on, having no Local source for the
+/// default selection to name. Sources sort by label, so the first of them is
+/// as likely as not a machine that is off, which only fails at Start.
 final visiblePickerSourceProvider = Provider<PickerSource?>((ref) {
   final sources = ref.watch(pickerSourcesProvider);
   if (sources.isEmpty) return null;
@@ -282,7 +288,13 @@ final visiblePickerSourceProvider = Provider<PickerSource?>((ref) {
   for (final s in sources) {
     if (s.id == selectedId) return s;
   }
-  return sources.first;
+  final usable = {
+    for (final m in scopeCandidates(ref.watch(machineDirectoryProvider))) m.id,
+  };
+  return sources.firstWhere(
+    (s) => s.isLocal || usable.contains(s.machineUuid),
+    orElse: () => sources.first,
+  );
 });
 
 /// Currently-selected target project within the active source.

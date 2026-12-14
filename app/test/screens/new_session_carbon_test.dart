@@ -577,7 +577,7 @@ void main() {
           matching: find.byType(ProjectsDrawer),
         ),
       );
-      expect(drawerProjects.navOnly, isTrue);
+      expect(drawerProjects.content, DrawerContent.navOnly);
       expect(
         find.descendant(of: find.byType(Drawer), matching: find.text('SESSIONS')),
         findsNothing,
