@@ -153,6 +153,26 @@ describe("Claude MCP input", () => {
     } finally { await driver.dispose(); }
   });
 
+  it("asks a field-less form as Allow/Deny and retracts it on cancel", async () => {
+    const { driver, sent, elicit } = makeDriver();
+    await driver.start();
+    try {
+      const form = { serverName: "existing", message: "Proceed?", requestedSchema: { type: "object" as const, properties: {} } };
+      const allowed = elicit(form, { signal: new AbortController().signal });
+      const perm = sent.find((m) => m.type === "agent:permission-request")!;
+      expect(perm.title).toBe("existing: Proceed?");
+      driver.resolvePermission(perm.permissionId, "ok");
+      expect(await allowed).toEqual({ action: "accept", content: {} });
+
+      const abort = new AbortController();
+      const cancelled = elicit(form, { signal: abort.signal });
+      abort.abort();
+      expect(await cancelled).toEqual({ action: "cancel" });
+      expect(sent.some((m) => m.type === "agent:request-retracted")).toBe(true);
+      expect(sent.some((m) => m.type === "agent:question")).toBe(false);
+    } finally { await driver.dispose(); }
+  });
+
   it("declines malformed JSON answers", async () => {
     const { driver, sent, elicit } = makeDriver();
     await driver.start();

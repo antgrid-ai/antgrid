@@ -201,11 +201,16 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     AgentPermissionRequest request,
     bool stacked,
   ) {
-    final options = [...request.options]
-      ..sort(
-        (a, b) =>
-            (_kindOrder[a.kind] ?? 99).compareTo(_kindOrder[b.kind] ?? 99),
-      );
+    // Ties keep the agent's order (List.sort is not stable): two options can
+    // share a kind, e.g. "Allow for session" before "Always allow".
+    final sent = request.options;
+    final options = [...sent]
+      ..sort((a, b) {
+        final byKind = (_kindOrder[a.kind] ?? 99).compareTo(
+          _kindOrder[b.kind] ?? 99,
+        );
+        return byKind != 0 ? byKind : sent.indexOf(a).compareTo(sent.indexOf(b));
+      });
     // Allow-once leads after sorting; with no affirmative option at all
     // nothing is primary rather than promoting a reject.
     final primaryIndex = options.indexWhere((o) => o.kind != 'reject');

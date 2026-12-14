@@ -717,6 +717,44 @@ describe("CodexDriver", () => {
     expect(await replyPromise).toEqual({ action: "accept", content: { confirmed: true } });
   });
 
+  // The shape codex 0.177 sends for its own MCP tool-call approval (captured
+  // live); the browser plugin's origin approvals arrive the same way.
+  const toolApproval = {
+    threadId: "th1", turnId: "tn1", serverName: "node_repl", mode: "form",
+    message: 'Allow the node_repl MCP server to run tool "js"?',
+    requestedSchema: { type: "object", properties: {} },
+    _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"], tool_name: "js" },
+  };
+
+  it("an MCP tool approval is a permission prompt whose scope rides back in _meta.persist", async () => {
+    const { fire, reqHandlers, sent, driver } = await startedDriver();
+    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    const handler = reqHandlers.get("mcpServer/elicitation/request")!;
+    const answer = async (optionId: string) => {
+      const reply = handler(toolApproval);
+      const perm = sent.filter((m) => m.type === "agent:permission-request").at(-1);
+      if (perm?.type !== "agent:permission-request") throw new Error("no permission-request");
+      expect(perm.title).toBe(toolApproval.message);
+      expect(perm.options.map((o) => o.optionId)).toEqual(["ok", "session", "always", "no"]);
+      driver.resolvePermission(perm.permissionId, optionId);
+      return reply;
+    };
+    expect(await answer("ok")).toEqual({ action: "accept", content: {} });
+    expect(await answer("session")).toEqual({ action: "accept", content: {}, _meta: { persist: "session" } });
+    expect(await answer("always")).toEqual({ action: "accept", content: {}, _meta: { persist: "always" } });
+    expect(await answer("no")).toEqual({ action: "decline" });
+    expect(sent.some((m) => m.type === "agent:question")).toBe(false);
+  });
+
+  it("an approval without persist scopes offers only Allow and Deny", async () => {
+    const { fire, reqHandlers, sent } = await startedDriver();
+    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    void reqHandlers.get("mcpServer/elicitation/request")!({ ...toolApproval, _meta: {} });
+    const perm = sent.find((m) => m.type === "agent:permission-request");
+    if (perm?.type !== "agent:permission-request") throw new Error("no permission-request");
+    expect(perm.options.map((o) => o.optionId)).toEqual(["ok", "no"]);
+  });
+
   it("elicitation url mode accepts on done and declines on decline", async () => {
     const { fire, reqHandlers, sent, driver } = await startedDriver();
     fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });

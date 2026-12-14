@@ -947,6 +947,20 @@ export class ClaudeDriver extends ChatSession {
     const group = this.promptGroup();
     const abort = () => group.retract();
     signal.addEventListener("abort", abort, { once: true });
+    if (plan.mode === "confirm") {
+      try {
+        const optionId = await new Promise<string | null>((resolve) => {
+          this.askPermission({
+            title: `${request.serverName}: ${plan.message || "Allow this request?"}`,
+            options: [
+              { optionId: "ok", label: "Allow", kind: "allow_once" },
+              { optionId: "no", label: "Deny", kind: "reject" },
+            ],
+          }, resolve, group);
+        });
+        return optionId === null ? { action: "cancel" } : optionId === "ok" ? { action: "accept", content: {} } : { action: "decline" };
+      } finally { signal.removeEventListener("abort", abort); }
+    }
     const questions = plan.mode === "form" ? plan.questions : [plan.question];
     try {
       const answers = await Promise.all(questions.map((question) => new Promise<string | null>((resolve) => {

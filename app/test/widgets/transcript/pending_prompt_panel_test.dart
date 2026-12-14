@@ -126,6 +126,49 @@ void main() {
       }
     });
 
+    testWidgets('options sharing a kind keep the order the agent sent', (
+      tester,
+    ) async {
+      final request = _permission(
+        options: const [
+          PermissionOption(optionId: 'no', label: 'Deny', kind: 'reject'),
+          PermissionOption(
+            optionId: 'session',
+            label: 'Allow for session',
+            kind: 'allow_always',
+          ),
+          PermissionOption(
+            optionId: 'always',
+            label: 'Always allow',
+            kind: 'allow_always',
+          ),
+          PermissionOption(optionId: 'ok', label: 'Allow', kind: 'allow_once'),
+        ],
+      );
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [request],
+            questions: const [],
+            onPermission: (req, opt) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      // Reading order: top to bottom, then left to right.
+      final labels = ['Allow', 'Allow for session', 'Always allow', 'Deny'];
+      final corners = labels.map((l) => tester.getTopLeft(_button(l))).toList();
+      for (var i = 1; i < corners.length; i++) {
+        final prev = corners[i - 1], next = corners[i];
+        expect(
+          next.dy > prev.dy || (next.dy == prev.dy && next.dx > prev.dx),
+          isTrue,
+          reason: '${labels[i]} should follow ${labels[i - 1]}',
+        );
+      }
+    });
+
     testWidgets('maps option kinds to Carbon button kinds', (tester) async {
       await tester.pumpWidget(
         _wrap(

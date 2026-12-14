@@ -19,10 +19,22 @@ export type FlatQuestion = {
   coerce: (value: string) => unknown;
 };
 
+/** How long an accepted confirmation may be remembered, from `_meta.persist`. */
+export type ElicitationPersist = "session" | "always";
+
 export type ElicitationPlan =
   | { mode: "form"; questions: FlatQuestion[] }
+  | { mode: "confirm"; message: string; persist: ElicitationPersist[] }
   | { mode: "url"; question: FlatQuestion }
   | { mode: "json-fallback"; question: FlatQuestion };
+
+// Codex lists the scopes it will remember an approval for, e.g.
+// persist: ["session", "always"]; the browser plugin sends one bare string.
+function persistScopes(meta: any): ElicitationPersist[] {
+  const raw = meta?.persist;
+  const list: unknown[] = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
+  return (["session", "always"] as const).filter((s) => list.includes(s));
+}
 
 export function planElicitation(p: any): ElicitationPlan {
   const message = String(p?.message ?? "");
@@ -43,6 +55,13 @@ export function planElicitation(p: any): ElicitationPlan {
   }
   if (p?.mode === "form") {
     const props = p?.requestedSchema?.properties;
+    // A form with no fields asks only accept-or-decline. Codex sends every
+    // MCP tool-call approval this way (its own and the browser plugin's), so
+    // it must surface as Allow/Deny: a JSON text prompt left `{}` as the only
+    // answer that accepted.
+    if (props && typeof props === "object" && Object.keys(props).length === 0) {
+      return { mode: "confirm", message, persist: persistScopes(p?._meta) };
+    }
     if (props && typeof props === "object") {
       const questions: FlatQuestion[] = [];
       let flat = true;
@@ -73,10 +92,7 @@ export function planElicitation(p: any): ElicitationPlan {
           break;
         }
       }
-      // An empty-properties form asks for nothing; returning it would make the
-      // driver auto-accept a request the user never saw. Fall through to the
-      // JSON prompt so the elicitation is always surfaced (spec contract).
-      if (flat && questions.length > 0) return { mode: "form", questions };
+      if (flat) return { mode: "form", questions };
     }
   }
   // "openai/form" (free-form JSON schema), a non-flat form schema, or anything
