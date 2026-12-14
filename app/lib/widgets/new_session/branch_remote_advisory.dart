@@ -19,7 +19,10 @@ import '../../providers/new_session_picker.dart';
 /// Paints no horizontal inset: the mount supplies the context row's, so the
 /// line cannot drift from the row above it.
 class BranchRemoteAdvisory extends ConsumerWidget {
-  const BranchRemoteAdvisory({super.key});
+  const BranchRemoteAdvisory({super.key, this.top = CarbonSpacing.spacing02});
+
+  /// Space above the line while it shows; none while it is absent.
+  final double top;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -53,7 +56,7 @@ class BranchRemoteAdvisory extends ConsumerWidget {
       alignment: Alignment.topCenter,
       child: message == null
           ? const SizedBox(width: double.infinity)
-          : _AdvisoryLine(message: message),
+          : _AdvisoryLine(message: message, top: top),
     );
   }
 }
@@ -80,9 +83,10 @@ String branchRemoteAdvisoryMessage(BranchRemoteStatus s) {
 }
 
 class _AdvisoryLine extends StatelessWidget {
-  const _AdvisoryLine({required this.message});
+  const _AdvisoryLine({required this.message, required this.top});
 
   final String message;
+  final double top;
 
   @override
   Widget build(BuildContext context) {
@@ -92,7 +96,7 @@ class _AdvisoryLine extends StatelessWidget {
     final iconTop = ((style.fontSize! * style.height! - t.iconSize) / 2)
         .clamp(0.0, double.infinity);
     return Padding(
-      padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
+      padding: EdgeInsets.only(top: top),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

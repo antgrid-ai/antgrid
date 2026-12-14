@@ -1,8 +1,6 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
-import '../../utils/platform_utils.dart';
-
 /// The bordered "armed instrument" box shared by every Carbon composer.
 ///
 /// The frame, not the editable inside it, carries interaction state: subtle
@@ -78,14 +76,14 @@ class _CarbonComposerFrameState extends State<CarbonComposerFrame> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      // The hover border promises a click target, so a tap on any part of the
-      // frame no child claims focuses the prompt.
+      // The frame reads as one field, so a tap on any part of it no child
+      // claims focuses the prompt. Phones included: a one-line prompt there
+      // leaves most of the frame outside the field, and a tap that opened no
+      // keyboard read as a composer refusing input.
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTap: () {
-          if (widget.enabled && !isMobilePlatform) {
-            widget.focusNode.requestFocus();
-          }
+          if (widget.enabled) widget.focusNode.requestFocus();
         },
         child: Container(
           color: t.layer(1),
