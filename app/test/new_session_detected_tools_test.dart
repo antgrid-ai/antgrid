@@ -19,11 +19,14 @@ void main() {
     null,
   ]) {
     test('missing remote advert is retryable with $status', () async {
+      final state = status is Connected
+          ? const ControlPlaneState(toolsAdvert: AdvertStatus.missing)
+          : const ControlPlaneState();
       final container = ProviderContainer(
         overrides: [
           controlPlaneStateProvider(
             'remote',
-          ).overrideWith((_) => Stream.value(const ControlPlaneState())),
+          ).overrideWith((_) => Stream.value(state)),
           supervisorStatusProvider(
             'remote',
           ).overrideWith((_) => Stream.value(status)),
@@ -39,6 +42,33 @@ void main() {
       expect(tools.value, isNull);
     });
   }
+
+  test('a machine is still checked while its advert is pending', () async {
+    final plane = StreamController<ControlPlaneState>();
+    addTearDown(() => unawaited(plane.close()));
+    final container = ProviderContainer(
+      overrides: [
+        controlPlaneStateProvider('remote').overrideWith((_) => plane.stream),
+        supervisorStatusProvider(
+          'remote',
+        ).overrideWith((_) => Stream.value(const Connected())),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.listen(remoteDetectedToolsProvider('remote'), (_, _) {});
+
+    plane.add(const ControlPlaneState(toolsAdvert: AdvertStatus.pending));
+    await pumpEventQueue();
+    var tools = container.read(remoteDetectedToolsProvider('remote'));
+    expect(tools.isLoading, isTrue);
+    expect(tools.hasError, isFalse);
+
+    plane.add(const ControlPlaneState(toolsAdvert: AdvertStatus.missing));
+    await pumpEventQueue();
+    tools = container.read(remoteDetectedToolsProvider('remote'));
+    expect(tools.isLoading, isFalse);
+    expect(tools.hasError, isTrue);
+  });
 
   test(
     'a blocked connection stops checking even while the dial is pending',
@@ -80,7 +110,7 @@ void main() {
       overrides: [
         controlPlaneStateProvider(uuid).overrideWith(
           (ref) => Stream.value(
-            ControlPlaneState(tools: advertised, toolsReceived: true),
+            ControlPlaneState(tools: advertised, toolsAdvert: AdvertStatus.received),
           ),
         ),
       ],
@@ -104,7 +134,7 @@ void main() {
         controlPlaneStateProvider('a').overrideWith(
           (ref) => Stream.value(
             const ControlPlaneState(
-              toolsReceived: true,
+              toolsAdvert: AdvertStatus.received,
               tools: [AdvertisedTool(tool: 'codex', label: 'Codex')],
             ),
           ),
@@ -153,7 +183,7 @@ void main() {
     container.listen(newSessionDetectedToolsProvider, (_, _) {});
     container.read(selectedTargetProjectProvider.notifier).set(_remote('a'));
     const advert = ControlPlaneState(
-      toolsReceived: true,
+      toolsAdvert: AdvertStatus.received,
       tools: [AdvertisedTool(tool: 'codex', label: 'Codex')],
     );
     plane.add(advert);
@@ -162,7 +192,8 @@ void main() {
       'codex': 'Codex',
     });
 
-    plane.add(const ControlPlaneState());
+    // What a re-ask that went unanswered leaves behind (clearAdvert).
+    plane.add(const ControlPlaneState(toolsAdvert: AdvertStatus.missing));
     await pumpEventQueue();
     final tools = container.read(newSessionDetectedToolsProvider);
     expect(tools.hasError, isTrue);
@@ -193,7 +224,7 @@ void main() {
 
     plane.add(
       const ControlPlaneState(
-        toolsReceived: true,
+        toolsAdvert: AdvertStatus.received,
         tools: [AdvertisedTool(tool: 'codex', label: 'Codex')],
       ),
     );

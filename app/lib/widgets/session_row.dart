@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart' show Scaffold;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,8 @@ import '../providers/session_setup.dart';
 import '../providers/session_start_hold.dart';
 import '../providers/sessions.dart';
 import '../providers/ui_attention_providers.dart';
+import '../providers/visible_surface.dart'
+    show pendingAgentPageProvider, pendingWorkspaceViewProvider;
 import '../services/control_plane_client.dart';
 import '../services/remote_call.dart' show kUserActionConnectWait;
 import '../services/sessions_service.dart';
@@ -393,7 +396,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       onPressed: () => detached(
         'SessionRow',
         'session activate failed',
-        () => _activate(context, ref.container),
+        () => _activateAndCloseDrawer(context, ref.container),
       ),
       // Desktop: double-click a running session (in any warm project) to rename
       // it inline. A single press stays instant, so wiring this on many rows
@@ -539,15 +542,41 @@ class _SessionRowState extends ConsumerState<SessionRow> {
     );
   }
 
+  /// A tap on a phone's slide-in drawer, which stays open across a switch
+  /// within the workspace, closes it at once so the session opens behind it,
+  /// and lands on the agent page whatever page or tab the session was left on:
+  /// that drawer is for jumping between agents.
+  Future<void> _activateAndCloseDrawer(
+    BuildContext context,
+    ProviderContainer ref,
+  ) async {
+    final scaffold = Scaffold.maybeOf(context);
+    if (scaffold == null || !scaffold.isDrawerOpen) {
+      return _activate(context, ref);
+    }
+    // The scaffold's context, not this row's: closing the drawer unmounts the
+    // row long before a cold open finishes, and the open reports its failures
+    // only through a context that is still mounted. It also resolves past the
+    // drawer's own scaffold, so the open does not pop the drawer a second time
+    // while it is still animating shut.
+    final host = scaffold.context;
+    scaffold.closeDrawer();
+    await _activate(host, ref, landOnAgent: true);
+  }
+
   /// Takes the [ProviderContainer], never this row's `ref`: activating a cold
   /// remote project can run for ~30s, and the switch it triggers rebuilds the
   /// drawer (and pops it on mobile) — this row is routinely disposed before the
   /// awaits below return, and a `WidgetRef` read past that point throws.
-  Future<void> _activate(BuildContext context, ProviderContainer ref) async {
+  Future<void> _activate(
+    BuildContext context,
+    ProviderContainer ref, {
+    bool landOnAgent = false,
+  }) async {
     if (_activating) return;
     _activating = true;
     try {
-      await _activateInner(context, ref);
+      await _activateInner(context, ref, landOnAgent: landOnAgent);
     } finally {
       _activating = false;
     }
@@ -555,8 +584,9 @@ class _SessionRowState extends ConsumerState<SessionRow> {
 
   Future<void> _activateInner(
     BuildContext context,
-    ProviderContainer ref,
-  ) async {
+    ProviderContainer ref, {
+    required bool landOnAgent,
+  }) async {
     // Captured before the first await: this row is routinely disposed by the
     // switch its own tap triggers (mobile pops the drawer, a cross-project
     // activate rebuilds it), and a refusal the user asked for must not vanish
@@ -630,7 +660,7 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       // Transcript hydration is driven by AgentTranscriptView.initState (the
       // single per-session chokepoint), not here — see hydrateAttachedChatIfNeeded.
       svc.focus(session.id, opened: true);
-      _showFocusedSessionSurface(ref);
+      _showSessionSurface(ref, session.id, landOnAgent: landOnAgent);
       return;
     }
     // Cross-project — seed pending intent then switch via the drawer's
@@ -663,11 +693,8 @@ class _SessionRowState extends ConsumerState<SessionRow> {
       ref.read(pendingActiveSessionIdProvider.notifier).set(null);
       return;
     }
-    _showFocusedSessionSurface(ref);
+    _showSessionSurface(ref, session.id, landOnAgent: landOnAgent);
   }
-
-  void _showFocusedSessionSurface(ProviderContainer ref) =>
-      _showSessionSurface(ref, session.id);
 
   /// The row while its name is being edited: the link's frame, inset and
   /// leading slot, with the editor where the name was.
@@ -748,7 +775,16 @@ class _SessionRowState extends ConsumerState<SessionRow> {
 /// it as the nav entry. Top-level so the row tap and the kebab's Fork land the
 /// user in exactly the same place — a forked session the user is not looking at
 /// is indistinguishable from a menu item that did nothing.
-void _showSessionSurface(ProviderContainer ref, String sessionId) {
+///
+/// [landOnAgent] asks for the agent page over the page the session restores
+/// to. A stamp rather than `switchToAgentProvider`: the focus change arms the
+/// session's own page restore, which lands a frame later and would undo a
+/// direct page change.
+void _showSessionSurface(
+  ProviderContainer ref,
+  String sessionId, {
+  bool landOnAgent = false,
+}) {
   ref.read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.workspace);
   ref
       .read(navControllerProvider.notifier)
@@ -759,6 +795,11 @@ void _showSessionSurface(ProviderContainer ref, String sessionId) {
           sessionId: sessionId,
         ),
       );
+  if (!landOnAgent) return;
+  ref.read(pendingWorkspaceViewProvider.notifier).set(null);
+  ref
+      .read(pendingAgentPageProvider.notifier)
+      .set((target: ref.read(selectedTargetProvider), value: true));
 }
 
 

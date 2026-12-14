@@ -7,6 +7,7 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/control_plane.dart';
 import 'package:antgrid/providers/eager_control_planes.dart';
+import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/relay_connection.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
@@ -212,6 +213,7 @@ void main() {
             ),
           ]),
           selectedSourceIdProvider.overrideWith(() => ValueController('local')),
+          machineDirectoryProvider.overrideWithValue(const []),
           eagerControlPlanesEnabledProvider.overrideWithValue(false),
           // Stated, not derived: these tests drive no drawer or session
           // graph, and the union under test is over machine ids, not over
@@ -287,11 +289,73 @@ void main() {
             ),
           ]),
           selectedSourceIdProvider.overrideWith(() => ValueController('local')),
+          machineDirectoryProvider.overrideWithValue(const []),
         ],
       );
       addTearDown(c.dispose);
 
       expect(c.read(visiblePickerSourceProvider)?.machineUuid, 'M');
+    });
+
+    // Sorted by label, so the offline machine is listed first.
+    const offlineFirst = [
+      PickerSource(
+        id: 'machine:A',
+        label: 'Attic',
+        isLocal: false,
+        projects: <PickerProject>[],
+        machineUuid: 'A',
+      ),
+      PickerSource(
+        id: 'machine:B',
+        label: 'Basement',
+        isLocal: false,
+        projects: <PickerProject>[],
+        machineUuid: 'B',
+      ),
+    ];
+
+    ProviderContainer phoneDefault({
+      required bool aOnline,
+      required bool bOnline,
+      String selected = 'local',
+    }) {
+      final c = ProviderContainer(
+        overrides: [
+          pickerSourcesProvider.overrideWithValue(offlineFirst),
+          selectedSourceIdProvider.overrideWith(() => ValueController(selected)),
+          machineDirectoryProvider.overrideWithValue([
+            MachineInfo(id: 'A', name: 'Attic', isLocal: false, online: aOnline),
+            MachineInfo(
+              id: 'B',
+              name: 'Basement',
+              isLocal: false,
+              online: bOnline,
+            ),
+          ]),
+        ],
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('falls back to an online machine over an offline one listed first', () {
+      final c = phoneDefault(aOnline: false, bOnline: true);
+      expect(c.read(visiblePickerSourceProvider)?.machineUuid, 'B');
+    });
+
+    test('falls back to the first machine when none is online', () {
+      final c = phoneDefault(aOnline: false, bOnline: false);
+      expect(c.read(visiblePickerSourceProvider)?.machineUuid, 'A');
+    });
+
+    test('keeps an explicitly picked machine even while it is offline', () {
+      final c = phoneDefault(
+        aOnline: false,
+        bOnline: true,
+        selected: 'machine:A',
+      );
+      expect(c.read(visiblePickerSourceProvider)?.machineUuid, 'A');
     });
   });
 

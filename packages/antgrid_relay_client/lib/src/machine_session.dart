@@ -2149,7 +2149,8 @@ class StreamTransport extends BufferedAgentTransport {
   /// stream's pull counts once per binding like any other RPC. Never throws:
   /// a timeout is logged and left for the next establishment, bind or
   /// [refreshDurableState] call to re-ask; any other error leaves the cache as
-  /// it is.
+  /// it is. Either way the pull ends with [endSnapshot] unless it was
+  /// superseded or its connection went.
   Future<void> _pullSnapshot(int gen) async {
     const method = 'state.snapshot';
     const params = <String, dynamic>{
@@ -2188,16 +2189,24 @@ class StreamTransport extends BufferedAgentTransport {
           outbound.add(m);
         }
       }
+      endSnapshot(answered: true);
     } on RpcException catch (e) {
-      if (e.code != 'E_TIMEOUT') return; // Leave the cache as it is.
-      session._log(
-        RelayLogLevel.info,
-        'state.snapshot timed out',
-        fields: {
-          'streamId': streamId,
-          'deadlineMs': session.snapshotDeadline.inMilliseconds,
-        },
-      );
+      // The cache is left as it is: an unanswered pull says nothing new
+      // about the durable state.
+      if (e.code == 'E_TIMEOUT') {
+        session._log(
+          RelayLogLevel.info,
+          'state.snapshot timed out',
+          fields: {
+            'streamId': streamId,
+            'deadlineMs': session.snapshotDeadline.inMilliseconds,
+          },
+        );
+      }
+      // A fresher pull, or the next establishment's, ends the snapshot
+      // instead: one that lost its connection was not unanswered.
+      if (gen != _snapshotGen || _disposed || !isEstablished) return;
+      endSnapshot(answered: false);
     }
   }
 

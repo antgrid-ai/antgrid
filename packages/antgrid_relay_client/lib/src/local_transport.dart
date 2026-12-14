@@ -364,9 +364,11 @@ class LocalTransport extends BufferedAgentTransport {
           );
         }
       }
+      endSnapshot(answered: true);
     } on RpcException {
       // A timed-out or refused snapshot is not fatal: subscribers get live
       // frames only.
+      endSnapshot(answered: false);
     }
     // Born established: fire the tier-3 hydrators once. A local session never
     // re-establishes (no handshake), so this is the only replay — no reconnect

@@ -3281,6 +3281,60 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('the branch advisory heads the composer, and a tap on it '
+        'opens the prompt', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        await tester.pumpWidget(
+          _host(
+            compact: true,
+            overrides: [
+              ..._baseOverrides(
+                target: _project,
+                worktreeSupported: true,
+                sources: const [source],
+                directory: directory,
+              ),
+              newSessionBranchRemoteStatusProvider.overrideWith(
+                (ref, key) async => const BranchRemoteStatus(
+                  branch: 'main',
+                  state: BranchRemoteState.behind,
+                  remote: 'origin',
+                  remoteBranch: 'main',
+                  behind: 1,
+                ),
+              ),
+            ],
+            wrap: (composer) => SizedBox(width: 360, child: composer),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final advisory = find.byType(BranchRemoteAdvisory);
+        expect(tester.getSize(advisory).height, greaterThan(0));
+        expect(
+          tester.getBottomLeft(advisory).dy,
+          lessThanOrEqualTo(tester.getTopLeft(_promptField).dy),
+        );
+        expect(
+          tester.getBottomLeft(_promptField).dy,
+          lessThanOrEqualTo(tester.getTopLeft(summary).dy),
+        );
+
+        final editable = find.descendant(
+          of: _promptField,
+          matching: find.byType(EditableText),
+        );
+        expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isFalse);
+        await tester.tap(find.textContaining('behind origin/main'));
+        await tester.pump();
+        expect(tester.widget<EditableText>(editable).focusNode.hasFocus, isTrue);
+        expect(tester.takeException(), isNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
     testWidgets('keeps the pickers out of the frame and states them in the '
         'summary', (tester) async {
       await mount(tester);

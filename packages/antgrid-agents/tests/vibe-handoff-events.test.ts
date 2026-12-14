@@ -169,3 +169,35 @@ test("Vibe 3: only the latest compaction carries the summary from the model cont
   expect(compactions[1]).toMatchObject({ summary: "LATEST SUMMARY", at: "vibe-history.jsonl:4" });
   expect((await parseUnified([compaction("c1")]))[0]).toMatchObject({ note: expect.any(String) });
 });
+
+// Shapes measured on 3.2.3 (isolated home, loopback mock) after `/rewind` →
+// "Summarize from here" / "Summarize up to here"; ids and text are synthetic.
+const rewindSummary = (scope: "from_here" | "up_to_here", summary: string) => ({
+  type: "checkpoint", kind: "summary", id: `checkpoint-summary-rs-1-${scope}`, message: "Conversation summarized",
+  details: { entryId: "rs-1", scope, summary },
+});
+const rewindSummaryContext = (scope: "from_here" | "up_to_here", summary: string) => ({
+  message: { role: "user", content: [{
+    _meta: { vibe_summary: { entryId: "rs-1", scope, summary } },
+    type: "text",
+    text: `The rest of this conversation was compacted. Here is a summary of what happened after the messages above:\n\n<compaction_summary>\n${summary}\n</compaction_summary>`,
+  }] },
+  source: "injection", turn_index: 1,
+});
+
+test("Vibe 3.2.2: a /rewind summary is its own compaction and never lends its text to an earlier one", async () => {
+  const fromHere = await parseUnified(
+    [message("user", "alpha"), compaction("c1"), message("user", "bravo"), rewindSummary("from_here", "REWIND SUMMARY")],
+    [summaryContext("COMPACT SUMMARY"), rewindSummaryContext("from_here", "REWIND SUMMARY")],
+  );
+  expect(fromHere.filter((event) => event.kind === "compaction")).toEqual([
+    { kind: "compaction", summary: "COMPACT SUMMARY", at: "vibe-history.jsonl:2" },
+    expect.objectContaining({ kind: "compaction", summary: "REWIND SUMMARY", at: "vibe-history.jsonl:4" }),
+  ]);
+  const upToHere = await parseUnified(
+    [rewindSummary("up_to_here", "EARLIER TURNS"), message("user", "echo"), message("assistant", "reply")],
+    [rewindSummaryContext("up_to_here", "EARLIER TURNS")],
+  );
+  expect(upToHere.map((event) => event.kind)).toEqual(["compaction", "user", "assistant"]);
+  expect(upToHere[0]).toMatchObject({ summary: "EARLIER TURNS", at: "vibe-history.jsonl:1" });
+});

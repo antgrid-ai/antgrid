@@ -225,6 +225,9 @@ String emptyAdvertHint(bool? remoteAccessEnabled) =>
 const agentsCheckingCopy = 'Checking installed agents…';
 const agentsUnlistedCopy = "Couldn't list installed agents.";
 
+/// A connected machine that did not answer with its project list.
+const projectsUnlistedCopy = "Couldn't list this machine's projects.";
+
 /// Maps [TerminalSessionState] to a status tone for the leading dot.
 ///
 /// Green/red/grey and NOT the agent tones an agent session row uses for what

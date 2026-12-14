@@ -1,7 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/widgets/composer/carbon_composer_frame.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -64,8 +63,11 @@ void main() {
     expect(_border(tester), rest);
   });
 
-  testWidgets('a tap on the frame focuses the prompt', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+  testWidgets('a tap on the frame focuses the prompt', variant: const TargetPlatformVariant({
+    TargetPlatform.windows,
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+  }), (tester) async {
     final node = FocusNode();
     addTearDown(node.dispose);
     await _pump(tester, node);
@@ -76,7 +78,6 @@ void main() {
     );
     await tester.pump();
     expect(node.hasFocus, isTrue);
-    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('a tap on a disabled frame does not take focus', (tester) async {

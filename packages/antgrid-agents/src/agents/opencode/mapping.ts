@@ -77,6 +77,10 @@ const ERROR_BY_NAME: Record<string, ErrorClass> = {
   MessageAbortedError: { category: "aborted", retryable: false },
   MessageOutputLengthError: { category: "context_overflow", retryable: false },
   "provider.auth": { category: "auth", retryable: false },
+  // From 2.4.6 an OpenCode Go 403 for a paused, lapsed or ended subscription
+  // carries its own type instead of provider.auth. Only the account owner can
+  // fix it, so it stays out of the transient path as provider.auth did.
+  "provider.go-access": { category: "auth", retryable: false },
   aborted: { category: "aborted", retryable: false },
 };
 

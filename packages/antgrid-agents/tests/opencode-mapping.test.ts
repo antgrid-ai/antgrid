@@ -109,4 +109,16 @@ describe("opencode-mapping", () => {
     expect(mapOpencodeError(failed({ type: "aborted", message: "Aborted" })).category).toBe("aborted");
     expect(mapOpencodeError(failed({ type: "provider.transport", message: "socket hang up" })).category).toBe("unknown");
   });
+
+  // OpenCode 2.4.6+ splits an OpenCode Go 403 whose body names a refusal reason
+  // and workspace (paused, lapsed or ended subscription) out of provider.auth.
+  // Shape from the 2.5.1 binary's provider-error mapper; values are synthetic.
+  it("keeps an OpenCode Go subscription refusal out of the transient path", () => {
+    const failed = (error: object) => new OpencodeV2Events().normalize({
+      type: "session.execution.failed", id: "evt_fixture", created: 1, data: { sessionID: "ses_fixture", error },
+    } as unknown as OpenCodeEvent)[0]!.properties.error;
+    const refused = failed({ type: "provider.go-access", message: "Your OpenCode Go subscription is paused", status: 403,
+      response: { body: "{\"reason\":\"paused\",\"workspace\":\"wrk_fixture\"}" } });
+    expect(mapOpencodeError(refused)).toMatchObject({ category: "auth", retryable: false, message: "Your OpenCode Go subscription is paused" });
+  });
 });

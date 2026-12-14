@@ -110,6 +110,7 @@ final controlPlaneClientForProvider = FutureProvider.family<ControlPlaneClient?,
   final client = ControlPlaneClient(
     transport: transport,
     peerPresence: presence,
+    present: conn?.status is Connected,
     // `|| netwatchEnabled`: a desktop may already be capturing to its own
     // netwatch.log, and a remote DISARM must not take that with it — the two
     // arming routes share one recorder and neither owns the tap.
@@ -498,7 +499,7 @@ final controlPlaneAliveTargetsProvider = Provider<Set<String>>((ref) {
   // machine ONLY while that surface is live: off-screen, the picker's fallback
   // source would otherwise hold a socket open forever. That fallback bites on
   // mobile especially, where there is no Local tab, so the default 'local'
-  // selection resolves `visiblePickerSource` to the first MACHINE.
+  // selection resolves `visiblePickerSource` to a fallback MACHINE.
   final pickerVisible =
       !surface.machineWide &&
       (ref.watch(selectedRegistrationIdProvider) == null ||
@@ -522,8 +523,8 @@ final controlPlaneAliveTargetsProvider = Provider<Set<String>>((ref) {
     alive.addAll(
       ref.watch(relayConnectionManagerProvider).openControlPlaneIds(),
     );
-    // The machine the picker actually renders (the selection, or its first-
-    // source fallback when the selection is stale/default). Kept alive while
+    // The machine the picker actually renders (the selection, or its
+    // fallback when the selection is stale/default). Kept alive while
     // the picker shows it — including mid-reload, when it covers the visible
     // fallback that an inventory refresh could momentarily drop.
     final viewedMachine = ref.watch(visiblePickerSourceProvider)?.machineUuid;

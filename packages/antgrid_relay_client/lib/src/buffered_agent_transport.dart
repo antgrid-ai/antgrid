@@ -8,6 +8,42 @@ import 'terminal_attachment.dart';
 import 'tunnel_stream.dart';
 import 'upload_stream.dart';
 
+/// Channel of the [SnapshotEnd] marker. No agent frame rides it, so a reader
+/// that keeps only the `control` channel never sees the marker.
+const kSnapshotEndChannel = 'transport';
+
+/// The in-band end of an establishment's durable-state (`state.snapshot`)
+/// pull: put on [AgentTransport.messages] after the frames that pull carried,
+/// or in their place when it ended without them.
+///
+/// It rides the same stream as the frames so a reader can rely on order:
+/// every frame the pull carried is delivered before the marker. A reader that
+/// mirrors the agent's durable state is in sync once it sees one, which is
+/// what being connected alone cannot say, since the pull lands after the
+/// connection is up.
+class SnapshotEnd {
+  static const type = 'transport:snapshot-end';
+
+  /// Whether the agent answered the pull with its durable frames. False for a
+  /// pull that timed out or was refused: a frame not delivered by then is not
+  /// coming from this pull.
+  final bool answered;
+
+  const SnapshotEnd({required this.answered});
+
+  InboundMessage toMessage() => InboundMessage(kSnapshotEndChannel, {
+    'type': type,
+    'answered': answered,
+  });
+
+  /// The marker [message] carries, or null for any other message.
+  static SnapshotEnd? from(InboundMessage message) {
+    if (message.channel != kSnapshotEndChannel) return null;
+    if (message.json['type'] != type) return null;
+    return SnapshotEnd(answered: message.json['answered'] == true);
+  }
+}
+
 /// Shared scaffolding for [AgentTransport] implementations.
 ///
 /// Holds the request/response correlation table, the snapshot-replay buffer,
@@ -19,7 +55,8 @@ import 'upload_stream.dart';
 ///
 /// The non-private members below ([outbound], [snapshotCache],
 /// [stateController], [pending], [dispatchDecoded], [failAllPending],
-/// [setState], [requestVia], [noteRequestFailed], [noteEstablishedChanged])
+/// [setState], [requestVia], [noteRequestFailed], [noteEstablishedChanged],
+/// [endSnapshot])
 /// are protected-by-convention: they exist for subclasses and the package's own
 /// transports, and callers go through the [AgentTransport] interface. The
 /// package does not depend on `package:meta`, so nothing enforces it.
@@ -523,6 +560,19 @@ abstract class BufferedAgentTransport implements AgentTransport {
     _currentState = state;
     stateController.add(state);
     noteEstablishedChanged();
+  }
+
+  /// Ends a durable-state pull with a [SnapshotEnd] marker, after any frames
+  /// it carried. The cache keeps only the latest marker, so a subscriber that
+  /// attaches later learns how the last pull ended along with its frames;
+  /// without it, one attaching after the pull would wait for an end that
+  /// already passed.
+  void endSnapshot({required bool answered}) {
+    final marker = SnapshotEnd(answered: answered).toMessage();
+    snapshotCache
+      ..removeWhere((m) => SnapshotEnd.from(m) != null)
+      ..add(marker);
+    if (!outbound.isClosed) outbound.add(marker);
   }
 }
 

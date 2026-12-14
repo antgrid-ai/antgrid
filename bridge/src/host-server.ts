@@ -1920,10 +1920,14 @@ export class HostServer {
       // payload is still a cheap no-op.
       if (msg.method === "state.snapshot" && snapshotAsksFor(msg.params, ["agent:projects", "agent:tools"])) {
         this.sendProjectsAdvertisement(bus);
+        // A failed scan still answers, with whatever tools advert the cache
+        // holds. Left unanswered, the phone keeps checking until the pull's
+        // own deadline (70 s); answered without tools, it can offer Retry.
         void this.sendToolsAdvertisement(bus, true)
+          .catch((err) => log.warn("state.snapshot discovery failed: %s", err))
           .then(() => dispatchRpc(bus, msg))
           .then((res) => this.answerAsker(res, channel, bus, peerId))
-          .catch((err) => log.warn("state.snapshot discovery failed: %s", err));
+          .catch((err) => log.warn("state.snapshot answer failed: %s", err));
         return;
       }
       if (msg.method === "sessions.list") {
