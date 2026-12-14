@@ -34,6 +34,7 @@ export function opencodeResumeReplay(
   sessionId: string,
   messages: any[],
   contextWindowFor?: (providerID: string, modelID: string) => number | undefined,
+  cwd?: string,
 ): AbMessage[] {
   const turns: ReplayTurn[] = [];
   let current: ReplayTurn | null = null;
@@ -58,7 +59,7 @@ export function opencodeResumeReplay(
     const turn = turnFor(at);
     let firstTextItemId: string | undefined;
     for (const part of Array.isArray(msg?.parts) ? msg.parts : []) {
-      const item = mapPart({ ...part, messageID: part?.messageID ?? msg?.info?.id }, role);
+      const item = mapPart({ ...part, messageID: part?.messageID ?? msg?.info?.id }, role, { cwd });
       if (!item) continue;
       if (firstTextItemId === undefined && item.kind === "message" && part?.type === "text") {
         firstTextItemId = item.itemId;

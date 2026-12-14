@@ -170,4 +170,68 @@ void main() {
     });
     expect(parsed, isA<AgentTurnStart>());
   });
+
+  group('AgentItem.display', () {
+    test('parses action, target, scope and summary', () {
+      final item = AgentItem.fromJson({
+        'itemId': 'i',
+        'kind': 'tool_call',
+        'display': {
+          'action': 'search',
+          'target': 'foo',
+          'scope': 'src',
+          'summary': 's',
+        },
+      });
+      expect(item.display?.action, 'search');
+      expect(item.display?.target, 'foo');
+      expect(item.display?.scope, 'src');
+      expect(item.display?.summary, 's');
+      expect(item.display?.more, isNull);
+    });
+
+    test('more keeps only a positive integer', () {
+      ToolDisplay? parse(Object? more) => AgentItem.fromJson({
+        'itemId': 'i',
+        'kind': 'tool_call',
+        'display': {'action': 'read', 'target': 'a', 'more': more},
+      }).display;
+      expect(parse(2)?.more, 2);
+      expect(parse(0)?.more, isNull);
+      expect(parse('2')?.more, isNull);
+      expect(parse(1.5)?.more, isNull);
+    });
+
+    test('malformed display is null', () {
+      for (final bad in <Object?>[
+        'x',
+        {'target': 't'},
+        {'action': ''},
+        {'action': 3},
+      ]) {
+        expect(
+          AgentItem.fromJson({
+            'itemId': 'i',
+            'kind': 'tool_call',
+            'display': bad,
+          }).display,
+          isNull,
+        );
+      }
+    });
+
+    test('non-string optionals become null', () {
+      final d = ToolDisplay.fromJson({'action': 'read', 'target': 5});
+      expect(d?.target, isNull);
+    });
+
+    test('copyWith keeps display', () {
+      final item = AgentItem.fromJson({
+        'itemId': 'i',
+        'kind': 'tool_call',
+        'display': {'action': 'read', 'target': 'a'},
+      });
+      expect(item.copyWith(status: 'completed').display?.target, 'a');
+    });
+  });
 }

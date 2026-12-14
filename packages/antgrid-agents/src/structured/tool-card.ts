@@ -4,6 +4,7 @@
 // wire words); what they may produce is decided here, once.
 
 import type { AgentError, AgentItem } from "../protocol";
+import type { ToolDisplay } from "./tool-display";
 
 export type ToolContent = NonNullable<AgentItem["content"]>;
 
@@ -42,6 +43,7 @@ export function toolCall(f: {
   rawOutput?: unknown;
   content?: ToolContent;
   error?: AgentError;
+  display?: ToolDisplay;
 }): AgentItem {
   return {
     itemId: f.itemId,
@@ -53,6 +55,7 @@ export function toolCall(f: {
     ...(f.rawOutput !== undefined ? { rawOutput: f.rawOutput } : {}),
     ...(f.content !== undefined ? { content: f.content } : {}),
     ...(f.error !== undefined ? { error: f.error } : {}),
+    ...(f.display !== undefined ? { display: f.display } : {}),
   };
 }
 

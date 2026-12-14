@@ -57,6 +57,8 @@ export interface OpencodeDriverOpts {
   client: OpencodeClientLike;
   sendMessage: (msg: AbMessage) => void;
   onLifecycle?: (evt: DriverLifecycleEvent) => void;
+  /** Project checkout, so tool targets render relative to it. */
+  cwd?: string;
 }
 
 type ModelRef = { providerID: string; modelID: string };
@@ -77,6 +79,7 @@ export class OpencodeDriver extends ChatSession {
 
   private readonly client: OpencodeClientLike;
   private readonly onLifecycle?: (evt: DriverLifecycleEvent) => void;
+  private readonly cwd?: string;
 
   private rootSessionId = "";
   // Whether the last session.status was a retry, so only the transition back to
@@ -105,6 +108,7 @@ export class OpencodeDriver extends ChatSession {
     super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage, onAgentSession: opts.onAgentSession });
     this.client = opts.client;
     this.onLifecycle = opts.onLifecycle;
+    this.cwd = opts.cwd;
   }
 
   protected async startBackend(resumeId?: string): Promise<string> {
@@ -124,6 +128,7 @@ export class OpencodeDriver extends ChatSession {
           this.sessionId,
           history,
           (p, m) => this.modelContextWindows.get(`${p}/${m}`),
+      this.cwd,
         ));
         this.syncContextFromHistory(history);
       } catch {
@@ -151,6 +156,7 @@ export class OpencodeDriver extends ChatSession {
       this.sessionId,
       history,
       (p, m) => this.modelContextWindows.get(`${p}/${m}`),
+      this.cwd,
     );
   }
 
@@ -231,6 +237,7 @@ export class OpencodeDriver extends ChatSession {
       this.sessionId,
       nextHistory,
       (p, m) => this.modelContextWindows.get(`${p}/${m}`),
+      this.cwd,
     ));
     this.syncContextFromHistory(nextHistory);
   }
@@ -471,7 +478,7 @@ export class OpencodeDriver extends ChatSession {
       this.emitPlan(this.activeTurnId ?? "", mapPlanEntries(part.state.input?.todos));
     }
     const role = this.messageRole.get(part.messageID) ?? "assistant";
-    const mapped = mapPart(part, role);
+    const mapped = mapPart(part, role, { cwd: this.cwd });
     if (!mapped) return;
     const parentItemId = this.parentItemIdFor(owner);
     const item = parentItemId ? { ...mapped, parentItemId } : mapped;

@@ -1,6 +1,7 @@
 import { type AbMessage } from "../../protocol";
 import {
   mapThreadItem,
+  codexCommandScript,
   mapCodexError,
   mapTurnStatusToStopReason,
   mapPlanStepStatus,
@@ -9,6 +10,7 @@ import {
 import { codexResumeReplay } from "./resume-replay";
 import { planElicitation, type FlatQuestion } from "../../structured/mcp-elicitation";
 import { agentError } from "../../structured/agent-error";
+import { firstLine } from "../../structured/tool-display";
 import {
   ChatSession,
   type ChatSessionProfile,
@@ -155,7 +157,7 @@ export class CodexDriver extends ChatSession {
         const res = (await this.ep.request("thread/resume", { threadId: resumeId, ...instructions })) as any;
         this.threadId = res?.thread?.id ?? resumeId;
         this.seedFromThreadResponse(res);
-        this.emitTranscriptReplay(codexResumeReplay(this.sessionId, res?.thread));
+        this.emitTranscriptReplay(codexResumeReplay(this.sessionId, res?.thread, this.cwd));
         if (guidance) await this.injectGuidance(guidance);
         void this.discoverCapabilities();
         return this.threadId;
@@ -217,7 +219,7 @@ export class CodexDriver extends ChatSession {
     })) as any;
     const turns: any[] = Array.isArray(res?.thread?.turns) ? res.thread.turns : [];
     const completed = turns.filter((t) => t?.status === "completed");
-    return codexResumeReplay(this.sessionId, { ...res?.thread, turns: completed });
+    return codexResumeReplay(this.sessionId, { ...res?.thread, turns: completed }, this.cwd);
   }
 
   protected async sendPrompt(text: string, commandId?: string): Promise<void> {
@@ -393,7 +395,7 @@ export class CodexDriver extends ChatSession {
     const turns = await this.revertedTurns(target.turnId);
     this.seedTurnsFromThread({ turns });
     this.emitSessionReset();
-    this.emitTranscriptReplay(codexResumeReplay(this.sessionId, { turns }));
+    this.emitTranscriptReplay(codexResumeReplay(this.sessionId, { turns }, this.cwd));
   }
 
   private async revertedTurns(turnId: string): Promise<any[]> {
@@ -520,12 +522,12 @@ export class CodexDriver extends ChatSession {
         && typeof p.item.processId === "string" && p.item.processId.length > 0) {
         this.liveExecs.set(String(p.item.id ?? ""), {
           processId: p.item.processId,
-          title: String(p.item.command ?? "shell"),
+          title: firstLine(codexCommandScript(p.item).script) || "shell",
           startedAt: Date.now(),
         });
       }
       if (p?.item?.type === "plan") return this.handleTextPlan(p);
-      const item = mapThreadItem(p?.item);
+      const item = mapThreadItem(p?.item, { cwd: this.cwd });
       if (!item) return;
       this.emitItem(item.itemId, item as unknown as Record<string, unknown>, {
         turnId: p?.turnId ?? this.activeTurnId ?? "",
@@ -545,7 +547,7 @@ export class CodexDriver extends ChatSession {
         stopped = this.stoppedExecs.delete(key);
       }
       if (p?.item?.type === "plan") return this.handleTextPlan(p);
-      const item = mapThreadItem(p?.item);
+      const item = mapThreadItem(p?.item, { cwd: this.cwd });
       if (!item) return;
       if (stopped) item.status = "cancelled"; // we killed it — codex's "failed" is our stop
       this.emitItem(item.itemId, item as unknown as Record<string, unknown>, {

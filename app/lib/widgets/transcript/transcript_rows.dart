@@ -1,5 +1,6 @@
 import '../../models/agent_event.dart';
 import '../../services/agent_session_service.dart';
+import 'explore_items.dart';
 
 /// One renderable transcript row. [rowKey] is stable across rebuilds so list
 /// children keep identity while the transcript streams.
@@ -30,16 +31,48 @@ class MessageRowData extends TranscriptRow {
 class ReasoningRowData extends TranscriptRow {
   final AgentItem item;
   final bool isStreaming;
-  const ReasoningRowData(this.item, {required this.isStreaming});
+
+  /// Rendered under an [ExploreGroupRowData] header, so the view indents it.
+  final bool nested;
+  const ReasoningRowData(
+    this.item, {
+    required this.isStreaming,
+    this.nested = false,
+  });
   @override
   String get rowKey => 'reason:${item.itemId}';
 }
 
 class ToolCallRowData extends TranscriptRow {
   final AgentItem item;
-  const ToolCallRowData(this.item);
+
+  /// Rendered under an [ExploreGroupRowData] header, so the view indents it.
+  final bool nested;
+  const ToolCallRowData(this.item, {this.nested = false});
   @override
   String get rowKey => 'tool:${item.itemId}';
+}
+
+/// A run of two or more exploration calls (read, list, search) collapsed under
+/// one header. [items] is the whole span, including reasoning sandwiched
+/// between the calls.
+class ExploreGroupRowData extends TranscriptRow {
+  final String turnId;
+  final List<AgentItem> items;
+  final bool live;
+  final bool expanded;
+
+  /// The first exploration item's id, which stays put as the run grows.
+  final String groupKey;
+  const ExploreGroupRowData({
+    required this.turnId,
+    required this.items,
+    required this.live,
+    required this.expanded,
+    required this.groupKey,
+  });
+  @override
+  String get rowKey => 'explore:$groupKey';
 }
 
 class PlanRowData extends TranscriptRow {
@@ -141,6 +174,9 @@ class _TurnRows {
   final List<String> anchorIds;
   final List<AgentTokenUsage?> anchorUsages;
 
+  final List<String> groupKeys;
+  final List<bool> groupExpanded;
+
   const _TurnRows({
     required this.turn,
     required this.expanded,
@@ -148,14 +184,28 @@ class _TurnRows {
     required this.turnUsage,
     required this.anchorIds,
     required this.anchorUsages,
+    required this.groupKeys,
+    required this.groupExpanded,
   });
 
   // Usage is compared per value, not by map identity: every live agent:usage
   // installs new maps, and a settled turn must not re-derive when only another
   // turn's entry changed. The map itself is deliberately not retained, or each
   // reused entry would pin the version it was derived from.
-  bool holdsFor(AgentTurn t, bool exp, AgentSessionState state) {
+  bool holdsFor(
+    AgentTurn t,
+    bool exp,
+    AgentSessionState state,
+    Set<String> expandedGroupIds,
+  ) {
     if (!identical(turn, t) || expanded != exp) return false;
+    // Before the open-turn early return: a group toggled inside a streaming
+    // turn must re-derive, and the turn object itself did not change.
+    for (var i = 0; i < groupKeys.length; i++) {
+      if (expandedGroupIds.contains(groupKeys[i]) != groupExpanded[i]) {
+        return false;
+      }
+    }
     if (t.stopReason == null) return true;
     if (!identical(state.usageByTurn[t.turnId], turnUsage)) return false;
     for (var i = 0; i < anchorIds.length; i++) {
@@ -173,7 +223,12 @@ class _TurnRows {
 List<TranscriptRow> deriveRows(
   AgentSessionState state, {
   required Set<String> expandedTurnIds,
-}) => TranscriptRowCache().derive(state, expandedTurnIds: expandedTurnIds);
+  Set<String> expandedGroupIds = const {},
+}) => TranscriptRowCache().derive(
+  state,
+  expandedTurnIds: expandedTurnIds,
+  expandedGroupIds: expandedGroupIds,
+);
 
 /// The row derivation with per-turn reuse. A view re-derives on every state change;
 /// a turn whose object, fold state and attached usage are unchanged keeps the
@@ -188,6 +243,7 @@ class TranscriptRowCache {
   List<TranscriptRow> derive(
     AgentSessionState state, {
     required Set<String> expandedTurnIds,
+    Set<String> expandedGroupIds = const {},
     Set<String> dismissedErrorTurnIds = const {},
   }) {
     final rows = <TranscriptRow>[];
@@ -195,9 +251,14 @@ class TranscriptRowCache {
     for (final turn in state.turns) {
       final expanded = _isExpanded(turn, expandedTurnIds);
       final prior = _byTurnId[turn.turnId];
-      final entry = prior != null && prior.holdsFor(turn, expanded, state)
+      final entry = prior != null && prior.holdsFor(turn, expanded, state, expandedGroupIds)
           ? prior
-          : _deriveTurn(turn, state, expanded: expanded);
+          : _deriveTurn(
+              turn,
+              state,
+              expanded: expanded,
+              expandedGroupIds: expandedGroupIds,
+            );
       next[turn.turnId] = entry;
       // Filtered here rather than in the entry so cached rows never depend on
       // which errors the user has dismissed.
@@ -222,15 +283,70 @@ _TurnRows _deriveTurn(
   AgentTurn turn,
   AgentSessionState state, {
   required bool expanded,
+  required Set<String> expandedGroupIds,
 }) {
   final settled = turn.stopReason != null;
   final turnRows = <TranscriptRow>[];
+  final groupKeys = <String>[];
+  final groupExpanded = <bool>[];
 
   if (expanded) {
-    for (final item in turn.items) {
+    final items = turn.items;
+    var i = 0;
+    while (i < items.length) {
+      final item = items[i];
+      if (isExploreItem(item)) {
+        // The run ends at its last exploration item, so reasoning before the
+        // first or after the last call stays outside the group.
+        var last = i;
+        var count = 1;
+        for (var j = i + 1; j < items.length; j++) {
+          final next = items[j];
+          if (next.parentItemId != item.parentItemId) break;
+          if (isExploreItem(next)) {
+            last = j;
+            count++;
+          } else if (next.kind != 'reasoning') {
+            break;
+          }
+        }
+        if (count >= 2) {
+          final span = items.sublist(i, last + 1);
+          final groupKey = item.itemId;
+          final open = expandedGroupIds.contains(groupKey);
+          // A stale running child in a settled turn must not spin forever.
+          final live =
+              !settled &&
+              (span.any((s) => s.status == 'running' || s.status == 'pending') ||
+                  identical(items[last], items.last));
+          groupKeys.add(groupKey);
+          groupExpanded.add(open);
+          turnRows.add(
+            ExploreGroupRowData(
+              turnId: turn.turnId,
+              items: span,
+              live: live,
+              expanded: open,
+              groupKey: groupKey,
+            ),
+          );
+          if (open) {
+            for (final child in span) {
+              turnRows.add(
+                child.kind == 'reasoning'
+                    ? ReasoningRowData(child, isStreaming: false, nested: true)
+                    : ToolCallRowData(child, nested: true),
+              );
+            }
+          }
+          i = last + 1;
+          continue;
+        }
+      }
+      i++;
       if (!settled && item.kind == 'compaction') continue;
       final streamingTail =
-          !settled && turn.items.isNotEmpty && identical(item, turn.items.last);
+          !settled && identical(item, items.last);
       turnRows.add(_rowFor(item, turnId: turn.turnId, streaming: streamingTail));
     }
   } else {
@@ -346,6 +462,8 @@ _TurnRows _deriveTurn(
     turnUsage: turnUsage,
     anchorIds: anchorIds,
     anchorUsages: anchorUsages,
+    groupKeys: groupKeys,
+    groupExpanded: groupExpanded,
   );
 }
 

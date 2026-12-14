@@ -249,3 +249,56 @@ describe("adoptLiveTurn", () => {
     expect(adoptLiveTurn(frames, { turnId: "turn-1", prompt: "continue", at })).toBe(frames);
   });
 });
+
+describe("claudeResumeReplay tool display", () => {
+  const tools = (out: any[]) => out.filter((m) => m.type === "agent:item-added" && m.item?.kind === "tool_call").map((m) => m.item);
+
+  it("gives a replayed Read its relative display and clipped rawInput", () => {
+    const out = claudeResumeReplay("s1", [
+      { type: "user", uuid: "u1", message: { role: "user", content: "go" } },
+      { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/proj/src/a.ts" } }] } },
+    ], "/proj");
+    const [tool] = tools(out);
+    expect(tool.rawInput).toEqual({ file_path: "/proj/src/a.ts" });
+    expect(tool.display).toEqual({ action: "read", target: "src/a.ts" });
+    expect(tool.status).toBe("completed");
+  });
+
+  it("marks a tool whose result is_error as errored", () => {
+    const out = claudeResumeReplay("s1", [
+      { type: "user", uuid: "u1", message: { role: "user", content: "go" } },
+      { type: "assistant", uuid: "a1", message: { role: "assistant", content: [
+        { type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } },
+        { type: "tool_use", id: "t2", name: "Bash", input: { command: "bun lint" } },
+      ] } },
+      { type: "user", uuid: "u2", message: { role: "user", content: [
+        { type: "tool_result", tool_use_id: "t1", is_error: true, content: "boom" },
+        { type: "tool_result", tool_use_id: "t2", content: "ok" },
+      ] } },
+    ], "/proj");
+    const [a, b] = tools(out);
+    expect(a.status).toBe("error");
+    expect(b.status).toBe("completed");
+  });
+
+  it("clips a long Write content so replay frames stay small", () => {
+    const content = "x".repeat(5000);
+    const out = claudeResumeReplay("s1", [
+      { type: "user", uuid: "u1", message: { role: "user", content: "go" } },
+      { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Write", input: { file_path: "/proj/a.txt", content } }] } },
+    ], "/proj");
+    const [tool] = tools(out);
+    expect(tool.rawInput.content.length).toBeLessThan(2000);
+    expect(tool.rawInput.content).toContain("more chars");
+    expect(tool.display).toEqual({ action: "write", target: "a.txt" });
+  });
+
+  it("omits rawInput when the tool_use carried no input", () => {
+    const out = claudeResumeReplay("s1", [
+      { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Mystery" }] } },
+    ]);
+    const [tool] = tools(out);
+    expect("rawInput" in tool).toBe(false);
+    expect(tool.display).toBeUndefined();
+  });
+});

@@ -10,6 +10,7 @@ import '../diff_view.dart';
 import '../selection/block_source.dart';
 import '../selection/transcript_selection_scope.dart';
 import '../transcript_carbon_kit.dart';
+import '../tool_display.dart';
 import '../transcript_rows.dart';
 
 const _kTerminalTailLines = 40;
@@ -61,6 +62,9 @@ class _ToolCallCardState extends State<ToolCallCard> {
   final _terminalCache =
       <ToolContent, ({bool showAll, int lineCount, bool truncated, String visible})>{};
   final _jsonCache = <String, ({Object value, String pretty})>{};
+  // Keyed by the identity of the rawInput it was derived from, so a settled
+  // card does not rebuild the residual map on every state emission.
+  ({Object source, Map<String, Object?> residual})? _residualCache;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +74,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
     final failed = item.error != null || item.status == 'error';
     final showBody = (widget.expanded && hasBody) || item.error != null;
     final status = failed ? 'error' : (item.status ?? '');
+    final headerSpan = toolHeaderSpan(context, item, failed: failed);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -78,14 +83,20 @@ class _ToolCallCardState extends State<ToolCallCard> {
           expanded: hasBody ? showBody : null,
           onTap: hasBody && item.error == null ? widget.onToggle : null,
           leading: CarbonIcon(_kindIcon(item.toolKind)),
-          title: Text(
-            item.title ?? item.toolKind ?? 'tool',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: transcriptDataStyle(
-              context,
-            ).copyWith(color: failed ? colors.textError : null),
-          ),
+          title: headerSpan != null
+              ? Text.rich(
+                  headerSpan,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                )
+              : Text(
+                  item.title ?? item.toolKind ?? 'tool',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: transcriptDataStyle(
+                    context,
+                  ).copyWith(color: failed ? colors.textError : null),
+                ),
           trailing: [
             if (widget.isBackground)
               const CarbonTag(label: 'Background', size: CarbonTagSize.small),
@@ -121,6 +132,36 @@ class _ToolCallCardState extends State<ToolCallCard> {
           sourceBuilder: src,
           child: child,
         );
+
+    final command = _shellCommand(item);
+    if (command != null) {
+      final input = item.rawInput as Map;
+      final description = input['description'];
+      final cwd = input['cwd'];
+      if (description is String && description.isNotEmpty) {
+        children.add(
+          wrap(
+            () => plainTextSource(description),
+            Text(description, style: transcriptHelperStyle(context)),
+          ),
+        );
+      }
+      children.add(
+        wrap(
+          () => codeSource(
+            _jsonVisible('command', command, raw: true),
+            language: 'sh',
+          ),
+          _json(
+            context,
+            'command',
+            command,
+            raw: true,
+            note: cwd is String && cwd.isNotEmpty ? cwd : null,
+          ),
+        ),
+      );
+    }
 
     // Wrapped like every other body block so a cross-block copy carries the
     // error text in Markdown/HTML too, not just the plain-text native path.
@@ -169,14 +210,12 @@ class _ToolCallCardState extends State<ToolCallCard> {
           );
       }
     }
-    if (item.rawInput != null) {
+    final input = command != null ? _residualInput(item) : item.rawInput;
+    if (input != null) {
       children.add(
         wrap(
-          () => codeSource(
-            _jsonVisible('input', item.rawInput!),
-            language: 'json',
-          ),
-          _json(context, 'input', item.rawInput!),
+          () => codeSource(_jsonVisible('input', input), language: 'json'),
+          _json(context, 'input', input),
         ),
       );
     }
@@ -209,6 +248,37 @@ class _ToolCallCardState extends State<ToolCallCard> {
         ),
       ),
     );
+  }
+
+  // Gated on toolKind so an MCP tool that happens to take a `command` argument
+  // keeps rendering as JSON.
+  String? _shellCommand(AgentItem item) {
+    if (item.toolKind != 'shell') return null;
+    final input = item.rawInput;
+    if (input is! Map) return null;
+    final command = input['command'];
+    return command is String && command.isNotEmpty ? command : null;
+  }
+
+  // What the command block does not already show; null when nothing is left.
+  Map<String, Object?>? _residualInput(AgentItem item) {
+    final source = item.rawInput;
+    if (source is! Map) return null;
+    var hit = _residualCache;
+    if (hit == null || !identical(hit.source, source)) {
+      hit = (
+        source: source,
+        residual: {
+          for (final e in source.entries)
+            if (e.key != 'command' &&
+                e.key != 'cwd' &&
+                e.key != 'description')
+              e.key as String: e.value,
+        },
+      );
+      _residualCache = hit;
+    }
+    return hit.residual.isEmpty ? null : hit.residual;
   }
 
   // Visible tail = exactly what the widget renders; drives both the on-screen
@@ -315,7 +385,8 @@ class _ToolCallCardState extends State<ToolCallCard> {
     );
   }
 
-  String _prettyJson(String label, Object value) {
+  String _prettyJson(String label, Object value, {bool raw = false}) {
+    if (raw && value is String) return value;
     final hit = _jsonCache[label];
     if (hit != null && identical(hit.value, value)) return hit.pretty;
     String pretty;
@@ -331,8 +402,8 @@ class _ToolCallCardState extends State<ToolCallCard> {
   // Visible (possibly clipped) JSON = what the widget renders; drives the copy
   // source so selection copy matches the screen. Reads _expandedJson so a
   // "Show all" expansion widens the copy at copy time.
-  String _jsonVisible(String label, Object value) =>
-      _clipJson(label, _prettyJson(label, value));
+  String _jsonVisible(String label, Object value, {bool raw = false}) =>
+      _clipJson(label, _prettyJson(label, value, raw: raw));
 
   String _clipJson(String label, String pretty) {
     final clipped =
@@ -340,8 +411,14 @@ class _ToolCallCardState extends State<ToolCallCard> {
     return clipped ? pretty.substring(0, _kRawJsonClip) : pretty;
   }
 
-  Widget _json(BuildContext context, String label, Object value) {
-    final pretty = _prettyJson(label, value);
+  Widget _json(
+    BuildContext context,
+    String label,
+    Object value, {
+    bool raw = false,
+    String? note,
+  }) {
+    final pretty = _prettyJson(label, value, raw: raw);
     final visible = _clipJson(label, pretty);
     final clipped = visible.length < pretty.length;
     return Column(
@@ -351,7 +428,22 @@ class _ToolCallCardState extends State<ToolCallCard> {
           child: Row(
             children: [
               Text(label, style: transcriptHelperStyle(context)),
-              const Spacer(),
+              if (note != null)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: CarbonSpacing.spacing03,
+                    ),
+                    child: Text(
+                      'in $note',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: transcriptHelperStyle(context),
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
               CarbonButton.iconOnly(
                 icon: const CarbonIcon(CarbonIcons.copy),
                 semanticLabel: 'Copy',

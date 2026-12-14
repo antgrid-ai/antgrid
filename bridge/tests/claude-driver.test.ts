@@ -367,6 +367,20 @@ describe("ClaudeDriver turn lifecycle", () => {
     expect(updated?.status).toBe("completed");
     expect(updated?.toolKind).toBe("shell");
     expect(updated?.title).toBe("Bash");
+    expect(updated?.display).toEqual({ action: "list", target: "." });
+  });
+
+  it("describes a non-exploring Bash call as a run", async () => {
+    const { driver, sent, fake } = await started();
+    await driver.prompt("test");
+    fake.emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }] }, uuid: "u2", session_id: "sess-1" });
+    await flush();
+    fake.emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] }, session_id: "sess-1" });
+    await flush();
+    const updated = sent.filter((m) => m.type === "agent:item-updated")
+      .map((m) => (m as any).item).find((i: any) => i.itemId === "tool:t1");
+    expect(updated?.display).toEqual({ action: "run", target: "bun test" });
+    expect(updated?.title).toBe("Bash");
   });
 
   it("emits agent:turn-end(end_turn) and usage with the model context window", async () => {

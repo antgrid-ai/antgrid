@@ -5,6 +5,7 @@ import {
   compaction, message as messageItem, reasoning, toolCall, toolOutput,
   type PlanStatus, type ToolKind, type ToolStatus,
 } from "../../structured/tool-card";
+import { displayPath, firstLine, shellDisplay, type ToolDisplay } from "../../structured/tool-display";
 
 /** opencode builtin tool name -> normalized toolKind. */
 export function toolKind(name: string): ToolKind {
@@ -13,15 +14,19 @@ export function toolKind(name: string): ToolKind {
     case "shell": return "shell";
     case "edit":
     case "write":
-    case "patch": return "edit";
+    case "patch":
+    case "apply_patch": return "edit";
     case "read": return "read";
     case "webfetch":
     case "fetch": return "fetch";
     case "grep":
     case "glob":
     case "list":
-    case "ls": return "search";
-    case "task": return "task";
+    case "ls":
+    case "websearch":
+    case "codesearch": return "search";
+    case "task":
+    case "subagent": return "task";
     // MCP tools are namespaced "<server>_<tool>"; bare builtins are not.
     default: return name.includes("_") ? "mcp" : "other";
   }
@@ -95,8 +100,73 @@ export function mapOpencodeError(err: any): AgentError {
   });
 }
 
+const PATCH_FILE = /^\*\*\* (Update|Add|Delete) File: (.+?)\s*$/gm;
+
+/** What an opencode tool call did, from its input. Undefined while the input is
+ *  absent (a v2 part announced before its arguments arrive) or lacks a field the
+ *  tool needs. `state.title` is never read: it is the tool's own free text. */
+export function opencodeToolDisplay(name: string, input: unknown, cwd?: string): ToolDisplay | undefined {
+  if (!input || typeof input !== "object") return undefined;
+  const i = input as Record<string, unknown>;
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v.trim() !== "" ? v : undefined);
+  const rel = (p: string) => displayPath(p, cwd);
+  const p = str(i.filePath) ?? str(i.path);
+  const tool = name.toLowerCase();
+  switch (tool) {
+    case "bash":
+    case "shell":
+      return shellDisplay(i.command, i.description, cwd);
+    case "read":
+    case "write":
+    case "edit":
+      return p ? { action: tool, target: rel(p) } : undefined;
+    case "grep":
+    case "glob": {
+      const pattern = str(i.pattern);
+      if (!pattern) return undefined;
+      const scope = p ? rel(p) : str(i.include);
+      return { action: "search", target: firstLine(pattern), ...(scope ? { scope } : {}) };
+    }
+    case "list":
+    case "ls":
+      return { action: "list", target: rel(p ?? ".") };
+    case "webfetch":
+    case "fetch": {
+      const url = str(i.url);
+      return url ? { action: "fetch", target: url } : undefined;
+    }
+    case "websearch":
+    case "codesearch": {
+      const query = str(i.query);
+      return query ? { action: "web", target: firstLine(query) } : undefined;
+    }
+    case "task":
+    case "subagent": {
+      const description = str(i.description);
+      return description ? { action: "task", target: firstLine(description) } : undefined;
+    }
+    case "todowrite": return { action: "todo" };
+    case "question": return { action: "ask" };
+    case "patch":
+    case "apply_patch": {
+      const text = str(i.patchText);
+      if (!text) return undefined;
+      const hits = [...text.matchAll(PATCH_FILE)];
+      if (hits.length === 0) return undefined;
+      const action = hits[0]![1] === "Add" ? "create" : hits[0]![1] === "Delete" ? "delete" : "edit";
+      return { action, target: rel(hits[0]![2]!), ...(hits.length > 1 ? { more: hits.length - 1 } : {}) };
+    }
+    default:
+      return name.includes("_") ? { action: "call", target: name } : undefined;
+  }
+}
+
 /** Map one opencode message Part to a normalized AgentItem, or null if ignored. */
-export function mapPart(part: any, role: "assistant" | "user" = "assistant"): AgentItem | null {
+export function mapPart(
+  part: any,
+  role: "assistant" | "user" = "assistant",
+  ctx: { cwd?: string } = {},
+): AgentItem | null {
   if (!part || typeof part !== "object") return null;
   const itemId: string = part.id ?? "";
   switch (part.type) {
@@ -112,8 +182,10 @@ export function mapPart(part: any, role: "assistant" | "user" = "assistant"): Ag
     case "tool": {
       const kind = toolKind(String(part.tool ?? ""));
       const state = part.state ?? {};
+      const display = opencodeToolDisplay(String(part.tool ?? ""), state.input, ctx.cwd);
       return toolCall({
         itemId, toolKind: kind,
+        ...(display ? { display } : {}),
         status: mapToolStatus(state.status),
         title: String(state.title ?? part.tool ?? "tool"),
         rawInput: state.input,
@@ -127,8 +199,12 @@ export function mapPart(part: any, role: "assistant" | "user" = "assistant"): Ag
       // PatchPart carries changed file paths, not diff text (the diff body is not
       // on the event); emit a per-file diff stub so the UI lists the touched files.
       const files: string[] = Array.isArray(part.files) ? part.files : [];
+      const target = files.length > 0 ? displayPath(String(files[0]), ctx.cwd) : undefined;
       return toolCall({
         itemId, toolKind: "edit", status: "completed", title: "Edit files",
+        ...(target
+          ? { display: { action: "edit" as const, target, ...(files.length > 1 ? { more: files.length - 1 } : {}) } }
+          : {}),
         content: files.map((f) => ({ type: "diff" as const, path: String(f), newText: "" })),
       });
     }

@@ -44,6 +44,14 @@ export const AgentItemSchema = z.object({
   rawOutput: z.unknown().optional(),
   content: z.array(ToolContentSchema).optional(),
   error: AgentErrorSchema.optional(),
+  // Open string: a newer bridge may name an action this build does not know.
+  display: z.object({
+    action: z.string(),
+    target: z.string().optional(),
+    scope: z.string().optional(),
+    summary: z.string().optional(),
+    more: z.number().int().positive().optional(),
+  }).optional(),
   // plan
   entries: z.array(z.object({ text: z.string(), status: z.string() })).optional(),
   // subtask
