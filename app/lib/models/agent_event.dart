@@ -104,6 +104,43 @@ class PlanEntry {
   const PlanEntry({required this.text, required this.status});
 }
 
+/// What a tool call did, computed by the bridge; the app owns the wording and
+/// tense (see widgets/transcript/tool_display.dart). `action` is an open string.
+class ToolDisplay {
+  final String action;
+  final String? target;
+  final String? scope;
+  final String? summary;
+
+  /// Further targets the same call touched beyond [target] (`cat a b c` reads
+  /// [target] plus 2 more), kept out of the path text so it can be counted.
+  final int? more;
+  const ToolDisplay({
+    required this.action,
+    this.target,
+    this.scope,
+    this.summary,
+    this.more,
+  });
+
+  static ToolDisplay? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final action = j['action'];
+    if (action is! String || action.isEmpty) return null;
+    String? str(Object? v) => v is String ? v : null;
+    return ToolDisplay(
+      action: action,
+      target: str(j['target']),
+      scope: str(j['scope']),
+      summary: str(j['summary']),
+      more: switch (j['more']) {
+        final int n when n > 0 => n,
+        _ => null,
+      },
+    );
+  }
+}
+
 class AgentItem {
   final String itemId;
   final String? parentItemId;
@@ -125,6 +162,7 @@ class AgentItem {
   // JSON — the wire schema declares these as unknown.
   final Object? rawInput;
   final Object? rawOutput;
+  final ToolDisplay? display;
   // When this item's content was created, from the item-added envelope. Set by
   // the reducer (not the item wire schema): live = arrival time; replayed
   // history = the real source time the bridge stamped (see codex/opencode
@@ -150,6 +188,7 @@ class AgentItem {
     this.revertPartId,
     this.rawInput,
     this.rawOutput,
+    this.display,
     this.timestamp,
   });
 
@@ -171,6 +210,7 @@ class AgentItem {
     String? revertPartId,
     Object? rawInput,
     Object? rawOutput,
+    ToolDisplay? display,
     DateTime? timestamp,
   }) => AgentItem(
     itemId: itemId ?? this.itemId,
@@ -190,6 +230,7 @@ class AgentItem {
     revertPartId: revertPartId ?? this.revertPartId,
     rawInput: rawInput ?? this.rawInput,
     rawOutput: rawOutput ?? this.rawOutput,
+    display: display ?? this.display,
     // Preserved through delta/update copyWith so a streaming live message keeps
     // its first-seen time instead of losing the footer mid-stream.
     timestamp: timestamp ?? this.timestamp,
@@ -236,6 +277,7 @@ class AgentItem {
           : null,
       rawInput: j['rawInput'],
       rawOutput: j['rawOutput'],
+      display: ToolDisplay.fromJson(j['display']),
     );
   }
 }
@@ -343,6 +385,10 @@ class AgentPermissionRequest implements AgentEvent {
   final String? itemId;
   final String title;
   final String? reason;
+
+  /// The exact thing being approved (a shell command), verbatim and unbounded,
+  /// shown as code beneath the short [title].
+  final String? detail;
   final List<PermissionOption> options;
   const AgentPermissionRequest({
     required this.sessionId,
@@ -351,6 +397,7 @@ class AgentPermissionRequest implements AgentEvent {
     required this.options,
     this.itemId,
     this.reason,
+    this.detail,
   });
 }
 
@@ -636,6 +683,7 @@ AgentEvent? parseAgentEvent(Map<String, dynamic> json) {
         itemId: json['itemId'] as String?,
         title: json['title'] as String? ?? '',
         reason: json['reason'] as String?,
+        detail: json['detail'] as String?,
         options: opts is List
             ? opts
                   .whereType<Map<String, dynamic>>()

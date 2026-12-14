@@ -339,7 +339,10 @@ void main() {
           ),
           controlPlaneStateProvider('u1').overrideWith(
             (ref) => Stream.value(
-              const ControlPlaneState(projects: [], remoteAccessEnabled: false),
+              const ControlPlaneState(
+                projectsAdvert: AdvertStatus.received,
+                remoteAccessEnabled: false,
+              ),
             ),
           ),
         ],
@@ -363,7 +366,10 @@ void main() {
           ),
           controlPlaneStateProvider('u1').overrideWith(
             (ref) => Stream.value(
-              const ControlPlaneState(projects: [], remoteAccessEnabled: true),
+              const ControlPlaneState(
+                projectsAdvert: AdvertStatus.received,
+                remoteAccessEnabled: true,
+              ),
             ),
           ),
         ],
@@ -374,6 +380,36 @@ void main() {
 
     expect(find.text('No projects on this machine yet'), findsOneWidget);
   });
+
+  for (final (status, expected) in [
+    (AdvertStatus.pending, 'Loading…'),
+    (AdvertStatus.missing, projectsUnlistedCopy),
+  ]) {
+    testWidgets('a project advert still ${status.name} reads as "$expected", '
+        'not "Machine offline"', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          sources: const [_localSource, _remoteSource],
+          extra: [
+            selectedSourceIdProvider.overrideWith(
+              () => ValueController('machine:u1'),
+            ),
+            controlPlaneStateProvider('u1').overrideWith(
+              (ref) => Stream.value(ControlPlaneState(projectsAdvert: status)),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Not settled: the loading row spins.
+      await tester.tap(find.byType(ProjectChip));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text(expected), findsOneWidget);
+      expect(find.text('Machine offline'), findsNothing);
+    });
+  }
 
   testWidgets('a control-plane error reads as offline', (tester) async {
     await tester.pumpWidget(

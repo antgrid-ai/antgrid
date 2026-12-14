@@ -1,5 +1,6 @@
 import { createMessage, type AbMessage } from "../../protocol";
-import { mapAssistantContent, mapToolKind, mapUsage } from "./mapping";
+import { clipStrings } from "../../structured/tool-display";
+import { claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage } from "./mapping";
 
 // Claude Code stamps each transcript entry with an ISO-8601 `timestamp`. Carry
 // it onto the emitted frame's envelope (overriding createMessage's Date.now())
@@ -30,7 +31,7 @@ interface ReplayTurn {
 // both start an exchange, so both must be recognized here or the turn boundary
 // is missed and the answer folds into the previous turn. A tool_result rides on
 // a type:"user" entry too, but it's the agent's own tool output echoed back, not
-// a prompt; it folds into its tool item instead. `text` may be empty (an
+// a prompt; the replay reads it only for its error flag. `text` may be empty (an
 // image-only prompt): the turn still opens, there's just nothing to render.
 function userPrompt(h: any): { text: string } | undefined {
   if (h?.type !== "user") return undefined;
@@ -48,9 +49,17 @@ function userPrompt(h: any): { text: string } | undefined {
 // prompt boundary is what we have to synthesize from. Not one turn for the whole
 // conversation: the app folds a settled turn down to its prompt plus trailing
 // answer (deriveRows), so a single all-history turn hid every assistant message
-// and tool call behind one fold row. User-visible history only; tool_result
-// content is folded into its tool item. Best-effort — unknown shapes are skipped.
-export function claudeResumeReplay(sessionId: string, history: any[]): AbMessage[] {
+// and tool call behind one fold row. User-visible history only; a tool_result
+// contributes just its error status, never its output. Best-effort — unknown shapes are skipped.
+export function claudeResumeReplay(sessionId: string, history: any[], cwd?: string): AbMessage[] {
+  const erroredToolUses = new Set<string>();
+  for (const h of Array.isArray(history) ? history : []) {
+    const c = h?.type === "user" ? h?.message?.content : undefined;
+    if (!Array.isArray(c)) continue;
+    for (const b of c) {
+      if (b?.type === "tool_result" && b.is_error === true && b.tool_use_id != null) erroredToolUses.add(String(b.tool_use_id));
+    }
+  }
   const turns: ReplayTurn[] = [];
   let current: ReplayTurn | null = null;
   // A prompt always starts a turn; anything before the first prompt (or after a
@@ -115,8 +124,15 @@ export function claudeResumeReplay(sessionId: string, history: any[]): AbMessage
       }
       for (const tu of toolUses) {
         const itemId = `tool:${tu.id}`;
+        const display = claudeToolDisplay(tu.name, tu.input, cwd);
         t.items.push(stamped(createMessage("agent:item-added", { sessionId, turnId: t.turnId, itemId,
-          item: { itemId, kind: "tool_call", status: "completed", toolKind: mapToolKind(tu.name), title: tu.name } }), at));
+          item: {
+            itemId, kind: "tool_call", status: erroredToolUses.has(tu.id) ? "error" : "completed",
+            toolKind: mapToolKind(tu.name), title: tu.name,
+            // Clipped: a replayed Write would otherwise carry the whole file body.
+            ...(tu.input !== undefined ? { rawInput: clipStrings(tu.input) } : {}),
+            ...(display ? { display } : {}),
+          } }), at));
       }
     }
   }

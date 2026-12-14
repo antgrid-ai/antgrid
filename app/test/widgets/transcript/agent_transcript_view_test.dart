@@ -267,6 +267,38 @@ void main() {
     },
   );
 
+  testWidgets('tapping an explore group header reveals its tool cards', (
+    tester,
+  ) async {
+    AgentItem read(String id) => AgentItem(
+      itemId: id,
+      kind: 'tool_call',
+      display: ToolDisplay(action: 'read', target: '$id.ts'),
+    );
+    await _pump(
+      tester,
+      AgentSessionState(
+        turns: [
+          AgentTurn(turnId: 't1', items: [read('a'), read('b'), read('c')]),
+        ],
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Exploring 3 files'), findsOneWidget);
+    expect(find.byType(ToolCallCard), findsNothing);
+
+    await tester.tap(find.text('Exploring 3 files'));
+    await tester.pump();
+    expect(find.byType(ToolCallCard), findsNWidgets(3));
+
+    await tester.tap(find.text('Exploring 3 files'));
+    await tester.pump();
+    expect(find.byType(ToolCallCard), findsNothing);
+
+    await _disposeTree(tester);
+  });
+
   testWidgets(
     'empty state shows centered muted prompt and no rows, composer still visible',
     (tester) async {
@@ -1824,12 +1856,13 @@ void main() {
 
         AgentSessionState caps({
           List<AgentCapabilityModel> extraModels = const [],
+          String currentModelId = 'gpt-5.2-mini',
         }) => AgentSessionState(
           capabilities: AgentCapabilities(
             sessionId: _sessionId,
             commands: _capsFixture.commands,
             models: [..._capsFixture.models, ...extraModels],
-            currentModelId: 'gpt-5.2-mini',
+            currentModelId: currentModelId,
           ),
         );
 
@@ -1843,9 +1876,13 @@ void main() {
         await _typeIntoComposer(tester, 'abc');
         expect(cache.writes, 1);
 
-        // A new object with a new current model, but the same catalog.
-        await _emit(tester, states, caps());
+        // A new object with the same catalog and the same selection.
+        await _emit(tester, states, caps(currentModelId: 'gpt-5.2'));
         expect(cache.writes, 1);
+
+        // A new current model is the next New Session's starting pick.
+        await _emit(tester, states, caps());
+        expect(cache.writes, 2);
 
         await _emit(
           tester,
@@ -1856,13 +1893,13 @@ void main() {
             ],
           ),
         );
-        expect(cache.writes, 2);
+        expect(cache.writes, 3);
 
         tool = 'claude';
         container.invalidate(freshSessionsStateProvider);
         await tester.pump();
         await tester.pump();
-        expect(cache.writes, 3);
+        expect(cache.writes, 4);
 
         await _disposeTree(tester);
       },

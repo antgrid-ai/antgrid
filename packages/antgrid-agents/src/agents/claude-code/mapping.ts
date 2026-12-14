@@ -5,6 +5,7 @@
 import type { AgentError } from "../../protocol";
 import { agentError } from "../../structured/agent-error";
 import type { ToolKind } from "../../structured/tool-card";
+import { displayPath, firstLine, shellDisplay, type ToolAction, type ToolDisplay } from "../../structured/tool-display";
 
 type AbItemToolUse = { id: string; name: string; input: any };
 
@@ -17,6 +18,60 @@ export function mapToolKind(sdkToolName: string): ToolKind {
     case "Glob": case "Grep": return "search";
     default: return "other";
   }
+}
+
+// Plain-language descriptor for a tool call; the app owns the wording and tense.
+// Undefined when a required input is missing so the row keeps its raw title.
+export function claudeToolDisplay(name: string, input: any, cwd?: string): ToolDisplay | undefined {
+  const inp = input && typeof input === "object" ? input : {};
+  const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+  const rel = (v: unknown): string | undefined => {
+    const p = str(v);
+    return p === undefined ? undefined : displayPath(p, cwd);
+  };
+  const fl = (v: unknown): string | undefined => {
+    const t = str(v);
+    return t === undefined ? undefined : firstLine(t);
+  };
+  const one = (action: ToolAction, target: string | undefined): ToolDisplay | undefined =>
+    target === undefined ? undefined : { action, target };
+  switch (name) {
+    case "Bash":
+      if (typeof inp.command !== "string") return undefined;
+      return shellDisplay(inp.command, inp.description, cwd, { background: inp.run_in_background === true });
+    case "Read": case "NotebookRead": return one("read", rel(inp.file_path ?? inp.notebook_path));
+    case "Write": return one("write", rel(inp.file_path));
+    case "Edit": case "MultiEdit": case "NotebookEdit": return one("edit", rel(inp.file_path ?? inp.notebook_path));
+    case "Glob": {
+      const target = fl(inp.pattern);
+      if (target === undefined) return undefined;
+      const scope = rel(inp.path);
+      return { action: "search", target, ...(scope !== undefined ? { scope } : {}) };
+    }
+    case "Grep": {
+      const target = fl(inp.pattern);
+      if (target === undefined) return undefined;
+      const scope = rel(inp.path) ?? str(inp.glob);
+      return { action: "search", target, ...(scope !== undefined ? { scope } : {}) };
+    }
+    case "LS": return { action: "list", target: rel(inp.path ?? ".") ?? "." };
+    case "WebFetch": return one("fetch", str(inp.url));
+    case "WebSearch": return one("web", fl(inp.query));
+    case "Agent": case "Task": return one("task", fl(inp.description));
+    case "TodoWrite": return { action: "todo" };
+    case "TaskOutput": case "BashOutput": case "BashOutputTool": case "AgentOutput": case "AgentOutputTool":
+      return one("output", str(inp.task_id) ?? str(inp.bash_id));
+    case "TaskStop": case "KillShell": case "KillBash":
+      return one("stop", str(inp.task_id) ?? str(inp.shell_id));
+    case "AskUserQuestion": return { action: "ask" };
+    case "ExitPlanMode": return { action: "plan" };
+  }
+  if (name.startsWith("mcp__")) {
+    const rest = name.slice(5);
+    const i = rest.indexOf("__");
+    if (i > 0 && i < rest.length - 2) return { action: "call", target: `${rest.slice(0, i)}/${rest.slice(i + 2)}` };
+  }
+  return undefined;
 }
 
 export function mapAssistantContent(blocks: any[]): {

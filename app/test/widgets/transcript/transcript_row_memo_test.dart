@@ -39,6 +39,45 @@ void main() {
 
     });
 
+    test('group rows hit while unchanged and miss on any input', () {
+      final a = AgentItem(itemId: 'a', kind: 'tool_call');
+      final b = AgentItem(itemId: 'b', kind: 'tool_call');
+      ExploreGroupRowData group(
+        List<AgentItem> items, {
+        bool live = false,
+        bool expanded = false,
+      }) => ExploreGroupRowData(items: items, live: live, expanded: expanded);
+      memo.widgetFor(group([a, b]), 0, 0, build);
+      memo.widgetFor(group([a, b]), 0, 0, build);
+      expect(builds, 1);
+      memo.widgetFor(group([a, b], live: true), 0, 0, build);
+      expect(builds, 2);
+      memo.widgetFor(group([a, b], live: true, expanded: true), 0, 0, build);
+      expect(builds, 3);
+      memo.widgetFor(group([a, b, a], live: true, expanded: true), 0, 0, build);
+      expect(builds, 4);
+      memo.widgetFor(group([a, a], live: true, expanded: true), 0, 0, build);
+      expect(builds, 5);
+    });
+
+    test('nested is part of a tool or reasoning row key', () {
+      final t = AgentItem(itemId: 't', kind: 'tool_call');
+      memo.widgetFor(ToolCallRowData(t), 0, 0, build);
+      memo.widgetFor(ToolCallRowData(t), 0, 0, build);
+      expect(builds, 1);
+      memo.widgetFor(ToolCallRowData(t, nested: true), 0, 0, build);
+      expect(builds, 2);
+      final r = AgentItem(itemId: 'r', kind: 'reasoning');
+      memo.widgetFor(ReasoningRowData(r, isStreaming: false), 1, 0, build);
+      memo.widgetFor(
+        ReasoningRowData(r, isStreaming: false, nested: true),
+        1,
+        0,
+        build,
+      );
+      expect(builds, 4);
+    });
+
     test('retainOnly drops rows that left the list', () {
       final a = MessageRowData(_item('a'), isUser: false);
       final b = MessageRowData(_item('b'), isUser: false);

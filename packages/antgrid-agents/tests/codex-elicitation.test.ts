@@ -52,14 +52,21 @@ describe("planElicitation", () => {
     if (plan.mode === "json-fallback") expect(plan.question.kind).toBe("text");
   });
 
-  it("falls back to a JSON question for an empty-properties form (never auto-accepts)", () => {
+  it("turns an empty-properties form into a confirmation, never a silent accept", () => {
     const plan = planElicitation({
       mode: "form",
-      message: "m",
+      message: "Allow Chrome to access http://localhost:3000?",
       requestedSchema: { type: "object", properties: {} },
     });
-    // A zero-question form plan would make handleElicitation reply {action:"accept"}
-    // without ever showing the user — surface a prompt instead.
-    expect(plan.mode).toBe("json-fallback");
+    expect(plan).toEqual({ mode: "confirm", message: "Allow Chrome to access http://localhost:3000?", persist: [] });
+  });
+
+  it("reads the remembered scopes codex offers from _meta.persist", () => {
+    const confirm = (persist: unknown) => planElicitation({
+      mode: "form", message: "m", requestedSchema: { type: "object", properties: {} }, _meta: { persist },
+    });
+    expect(confirm(["session", "always"])).toMatchObject({ persist: ["session", "always"] });
+    expect(confirm("always")).toMatchObject({ persist: ["always"] });
+    expect(confirm(["forever", 3])).toMatchObject({ persist: [] });
   });
 });

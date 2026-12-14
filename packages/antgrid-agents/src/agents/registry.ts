@@ -594,7 +594,15 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     // folder" is highlighted, saved, and starts the project's MCP servers.
     // 2.9.0 moved trust to the git project and retitled the dialog "Trust
     // this project?"; a worktree of a trusted repository no longer asks.
-    startupPrompts: ["Trust this folder?", "Trust this project?"],
+    // Two pickers can take the composer's place in its first frame, and Enter
+    // picks their highlighted "Switch": "Fullscreen mode is here" (2.9+, when
+    // tui.toml pins regular mode) rewrites tui_mode, and "Model migration
+    // available" (2.8.1+) switches the model and saves it as default_model.
+    startupPrompts: ["Trust this folder?", "Trust this project?", "Fullscreen mode is here", "Model migration available"],
+    // Kimi's editor reads 8+ characters within 8 ms of each other as a paste
+    // and turns an Enter up to 120 ms after the last into a newline. On
+    // Windows 20 and 100 ms never submitted (2.1.1–2.10.0); 150 and 250 ms did.
+    submitGapMs: { win32: 250 },
   },
   // Textual TUI: notifications default ON, fails CLOSED on Textual focus
   // (DEC 1004-derived), so the default-blur drives it; the injected hook only

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
-    show RpcException;
+    show RpcException, SnapshotEnd;
 import 'package:antgrid/services/control_plane_client.dart';
 import 'helpers/fake_agent_transport.dart';
 
@@ -238,20 +238,239 @@ void main() {
   });
 
   // An empty tool list is both "not heard yet" and "nothing installed"; only
-  // this flag lets a one-shot reader wait for the first.
-  test('an agent:tools advert marks tools received until cleared', () async {
+  // the status lets a one-shot reader wait for the first.
+  test('an agent:tools advert marks tools received; clearAdvert marks both '
+      'missing', () async {
     final transport = FakeAgentTransport();
     final client = ControlPlaneClient(transport: transport);
     addTearDown(client.dispose);
-    expect(client.currentState.toolsReceived, isFalse);
+    expect(client.currentState.toolsAdvert, AdvertStatus.unknown);
 
     transport.emit('agent:tools', {'tools': <Object>[]});
     await Future<void>.delayed(Duration.zero);
-    expect(client.currentState.toolsReceived, isTrue);
+    expect(client.currentState.toolsAdvert, AdvertStatus.received);
     expect(client.currentState.tools, isEmpty);
 
     client.clearAdvert();
-    expect(client.currentState.toolsReceived, isFalse);
+    expect(client.currentState.toolsAdvert, AdvertStatus.missing);
+    expect(client.currentState.projectsAdvert, AdvertStatus.missing);
+  });
+
+  group('advert sync', () {
+    void endPull(FakeAgentTransport t, {bool answered = true}) {
+      final m = SnapshotEnd(answered: answered).toMessage();
+      t.emitJson(m.json, channel: m.channel);
+    }
+
+    ({AdvertStatus tools, AdvertStatus projects}) statuses(
+      ControlPlaneClient c,
+    ) => (
+      tools: c.currentState.toolsAdvert,
+      projects: c.currentState.projectsAdvert,
+    );
+
+    test('a connected machine is pending until its pull ends', () async {
+      final t = FakeAgentTransport();
+      final presence = StreamController<bool>.broadcast();
+      addTearDown(presence.close);
+      final client = ControlPlaneClient(
+        transport: t,
+        peerPresence: presence.stream,
+      );
+      addTearDown(client.dispose);
+
+      presence.add(true);
+      await pumpEventQueue();
+      expect(statuses(client), (
+        tools: AdvertStatus.pending,
+        projects: AdvertStatus.pending,
+      ));
+
+      t.emit('agent:tools', {'tools': <Object>[]});
+      await pumpEventQueue();
+      expect(statuses(client), (
+        tools: AdvertStatus.received,
+        projects: AdvertStatus.pending,
+      ));
+
+      // The pull carried no projects advert: it is not coming from this pull.
+      endPull(t);
+      await pumpEventQueue();
+      expect(statuses(client), (
+        tools: AdvertStatus.received,
+        projects: AdvertStatus.missing,
+      ));
+
+      // A live advert later still lands.
+      t.emit('agent:projects', {'projects': <Object>[]});
+      await pumpEventQueue();
+      expect(client.currentState.projectsAdvert, AdvertStatus.received);
+    });
+
+    test('an unanswered pull marks what never came missing', () async {
+      final t = FakeAgentTransport();
+      final client = ControlPlaneClient(transport: t, present: true);
+      addTearDown(client.dispose);
+      endPull(t, answered: false);
+      await pumpEventQueue();
+      expect(statuses(client), (
+        tools: AdvertStatus.missing,
+        projects: AdvertStatus.missing,
+      ));
+    });
+
+    test('a client built for a connected machine starts pending', () {
+      final client = ControlPlaneClient(
+        transport: FakeAgentTransport(),
+        present: true,
+      );
+      addTearDown(client.dispose);
+      expect(statuses(client), (
+        tools: AdvertStatus.pending,
+        projects: AdvertStatus.pending,
+      ));
+    });
+
+    // A client built after the pull is replayed its frames and end marker
+    // from the transport's cache, and they can beat presence's first value.
+    test('a pull that ended before presence keeps its verdict', () async {
+      final t = FakeAgentTransport();
+      final presence = StreamController<bool>.broadcast();
+      addTearDown(presence.close);
+      final client = ControlPlaneClient(
+        transport: t,
+        peerPresence: presence.stream,
+      );
+      addTearDown(client.dispose);
+
+      t.emit('agent:projects', {'projects': <Object>[]});
+      endPull(t);
+      await pumpEventQueue();
+      presence.add(true);
+      await pumpEventQueue();
+      expect(statuses(client), (
+        tools: AdvertStatus.missing,
+        projects: AdvertStatus.received,
+      ));
+    });
+
+    test('a drop resets to unknown and a reconnect is pending again', () async {
+      final t = FakeAgentTransport();
+      final presence = StreamController<bool>.broadcast();
+      addTearDown(presence.close);
+      final client = ControlPlaneClient(
+        transport: t,
+        peerPresence: presence.stream,
+        present: true,
+      );
+      addTearDown(client.dispose);
+      endPull(t);
+      await pumpEventQueue();
+      expect(client.currentState.toolsAdvert, AdvertStatus.missing);
+
+      presence.add(false);
+      await pumpEventQueue();
+      expect(statuses(client), (
+        tools: AdvertStatus.unknown,
+        projects: AdvertStatus.unknown,
+      ));
+
+      presence.add(true);
+      await pumpEventQueue();
+      expect(statuses(client), (
+        tools: AdvertStatus.pending,
+        projects: AdvertStatus.pending,
+      ));
+    });
+
+    // The supervisor can drop to Climbing and back while the session stays
+    // up (re-resolving coordinates): the drop wipes the lists, and no new pull
+    // follows it.
+    group('presence that returns on the same session', () {
+      Future<(FakeAgentTransport, ControlPlaneClient)> blip(
+        StreamController<bool> presence,
+      ) async {
+        final t = FakeAgentTransport();
+        final client = ControlPlaneClient(
+          transport: t,
+          peerPresence: presence.stream,
+          present: true,
+        );
+        addTearDown(client.dispose);
+        t.emit('agent:tools', {'tools': <Object>[]});
+        t.emit('agent:projects', {'projects': <Object>[]});
+        endPull(t);
+        await pumpEventQueue();
+        presence.add(false);
+        await pumpEventQueue();
+        return (t, client);
+      }
+
+      test('re-asks for the advert', () async {
+        final presence = StreamController<bool>.broadcast();
+        addTearDown(presence.close);
+        final (t, client) = await blip(presence);
+        t.requestHandler = (_, _) => {
+          'frames': [
+            {'type': 'agent:tools', 'tools': <Object>[]},
+            {'type': 'agent:projects', 'projects': <Object>[]},
+          ],
+        };
+        presence.add(true);
+        await pumpEventQueue();
+        expect(t.requests.map((r) => r.method), ['state.snapshot']);
+        expect(statuses(client), (
+          tools: AdvertStatus.received,
+          projects: AdvertStatus.received,
+        ));
+      });
+
+      test('reads as missing when the re-ask fails', () async {
+        final presence = StreamController<bool>.broadcast();
+        addTearDown(presence.close);
+        final (t, client) = await blip(presence);
+        t.requestHandler = (_, _) =>
+            throw RpcException('E_TIMEOUT', 'timed out');
+        presence.add(true);
+        await pumpEventQueue();
+        expect(statuses(client), (
+          tools: AdvertStatus.missing,
+          projects: AdvertStatus.missing,
+        ));
+      });
+
+      test('a new establishment waits for its own pull instead', () async {
+        final presence = StreamController<bool>.broadcast();
+        addTearDown(presence.close);
+        final (t, client) = await blip(presence);
+        t.setEstablishedQuietly(false);
+        t.setEstablishedQuietly(true);
+        await pumpEventQueue();
+        presence.add(true);
+        await pumpEventQueue();
+        expect(t.requests, isEmpty);
+        expect(statuses(client), (
+          tools: AdvertStatus.pending,
+          projects: AdvertStatus.pending,
+        ));
+      });
+    });
+
+    test('an answered refresh marks what its reply left out missing', () async {
+      final t = FakeAgentTransport();
+      final client = ControlPlaneClient(transport: t, present: true);
+      addTearDown(client.dispose);
+      t.requestHandler = (_, _) => {
+        'frames': [
+          {'type': 'agent:tools', 'tools': <Object>[]},
+        ],
+      };
+      await client.refresh();
+      expect(statuses(client), (
+        tools: AdvertStatus.received,
+        projects: AdvertStatus.missing,
+      ));
+    });
   });
 
   test('parses agent:tools into the tools set', () async {

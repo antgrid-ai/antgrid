@@ -14,12 +14,14 @@ AgentPermissionRequest _permission({
   String permissionId = 'perm-1',
   String title = 'Run rm -rf?',
   String? reason = 'Cleans build output',
+  String? detail,
   List<PermissionOption>? options,
 }) => AgentPermissionRequest(
   sessionId: _sessionId,
   permissionId: permissionId,
   title: title,
   reason: reason,
+  detail: detail,
   options:
       options ??
       const [
@@ -121,6 +123,49 @@ void main() {
           .toList();
       for (var i = 1; i < positions.length; i++) {
         expect(positions[i], greaterThan(positions[i - 1]));
+      }
+    });
+
+    testWidgets('options sharing a kind keep the order the agent sent', (
+      tester,
+    ) async {
+      final request = _permission(
+        options: const [
+          PermissionOption(optionId: 'no', label: 'Deny', kind: 'reject'),
+          PermissionOption(
+            optionId: 'session',
+            label: 'Allow for session',
+            kind: 'allow_always',
+          ),
+          PermissionOption(
+            optionId: 'always',
+            label: 'Always allow',
+            kind: 'allow_always',
+          ),
+          PermissionOption(optionId: 'ok', label: 'Allow', kind: 'allow_once'),
+        ],
+      );
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [request],
+            questions: const [],
+            onPermission: (req, opt) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      // Reading order: top to bottom, then left to right.
+      final labels = ['Allow', 'Allow for session', 'Always allow', 'Deny'];
+      final corners = labels.map((l) => tester.getTopLeft(_button(l))).toList();
+      for (var i = 1; i < corners.length; i++) {
+        final prev = corners[i - 1], next = corners[i];
+        expect(
+          next.dy > prev.dy || (next.dy == prev.dy && next.dx > prev.dx),
+          isTrue,
+          reason: '${labels[i]} should follow ${labels[i - 1]}',
+        );
       }
     });
 
@@ -316,6 +361,76 @@ void main() {
         tester.getTopLeft(_button('Reject')).dy,
         greaterThan(tester.getTopLeft(_button('Allow once')).dy),
       );
+    });
+
+    testWidgets('detail renders as code beneath the title', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [
+              _permission(title: 'Run command?', detail: 'rm -rf build'),
+            ],
+            questions: const [],
+            onPermission: (req, opt) {},
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      final context = tester.element(find.byType(PendingPromptPanel));
+      expect(
+        tester.widget<Text>(find.text('rm -rf build')).style?.fontFamily,
+        CarbonTheme.of(context).typography.code.fontFamily,
+      );
+      expect(
+        tester.getTopLeft(find.text('rm -rf build')).dy,
+        greaterThan(tester.getTopLeft(find.text('Run command?')).dy),
+      );
+    });
+
+    // Mounted the way the transcript mounts it: a non-flex child under the
+    // transcript's Expanded, which is what let a long command push the
+    // buttons off screen.
+    testWidgets('a command taller than the screen scrolls and keeps the '
+        'buttons on screen', (tester) async {
+      final command = [
+        "/bin/zsh -lc \"cat > index.html <<'EOF'",
+        for (var i = 0; i < 300; i++) '<p>line $i</p>',
+        'EOF"',
+      ].join('\n');
+      String? gotOptionId;
+      await tester.pumpWidget(
+        _wrap(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Expanded(child: SizedBox()),
+              PendingPromptPanel(
+                permissions: [
+                  _permission(title: 'Run command?', detail: command),
+                ],
+                questions: const [],
+                onPermission: (req, optionId) => gotOptionId = optionId,
+                onQuestion: (req, opt) {},
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(tester.takeException(), isNull);
+      final screen = tester.view.physicalSize / tester.view.devicePixelRatio;
+      for (final label in ['Allow once', 'Allow always', 'Reject']) {
+        expect(tester.getRect(_button(label)).bottom, lessThanOrEqualTo(screen.height));
+      }
+      expect(
+        tester.getSize(find.byType(SingleChildScrollView)).height,
+        lessThan(screen.height / 2),
+      );
+
+      await tester.tap(_button('Allow once'));
+      await tester.pump();
+      expect(gotOptionId, 'once');
     });
   });
 

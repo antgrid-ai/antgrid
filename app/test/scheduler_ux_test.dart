@@ -8,7 +8,7 @@ import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/design/widgets/ab_agent_mark.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
 import 'package:antgrid/models/agent_descriptor.dart';
-import 'package:antgrid/models/scheduler.dart' show ScheduleRun;
+import 'package:antgrid/models/scheduler.dart' show AgentSchedule, ScheduleRun;
 import 'package:antgrid/providers/account_machines.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
 import 'package:antgrid/providers/auth.dart';
@@ -1634,6 +1634,78 @@ void main() {
     );
     expect(find.text('Paused and finished (1)'), findsOneWidget);
   });
+
+  schedulerTestWidgets(
+    'lane strip axis labels never overlap or leave the axis at any time of day',
+    (tester) async {
+      sizeView(tester);
+      final axisLabel = RegExp(r'^(now|\d\d:\d\d|Mon|Tue|Wed|Thu|Fri|Sat|Sun)$');
+      Future<Map<String, Rect>> axisAt(DateTime now) async {
+        final at = now.millisecondsSinceEpoch;
+        await pumpScreen(
+          tester,
+          containerFor(Host()),
+          child: AbCarbonScope(
+            child: SchedulerLaneStrip(
+              schedules: [AgentSchedule.fromJson(laneSchedule(0, [at + hour]))],
+              now: now,
+              viewerZone: 'UTC',
+            ),
+          ),
+        );
+        final strip = find.byType(SchedulerLaneStrip);
+        final labels = find.descendant(
+          of: strip,
+          matching: find.byWidgetPredicate(
+            (w) => w is Text && axisLabel.hasMatch(w.data ?? ''),
+          ),
+        );
+        final nowText = find.descendant(of: strip, matching: find.text('now'));
+        final box = tester.getRect(
+          find.ancestor(of: nowText, matching: find.byType(SizedBox)).first,
+        );
+        return {
+          for (final e in labels.evaluate())
+            (e.widget as Text).data!: tester.getRect(
+              find.byElementPredicate((x) => x == e),
+            ),
+          'axis': box,
+        };
+      }
+
+      final start = DateTime.utc(2026, 12, 14);
+      for (var m = 0; m < 24 * 60; m += 10) {
+        final now = start.add(Duration(minutes: m));
+        final rects = await axisAt(now);
+        final axis = rects.remove('axis')!;
+        expect(rects.keys, contains('now'), reason: '$now');
+        final entries = rects.entries.toList();
+        for (final (i, a) in entries.indexed) {
+          expect(
+            a.value.left >= axis.left - 0.5 && a.value.right <= axis.right + 0.5,
+            isTrue,
+            reason: '${a.key} at $now leaves the axis: ${a.value} vs $axis',
+          );
+          for (final b in entries.skip(i + 1)) {
+            expect(
+              a.value.overlaps(b.value),
+              isFalse,
+              reason: '${a.key} and ${b.key} overlap at $now',
+            );
+          }
+        }
+      }
+
+      // A tick ten minutes out gives way to "now"; one just inside the far
+      // end stays, pulled in from the edge.
+      final close = await axisAt(DateTime.utc(2026, 12, 14, 11, 50));
+      expect(close.keys, isNot(contains('12:00')));
+      expect(close.keys, containsAll(['now', '18:00', 'Tue', '06:00']));
+      final edge = await axisAt(DateTime.utc(2026, 12, 14, 6, 10));
+      expect(edge.keys, contains('06:00'));
+      expect(edge['06:00']!.right, moreOrLessEquals(edge['axis']!.right));
+    },
+  );
 
   schedulerTestWidgets(
     'recent run squares show the last ten outcomes with the last-run line',

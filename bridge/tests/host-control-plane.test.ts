@@ -258,6 +258,27 @@ test("control-plane retry refreshes tools after installation", async () => {
   expect((await scan("after")).map((t: any) => t.tool)).toEqual(["codex"]);
 });
 
+test("a control-plane pull whose tool scan fails still answers", async () => {
+  const standalone = standaloneForSnapshot({});
+  standalone.buildToolsAdvertisement = async () => {
+    throw new Error("scan failed");
+  };
+  const bus = new MessageBus();
+  const replies: any[] = [];
+  bus.subscribe({ deliver: (m) => { if (m.type === "response") replies.push(m); } });
+
+  standalone.dispatchControlPlaneInbound(createMessage("request", {
+    requestId: "r-fail", method: "state.snapshot", params: { types: ["*"] },
+  }) as any, "control", bus);
+  await new Promise((r) => setTimeout(r, 0));
+
+  expect(replies).toHaveLength(1);
+  expect(replies[0].ok).toBe(true);
+  const types = (replies[0].result.frames as any[]).map((f) => f.type);
+  expect(types).toContain("agent:projects");
+  expect(types).not.toContain("agent:tools");
+});
+
 // The app's second, tree-only pull cannot carry an advert, so it is not a
 // reason to re-derive the catalog.
 test("a control-plane pull that asks for no advert type recomputes nothing", async () => {

@@ -267,6 +267,26 @@ class ControlPlaneError {
   const ControlPlaneError({required this.code, required this.message});
 }
 
+/// Where one half of a machine's advert (its projects, or its tools) stands.
+///
+/// An empty list alone cannot say which of these it is, and the screens need
+/// to: a connected machine's first advert rides the connect-time
+/// `state.snapshot` pull, which lands after the connection is up, so "nothing
+/// yet" is the normal state of a machine that has only just connected.
+enum AdvertStatus {
+  /// No connection is asking: the machine is not connected, or no presence is
+  /// known for it. The connection, not the advert, says why.
+  unknown,
+
+  /// The machine is connected and its durable-state pull has not ended yet.
+  pending,
+
+  received,
+
+  /// The pull ended without it, or a re-ask went unanswered.
+  missing,
+}
+
 /// Observable state for the control-plane client.
 class ControlPlaneState {
   final List<AdvertisedProject> projects;
@@ -277,10 +297,12 @@ class ControlPlaneState {
   /// means "this machine did not say", never "it has no agents".
   final List<AgentDescriptor> agents;
 
-  /// Whether an `agent:tools` advert has landed since the last reset. An empty
-  /// [tools] is otherwise both "not heard yet" and "nothing installed", and a
-  /// caller that must answer once cannot wait on the first by reading the second.
-  final bool toolsReceived;
+  /// Where the `agent:tools` advert behind [tools] and [agents] stands.
+  final AdvertStatus toolsAdvert;
+
+  /// Where the `agent:projects` advert behind [projects] and
+  /// [remoteAccessEnabled] stands.
+  final AdvertStatus projectsAdvert;
   final ControlPlaneError? lastError;
 
   /// Machine-level remote-access switch off the last `agent:projects` advert.
@@ -293,7 +315,8 @@ class ControlPlaneState {
     this.projects = const [],
     this.tools = const [],
     this.agents = const [],
-    this.toolsReceived = false,
+    this.toolsAdvert = AdvertStatus.unknown,
+    this.projectsAdvert = AdvertStatus.unknown,
     this.lastError,
     this.remoteAccessEnabled,
   });
@@ -304,7 +327,8 @@ class ControlPlaneState {
     List<AdvertisedProject>? projects,
     List<AdvertisedTool>? tools,
     List<AgentDescriptor>? agents,
-    bool? toolsReceived,
+    AdvertStatus? toolsAdvert,
+    AdvertStatus? projectsAdvert,
     ControlPlaneError? lastError,
     bool clearError = false,
     bool? remoteAccessEnabled,
@@ -313,7 +337,8 @@ class ControlPlaneState {
     projects: projects ?? this.projects,
     tools: tools ?? this.tools,
     agents: agents ?? this.agents,
-    toolsReceived: toolsReceived ?? this.toolsReceived,
+    toolsAdvert: toolsAdvert ?? this.toolsAdvert,
+    projectsAdvert: projectsAdvert ?? this.projectsAdvert,
     lastError: clearError ? null : (lastError ?? this.lastError),
     remoteAccessEnabled: clearRemoteAccessEnabled
         ? null
@@ -335,8 +360,15 @@ class ControlPlaneClient {
 
   StreamSubscription<InboundMessage>? _sub;
   StreamSubscription<bool>? _presenceSub;
+  StreamSubscription<bool>? _establishedSub;
+
+  /// Whether the transport's current establishment has already ended its
+  /// durable-state pull ([SnapshotEnd]). Presence can drop and return while
+  /// the session stays up (the supervisor re-resolving coordinates), which
+  /// wipes the lists but starts no new pull; only this says so.
+  bool _pullEnded = false;
   final _stateController = StreamController<ControlPlaneState>.broadcast();
-  ControlPlaneState _state = const ControlPlaneState();
+  ControlPlaneState _state;
   bool _disposed = false;
 
   Stream<ControlPlaneState> get stateStream => _stateController.stream;
@@ -356,21 +388,80 @@ class ControlPlaneClient {
   /// "online". On a `false` the cached advert is cleared so consumers read
   /// offline reactively (no manual refresh); the live message stream repopulates
   /// it when the agent re-adverts after the peer reconnects.
+  ///
+  /// [present] is the peer's presence at construction. [peerPresence] replays
+  /// it too, but only on a later microtask, and until then a client built for
+  /// a machine that is already connected would read as nobody asking.
   ControlPlaneClient({
     required this.transport,
     Stream<bool>? peerPresence,
+    bool present = false,
     this.netwatchArm,
-  }) {
+  }) : _state = present
+           ? const ControlPlaneState(
+               toolsAdvert: AdvertStatus.pending,
+               projectsAdvert: AdvertStatus.pending,
+             )
+           : const ControlPlaneState() {
     _sub = transport.messages.listen(_onMessage);
+    _establishedSub = transport.establishedChanges.listen(
+      (_) => _pullEnded = false,
+    );
     _presenceSub = peerPresence?.listen((present) {
-      if (!present) {
-        clearAdvert();
-        // The machine that armed the capture is gone, so nothing is reading it
-        // and every batch would be sealed against a dead session. Re-arming is
-        // the watcher's job; it holds the only intent.
-        _netwatch?.configure(enabled: false);
+      if (present) {
+        final wiped =
+            _state.toolsAdvert == AdvertStatus.unknown ||
+            _state.projectsAdvert == AdvertStatus.unknown;
+        _setState(
+          _state.copyWith(
+            toolsAdvert: _pendingIfUnknown(_state.toolsAdvert),
+            projectsAdvert: _pendingIfUnknown(_state.projectsAdvert),
+          ),
+        );
+        if (wiped && _pullEnded) {
+          detached(
+            'ControlPlaneClient',
+            'advert re-pull failed',
+            _resync,
+          );
+        }
+        return;
       }
+      // A machine that is gone is not missing an advert; consumers read the
+      // connection for that.
+      _setState(const ControlPlaneState());
+      // The machine that armed the capture is gone, so nothing is reading it
+      // and every batch would be sealed against a dead session. Re-arming is
+      // the watcher's job; it holds the only intent.
+      _netwatch?.configure(enabled: false);
     });
+  }
+
+  // Only unknown moves: the pull may already have ended (a client built after
+  // it replays the frames and the end marker from the transport's cache, and
+  // they can beat the presence stream's first value).
+  static AdvertStatus _pendingIfUnknown(AdvertStatus s) =>
+      s == AdvertStatus.unknown ? AdvertStatus.pending : s;
+
+  static AdvertStatus _missingUnlessReceived(AdvertStatus s) =>
+      s == AdvertStatus.received ? s : AdvertStatus.missing;
+
+  /// Re-asks for a wiped advert that no pull is coming for. A failed re-ask
+  /// settles it as missing, so the screens offer Retry rather than checking
+  /// forever.
+  Future<void> _resync() async {
+    if (await refresh() != null) _endSync();
+  }
+
+  /// A pull has ended, answered or not: every frame it carried was delivered
+  /// before this, so a half still not received is not coming from it.
+  void _endSync() {
+    _setState(
+      _state.copyWith(
+        toolsAdvert: _missingUnlessReceived(_state.toolsAdvert),
+        projectsAdvert: _missingUnlessReceived(_state.projectsAdvert),
+      ),
+    );
   }
 
   void _setState(ControlPlaneState s) {
@@ -381,6 +472,11 @@ class ControlPlaneClient {
 
   void _onMessage(InboundMessage msg) {
     if (_disposed) return;
+    if (SnapshotEnd.from(msg) != null) {
+      _pullEnded = true;
+      _endSync();
+      return;
+    }
     if (msg.channel != 'control') return;
     final json = msg.json;
     final type = json['type'] as String?;
@@ -459,6 +555,7 @@ class ControlPlaneClient {
     _setState(
       _state.copyWith(
         projects: projects,
+        projectsAdvert: AdvertStatus.received,
         clearError: true,
         remoteAccessEnabled: rae,
         clearRemoteAccessEnabled: rae == null,
@@ -481,7 +578,7 @@ class ControlPlaneClient {
       _state.copyWith(
         tools: tools,
         agents: parseAgentDescriptors(json['agents']),
-        toolsReceived: true,
+        toolsAdvert: AdvertStatus.received,
         clearError: true,
       ),
     );
@@ -540,6 +637,8 @@ class ControlPlaneClient {
           _onMessage(InboundMessage('control', raw.cast<String, dynamic>()));
         }
       }
+      // The machine answered: a half its reply left out is missing, not late.
+      _endSync();
       return null;
     } on RpcException catch (e) {
       // Offline target, refusal or timeout — the live stream still feeds
@@ -552,10 +651,16 @@ class ControlPlaneClient {
   /// found unreachable (the socket went offline but the relay transport keeps
   /// reporting "connected", so the stale advert would otherwise read as online).
   /// The live stream re-populates it when the agent re-adverts after the peer
-  /// reconnects, so the connection itself is kept alive.
+  /// reconnects, so the connection itself is kept alive. The advert then counts
+  /// as missing at once: the machine was just asked and did not answer.
   void clearAdvert() {
     if (_disposed) return;
-    _setState(const ControlPlaneState());
+    _setState(
+      const ControlPlaneState(
+        toolsAdvert: AdvertStatus.missing,
+        projectsAdvert: AdvertStatus.missing,
+      ),
+    );
   }
 
   /// Ask the agent to start (spin up) the project with [projectId]. The
@@ -757,6 +862,8 @@ class ControlPlaneClient {
     _sub = null;
     await _presenceSub?.cancel();
     _presenceSub = null;
+    await _establishedSub?.cancel();
+    _establishedSub = null;
     await _stateController.close();
   }
 }

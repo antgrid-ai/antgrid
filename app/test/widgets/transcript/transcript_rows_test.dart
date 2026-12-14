@@ -17,7 +17,218 @@ AgentItem _item(
   timestamp: timestamp,
 );
 
+AgentItem _explore(
+  String id, {
+  String action = 'read',
+  String? status,
+  String? parent,
+}) => AgentItem(
+  itemId: id,
+  kind: 'tool_call',
+  status: status,
+  parentItemId: parent,
+  display: ToolDisplay(action: action, target: '$id.ts'),
+);
+
+AgentSessionState _turn(List<AgentItem> items, {bool settled = true}) =>
+    AgentSessionState(
+      turns: [
+        AgentTurn(
+          turnId: 't1',
+          items: items,
+          stopReason: settled ? 'end_turn' : null,
+        ),
+      ],
+    );
+
+List<String> _keys(List<TranscriptRow> rows) => [
+  for (final r in rows)
+    if (r is! WorkingRowData) r.rowKey,
+];
+
 void main() {
+  group('explore groups', () {
+    const open = {'t1'};
+    List<TranscriptRow> derive(
+      AgentSessionState s, {
+      Set<String> groups = const {},
+    }) => deriveRows(s, expandedTurnIds: open, expandedGroupIds: groups);
+
+    test('two reads group, one does not', () {
+      expect(_keys(derive(_turn([_explore('a'), _explore('b')]))), [
+        'explore:a',
+      ]);
+      expect(_keys(derive(_turn([_explore('a')]))), ['tool:a']);
+    });
+
+    test('read, reasoning, search is one group; edge reasoning stays out', () {
+      final rows = derive(
+        _turn([
+          _item('r0', 'reasoning'),
+          _explore('a'),
+          _item('r1', 'reasoning'),
+          _explore('b', action: 'search'),
+          _item('r2', 'reasoning'),
+        ]),
+      );
+      expect(_keys(rows), ['reason:r0', 'explore:a', 'reason:r2']);
+      expect((rows[1] as ExploreGroupRowData).items.length, 3);
+    });
+
+    final breakers = <String, AgentItem>{
+      'message': _item('x', 'message', role: 'assistant', text: 'hi'),
+      'run tool': AgentItem(
+        itemId: 'x',
+        kind: 'tool_call',
+        display: const ToolDisplay(action: 'run', target: 'bun test'),
+      ),
+      'edit': AgentItem(
+        itemId: 'x',
+        kind: 'tool_call',
+        display: const ToolDisplay(action: 'edit', target: 'a.ts'),
+      ),
+      'errored read': _explore('x', status: 'error'),
+      'cancelled read': _explore('x', status: 'cancelled'),
+      'compaction': _item('x', 'compaction'),
+      'different parent': _explore('x', parent: 'other'),
+    };
+    for (final e in breakers.entries) {
+      test('${e.key} breaks the run', () {
+        final rows = derive(
+          _turn([_explore('a'), e.value, _explore('b')]),
+        );
+        expect(rows.whereType<ExploreGroupRowData>(), isEmpty);
+      });
+    }
+
+    test('a breaker splits two runs into two groups', () {
+      final rows = derive(
+        _turn([
+          _explore('a'),
+          _explore('b'),
+          _item('x', 'message', role: 'assistant', text: 'hi'),
+          _explore('c'),
+          _explore('d'),
+        ]),
+      );
+      expect(_keys(rows).where((k) => k.startsWith('explore:')), [
+        'explore:a',
+        'explore:c',
+      ]);
+    });
+
+    test('expanded group emits nested children', () {
+      final rows = derive(
+        _turn([_explore('a'), _item('r', 'reasoning'), _explore('b')]),
+        groups: {'a'},
+      );
+      expect(_keys(rows), ['explore:a', 'tool:a', 'reason:r', 'tool:b']);
+      expect((rows[0] as ExploreGroupRowData).expanded, isTrue);
+      expect(rows.skip(1).every((r) => r is ToolCallRowData
+          ? r.nested
+          : (r as ReasoningRowData).nested), isTrue);
+    });
+
+    test('live: open-turn tail and running child, not stale in settled', () {
+      bool live(AgentSessionState s) =>
+          derive(s).whereType<ExploreGroupRowData>().single.live;
+      expect(live(_turn([_explore('a'), _explore('b')], settled: false)), true);
+      expect(
+        live(
+          _turn([
+            _explore('a', status: 'running'),
+            _explore('b'),
+            _item('m', 'message', role: 'assistant', text: 'x'),
+          ], settled: false),
+        ),
+        true,
+      );
+      expect(
+        live(
+          _turn([
+            _explore('a'),
+            _explore('b'),
+            _item('m', 'message', role: 'assistant', text: 'x'),
+          ], settled: false),
+        ),
+        false,
+      );
+      expect(
+        live(_turn([_explore('a', status: 'running'), _explore('b')])),
+        false,
+      );
+    });
+
+    test('key is stable as the group grows', () {
+      final a = _explore('a');
+      final b = _explore('b');
+      final k1 = _keys(derive(_turn([a, b], settled: false)));
+      final k2 = _keys(derive(_turn([a, b, _explore('c')], settled: false)));
+      expect(k1, ['explore:a']);
+      expect(k2, ['explore:a']);
+    });
+
+    for (final settled in [false, true]) {
+      test('toggling a group re-derives in a ${settled ? 'settled' : 'open'} '
+          'turn', () {
+        final state = _turn([_explore('a'), _explore('b')], settled: settled);
+        final cache = TranscriptRowCache();
+        final closed = cache.derive(
+          state,
+          expandedTurnIds: open,
+          expandedGroupIds: const {},
+        );
+        final opened = cache.derive(
+          state,
+          expandedTurnIds: open,
+          expandedGroupIds: const {'a'},
+        );
+        expect(
+          closed.where((r) => r is! WorkingRowData).length,
+          1,
+        );
+        expect(opened.where((r) => r is! WorkingRowData).length, 3);
+        final closedAgain = cache.derive(
+          state,
+          expandedTurnIds: open,
+          expandedGroupIds: const {},
+        );
+        expect(
+          closedAgain.where((r) => r is! WorkingRowData).length,
+          1,
+        );
+      });
+    }
+
+    test('an unchanged derive returns identical rows', () {
+      final state = _turn([_explore('a'), _explore('b')], settled: false);
+      final cache = TranscriptRowCache();
+      final first = cache
+          .derive(state, expandedTurnIds: open)
+          .whereType<ExploreGroupRowData>()
+          .single;
+      final second = cache
+          .derive(state, expandedTurnIds: open)
+          .whereType<ExploreGroupRowData>()
+          .single;
+      expect(identical(first, second), isTrue);
+    });
+
+    test('folded turn keeps an item-based hiddenCount and no group', () {
+      final rows = deriveRows(
+        _turn([
+          _item('u', 'message', role: 'user', text: 'go'),
+          _explore('a'),
+          _explore('b'),
+          _item('m', 'message', role: 'assistant', text: 'done'),
+        ]),
+        expandedTurnIds: const {},
+      );
+      expect(rows.whereType<ExploreGroupRowData>(), isEmpty);
+      expect(rows.whereType<TurnFoldRowData>().single.hiddenCount, 2);
+    });
+  });
+
   test('active turn: all items + WorkingRow at end', () {
     final state = AgentSessionState(
       turns: [
@@ -601,8 +812,13 @@ String _describe(TranscriptRow r) {
       'Message ${r.rowKey} item=${id(r.item)} turn=${r.turnId} user=${r.isUser} '
           'ts=${r.timestamp} usage=${r.usage == null ? null : id(r.usage)}',
     ReasoningRowData() =>
-      'Reasoning ${r.rowKey} item=${id(r.item)} streaming=${r.isStreaming}',
-    ToolCallRowData() => 'Tool ${r.rowKey} item=${id(r.item)}',
+      'Reasoning ${r.rowKey} item=${id(r.item)} streaming=${r.isStreaming} '
+          'nested=${r.nested}',
+    ToolCallRowData() =>
+      'Tool ${r.rowKey} item=${id(r.item)} nested=${r.nested}',
+    ExploreGroupRowData() =>
+      'Explore ${r.rowKey} live=${r.live} '
+          'expanded=${r.expanded} items=${r.items.map(id).join(',')}',
     PlanRowData() => 'Plan ${r.rowKey} item=${id(r.item)}',
     SubtaskRowData() => 'Subtask ${r.rowKey} item=${id(r.item)}',
     CompactionRowData() => 'Compaction ${r.rowKey} item=${id(r.item)}',

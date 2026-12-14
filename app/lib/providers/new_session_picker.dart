@@ -32,6 +32,7 @@ import 'machine_directory.dart' show machineDirectoryProvider, scopeCandidates;
 import 'projects.dart';
 import 'recent_agents.dart';
 import 'new_session_attachments.dart';
+import 'new_session_model_pick.dart';
 import 'sessions.dart';
 import 'supervisor_status.dart';
 import 'ui_attention_providers.dart';
@@ -421,8 +422,15 @@ final remoteDetectedToolsProvider = Provider.autoDispose
       final plane = ref.watch(controlPlaneStateProvider(machineUuid));
       if (plane.hasError) return AsyncError(plane.error!, plane.stackTrace!);
       final state = plane.value;
-      if (!plane.isLoading && state != null && state.toolsReceived) {
-        return AsyncData({for (final t in state.tools) t.tool: t.label});
+      if (!plane.isLoading && state != null) {
+        switch (state.toolsAdvert) {
+          case AdvertStatus.received:
+            return AsyncData({for (final t in state.tools) t.tool: t.label});
+          case AdvertStatus.pending:
+            return const AsyncLoading();
+          case AdvertStatus.unknown || AdvertStatus.missing:
+            break;
+        }
       }
 
       final connection = ref.watch(supervisorStatusProvider(machineUuid));
@@ -434,8 +442,6 @@ final remoteDetectedToolsProvider = Provider.autoDispose
           (connection.isLoading || status is Climbing || status is Connected)) {
         return const AsyncLoading();
       }
-      // clearAdvert also emits toolsReceived:false after a failed refresh;
-      // that settled state has no scan to finish and must remain retryable.
       return AsyncError(
         StateError(
           status is Connected
@@ -482,7 +488,11 @@ final detectedToolsForProvider =
       // Handoff owns a bounded wait for the first advert; onboarding instead
       // uses remoteDetectedToolsProvider so a missing advert offers Retry.
       final state = plane.value;
-      if (plane.isLoading || state == null || !state.toolsReceived) return null;
+      if (plane.isLoading ||
+          state == null ||
+          state.toolsAdvert != AdvertStatus.received) {
+        return null;
+      }
       return {for (final t in state.tools) t.tool: t.label};
     });
 
@@ -1094,6 +1104,7 @@ void resetNewSessionForm(ProviderContainer ref) {
   ref.read(newSessionIsolatedProvider.notifier).set(false);
   ref.read(newSessionAttachmentsProvider.notifier).clear();
   ref.read(newSessionCopyProgressProvider.notifier).clear();
+  ref.read(newSessionModelDraftProvider.notifier).set(null);
 }
 
 /// Leave the New Session page while preserving its draft, then record the

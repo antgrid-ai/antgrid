@@ -116,6 +116,7 @@ export interface PermissionRequest {
   itemId?: string;
   title: string;
   reason?: string;
+  detail?: string;
   options: ReadonlyArray<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
 }
 
@@ -179,6 +180,9 @@ export abstract class ChatSession implements StructuredDriver {
    *  in flight). Queued and validated once discovery lands, instead of being
    *  silently rejected against empty lists. */
   private pendingConfig: Array<{ key: string; value: string }> = [];
+  private openConfigGate!: () => void;
+  private readonly configGate = new Promise<void>((resolve) => { this.openConfigGate = resolve; });
+  private readonly inflightPicks = new Set<Promise<void>>();
   /** Newest in-flight pick per axis, so a slow rejection can tell whether it
    *  still owns the selection it wants to roll back. */
   private pickSeq = new Map<string, number>();
@@ -563,6 +567,7 @@ export abstract class ChatSession implements StructuredDriver {
       ...(req.itemId !== undefined ? { itemId: req.itemId } : {}),
       title: req.title,
       ...(req.reason !== undefined ? { reason: req.reason } : {}),
+      ...(req.detail !== undefined ? { detail: req.detail } : {}),
       options: req.options as Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>,
     });
     this.pendingApprovals.set(permissionId, { answer, group: g, frame });
@@ -692,7 +697,13 @@ export abstract class ChatSession implements StructuredDriver {
     const queued = this.pendingConfig;
     this.pendingConfig = [];
     for (const p of queued) this.applyConfig(p.key, p.value);
+    this.openConfigGate();
     this.emitCapabilities();
+  }
+
+  async whenConfigApplied(): Promise<void> {
+    if (this.pendingConfig.length) await this.configGate;
+    await Promise.all(this.inflightPicks);
   }
 
   /** Validate one pick against the advertised lists and write it optimistically.
@@ -747,6 +758,11 @@ export abstract class ChatSession implements StructuredDriver {
   protected guardPick(call: Promise<unknown> | undefined, axis: string, id: string, revert: () => void): void {
     const seq = (this.pickSeq.get(axis) ?? 0) + 1;
     this.pickSeq.set(axis, seq);
+    if (call) {
+      const settled = call.then(() => {}, () => {});
+      this.inflightPicks.add(settled);
+      void settled.then(() => this.inflightPicks.delete(settled));
+    }
     // The trailing catch keeps the handler total: emitCapabilities() writes to
     // the transport, and a throw there would reject this .catch()'s own promise
     // — landing right back on the hook this guard exists to keep clear.

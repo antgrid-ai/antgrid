@@ -89,7 +89,7 @@ export class OpencodeV2Events {
       case "session.tool.success":
       case "session.tool.failed": {
         const id = `${messageID}:${p.id}`;
-        const tool = this.tools.get(id) ?? { id, type: "tool", tool: p.id, state: {} };
+        const tool = this.tools.get(id) ?? { id, type: "tool", state: {} };
         const terminal = event.type === "session.tool.success" || event.type === "session.tool.failed";
         tool.state = { ...tool.state, ...(p.input ? { input: p.input } : {}),
           status: event.type === "session.tool.failed" ? "error" : terminal ? "completed" : "running",

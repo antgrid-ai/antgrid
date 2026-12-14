@@ -153,6 +153,26 @@ describe("Claude MCP input", () => {
     } finally { await driver.dispose(); }
   });
 
+  it("asks a field-less form as Allow/Deny and retracts it on cancel", async () => {
+    const { driver, sent, elicit } = makeDriver();
+    await driver.start();
+    try {
+      const form = { serverName: "existing", message: "Proceed?", requestedSchema: { type: "object" as const, properties: {} } };
+      const allowed = elicit(form, { signal: new AbortController().signal });
+      const perm = sent.find((m) => m.type === "agent:permission-request")!;
+      expect(perm.title).toBe("existing: Proceed?");
+      driver.resolvePermission(perm.permissionId, "ok");
+      expect(await allowed).toEqual({ action: "accept", content: {} });
+
+      const abort = new AbortController();
+      const cancelled = elicit(form, { signal: abort.signal });
+      abort.abort();
+      expect(await cancelled).toEqual({ action: "cancel" });
+      expect(sent.some((m) => m.type === "agent:request-retracted")).toBe(true);
+      expect(sent.some((m) => m.type === "agent:question")).toBe(false);
+    } finally { await driver.dispose(); }
+  });
+
   it("declines malformed JSON answers", async () => {
     const { driver, sent, elicit } = makeDriver();
     await driver.start();
@@ -366,6 +386,20 @@ describe("ClaudeDriver turn lifecycle", () => {
       .map((m) => (m as any).item).find((i: any) => i.itemId === "tool:t1");
     expect(updated?.status).toBe("completed");
     expect(updated?.toolKind).toBe("shell");
+    expect(updated?.title).toBe("Bash");
+    expect(updated?.display).toEqual({ action: "list", target: "." });
+  });
+
+  it("describes a non-exploring Bash call as a run", async () => {
+    const { driver, sent, fake } = await started();
+    await driver.prompt("test");
+    fake.emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }] }, uuid: "u2", session_id: "sess-1" });
+    await flush();
+    fake.emit({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] }, session_id: "sess-1" });
+    await flush();
+    const updated = sent.filter((m) => m.type === "agent:item-updated")
+      .map((m) => (m as any).item).find((i: any) => i.itemId === "tool:t1");
+    expect(updated?.display).toEqual({ action: "run", target: "bun test" });
     expect(updated?.title).toBe("Bash");
   });
 
