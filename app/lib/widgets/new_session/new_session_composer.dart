@@ -1083,10 +1083,14 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
     // Advisory about the branch the session starts from. It explains the
     // where line (or, compact, the summary), not the prompt; it is absent
     // (zero height) in every state but a stale base. Inset to the chips'
-    // glyph column, as the prompt is.
-    const advisory = Padding(
-      padding: EdgeInsets.symmetric(horizontal: _textInset),
-      child: BranchRemoteAdvisory(),
+    // glyph column, as the prompt is. On a phone it heads the composer: the
+    // prompt starts one line tall there, and a warning between it and the
+    // summary reads as the field itself.
+    final advisory = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: _textInset),
+      child: widget.compact
+          ? const BranchRemoteAdvisory(top: CarbonSpacing.spacing04)
+          : const BranchRemoteAdvisory(),
     );
     final promptBlock = Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(
@@ -1360,7 +1364,7 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: widget.compact
-              ? [promptBlock, advisory, compactRow]
+              ? [advisory, promptBlock, compactRow]
               : [whereLine, advisory, promptBlock, toolbar],
         ),
       ),

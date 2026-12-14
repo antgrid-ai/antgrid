@@ -96,7 +96,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     plane.add(
       const ControlPlaneState(
-        toolsReceived: true,
+        toolsAdvert: AdvertStatus.received,
         tools: [
           AdvertisedTool(tool: 'codex', label: 'Codex'),
           AdvertisedTool(tool: 'claude-code', label: 'Claude Code'),
@@ -123,7 +123,7 @@ void main() {
     final pending = handoffTargetsFor(container, _remote, sourceTool: 'codex');
     plane.add(
       const ControlPlaneState(
-        toolsReceived: true,
+        toolsAdvert: AdvertStatus.received,
         tools: [
           AdvertisedTool(tool: 'codex', label: 'Codex'),
           AdvertisedTool(tool: 'claude-code', label: 'Claude Code'),
@@ -139,7 +139,7 @@ void main() {
   test('a remote machine advertising no tools offers the source', () async {
     final plane = StreamController<ControlPlaneState>();
     final container = _remoteContainer(plane);
-    plane.add(const ControlPlaneState(toolsReceived: true));
+    plane.add(const ControlPlaneState(toolsAdvert: AdvertStatus.received));
     final targets = await handoffTargetsFor(
       container,
       _remote,

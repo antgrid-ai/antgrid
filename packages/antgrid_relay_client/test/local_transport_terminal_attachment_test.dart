@@ -92,7 +92,9 @@ void main() {
     'messages',
     () async {
       final generalMessages = <Map<String, dynamic>>[];
-      transport.messages.listen((m) => generalMessages.add(m.json));
+      transport.messages
+        .where((m) => SnapshotEnd.from(m) == null)
+        .listen((m) => generalMessages.add(m.json));
 
       final subscribe = {
         'type': 'terminal:subscribe',
@@ -146,7 +148,9 @@ void main() {
 
   test('unmatched terminal messages still reach messages', () async {
     final generalMessages = <Map<String, dynamic>>[];
-    transport.messages.listen((m) => generalMessages.add(m.json));
+    transport.messages
+        .where((m) => SnapshotEnd.from(m) == null)
+        .listen((m) => generalMessages.add(m.json));
 
     // No attachment was ever opened for this requestId, so nothing claims it.
     await server.push({

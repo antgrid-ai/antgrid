@@ -200,6 +200,84 @@ void main() {
     expect(control.snapshotCache, isEmpty);
   });
 
+  group('the pull ends with a SnapshotEnd marker', () {
+    Future<List<InboundMessage>> listen(AgentTransport t) async {
+      final seen = <InboundMessage>[];
+      t.messages.listen(seen.add);
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      return seen;
+    }
+
+    test('after the frames of an answered pull', () async {
+      final seen = await listen(session.control);
+      injectControl(snapshotReply(snapshotRequestIds().single));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(seen.map((m) => m.json['type']), [
+        'agent:projects',
+        SnapshotEnd.type,
+      ]);
+      expect(SnapshotEnd.from(seen.last)!.answered, isTrue);
+
+      // One attaching after the pull still learns how it ended.
+      final late = await listen(session.control);
+      expect(late.map((m) => m.json['type']), [
+        'agent:projects',
+        SnapshotEnd.type,
+      ]);
+    });
+
+    test('unanswered when the agent refuses the pull', () async {
+      final seen = await listen(session.control);
+      injectControl({
+        'type': 'response',
+        'requestId': snapshotRequestIds().single,
+        'ok': false,
+        'error': {'code': 'E_UNKNOWN_METHOD', 'message': 'no such method'},
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(seen, hasLength(1));
+      expect(SnapshotEnd.from(seen.single)!.answered, isFalse);
+    });
+
+    test('unanswered when the pull runs out its deadline', () async {
+      final shortRelay = FakeLiveRelay();
+      final shortSession = await establishSession(
+        shortRelay,
+        handshaker: FakeHandshaker(),
+        snapshotTimeout: _baseTimeout,
+        snapshotDeadline: _baseTimeout * 3,
+      );
+      final seen = await listen(shortSession.control);
+      expect(seen, isEmpty);
+      await Future<void>.delayed(_baseTimeout * 6);
+      expect(seen, hasLength(1));
+      expect(SnapshotEnd.from(seen.single)!.answered, isFalse);
+
+      await shortSession.dispose();
+      await shortRelay.closeStreams();
+    });
+
+    test('only once for a superseded pull, by the pull that replaced it', () async {
+      final control = session.control;
+      final seen = await listen(control);
+      unawaited(control.refreshDurableState());
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final ids = snapshotRequestIds();
+      expect(ids, hasLength(2));
+      injectControl({
+        'type': 'response',
+        'requestId': ids[0],
+        'ok': false,
+        'error': {'code': 'E_UNKNOWN_METHOD', 'message': 'no such method'},
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(seen, isEmpty);
+      injectControl(snapshotReply(ids[1]));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(seen.where((m) => SnapshotEnd.from(m) != null), hasLength(1));
+    });
+  });
+
   test('an answered error sends no second pull', () async {
     session.control;
     await Future<void>.delayed(const Duration(milliseconds: 10));
@@ -384,12 +462,15 @@ void main() {
         reply(sent.single['requestId'] as String, [status, tree]),
       );
       await Future<void>.delayed(const Duration(milliseconds: 10));
-      expect(seen, ['agent:status', 'tree:full']);
+      expect(seen, ['agent:status', 'tree:full', SnapshotEnd.type]);
 
       final replayed = <String>[];
       transport.messages.listen((m) => replayed.add(m.json['type'] as String));
       await Future<void>.delayed(Duration.zero);
-      expect(replayed, unorderedEquals(['agent:status', 'tree:full']));
+      expect(
+        replayed,
+        unorderedEquals(['agent:status', 'tree:full', SnapshotEnd.type]),
+      );
     });
   });
 }

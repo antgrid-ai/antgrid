@@ -110,6 +110,7 @@ final controlPlaneClientForProvider = FutureProvider.family<ControlPlaneClient?,
   final client = ControlPlaneClient(
     transport: transport,
     peerPresence: presence,
+    present: conn?.status is Connected,
     // `|| netwatchEnabled`: a desktop may already be capturing to its own
     // netwatch.log, and a remote DISARM must not take that with it — the two
     // arming routes share one recorder and neither owns the tap.

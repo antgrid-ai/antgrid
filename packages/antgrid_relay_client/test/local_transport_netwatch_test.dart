@@ -219,7 +219,9 @@ void main() {
 
       // A frame that WORKS. The bridge already recorded it; recording it again
       // here would double it in a merged capture, so this side stays silent.
-      final delivered = t.messages.first;
+      final delivered = t.messages
+          .where((m) => SnapshotEnd.from(m) == null)
+          .first;
       agent.socket!.add(
         jsonEncode({'channel': 'control', 'type': 'agent:status'}),
       );
