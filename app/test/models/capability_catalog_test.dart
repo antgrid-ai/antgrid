@@ -25,15 +25,26 @@ const _model = AgentCapabilityModel(
 
 void main() {
   group('CapabilityCatalog', () {
-    test('fromCapabilities keeps catalog, drops current* ids', () {
+    test('fromCapabilities keeps the catalog and the selection as last*', () {
       final cat = CapabilityCatalog.fromCapabilities(
         _caps(models: const [_model], currentModelId: 'opus'),
       );
       expect(cat.models.single.id, 'opus');
       expect(cat.modes.single.id, 'plan');
       expect(cat.commands.single.id, 'init');
-      // No field on the catalog can carry a selection id.
       expect(cat.toJson().containsKey('currentModelId'), isFalse);
+      final back = CapabilityCatalog.fromJson(cat.toJson());
+      expect(back.lastModelId, 'opus');
+      expect(back.lastEffortId, 'high');
+    });
+
+    test('a cached last selection is never surfaced as a live current id', () {
+      final cat = CapabilityCatalog.fromCapabilities(
+        _caps(models: const [_model], currentModelId: 'opus'),
+      );
+      final merged = resolveComposerCapabilities(live: null, cached: cat)!;
+      expect(merged.currentModelId, isNull);
+      expect(merged.currentEffortId, isNull);
     });
 
     test('isEmpty is true only with no models, modes, commands', () {

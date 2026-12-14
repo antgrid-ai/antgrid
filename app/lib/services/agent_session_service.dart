@@ -3,7 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import 'package:antgrid_relay_client/antgrid_relay_client.dart'
-    show RpcDeadline, RpcException, RpcFailureKind, classifyRpcFailure;
+    show
+        RpcDeadline,
+        RpcException,
+        RpcFailureKind,
+        SendOutcome,
+        classifyRpcFailure;
 
 import '../models/ab_message.dart';
 import '../models/agent_event.dart';
@@ -1095,6 +1100,18 @@ class AgentSessionService {
       }),
     );
   }
+
+  /// [setConfig] for a session that has not started yet: the bridge keeps the
+  /// pick and applies it when the agent starts. Returned so a caller can make
+  /// it leave ahead of the `session:start` that follows it.
+  Future<SendOutcome> presetConfig(String sessionId, String key, String value) =>
+      session.trySend(
+        createAbMessage('agent:set-config', {
+          'sessionId': sessionId,
+          'key': key,
+          'value': value,
+        }),
+      );
 
   void revert(
     String sessionId, {

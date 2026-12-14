@@ -84,7 +84,7 @@ class ComposerSelectors extends StatelessWidget {
                   children: [
                     // Opens above the control strip so the menu never covers
                     // the transcript's newest rows or the editor.
-                    for (final (_, picker) in _settingPickers(
+                    for (final (_, picker) in composerSettingPickers(
                       settingCaps,
                       onSetConfig,
                       preferAbove: true,
@@ -256,7 +256,7 @@ class ComposerSettingsSheet extends StatelessWidget {
     final tokens = usage == null ? null : ContextMeter.tokensLine(usage);
     final rows = <(String, Widget)>[
       if (caps != null)
-        ..._settingPickers(caps, onSetConfig, preferAbove: false),
+        ...composerSettingPickers(caps, onSetConfig, preferAbove: false),
       if (tokens != null)
         (
           'Context',
@@ -302,15 +302,19 @@ class ComposerSettingsSheet extends StatelessWidget {
 const _sheetLabels = ['Model', 'Effort', 'Mode', 'Context'];
 
 /// A labelled trigger per setting [caps] advertises, shared by the desktop
-/// row and the phone sheet so their labels and fallbacks are one list.
-List<(String, Widget)> _settingPickers(
+/// row, the phone sheet and the New Session composer so their labels and
+/// fallbacks are one list.
+List<(String, Widget)> composerSettingPickers(
   AgentCapabilities caps,
-  _SetConfig onSetConfig, {
+  void Function(String key, String value) onSetConfig, {
   required bool preferAbove,
+  bool enabled = true,
 }) {
   Widget picker(String field, String label, CarbonMenuEntry group) =>
       CarbonMenuButton(
+        key: ValueKey('composer-setting-$field'),
         label: label,
+        enabled: enabled,
         kind: CarbonButtonKind.ghost,
         // A picked value reads as a value, not as a link.
         neutral: true,

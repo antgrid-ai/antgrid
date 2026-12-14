@@ -38,9 +38,11 @@ import 'agent_transport.dart';
 import 'analytics.dart';
 import 'app_toaster.dart';
 import 'cached_sessions.dart';
+import 'capability_catalog.dart';
 import 'control_plane.dart';
 import 'demo_mode.dart';
 import 'new_session_attachments.dart';
+import 'new_session_model_pick.dart';
 import 'new_session_picker.dart';
 import 'new_session_start.dart';
 import 'projects.dart';
@@ -336,6 +338,15 @@ Future<void> startNewSession(
     final mode = (tool != null && chatCapable == true)
         ? selectedMode
         : 'terminal';
+    final modelCatalogKey = ref.read(newSessionCatalogKeyProvider);
+    final modelCaps = mode == 'chat'
+        ? ref.read(newSessionModelCapabilitiesProvider)
+        : null;
+    final modelPicks = newSessionModelPicks(
+      modelCaps,
+      ref.read(newSessionModelDraftProvider),
+      modelCatalogKey,
+    );
 
     // An agent rejection (`ok:false`) comes back as a null result, but a
     // dropped/late reply completes the pending request with a TimeoutException
@@ -435,6 +446,34 @@ Future<void> startNewSession(
         prompt = appendAttachmentPaths(userPrompt, paths);
       }
       start.advance(NewSessionStartPhase.launching);
+
+      // Sent ahead of the start, and awaited so it leaves first on the same
+      // stream: the bridge keeps a pick for a session that has not started and
+      // applies it before the opening prompt. A pick that fails to send costs
+      // only the choice; the session starts as if nothing had been picked.
+      if (modelPicks.isNotEmpty) {
+        try {
+          final agents = (await ref.read(
+            projectSessionProvider(pid).future,
+          )).agentSessionService;
+          for (final (key, value) in modelPicks) {
+            await agents.presetConfig(created.id, key, value);
+          }
+        } on Object catch (_) {
+          // The session already exists: letting this throw would leave it
+          // created but never started, for the sake of a model choice.
+        }
+        final shownModel = modelCaps?.currentModelId;
+        if (modelCatalogKey != null && shownModel != null) {
+          ref
+              .read(capabilityCatalogProvider.notifier)
+              .rememberSelection(
+                modelCatalogKey,
+                modelId: shownModel,
+                effortId: modelCaps?.currentEffortId,
+              );
+        }
+      }
 
       // 4. Send the start, then navigate on it rather than on its reply. An
       // isolated session's start is QUEUED behind the checkout's setup run and
@@ -647,6 +686,7 @@ String _draftKey(ProviderContainer ref) => [
   ref.read(newSessionIsolatedProvider),
   ref.read(newSessionBranchSelectionProvider)?.branch,
   ref.read(newSessionAttachmentsProvider).length,
+  ref.read(newSessionModelDraftProvider),
 ].join('\u0000');
 
 /// Says the start of an already-created session went unconfirmed (or never

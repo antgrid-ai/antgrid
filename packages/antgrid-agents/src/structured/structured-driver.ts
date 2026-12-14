@@ -17,6 +17,10 @@ export interface StructuredDriver {
   // turn. Unknown keys/ids are ignored (no error round-trip — the absent
   // capabilities echo is the signal).
   setConfig(key: string, value: unknown): void;
+  // Settles once every selection queued before capability discovery has reached
+  // the provider; at once when nothing is queued. A first prompt sent sooner
+  // runs on the backend's default model.
+  whenConfigApplied?(): Promise<void>;
   // Re-derive this session's completed-turn transcript from the live backend on
   // demand (no restart). Optional: only chat-capable drivers implement it.
   // Returns [] when there's nothing to backfill, or a turn is actively
