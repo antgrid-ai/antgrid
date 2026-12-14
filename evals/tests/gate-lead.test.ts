@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createMessage } from "../../bridge/src/protocol";
 import { setMobileAccess, setupTestEnv, type TestEnv } from "../helpers/harness";
 import {
-  busCallAs, initDevelopmentRepo, leadRequest, loopbackAs, postLeadToolAs, readSink, waitLeadNotice, waitLeadState, waitSink,
+  answerQuestionInSession, busCallAs, initDevelopmentRepo, leadRequest, loopbackAs, postLeadToolAs, readSink, waitLeadNotice, waitLeadState, waitSink,
 } from "../support/lead";
 import { SINK_SCRIPT, SINK_SCRIPT_NAME, sinkRunId } from "../support/session-bus";
 import { TestApp } from "../helpers/test-app";
@@ -22,8 +22,9 @@ const USER_TEXT = "Add a hello note to the project. You may run bun run check to
 const ALLOWED = "bun run check";
 
 interface Ask { command: string; exact?: boolean; offerAlways?: boolean }
+interface Question { prompt: string; kind: "text" | "single_select" | "multi_select"; options?: string[] }
 
-function scriptFor(sinkDir: string, workerAsks: Ask[]): Record<string, unknown> {
+function scriptFor(sinkDir: string, workerAsks: Ask[], workerQuestions: Question[] = []): Record<string, unknown> {
   return {
     lead: [
       {
@@ -82,6 +83,7 @@ function scriptFor(sinkDir: string, workerAsks: Ask[]): Record<string, unknown> 
         actions: [
           { write: { path: "hello.txt", content: "hello\n" } },
           ...workerAsks.map((a) => ({ ask: { command: a.command, offerAlways: a.offerAlways ?? true, ...(a.exact === undefined ? {} : { exact: a.exact }) } })),
+          ...workerQuestions.map((question) => ({ question })),
         ],
         reply: "Checks done: hello written.",
       }],
@@ -241,6 +243,48 @@ describe("lead: bridge core", () => {
     const state = await waitLeadState(r.env.app, (s) => s.workers.some((w: any) => w.sessionId === workerId));
     expect(state.workers.find((w: any) => w.sessionId === workerId).inControl).toBe(false);
   }, 120_000);
+
+  describe("worker questions", () => {
+    const KEEP: Question = { prompt: "Which endpoint should stay?", kind: "single_select", options: ["Keep the old endpoint", "Remove it"] };
+    const openQuestion = (s: any) =>
+      s.needsYou.find((n: any) => n.kind === "worker_question" && n.resolvedAt === undefined);
+    const questionsOf = (r: Rig, workerId: string) =>
+      readSink(r.sink, `worker-${workerId}-questions.jsonl`) as Array<{ prompt: string; answer: unknown }>;
+    const toolCalls = (r: Rig) => readSink(r.sink, "lead-calls.jsonl") as Array<{ tool: string }>;
+
+    test("a card answer reaches the agent, and the goal is marked done only after it", async () => {
+      const r = await boot([], initDevelopmentRepo, (sink) => scriptFor(sink, [], [KEEP]));
+      const workerId = await startWorkerTask(r);
+      const raised = await waitLeadState(r.env.app, (s) => openQuestion(s) !== undefined, 40_000);
+      const card = openQuestion(raised);
+      expect(toolCalls(r).some((c) => c.tool === "mark_goal_done")).toBe(false);
+
+      const answered = await leadRequest(r.env.app, r.projectId, {
+        kind: "answer_needs_you", needsYouId: card.id, choice: "answer", optionIds: ["1"],
+      });
+      expect(answered.ok).toBe(true);
+      await waitSink<any[]>(r.sink, `worker-${workerId}-questions.jsonl`, (l) => l.some((q) => q.answer === "1"));
+      await waitLeadState(r.env.app, (s) => openQuestion(s) === undefined);
+
+      const done = await waitLeadState(r.env.app, (s) => s.tasks[0]?.goals?.[0]?.state === "done", 40_000);
+      expect(done.tasks[0].goals[0].state).toBe("done");
+      expect(questionsOf(r, workerId).some((q) => q.answer === "1")).toBe(true);
+      expect(toolCalls(r).filter((c) => c.tool === "mark_goal_done")).toHaveLength(1);
+    }, 120_000);
+
+    test("answering inside the agent's own session clears the card", async () => {
+      const r = await boot([], initDevelopmentRepo, (sink) => scriptFor(sink, [], [KEEP]));
+      const workerId = await startWorkerTask(r);
+      const raised = await waitLeadState(r.env.app, (s) => openQuestion(s) !== undefined, 40_000);
+      const questionId = openQuestion(raised).question.questionId as string;
+
+      answerQuestionInSession(r.env.app, r.projectId, workerId, questionId, "0");
+      await waitSink<any[]>(r.sink, `worker-${workerId}-questions.jsonl`, (l) => l.some((q) => q.answer === "0"));
+      await waitLeadState(r.env.app, (s) => openQuestion(s) === undefined);
+      await waitLeadState(r.env.app, (s) => s.tasks[0]?.goals?.[0]?.state === "done", 40_000);
+      expect(toolCalls(r).filter((c) => c.tool === "mark_goal_done")).toHaveLength(1);
+    }, 120_000);
+  });
 
   test("agent:prompt to the lead row is refused with LEAD_USE_SAY", async () => {
     const r = await boot();

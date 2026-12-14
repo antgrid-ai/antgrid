@@ -4,6 +4,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_done_push.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -385,8 +386,17 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final detail = ref.watch(focusedLeadTaskDetailProvider(task.id)).value;
-    final base =
-        detail?.integration?.base ?? task.integration?.base ?? 'development';
+    final base = detail?.baseBranch ?? task.baseBranch ?? '';
+    final git = ref.watch(focusedProjectGitProvider).value;
+    final push = leadDonePush(
+      integration: task.integration,
+      base: base,
+      git: git,
+    );
+    final pushCallback = ref.watch(focusedProjectPushProvider);
+    final canPush =
+        push.kind == LeadDonePushKind.push ||
+        push.kind == LeadDonePushKind.publish;
     final merged = task.goals.any((g) => g.isMerge);
     final checks = detail?.finalCheckEvidence ?? const <LeadEvidenceModel>[];
     final checkAt = detail?.integration?.at ?? checks.lastOrNull?.finishedAt;
@@ -512,6 +522,15 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                     style: _body(t, color: c.textSecondary),
                   ),
                 ],
+                if (push.kind != LeadDonePushKind.none) ...[
+                  const SizedBox(height: CarbonSpacing.spacing02),
+                  Text(
+                    push.kind == LeadDonePushKind.pushed
+                        ? leadDonePushed(base)
+                        : leadDoneLocalMerge(base),
+                    style: _body(t, color: c.textSecondary),
+                  ),
+                ],
                 const SizedBox(height: CarbonSpacing.spacing04),
                 SizedBox(
                   width: double.infinity,
@@ -520,6 +539,16 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                     spacing: CarbonSpacing.spacing03,
                     runSpacing: CarbonSpacing.spacing03,
                     children: [
+                      if (canPush)
+                        CarbonButton(
+                          label:
+                              push.busyLabel ??
+                              (push.kind == LeadDonePushKind.publish
+                                  ? kLeadPublishBranch
+                                  : kLeadPush),
+                          kind: CarbonButtonKind.tertiary,
+                          onPressed: push.busy ? null : pushCallback,
+                        ),
                       CarbonButton(
                         label: kLeadReview,
                         kind: CarbonButtonKind.secondary,

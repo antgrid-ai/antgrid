@@ -34,6 +34,10 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   bool _renaming = false;
   bool _addingGoal = false;
   String? _editingGoalId;
+  bool _pickingBase = false;
+  List<String>? _branches;
+  bool _branchesLoading = false;
+  bool _branchesFailed = false;
 
   @override
   void didUpdateWidget(LeadConfirmCard old) {
@@ -89,6 +93,115 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     }
     final ok = await _run((a) => a.addGoal(widget.task.id, goal));
     if (ok && mounted) setState(() => _addingGoal = false);
+  }
+
+  /// Opens the picker and reads the branches then, so a card that is only
+  /// looked at sends nothing.
+  Future<void> _pickBase() async {
+    if (_busy) return;
+    final actions = LeadActions.of(context, ref);
+    setState(() {
+      _pickingBase = true;
+      _renaming = false;
+      _editingGoalId = null;
+      _addingGoal = false;
+      _branchesLoading = true;
+      _branchesFailed = false;
+    });
+    final outcome = await actions.listBranches();
+    if (!mounted) return;
+    final list = outcome is LeadOk ? outcome.result['branches'] : null;
+    final ok =
+        outcome is LeadOk &&
+        outcome.result['readFailed'] != true &&
+        list is List &&
+        list.every((b) => b is String);
+    setState(() {
+      _branchesLoading = false;
+      _branchesFailed = !ok;
+      if (ok) _branches = [for (final b in list) b as String];
+    });
+  }
+
+  /// Merging tasks cannot start until the owner has picked where they merge.
+  bool _needsBase(LeadTaskDetailModel draft) =>
+      !widget.task.reportOnly && draft.base == null;
+
+  Widget _baseLine(BuildContext context, LeadTaskDetailModel draft) {
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
+    final branch = draft.base?.branch;
+    if (branch == null) {
+      return Text(
+        widget.task.reportOnly ? kLeadNoBaseReportOnly : kLeadBaseRequired,
+        style: t.typography.helper.copyWith(color: c.textHelper),
+      );
+    }
+    return Text.rich(
+      TextSpan(
+        style: t.typography.body.copyWith(color: c.textSecondary),
+        children: [
+          TextSpan(
+            text: widget.task.reportOnly
+                ? kLeadWorksFromPrefix
+                : kLeadMergesIntoPrefix,
+          ),
+          TextSpan(
+            text: branch,
+            style: t.typography.code.copyWith(color: c.textPrimary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _basePicker(BuildContext context, LeadTaskDetailModel draft) {
+    final current = draft.base?.branch;
+    final branches = _branches ?? const <String>[];
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            setState(() => _pickingBase = false),
+      },
+      child: CarbonDropdown<String>(
+        semanticLabel: widget.task.reportOnly
+            ? kLeadWorksFromLabel
+            : kLeadMergesIntoLabel,
+        value: current,
+        options: [
+          if (current != null && !branches.contains(current))
+            CarbonOption(value: current, label: current),
+          for (final b in branches) CarbonOption(value: b, label: b),
+        ],
+        loading: _branchesLoading,
+        listErrorText: _branchesFailed ? kLeadBranchesUnavailable : null,
+        emptyText: kLeadNoBranches,
+        autofocus: true,
+        onChanged: _busy
+            ? null
+            : (b) => unawaited(() async {
+                final ok = await _run(
+                  (a) => a.editDraft(widget.task.id, base: b),
+                );
+                if (ok && mounted) setState(() => _pickingBase = false);
+              }()),
+      ),
+    );
+  }
+
+  Widget _baseRow(BuildContext context, LeadTaskDetailModel draft) {
+    if (_pickingBase) return _basePicker(context, draft);
+    return Row(
+      children: [
+        Flexible(child: _baseLine(context, draft)),
+        const SizedBox(width: CarbonSpacing.spacing03),
+        CarbonLink(
+          label: kLeadChangeBase,
+          size: CarbonLinkSize.small,
+          onPressed: _busy ? null : () => unawaited(_pickBase()),
+        ),
+      ],
+    );
   }
 
   @override
@@ -147,7 +260,12 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         CarbonLink(
           label: kLeadRename,
           size: CarbonLinkSize.small,
-          onPressed: _busy ? null : () => setState(() => _renaming = true),
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                  _renaming = true;
+                  _pickingBase = false;
+                }),
         ),
       ],
     );
@@ -192,6 +310,8 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           overflow: TextOverflow.ellipsis,
           style: t.typography.body.copyWith(color: c.textSecondary),
         ),
+        const SizedBox(height: CarbonSpacing.spacing02),
+        _baseLine(context, draft),
         const SizedBox(height: CarbonSpacing.spacing03),
         Row(
           children: [
@@ -214,7 +334,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
                   CarbonButton(
                     label: kLeadStart,
                     kind: CarbonButtonKind.primary,
-                    onPressed: _busy
+                    onPressed: _busy || _needsBase(draft)
                         ? null
                         : () => unawaited(
                             _run((a) => a.startTask(widget.task.id)),
@@ -271,9 +391,16 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
             alignment: Alignment.centerLeft,
             child: CarbonLink(
               label: kLeadAddGoal,
-              onPressed: _busy ? null : () => setState(() => _addingGoal = true),
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      _addingGoal = true;
+                      _pickingBase = false;
+                    }),
             ),
           ),
+        const SizedBox(height: CarbonSpacing.spacing04),
+        _baseRow(context, draft),
         if (draft.allowedCommands.isNotEmpty) ...[
           const SizedBox(height: CarbonSpacing.spacing04),
           Text(
@@ -332,7 +459,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
               CarbonButton(
                 label: kLeadStart,
                 kind: CarbonButtonKind.primary,
-                onPressed: _busy
+                onPressed: _busy || _needsBase(draft)
                     ? null
                     : () => unawaited(
                         _run((a) => a.startTask(widget.task.id)),
@@ -402,7 +529,10 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
                   size: CarbonLinkSize.small,
                   onPressed: _busy
                       ? null
-                      : () => setState(() => _editingGoalId = g.id),
+                      : () => setState(() {
+                          _editingGoalId = g.id;
+                          _pickingBase = false;
+                        }),
                 ),
                 const SizedBox(width: CarbonSpacing.spacing03),
                 CarbonLink(

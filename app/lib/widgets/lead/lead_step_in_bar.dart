@@ -65,8 +65,9 @@ LeadGoalModel? leadWorkerGoal(LeadTaskModel? task, LeadWorkerModel? worker) {
   return null;
 }
 
-/// The strip above the composer of a lead-made worker: the breadcrumb, and on
-/// this machine Step in / Return to lead; elsewhere the "on your computer" line.
+/// The strip above the composer of a lead-made worker: the breadcrumb; Return
+/// to lead wherever the user holds the agent; Step in on this machine only;
+/// elsewhere the composer slot's "on your computer" line.
 class LeadSessionStrip extends ConsumerStatefulWidget {
   const LeadSessionStrip({
     super.key,
@@ -130,11 +131,10 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
     String? line;
     Widget? button;
     if (state != null && worker != null) {
-      // A remote client's composer slot already carries "on your computer".
-      if (!local) {
-        line = null;
-      } else if (worker.inControl) {
-        line = leadInControl(goal?.title ?? '');
+      if (worker.inControl) {
+        line = worker.inControlByTyping
+            ? kLeadWaitsForYou
+            : leadInControl(goal?.title ?? '');
         button = CarbonButton(
           label: kLeadReturn,
           kind: CarbonButtonKind.primary,
@@ -143,7 +143,7 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
               ? null
               : () => unawaited(_send(LeadActionKind.returnToLead)),
         );
-      } else {
+      } else if (local) {
         line = leadStepInOwnCopy(catalog[worker.tool]?.label ?? worker.tool);
         button = CarbonButton(
           label: kLeadStepIn,
@@ -153,6 +153,9 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
               ? null
               : () => unawaited(_send(LeadActionKind.stepIn)),
         );
+      } else {
+        // A remote client's composer slot already carries "on your computer".
+        line = null;
       }
     }
 

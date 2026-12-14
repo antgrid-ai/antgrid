@@ -166,4 +166,75 @@ describe("eval drivers", () => {
     ]);
     for (const m of sent) expect(AgentOutputEventSchema.safeParse(m).success).toBe(true);
   });
+
+  describe("worker questions", () => {
+    const questionScript = (sink: string) => script(sink, {
+      worker: {
+        sinkDir: sink,
+        onPrompt: [{
+          on: "ask",
+          actions: [{ question: { prompt: "Keep it?", kind: "single_select", options: ["Keep", "Remove"] } }],
+          reply: "r",
+        }],
+      },
+    });
+    const waitFor = async (sent: AbMessage[], type: string) => {
+      for (let i = 0; i < 100; i++) {
+        const m = sent.find((x) => x.type === type);
+        if (m) return m;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`no ${type}`);
+    };
+
+    test("a question action emits agent:question with index ids", async () => {
+      const sink = tmp();
+      const sent: AbMessage[] = [];
+      const worker = new ScriptedWorkerDriver("w1", (m) => sent.push(m), questionScript(sink), tmp());
+      const turn = worker.prompt("ask");
+      const q = await waitFor(sent, "agent:question") as Extract<AbMessage, { type: "agent:question" }>;
+      expect(q.questionId).toBe("scripted-q-w1-1");
+      expect(q.prompt).toBe("Keep it?");
+      expect(q.kind).toBe("single_select");
+      expect(q.options).toEqual([{ id: "0", label: "Keep" }, { id: "1", label: "Remove" }]);
+      expect(lines(join(sink, "worker-w1-questions.jsonl"))).toEqual([{ prompt: "Keep it?", answer: "pending" }]);
+      worker.resolveQuestion(q.questionId, "0");
+      await turn;
+      expect(sent.map((m) => m.type)).toEqual([
+        "agent:turn-start", "agent:question", "agent:request-retracted", "agent:item-added", "agent:turn-end",
+      ]);
+      for (const m of sent) expect(AgentOutputEventSchema.safeParse(m).success).toBe(true);
+    });
+
+    test("resolveQuestion retracts before it records the answer", async () => {
+      const sink = tmp();
+      const sent: AbMessage[] = [];
+      const file = join(sink, "worker-w1-questions.jsonl");
+      let recordedAtRetraction: unknown[] = [];
+      const worker = new ScriptedWorkerDriver("w1", (m) => {
+        sent.push(m);
+        if (m.type === "agent:request-retracted") recordedAtRetraction = lines(file);
+      }, questionScript(sink), tmp());
+      const turn = worker.prompt("ask");
+      const q = await waitFor(sent, "agent:question") as Extract<AbMessage, { type: "agent:question" }>;
+      worker.resolveQuestion(q.questionId, "1");
+      await turn;
+      const retracted = sent.find((m) => m.type === "agent:request-retracted") as any;
+      expect(retracted.questionId).toBe(q.questionId);
+      expect(recordedAtRetraction).toEqual([{ prompt: "Keep it?", answer: "pending" }]);
+      expect(lines(file).at(-1)).toEqual({ prompt: "Keep it?", answer: "1" });
+    });
+
+    test("cancel records a null answer", async () => {
+      const sink = tmp();
+      const sent: AbMessage[] = [];
+      const worker = new ScriptedWorkerDriver("w1", (m) => sent.push(m), questionScript(sink), tmp());
+      const turn = worker.prompt("ask");
+      await waitFor(sent, "agent:question");
+      expect(await worker.cancel()).toBe(true);
+      await turn;
+      expect(sent.some((m) => m.type === "agent:request-retracted")).toBe(true);
+      expect(lines(join(sink, "worker-w1-questions.jsonl")).at(-1)).toEqual({ prompt: "Keep it?", answer: null });
+    });
+  });
 });

@@ -9,9 +9,10 @@ import {
 } from "../support/lead";
 
 /**
- * Stepping in on a lead's agent and returning it: while the user holds the
- * agent the Lead's messages are refused and never reach it, and once control
- * is handed back the Lead is told and its next message is delivered.
+ * Stepping in on a lead's agent and returning it: only the computer steps in,
+ * a phone can hand control back. While the user holds the agent the Lead's
+ * messages are refused and never reach it, and once control is handed back
+ * the Lead is told and its next message is delivered.
  */
 
 function leadScript(sinkDir: string): Record<string, unknown> {
@@ -94,7 +95,7 @@ describe("gate: step in and return", () => {
     try { rmSync(sink, { recursive: true, force: true }); } catch { /* handles on Windows */ }
   });
 
-  test("the lead's messages wait out a step in and flow again after the return", async () => {
+  test("only the computer steps in; the lead's messages wait it out and flow again after a phone hands control back", async () => {
     const { app, projectId } = env;
     expect((await leadRequest(app, projectId, { kind: "open", tool: "claude-code" })).ok).toBe(true);
     await waitLeadState(app, (s) => s.lead?.status === "running");
@@ -105,6 +106,12 @@ describe("gate: step in and return", () => {
     const started = await waitLeadState(app, (s) => s.workers.some((w: any) => w.running === true), 40_000);
     const sessionId = started.workers.find((w: any) => w.running === true).sessionId as string;
     const workerLog = `worker-${sessionId}.log`;
+
+    const remoteStepIn = await leadRequest(app, projectId, { kind: "step_in", sessionId });
+    expect(remoteStepIn.ok).toBe(false);
+    expect(remoteStepIn.error?.code).toBe("LEAD_ROW_LOCKED");
+    const afterRefusal = await waitLeadState(app, () => true);
+    expect(afterRefusal.workers.find((w: any) => w.sessionId === sessionId).inControl).toBe(false);
 
     local = await connectLoopbackOwner(env.abDir, projectId);
     expect((await localLeadRequest(local, { kind: "step_in", sessionId })).ok).toBe(true);
@@ -119,7 +126,8 @@ describe("gate: step in and return", () => {
     expect(refused.some((c) => c.args?.text === "Line while you hold it.")).toBe(true);
     expect(readSink(sink, workerLog)).not.toContain("Line while you hold it.");
 
-    expect((await localLeadRequest(local, { kind: "return_to_lead", sessionId })).ok).toBe(true);
+    // Over the remote peer path, so it passes the same attach and remote-access checks as a phone.
+    expect((await leadRequest(app, projectId, { kind: "return_to_lead", sessionId })).ok).toBe(true);
     await waitLeadState(app, (s) => s.workers.find((w: any) => w.sessionId === sessionId)?.inControl === false);
 
     await waitSink<string>(sink, workerLog, (log) => log.includes("Line after return."), 40_000);

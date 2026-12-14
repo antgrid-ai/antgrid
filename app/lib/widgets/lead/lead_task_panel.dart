@@ -142,6 +142,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       body: leadCancelConfirmBody(
         commits is num ? commits.toInt() : 0,
         _branchNames(branches),
+        base: (outcome.result['base'] as String?) ?? task.baseBranch,
       ),
       confirmLabel: kLeadCancelTask,
       cancelLabel: kLeadKeepWorking,
@@ -283,18 +284,45 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             }
           }
           if (worker != null && worker.inControl) {
-            return Text(kLeadStateInControl, style: secondary);
+            final held = worker;
+            return Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: CarbonSpacing.spacing04,
+              children: [
+                Text(kLeadStateInControl, style: secondary),
+                CarbonLink(
+                  label: kLeadReturn,
+                  size: CarbonLinkSize.small,
+                  button: true,
+                  onPressed: () => unawaited(
+                    LeadActions.of(context, ref).returnToLead(held.sessionId),
+                  ),
+                ),
+              ],
+            );
           }
+          final waitingForAnswer = state.needsYou.any(
+            (n) =>
+                n.kind == LeadNeedsYouKind.workerQuestion &&
+                n.resolvedAt == null &&
+                (worker != null ? n.workerId == worker.sessionId : n.goalId == g.id),
+          );
           final onStepIn = widget.onStepIn;
           return Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: CarbonSpacing.spacing04,
             children: [
-              Text(kLeadStateWorking, style: secondary),
+              Text(
+                waitingForAnswer ? kLeadStateWaitingForYou : kLeadStateWorking,
+                style: secondary,
+              ),
               if (onStepIn != null && worker != null)
-                if (phone)
-                  Text(kLeadStepInOnComputer, style: secondary)
-                else
+                if (phone) ...[
+                  // The answer is given from the card on the phone, so
+                  // pointing at the computer would mislead.
+                  if (!waitingForAnswer)
+                    Text(kLeadStepInOnComputer, style: secondary),
+                ] else
                   CarbonLink(
                     label: kLeadStepInArrow,
                     size: CarbonLinkSize.small,
@@ -647,7 +675,7 @@ class _FinalCheck extends StatelessWidget {
         children: [
           Text(
             leadDoneFinalCheckTitle(
-              d.integration?.base ?? 'development',
+              d.baseBranch ?? '',
               clockTime(leadTime(at)),
             ),
             style: _body(t, color: c.textSecondary),

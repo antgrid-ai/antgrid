@@ -157,4 +157,38 @@ void main() {
     await tester.pump();
     expect(sent.single['choice'], 'cancel_task');
   });
+
+  testWidgets('cancel confirm without a base reads the unmerged body', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      LeadCancelConfirmCard(needsYou: ny(), task: task()),
+    );
+    expect(find.textContaining("aren't merged"), findsOneWidget);
+  });
+
+  testWidgets('cancel confirm names the base the detail carries', (
+    tester,
+  ) async {
+    final withBase = LeadNeedsYouModel.fromJson(
+      leadNeedsYouJson(
+        id: 'ny9',
+        kind: 'cancel_confirm',
+        detail: const {
+          'commits': 2,
+          'branches': 'lead/a, lead/b',
+          'base': 'main',
+        },
+      ),
+    )!;
+    await _mount(
+      tester,
+      LeadCancelConfirmCard(needsYou: withBase, task: task()),
+    );
+    expect(
+      find.text(leadCancelConfirmBody(2, ['lead/a', 'lead/b'], base: 'main')),
+      findsOneWidget,
+    );
+  });
 }

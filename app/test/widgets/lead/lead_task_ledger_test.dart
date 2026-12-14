@@ -1,5 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/widgets/lead/lead_task_ledger.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -12,13 +13,18 @@ import '../../lead/lead_fixtures.dart';
 Future<void> _pump(
   WidgetTester tester, {
   List<Map<String, Object?>>? sent,
+  String? base = 'development',
 }) async {
   tester.view.physicalSize = const Size(1000, 900);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final state = leadStateFixture();
   final detail = LeadTaskDetailModel.fromJson(
-    Map<String, dynamic>.from(leadDetailJson()),
+    {
+      ...Map<String, dynamic>.from(leadDetailJson()),
+      if (base != null)
+        'base': {'branch': base, 'by': 'user', 'at': leadAt(10, 3)},
+    },
   );
   await tester.pumpWidget(
     ProviderScope(
@@ -94,5 +100,18 @@ void main() {
     await tester.pump();
     expect(sent.single['kind'], 'undo_safeguard');
     expect(sent.single['safeguardId'], 'sg1');
+  });
+
+  testWidgets('a merge need with no base asks for one', (tester) async {
+    await _pump(tester, base: null);
+    expect(find.text('Merge into development · $kLeadBaseRequired'), findsOneWidget);
+  });
+
+  testWidgets('a merge need names the picked base', (tester) async {
+    await _pump(tester, base: 'main');
+    expect(
+      find.text('Merge into development · ${leadNeedsMerge('main')}'),
+      findsOneWidget,
+    );
   });
 }

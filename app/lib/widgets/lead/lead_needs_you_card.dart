@@ -11,6 +11,7 @@ import '../../models/lead_state.dart';
 import '../../services/app_settings_service.dart';
 import '../../util/relative_time.dart';
 import 'lead_approval_card.dart';
+import 'lead_selectable.dart';
 
 // The wire choices `answer_needs_you` accepts.
 const String _kStopTask = 'stop_task';
@@ -111,6 +112,17 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     }
   }
 
+  Future<void> _answer({List<String>? optionIds, String? text}) async {
+    if (_busy) return;
+    final actions = LeadActions.of(context, ref);
+    setState(() => _busy = true);
+    try {
+      await actions.answerQuestion(_item.id, optionIds: optionIds, text: text);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   VoidCallback? _act(String choice) =>
       _busy ? null : () => unawaited(_choose(choice));
 
@@ -160,6 +172,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     Widget? hintInput;
     String? stepInNote;
     Widget? overflow;
+    var primaryLast = true;
 
     Widget line(String text) => Text(text, style: secondary);
 
@@ -321,10 +334,55 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         title = leadCleanupHeldTitle(taskTitle);
         body.add(line(leadCut(_detailString('reason') ?? '', _kReasonMax)));
         buttons = [_Btn(kLeadRetry, _act(_kRetry))];
+      case LeadNeedsYouKind.workerQuestion:
+        final question = _item.question;
+        if (question == null) return const SizedBox.shrink();
+        title = kLeadQuestionTitle;
+        primaryLast = false;
+        body.add(
+          LeadSelectable(
+            child: Text(
+              question.prompt,
+              style: ty.body.copyWith(color: c.textPrimary),
+            ),
+          ),
+        );
+        body.add(
+          _WorkerQuestionBody(
+            key: ValueKey(question.questionId),
+            question: question,
+            busy: _busy,
+            onAnswer: _answer,
+          ),
+        );
+        buttons = [
+          if (_item.workerId != null)
+            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+        ];
+      case LeadNeedsYouKind.workerFailed:
+        final agent = _detailString('agent') ?? kLeadAnAgent;
+        final reason = _detailString('reason');
+        final message = _detailString('message');
+        title = leadWorkerFailedTitle(agent, reason);
+        body.add(line(leadWorkerFailedBody(agent, reason)));
+        if (message != null) {
+          body.add(
+            Text(
+              leadCut(message, _kReasonMax),
+              style: ty.code.copyWith(color: c.textPrimary),
+            ),
+          );
+        }
+        body.add(line(kLeadWorkerFailedNote));
+        body.add(line(leadBlocksTaskOthers(taskTitle)));
+        buttons = [
+          if (_item.workerId != null)
+            _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
+          _Btn(kLeadStopTask, _act(_kStopTask), danger: true),
+          _Btn(kLeadRetry, _act(_kRetry)),
+        ];
       case LeadNeedsYouKind.approval ||
           LeadNeedsYouKind.cancelConfirm ||
-          LeadNeedsYouKind.workerQuestion ||
-          LeadNeedsYouKind.workerFailed ||
           LeadNeedsYouKind.unknown:
         return const SizedBox.shrink();
     }
@@ -342,7 +400,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           label: buttons[i].label,
           onPressed: buttons[i].onPressed,
           expand: phone,
-          kind: i == buttons.length - 1
+          kind: primaryLast && i == buttons.length - 1
               ? CarbonButtonKind.primary
               : buttons[i].danger
               ? CarbonButtonKind.dangerTertiary
@@ -417,6 +475,205 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Whether the bridge would read [text] as the number of one of [count]
+/// options: it takes a JS `Number()` integer in range, so ' 1', '1.0' and '0x1'
+/// all count. Only applies when the option ids are exactly '0'..'n-1'.
+bool _isOptionNumber(String text, int count) {
+  final t = text.trim();
+  if (t.isEmpty) return false;
+  // Dart parses a signed '0x' form; JS Number() reads it as NaN.
+  if (RegExp(r'^[+-]0[box]', caseSensitive: false).hasMatch(t)) return false;
+  num? n;
+  final radix = RegExp(r'^0([box])([0-9a-f]+)$', caseSensitive: false).firstMatch(t);
+  if (radix != null) {
+    n = int.tryParse(
+      radix.group(2)!,
+      radix: switch (radix.group(1)!.toLowerCase()) {
+        'b' => 2,
+        'o' => 8,
+        _ => 16,
+      },
+    );
+  } else {
+    n = num.tryParse(t);
+  }
+  if (n == null || !n.isFinite || n != n.truncate()) return false;
+  return n >= 0 && n < count;
+}
+
+class _WorkerQuestionBody extends StatefulWidget {
+  const _WorkerQuestionBody({
+    super.key,
+    required this.question,
+    required this.busy,
+    required this.onAnswer,
+  });
+
+  final LeadWorkerQuestionModel question;
+  final bool busy;
+  final Future<void> Function({List<String>? optionIds, String? text})
+  onAnswer;
+
+  @override
+  State<_WorkerQuestionBody> createState() => _WorkerQuestionBodyState();
+}
+
+class _WorkerQuestionBodyState extends State<_WorkerQuestionBody> {
+  final TextEditingController _text = TextEditingController();
+  Set<String> _picked = <String>{};
+
+  LeadWorkerQuestionModel get _q => widget.question;
+  bool get _isText => _q.kind == LeadQuestionKind.text ||
+      _q.kind == LeadQuestionKind.unknown;
+  bool get _isSelect =>
+      _q.kind == LeadQuestionKind.singleSelect ||
+      _q.kind == LeadQuestionKind.multiSelect;
+
+  /// Only when the ids are exactly '0'..'n-1' can a typed digit be mistaken
+  /// for a pick.
+  bool get _numbered {
+    for (var i = 0; i < _q.options.length; i++) {
+      if (_q.options[i].id != '$i') return false;
+    }
+    return _q.options.isNotEmpty;
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  // The agent numbered every option it offered, including those cut from the
+  // card, and the bridge refuses a number in that whole range.
+  bool get _typedIsPick =>
+      _isSelect &&
+      _numbered &&
+      _isOptionNumber(_text.text, _q.options.length + _q.more);
+
+  void _sendText() {
+    final text = _text.text.trim();
+    if (text.isEmpty || widget.busy || _typedIsPick) return;
+    unawaited(widget.onAnswer(text: text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final ty = theme.typography;
+    final c = theme.colors;
+    final phone = leadIsPhone(context);
+    final hasText = _text.text.trim().isNotEmpty;
+    final children = <Widget>[];
+
+    if (_q.kind == LeadQuestionKind.singleSelect) {
+      for (final o in _q.options) {
+        children.add(
+          CarbonClickableTile(
+            semanticLabel: o.label,
+            onPressed: widget.busy
+                ? null
+                : () => unawaited(widget.onAnswer(optionIds: [o.id])),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(o.label, style: ty.body.copyWith(color: c.textPrimary)),
+                if (o.description != null && o.description!.isNotEmpty)
+                  Text(
+                    o.description!,
+                    style: ty.body.copyWith(color: c.textSecondary),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+    } else if (_q.kind == LeadQuestionKind.multiSelect) {
+      children.add(
+        CarbonCheckboxGroup<String>(
+          legend: kLeadQuestionPickAny,
+          items: [
+            for (final o in _q.options)
+              CarbonCheckboxItem<String>(
+                value: o.id,
+                label: o.label,
+                helperText: o.description,
+              ),
+          ],
+          selected: _picked,
+          onChanged: widget.busy
+              ? null
+              : (next) => setState(() => _picked = next),
+        ),
+      );
+      children.add(
+        CarbonButton(
+          label: kLeadQuestionSend,
+          kind: CarbonButtonKind.primary,
+          expand: phone,
+          onPressed: widget.busy || _picked.isEmpty
+              ? null
+              : () => unawaited(
+                  widget.onAnswer(
+                    optionIds: [
+                      for (final o in _q.options)
+                        if (_picked.contains(o.id)) o.id,
+                    ],
+                  ),
+                ),
+        ),
+      );
+    }
+
+    if (_q.more > 0) {
+      children.add(
+        Text(
+          kLeadQuestionMore(_q.more),
+          style: ty.body.copyWith(color: c.textSecondary),
+        ),
+      );
+    }
+
+    children.add(
+      CarbonTextInput(
+        controller: _text,
+        variant: _q.isSecret
+            ? CarbonTextInputVariant.password
+            : CarbonTextInputVariant.text,
+        placeholder: _isText ? kLeadQuestionAnswerHint : kLeadQuestionOtherHint,
+        maxLength: 1000,
+        maxLines: _q.isSecret ? 1 : 4,
+        errorText: _typedIsPick ? kLeadQuestionPickOption : null,
+        enabled: !widget.busy,
+        onChanged: (_) => setState(() {}),
+      ),
+    );
+    children.add(
+      Align(
+        alignment: phone ? Alignment.center : Alignment.centerRight,
+        child: CarbonButton(
+          label: kLeadQuestionSend,
+          kind: _isText ? CarbonButtonKind.primary : CarbonButtonKind.secondary,
+          expand: phone,
+          onPressed: widget.busy || !hasText || _typedIsPick ? null : _sendText,
+        ),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (var i = 0; i < children.length; i++) ...[
+          if (i > 0) const SizedBox(height: CarbonSpacing.spacing03),
+          children[i],
+        ],
+      ],
     );
   }
 }

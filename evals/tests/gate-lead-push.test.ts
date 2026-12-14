@@ -26,6 +26,8 @@ function ask(index: number, command: string, question: string): Record<string, u
   };
 }
 
+const QUESTION_PROMPT = "Keep the old endpoint?";
+
 function leadScript(sinkDir: string): Record<string, unknown> {
   const task = (title: string) => ({
     tool: "create_task",
@@ -40,7 +42,14 @@ function leadScript(sinkDir: string): Record<string, unknown> {
     },
   });
   return {
-    worker: { sinkDir, onPrompt: [] },
+    worker: {
+      sinkDir,
+      onPrompt: [{
+        on: "Ask me a question",
+        actions: [{ question: { prompt: QUESTION_PROMPT, kind: "single_select", options: ["Keep", "Remove"] } }],
+        reply: "Waiting.",
+      }],
+    },
     lead: [
       ...["Alpha", "Beta"].map((title) => ({
         on: `\\[Antgrid · message ([0-9a-f-]{36})[\\s\\S]*Plan ${title.toLowerCase()}`,
@@ -52,6 +61,27 @@ function leadScript(sinkDir: string): Record<string, unknown> {
       { on: "Task \"Beta\" started", ...ask(1, "bun run migrate:beta", "Run the beta migration?") },
       { on: "Ask alpha again", ...ask(0, "bun run seed:alpha", "Seed alpha?") },
       { on: "Ask beta again", ...ask(1, "bun run seed:beta", "Seed beta?") },
+      {
+        on: "\\[Antgrid · message ([0-9a-f-]{36})[\\s\\S]*Start a questioner",
+        capture: { mid: 1 },
+        calls: [{
+          tool: "create_task",
+          args: {
+            title: "Gamma", short: "Gamma", areas: ["gamma"], userMessageIds: ["${mid}"],
+            goals: [{ title: "Gamma done", quote: "Start a questioner", userMessageId: "${mid}", proof: { kind: "report" } }],
+            allowedCommands: [], plan: [{ goal: 0, text: "Ask" }],
+          },
+        }],
+        reply: "Drafted.",
+      },
+      {
+        on: "Task \"Gamma\" started",
+        calls: [
+          { tool: "get_state", args: {}, save: { taskId: "tasks.2.id", goalId: "tasks.2.goals.0.id" } },
+          { tool: "start_worker", args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "claude-code", name: "gamma", instruction: "Ask me a question" } },
+        ],
+        reply: "Started.",
+      },
     ],
   };
 }
@@ -60,6 +90,8 @@ describe("gate: lead pushes", () => {
   let env: TestEnv;
   let sink: string;
   let local: LocalTestClient | undefined;
+  // One registration for the whole run: a sealed push opens only with the key it was registered under.
+  const keys = generateEphemeralKeypair();
 
   beforeAll(async () => {
     sink = mkdtempSync(join(tmpdir(), "antgrid-lead-push-"));
@@ -88,7 +120,6 @@ describe("gate: lead pushes", () => {
 
   test("one push per needs-you event, quiet under a loopback view lease, and the next one lands after it is released", async () => {
     const pid = env.projectId;
-    const keys = generateEphemeralKeypair();
     const streamId = await firstProjectStream(env.app, pid, 10_000);
     env.app.sendOnStream(streamId, createMessage("push:register", {
       pushToken: "EVAL_LEAD_PUSH", provider: "fcm", pushPubkey: keys.publicKey.toString("base64"),
@@ -142,5 +173,27 @@ describe("gate: lead pushes", () => {
     expect(third.body).toBe("Seed beta? Tap to open.");
     await Bun.sleep(2_000);
     expect(env.relay.pushDeliveries()).toHaveLength(3);
+  }, 180_000);
+
+  test("a worker question pushes once, with its prompt as the body", async () => {
+    const pid = env.projectId;
+    const before = env.relay.pushDeliveries().length;
+
+    expect((await leadRequest(env.app, pid, { kind: "say", text: "Start a questioner" })).ok).toBe(true);
+    const drafted = await waitLeadState(env.app, (s) => s.tasks.some((t: any) => t.title === "Gamma" && t.state === "draft"));
+    const gammaId = drafted.tasks.find((t: any) => t.title === "Gamma").id as string;
+    expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: gammaId })).ok).toBe(true);
+    await waitLeadState(env.app, (s) => s.needsYou.some((n: any) => n.kind === "worker_question" && n.resolvedAt === undefined), 40_000);
+    await waitCount(before + 1);
+    await Bun.sleep(2_000);
+
+    const fresh = env.relay.pushDeliveries().slice(before)
+      .map((d) => openSealedPush(d, keys.privateKey))
+      .filter((p) => p.taskId === gammaId);
+    expect(fresh).toHaveLength(1);
+    expect(fresh[0]!.kind).toBe("lead");
+    expect(fresh[0]!.leadEvent).toBe("needs_you");
+    expect(fresh[0]!.title).toBe("Gamma needs you");
+    expect(fresh[0]!.body).toBe(`${QUESTION_PROMPT} Tap to open.`);
   }, 180_000);
 });

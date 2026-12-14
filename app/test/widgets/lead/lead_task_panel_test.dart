@@ -26,6 +26,9 @@ Future<void> _pump(
   List<Map<String, Object?>>? sent,
   LeadOutcome Function(Map<String, Object?>)? reply,
   List<Map<String, Object?>>? workers,
+  List<Map<String, Object?>>? needsYou,
+  List<Map<String, Object?>>? tasks,
+  Map<String, Object?>? detailPatch,
 }) async {
   tester.view.physicalSize = phone
       ? const Size(390, 900)
@@ -33,6 +36,8 @@ Future<void> _pump(
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final state = leadStateFixture(
+    tasks: tasks,
+    needsYou: needsYou,
     workers: workers ??
         [
           leadWorkerJson(goalIds: const ['t1-g2']),
@@ -41,7 +46,7 @@ Future<void> _pump(
   final overrides = <Override>[
     ...leadTestOverrides(
       state: state,
-      details: {'t1': detailLoaded ? _detail() : null},
+      details: {'t1': detailLoaded ? _detail(patch: detailPatch) : null},
       sentLog: sent,
       reply: reply,
     ),
@@ -54,7 +59,8 @@ Future<void> _pump(
       ),
   ];
   if (detailError) {
-    overrides.removeAt(2);
+    // The error override replaces the helper's detail override (its fifth).
+    overrides.removeAt(4);
   }
   await tester.pumpWidget(
     ProviderScope(
@@ -153,6 +159,7 @@ void main() {
               'needsConfirm': true,
               'commits': 3,
               'branches': 'lead/x',
+              'base': 'release',
             })
           : const LeadOk({}),
     );
@@ -162,6 +169,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Cancel Rate limit on relay hello?'), findsOneWidget);
+    expect(
+      find.text(
+        "It has 3 commits that aren't on release. They stay on branch lead/x.",
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Cancel task').last);
     await tester.pump(const Duration(milliseconds: 400));
     expect(sent.where((a) => a['kind'] == 'cancel_task').length, 2);
@@ -181,6 +194,89 @@ void main() {
     expect(
       tester.widget<EditableText>(find.byType(EditableText).last).controller.text,
       '',
+    );
+  });
+
+  testWidgets('an agent the user holds offers Return to lead', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(
+      tester,
+      stepIn: false,
+      sent: sent,
+      workers: [leadWorkerJson(goalIds: const ['t1-g2'], inControl: true)],
+    );
+    expect(find.text('You\'re in control'), findsOneWidget);
+    final link = find.widgetWithText(CarbonLink, 'Return to lead');
+    expect(link, findsOneWidget);
+    await tester.tap(link);
+    await tester.pump();
+    await tester.pump();
+    expect(sent, [
+      {'kind': 'return_to_lead', 'sessionId': 'w1'},
+    ]);
+  });
+
+  testWidgets('phone: Return to lead is at least 44 tall', (tester) async {
+    await _pump(
+      tester,
+      phone: true,
+      workers: [leadWorkerJson(goalIds: const ['t1-g2'], inControl: true)],
+    );
+    final link = find.widgetWithText(CarbonLink, 'Return to lead');
+    expect(link, findsOneWidget);
+    expect(tester.getRect(link).height, greaterThanOrEqualTo(44));
+  });
+
+  for (final phone in [false, true]) {
+    testWidgets(
+      'the active goal waits for the answer while its worker asks'
+      '${phone ? ' (phone)' : ''}',
+      (tester) async {
+        Map<String, Object?> question({int? resolvedAt}) => {
+          ...leadNeedsYouJson(
+            id: 'q1',
+            kind: 'worker_question',
+            goalId: 't1-g2',
+          ),
+          'workerId': 'w1',
+          'resolvedAt': ?resolvedAt,
+        };
+        await _pump(tester, phone: phone, needsYou: [question()]);
+        expect(find.text('Waiting for your answer'), findsOneWidget);
+        expect(find.text('Working'), findsNothing);
+        expect(find.text('Step in on your computer.'), findsNothing);
+        expect(find.text('Step in ▸'), phone ? findsNothing : findsOneWidget);
+        await _pump(
+          tester,
+          phone: phone,
+          needsYou: [question(resolvedAt: leadAt(11, 31))],
+        );
+        expect(find.text('Working'), findsOneWidget);
+        expect(find.text('Waiting for your answer'), findsNothing);
+        if (phone) {
+          expect(find.text('Step in on your computer.'), findsOneWidget);
+        }
+      },
+    );
+  }
+
+  testWidgets('the final check names the base the task merged into', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      tasks: [
+        for (final t in leadStoryTasks())
+          t['id'] == 't1' ? {...t, 'state': 'done'} : t,
+      ],
+      detailPatch: {
+        'state': 'done',
+        'integration': {'state': 'merged', 'base': 'release'},
+      },
+    );
+    expect(
+      find.textContaining('Tests pass on release after the merge'),
+      findsOneWidget,
     );
   });
 

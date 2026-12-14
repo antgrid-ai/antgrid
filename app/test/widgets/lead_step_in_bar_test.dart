@@ -64,6 +64,7 @@ Future<_Rig> _pump(
   WidgetTester tester, {
   required bool local,
   bool inControl = false,
+  String? inControlVia,
   bool known = true,
 }) async {
   final prefs = await openAppSettingsPrefs();
@@ -88,6 +89,7 @@ Future<_Rig> _pump(
         taskId: 't1',
         goalIds: ['t1-g2'],
         inControl: inControl,
+        inControlVia: inControlVia,
       ),
     ],
   );
@@ -209,6 +211,32 @@ void main() {
     expect(find.text(leadInControl('Toggle in app settings')), findsOneWidget);
     expect(_return, findsOneWidget);
     expect(_stepIn, findsNothing);
+    await _unmount(tester);
+  });
+
+  testWidgets('remote, in control: in-control line and Return to lead', (
+    tester,
+  ) async {
+    final rig = await _pump(tester, local: false, inControl: true);
+    expect(find.text(leadInControl('Toggle in app settings')), findsOneWidget);
+    expect(_return, findsOneWidget);
+    expect(_stepIn, findsNothing);
+    await tester.tap(_return);
+    await tester.pump();
+    await tester.pump();
+    expect(rig.sent, [
+      {'kind': LeadActionKind.returnToLead, 'sessionId': _worker},
+    ]);
+    await _unmount(tester);
+  });
+
+  testWidgets('control taken by typing reads The lead now waits for you', (
+    tester,
+  ) async {
+    await _pump(tester, local: true, inControl: true, inControlVia: 'typed');
+    expect(find.text(kLeadWaitsForYou), findsOneWidget);
+    expect(find.text(leadInControl('Toggle in app settings')), findsNothing);
+    expect(_return, findsOneWidget);
     await _unmount(tester);
   });
 

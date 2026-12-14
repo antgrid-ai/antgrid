@@ -2,6 +2,7 @@ import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/services/sessions_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -219,5 +220,60 @@ void main() {
     expect(leadCurrentGoal(s.taskById('t1')!)!.id, 't1-g2');
     expect(leadCurrentGoal(s.taskById('t4')!)!.id, 't4-g1');
     expect(leadWorkerSig(s, 't1'), '');
+  });
+
+  testWidgets('answerQuestion encodes the answer choice and leaves empties off',
+      (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.answerQuestion('ny1', optionIds: ['o1'], text: 'because');
+      await a.answerQuestion('ny2', optionIds: [], text: '');
+    });
+    expect(sent[0], {
+      'kind': LeadActionKind.answerNeedsYou,
+      'needsYouId': 'ny1',
+      'choice': 'answer',
+      'optionIds': ['o1'],
+      'text': 'because',
+    });
+    expect(sent[1], {
+      'kind': LeadActionKind.answerNeedsYou,
+      'needsYouId': 'ny2',
+      'choice': 'answer',
+    });
+  });
+
+  testWidgets('listBranches sends the bare action', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.listBranches();
+    });
+    expect(sent, [
+      {'kind': LeadActionKind.listBranches},
+    ]);
+  });
+
+  testWidgets('returnToLead encodes the session id', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.returnToLead('w1');
+    });
+    expect(sent, [
+      {'kind': LeadActionKind.returnToLead, 'sessionId': 'w1'},
+    ]);
+  });
+
+  testWidgets('editDraft carries the base only when given', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.editDraft('t1', base: 'release');
+      await a.editDraft('t1', title: 'New');
+    });
+    expect(sent[0], {
+      'kind': LeadActionKind.editDraft,
+      'taskId': 't1',
+      'base': 'release',
+    });
+    expect(sent[1].containsKey('base'), isFalse);
   });
 }

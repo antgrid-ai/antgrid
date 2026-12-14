@@ -44,6 +44,13 @@ export const LeadEvalScriptSchema = z.object({
             offerAlways: z.boolean().default(true),
           }),
         }).strict(),
+        z.object({
+          question: z.object({
+            prompt: z.string(),
+            kind: z.enum(["text", "single_select", "multi_select"]),
+            options: z.array(z.string()).optional(),
+          }),
+        }).strict(),
       ])),
       reply: z.string(),
     }).strict()),
@@ -200,9 +207,16 @@ interface PendingAsk {
   settle: (optionId: string | null) => void;
 }
 
+interface PendingQuestion {
+  prompt: string;
+  settle: (answer: string | string[] | null) => void;
+}
+
 export class ScriptedWorkerDriver extends ScriptedBase {
   private readonly pending = new Map<string, PendingAsk>();
+  private readonly questions = new Map<string, PendingQuestion>();
   private asks = 0;
+  private questionCount = 0;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -254,9 +268,36 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     } else if ("git" in action) {
       const run = await runGit(this.checkoutPath, action.git);
       if (run.exitCode !== 0) throw new Error(`scripted git ${action.git.join(" ")} failed: ${run.stderr}`);
+    } else if ("question" in action) {
+      await this.askQuestion(action.question);
     } else {
       await this.ask(action.ask);
     }
+  }
+
+  private async askQuestion(q: { prompt: string; kind: "text" | "single_select" | "multi_select"; options?: string[] }): Promise<void> {
+    const questionId = `scripted-q-${this.sessionId}-${++this.questionCount}`;
+    const file = this.file("-questions.jsonl");
+    appendFileSync(file, `${JSON.stringify({ prompt: q.prompt, answer: "pending" })}\n`);
+    const answered = new Promise<string | string[] | null>((settle) => {
+      this.questions.set(questionId, { prompt: q.prompt, settle });
+    });
+    this.send(createMessage("agent:question", {
+      sessionId: this.sessionId,
+      questionId,
+      kind: q.kind,
+      prompt: q.prompt,
+      ...(q.options ? { options: q.options.map((label, i) => ({ id: String(i), label })) } : {}),
+    }));
+    await answered;
+  }
+
+  private closeQuestion(questionId: string, answer: string | string[] | null): void {
+    const open = this.questions.get(questionId);
+    if (!open) return;
+    this.questions.delete(questionId);
+    appendFileSync(this.file("-questions.jsonl"), `${JSON.stringify({ prompt: open.prompt, answer })}\n`);
+    open.settle(answer);
   }
 
   private async ask(ask: { command: string; exact?: boolean; offerAlways: boolean }): Promise<void> {
@@ -298,6 +339,13 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     ask.settle(optionId);
   }
 
+  /** Retracts before it records the answer, the order a real session's question resolves in. */
+  override resolveQuestion(questionId: string, answer: string | string[]): void {
+    if (!this.questions.has(questionId)) return;
+    this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, questionId }));
+    this.closeQuestion(questionId, answer);
+  }
+
   /** A retraction ends the wait without an answer, as a real agent's withdrawn request does. */
   retract(permissionId: string): void {
     const ask = this.pending.get(permissionId);
@@ -312,11 +360,20 @@ export class ScriptedWorkerDriver extends ScriptedBase {
       this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, permissionId: id }));
       this.retract(id);
     }
-    return open;
+    const openQuestions = this.questions.size > 0;
+    for (const id of [...this.questions.keys()]) {
+      this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, questionId: id }));
+      this.closeQuestion(id, null);
+    }
+    return open || openQuestions;
   }
 
   override dispose(): void {
     for (const id of [...this.pending.keys()]) this.retract(id);
+    for (const id of [...this.questions.keys()]) {
+      this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, questionId: id }));
+      this.closeQuestion(id, null);
+    }
   }
 }
 

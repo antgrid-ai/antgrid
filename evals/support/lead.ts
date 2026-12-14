@@ -200,3 +200,17 @@ export function localLeadRequest(
     client.send(createMessage("lead:request", { requestId, action } as never));
   });
 }
+
+/**
+ * Answers a worker's question inside its own session, as the session screen
+ * does. Sent on the project stream; the bridge resolves the card from it.
+ */
+export function answerQuestionInSession(
+  app: RelayClient,
+  projectId: string,
+  sessionId: string,
+  questionId: string,
+  answer: string | string[],
+): void {
+  app.sendOnStream(projectId, createMessage("agent:question-resolve", { sessionId, questionId, answer } as never));
+}

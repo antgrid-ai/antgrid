@@ -4,6 +4,7 @@ import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/widgets/lead/lead_confirm_card.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -13,13 +14,25 @@ import '../../lead/lead_fixtures.dart';
 Future<LeadTaskModel> _pump(
   WidgetTester tester, {
   bool full = true,
+  bool withBase = true,
+  bool reportOnly = false,
   List<Map<String, Object?>>? sent,
   LeadOutcome Function(Map<String, Object?>)? reply,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(1280, 800);
   addTearDown(tester.view.reset);
-  final task = leadStateFixture(tasks: [leadDraftJson()]).tasks.single;
+  final json = leadDraftJson(withBase: withBase);
+  if (reportOnly) {
+    json['goals'] = [
+      {
+        ...((json['goals'] as List).first as Map<String, Object?>),
+        'proof': {'kind': 'report'},
+      },
+    ];
+    json['allowedCommands'] = const <Object?>[];
+  }
+  final task = leadStateFixture(tasks: [json]).tasks.single;
   await tester.pumpWidget(
     ProviderScope(
       overrides: leadTestOverrides(sentLog: sent, reply: reply),
@@ -188,4 +201,173 @@ void main() {
       isNotNull,
     );
   });
+
+  Finder mono(WidgetTester tester, String text) {
+    final code = CarbonTheme.of(
+      tester.element(find.byType(LeadConfirmCard)),
+    ).typography.code;
+    return find.byWidgetPredicate(
+      (w) =>
+          w is RichText &&
+          w.text.toPlainText().contains(text) &&
+          _hasSpanInFamily(w.text, text, code.fontFamily!),
+    );
+  }
+
+  testWidgets('full card shows the base and nothing is sent on mount', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, sent: sent);
+    expect(find.textContaining('Merges into ', findRichText: true), findsOneWidget);
+    expect(mono(tester, 'development'), findsOneWidget);
+    expect(_link('Edit'), findsOneWidget);
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('compact card shows the same base line', (tester) async {
+    await _pump(tester, full: false);
+    expect(find.textContaining('Merges into ', findRichText: true), findsOneWidget);
+    expect(mono(tester, 'development'), findsOneWidget);
+    expect(_link('Change'), findsNothing);
+  });
+
+  testWidgets('Change lists branches and choosing one edits the draft', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(
+      tester,
+      sent: sent,
+      reply: (a) => a['kind'] == 'list_branches'
+          ? const LeadOk({
+              'branches': ['development', 'main'],
+            })
+          : const LeadOk({}),
+    );
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    expect(sent.single, {'kind': 'list_branches'});
+    await tester.tap(find.byType(CarbonDropdown<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('main').last);
+    await tester.pumpAndSettle();
+    expect(sent.last, {'kind': 'edit_draft', 'taskId': 'd1', 'base': 'main'});
+    expect(find.byType(CarbonDropdown<String>), findsNothing);
+  });
+
+  testWidgets('Escape puts the base line back without editing', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(
+      tester,
+      sent: sent,
+      reply: (a) => a['kind'] == 'list_branches'
+          ? const LeadOk({
+              'branches': ['development', 'main'],
+            })
+          : const LeadOk({}),
+    );
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CarbonDropdown<String>), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(find.byType(CarbonDropdown<String>), findsNothing);
+    expect(_link('Change'), findsOneWidget);
+    expect(sent, [
+      {'kind': 'list_branches'},
+    ]);
+  });
+
+  testWidgets('opening another edit closes the base picker', (tester) async {
+    await _pump(tester);
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CarbonDropdown<String>), findsOneWidget);
+    await tester.tap(_link('Rename'));
+    await tester.pump();
+    expect(find.byType(CarbonDropdown<String>), findsNothing);
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CarbonDropdown<String>), findsOneWidget);
+    expect(find.byType(CarbonTextInput), findsNothing);
+  });
+
+  testWidgets('a report-only draft reads Works from', (tester) async {
+    await _pump(tester, reportOnly: true);
+    expect(find.textContaining('Works from ', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('no base blocks Start on a merging draft', (tester) async {
+    await _pump(tester, withBase: false);
+    expect(find.text('Pick the branch this task merges into.'), findsOneWidget);
+    expect(tester.widget<CarbonButton>(_button('Start')).onPressed, isNull);
+  });
+
+  testWidgets('no base blocks the compact Start too', (tester) async {
+    await _pump(tester, full: false, withBase: false);
+    expect(find.text('Pick the branch this task merges into.'), findsOneWidget);
+    expect(tester.widget<CarbonButton>(_button('Start')).onPressed, isNull);
+  });
+
+  testWidgets('no base on a report-only draft leaves Start enabled', (
+    tester,
+  ) async {
+    await _pump(tester, withBase: false, reportOnly: true);
+    expect(find.text('Works from the checked-out commit'), findsOneWidget);
+    expect(tester.widget<CarbonButton>(_button('Start')).onPressed, isNotNull);
+  });
+
+  testWidgets('an unreadable branch list says so without a toast', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      reply: (a) => a['kind'] == 'list_branches'
+          ? const LeadOk({'branches': <String>[], 'readFailed': true})
+          : const LeadOk({}),
+    );
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byType(CarbonDropdown<String>));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't read the branches."), findsOneWidget);
+    expect(find.byType(CarbonToast), findsNothing);
+  });
+
+  testWidgets('an unreachable bridge reads the same, also without a toast', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      reply: (a) => a['kind'] == 'list_branches'
+          ? const LeadUnreachable()
+          : const LeadOk({}),
+    );
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byType(CarbonDropdown<String>));
+    await tester.pumpAndSettle();
+    expect(find.text("Couldn't read the branches."), findsOneWidget);
+    expect(find.byType(CarbonToast), findsNothing);
+  });
+}
+
+bool _hasSpanInFamily(InlineSpan root, String text, String family) {
+  var found = false;
+  root.visitChildren((s) {
+    if (s is TextSpan && s.text == text && s.style?.fontFamily == family) {
+      found = true;
+    }
+    return true;
+  });
+  return found;
 }

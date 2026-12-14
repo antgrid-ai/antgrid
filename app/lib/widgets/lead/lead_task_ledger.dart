@@ -146,7 +146,8 @@ class _ProofSection extends ConsumerWidget {
             ? null
             : leadNeedsCommand(g.proofCommands.join(' and '));
       case LeadProofKind.merge:
-        return leadNeedsMerge(detail.integration?.base ?? 'development');
+        final b = detail.baseBranch;
+        return b == null ? kLeadBaseRequired : leadNeedsMerge(b);
       case LeadProofKind.report:
         return kLeadNeedsReport;
       case LeadProofKind.unknown:

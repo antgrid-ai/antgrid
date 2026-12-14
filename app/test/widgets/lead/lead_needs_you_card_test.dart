@@ -278,4 +278,195 @@ void main() {
     final card = tester.getTopLeft(find.text("Couldn't clean up Rate limit on relay hello")).dy;
     expect(warn, lessThan(card));
   });
+
+  Map<String, Object?> question(
+    String kind, {
+    List<Map<String, Object?>> options = const [],
+    bool secret = false,
+    int more = 0,
+    String? workerId = 'w1',
+  }) =>
+      leadNeedsYouJson(id: 'q1', kind: 'worker_question', goalId: 't1-g2')
+        ..['workerId'] = workerId
+        ..['question'] = {
+          'questionId': 'qq1',
+          'kind': kind,
+          'prompt': 'Which database?',
+          'isSecret': secret,
+          'options': options,
+          'more': more,
+        };
+
+  const pgOptions = [
+    {'id': 'a', 'label': 'Postgres', 'description': 'Hosted'},
+    {'id': 'b', 'label': 'SQLite'},
+  ];
+
+  Finder sendBtn() => find.byWidgetPredicate(
+    (w) => w is CarbonButton && w.label == 'Send',
+  );
+
+  for (final phone in [false, true]) {
+    final size = phone ? const Size(390, 844) : const Size(1000, 800);
+    final at = phone ? 'phone' : 'desktop';
+
+    testWidgets('single select answers at once ($at)', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _card(tester, question('single_select', options: pgOptions), sent: sent, size: size);
+      expect(find.text('The agent asks'), findsOneWidget);
+      expect(find.text('Which database?'), findsOneWidget);
+      expect(find.text('Hosted'), findsOneWidget);
+      await tester.tap(find.text('Postgres'));
+      await tester.pump();
+      expect(sent.single['choice'], 'answer');
+      expect(sent.single['optionIds'], ['a']);
+      expect(find.text('Step in on your computer.'), findsNothing);
+      expect(find.text('Open its terminal'), findsOneWidget);
+    });
+  }
+
+  testWidgets('multi select Send waits for a checked box', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _card(tester, question('multi_select', options: pgOptions), sent: sent);
+    CarbonButton send() => tester.widgetList<CarbonButton>(sendBtn()).first;
+    expect(send().onPressed, isNull);
+    await tester.tap(find.text('Postgres'));
+    await tester.pump();
+    await tester.tap(find.text('SQLite'));
+    await tester.pump();
+    expect(send().onPressed, isNotNull);
+    await tester.tap(sendBtn().first);
+    await tester.pump();
+    expect(sent.single['optionIds'], ['a', 'b']);
+  });
+
+  testWidgets('text question sends the typed answer', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _card(tester, question('text'), sent: sent);
+    await tester.enterText(find.byType(EditableText), 'my answer');
+    await tester.pump();
+    await tester.tap(sendBtn());
+    await tester.pump();
+    expect(sent.single['choice'], 'answer');
+    expect(sent.single['text'], 'my answer');
+  });
+
+  testWidgets('a secret question obscures its field', (tester) async {
+    await _card(tester, question('text', secret: true));
+    expect(tester.widget<EditableText>(find.byType(EditableText)).obscureText, isTrue);
+  });
+
+  testWidgets('select kinds send free text and block a bare option number', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    const numbered = [
+      {'id': '0', 'label': 'Yes'},
+      {'id': '1', 'label': 'No'},
+    ];
+    await _card(tester, question('single_select', options: numbered), sent: sent);
+    await tester.enterText(find.byType(EditableText), 'maybe');
+    await tester.pump();
+    await tester.tap(sendBtn());
+    await tester.pump();
+    expect(sent.single['text'], 'maybe');
+    sent.clear();
+    for (final typed in ['1', ' 1', '1.0', '0x1']) {
+      await tester.enterText(find.byType(EditableText), typed);
+      await tester.pump();
+      expect(find.text('Pick that option instead of typing its number.'), findsOneWidget, reason: typed);
+      expect(tester.widget<CarbonButton>(sendBtn()).onPressed, isNull, reason: typed);
+    }
+    await tester.enterText(find.byType(EditableText), '2');
+    await tester.pump();
+    expect(find.text('Pick that option instead of typing its number.'), findsNothing);
+    expect(sent, isEmpty);
+  });
+
+  testWidgets('the number of an option cut from the card is blocked too', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    const numbered = [
+      {'id': '0', 'label': 'Yes'},
+      {'id': '1', 'label': 'No'},
+    ];
+    await _card(tester, question('multi_select', options: numbered, more: 1), sent: sent);
+    for (final typed in ['2', '+0x1']) {
+      await tester.enterText(find.byType(EditableText), typed);
+      await tester.pump();
+      final blocked = typed == '2';
+      expect(
+        find.text('Pick that option instead of typing its number.'),
+        blocked ? findsOneWidget : findsNothing,
+        reason: typed,
+      );
+    }
+    await tester.enterText(find.byType(EditableText), '3');
+    await tester.pump();
+    await tester.tap(sendBtn().last);
+    await tester.pump();
+    expect(sent.single['text'], '3');
+  });
+
+  testWidgets('a question card uses no Material widgets', (tester) async {
+    await _card(tester, question('multi_select', options: pgOptions, secret: true));
+    expect(find.byType(InkWell), findsNothing);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.byType(ElevatedButton), findsNothing);
+  });
+
+  testWidgets('more options show the more line', (tester) async {
+    await _card(tester, question('single_select', options: pgOptions, more: 3));
+    expect(find.text('And 3 more options in its terminal.'), findsOneWidget);
+  });
+
+  testWidgets('a question without a worker has no terminal button', (tester) async {
+    await _card(tester, question('text', workerId: null));
+    expect(find.text('Open its terminal'), findsNothing);
+  });
+
+  group('worker_failed', () {
+    Map<String, Object?> failed({Map<String, Object?> detail = const {}}) =>
+        _ny('worker_failed', detail: detail);
+
+    for (final phone in [false, true]) {
+      testWidgets('sign_in card (${phone ? 'phone' : 'desktop'})', (tester) async {
+        final sent = <Map<String, Object?>>[];
+        await _card(
+          tester,
+          failed(detail: {'agent': 'Claude Code', 'reason': 'sign_in', 'message': 'm' * 300}),
+          sent: sent,
+          size: phone ? const Size(390, 844) : const Size(1000, 800),
+        );
+        expect(find.text("Claude Code can't sign in"), findsOneWidget);
+        expect(
+          find.textContaining('Sign in to Claude Code on your computer, then press Retry.'),
+          findsOneWidget,
+        );
+        final mono = tester.widget<Text>(find.text('${'m' * 200}\u2026'));
+        final ty = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography;
+        expect(mono.style?.fontFamily, ty.code.fontFamily);
+        expect(find.text('The lead sends it nothing until you press Retry.'), findsOneWidget);
+        expect(find.textContaining('Your other tasks keep working.'), findsOneWidget);
+        expect(_buttons(tester), ['Open its terminal', 'Stop task', 'Retry']);
+        await tester.tap(find.text('Retry'));
+        await tester.pump();
+        expect(sent.single['choice'], 'retry');
+      });
+    }
+
+    testWidgets('without detail the title is generic and no mono line shows', (tester) async {
+      await _card(tester, failed());
+      expect(find.text('The agent keeps failing'), findsOneWidget);
+      final code = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography.code;
+      expect(
+        find.byWidgetPredicate((w) => w is Text && w.style?.fontFamily == code.fontFamily),
+        findsNothing,
+      );
+    });
+
+    testWidgets('uses no Material widgets', (tester) async {
+      await _card(tester, failed());
+      expect(find.byType(ElevatedButton), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(Icon), findsNothing);
+    });
+  });
 }
