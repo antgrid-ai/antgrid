@@ -86,33 +86,54 @@ class SchedulerLaneStrip extends StatelessWidget {
       (mono.fontSize! * (mono.height ?? 1)).ceilToDouble(),
     );
 
-    Widget axis(double width) => SizedBox(
-      height: axisHeight,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(left: 0, child: Text('now', style: mono)),
-          for (final tick in ticks)
-            Positioned(
-              left: tick.at * width,
-              child: FractionalTranslation(
-                translation: const Offset(-0.5, 0),
-                child: Text(tick.label, style: mono),
-              ),
-            ),
-          Positioned(
-            left: midnightAt * width,
-            child: FractionalTranslation(
-              translation: const Offset(-0.5, 0),
-              child: Text(
-                schedulerWeekday(midnight, viewerZone),
-                style: mono.copyWith(color: colors.textPrimary),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+    // Label positions follow the clock, so an hour tick can land on "now" or
+    // past the right edge. Place by priority ("now", the day, then hours) and
+    // drop a label that would touch one already placed; its grid line stays.
+    // Clamping into the axis still leaves each label over its own line.
+    Widget axis(double width) {
+      final base = DefaultTextStyle.of(context).style;
+      final direction = Directionality.of(context);
+      final scaler = MediaQuery.textScalerOf(context);
+      final placed = <({double left, double right, String text, TextStyle style})>[];
+      void place(String text, TextStyle style, {double? centre}) {
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: base.merge(style)),
+          textDirection: direction,
+          textScaler: scaler,
+          maxLines: 1,
+        )..layout();
+        final w = painter.width;
+        painter.dispose();
+        final double left = centre == null
+            ? 0.0
+            : (centre - w / 2).clamp(0.0, math.max(0.0, width - w));
+        const gap = CarbonSpacing.spacing03;
+        if (placed.any((p) => left < p.right + gap && left + w + gap > p.left)) {
+          return;
+        }
+        placed.add((left: left, right: left + w, text: text, style: style));
+      }
+
+      place('now', mono);
+      place(
+        schedulerWeekday(midnight, viewerZone),
+        mono.copyWith(color: colors.textPrimary),
+        centre: midnightAt * width,
+      );
+      for (final tick in ticks) {
+        place(tick.label, mono, centre: tick.at * width);
+      }
+      return SizedBox(
+        height: axisHeight,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            for (final p in placed)
+              Positioned(left: p.left, child: Text(p.text, style: p.style)),
+          ],
+        ),
+      );
+    }
 
     Widget grid(double width) => Stack(
       children: [
