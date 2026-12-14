@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
+import 'package:antgrid/widgets/carbon_choice_tile.dart';
 import 'package:antgrid/widgets/transcript/pending_prompt_panel.dart';
 
 const _sessionId = 'sess-1';
@@ -636,5 +637,292 @@ void main() {
         expect((gotAnswer as List<String>).length, 2);
       },
     );
+  });
+
+  group('question group', () {
+    List<AgentQuestion> members({
+      int count = 3,
+      String kind = 'single_select',
+      bool headers = true,
+      bool other = false,
+      bool skip = false,
+      bool notes = false,
+      bool reply = false,
+      bool previews = false,
+    }) => [
+      for (var i = 0; i < count; i++)
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'g$i',
+          kind: kind,
+          prompt: 'Q$i',
+          header: headers ? 'H$i' : null,
+          options: kind == 'text'
+              ? const []
+              : [
+                  AgentQuestionOption(
+                    id: 'a',
+                    label: 'A$i',
+                    description: 'desc A$i',
+                    preview: previews ? 'PREV-A$i' : null,
+                  ),
+                  AgentQuestionOption(
+                    id: 'b',
+                    label: 'B$i',
+                    preview: previews ? 'PREV-B$i\nsecond line' : null,
+                  ),
+                ],
+          group: AgentQuestionGroup(
+            id: 'grp',
+            index: i,
+            count: count,
+            reply: reply,
+          ),
+          allowOther: other,
+          allowSkip: skip,
+          allowNotes: notes,
+        ),
+    ];
+
+    Future<void> pump(
+      WidgetTester tester,
+      List<AgentQuestion> questions, {
+      List<AgentPermissionRequest> permissions = const [],
+      void Function(List<AgentQuestionAnswer>)? onGroup,
+      void Function(String)? onReply,
+      CarbonDensity density = CarbonDensity.compact,
+    }) => tester.pumpWidget(
+      _wrap(
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: PendingPromptPanel(
+            permissions: permissions,
+            questions: questions,
+            onPermission: (r, o) {},
+            onQuestion: (q, a) {},
+            onQuestionGroup: onGroup ?? (_) {},
+            onQuestionReply: onReply,
+          ),
+        ),
+        density: density,
+      ),
+    );
+
+    Future<void> tapText(WidgetTester tester, String text) async {
+      await tester.tap(find.text(text));
+      await tester.pump();
+    }
+
+    bool? submitEnabled(WidgetTester tester, String label) =>
+        _buttonWidget(tester, label).onPressed != null;
+
+    testWidgets('a group is one unit counted beside a permission', (
+      tester,
+    ) async {
+      await pump(tester, members(), permissions: [_permission()]);
+      expect(find.text('1 of 2'), findsOneWidget);
+      expect(find.text('Permission'), findsOneWidget);
+      expect(find.text('Q0'), findsNothing);
+    });
+
+    testWidgets('tabs carry headers; Submit waits for every member', (
+      tester,
+    ) async {
+      List<AgentQuestionAnswer>? got;
+      await pump(tester, members(), onGroup: (a) => got = a);
+      expect(find.byType(CarbonTabs<String>), findsOneWidget);
+      expect(find.text('H1'), findsOneWidget);
+      expect(find.text('Questions'), findsOneWidget);
+      expect(find.text('desc A0'), findsOneWidget);
+
+      await tapText(tester, 'A0');
+      expect(got, isNull, reason: 'picking does not submit a group');
+      expect(submitEnabled(tester, 'Submit answers'), isFalse);
+      // The pick moved on to the next unanswered tab.
+      expect(find.text('Q1'), findsOneWidget);
+      await tapText(tester, 'B1');
+      await tapText(tester, 'A2');
+      expect(submitEnabled(tester, 'Submit answers'), isTrue);
+
+      await tapText(tester, 'Submit answers');
+      expect(got!.map((a) => a.questionId), ['g0', 'g1', 'g2']);
+      expect(got!.map((a) => a.answer), ['a', 'b', 'a']);
+      expect(got!.every((a) => a.other == null && !a.skipped), isTrue);
+    });
+
+    testWidgets('Other reveals a field and sends other with an empty answer', (
+      tester,
+    ) async {
+      List<AgentQuestionAnswer>? got;
+      await pump(
+        tester,
+        members(count: 1, other: true),
+        onGroup: (a) => got = a,
+      );
+      expect(find.byType(EditableText), findsNothing);
+      await tapText(tester, 'Other');
+      expect(find.byType(EditableText), findsOneWidget);
+      await tester.enterText(find.byType(EditableText), 'Mine');
+      await tester.pump();
+      await tapText(tester, 'Submit');
+      expect(got, hasLength(1));
+      expect(got!.single.answer, '');
+      expect(got!.single.other, 'Mine');
+    });
+
+    testWidgets('Skip and Skip all send skipped', (tester) async {
+      List<AgentQuestionAnswer>? got;
+      await pump(tester, members(skip: true), onGroup: (a) => got = a);
+      await tapText(tester, 'Skip all');
+      expect(got!.length, 3);
+      expect(got!.every((a) => a.skipped && a.answer == ''), isTrue);
+
+      got = null;
+      await tapText(tester, 'Skip');
+      await tapText(tester, 'Skip');
+      await tapText(tester, 'Skip');
+      await tapText(tester, 'Submit answers');
+      expect(got!.every((a) => a.skipped), isTrue);
+    });
+
+    testWidgets('Add note sends notes', (tester) async {
+      List<AgentQuestionAnswer>? got;
+      await pump(
+        tester,
+        members(count: 1, kind: 'multi_select', notes: true),
+        onGroup: (a) => got = a,
+      );
+      await tapText(tester, 'Add note');
+      await tester.enterText(find.byType(EditableText), '  why  ');
+      await tester.pump();
+      await tapText(tester, 'A0');
+      await tapText(tester, 'Submit');
+      expect(got!.single.answer, ['a']);
+      expect(got!.single.notes, 'why');
+    });
+
+    testWidgets('a lone plain question submits on tap', (tester) async {
+      List<AgentQuestionAnswer>? got;
+      await pump(
+        tester,
+        members(count: 1, headers: false),
+        onGroup: (a) => got = a,
+      );
+      expect(find.text('Skip all'), findsNothing);
+      await tapText(tester, 'A0');
+      expect(got!.single.answer, 'a');
+    });
+
+    testWidgets('a header chip shows for a single-member group', (
+      tester,
+    ) async {
+      await pump(tester, members(count: 1));
+      expect(
+        find.byWidgetPredicate((w) => w is CarbonTag && w.label == 'H0'),
+        findsOneWidget,
+      );
+      expect(find.byType(CarbonTabs<String>), findsNothing);
+    });
+
+    testWidgets('the preview is mono and follows the picked option', (
+      tester,
+    ) async {
+      await pump(tester, members(count: 1, previews: true));
+      final style = tester.widget<Text>(find.text('PREV-A0')).style!;
+      expect(style.fontFamily!.toLowerCase(), contains('mono'));
+      expect(find.text('Preview · A0'), findsOneWidget);
+
+      await tapText(tester, 'B0');
+      expect(find.text('PREV-B0\nsecond line'), findsOneWidget);
+      expect(find.text('PREV-A0'), findsNothing);
+    });
+
+    testWidgets('Reply instead sends the typed reply', (tester) async {
+      String? reply;
+      await pump(tester, members(reply: true), onReply: (t) => reply = t);
+      await tapText(tester, 'Reply instead');
+      expect(_buttonWidget(tester, 'Send reply').onPressed, isNull);
+      await tester.enterText(find.byType(EditableText), ' talk first ');
+      await tester.pump();
+      await tapText(tester, 'Send reply');
+      expect(reply, 'talk first');
+    });
+
+    testWidgets('picks survive a permission taking the slot', (tester) async {
+      final qs = members();
+      await pump(tester, qs);
+      await tapText(tester, 'A0');
+      await pump(tester, qs, permissions: [_permission()]);
+      expect(find.text('Permission'), findsOneWidget);
+      await pump(tester, qs);
+      expect(find.text('1 of 3 answered'), findsOneWidget);
+    });
+
+    testWidgets('a touch option tile is at least 44 tall', (tester) async {
+      await pump(tester, members(), density: CarbonDensity.touch);
+      final h = tester.getSize(find.byType(CarbonChoiceTile).first).height;
+      expect(h, greaterThanOrEqualTo(44));
+    });
+
+    testWidgets('a legacy frame renders as before', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: const [],
+            questions: [
+              _question(
+                kind: 'single_select',
+                options: const [
+                  AgentQuestionOption(id: 'x', label: 'Ex'),
+                  AgentQuestionOption(id: 'y', label: 'Why'),
+                ],
+              ),
+            ],
+            onPermission: (r, o) {},
+            onQuestion: (q, a) {},
+          ),
+        ),
+      );
+      expect(find.byType(CarbonTabs<String>), findsNothing);
+      expect(find.byType(CarbonChoiceTile), findsNothing);
+      expect(_buttonWidget(tester, 'Ex').kind, CarbonButtonKind.tertiary);
+    });
+
+    testWidgets('Enter advances, then submits', (tester) async {
+      List<AgentQuestionAnswer>? got;
+      await pump(
+        tester,
+        members(count: 2, kind: 'text'),
+        onGroup: (a) => got = a,
+      );
+      await tester.enterText(find.byType(EditableText), 'x');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(find.text('Q1'), findsOneWidget);
+      await tester.enterText(find.byType(EditableText), 'y');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(got!.map((a) => a.answer), ['x', 'y']);
+    });
+
+    testWidgets('a phone with the keyboard up does not overflow', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+      addTearDown(tester.view.reset);
+      await pump(
+        tester,
+        members(previews: true, skip: true, notes: true, other: true,
+            reply: true),
+        onReply: (_) {},
+        density: CarbonDensity.touch,
+      );
+      expect(tester.getSize(find.byKey(const ValueKey('g0'))).height, greaterThan(150));
+      await tester.ensureVisible(find.text('Add note'));
+      await tapText(tester, 'Add note');
+      expect(tester.takeException(), isNull);
+    });
   });
 }

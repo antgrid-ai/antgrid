@@ -210,6 +210,17 @@ void main() {
 
       expect(find.text('Waiting for your answer'), findsOneWidget);
     });
+
+    testWidgets('pluralises a grouped question marker', (tester) async {
+      const data = PromptMarkerRowData(
+        id: 'group:g-1',
+        isPermission: false,
+        questionCount: 3,
+      );
+      await _pump(tester, const PromptMarkerRow(data: data));
+
+      expect(find.text('Waiting for your answers'), findsOneWidget);
+    });
   });
 
   group('UnknownRow', () {

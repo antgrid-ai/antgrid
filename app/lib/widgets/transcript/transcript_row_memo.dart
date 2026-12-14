@@ -48,7 +48,9 @@ bool sameRowInputs(TranscriptRow a, TranscriptRow b) {
     (ErrorRowData a, ErrorRowData b) =>
       a.turnId == b.turnId && identical(a.error, b.error),
     (PromptMarkerRowData a, PromptMarkerRowData b) =>
-      a.id == b.id && a.isPermission == b.isPermission,
+      a.id == b.id &&
+          a.isPermission == b.isPermission &&
+          a.questionCount == b.questionCount,
     (UsageRowData a, UsageRowData b) =>
       a.anchorKey == b.anchorKey && identical(a.usage, b.usage),
     _ => false,

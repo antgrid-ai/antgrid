@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../models/agent_event.dart';
+import 'question_group_form.dart';
 import 'transcript_carbon_kit.dart';
 
 /// Orders permission options by kind so the "safe" action (allow once) always
@@ -24,6 +25,10 @@ const double _stackBelowWidth = 480;
 /// composer off screen with nothing left to scroll them back.
 const double _promptMaxHeightFraction = 0.3;
 
+/// Share of the free screen height a question group may fill when the parent
+/// gives no budget of its own.
+const double _groupMaxHeightFraction = 0.6;
+
 /// Always-visible panel pinned above the composer that surfaces the single
 /// oldest pending permission or question. Permissions/questions are
 /// transport-level asks, not transcript content, so they get their own fixed
@@ -37,8 +42,23 @@ class PendingPromptPanel extends StatefulWidget {
   onPermission;
   final void Function(AgentQuestion question, Object answer) onQuestion;
 
-  /// Focus node for the text-question field, owned by the parent so a
-  /// chronological prompt marker can pull focus here on tap.
+  /// Submits a whole question group at once, in group order. Without it a
+  /// group falls back to answering its members one by one through
+  /// [onQuestion].
+  final void Function(List<AgentQuestionAnswer> answers)? onQuestionGroup;
+
+  /// Replaces a group's answers with a freeform reply.
+  final void Function(String text)? onQuestionReply;
+
+  /// Cancels the running turn from a question group's footer.
+  final VoidCallback? onStop;
+
+  /// Height budget for the whole panel. A question group scrolls its body to
+  /// stay inside it, so the composer below is never pushed off screen.
+  final double? maxHeight;
+
+  /// Focus node for the first focusable control of the shown question, owned
+  /// by the parent so a chronological prompt marker can pull focus here on tap.
   final FocusNode? inputFocusNode;
 
   const PendingPromptPanel({
@@ -47,6 +67,10 @@ class PendingPromptPanel extends StatefulWidget {
     required this.questions,
     required this.onPermission,
     required this.onQuestion,
+    this.onQuestionGroup,
+    this.onQuestionReply,
+    this.onStop,
+    this.maxHeight,
     this.inputFocusNode,
   });
 
@@ -57,6 +81,13 @@ class PendingPromptPanel extends StatefulWidget {
 class _PendingPromptPanelState extends State<PendingPromptPanel> {
   final Map<String, TextEditingController> _textControllers = {};
   final Map<String, Set<String>> _multiSelectPicks = {};
+
+  // Group drafts live here, not in the form, so a permission that takes the
+  // slot and then leaves does not cost the user their picks.
+  final Map<String, QuestionDraft> _drafts = {};
+  final Map<String, String> _tab = {};
+  final Set<String> _replying = {};
+  final Map<String, TextEditingController> _replyText = {};
 
   @override
   void didUpdateWidget(PendingPromptPanel oldWidget) {
@@ -71,6 +102,22 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
       return true;
     });
     _multiSelectPicks.removeWhere((id, _) => !live.contains(id));
+    _drafts.removeWhere((id, draft) {
+      if (live.contains(id)) return false;
+      draft.dispose();
+      return true;
+    });
+    final groups = {
+      for (final q in widget.questions)
+        if (q.group case final g?) g.id,
+    };
+    _tab.removeWhere((id, _) => !groups.contains(id));
+    _replying.removeWhere((id) => !groups.contains(id));
+    _replyText.removeWhere((id, controller) {
+      if (groups.contains(id)) return false;
+      controller.dispose();
+      return true;
+    });
   }
 
   @override
@@ -78,7 +125,44 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     for (final c in _textControllers.values) {
       c.dispose();
     }
+    for (final d in _drafts.values) {
+      d.dispose();
+    }
+    for (final c in _replyText.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
+  }
+
+  QuestionDraft _draftFor(String questionId) => _drafts.putIfAbsent(
+    questionId,
+    () => QuestionDraft(onFocusChange: _redraw),
+  );
+
+  /// Permissions first, then questions; the members of one group form a single
+  /// unit, placed where its first member appears.
+  List<Object> _units() {
+    final units = <Object>[...widget.permissions];
+    final groups = <String, List<AgentQuestion>>{};
+    for (final q in widget.questions) {
+      final g = q.group;
+      if (g == null) {
+        units.add(q);
+      } else if (groups[g.id] case final members?) {
+        members.add(q);
+      } else {
+        final members = groups[g.id] = [q];
+        units.add(members);
+      }
+    }
+    for (final members in groups.values) {
+      members.sort((a, b) => a.group!.index.compareTo(b.group!.index));
+    }
+    return units;
   }
 
   TextEditingController _textControllerFor(String questionId) =>
@@ -89,61 +173,136 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final prompts = <Object>[...widget.permissions, ...widget.questions];
+    final prompts = _units();
     if (prompts.isEmpty) return const SizedBox.shrink();
 
     final theme = CarbonTheme.of(context);
     final colors = theme.colors;
     final first = prompts.first;
+    final group = first is List<AgentQuestion> ? first : null;
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.layer(1),
-        border: Border(top: BorderSide(color: theme.borderSubtle(1))),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-        // The panel is layer 01, so the field and checkboxes inside it
-        // belong on layer 02.
-        child: CarbonLayer(
-          level: 2,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final stacked =
-                  theme.isTouch || constraints.maxWidth < _stackBelowWidth;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          first is AgentPermissionRequest
-                              ? 'Permission'
-                              : 'Question',
-                          style: theme.typography.label.copyWith(
-                            color: colors.textSecondary,
+    // Only a group scrolls inside a budget; the legacy prompts size to their
+    // content exactly as before.
+    final budget = group == null
+        ? double.infinity
+        : widget.maxHeight ??
+              (MediaQuery.sizeOf(context).height -
+                      MediaQuery.viewInsetsOf(context).bottom) *
+                  _groupMaxHeightFraction;
+
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: budget),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: theme.layer(1),
+          border: Border(top: BorderSide(color: theme.borderSubtle(1))),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+          // The panel is layer 01, so the field and checkboxes inside it
+          // belong on layer 02.
+          child: CarbonLayer(
+            level: 2,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final stacked =
+                    theme.isTouch || constraints.maxWidth < _stackBelowWidth;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            first is AgentPermissionRequest
+                                ? 'Permission'
+                                : group != null && group.length > 1
+                                ? 'Questions'
+                                : 'Question',
+                            style: theme.typography.label.copyWith(
+                              color: colors.textSecondary,
+                            ),
                           ),
                         ),
+                        if (prompts.length > 1)
+                          Text(
+                            '1 of ${prompts.length}',
+                            style: transcriptHelperStyle(context),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: CarbonSpacing.spacing03),
+                    if (first is AgentPermissionRequest)
+                      _buildPermission(context, first, stacked),
+                    if (first is AgentQuestion)
+                      _buildQuestion(context, first, stacked),
+                    if (group != null)
+                      Flexible(
+                        child: _buildGroup(context, group, stacked, budget),
                       ),
-                      if (prompts.length > 1)
-                        Text(
-                          '1 of ${prompts.length}',
-                          style: transcriptHelperStyle(context),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: CarbonSpacing.spacing03),
-                  if (first is AgentPermissionRequest)
-                    _buildPermission(context, first, stacked),
-                  if (first is AgentQuestion)
-                    _buildQuestion(context, first, stacked),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildGroup(
+    BuildContext context,
+    List<AgentQuestion> members,
+    bool stacked,
+    double budget,
+  ) {
+    final groupId = members.first.group!.id;
+    for (final m in members) {
+      _draftFor(m.questionId);
+    }
+    final stored = _tab[groupId];
+    final currentId = members.any((m) => m.questionId == stored)
+        ? stored!
+        : members.first.questionId;
+    final replyController = _replyText.putIfAbsent(
+      groupId,
+      TextEditingController.new,
+    );
+
+    void submit(List<AgentQuestionAnswer> answers) {
+      final onGroup = widget.onQuestionGroup;
+      if (onGroup != null) {
+        onGroup(answers);
+        return;
+      }
+      for (final a in answers) {
+        final q = members.firstWhere((m) => m.questionId == a.questionId);
+        widget.onQuestion(q, a.answer);
+      }
+    }
+
+    return QuestionGroupForm(
+      members: members,
+      drafts: _drafts,
+      currentId: currentId,
+      stacked: stacked,
+      focusNode: widget.inputFocusNode,
+      availableHeight: budget.isFinite ? budget : null,
+      replying: _replying.contains(groupId),
+      replyController: replyController,
+      onTab: (id) => setState(() => _tab[groupId] = id),
+      onChanged: _redraw,
+      onSubmit: submit,
+      onReply: widget.onQuestionReply,
+      onStop: widget.onStop,
+      onReplyMode: (on) => setState(() {
+        if (on) {
+          _replying.add(groupId);
+        } else {
+          _replying.remove(groupId);
+        }
+      }),
     );
   }
 
@@ -362,6 +521,9 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
         for (final option in question.options)
           CarbonCheckbox(
             labelText: option.label,
+            helperText: (option.description ?? '').isEmpty
+                ? null
+                : option.description,
             value: picks.contains(option.id),
             onChanged: (_) => setState(() {
               if (!picks.remove(option.id)) picks.add(option.id);

@@ -803,6 +803,34 @@ void main() {
       },
     );
   });
+
+  test('a question group yields one marker; ungrouped questions keep theirs',
+      () {
+    AgentQuestion q(String id, {int index = 0, String? gid}) => AgentQuestion(
+      sessionId: 's',
+      questionId: id,
+      kind: 'single_select',
+      prompt: id,
+      group: gid == null
+          ? null
+          : AgentQuestionGroup(id: gid, index: index, count: 3, reply: true),
+    );
+    final rows = deriveRows(
+      AgentSessionState(
+        pendingQuestions: [
+          q('a', gid: 'g'),
+          q('b', index: 1, gid: 'g'),
+          q('c', index: 2, gid: 'g'),
+          q('solo'),
+        ],
+      ),
+      expandedTurnIds: const {},
+    );
+    final markers = rows.whereType<PromptMarkerRowData>().toList();
+    expect(markers.map((m) => m.id), ['group:g', 'solo']);
+    expect(markers.first.questionCount, 3);
+    expect(markers.last.questionCount, 1);
+  });
 }
 
 String _describe(TranscriptRow r) {

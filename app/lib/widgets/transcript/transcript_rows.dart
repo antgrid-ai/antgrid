@@ -141,7 +141,14 @@ class ErrorRowData extends TranscriptRow {
 class PromptMarkerRowData extends TranscriptRow {
   final String id; // permissionId or questionId
   final bool isPermission;
-  const PromptMarkerRowData({required this.id, required this.isPermission});
+
+  /// Members behind a grouped question marker (id is `group:<groupId>`).
+  final int questionCount;
+  const PromptMarkerRowData({
+    required this.id,
+    required this.isPermission,
+    this.questionCount = 1,
+  });
   @override
   String get rowKey => 'promptmark:$id';
 }
@@ -464,8 +471,20 @@ void _addPromptAndWorkingRows(
   for (final p in state.pendingPermissions) {
     rows.add(PromptMarkerRowData(id: p.permissionId, isPermission: true));
   }
+  final seenGroups = <String>{};
   for (final q in state.pendingQuestions) {
-    rows.add(PromptMarkerRowData(id: q.questionId, isPermission: false));
+    final group = q.group;
+    if (group == null) {
+      rows.add(PromptMarkerRowData(id: q.questionId, isPermission: false));
+    } else if (seenGroups.add(group.id)) {
+      rows.add(
+        PromptMarkerRowData(
+          id: 'group:${group.id}',
+          isPermission: false,
+          questionCount: group.count > 1 ? group.count : 1,
+        ),
+      );
+    }
   }
 
   final open = state.openTurn;

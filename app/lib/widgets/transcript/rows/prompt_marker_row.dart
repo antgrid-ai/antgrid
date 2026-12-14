@@ -30,6 +30,8 @@ class PromptMarkerRow extends StatelessWidget {
       title: Text(
         data.isPermission
             ? 'Waiting for your approval'
+            : data.questionCount > 1
+            ? 'Waiting for your answers'
             : 'Waiting for your answer',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,

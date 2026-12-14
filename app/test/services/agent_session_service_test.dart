@@ -4,6 +4,7 @@ import 'package:antgrid_relay_client/antgrid_relay_client.dart'
     show RpcDeadline, RpcException;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/models/fetch_status.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/services/agent_session_service.dart';
@@ -2724,6 +2725,113 @@ void main() {
           async.flushMicrotasks();
         });
       });
+    });
+  });
+
+  group('question groups', () {
+    Map<String, dynamic> q(String id, {String? gid, Map<String, bool>? flags}) =>
+        {
+          'sessionId': 'p',
+          'questionId': id,
+          'kind': 'single_select',
+          'prompt': id,
+          'options': [
+            {'id': '0', 'label': 'A'},
+          ],
+          if (gid != null)
+            'group': {'id': gid, 'index': 0, 'count': 2, 'reply': true},
+          ...?flags,
+        };
+
+    List<Map<String, dynamic>> resolves(FakeAgentTransport t) => [
+      for (final m in t.sent)
+        if (m['type'] == 'agent:question-resolve') m,
+    ];
+
+    test('a live duplicate questionId replaces the entry', () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.emit('agent:question', q('a'));
+      t.emit('agent:question', {...q('a'), 'prompt': 'again'});
+      await Future<void>.delayed(Duration.zero);
+      final pending = svc.stateFor('p').pendingQuestions;
+      expect(pending, hasLength(1));
+      expect(pending.single.prompt, 'again');
+    });
+
+    test('answerQuestions sends in order with only the set keys', () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.emit('agent:question', q('a', gid: 'g', flags: {'allowSkip': true}));
+      t.emit(
+        'agent:question',
+        q('b', gid: 'g', flags: {'allowOther': true, 'allowNotes': true}),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      svc.answerQuestions('p', const [
+        AgentQuestionAnswer(questionId: 'a', answer: '', skipped: true),
+        AgentQuestionAnswer(
+          questionId: 'b',
+          answer: '',
+          other: 'Mine',
+          notes: 'why',
+        ),
+      ]);
+
+      final sent = resolves(t);
+      expect(sent.map((m) => m['questionId']), ['a', 'b']);
+      expect(sent[0].containsKey('other'), isFalse);
+      expect(sent[0].containsKey('notes'), isFalse);
+      expect(sent[0]['skipped'], isTrue);
+      expect(sent[1]['other'], 'Mine');
+      expect(sent[1]['notes'], 'why');
+      expect(sent[1].containsKey('skipped'), isFalse);
+      expect(svc.stateFor('p').pendingQuestions, isEmpty);
+    });
+
+    test('answerQuestions drops extras the question did not advertise', () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.emit('agent:question', q('a'));
+      await Future<void>.delayed(Duration.zero);
+      svc.answerQuestions('p', const [
+        AgentQuestionAnswer(
+          questionId: 'a',
+          answer: '0',
+          other: 'x',
+          notes: 'n',
+          skipped: true,
+        ),
+      ]);
+      final m = resolves(t).single;
+      expect(m['answer'], '0');
+      expect(m.containsKey('other'), isFalse);
+      expect(m.containsKey('notes'), isFalse);
+      expect(m.containsKey('skipped'), isFalse);
+    });
+
+    test('replyToQuestions sends one resolve with response and drops only that group',
+        () async {
+      final t = FakeAgentTransport();
+      final svc = AgentSessionService.fromSession(await newSession(t));
+      t.emit('agent:question', q('a', gid: 'g1'));
+      t.emit('agent:question', q('b', gid: 'g1'));
+      t.emit('agent:question', q('c', gid: 'g2'));
+      t.emit('agent:question', q('d'));
+      await Future<void>.delayed(Duration.zero);
+
+      svc.replyToQuestions('p', 'talk first');
+
+      expect(t.sent.where((m) => m['type'] == 'agent:prompt'), isEmpty);
+      final r = resolves(t).single;
+      expect(r['questionId'], 'a');
+      expect(r['answer'], '');
+      expect(r['response'], 'talk first');
+      expect(
+        svc.stateFor('p').pendingQuestions.map((x) => x.questionId),
+        ['c', 'd'],
+      );
     });
   });
 }

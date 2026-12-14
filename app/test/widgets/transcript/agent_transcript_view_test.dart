@@ -24,7 +24,9 @@ import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/transcript/composer/rich_composer.dart';
 import 'package:antgrid/widgets/transcript/composer_selectors.dart';
 import 'package:antgrid/widgets/transcript/context_meter.dart';
+import 'package:antgrid/widgets/carbon_choice_tile.dart';
 import 'package:antgrid/widgets/transcript/pending_prompt_panel.dart';
+import 'package:antgrid/widgets/transcript/question_group_form.dart';
 import 'package:antgrid/widgets/transcript/rows/message_row.dart';
 import 'package:antgrid/widgets/transcript/rows/tool_call_card.dart';
 import 'package:antgrid/widgets/transcript/rows/turn_fold_row.dart';
@@ -460,6 +462,56 @@ void main() {
     expect(msg['itemId'], 'u1');
     expect(msg['messageId'], 'm1');
     expect(msg['partId'], 'p1');
+
+    await _disposeTree(tester);
+  });
+
+  testWidgets('tapping a group marker focuses the first option tile', (
+    tester,
+  ) async {
+    const state = AgentSessionState(
+      pendingQuestions: [
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'g-1',
+          kind: 'single_select',
+          prompt: 'Which layout?',
+          options: [
+            AgentQuestionOption(id: '0', label: 'Wide'),
+            AgentQuestionOption(id: '1', label: 'Narrow'),
+          ],
+          group: AgentQuestionGroup(id: 'grp', index: 0, count: 2),
+        ),
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'g-2',
+          kind: 'single_select',
+          prompt: 'Which size?',
+          options: [AgentQuestionOption(id: '0', label: 'Big')],
+          group: AgentQuestionGroup(id: 'grp', index: 1, count: 2),
+        ),
+      ],
+    );
+    await _pump(tester, state);
+    await tester.pump();
+
+    final tile = find.descendant(
+      of: find.byType(PendingPromptPanel),
+      matching: find.text('Wide'),
+    );
+    expect(tile, findsOneWidget);
+    bool focused() => tester
+        .widget<CarbonChoiceTile>(
+          find.ancestor(of: tile, matching: find.byType(CarbonChoiceTile)),
+        )
+        .focusNode!
+        .hasFocus;
+    expect(focused(), isFalse);
+
+    await tester.tap(find.textContaining('Waiting for your'));
+    await tester.pump();
+
+    expect(focused(), isTrue);
 
     await _disposeTree(tester);
   });
@@ -1982,6 +2034,40 @@ void main() {
           kind: 'text',
           prompt: 'Which branch?',
         ),
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'g-1',
+          kind: 'single_select',
+          prompt: 'Which layout?',
+          header: 'Layout',
+          options: [
+            AgentQuestionOption(
+              id: '0',
+              label: 'Wide',
+              description: 'Two columns',
+              preview: '[ a | b ]',
+            ),
+            AgentQuestionOption(id: '1', label: 'Narrow'),
+          ],
+          group: AgentQuestionGroup(id: 'grp', index: 0, count: 2, reply: true),
+          allowOther: true,
+          allowSkip: true,
+          allowNotes: true,
+        ),
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'g-2',
+          kind: 'multi_select',
+          prompt: 'Which extras?',
+          header: 'Extras',
+          options: [
+            AgentQuestionOption(id: '0', label: 'Tests'),
+            AgentQuestionOption(id: '1', label: 'Docs'),
+          ],
+          group: AgentQuestionGroup(id: 'grp', index: 1, count: 2, reply: true),
+          allowOther: true,
+          allowSkip: true,
+        ),
       ],
       backgroundTasks: const AgentBackgroundTasks(
         sessionId: _sessionId,
@@ -2006,44 +2092,82 @@ void main() {
       ),
     );
 
-    testWidgets(
-      'holds no Ab widget',
-      (tester) async {
-        final phone = defaultTargetPlatform == TargetPlatform.android;
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = phone
-            ? const Size(390, 844)
-            : const Size(1280, 800);
-        addTearDown(tester.view.reset);
+    // A grouped card hides the composer, so the composer's parts are checked
+    // on the same state with the group removed.
+    final withoutGroup = everything.copyWith(
+      pendingQuestions: [
+        for (final q in everything.pendingQuestions)
+          if (q.group == null) q,
+      ],
+    );
 
-        await _pumpWithService(tester, everything);
+    // The panel shows the oldest ask, so the group is isolated to be on screen.
+    final onlyGroup = everything.copyWith(
+      pendingPermissions: const [],
+      pendingQuestions: [
+        for (final q in everything.pendingQuestions)
+          if (q.group != null) q,
+      ],
+    );
+
+    Future<void> noAbWidget(
+      WidgetTester tester,
+      AgentSessionState state, {
+      required bool composer,
+    }) async {
+      final phone = defaultTargetPlatform == TargetPlatform.android;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = phone
+          ? const Size(390, 844)
+          : const Size(1280, 800);
+      addTearDown(tester.view.reset);
+
+      await _pumpWithService(tester, state);
+      if (composer) {
         await _typeIntoComposer(tester, '/');
         await tester.pump(const Duration(milliseconds: 300));
         expect(find.byType(SlashSuggestions), findsOneWidget);
-        // Every part is really on screen, or an empty result proves nothing.
-        expect(find.byType(PendingPromptPanel), findsOneWidget);
         expect(find.byType(ContextMeter), findsOneWidget);
         expect(find.byType(ComposerSelectors), findsOneWidget);
-        expect(find.textContaining('background task'), findsOneWidget);
-        expect(find.textContaining('1.2.0'), findsWidgets);
-        expect(find.byType(ToolCallCard), findsWidgets);
+      } else {
+        expect(find.byType(RichComposer), findsNothing);
+        expect(find.byType(QuestionGroupForm), findsOneWidget);
+      }
+      // Every part is really on screen, or an empty result proves nothing.
+      expect(find.byType(PendingPromptPanel), findsOneWidget);
+      expect(find.textContaining('background task'), findsOneWidget);
+      expect(find.textContaining('1.2.0'), findsWidgets);
+      // The tall group card squeezes the transcript's rows out of the viewport.
+      if (composer) expect(find.byType(ToolCallCard), findsWidgets);
 
-        expect(
-          // From the view rather than its scope, so a part built outside the
-          // scope is caught too; the scope itself is the one Ab widget allowed.
-          abWidgetsInScope(
-            tester,
-            scope: find.byType(AgentTranscriptView),
-            allow: const {'AbCarbonScope', 'AbAgentMark'},
-          ),
-          isEmpty,
-        );
-        await _disposeTree(tester);
-      },
-      variant: const TargetPlatformVariant({
-        TargetPlatform.windows,
-        TargetPlatform.android,
-      }),
+      expect(
+        // From the view rather than its scope, so a part built outside the
+        // scope is caught too; the scope itself is the one Ab widget allowed.
+        abWidgetsInScope(
+          tester,
+          scope: find.byType(AgentTranscriptView),
+          allow: const {'AbCarbonScope', 'AbAgentMark'},
+        ),
+        isEmpty,
+      );
+      await _disposeTree(tester);
+    }
+
+    const variant = TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.android,
+    });
+
+    testWidgets(
+      'holds no Ab widget',
+      (tester) => noAbWidget(tester, withoutGroup, composer: true),
+      variant: variant,
+    );
+
+    testWidgets(
+      'holds no Ab widget with a question group open',
+      (tester) => noAbWidget(tester, onlyGroup, composer: false),
+      variant: variant,
     );
   });
 }

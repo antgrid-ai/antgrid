@@ -405,10 +405,50 @@ class AgentQuestionOption {
   final String id;
   final String label;
   final String? description;
+
+  /// Markdown/ASCII mockup shown preformatted beside the options.
+  final String? preview;
   const AgentQuestionOption({
     required this.id,
     required this.label,
     this.description,
+    this.preview,
+  });
+}
+
+/// Questions sharing a [id] are one form: the agent is answered only once
+/// every member is.
+class AgentQuestionGroup {
+  final String id;
+  final int index;
+  final int count;
+
+  /// The group also accepts a freeform reply (a plain prompt) instead of answers.
+  final bool reply;
+  const AgentQuestionGroup({
+    required this.id,
+    this.index = 0,
+    this.count = 1,
+    this.reply = false,
+  });
+}
+
+/// One answer in a group submit. The optional keys are sent only when set,
+/// and only when the question advertised the matching allow flag.
+class AgentQuestionAnswer {
+  final String questionId;
+
+  /// A `String` or a `List<String>`.
+  final Object answer;
+  final String? other;
+  final String? notes;
+  final bool skipped;
+  const AgentQuestionAnswer({
+    required this.questionId,
+    required this.answer,
+    this.other,
+    this.notes,
+    this.skipped = false,
   });
 }
 
@@ -420,6 +460,13 @@ class AgentQuestion implements AgentEvent {
   final String prompt;
   final List<AgentQuestionOption> options;
   final bool isSecret;
+  final String? header;
+  final AgentQuestionGroup? group;
+
+  /// Each flag licenses the matching resolve field; an old bridge sets none.
+  final bool allowOther;
+  final bool allowSkip;
+  final bool allowNotes;
   const AgentQuestion({
     required this.sessionId,
     required this.questionId,
@@ -428,6 +475,11 @@ class AgentQuestion implements AgentEvent {
     this.itemId,
     this.options = const [],
     this.isSecret = false,
+    this.header,
+    this.group,
+    this.allowOther = false,
+    this.allowSkip = false,
+    this.allowNotes = false,
   });
 }
 
@@ -713,11 +765,19 @@ AgentEvent? parseAgentEvent(Map<String, dynamic> json) {
                       id: o['id'] as String? ?? '',
                       label: o['label'] as String? ?? '',
                       description: o['description'] as String?,
+                      preview: o['preview'] is String
+                          ? o['preview'] as String
+                          : null,
                     ),
                   )
                   .toList()
             : const [],
         isSecret: json['isSecret'] as bool? ?? false,
+        header: json['header'] is String ? json['header'] as String : null,
+        group: _parseQuestionGroup(json['group']),
+        allowOther: json['allowOther'] == true,
+        allowSkip: json['allowSkip'] == true,
+        allowNotes: json['allowNotes'] == true,
       );
     case 'agent:error':
       final err = AgentError.fromJson(json['error']);
@@ -827,3 +887,15 @@ AgentEvent? parseAgentEvent(Map<String, dynamic> json) {
 
 List<T> _mapList<T>(Object? raw, T Function(Map<String, dynamic>) f) =>
     raw is List ? raw.whereType<Map<String, dynamic>>().map(f).toList() : <T>[];
+
+AgentQuestionGroup? _parseQuestionGroup(Object? raw) {
+  if (raw is! Map || raw['id'] is! String) return null;
+  final index = raw['index'];
+  final count = raw['count'];
+  return AgentQuestionGroup(
+    id: raw['id'] as String,
+    index: index is num ? index.toInt() : 0,
+    count: count is num ? count.toInt() : 1,
+    reply: raw['reply'] == true,
+  );
+}

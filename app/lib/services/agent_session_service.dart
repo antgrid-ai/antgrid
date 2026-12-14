@@ -548,7 +548,13 @@ class AgentSessionService {
       final s = stateFor(parsed.sessionId);
       _setState(
         parsed.sessionId,
-        s.copyWith(pendingQuestions: [...s.pendingQuestions, parsed]),
+        s.copyWith(
+          pendingQuestions: [
+            for (final q in s.pendingQuestions)
+              if (q.questionId != parsed.questionId) q,
+            parsed,
+          ],
+        ),
       );
       case final AgentRequestRetracted parsed:
       _retract(parsed.sessionId, parsed.permissionId, parsed.questionId);
@@ -1142,12 +1148,25 @@ class AgentSessionService {
   /// Answer a pending question. [answer] is the chosen option id (single_select),
   /// the list of chosen option ids (multi_select), or free text (text kind) —
   /// the bridge driver translates ids back to the agent's native answer form.
-  void resolveQuestion(String sessionId, String questionId, Object answer) {
+  ///
+  /// [other], [notes] and [skipped] are sent only when set; callers pass them
+  /// only for questions that advertised the matching allow flag.
+  void resolveQuestion(
+    String sessionId,
+    String questionId,
+    Object answer, {
+    String? other,
+    String? notes,
+    bool skipped = false,
+  }) {
     session.send(
       createAbMessage('agent:question-resolve', {
         'sessionId': sessionId,
         'questionId': questionId,
         'answer': answer,
+        'other': ?other,
+        'notes': ?notes,
+        if (skipped) 'skipped': true,
       }),
     );
     _inflight[sessionId]?.retractedQuestions.add(questionId);
@@ -1157,6 +1176,80 @@ class AgentSessionService {
       s.copyWith(
         pendingQuestions: s.pendingQuestions
             .where((q) => q.questionId != questionId)
+            .toList(),
+      ),
+    );
+  }
+
+  /// Submit every member of a question group together, in list order. Extras
+  /// the pending question did not advertise are dropped: an old bridge would
+  /// ignore them, and a bridge that advertised nothing must not see them.
+  void answerQuestions(String sessionId, List<AgentQuestionAnswer> answers) {
+    if (answers.isEmpty) return;
+    final pending = {
+      for (final q in stateFor(sessionId).pendingQuestions) q.questionId: q,
+    };
+    for (final a in answers) {
+      final q = pending[a.questionId];
+      final skipped = a.skipped && (q?.allowSkip ?? false);
+      session.send(
+        createAbMessage('agent:question-resolve', {
+          'sessionId': sessionId,
+          'questionId': a.questionId,
+          'answer': a.answer,
+          if (q?.allowOther ?? false) 'other': ?a.other,
+          if (q?.allowNotes ?? false) 'notes': ?a.notes,
+          if (skipped) 'skipped': true,
+        }),
+      );
+    }
+    final ids = {for (final a in answers) a.questionId};
+    _inflight[sessionId]?.retractedQuestions.addAll(ids);
+    final s = stateFor(sessionId);
+    _setState(
+      sessionId,
+      s.copyWith(
+        pendingQuestions: s.pendingQuestions
+            .where((q) => !ids.contains(q.questionId))
+            .toList(),
+      ),
+    );
+  }
+
+  /// The first pending question whose group accepts a freeform reply.
+  static AgentQuestion? replyTargetOf(List<AgentQuestion> questions) {
+    for (final q in questions) {
+      if (q.group?.reply == true) return q;
+    }
+    return null;
+  }
+
+  /// Answer a reply-capable question group with freeform text carried on a
+  /// resolve, so the bridge settles the blocked tool call instead of the text
+  /// racing it as a new turn.
+  void replyToQuestions(String sessionId, String text) {
+    final s = stateFor(sessionId);
+    final target = replyTargetOf(s.pendingQuestions);
+    if (target == null) return;
+    session.send(
+      createAbMessage('agent:question-resolve', {
+        'sessionId': sessionId,
+        'questionId': target.questionId,
+        'answer': '',
+        'response': text,
+      }),
+    );
+    final groupId = target.group!.id;
+    final gone = s.pendingQuestions
+        .where((q) => q.group?.id == groupId)
+        .map((q) => q.questionId)
+        .toSet();
+    _inflight[sessionId]?.retractedQuestions.addAll(gone);
+    _setState(
+      sessionId,
+      s.copyWith(
+        pendingQuestions: s.pendingQuestions
+            .where((q) => !gone.contains(q.questionId))
             .toList(),
       ),
     );

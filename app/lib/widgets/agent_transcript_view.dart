@@ -46,6 +46,13 @@ import 'transcript/transcript_rows.dart';
 // A readable measure for chat prose; wider and lines outrun the eye.
 const double _kTranscriptMaxWidth = 680.0;
 
+/// Share of the view a pending question group may fill. The transcript above
+/// keeps the rest, and the composer below is never pushed off screen.
+const double _kPanelHeightFraction = 0.6;
+
+/// Larger share while a grouped card hides the composer and frees its room.
+const double _kPanelHeightFractionNoComposer = 0.75;
+
 /// Structured-agent transcript, rendered as a flat list of [TranscriptRow]s
 /// derived from [AgentSessionState] (see [deriveRows]). Sends prompts back
 /// through [AgentSessionService].
@@ -160,7 +167,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   }
 
   // A chronological prompt marker points at the always-pinned panel; tapping it
-  // scrolls the newest content into view and pulls focus to the panel's field.
+  // scrolls the newest content into view and pulls focus to the panel's first control.
   void _focusPendingPanel() {
     _jumpToLatest();
     _panelFocus.requestFocus();
@@ -645,6 +652,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       toolKey,
     ].firstWhereOrNull((t) => t != null && t.isNotEmpty);
 
+    final anyGrouped = effectiveState.pendingQuestions.any(
+      (q) => q.group != null,
+    );
 
     return AbCarbonScope(
       child: Center(
@@ -654,7 +664,8 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         ),
         child: NotificationListener<SizeChangedLayoutNotification>(
           onNotification: _onComposerResized,
-          child: Column(
+          child: LayoutBuilder(
+            builder: (context, constraints) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(child: body),
@@ -702,9 +713,29 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                   question.questionId,
                   answer,
                 ),
+                onQuestionGroup: (answers) =>
+                    _service()?.answerQuestions(widget.sessionId, answers),
+                onQuestionReply: (text) =>
+                    _service()?.replyToQuestions(widget.sessionId, text),
+                onStop: () => _service()?.cancel(widget.sessionId),
+                maxHeight: constraints.hasBoundedHeight
+                    ? constraints.maxHeight *
+                          (anyGrouped
+                              ? _kPanelHeightFractionNoComposer
+                              : _kPanelHeightFraction)
+                    : null,
               ),
-              TranscriptComposer(sessionId: widget.sessionId),
+              // Kept mounted so a draft survives the card; focus is pulled so
+              // keystrokes, and Enter, cannot reach a composer nobody sees.
+              ExcludeFocus(
+                excluding: anyGrouped,
+                child: Offstage(
+                  offstage: anyGrouped,
+                  child: TranscriptComposer(sessionId: widget.sessionId),
+                ),
+              ),
             ],
+            ),
           ),
         ),
       ),

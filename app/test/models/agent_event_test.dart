@@ -234,4 +234,86 @@ void main() {
       expect(item.copyWith(status: 'completed').display?.target, 'a');
     });
   });
+
+  group('agent:question extensions', () {
+    Map<String, dynamic> base() => {
+      'type': 'agent:question',
+      'sessionId': 's',
+      'questionId': 'q1',
+      'kind': 'single_select',
+      'prompt': 'Pick',
+    };
+
+    test('parses header, group, allow flags and option previews', () {
+      final q =
+          parseAgentEvent({
+                ...base(),
+                'header': 'Size',
+                'group': {'id': 'g-1', 'index': 2, 'count': 3, 'reply': true},
+                'allowOther': true,
+                'allowSkip': true,
+                'allowNotes': true,
+                'options': [
+                  {'id': '0', 'label': 'S', 'preview': '+--+'},
+                  {'id': '1', 'label': 'L', 'preview': 5},
+                ],
+              })
+              as AgentQuestion;
+      expect(q.header, 'Size');
+      expect(q.group?.id, 'g-1');
+      expect(q.group?.index, 2);
+      expect(q.group?.count, 3);
+      expect(q.group?.reply, isTrue);
+      expect(q.allowOther && q.allowSkip && q.allowNotes, isTrue);
+      expect(q.options[0].preview, '+--+');
+      expect(q.options[1].preview, isNull);
+    });
+
+    test('absent fields give defaults', () {
+      final q = parseAgentEvent(base()) as AgentQuestion;
+      expect(q.header, isNull);
+      expect(q.group, isNull);
+      expect(q.allowOther, isFalse);
+      expect(q.allowSkip, isFalse);
+      expect(q.allowNotes, isFalse);
+    });
+
+    test('a malformed group is dropped and a partial one defaults', () {
+      expect(
+        (parseAgentEvent({...base(), 'group': 'x'}) as AgentQuestion).group,
+        isNull,
+      );
+      expect(
+        (parseAgentEvent({
+                  ...base(),
+                  'group': {'index': 1},
+                })
+                as AgentQuestion)
+            .group,
+        isNull,
+      );
+      final g =
+          (parseAgentEvent({
+                    ...base(),
+                    'group': {'id': 'g'},
+                  })
+                  as AgentQuestion)
+              .group!;
+      expect((g.index, g.count, g.reply), (0, 1, false));
+    });
+
+    test('non-bool flags and a non-string header never throw', () {
+      final q =
+          parseAgentEvent({
+                ...base(),
+                'allowOther': 'yes',
+                'allowSkip': 1,
+                'header': 4,
+              })
+              as AgentQuestion;
+      expect(q.allowOther, isFalse);
+      expect(q.allowSkip, isFalse);
+      expect(q.header, isNull);
+    });
+  });
 }

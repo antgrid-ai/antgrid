@@ -6,6 +6,10 @@ import 'package:flutter/widgets.dart';
 /// Each tile is its own tab stop and announces whether it is selected, so a
 /// choice is never carried by the border colour alone: the selected tile also
 /// carries a check mark. [preview] is painted above the label.
+///
+/// By default the tile is a fixed 148 wide on the first layer. [expand] fills
+/// the available width instead, and [layerRelative] takes its fill from the
+/// ambient [CarbonLayer] so the tile reads on a panel that is not layer 1.
 class CarbonChoiceTile extends StatelessWidget {
   const CarbonChoiceTile({
     super.key,
@@ -13,14 +17,32 @@ class CarbonChoiceTile extends StatelessWidget {
     required this.selected,
     required this.onPressed,
     this.detail,
+    this.description,
     this.preview,
+    this.expand = false,
+    this.layerRelative = false,
+    this.focusNode,
+    this.onHoverChange,
+    this.onFocusChange,
   });
 
   final String label;
+
+  /// A monospace line under the label, for a value such as a font name.
   final String? detail;
+
+  /// A sans helper line under the label that explains the option.
+  final String? description;
   final bool selected;
-  final VoidCallback onPressed;
+
+  /// Null disables the tile.
+  final VoidCallback? onPressed;
   final Widget? preview;
+  final bool expand;
+  final bool layerRelative;
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onHoverChange;
+  final ValueChanged<bool>? onFocusChange;
 
   static const double _width = 148;
 
@@ -28,12 +50,17 @@ class CarbonChoiceTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
+    final level = layerRelative ? CarbonLayer.of(context) : 1;
+    final desc = description;
     return CarbonInteraction(
       onPressed: onPressed,
-      label: label,
+      label: desc == null ? label : '$label. $desc',
       selected: selected,
       inMutuallyExclusiveGroup: true,
       excludeChildSemantics: true,
+      focusNode: focusNode,
+      onHoverChange: onHoverChange,
+      onFocusChange: onFocusChange,
       builder: (context, state, _) {
         // DecoratedBox paints its border over the child rather than insetting
         // it, so the thicker selected rule needs no padding compensation.
@@ -42,7 +69,7 @@ class CarbonChoiceTile extends StatelessWidget {
           visible: state.focusVisible,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: state.hovered ? c.layerHover01 : c.layer01,
+              color: state.hovered ? t.layerHover(level) : t.layer(level),
               border: Border.all(
                 color: selected ? c.borderInverse : c.borderTile01,
                 width: border,
@@ -50,8 +77,8 @@ class CarbonChoiceTile extends StatelessWidget {
             ),
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                minWidth: _width,
-                maxWidth: _width,
+                minWidth: expand ? 0 : _width,
+                maxWidth: expand ? double.infinity : _width,
                 minHeight: t.minTarget,
               ),
               child: Padding(
@@ -90,6 +117,15 @@ class CarbonChoiceTile extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (desc != null) ...[
+                      const SizedBox(height: CarbonSpacing.spacing01),
+                      Text(
+                        desc,
+                        style: t.typography.helper.copyWith(
+                          color: c.textSecondary,
+                        ),
+                      ),
+                    ],
                     if (detail != null) ...[
                       const SizedBox(height: CarbonSpacing.spacing01),
                       Text(

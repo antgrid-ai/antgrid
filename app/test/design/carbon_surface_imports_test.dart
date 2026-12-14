@@ -19,6 +19,8 @@ const _migrated = <String>[
   'lib/widgets/workspace_tab_bar.dart',
   'lib/widgets/handler/handler_layout.dart',
   'lib/widgets/agent_transcript_view.dart',
+  'lib/widgets/transcript/pending_prompt_panel.dart',
+  'lib/widgets/transcript/question_group_form.dart',
   'lib/window/window_capabilities.dart',
   'lib/widgets/session_approval_badge.dart',
   'lib/widgets/terminal_hydration_strip.dart',
