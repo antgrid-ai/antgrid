@@ -16,6 +16,7 @@ import 'package:antgrid/design/widgets/ab_agent_mark.dart';
 import 'package:antgrid/launcher/host_control_client.dart'
     show HostControlException;
 import 'package:antgrid/models/agent_descriptor.dart';
+import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/models/branch_remote_status.dart';
 import 'package:antgrid/models/git_branch.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
@@ -23,6 +24,7 @@ import 'package:antgrid/providers/account_machines.dart' show kLocalMachineKey;
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
 import 'package:antgrid/providers/new_session_action.dart';
+import 'package:antgrid/providers/new_session_model_pick.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/new_session_start.dart';
 import 'package:antgrid/providers/value_controller.dart';
@@ -3512,6 +3514,92 @@ void main() {
       await tester.tap(find.byKey(const Key('new-session-send-button')));
       await tester.pump();
       expect(started, 1);
+    });
+  });
+
+  group('chat model pickers', () {
+    const caps = AgentCapabilities(
+      sessionId: '',
+      models: [
+        AgentCapabilityModel(
+          id: 'opus',
+          name: 'Opus',
+          efforts: ['low', 'high'],
+          defaultEffort: 'high',
+        ),
+        AgentCapabilityModel(id: 'haiku', name: 'Haiku'),
+      ],
+      currentModelId: 'opus',
+    );
+    final model = find.byKey(const ValueKey('composer-setting-Model'));
+    final effort = find.byKey(const ValueKey('composer-setting-Effort'));
+    List<Override> overrides() => [
+      ..._baseOverrides(target: _project),
+      newSessionModelCapabilitiesProvider.overrideWithValue(caps),
+      newSessionCatalogKeyProvider.overrideWithValue('local__claude-code'),
+    ];
+
+    testWidgets('sit after the mode in chat, and are absent in terminal', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      try {
+        await tester.pumpWidget(_host(overrides: overrides()));
+        await tester.pumpAndSettle();
+        expect(model, findsNothing);
+
+        await _pickMode(tester, 'chat');
+        expect(model, findsOneWidget);
+        expect(effort, findsOneWidget);
+        final xs = [
+          for (final f in [
+            find.byKey(const Key('new-session-mode-chip')),
+            model,
+            effort,
+            find.byKey(const Key('new-session-gear-button')),
+          ])
+            tester.getTopLeft(f).dx,
+        ];
+        for (var i = 1; i < xs.length; i++) {
+          expect(xs[i], greaterThan(xs[i - 1]), reason: 'toolbar item $i');
+        }
+        expect(
+          find.descendant(of: effort, matching: find.text('High')),
+          findsOneWidget,
+        );
+
+        await tester.tap(model);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Haiku').last);
+        await tester.pumpAndSettle();
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(NewSessionComposer)),
+        );
+        expect(container.read(newSessionModelDraftProvider)?.modelId, 'haiku');
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+
+    testWidgets('the phone sheet carries a row for each', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          compact: true,
+          overrides: overrides(),
+          wrap: (composer) => SizedBox(width: 360, child: composer),
+        ),
+      );
+      await tester.pumpAndSettle();
+      ProviderScope.containerOf(
+        tester.element(find.byType(NewSessionComposer)),
+      ).read(newSessionModeProvider.notifier).set('chat');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('new-session-where-summary')));
+      await tester.pumpAndSettle();
+      expect(find.text('Model'), findsOneWidget);
+      expect(find.text('Effort'), findsOneWidget);
+      expect(model, findsOneWidget);
     });
   });
 }

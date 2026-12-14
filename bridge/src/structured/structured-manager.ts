@@ -1,4 +1,5 @@
 import { createMessage, type AbMessage } from "../protocol";
+import { withTimeout } from "../with-timeout";
 import { isChatCapableTool } from "../agent-runtime";
 import type { AgentRuntime } from "antgrid-agents/runtime";
 import { createAgentRunScope, AgentOutputEventSchema, type OwnedAgentRunScope, type AgentOutputEvent } from "antgrid-agents/contracts";
@@ -8,6 +9,10 @@ import type { ApprovalPolicy } from "antgrid-agents/contracts";
 import type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
 export type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
 export type ChatStartOutcome = "ready" | "cancelled";
+
+// Claude reports its model catalog about 1.5-3s after boot; the cap only bounds
+// a discovery that failed outright.
+const CONFIG_APPLY_WAIT_MS = 10_000;
 
 export type DriverFactory = (
   sessionId: string,
@@ -60,6 +65,10 @@ export class StructuredAgentManager {
   // prompt as a second user turn. In-memory only (the prompt is never persisted);
   // cleared on teardown so a genuine relaunch may deliver its own prompt.
   private initialPromptDelivered = new Set<string>();
+  // An opening prompt held behind the config replay. A user prompt arriving in
+  // that window waits on it too, or it would reach the agent first and the
+  // opening prompt would run as the second turn.
+  private configWaits = new Map<string, Promise<void>>();
   private readonly factory: DriverFactory;
   private readonly send: (msg: AbMessage) => void;
   private readonly onAgentSession: (sessionId: string, agentSessionId: string) => void;
@@ -238,6 +247,19 @@ export class StructuredAgentManager {
     // stop that preceded it released the slot's title and its attempt — so
     // without this the resumed session renames itself from the continuation.
     if (!resumeId) this.onUserPrompt?.(sessionId, initial);
+    // Capped because claude's fallback discovery only runs once a prompt is
+    // sent: if its eager discovery failed, the queued picks wait on this very
+    // prompt, and the turn goes out on the default model rather than never.
+    if (driver.whenConfigApplied) {
+      const wait = withTimeout(driver.whenConfigApplied(), CONFIG_APPLY_WAIT_MS, undefined).then(() => {});
+      this.configWaits.set(sessionId, wait);
+      try {
+        await wait;
+      } finally {
+        if (this.configWaits.get(sessionId) === wait) this.configWaits.delete(sessionId);
+      }
+      if (this.drivers.get(sessionId) !== driver) return;
+    }
     try {
       await driver.prompt(initial);
     } catch (err) {
@@ -326,6 +348,8 @@ export class StructuredAgentManager {
     try {
       switch (msg.type) {
         case "agent:prompt": {
+          const held = this.configWaits.get(msg.sessionId);
+          if (held) await held;
           const driver = this.drivers.get(msg.sessionId);
           if (!driver) throw new Error("chat session not started");
           // A slash command's `text` is only its arguments, which name nothing —

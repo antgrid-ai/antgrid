@@ -19,6 +19,7 @@ import '../../providers/demo_mode.dart';
 import '../../providers/machine_directory.dart';
 import '../../providers/new_session_action.dart';
 import '../../providers/new_session_attachments.dart';
+import '../../providers/new_session_model_pick.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
 import '../../services/sessions_service.dart' show SessionOperationException;
@@ -33,6 +34,7 @@ import '../composer/carbon_composer_frame.dart';
 import '../composer/carbon_prompt_parts.dart';
 import '../composer/composer_summary.dart';
 import '../pending_file.dart';
+import '../transcript/composer_selectors.dart';
 import 'attachment_chips.dart';
 import 'composer_drop_zone.dart';
 import 'new_session_agent_setup.dart';
@@ -1272,9 +1274,10 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                                 ),
                               gap,
                             ],
-                            // The only flexible child of this cluster, so it
-                            // takes the true remainder and a long agent name
-                            // ellipsizes instead of overflowing.
+                            // Flexible so a long agent name ellipsizes instead
+                            // of overflowing. It takes the whole remainder
+                            // except while the model pickers show, which are
+                            // the cluster's only other flexible child.
                             Flexible(
                               child: LayoutBuilder(
                                 // A locked selector has nothing left to say,
@@ -1293,6 +1296,14 @@ class _NewSessionComposerState extends ConsumerState<NewSessionComposer> {
                               enabled: !starting,
                               glyphOnly: !roomy,
                             ),
+                            // Below roomy the row cannot seat a model name
+                            // beside the agent's without cutting both to
+                            // letters.
+                            if (roomy)
+                              _ModelPickers(
+                                supportsChat: supportsChat,
+                                enabled: !starting,
+                              ),
                             gap,
                             CarbonButton.iconOnly(
                               key: const Key('new-session-gear-button'),
@@ -1643,6 +1654,13 @@ class _SessionSheet extends ConsumerWidget {
             'Mode',
             _ModeSelector(supportsChat: ref.watch(newSessionSupportsChatProvider)),
           ),
+          for (final (label, trigger) in _modelPickers(
+            ref,
+            supportsChat: ref.watch(newSessionSupportsChatProvider),
+            enabled: true,
+            preferAbove: false,
+          ))
+            row(label, trigger),
           ConstrainedBox(
             constraints: BoxConstraints(minHeight: t.minTarget),
             child: Align(
@@ -1674,7 +1692,64 @@ const _sheetLabels = [
   'Own worktree',
   'Agent',
   'Mode',
+  'Model',
+  'Effort',
 ];
+
+/// The chat session's model and effort triggers, or none outside chat mode or
+/// before this machine's agent has listed its models.
+List<(String, Widget)> _modelPickers(
+  WidgetRef ref, {
+  required bool? supportsChat,
+  required bool enabled,
+  required bool preferAbove,
+}) {
+  final chat =
+      supportsChat == true && ref.watch(newSessionModeProvider) == 'chat';
+  final caps = chat ? ref.watch(newSessionModelCapabilitiesProvider) : null;
+  if (caps == null) return const [];
+  return composerSettingPickers(
+    caps,
+    (key, value) => setNewSessionModelPick(ref, key, value),
+    preferAbove: preferAbove,
+    enabled: enabled,
+  );
+}
+
+/// The toolbar's form of [_modelPickers]. Its own widget so a catalog or
+/// draft change rebuilds these triggers and not the composer.
+///
+/// Must sit directly in the toolbar row: it supplies its own [Flexible] only
+/// when it has triggers, because a Flexible around nothing still holds a share
+/// of the row and would cap the agent selector at half the remainder.
+class _ModelPickers extends ConsumerWidget {
+  const _ModelPickers({required this.supportsChat, required this.enabled});
+
+  final bool? supportsChat;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pickers = _modelPickers(
+      ref,
+      supportsChat: supportsChat,
+      enabled: enabled,
+      preferAbove: true,
+    );
+    if (pickers.isEmpty) return const SizedBox.shrink();
+    return Flexible(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final (_, trigger) in pickers) ...[
+            const SizedBox(width: CarbonSpacing.spacing03),
+            Flexible(child: trigger),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 bool _isImage(NewSessionAttachment a) {
   final mime = a.mimeType;

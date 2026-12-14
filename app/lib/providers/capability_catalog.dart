@@ -77,6 +77,21 @@ class CapabilityCatalogNotifier
     state = {...state, key: catalog};
     unawaited(_cache.write(key, catalog));
   }
+
+  /// Record a selection made before any session reported it, so the next New
+  /// Session composer for [key] opens on it. No-ops without a catalog to hold it.
+  void rememberSelection(
+    String key, {
+    required String modelId,
+    String? effortId,
+  }) {
+    final catalog = state[key];
+    if (catalog == null) return;
+    remember(
+      key,
+      catalog.withLastSelection(modelId: modelId, effortId: effortId),
+    );
+  }
 }
 
 final capabilityCatalogProvider =

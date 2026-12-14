@@ -1,29 +1,54 @@
 import 'agent_event.dart';
 
 /// The STATIC portion of an agent's capabilities — the models/modes/commands
-/// catalog, minus the per-session `current*` selection ids. Static per
-/// (machine, tool), so it is cached and replayed into the NEXT session's
-/// composer for that tool, killing the re-discovery spinner. The live
-/// `agent:capabilities` frame always overrides once it lands
+/// catalog. Static per (machine, tool), so it is cached and replayed into the
+/// NEXT session's composer for that tool, killing the re-discovery spinner. The
+/// live `agent:capabilities` frame always overrides once it lands
 /// (see [resolveComposerCapabilities]).
+///
+/// [lastModelId] and [lastEffortId] are the selection last seen on this
+/// (machine, tool), kept apart from the frame's `current*` ids: they seed the
+/// New Session composer's pick and are never shown as a live session's own.
 class CapabilityCatalog {
   final List<AgentCapabilityModel> models;
   final List<AgentCapabilityMode> modes;
   final List<AgentCapabilityCommand> commands;
+  final String? lastModelId;
+  final String? lastEffortId;
 
   const CapabilityCatalog({
     this.models = const [],
     this.modes = const [],
     this.commands = const [],
+    this.lastModelId,
+    this.lastEffortId,
   });
 
   bool get isEmpty => models.isEmpty && modes.isEmpty && commands.isEmpty;
 
-  /// Extract the static catalog from a live frame, dropping every `current*` id.
   factory CapabilityCatalog.fromCapabilities(AgentCapabilities c) =>
-      CapabilityCatalog(models: c.models, modes: c.modes, commands: c.commands);
+      CapabilityCatalog(
+        models: c.models,
+        modes: c.modes,
+        commands: c.commands,
+        lastModelId: c.currentModelId,
+        lastEffortId: c.currentEffortId,
+      );
+
+  CapabilityCatalog withLastSelection({
+    required String modelId,
+    String? effortId,
+  }) => CapabilityCatalog(
+    models: models,
+    modes: modes,
+    commands: commands,
+    lastModelId: modelId,
+    lastEffortId: effortId,
+  );
 
   Map<String, dynamic> toJson() => {
+    'lastModelId': ?lastModelId,
+    'lastEffortId': ?lastEffortId,
     'models': [
       for (final m in models)
         {
@@ -55,6 +80,8 @@ class CapabilityCatalog {
 
   factory CapabilityCatalog.fromJson(Map<String, dynamic> json) =>
       CapabilityCatalog(
+        lastModelId: json['lastModelId'] as String?,
+        lastEffortId: json['lastEffortId'] as String?,
         models: _list(
           json['models'],
           (m) => AgentCapabilityModel(
