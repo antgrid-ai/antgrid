@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createDecipheriv, hkdfSync } from "node:crypto";
 import { join } from "node:path";
 import type { HostServer } from "../../src/host-server";
 import { computeProjectId } from "../../src/project-id";
-import { generateEphemeralKeypair } from "../../src/key-exchange";
+import { deriveSharedSecret, generateEphemeralKeypair } from "../../src/key-exchange";
 import { raiseNeedsYou } from "../../src/lead/commands/tasks";
 import { leadStorePath } from "../../src/lead/store";
 import { createHostPolicyFixture } from "../host-policy-fixture";
@@ -15,6 +16,16 @@ let prevAbDir: string | undefined;
 let prevLead: string | undefined;
 let host: HostServer | undefined;
 const folders: string[] = [];
+
+/** Opens a sealed push with the phone's key, so the test reads which Lead event it carries. */
+function openPush(blob: { epk: string; box: string }, privateKey: Buffer): any {
+  const epk = Buffer.from(blob.epk, "base64");
+  const key = Buffer.from(hkdfSync("sha256", deriveSharedSecret(privateKey, epk), epk, "antgrid-push-v1", 32));
+  const raw = Buffer.from(blob.box, "base64");
+  const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  decipher.setAuthTag(raw.subarray(raw.length - 16));
+  return JSON.parse(Buffer.concat([decipher.update(raw.subarray(12, raw.length - 16)), decipher.final()]).toString("utf8"));
+}
 
 beforeEach(() => {
   prevAbDir = process.env.ANTGRID_DIR;
@@ -78,8 +89,11 @@ test("a warmed project pushes a needs-you without anyone opening it", async () =
   await lead.start();
   await lead.mutate((d: any) => raiseNeedsYou(d, Date.now(), { taskId: "t1", kind: "no_proof" }));
 
+  // Recovery may also push for the fixture's agent: its resume fails wherever its CLI is not
+  // installed. Only the needs-you push is this test's subject.
+  const needsYou = () => delivered.filter((m: any) => openPush(m.blob, phone.privateKey).leadEvent === "needs_you");
   const deadline = Date.now() + 5000;
-  while (delivered.length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
-  expect(delivered).toHaveLength(1);
-  expect(delivered[0]).toMatchObject({ pushToken: "TOKEN", provider: "fcm" });
+  while (needsYou().length === 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+  expect(needsYou()).toHaveLength(1);
+  expect(needsYou()[0]).toMatchObject({ pushToken: "TOKEN", provider: "fcm" });
 });
