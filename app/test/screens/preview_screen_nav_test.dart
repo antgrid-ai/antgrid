@@ -16,10 +16,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webview_all/webview_all.dart'
-    show JavaScriptMessage, UrlChange;
+    show JavaScriptMessage, UrlChange, WebResourceError, WebResourceErrorType;
 import '../helpers/fake_agent_transport.dart';
 import '../helpers/fake_project_session.dart';
 import '../helpers/fake_webview_platform.dart';
+import '../helpers/free_port.dart';
 import '../helpers/prefs_test_mock.dart';
 import '../helpers/toast_host.dart';
 
@@ -39,6 +40,12 @@ const _kLink = '/dashboard?x=1#h';
 final _focus = NotifierProvider<ValueController<String?>, String?>(
   () => ValueController<String?>('p'),
 );
+
+typedef _Rig = ({
+  ProviderContainer container,
+  PreviewService preview,
+  PreviewService other,
+});
 
 void main() {
   late RecordingWebViewPlatform platform;
@@ -64,12 +71,11 @@ void main() {
     PreviewHandoff.shared.clear();
   });
 
-  Future<
-    ({ProviderContainer container, PreviewService preview, PreviewService other})
-  >
-  boot(WidgetTester tester) async {
+  Future<_Rig> boot(WidgetTester tester, {bool relay = false}) async {
     final session = await tester.runAsync(
-      () => newFakeProjectSession(LocalFakeAgentTransport()),
+      () => newFakeProjectSession(
+        relay ? FakeAgentTransport() : LocalFakeAgentTransport(),
+      ),
     );
     final otherSession = await tester.runAsync(
       () => newFakeProjectSession(LocalFakeAgentTransport(), projectId: 'q'),
@@ -676,6 +682,67 @@ void main() {
       await settle(tester);
 
       expect(controller.retirements, 1);
+    });
+  });
+
+  group('PreviewScreen listener revival', () {
+    // A relay tab whose loopback listener the OS took: the page fails against
+    // it, and only re-binding the listener can make a reload succeed.
+    Future<(RecordingWebViewController, int)> openRelayTab(
+      WidgetTester tester,
+      _Rig rig,
+    ) async {
+      final port = (await tester.runAsync(freePort))!;
+      await tester.runAsync(() => rig.preview.openTab(port));
+      await tester.pumpWidget(host(rig.container, showPreview: true));
+      await settle(tester);
+      return (platform.controllers.single, port);
+    }
+
+    Future<void> dropAndRevive(
+      WidgetTester tester,
+      PreviewService preview,
+      int port,
+    ) => tester.runAsync(() async {
+      await preview.debugForwarder(port)!.debugDropListeners();
+      await preview.reviveListener(port);
+    });
+
+    testWidgets('a page that failed reloads once its listener is re-bound', (
+      tester,
+    ) async {
+      final rig = await boot(tester, relay: true);
+      final (page, port) = await openRelayTab(tester, rig);
+
+      page.delegate!.onWebResourceError!(
+        WebResourceError(
+          errorCode: -1004,
+          description: 'Could not connect to the server.',
+          errorType: WebResourceErrorType.connect,
+          isForMainFrame: true,
+          url: 'http://localhost:$port/',
+        ),
+      );
+      await settle(tester);
+      expect(find.text('Nothing is running on port $port'), findsOneWidget);
+
+      await dropAndRevive(tester, rig.preview, port);
+      await settle(tester);
+
+      expect(page.reloads, 1);
+      expect(platform.controllers, hasLength(1));
+      await tester.runAsync(() => rig.preview.closeTab(port));
+    });
+
+    testWidgets('a page that loaded is not reloaded', (tester) async {
+      final rig = await boot(tester, relay: true);
+      final (page, port) = await openRelayTab(tester, rig);
+
+      await dropAndRevive(tester, rig.preview, port);
+      await settle(tester);
+
+      expect(page.reloads, 0);
+      await tester.runAsync(() => rig.preview.closeTab(port));
     });
   });
 

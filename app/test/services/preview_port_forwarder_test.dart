@@ -180,10 +180,7 @@ void main() {
     await forwarder.close();
 
     expect(channels.every((c) => c.aborted), isTrue);
-    await expectLater(
-      Socket.connect(InternetAddress.loopbackIPv4, port),
-      throwsA(isA<SocketException>()),
-    );
+    await expectRefused(port);
   });
 
   test('falls back to an ephemeral port when the port is taken', () async {
@@ -196,6 +193,89 @@ void main() {
     expect(port, greaterThan(0));
     await connect();
     await _waitUntil(() => channels.length == 1);
+  });
+
+  group('listener health', () {
+    test('a healthy listener answers its own probe without a tunnel stream',
+        () async {
+      await startOn(await freePort());
+
+      expect(await forwarder.isListening(), isTrue);
+      expect(await forwarder.ensureListening(), isFalse);
+      expect(forwarder.port, port);
+      expect(channels, isEmpty);
+    });
+
+    test('a connection racing the probe still opens its stream', () async {
+      await startOn(await freePort());
+
+      final (listening, _) = await (forwarder.isListening(), connect()).wait;
+
+      expect(listening, isTrue);
+      await _waitUntil(() => channels.length == 1);
+    });
+
+    test('a reclaimed listener is found and re-bound on the same port',
+        () async {
+      await startOn(await freePort());
+      final (liveSocket, liveReceived) = await connect();
+      await _waitUntil(() => channels.length == 1);
+      final live = channels.single..completeReady();
+
+      await forwarder.debugDropListeners();
+      await expectRefused(port);
+      expect(await forwarder.isListening(), isFalse);
+
+      expect(await forwarder.ensureListening(), isTrue);
+      expect(forwarder.port, port);
+      await connect();
+      await _waitUntil(() => channels.length == 2);
+
+      // The connection accepted before the listener died is left running.
+      expect(live.aborted, isFalse);
+      liveSocket.add(_b('still'));
+      await liveSocket.flush();
+      await _waitUntil(() => live.sent.isNotEmpty);
+      live.addIncoming(_b('here'));
+      expect(String.fromCharCodes(await liveReceived.stream.first), 'here');
+    });
+
+    test('a port another process took moves the listener elsewhere',
+        () async {
+      await startOn(await freePort());
+      await forwarder.debugDropListeners();
+      await squat(port);
+
+      expect(await forwarder.isListening(), isFalse);
+      expect(await forwarder.ensureListening(), isTrue);
+      expect(forwarder.port, isNot(port));
+
+      port = forwarder.port;
+      await connect();
+      await _waitUntil(() => channels.length == 1);
+    });
+
+    test('concurrent checks share one re-bind', () async {
+      await startOn(await freePort());
+      await forwarder.debugDropListeners();
+
+      final results = await Future.wait([
+        forwarder.ensureListening(),
+        forwarder.ensureListening(),
+      ]);
+
+      expect(results, [isTrue, isTrue]);
+      expect(forwarder.port, port);
+      expect(await forwarder.isListening(), isTrue);
+    });
+
+    test('a closed forwarder is never re-bound', () async {
+      await startOn(await freePort());
+      await forwarder.close();
+
+      expect(await forwarder.ensureListening(), isFalse);
+      await expectRefused(port);
+    });
   });
 
   group('IPv6 loopback', () {

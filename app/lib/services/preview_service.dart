@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show SocketException;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:uuid/uuid.dart';
 
 import 'package:antgrid_relay_client/antgrid_relay_client.dart';
@@ -60,6 +62,10 @@ class PreviewService {
   /// delivery would be lost with nothing mounted to hear it. The load must be
   /// applied by whichever screen builds the tab's webview next.
   final Map<int, Uri> _pendingNav = {};
+
+  /// Tabs whose listener was re-bound on the same port, until the screen takes
+  /// the reload it owes them. Held like [_pendingNav], and for the same reason.
+  final Set<int> _revivedListeners = {};
 
   /// Ports already weighed for auto-open — via a live [PortDetectedMessage]
   /// or a `ports:update` snapshot — so each port is only ever auto-opened
@@ -124,6 +130,9 @@ class PreviewService {
     unawaited(parked.close());
     _autoOpenConsidered.addAll(parked.autoOpenConsidered);
     if (adopted.isEmpty) return;
+    // A redial is usually what a phone does on waking, and the parked
+    // listeners are the ones a suspension may have taken.
+    _reviveListenersDetached('after session handoff');
     final parkedActive = parked.activeTabId;
     _setState(
       _state.copyWith(
@@ -162,13 +171,15 @@ class PreviewService {
     // drains that flag is the port re-emit behind this very request — so
     // without this pull a port that opened while the app was backgrounded
     // stays unknown to it for the life of the connection.
-    _resumeSub ??= session.focusResumed.listen(
-      (_) => detached(
+    _resumeSub ??= session.focusResumed.listen((_) {
+      detached(
         'PreviewService',
         'preview snapshot re-pull on focus resume',
         _hydrateSnapshot,
-      ),
-    );
+      );
+      _reviveListenersDetached('on focus resume');
+    });
+    _reviveListenersDetached('on activate');
   }
 
   StreamSubscription<void>? _resumeSub;
@@ -357,6 +368,78 @@ class PreviewService {
   /// screen's build, where publishing would modify a provider mid-build.
   Uri? takeNavRequest(int port) => _pendingNav.remove(port);
 
+  /// Whether [port]'s listener was re-bound on the same local port since the
+  /// last call, so a page that failed against the dead one should reload. A
+  /// listener that moved to another port changes the tab's URL instead. Emits
+  /// no state, like [takeNavRequest].
+  bool takeListenerRevived(int port) => _revivedListeners.remove(port);
+
+  @visibleForTesting
+  PreviewPortForwarder? debugForwarder(int port) => _forwarders[port];
+
+  void _reviveListenersDetached(String when) {
+    if (_forwarders.isEmpty) return;
+    detached(
+      'PreviewService',
+      'preview listener check $when',
+      () => Future.wait([for (final port in _forwarders.keys) reviveListener(port)]),
+    );
+  }
+
+  /// Re-binds [port]'s loopback listener if the OS has taken it, which iOS
+  /// does to a suspended app without reporting anything to the socket's owner.
+  /// The WebView's loads are then refused while the tab looks merely
+  /// unreachable, and nothing else ever binds the port again.
+  Future<void> reviveListener(int port) async {
+    final forwarder = _forwarders[port];
+    if (forwarder == null) return;
+    final before = forwarder.port;
+    final bool rebound;
+    try {
+      rebound = await forwarder.ensureListening();
+    } on SocketException catch (e) {
+      AbLog.warn(
+        'preview',
+        'preview listener could not be re-bound',
+        fields: {'port': port, 'localPort': before, 'error': '$e'},
+      );
+      return;
+    }
+    if (!rebound || _disposed || !identical(_forwarders[port], forwarder)) {
+      return;
+    }
+    final after = forwarder.port;
+    AbLog.info(
+      'preview',
+      'preview listener re-bound',
+      fields: {
+        'port': port,
+        'localPort': before,
+        if (after != before) 'newLocalPort': after,
+      },
+    );
+    final tab = _tabByPort(port);
+    if (tab == null) return;
+    if (after == before) {
+      _revivedListeners.add(port);
+      // A new state is what makes a mounted screen rebuild and take it.
+      _setState(_state.copyWith());
+      return;
+    }
+    final url = tab.currentUrl;
+    final moved = tab.copyWith(
+      localPort: after,
+      currentUrl: url == null
+          ? null
+          : Uri.parse(url).replace(port: after).toString(),
+    );
+    _setState(
+      _state.copyWith(
+        tabs: [for (final t in _state.tabs) t.port == port ? moved : t],
+      ),
+    );
+  }
+
   /// Resolves an address-bar navigation through the tab's actual origin,
   /// including an ephemeral forwarder port when the local one was taken.
   Uri? existingTabNavigationUrl(
@@ -518,6 +601,7 @@ class PreviewService {
     // After the await: a link followed while the forwarder was closing must
     // not survive the tab it was aimed at.
     _pendingNav.remove(port);
+    _revivedListeners.remove(port);
     final tabs = [
       for (final t in _state.tabs)
         if (t.port != port) t,
