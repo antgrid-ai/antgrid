@@ -267,6 +267,38 @@ void main() {
     },
   );
 
+  testWidgets('tapping an explore group header reveals its tool cards', (
+    tester,
+  ) async {
+    AgentItem read(String id) => AgentItem(
+      itemId: id,
+      kind: 'tool_call',
+      display: ToolDisplay(action: 'read', target: '$id.ts'),
+    );
+    await _pump(
+      tester,
+      AgentSessionState(
+        turns: [
+          AgentTurn(turnId: 't1', items: [read('a'), read('b'), read('c')]),
+        ],
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Exploring 3 files'), findsOneWidget);
+    expect(find.byType(ToolCallCard), findsNothing);
+
+    await tester.tap(find.text('Exploring 3 files'));
+    await tester.pump();
+    expect(find.byType(ToolCallCard), findsNWidgets(3));
+
+    await tester.tap(find.text('Exploring 3 files'));
+    await tester.pump();
+    expect(find.byType(ToolCallCard), findsNothing);
+
+    await _disposeTree(tester);
+  });
+
   testWidgets(
     'empty state shows centered muted prompt and no rows, composer still visible',
     (tester) async {

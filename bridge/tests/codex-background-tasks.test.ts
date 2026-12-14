@@ -76,6 +76,17 @@ describe("codex background terminals", () => {
     expect(frame.tasks[0].itemId).toBe("it1");
   });
 
+  it("titles the strip entry by the script, not the shell wrapper", async () => {
+    const { fire, sent } = await startedDriver();
+    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    fire("item/started", {
+      threadId: "th1", turnId: "tn1",
+      item: { ...execItem("inProgress"), command: "/bin/zsh -lc \"bun dev\"" },
+    });
+    fire("turn/completed", { threadId: "th1", turn: { id: "tn1", status: "completed" } });
+    expect(lastTasksFrame(sent).tasks[0].title).toBe("bun dev");
+  });
+
   it("a foreground command that completes within its turn never appears", async () => {
     const { fire, sent } = await startedDriver();
     fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });

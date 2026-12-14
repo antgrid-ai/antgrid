@@ -5,6 +5,10 @@ import {
   compaction, message as messageItem, reasoning, subtask, toolCall,
   type PlanStatus, type ToolStatus,
 } from "../../structured/tool-card";
+import {
+  displayPath, firstLine, isReadOnlyScript, shellDisplay, unwrapShellDetailed,
+  type ToolDisplay,
+} from "../../structured/tool-display";
 
 // codex CommandExecutionStatus / PatchApplyStatus / McpToolCallStatus all use:
 // "inProgress" | "completed" | "failed" | "declined".
@@ -55,8 +59,89 @@ export function mapTokenBreakdown(b: any): AgentUsageBreakdown {
   };
 }
 
+/** What a commandExecution ran, as a plain script: codex's own parse when it
+ *  split the command into exactly one action, else the command with any
+ *  `sh -c` / `powershell -Command` wrapper removed. */
+export function codexCommandScript(raw: any): string {
+  const acts = wellTypedActions(raw?.commandActions);
+  if (acts.length === 1) return acts[0].command;
+  return unwrapShellDetailed(String(raw?.command ?? "")).script;
+}
+
+function wellTypedActions(v: unknown): any[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((a) =>
+    a && typeof a === "object" && typeof a.command === "string"
+    && (a.type === "read" || a.type === "listFiles" || a.type === "search" || a.type === "unknown"));
+}
+
+function codexCommandDisplay(raw: any, cwd: string | undefined): ToolDisplay | undefined {
+  const rel = (p: unknown) => displayPath(String(p), cwd);
+  const { script, powershell } = unwrapShellDetailed(String(raw?.command ?? ""));
+  const windows = powershell || /^[A-Za-z]:/.test(String(raw?.cwd ?? ""));
+  const acts = wellTypedActions(raw?.commandActions);
+  // codex parses the argv, not the shell, and drops tee/xargs/awk and similar
+  // from a pipeline it summarises, so its actions are only believed when the
+  // whole unwrapped command is read-only.
+  if (acts.length > 0 && acts.every((a) => a.type !== "unknown") && isReadOnlyScript(script, { windows })) {
+    const a = acts[0];
+    let d: ToolDisplay | undefined;
+    if (a.type === "read") {
+      const p = a.path ?? a.name;
+      if (typeof p === "string" && p !== "") d = { action: "read", target: rel(p) };
+    } else if (a.type === "listFiles") {
+      d = { action: "list", target: rel(a.path ?? ".") };
+    } else if (typeof a.query === "string" && a.query !== "") {
+      d = {
+        action: "search", target: firstLine(a.query),
+        ...(typeof a.path === "string" && a.path !== "" ? { scope: rel(a.path) } : {}),
+      };
+    } else {
+      d = { action: "list", target: rel(a.path ?? ".") };
+    }
+    if (d) {
+      if (acts.length > 1) d.more = acts.length - 1;
+      return d;
+    }
+  }
+  return shellDisplay(raw?.command, undefined, cwd, { windows });
+}
+
+function fileChangeKind(c: any): string {
+  const k = c?.kind;
+  const t = typeof k === "string" ? k : k?.type;
+  return t === "add" || t === "delete" ? t : "update";
+}
+
+function fileChangeDisplay(changes: any[], cwd: string | undefined): ToolDisplay | undefined {
+  if (changes.length === 0) return undefined;
+  const rel = (p: unknown) => displayPath(String(p ?? ""), cwd);
+  const first = changes[0];
+  const kinds = new Set(changes.map(fileChangeKind));
+  const kind = kinds.size === 1 ? fileChangeKind(first) : "update";
+  if (changes.length === 1) {
+    const to = typeof first?.kind === "object" ? first.kind?.move_path : undefined;
+    if (kind === "update" && typeof to === "string" && to !== "") {
+      return { action: "move", target: rel(first.path), scope: rel(to) };
+    }
+  }
+  const action = kind === "add" ? "create" : kind === "delete" ? "delete" : "edit";
+  return { action, target: rel(first?.path), ...(changes.length > 1 ? { more: changes.length - 1 } : {}) };
+}
+
+function webSearchDisplay(raw: any): ToolDisplay | undefined {
+  const a = raw?.action;
+  // v2 emits camelCase action tags, the legacy event stream snake_case.
+  if ((a?.type === "openPage" || a?.type === "open_page" || a?.type === "findInPage" || a?.type === "find_in_page")
+    && typeof a.url === "string" && a.url !== "") {
+    return { action: "fetch", target: a.url };
+  }
+  const q = raw?.query ?? a?.query ?? a?.queries?.[0];
+  return typeof q === "string" && q.trim() !== "" ? { action: "web", target: firstLine(q) } : undefined;
+}
+
 /** Map one codex v2 ThreadItem to a normalized AgentItem, or null if ignored. */
-export function mapThreadItem(raw: any): AgentItem | null {
+export function mapThreadItem(raw: any, ctx: { cwd?: string } = {}): AgentItem | null {
   if (!raw || typeof raw !== "object") return null;
   const itemId: string = raw.id ?? "";
   switch (raw.type) {
@@ -84,6 +169,7 @@ export function mapThreadItem(raw: any): AgentItem | null {
         itemId, toolKind: "shell",
         status: mapToolStatus(raw.status), title: String(raw.command ?? "shell"),
         rawInput: { command: raw.command, cwd: raw.cwd },
+        display: codexCommandDisplay(raw, typeof raw.cwd === "string" ? raw.cwd : ctx.cwd),
         ...(typeof raw.aggregatedOutput === "string" && raw.aggregatedOutput.length > 0
           ? { content: [{ type: "terminal" as const, data: raw.aggregatedOutput }] }
           : {}),
@@ -93,6 +179,7 @@ export function mapThreadItem(raw: any): AgentItem | null {
       return toolCall({
         itemId, toolKind: "edit",
         status: mapToolStatus(raw.status), title: "Edit files",
+        display: fileChangeDisplay(changes, ctx.cwd),
         content: changes.map((c) => ({ type: "diff" as const, path: String(c.path ?? ""), newText: String(c.diff ?? "") })),
       });
     }
@@ -101,6 +188,7 @@ export function mapThreadItem(raw: any): AgentItem | null {
         itemId, toolKind: "mcp",
         status: mapToolStatus(raw.status), title: `${raw.server ?? ""}/${raw.tool ?? ""}`,
         rawInput: raw.arguments, rawOutput: raw.result ?? undefined,
+        display: { action: "call", target: `${raw.server ?? ""}/${raw.tool ?? ""}` },
       });
     case "plan":
       // The text-blob plan item is handled in the driver (folded into the same
@@ -153,9 +241,17 @@ export function mapThreadItem(raw: any): AgentItem | null {
       return messageItem({ itemId, role: "user", text: text.trimEnd() });
     }
     case "webSearch":
-      return toolCall({ itemId, toolKind: "search", title: String(raw.query ?? "search") });
+      return toolCall({
+        itemId, toolKind: "search", title: String(raw.query ?? "search"),
+        display: webSearchDisplay(raw),
+      });
     case "imageView":
-      return toolCall({ itemId, toolKind: "read", title: String(raw.path ?? "") });
+      return toolCall({
+        itemId, toolKind: "read", title: String(raw.path ?? ""),
+        display: typeof raw.path === "string" && raw.path !== ""
+          ? { action: "view", target: displayPath(raw.path, ctx.cwd) }
+          : undefined,
+      });
     case "imageGeneration":
       return toolCall({
         itemId, toolKind: "image",

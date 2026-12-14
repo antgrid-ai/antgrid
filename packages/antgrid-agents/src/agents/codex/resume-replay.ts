@@ -26,7 +26,7 @@ function stamped(m: AbMessage, at: number | undefined): AbMessage {
 // same agent:* frames the live stream would have produced, in order, from the
 // response. Historical turns are closed (end_turn); the app renders them as
 // completed transcript before the first new prompt.
-export function codexResumeReplay(sessionId: string, thread: any): AbMessage[] {
+export function codexResumeReplay(sessionId: string, thread: any, cwd?: string): AbMessage[] {
   const out: AbMessage[] = [];
   const turns: any[] = Array.isArray(thread?.turns) ? thread.turns : [];
   for (const turn of turns) {
@@ -35,7 +35,7 @@ export function codexResumeReplay(sessionId: string, thread: any): AbMessage[] {
     const completedMs = turnSecondsToMs(turn?.completedAt) ?? startedMs;
     out.push(stamped(createMessage("agent:turn-start", { sessionId, turnId }), startedMs));
     for (const rawItem of Array.isArray(turn?.items) ? turn.items : []) {
-      const item = mapThreadItem(rawItem);
+      const item = mapThreadItem(rawItem, { cwd: thread?.cwd ?? cwd });
       if (!item) continue;
       const at = item.role === "user" ? startedMs : completedMs;
       out.push(stamped(createMessage("agent:item-added", {

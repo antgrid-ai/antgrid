@@ -32,6 +32,7 @@ AgentItem _item({
   AgentError? error,
   Object? rawInput,
   Object? rawOutput,
+  ToolDisplay? display,
 }) => AgentItem(
   itemId: itemId,
   kind: 'tool_call',
@@ -42,6 +43,7 @@ AgentItem _item({
   error: error,
   rawInput: rawInput,
   rawOutput: rawOutput,
+  display: display,
 );
 
 Future<void> _pump(
@@ -568,6 +570,194 @@ void main() {
 
       await _pump(tester, item: mcp({'a': 2}), expanded: true);
       expect(find.textContaining('"a": 2'), findsOneWidget);
+    });
+  });
+
+  group('display header', () {
+    Future<InlineSpan> headerOf(WidgetTester tester, String text) async {
+      await tester.pumpAndSettle();
+      return tester.widget<Text>(find.text(text)).textSpan!;
+    }
+
+    TextSpan child(InlineSpan root, int i) =>
+        (root as TextSpan).children![i] as TextSpan;
+
+    testWidgets('read renders a sans verb and a mono target', (tester) async {
+      await _pump(
+        tester,
+        item: _item(
+          status: 'completed',
+          title: 'Read',
+          display: const ToolDisplay(action: 'read', target: 'src/a.ts'),
+        ),
+      );
+      final span = await headerOf(tester, 'Read src/a.ts');
+      expect(
+        child(span, 0).style?.fontFamily,
+        endsWith(CarbonTypography.monoFamily),
+      );
+      expect(
+        (span as TextSpan).style?.fontFamily,
+        isNot(endsWith(CarbonTypography.monoFamily)),
+      );
+    });
+
+    testWidgets('a running item uses the progressive form', (tester) async {
+      await _pump(
+        tester,
+        item: _item(
+          status: 'running',
+          title: 'Bash',
+          display: const ToolDisplay(action: 'run', target: 'bun test'),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Running bun test'), findsOneWidget);
+    });
+
+    testWidgets('a summary renders as one sans span', (tester) async {
+      await _pump(
+        tester,
+        item: _item(
+          status: 'completed',
+          title: 'Bash',
+          display: const ToolDisplay(
+            action: 'run',
+            target: 'bun test',
+            summary: 'Run the suite',
+          ),
+        ),
+      );
+      final span = await headerOf(tester, 'Run the suite');
+      expect(
+        (span as TextSpan).style?.fontFamily,
+        isNot(endsWith(CarbonTypography.monoFamily)),
+      );
+    });
+
+    testWidgets('a failed row paints every span in the error colour', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        item: _item(
+          status: 'error',
+          title: 'Read',
+          display: const ToolDisplay(action: 'read', target: 'src/a.ts'),
+        ),
+      );
+      final span = await headerOf(tester, 'Read src/a.ts');
+      final colors = CarbonTheme.of(tester.element(find.byType(Text).first)).colors;
+      expect((span as TextSpan).style?.color, colors.textError);
+      expect(child(span, 0).style?.color, colors.textError);
+    });
+
+    testWidgets('an unknown action falls back to the title', (tester) async {
+      await _pump(
+        tester,
+        item: _item(
+          status: 'completed',
+          title: 'Mystery',
+          display: const ToolDisplay(action: 'teleport', target: 'x'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.text('Mystery')).data, 'Mystery');
+    });
+  });
+
+  group('shell command block', () {
+    AgentItem shell(Object? input) => _item(
+      status: 'completed',
+      toolKind: 'shell',
+      title: 'Bash',
+      rawInput: input,
+    );
+
+    testWidgets('shows the verbatim command and its cwd', (tester) async {
+      await _pump(
+        tester,
+        item: shell({'command': 'cd site && bun test', 'cwd': '/work/site'}),
+        expanded: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('cd site && bun test'), findsOneWidget);
+      expect(find.text('in /work/site'), findsOneWidget);
+      expect(find.textContaining('"command"'), findsNothing);
+    });
+
+    testWidgets('Copy copies the full command, not JSON', (tester) async {
+      final cmd = 'echo ${'x' * 5000}';
+      String? copied;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied = (call.arguments as Map)['text'] as String?;
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      await _pump(tester, item: shell({'command': cmd}), expanded: true);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Show all ('), findsOneWidget);
+      await tester.tap(_copyButton);
+      await tester.pumpAndSettle();
+      expect(copied, cmd);
+    });
+
+    testWidgets('the description shows above the command', (tester) async {
+      await _pump(
+        tester,
+        item: shell({'command': 'ls', 'description': 'List the files'}),
+        expanded: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('List the files'), findsOneWidget);
+      expect(find.text('ls'), findsOneWidget);
+    });
+
+    testWidgets('no input block when nothing is left over', (tester) async {
+      await _pump(
+        tester,
+        item: shell({'command': 'ls', 'cwd': '/w', 'description': 'd'}),
+        expanded: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('input'), findsNothing);
+      expect(_copyButton, findsOneWidget);
+    });
+
+    testWidgets('a residual timeout is shown as input', (tester) async {
+      await _pump(
+        tester,
+        item: shell({'command': 'ls', 'timeout': 5000}),
+        expanded: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('input'), findsOneWidget);
+      expect(find.textContaining('"timeout": 5000'), findsOneWidget);
+      expect(find.textContaining('"command"'), findsNothing);
+    });
+
+    testWidgets('an MCP item with a command argument stays JSON', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        item: _item(
+          status: 'completed',
+          toolKind: 'mcp',
+          title: 'srv/run',
+          rawInput: {'command': 'ls'},
+        ),
+        expanded: true,
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('"command": "ls"'), findsOneWidget);
     });
   });
 }

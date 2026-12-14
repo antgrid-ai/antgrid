@@ -1,4 +1,5 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../models/agent_event.dart';
@@ -16,6 +17,12 @@ const Map<String, int> _kindOrder = {
 /// Below this width the buttons stack full width even on a mouse desktop, so a
 /// narrow docked agent pane never wraps a row of labels.
 const double _stackBelowWidth = 480;
+
+/// Share of the screen height a prompt's text may fill before it scrolls. The
+/// panel sits above the transcript's flex child, so an unbounded prompt (a
+/// command that writes a whole file) would push the answer buttons and the
+/// composer off screen with nothing left to scroll them back.
+const double _promptMaxHeightFraction = 0.3;
 
 /// Always-visible panel pinned above the composer that surfaces the single
 /// oldest pending permission or question. Permissions/questions are
@@ -164,28 +171,71 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
   Widget _prompt(BuildContext context, String text) =>
       Text(text, style: transcriptTitleStyle(context));
 
+  /// Caps [child] at [_promptMaxHeightFraction] of the screen and scrolls the
+  /// rest; keyed by [promptId] so the next prompt starts at its top.
+  Widget _bounded(BuildContext context, String promptId, Widget child) =>
+      ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight:
+              MediaQuery.sizeOf(context).height * _promptMaxHeightFraction,
+        ),
+        child: SingleChildScrollView(key: ValueKey(promptId), child: child),
+      );
+
+  Widget _questionPrompt(BuildContext context, AgentQuestion question) =>
+      _bounded(
+        context,
+        question.questionId,
+        _prompt(context, question.prompt),
+      );
+
+  Widget _detail(BuildContext context, String text) => DecoratedBox(
+    decoration: BoxDecoration(color: CarbonTheme.of(context).layer(2)),
+    child: Padding(
+      padding: const EdgeInsets.all(CarbonSpacing.spacing03),
+      child: Text(text, style: transcriptDataStyle(context)),
+    ),
+  );
+
   Widget _buildPermission(
     BuildContext context,
     AgentPermissionRequest request,
     bool stacked,
   ) {
-    final options = [...request.options]
-      ..sort(
-        (a, b) =>
-            (_kindOrder[a.kind] ?? 99).compareTo(_kindOrder[b.kind] ?? 99),
-      );
+    // mergeSort is stable (List.sort is not), so options sharing a kind keep
+    // the agent's order: "Allow for session" before "Always allow".
+    final options = [...request.options];
+    mergeSort(
+      options,
+      compare: (a, b) =>
+          (_kindOrder[a.kind] ?? 99).compareTo(_kindOrder[b.kind] ?? 99),
+    );
     // Allow-once leads after sorting; with no affirmative option at all
     // nothing is primary rather than promoting a reject.
     final primaryIndex = options.indexWhere((o) => o.kind != 'reject');
 
+    final detail = request.detail;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _prompt(context, request.title),
-        if (request.reason != null) ...[
-          const SizedBox(height: CarbonSpacing.spacing02),
-          Text(request.reason!, style: transcriptHelperStyle(context)),
-        ],
+        _bounded(
+          context,
+          request.permissionId,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _prompt(context, request.title),
+              if (request.reason != null) ...[
+                const SizedBox(height: CarbonSpacing.spacing02),
+                Text(request.reason!, style: transcriptHelperStyle(context)),
+              ],
+              if (detail != null && detail.isNotEmpty) ...[
+                const SizedBox(height: CarbonSpacing.spacing03),
+                _detail(context, detail),
+              ],
+            ],
+          ),
+        ),
         const SizedBox(height: CarbonSpacing.spacing05),
         _buttons([
           for (var i = 0; i < options.length; i++)
@@ -250,7 +300,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _prompt(context, question.prompt),
+        _questionPrompt(context, question),
         const SizedBox(height: CarbonSpacing.spacing05),
         if (stacked) ...[
           field,
@@ -277,7 +327,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _prompt(context, question.prompt),
+        _questionPrompt(context, question),
         const SizedBox(height: CarbonSpacing.spacing05),
         _buttons([
           for (var i = 0; i < question.options.length; i++)
@@ -307,7 +357,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _prompt(context, question.prompt),
+        _questionPrompt(context, question),
         const SizedBox(height: CarbonSpacing.spacing03),
         for (final option in question.options)
           CarbonCheckbox(

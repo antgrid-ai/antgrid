@@ -337,3 +337,12 @@ test("the V2 reader keeps the turns a compaction retained", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("a tool call with no prior input.started yields a part without a tool name", () => {
+  const stream = new OpencodeV2Events();
+  const base = { sessionID: "root", assistantMessageID: "msg_answer" };
+  stream.normalize(event("session.step.started", { ...base, model }));
+  const part = stream.normalize(event("session.tool.called", { ...base, id: "call_7", input: { command: "ls" } }))[0]!.properties.part;
+  expect("tool" in part).toBe(false);
+  expect(part.id).toBe("msg_answer:call_7");
+});

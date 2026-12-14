@@ -1,6 +1,6 @@
 import { describe, it, expect } from "bun:test";
 import type { OpenCodeEvent } from "@opencode/client";
-import { mapPart, mapPlanEntries, mapTokens, mapOpencodeError, toolKind } from "../src/agents/opencode/mapping";
+import { mapPart, mapPlanEntries, mapTokens, mapOpencodeError, toolKind, opencodeToolDisplay } from "../src/agents/opencode/mapping";
 import { OpencodeV2Events } from "../src/agents/opencode/v2-events";
 
 describe("opencode-mapping", () => {
@@ -120,5 +120,69 @@ describe("opencode-mapping", () => {
     const refused = failed({ type: "provider.go-access", message: "Your OpenCode Go subscription is paused", status: 403,
       response: { body: "{\"reason\":\"paused\",\"workspace\":\"wrk_fixture\"}" } });
     expect(mapOpencodeError(refused)).toMatchObject({ category: "auth", retryable: false, message: "Your OpenCode Go subscription is paused" });
+  });
+
+  it("fixes toolKind for subagent, apply_patch and web search tools", () => {
+    expect(toolKind("subagent")).toBe("task");
+    expect(toolKind("apply_patch")).toBe("edit");
+    expect(toolKind("websearch")).toBe("search");
+    expect(toolKind("codesearch")).toBe("search");
+  });
+
+  describe("opencodeToolDisplay", () => {
+    const cwd = "/work/proj";
+    const d = (name: string, input: unknown) => opencodeToolDisplay(name, input, cwd);
+
+    it("is undefined without input or a required field", () => {
+      expect(d("read", undefined)).toBeUndefined();
+      expect(d("read", {})).toBeUndefined();
+      expect(d("bash", {})).toBeUndefined();
+      expect(d("grep", { path: "src" })).toBeUndefined();
+      expect(d("webfetch", {})).toBeUndefined();
+      expect(d("frobnicate", {})).toBeUndefined();
+      expect(mapPart({ id: "t", type: "tool", tool: "read", state: { status: "pending" } })?.display).toBeUndefined();
+    });
+
+    it("reads both path keys relative to the project", () => {
+      expect(d("read", { filePath: "/work/proj/src/a.ts" })).toEqual({ action: "read", target: "src/a.ts" });
+      expect(d("write", { path: "/work/proj/b.ts" })).toEqual({ action: "write", target: "b.ts" });
+      expect(d("edit", { filePath: "c.ts" })).toEqual({ action: "edit", target: "c.ts" });
+    });
+
+    it("maps search, list, fetch, web, task, todo and ask", () => {
+      expect(d("grep", { pattern: "foo", path: "/work/proj/src" })).toEqual({ action: "search", target: "foo", scope: "src" });
+      expect(d("glob", { pattern: "*.ts", include: "src" })).toEqual({ action: "search", target: "*.ts", scope: "src" });
+      expect(d("list", {})).toEqual({ action: "list", target: "." });
+      expect(d("ls", { path: "/work/proj/lib" })).toEqual({ action: "list", target: "lib" });
+      expect(d("webfetch", { url: "https://x.dev" })).toEqual({ action: "fetch", target: "https://x.dev" });
+      expect(d("websearch", { query: "bun test" })).toEqual({ action: "web", target: "bun test" });
+      expect(d("task", { description: "Find usages" })).toEqual({ action: "task", target: "Find usages" });
+      expect(d("todowrite", { todos: [] })).toEqual({ action: "todo" });
+      expect(d("question", {})).toEqual({ action: "ask" });
+    });
+
+    it("classifies shell commands", () => {
+      expect(d("bash", { command: "bun test" })?.action).toBe("run");
+      expect(d("bash", { command: "bun test", description: "Run tests" })).toMatchObject({ action: "run", summary: "Run tests" });
+    });
+
+    it("reads a patch's first file and counts the rest", () => {
+      const patch = (...lines: string[]) => ({ patchText: ["*** Begin Patch", ...lines, "*** End Patch"].join("\n") });
+      expect(d("apply_patch", patch("*** Update File: /work/proj/a.ts", "@@"))).toEqual({ action: "edit", target: "a.ts" });
+      expect(d("patch", patch("*** Add File: b.ts", "*** Delete File: c.ts"))).toEqual({ action: "create", target: "b.ts", more: 1 });
+      expect(d("apply_patch", patch("*** Delete File: c.ts"))).toEqual({ action: "delete", target: "c.ts" });
+      expect(d("apply_patch", { patchText: "nothing" })).toBeUndefined();
+    });
+
+    it("names namespaced tools as calls", () => {
+      expect(d("github_create_issue", {})).toEqual({ action: "call", target: "github_create_issue" });
+    });
+
+    it("mapPart attaches display and a patch part's files", () => {
+      const item = mapPart({ id: "t", type: "tool", tool: "read", state: { status: "completed", input: { filePath: "/work/proj/a.ts" }, title: "ignored" } }, "assistant", { cwd });
+      expect(item?.display).toEqual({ action: "read", target: "a.ts" });
+      const patch = mapPart({ id: "p", type: "patch", files: ["/work/proj/a.ts", "/work/proj/b.ts"] }, "assistant", { cwd });
+      expect(patch?.display).toEqual({ action: "edit", target: "a.ts", more: 1 });
+    });
   });
 });

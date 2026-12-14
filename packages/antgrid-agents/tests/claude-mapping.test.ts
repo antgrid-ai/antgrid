@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { mapToolKind, mapAssistantContent, mapUsage, mapResultError, addUsage } from "../src/agents/claude-code/mapping";
+import { claudeToolDisplay, mapToolKind, mapAssistantContent, mapUsage, mapResultError, addUsage } from "../src/agents/claude-code/mapping";
 import { toPosts } from "../src/agents/claude-code/hooks";
 import { toPosts as codexToPosts } from "../src/agents/codex/hooks";
 import { isInterruptRecord } from "../src/agents/claude-code/transcript";
@@ -209,5 +209,55 @@ describe("addUsage", () => {
     const total = { inputTokens: 1, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 4, totalTokens: 3 };
     addUsage(total, { inputTokens: 10, outputTokens: 20, cacheReadTokens: 30, cacheWriteTokens: 40, totalTokens: 30 });
     expect(total).toEqual({ inputTokens: 11, outputTokens: 22, cacheReadTokens: 33, cacheWriteTokens: 44, totalTokens: 33 });
+  });
+});
+
+describe("claudeToolDisplay", () => {
+  const cwd = "/proj";
+  it("describes file tools relative to cwd", () => {
+    expect(claudeToolDisplay("Read", { file_path: "/proj/src/a.ts" }, cwd)).toEqual({ action: "read", target: "src/a.ts" });
+    expect(claudeToolDisplay("NotebookRead", { notebook_path: "/proj/n.ipynb" }, cwd)).toEqual({ action: "read", target: "n.ipynb" });
+    expect(claudeToolDisplay("Write", { file_path: "/proj/b.txt" }, cwd)).toEqual({ action: "write", target: "b.txt" });
+    expect(claudeToolDisplay("Edit", { file_path: "/proj/b.txt" }, cwd)).toEqual({ action: "edit", target: "b.txt" });
+    expect(claudeToolDisplay("MultiEdit", { file_path: "/proj/b.txt" }, cwd)).toEqual({ action: "edit", target: "b.txt" });
+    expect(claudeToolDisplay("NotebookEdit", { notebook_path: "/proj/n.ipynb" }, cwd)).toEqual({ action: "edit", target: "n.ipynb" });
+  });
+  it("returns undefined when a required field is missing or not a string", () => {
+    expect(claudeToolDisplay("Read", {}, cwd)).toBeUndefined();
+    expect(claudeToolDisplay("Read", { file_path: 4 }, cwd)).toBeUndefined();
+    expect(claudeToolDisplay("Bash", {}, cwd)).toBeUndefined();
+    expect(claudeToolDisplay("Read", undefined, cwd)).toBeUndefined();
+    expect(claudeToolDisplay("Mystery", { a: 1 }, cwd)).toBeUndefined();
+  });
+  it("describes search and list tools", () => {
+    expect(claudeToolDisplay("Glob", { pattern: "**/*.ts", path: "/proj/src" }, cwd)).toEqual({ action: "search", target: "**/*.ts", scope: "src" });
+    expect(claudeToolDisplay("Glob", { pattern: "*.ts" }, cwd)).toEqual({ action: "search", target: "*.ts" });
+    expect(claudeToolDisplay("Grep", { pattern: "foo", path: "/proj/src" }, cwd)).toEqual({ action: "search", target: "foo", scope: "src" });
+    expect(claudeToolDisplay("Grep", { pattern: "foo", glob: "*.ts" }, cwd)).toEqual({ action: "search", target: "foo", scope: "*.ts" });
+    expect(claudeToolDisplay("LS", { path: "/proj/src" }, cwd)).toEqual({ action: "list", target: "src" });
+    expect(claudeToolDisplay("LS", {}, cwd)).toEqual({ action: "list", target: "." });
+  });
+  it("describes web, task, bookkeeping and mcp tools", () => {
+    expect(claudeToolDisplay("WebFetch", { url: "https://x.dev" }, cwd)).toEqual({ action: "fetch", target: "https://x.dev" });
+    expect(claudeToolDisplay("WebSearch", { query: "bun test" }, cwd)).toEqual({ action: "web", target: "bun test" });
+    expect(claudeToolDisplay("Task", { description: "Find usages" }, cwd)).toEqual({ action: "task", target: "Find usages" });
+    expect(claudeToolDisplay("Agent", { description: "Find usages" }, cwd)).toEqual({ action: "task", target: "Find usages" });
+    expect(claudeToolDisplay("TodoWrite", { todos: [] }, cwd)).toEqual({ action: "todo" });
+    expect(claudeToolDisplay("TaskOutput", { task_id: "t9" }, cwd)).toEqual({ action: "output", target: "t9" });
+    expect(claudeToolDisplay("BashOutput", { bash_id: "b1" }, cwd)).toEqual({ action: "output", target: "b1" });
+    expect(claudeToolDisplay("KillShell", { shell_id: "s1" }, cwd)).toEqual({ action: "stop", target: "s1" });
+    expect(claudeToolDisplay("TaskStop", { task_id: "t2" }, cwd)).toEqual({ action: "stop", target: "t2" });
+    expect(claudeToolDisplay("AskUserQuestion", {}, cwd)).toEqual({ action: "ask" });
+    expect(claudeToolDisplay("ExitPlanMode", {}, cwd)).toEqual({ action: "plan" });
+    expect(claudeToolDisplay("mcp__a__b_c", {}, cwd)).toEqual({ action: "call", target: "a/b_c" });
+  });
+  it("classifies exploring Bash commands and treats the rest as a run", () => {
+    expect(claudeToolDisplay("Bash", { command: "ls" }, cwd)).toEqual({ action: "list", target: "." });
+    expect(claudeToolDisplay("Bash", { command: "cat /proj/src/a.ts" }, cwd)).toEqual({ action: "read", target: "src/a.ts" });
+    expect(claudeToolDisplay("Bash", { command: "bun test", description: "Run the tests" }, cwd))
+      .toEqual({ action: "run", target: "bun test", summary: "Run the tests" });
+  });
+  it("keeps a background Bash a run even when the command looks like exploration", () => {
+    expect(claudeToolDisplay("Bash", { command: "ls", run_in_background: true }, cwd)).toEqual({ action: "run", target: "ls" });
   });
 });

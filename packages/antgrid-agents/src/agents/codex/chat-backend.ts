@@ -1,14 +1,16 @@
 import { type AbMessage } from "../../protocol";
 import {
   mapThreadItem,
+  codexCommandScript,
   mapCodexError,
   mapTurnStatusToStopReason,
   mapPlanStepStatus,
   mapTokenBreakdown,
 } from "./mapping";
 import { codexResumeReplay } from "./resume-replay";
-import { planElicitation, type FlatQuestion } from "../../structured/mcp-elicitation";
+import { confirmOptions, confirmReply, planElicitation, type FlatQuestion } from "../../structured/mcp-elicitation";
 import { agentError } from "../../structured/agent-error";
+import { firstLine } from "../../structured/tool-display";
 import {
   ChatSession,
   type ChatSessionProfile,
@@ -155,7 +157,7 @@ export class CodexDriver extends ChatSession {
         const res = (await this.ep.request("thread/resume", { threadId: resumeId, ...instructions })) as any;
         this.threadId = res?.thread?.id ?? resumeId;
         this.seedFromThreadResponse(res);
-        this.emitTranscriptReplay(codexResumeReplay(this.sessionId, res?.thread));
+        this.emitTranscriptReplay(codexResumeReplay(this.sessionId, res?.thread, this.cwd));
         if (guidance) await this.injectGuidance(guidance);
         void this.discoverCapabilities();
         return this.threadId;
@@ -217,7 +219,7 @@ export class CodexDriver extends ChatSession {
     })) as any;
     const turns: any[] = Array.isArray(res?.thread?.turns) ? res.thread.turns : [];
     const completed = turns.filter((t) => t?.status === "completed");
-    return codexResumeReplay(this.sessionId, { ...res?.thread, turns: completed });
+    return codexResumeReplay(this.sessionId, { ...res?.thread, turns: completed }, this.cwd);
   }
 
   protected async sendPrompt(text: string, commandId?: string): Promise<void> {
@@ -317,7 +319,7 @@ export class CodexDriver extends ChatSession {
         .filter((p) => p?.allowed !== false && p?.id)
         .map((p) => ({
           id: String(p.id),
-          name: String(p.id),
+          name: PROFILE_NAMES[String(p.id)] ?? String(p.id),
           ...(p?.description ? { description: String(p.description) } : {}),
         }));
     }
@@ -393,7 +395,7 @@ export class CodexDriver extends ChatSession {
     const turns = await this.revertedTurns(target.turnId);
     this.seedTurnsFromThread({ turns });
     this.emitSessionReset();
-    this.emitTranscriptReplay(codexResumeReplay(this.sessionId, { turns }));
+    this.emitTranscriptReplay(codexResumeReplay(this.sessionId, { turns }, this.cwd));
   }
 
   private async revertedTurns(turnId: string): Promise<any[]> {
@@ -520,12 +522,12 @@ export class CodexDriver extends ChatSession {
         && typeof p.item.processId === "string" && p.item.processId.length > 0) {
         this.liveExecs.set(String(p.item.id ?? ""), {
           processId: p.item.processId,
-          title: String(p.item.command ?? "shell"),
+          title: firstLine(codexCommandScript(p.item)) || "shell",
           startedAt: Date.now(),
         });
       }
       if (p?.item?.type === "plan") return this.handleTextPlan(p);
-      const item = mapThreadItem(p?.item);
+      const item = mapThreadItem(p?.item, { cwd: this.cwd });
       if (!item) return;
       this.emitItem(item.itemId, item as unknown as Record<string, unknown>, {
         turnId: p?.turnId ?? this.activeTurnId ?? "",
@@ -545,7 +547,7 @@ export class CodexDriver extends ChatSession {
         stopped = this.stoppedExecs.delete(key);
       }
       if (p?.item?.type === "plan") return this.handleTextPlan(p);
-      const item = mapThreadItem(p?.item);
+      const item = mapThreadItem(p?.item, { cwd: this.cwd });
       if (!item) return;
       if (stopped) item.status = "cancelled"; // we killed it — codex's "failed" is our stop
       this.emitItem(item.itemId, item as unknown as Record<string, unknown>, {
@@ -629,7 +631,11 @@ export class CodexDriver extends ChatSession {
 
     this.ep.onRequest("item/commandExecution/requestApproval", (p, rpcId) =>
       this.handleApproval(p, rpcId, {
-        title: p?.command ?? "Run command?",
+        // `command` is the whole `/bin/zsh -lc "…"` string, file bodies and
+        // all when codex writes a file through a heredoc, so it travels as
+        // the detail rather than as a title that has to fit on one line.
+        title: "Run command?",
+        ...(typeof p?.command === "string" && p.command.length > 0 ? { detail: p.command } : {}),
         options: [
           { optionId: "ok", label: "Allow", kind: "allow_once" },
           { optionId: "always", label: "Allow for session", kind: "allow_always" },
@@ -757,9 +763,17 @@ export class CodexDriver extends ChatSession {
   }
 
   // An MCP server behind codex asks the user for structured input. Flatten it
-  // (./elicitation) onto agent:question primitives and reassemble the reply.
+  // (structured/mcp-elicitation) onto question or permission prompts and
+  // reassemble the reply.
   private handleElicitation(p: any, rpcId?: number | string): Promise<unknown> {
     const plan = planElicitation(p);
+    if (plan.mode === "confirm") {
+      return this.handleApproval(p, rpcId, {
+        title: plan.message || `Allow the ${String(p?.serverName ?? "MCP")} server to continue?`,
+        options: confirmOptions(plan.persist),
+        reply: confirmReply,
+      });
+    }
     return new Promise((resolve) => {
       // Single-prompt paths (url / json-fallback) manage their own group because
       // the answer value itself decides accept vs decline; the multi-field form
@@ -792,9 +806,6 @@ export class CodexDriver extends ChatSession {
         return;
       }
       const content: Record<string, unknown> = {};
-      // planElicitation never yields an empty form (it falls through to the JSON
-      // prompt), so this is a defensive cancel, not a silent auto-accept.
-      if (plan.questions.length === 0) return resolve({ action: "cancel" });
       this.collectAnswers(rpcId, plan.questions, {
         question: (fq) => ({ req: questionRequest(fq) }),
         onAnswer: (fq, v) => { content[fq.name] = fq.coerce(v); },
@@ -806,6 +817,7 @@ export class CodexDriver extends ChatSession {
 
   private handleApproval(p: any, rpcId: number | string | undefined, opts: {
     title: string;
+    detail?: string;
     options: Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
     reply: (optionId: string | null) => unknown;
   }): Promise<unknown> {
@@ -817,6 +829,7 @@ export class CodexDriver extends ChatSession {
         itemId: p?.itemId,
         title: opts.title,
         reason: p?.reason ?? undefined,
+        ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
         options: opts.options,
       }, (o) => {
         this.retractors.delete(key);
@@ -840,6 +853,14 @@ export class CodexDriver extends ChatSession {
     this.emitPlan(turnId, [{ text: String(p?.item?.text ?? ""), status: "pending" }]);
   }
 }
+
+// Display names for codex's built-in permission profiles; the id still goes
+// back on turn/start. The raw ":danger-full-access" read as "approve
+// everything", but a profile sets only the sandbox: codex still asks before
+// MCP tool calls, and the browser plugin asks before each site.
+const PROFILE_NAMES: Record<string, string> = {
+  ":danger-full-access": "Full access",
+};
 
 // codex-rs app-server's per-call ceiling for thread/turns/list pages.
 const CODEX_TURNS_PAGE_MAX = 100;

@@ -116,6 +116,7 @@ export interface PermissionRequest {
   itemId?: string;
   title: string;
   reason?: string;
+  detail?: string;
   options: ReadonlyArray<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
 }
 
@@ -563,6 +564,7 @@ export abstract class ChatSession implements StructuredDriver {
       ...(req.itemId !== undefined ? { itemId: req.itemId } : {}),
       title: req.title,
       ...(req.reason !== undefined ? { reason: req.reason } : {}),
+      ...(req.detail !== undefined ? { detail: req.detail } : {}),
       options: req.options as Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>,
     });
     this.pendingApprovals.set(permissionId, { answer, group: g, frame });
