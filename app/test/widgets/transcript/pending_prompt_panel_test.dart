@@ -691,6 +691,8 @@ void main() {
       void Function(List<AgentQuestionAnswer>)? onGroup,
       void Function(String)? onReply,
       CarbonDensity density = CarbonDensity.compact,
+      double? maxHeight,
+      VoidCallback? onStop,
     }) => tester.pumpWidget(
       _wrap(
         Align(
@@ -702,6 +704,8 @@ void main() {
             onQuestion: (q, a) {},
             onQuestionGroup: onGroup ?? (_) {},
             onQuestionReply: onReply,
+            onStop: onStop,
+            maxHeight: maxHeight,
           ),
         ),
         density: density,
@@ -923,6 +927,36 @@ void main() {
       await tester.ensureVisible(find.text('Add note'));
       await tapText(tester, 'Add note');
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a short budget scrolls the footer with the body', (
+      tester,
+    ) async {
+      // An iPhone SE with the keyboard up leaves the card about 225pt: the
+      // tabs, Submit and the link row alone would overflow it.
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 667);
+      addTearDown(tester.view.reset);
+      await pump(
+        tester,
+        members(previews: true, skip: true, notes: true, other: true,
+            reply: true),
+        onReply: (_) {},
+        onStop: () {},
+        maxHeight: 225,
+        density: CarbonDensity.touch,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Add note'));
+      await tapText(tester, 'Add note');
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Submit answers'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getRect(find.text('Submit answers')).bottom,
+        lessThanOrEqualTo(667),
+      );
     });
   });
 }

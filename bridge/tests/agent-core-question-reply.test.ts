@@ -10,6 +10,7 @@ import { MessageBus } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
 import { computeProjectId } from "../src/project-id";
 import { StructuredAgentManager } from "../src/structured/structured-manager";
+import { HandlerEngine } from "../src/handler/engine";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -94,5 +95,58 @@ describe("agent-core question replies", () => {
       expect(handled[0]).toMatchObject({ type: "agent:question-resolve", questionId: "q-1", response: "talk first" });
       expect(answered).toEqual([[id, "q-1"]]);
     } finally { handle.mockRestore(); }
+  });
+
+  test("a question set is one Handler prompt, retired only when its last member goes", async () => {
+    let manager: { send: (m: AbMessage) => void } | undefined;
+    const handled: AbMessage[] = [];
+    const handle = spyOn(StructuredAgentManager.prototype, "handleAgentMessage")
+      .mockImplementation(async function (this: any, msg) { manager = this; handled.push(msg); });
+    let live: AbMessage[] = [];
+    const frames = spyOn(StructuredAgentManager.prototype, "liveFrames").mockImplementation(() => live);
+    const events: Array<{ event: string; promptId?: string }> = [];
+    const onEvent = spyOn(HandlerEngine.prototype, "handleEvent")
+      .mockImplementation(async (evt: any) => { events.push(evt); });
+    const retired: Array<string | undefined> = [];
+    const onRetracted = spyOn(HandlerEngine.prototype, "onPromptRetracted")
+      .mockImplementation((_t, promptId) => { retired.push(promptId); });
+    const resolved: Array<string | undefined> = [];
+    const onReply = spyOn(HandlerEngine.prototype, "onUserReply")
+      .mockImplementation((_t, _d, o) => { resolved.push(o?.resolvedPromptId); });
+    try {
+      const { id, send } = await boot();
+      send("agent:prompt", { sessionId: id, requestId: "r0", text: "go" });
+      await waitFor(() => !!manager, "the manager instance");
+      const question = (n: number) => createMessage("agent:question", {
+        sessionId: id, questionId: `q-${n}`, kind: "single_select", prompt: `Q${n}`,
+        options: [{ id: "0", label: "A" }], group: { id: "g-0", index: n, count: 3 },
+      });
+      const all = [0, 1, 2].map(question);
+      live = [...all];
+      for (const q of all) manager!.send(q);
+      expect(events.filter((e) => e.event === "question").map((e) => e.promptId)).toEqual(["q-0"]);
+
+      resolved.length = 0;
+      send("agent:question-resolve", { sessionId: id, questionId: "q-1", answer: "0" });
+      await waitFor(() => resolved.length > 0, "the resolve");
+      expect(resolved).toEqual([undefined]);
+
+      const retract = (n: number) => {
+        live = live.filter((f) => (f as { questionId?: string }).questionId !== `q-${n}`);
+        manager!.send(createMessage("agent:request-retracted", { sessionId: id, questionId: `q-${n}` }));
+      };
+      retract(1);
+      retract(0);
+      expect(retired).toEqual([]);
+
+      resolved.length = 0;
+      send("agent:question-resolve", { sessionId: id, questionId: "q-2", answer: "0" });
+      await waitFor(() => resolved.length > 0, "the last resolve");
+      expect(resolved).toEqual(["q-0"]);
+      retract(2);
+      expect(retired).toEqual(["q-0"]);
+    } finally {
+      handle.mockRestore(); frames.mockRestore(); onEvent.mockRestore(); onRetracted.mockRestore(); onReply.mockRestore();
+    }
   });
 });

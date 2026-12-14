@@ -148,9 +148,8 @@ class QuestionGroupForm extends StatelessWidget {
   bool _hasPreviews(AgentQuestion q) =>
       q.options.any((o) => (o.preview ?? '').isNotEmpty);
 
-  void _submitAll() => onSubmit([
-    for (final m in members) answerFor(m, _draft(m)),
-  ]);
+  void _submitAll() =>
+      onSubmit([for (final m in members) answerFor(m, _draft(m))]);
 
   void _skipAll() => onSubmit([
     for (final m in members)
@@ -197,10 +196,7 @@ class QuestionGroupForm extends StatelessWidget {
     d.skipped = false;
     // A lone question with nothing to review behaves like a plain choice: the
     // tap is the answer.
-    if (members.length == 1 &&
-        !_hasPreviews(q) &&
-        !d.notesOpen &&
-        !wasOther) {
+    if (members.length == 1 && !_hasPreviews(q) && !d.notesOpen && !wasOther) {
       onSubmit([answerFor(q, d)]);
       return;
     }
@@ -241,10 +237,9 @@ class QuestionGroupForm extends StatelessWidget {
         ),
     ];
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    return _scrollable(
+      scrollKey: ValueKey(currentId),
+      top: [
         if (members.length > 1) ...[
           CarbonTabs<String>(
             semanticLabel: 'Questions',
@@ -265,12 +260,9 @@ class QuestionGroupForm extends StatelessWidget {
           ),
           const SizedBox(height: CarbonSpacing.spacing03),
         ],
-        Flexible(
-          child: SingleChildScrollView(
-            key: ValueKey(currentId),
-            child: _body(context, theme, q, d),
-          ),
-        ),
+      ],
+      body: _body(context, theme, q, d),
+      bottom: [
         const SizedBox(height: CarbonSpacing.spacing04),
         if (members.length > 1 && !complete) ...[
           Text(
@@ -298,33 +290,67 @@ class QuestionGroupForm extends StatelessWidget {
     );
   }
 
+  /// Below this height (a small phone with the keyboard up) the fixed parts
+  /// alone would overflow, so the footer scrolls with the body instead of
+  /// staying pinned.
+  static const double _scrollAllBelow = 360;
+
+  Widget _scrollable({
+    required Key scrollKey,
+    required List<Widget> top,
+    required Widget body,
+    required List<Widget> bottom,
+  }) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxHeight < _scrollAllBelow) {
+          return SingleChildScrollView(
+            key: scrollKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [...top, body, ...bottom],
+            ),
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ...top,
+            Flexible(
+              child: SingleChildScrollView(key: scrollKey, child: body),
+            ),
+            ...bottom,
+          ],
+        );
+      },
+    );
+  }
+
   Widget _reply(BuildContext context, CarbonThemeData theme) {
     final blank = replyController.text.trim().isEmpty;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Flexible(
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Claude reads this instead of your answers',
-                  style: transcriptHelperStyle(context),
-                ),
-                const SizedBox(height: CarbonSpacing.spacing03),
-                CarbonTextInput(
-                  controller: replyController,
-                  variant: CarbonTextInputVariant.multiline,
-                  autofocus: true,
-                  semanticLabel: 'Reply',
-                  onChanged: (_) => onChanged(),
-                ),
-              ],
-            ),
+    return _scrollable(
+      scrollKey: const ValueKey('reply'),
+      top: const [],
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Claude reads this instead of your answers',
+            style: transcriptHelperStyle(context),
           ),
-        ),
+          const SizedBox(height: CarbonSpacing.spacing03),
+          CarbonTextInput(
+            controller: replyController,
+            variant: CarbonTextInputVariant.multiline,
+            autofocus: true,
+            semanticLabel: 'Reply',
+            onChanged: (_) => onChanged(),
+          ),
+        ],
+      ),
+      bottom: [
         const SizedBox(height: CarbonSpacing.spacing04),
         CarbonButton(
           label: 'Send reply',

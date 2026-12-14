@@ -955,7 +955,7 @@ export class ClaudeDriver extends ChatSession {
             title: `${request.serverName}: ${plan.message || "Allow this request?"}`,
             options: confirmOptions(plan.persist),
           }, resolve, group);
-        }));
+        }), plan.persist);
       }
       const questions = plan.mode === "form" ? plan.questions : [plan.question];
       const answers = await Promise.all(questions.map((question) => new Promise<string | null>((resolve) => {

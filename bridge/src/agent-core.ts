@@ -886,6 +886,24 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   /** Which agent each LIVE chat slot runs — see the driverFactory that fills it. */
   const chatTools = new Map<string, string>();
   let structured: StructuredAgentManager | null = null;
+  // One AskUserQuestion raises a frame per question. The Handler treats the set
+  // as ONE blocking prompt, keyed by its first member's id, that stays open
+  // until no member is left: otherwise each question would escalate (and push)
+  // on its own, and answering the first would clear a session still blocked.
+  const questionGroupOf = new Map<string, string>();
+  const questionGroupLead = new Map<string, string>();
+  const groupKey = (sessionId: string, id: string) => `${sessionId}\0${id}`;
+  const groupStillOpen = (sessionId: string, groupId: string, except?: string) =>
+    (structured?.liveFrames(sessionId) ?? []).some((f) =>
+      f.type === "agent:question" && f.group?.id === groupId && f.questionId !== except);
+  /** The Handler prompt id a resolve of `questionId` retires, or undefined while
+   *  other members of its group still wait. */
+  const handlerPromptForResolve = (sessionId: string, questionId: string): string | undefined => {
+    const groupId = questionGroupOf.get(groupKey(sessionId, questionId));
+    if (groupId === undefined) return questionId;
+    if (groupStillOpen(sessionId, groupId, questionId)) return undefined;
+    return questionGroupLead.get(groupKey(sessionId, groupId)) ?? questionId;
+  };
   // Holds this core's api-server handle. Declared before `manager` so the
   // TerminalManager's late-bound getApiPort getter can read `apiServer.port`
   // once the server has started (it starts after the manager is constructed).
@@ -1761,7 +1779,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         handlerEngine.onUserReply(msg.sessionId, "\r", {
           resolvedPromptId: msg.type === "agent:permission-resolve"
             ? msg.permissionId
-            : msg.type === "agent:question-resolve" ? msg.questionId : undefined,
+            : msg.type === "agent:question-resolve" ? handlerPromptForResolve(msg.sessionId, msg.questionId) : undefined,
         });
         sessionBus.clearHalt(msg.sessionId);
         sessions?.markUserActivity(msg.sessionId);
@@ -4704,11 +4722,30 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           detail: msg.detail ? `${msg.title}\n${msg.detail}` : msg.title, promptId: msg.permissionId,
         };
       } else if (msg.type === "agent:question") {
+        const group = msg.group;
+        if (group) {
+          questionGroupOf.set(groupKey(msg.sessionId, msg.questionId), group.id);
+          const lead = groupKey(msg.sessionId, group.id);
+          if (!questionGroupLead.has(lead)) questionGroupLead.set(lead, msg.questionId);
+          else return;
+        }
         evt = { terminalId: msg.sessionId, event: "question", detail: msg.prompt, promptId: msg.questionId };
       } else if (msg.type === "agent:request-retracted") {
         // The blocking prompt is gone — clear its forced escalation instead of
         // leaving a "needs you" row pointing at a prompt that no longer exists.
-        handlerEngine.onPromptRetracted(msg.sessionId, msg.permissionId ?? msg.questionId);
+        let promptId = msg.permissionId ?? msg.questionId;
+        if (msg.questionId !== undefined) {
+          const member = groupKey(msg.sessionId, msg.questionId);
+          const groupId = questionGroupOf.get(member);
+          if (groupId !== undefined) {
+            questionGroupOf.delete(member);
+            if (groupStillOpen(msg.sessionId, groupId)) return;
+            const lead = groupKey(msg.sessionId, groupId);
+            promptId = questionGroupLead.get(lead) ?? promptId;
+            questionGroupLead.delete(lead);
+          }
+        }
+        handlerEngine.onPromptRetracted(msg.sessionId, promptId);
       }
       if (evt) {
         handlerEngine.handleEvent(evt).catch((err) => logger.error("Handler chat event failed: %s", err));

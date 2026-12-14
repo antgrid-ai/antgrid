@@ -744,6 +744,7 @@ describe("CodexDriver", () => {
     expect(await answer("session")).toEqual({ action: "accept", content: {}, _meta: { persist: "session" } });
     expect(await answer("always")).toEqual({ action: "accept", content: {}, _meta: { persist: "always" } });
     expect(await answer("no")).toEqual({ action: "decline" });
+    expect(await answer("forever")).toEqual({ action: "decline" });
     expect(sent.some((m) => m.type === "agent:question")).toBe(false);
   });
 

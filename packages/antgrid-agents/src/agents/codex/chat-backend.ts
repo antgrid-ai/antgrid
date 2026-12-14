@@ -771,7 +771,7 @@ export class CodexDriver extends ChatSession {
       return this.handleApproval(p, rpcId, {
         title: plan.message || `Allow the ${String(p?.serverName ?? "MCP")} server to continue?`,
         options: confirmOptions(plan.persist),
-        reply: confirmReply,
+        reply: (o) => confirmReply(o, plan.persist),
       });
     }
     return new Promise((resolve) => {

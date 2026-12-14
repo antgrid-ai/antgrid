@@ -52,15 +52,14 @@ export function confirmOptions(persist: readonly ElicitationPersist[]) {
 
 /** The elicitation result for a confirmOptions answer; null = retracted. The
  *  remembered scope rides back in _meta.persist, where codex and the browser
- *  plugin both read it. */
-export function confirmReply(optionId: string | null) {
+ *  plugin both read it. Any id that is not "ok" or an offered scope declines:
+ *  resolvePermission forwards whatever option id a client sent. */
+export function confirmReply(optionId: string | null, persist: readonly ElicitationPersist[]) {
   if (optionId === null) return { action: "cancel" as const };
-  if (optionId === "no") return { action: "decline" as const };
-  return {
-    action: "accept" as const,
-    content: {},
-    ...(optionId === "ok" ? {} : { _meta: { persist: optionId } }),
-  };
+  if (optionId === "ok") return { action: "accept" as const, content: {} };
+  const scope = persist.find((s) => s === optionId);
+  if (scope === undefined) return { action: "decline" as const };
+  return { action: "accept" as const, content: {}, _meta: { persist: scope } };
 }
 
 export function planElicitation(p: any): ElicitationPlan {
