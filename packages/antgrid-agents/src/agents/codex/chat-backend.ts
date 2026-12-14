@@ -763,7 +763,8 @@ export class CodexDriver extends ChatSession {
   }
 
   // An MCP server behind codex asks the user for structured input. Flatten it
-  // (./elicitation) onto agent:question primitives and reassemble the reply.
+  // (structured/mcp-elicitation) onto question or permission prompts and
+  // reassemble the reply.
   private handleElicitation(p: any, rpcId?: number | string): Promise<unknown> {
     const plan = planElicitation(p);
     if (plan.mode === "confirm") {
