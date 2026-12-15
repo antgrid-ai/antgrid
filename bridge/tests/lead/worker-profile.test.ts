@@ -50,5 +50,6 @@ test("no worker profile ever renders a Bash rule into allowedTools", async () =>
   const tools: string[] = seen[0]?.allowedTools ?? [];
   expect(seen.length).toBe(1);
   expect(tools.some((t) => t === "Bash" || t.startsWith("Bash("))).toBe(false);
+  expect(tools.some((t) => t === "PowerShell" || t.startsWith("PowerShell("))).toBe(false);
   expect(tools).toContain("Read");
 });

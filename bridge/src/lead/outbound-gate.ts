@@ -13,7 +13,7 @@ import type { InstructionAuthorization } from "../safety/authorization";
 import type { SnapshotLedger } from "../safety/snapshot-ledger";
 import type { QueuedLine } from "../session-bus/delivery-queue";
 import { COMMAND_MAX, type LeadApproval, type LeadSafeguard, type LeadTask } from "./contracts";
-import { LEAD_EVENT, renderLeadInstruction, renderUserRelay } from "./templates";
+import { renderLeadInstruction, renderUserRelay } from "./templates";
 
 const log = logger.child({ component: "lead" });
 
@@ -31,13 +31,12 @@ export interface OutboundGateDeps {
   workerPresent: (sessionId: string) => boolean;
   enqueue: (line: Omit<QueuedLine, "queuedAt">) => { ok: true } | { ok: false; code: "QUEUE_FULL" };
   now?: () => number;
-  /** Told when a line went out after a soft warning, so the Lead learns its
-   *  message was saved first. */
-  emitEvent?: (line: string, taskId: string) => void;
 }
 
 export type GateOutcome =
-  | { status: "queued"; lineId: string; safeguards: LeadSafeguard[] }
+  /** `savedCopyFor` names the soft-warned text a restore point was saved for, so the
+   *  sender learns it from its own tool result instead of a later Lead turn. */
+  | { status: "queued"; lineId: string; safeguards: LeadSafeguard[]; savedCopyFor?: string }
   | { status: "held_for_approval"; approval: LeadApproval; safeguards: LeadSafeguard[] }
   | { status: "refused"; code: "REPLY_SHAPE" | "RUNAWAY" | "WORKER_GONE" | "QUEUE_FULL"; message: string };
 
@@ -155,8 +154,10 @@ export async function gateOutbound(
   const at = now();
   const routine = warn.length === 0;
   const safeguards: LeadSafeguard[] = [];
+  let savedCopy = false;
   deps.ledger.recordOutcomes(workerId, snapshots, [...warn, ...authorized], {
     stored(st) {
+      savedCopy = true;
       safeguards.push({
         id: randomUUID(),
         at,
@@ -199,12 +200,14 @@ export async function gateOutbound(
       description: cut(describeWarning(w), 200),
     });
   }
-  if (warn.length > 0) {
-    deps.emitEvent?.(LEAD_EVENT.soft_warning_sent({ t: task.title, matched: warn[0]!.matched }), task.id);
-  }
   log.info(
     { taskId: task.id, workerId, verdict: "queued", warnings: warn.length, authorized: authorized.length, ...key },
     "lead_gate",
   );
-  return { status: "queued", lineId, safeguards };
+  return {
+    status: "queued",
+    lineId,
+    safeguards,
+    ...(savedCopy && warn.length > 0 ? { savedCopyFor: cut(warn[0]!.matched, COMMAND_MAX) } : {}),
+  };
 }

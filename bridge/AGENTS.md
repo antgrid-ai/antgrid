@@ -447,7 +447,10 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   `workerModeFor` (`src/lead/worker-mode.ts`): the project setting (default Auto), but Ask for a
   Create PR task. In Ask, `decideWorkerPrompt` (`src/lead/worker-approvals.ts`) allows a worker's
   shell prompt only for an exact allowed or approved command or a routine git command
-  `isRoutineGit` accepts; everything else asks the user. In Auto and Full the vendor decides,
+  `isRoutineGit` accepts; everything else asks the user. A chain joined by top-level `&&` or `;`
+  is allowed only when every part would be allowed alone, `cd` only as the first part and into
+  the worker's own copy; publish is never matched inside a chain, and anything that can hide a
+  command (substitution, redirection, a pipe, a comment) asks. In Auto and Full the vendor decides,
   except publish-shaped commands, which a hook still sends to the bridge (Claude). Codex Auto
   escalations are judged by Codex's own reviewer and Codex Full never asks; those are documented
   vendor limits. Workers get no `Bash(...)` rules.

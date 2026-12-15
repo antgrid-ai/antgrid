@@ -28,8 +28,6 @@ function harness(over: { present?: boolean; full?: boolean; runaway?: string | n
   const enqueued: Array<{ id: string; sessionId: string; kind: string; text: string }> = [];
   const released: SnapshotOutcome[][] = [];
   const recorded: Array<{ flagged: number }> = [];
-  const events: string[] = [];
-  const eventTasks: string[] = [];
   let sinks: Parameters<SnapshotLedger["recordOutcomes"]>[3] | undefined;
   const snapshots = over.snapshots ?? [snapshotted()];
   const ledger = {
@@ -52,12 +50,8 @@ function harness(over: { present?: boolean; full?: boolean; runaway?: string | n
     workerPresent: () => { calls.push("presence"); return over.present ?? true; },
     enqueue: (l) => { calls.push("enqueue"); if (over.full) return { ok: false, code: "QUEUE_FULL" }; enqueued.push(l); return { ok: true }; },
     now: () => 1000,
-    emitEvent: (l, taskId) => {
-      events.push(l);
-      eventTasks.push(taskId);
-    },
   };
-  return { deps, calls, enqueued, released, recorded, events, eventTasks, sinks: () => sinks };
+  return { deps, calls, enqueued, released, recorded, sinks: () => sinks };
 }
 
 const run = (
@@ -113,9 +107,7 @@ describe("gateOutbound", () => {
     expect(out.safeguards.every((s) => !s.routine)).toBe(true);
     expect(out.safeguards.map((s) => s.kind).sort()).toEqual(["snapshot", "soft_warning"]);
     expect(out.safeguards.find((s) => s.kind === "snapshot")).toMatchObject({ snapshotId: "snap-1", undoUntil: "next_commit" });
-    expect(h.events).toHaveLength(1);
-    expect(h.events[0]).toContain("Antgrid saved a copy first");
-    expect(h.eventTasks).toEqual(["task-1"]);
+    expect(out.savedCopyFor).toBe("git reset --hard");
   });
 
   test("from user wraps with the user relay and still runs the floor and the runaway guard", async () => {
@@ -157,7 +149,7 @@ describe("gateOutbound", () => {
     if (out.status !== "queued") throw new Error("unreachable");
     expect(out.safeguards.length).toBeGreaterThan(0);
     expect(out.safeguards.every((s) => s.routine)).toBe(true);
-    expect(h.events).toEqual([]);
+    expect(out.savedCopyFor).toBeUndefined();
   });
 
   test("runaway refusal happens before snapshot", async () => {

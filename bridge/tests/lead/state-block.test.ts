@@ -62,6 +62,13 @@ test("a working task renders exactly", () => {
   );
 });
 
+test("the worker mode renders as one compact project line, and only when known", () => {
+  const s = store({ tasks: [task("task-1")], lead: { workerMode: "ask" } });
+  const out = render(s, ["task-1"]);
+  expect(out).toContain(`${fenceOpen("STATE")}\nAgent mode: ask\n\nTask task-1 (task task-1)`);
+  expect(render(store({ tasks: [task("task-1")] }), ["task-1"])).not.toContain("Agent mode");
+});
+
 test("an Antgrid-written Now says Antgrid, a waived goal says so, an assumed goal is flagged", () => {
   const s = store({
     tasks: [

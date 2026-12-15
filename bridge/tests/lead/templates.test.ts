@@ -172,6 +172,10 @@ test("every event renders without an unfilled brace", () => {
   expect(LEAD_EVENT.worker_exited({ t: "x", code: 1 })).toBe(
     'The agent on task "x" stopped unexpectedly (exit 1). Its work is kept. The user was asked.',
   );
+  const held = LEAD_EVENT.worker_prompt_held(args);
+  expect(held).toContain("describe_approval");
+  expect(held).toContain("120 characters");
+  for (const gone of ["approval_auto_answered", "user_answered_directly", "soft_warning_sent"]) expect(names).not.toContain(gone as LeadEventName);
   expect(LEAD_EVENT.message_rebound({ from: "A", t: "" })).toBe('The user moved their message from task "A" to a new task.');
 });
 

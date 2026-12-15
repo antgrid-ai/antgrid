@@ -46,6 +46,8 @@ import {
   type WorkerPermissionInfo,
   type WorkerQuestionInfo,
   type WorkerTurnEndInfo,
+  LEAD_DELIVERY_SETTLE_MS,
+  isReadOnlyLeadTool,
   taskBaseBranch,
 } from "./contracts";
 import { sweepHandlerData } from "./handler-sweep";
@@ -91,7 +93,7 @@ import {
   onWorkerQuestionRetracted,
   withdrawStoppedWorkerQuestions,
 } from "./commands/questions";
-import { makeTaskFrom, notThis } from "./commands/triage";
+import { fileUnreadAsDiscussion, makeTaskFrom, notThis } from "./commands/triage";
 import { fireDueWakes, clearWakesOffWorking, nextWakeAt } from "./commands/wake";
 import {
   addGoalAction,
@@ -203,6 +205,8 @@ export interface LeadServiceDeps {
   onStoreLoaded?(): void;
   git?: LeadGit;
   now?: () => number;
+  /** How long an idle Lead waits from the first queued event or report before it is handed the batch. */
+  deliverySettleMs?: number;
   autoCloseIntervalMs?: number;
   leadToolStatus?(tool: string): LeadToolStatus;
   workerToolAvailable?(tool: string): boolean;
@@ -334,6 +338,7 @@ export class LeadService implements LeadServiceHost {
   private ioRetryTimer: ReturnType<typeof setInterval> | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   private replanTimer: ReturnType<typeof setTimeout> | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly ctx: LeadCtx;
   /** Final checks recovery found to be unfinished; claimed once start-up has cleared stale claims. */
   private pendingFinalChecks: string[] = [];
@@ -517,7 +522,8 @@ export class LeadService implements LeadServiceHost {
     if (!this.deps.delivery.busDeliverable(id)) return false;
     const state = this.store.state();
     if (state.lead && id === state.lead.sessionId) {
-      return state.lead.status !== "closed" && !this.ctx.leadHeld && !(state.lead.unavailable && state.lead.unavailable.wokenAt === undefined);
+      if (state.lead.status === "closed" || this.ctx.leadHeld || (state.lead.unavailable && state.lead.unavailable.wokenAt === undefined)) return false;
+      return !this.settling(id);
     }
     const worker = state.workers.find((w) => w.sessionId === id);
     if (!worker) return true;
@@ -531,6 +537,32 @@ export class LeadService implements LeadServiceHost {
     const undecided = this.ctx.failingTurnEnds.get(id)?.length ?? 0;
     if (undecided > 0 && (worker.failedTurns?.count ?? 0) + undecided >= WORKER_FAILED_AFTER) return false;
     return worker.inControl === undefined;
+  }
+
+  /** True while an idle Lead's oldest queued event or report is younger than the settle window, so a burst of worker turn ends becomes one turn. The window runs from the first line, not the latest, so it cannot be extended by a steady trickle; the owner's own lines are never held. */
+  private settling(id: string): boolean {
+    const settleMs = this.deps.deliverySettleMs ?? LEAD_DELIVERY_SETTLE_MS;
+    if (settleMs <= 0) return false;
+    const mine = this.ctx.outbox.lines.filter((l) => l.sessionId === id);
+    const head = mine[0];
+    // A user line anywhere in the queue ends the wait: the line ahead of it goes at once, so the owner's words are not held behind a batch.
+    if (!head || head.sentAt !== undefined || mine.some((l) => l.kind !== "lead-event" && l.kind !== "lead-report")) return false;
+    const remaining = head.queuedAt + settleMs - this.nowMs;
+    if (remaining <= 0) return false;
+    if (!this.settleTimer && !this.disposed && !this.shutdown) {
+      // Unref'd: a pending settle must never keep the bridge alive.
+      this.settleTimer = setTimeout(() => {
+        this.settleTimer = null;
+        if (!this.disposed && !this.shutdown) this.ctx.outbox.drain(id);
+      }, remaining);
+      this.settleTimer.unref?.();
+    }
+    return true;
+  }
+
+  private clearSettleTimer(): void {
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.settleTimer = null;
   }
 
   // -- LeadServiceApi ------------------------------------------------------
@@ -573,7 +605,12 @@ export class LeadService implements LeadServiceHost {
     return this.secrets.get(leadSessionId);
   }
 
-  async tool(caller: { terminalId?: string; secret?: string }, name: unknown, rawArgs: unknown): Promise<LeadToolResult> {
+  async tool(
+    caller: { terminalId?: string; secret?: string },
+    name: unknown,
+    rawArgs: unknown,
+    meta: { callId?: string } = {},
+  ): Promise<LeadToolResult> {
     const started = Date.now();
     const slot = { ms: 0 };
     const toolName = typeof name === "string" ? name : "?";
@@ -591,7 +628,7 @@ export class LeadService implements LeadServiceHost {
         if (!parsed.success) throw new LeadRefusal("INVALID_ARGUMENT", flattenZodError(parsed.error));
         const result = await tool.run(this.ctx, parsed.data);
         // A turn that only read can be retried without repeating anything.
-        if (tool.area !== "read" && tool.name !== "read_proof_output" && this.ctx.leadTurn) this.ctx.leadTurn.changes++;
+        if (!isReadOnlyLeadTool(tool.name) && this.ctx.leadTurn) this.ctx.leadTurn.changes++;
         return { ok: true as const, result: { ...result } };
       });
     } catch (err) {
@@ -600,6 +637,7 @@ export class LeadService implements LeadServiceHost {
     log.info(
       {
         tool: toolName,
+        ...(meta.callId ? { callId: meta.callId } : {}),
         ok: outcome.ok,
         ...(outcome.ok ? {} : { code: outcome.error.code }),
         ms: Date.now() - started,
@@ -770,6 +808,10 @@ export class LeadService implements LeadServiceHost {
     if (!outcome.failed) {
       this.ctx.leadFailures = 0;
       this.ctx.leadHeld = false;
+      // Before the held-question pass, so a message the Lead read and did not file is already a discussion when anything else reads the store.
+      if (turn?.line?.kind === "lead-user") {
+        void fileUnreadAsDiscussion(this.ctx, turn.line.id).catch((err) => this.deps.reportError(err, "lead:fileUnreadAsDiscussion"));
+      }
       this.passHeldQuestions(at, true);
       return;
     }
@@ -1054,6 +1096,7 @@ export class LeadService implements LeadServiceHost {
 
   beginShutdown(): void {
     this.shutdown = true;
+    this.clearSettleTimer();
   }
 
   start(): Promise<void> {
@@ -1414,6 +1457,7 @@ export class LeadService implements LeadServiceHost {
 
   dispose(): void {
     this.disposed = true;
+    this.clearSettleTimer();
     // A killed proof leaves its claim and `proofRun` on disk, which the next
     // start reports as interrupted.
     void this.ctx.proof.children.killAll();

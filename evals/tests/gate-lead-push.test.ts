@@ -180,9 +180,10 @@ describe("gate: lead pushes", () => {
     const drafted = await waitLeadState(env.app, (s) => s.tasks.filter((t: any) => t.state === "draft").length === 2);
     const alphaId = drafted.tasks.find((t: any) => t.title === "Alpha").id as string;
     const betaId = drafted.tasks.find((t: any) => t.title === "Beta").id as string;
-    for (const taskId of [alphaId, betaId]) {
-      expect((await leadRequest(env.app, pid, { kind: "start_task", taskId })).ok).toBe(true);
-    }
+    // Started one at a time: two starts inside the Lead's settle window would reach it as one turn.
+    expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: alphaId })).ok).toBe(true);
+    await waitLeadState(env.app, (s) => s.approvals.some((a: any) => a.command === "bun run migrate:alpha"));
+    expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: betaId })).ok).toBe(true);
 
     // One push per event.
     await waitCount(2);

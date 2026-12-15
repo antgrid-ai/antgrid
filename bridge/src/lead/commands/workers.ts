@@ -115,7 +115,6 @@ export async function sendThroughGate(
       },
       enqueue: (line) => ctx.outbox.queue(line) as { ok: true } | { ok: false; code: "QUEUE_FULL" },
       now: ctx.now,
-      emitEvent: (line, id) => ctx.eventLine(line, [id]),
     },
     { task, workerId, text, auth, approvedLines: ctx.approvedLines, ...opts },
   );
@@ -245,7 +244,7 @@ export async function startWorker(
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts agents.");
   if (!LEAD_WORKER_TOOLS.includes(input.tool) || ctx.deps.workerToolAvailable?.(input.tool) === false) {
-    throw new LeadRefusal("TOOL_NOT_WORKER_CAPABLE", `${input.tool} cannot be started as an agent here. Use one of: ${LEAD_WORKER_TOOLS.join(", ")}.`);
+    throw new LeadRefusal("TOOL_NOT_WORKER_CAPABLE", `${input.tool} cannot be started as an agent here. Use one of: ${LEAD_WORKER_TOOLS.filter((id) => ctx.deps.workerToolAvailable?.(id) !== false).join(", ")}.`);
   }
   const state = ctx.read();
   const task = findTask(state, input.taskId);
@@ -365,6 +364,7 @@ export async function startWorker(
     return {
       workerId: entry.id,
       branch,
+      ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
     };
   } catch (err) {
@@ -446,7 +446,7 @@ export async function sendToWorker(
   const outcome = await sendThroughGate(ctx, task.id, w.sessionId, input.text);
   if (outcome.status === "refused") throw gateRefusal(outcome);
   if (outcome.status === "held_for_approval") return { status: "held_for_approval", approvalId: outcome.approval.id };
-  return { status: "queued" };
+  return { status: "queued", ...(outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}) };
 }
 
 export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string }): Promise<Result> {

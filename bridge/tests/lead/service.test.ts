@@ -642,7 +642,9 @@ describe("lead service: answering what needs the user", () => {
     // Delivered as written, but the hint's own words lift nothing, so it is flagged.
     expect(workerLines(rig, workerId).some((l) => l.text.includes(hint))).toBe(true);
     expect(rig.svc.state().tasks[0]!.safeguards.some((g) => g.kind === "soft_warning" && !g.routine)).toBe(true);
-    expect(leadEvents(rig)).toContain("git reset --hard");
+    // The warning is on the record for the user; it no longer opens a Lead turn.
+    const queued = ctxOf(rig).outbox.lines as unknown as { text: string }[];
+    expect([leadEvents(rig), ...queued.map((l) => l.text)].join("\n")).not.toContain("git reset --hard");
 
     // What the user typed in the chat for this task does lift it.
     await rig.svc.request({ kind: "say", text: hint, targetTaskId: taskId } as never, LOCAL);

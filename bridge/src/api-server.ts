@@ -159,7 +159,7 @@ export interface AgentContext {
   /** `LeadService.tool`. Absent while the lead is off or not built in this
    *  process, which `/lead/tool` answers as unavailable rather than as a
    *  refusal the caller could mistake for a wrong secret. */
-  lead?: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown }) => Promise<LeadToolResult>;
+  lead?: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown; callId?: string }) => Promise<LeadToolResult>;
   /** A lead-made worker (its marker counts). */
   leadOwned?: (sessionId: string) => boolean;
   /** Any row with a lead role (its marker counts). */
@@ -413,12 +413,17 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         let raw: unknown;
         try { raw = await req.json(); } catch { raw = undefined; }
         const body = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+        // Hex and dashes only, so a header cannot put anything else into the log.
+        const rawCallId = req.headers.get("x-antgrid-lead-call") ?? "";
+        const callId = /^[0-9a-f-]{1,64}$/.test(rawCallId) ? rawCallId : undefined;
+        log.debug({ component: "lead", callId, tool: typeof body.name === "string" ? body.name : "?" }, "lead_tool_received");
         try {
           const result = await ctx.lead({
             terminalId: url.searchParams.get("terminalId") ?? undefined,
             secret: body.secret,
             name: body.name,
             args: body.args,
+            ...(callId ? { callId } : {}),
           });
           return json(result);
         } catch (err) {

@@ -109,9 +109,11 @@ export async function describeApproval(
   return ctx.mutate((d) => {
     const a = d.approvals.find((x) => x.id === input.approvalId);
     if (!a) throw new LeadRefusal("UNKNOWN_APPROVAL", `There is no approval ${input.approvalId}.`);
-    if (a.state !== "open" || a.kind === "lead_request") {
-      throw new LeadRefusal("INVALID_ARGUMENT", "Only an open approval raised by an agent or a held message can be described.");
+    if (a.kind === "lead_request") {
+      throw new LeadRefusal("INVALID_ARGUMENT", "Only an approval raised by an agent or a held message can be described.");
     }
+    // The user often answers before the Lead's turn runs; that is not an error worth a reply.
+    if (a.state !== "open") return { described: false, reason: "already_answered" };
     a.question = input.question;
     if (input.touches !== undefined) a.touches = input.touches;
     if (input.blocksText !== undefined) a.blocksText = input.blocksText;
@@ -179,8 +181,12 @@ export async function answerApproval(
     return { taskTitle: task?.title ?? "", kind: a.kind, workerId: a.workerId, taskId: a.taskId, lineText: a.lineText, command: a.command };
   });
 
-  const phrase = input.decision === "deny" ? "denied" : input.decision === "approve_once" ? "approved once" : "approved for this task";
-  ctx.event("approval_answered", { t: decided.taskTitle, command: decided.command, decision: phrase }, [decided.taskId]);
+  // The worker already has the user's answer and the card shows the command, so only an answer
+  // to something the Lead asked for (or a held line it sent) is news that needs its turn.
+  if (decided.kind !== "worker_prompt") {
+    const phrase = input.decision === "deny" ? "denied" : input.decision === "approve_once" ? "approved once" : "approved for this task";
+    ctx.event("approval_answered", { t: decided.taskTitle, command: decided.command, decision: phrase }, [decided.taskId]);
+  }
 
   if (decided.kind === "worker_prompt" && option && before.permission && decided.workerId) {
     ctx.deps.answerPermission(decided.workerId, before.permission.permissionId, option.optionId);
@@ -275,8 +281,6 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
         t.approvedCommands = t.approvedCommands.filter((a) => !(a.once === true && consumed.some((c) => commandsEqual(a.command, c))));
       }
     });
-    const quiet = (r: string) => r === "routine_git" || r === "cd_own_copy";
-    if (!(partReasons ?? [decision.reason]).every(quiet)) ctx.event("approval_auto_answered", { t: task.title, command: shown }, [task.id]);
     return "auto_allowed";
   }
 
@@ -288,7 +292,10 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
     const t = d.tasks.find((x) => x.id === task.id);
     if (t) hist(t, at, "approval_opened", `Agent asked to run: ${approval.command}`.slice(0, 200));
   });
-  ctx.event("worker_prompt_held", { t: task.title, command: approval.command, approvalId: approval.id }, [task.id]);
+  // Only a card with no single exact command needs the Lead's plain-language description.
+  if (approval.commandExact !== true) {
+    ctx.event("worker_prompt_held", { t: task.title, command: approval.command, approvalId: approval.id }, [task.id]);
+  }
   return "held";
 }
 
@@ -297,11 +304,9 @@ export function onWorkerRequestRetracted(ctx: LeadCtx, sessionId: string, permis
   const a = ctx.read().approvals.find((x) => x.state === "open" && x.workerId === sessionId && x.permission?.permissionId === permissionId);
   if (!a) return;
   ctx.promptOptions.delete(a.id);
-  const task = ctx.read().tasks.find((t) => t.id === a.taskId);
   void ctx
     .mutate((d) => withdrawOne(d, a.id, ctx.now()))
     .catch((err) => ctx.deps.reportError(err, "lead:onWorkerRequestRetracted"));
-  if (task) ctx.event("user_answered_directly", { t: task.title, command: a.command }, [task.id]);
 }
 
 // ---------------------------------------------------------------------------

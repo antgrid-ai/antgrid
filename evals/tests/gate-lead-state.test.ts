@@ -125,7 +125,7 @@ describe("gate: lead state block", () => {
     for (const p of user) expect(p).not.toContain("BEGIN STATE");
 
     const finished = prompts.find((p) => p.includes("is done.") && p.includes("----- BEGIN STATE"))!;
-    const head = finished.slice(finished.indexOf("----- BEGIN STATE")).split("\n")[1]!;
+    const head = finished.slice(finished.indexOf("----- BEGIN STATE")).split("\n").find((l) => l.includes("(task "))!;
     expect(head).toContain(`(task ${taskId}) · done`);
   }, 180_000);
 });

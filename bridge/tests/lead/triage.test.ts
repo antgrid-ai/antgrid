@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { notThis as notThisCommand } from "../../src/lead/commands/triage";
+import { fileUnreadAsDiscussion, notThis as notThisCommand } from "../../src/lead/commands/triage";
 import { draftTask, LOCAL, makeRig, openLeadRow, until, working, type Rig } from "./support";
 
 let rig: Rig;
@@ -263,5 +263,100 @@ describe("whose words an agent is told it reads", () => {
     const relay = () => rig.injected.find((l) => l.sessionId === workerId && l.text.includes("The user changed a goal"));
     await until(() => relay() !== undefined, "the relay");
     expect(relay()!.text).not.toContain(OWNER);
+  });
+});
+
+describe("a finished Lead turn files what it left unread as discussion", () => {
+  const confirming = (): Rig => {
+    const r: Rig = makeRig({ inject: (line) => (r.injected.push(line), "awaiting-turn" as never) });
+    return r;
+  };
+  const endTurn = (id: string, error?: unknown) =>
+    rig.svc.onLeadTurnEnding(id, { stopReason: error ? "error" : "end_turn", ...(error ? { error } : {}), at: Date.now() } as never);
+  /** The Lead reads the message, as it would once its delivery opened a turn. */
+  const readByLead = (id: string) => rig.svc.deliveryEdges([], [id]);
+  const settled = () => new Promise((r) => setTimeout(r, 40));
+
+  test("an unfiled chat message becomes a discussion when the turn that read it finishes", async () => {
+    rig = confirming();
+    const id = await openLeadRow(rig);
+    const m = await say("what does the login flow do?");
+    readByLead(id);
+    expect(msg(m).triage).toBeUndefined();
+    endTurn(id);
+    await until(() => msg(m).triage !== undefined, "the filing");
+    expect(msg(m).triage).toMatchObject({ outcome: "discussion", taskIds: [] });
+    expect(msg(m).taskId).toBeNull();
+  });
+
+  test("a message the Lead filed through create_task keeps its reading", async () => {
+    rig = confirming();
+    const id = await openLeadRow(rig);
+    const d = await draftTask(rig, id);
+    readByLead(id);
+    const before = msg(d.msgId).triage;
+    endTurn(id);
+    await settled();
+    expect(msg(d.msgId).triage).toEqual(before);
+    expect(msg(d.msgId).triage?.outcome).toBe("new_ask");
+  });
+
+  test("a failed turn files nothing", async () => {
+    rig = confirming();
+    const id = await openLeadRow(rig);
+    const m = await say("what does the login flow do?");
+    readByLead(id);
+    endTurn(id, { category: "server_error", message: "boom", retryable: true });
+    await settled();
+    expect(msg(m).triage).toBeUndefined();
+  });
+
+  test("a message that is not a plain chat message, or that the user placed, is untouched", async () => {
+    rig = confirming();
+    const { id, taskId } = await working(rig);
+    const placed = await say("and keep it fast", taskId);
+    readByLead(id);
+    endTurn(id);
+    await settled();
+    expect(msg(placed).triage).toBeUndefined();
+
+    const ctx = ctxOf() as unknown as { mutate(fn: (d: any) => void): Promise<void> };
+    const loose = await say("a loose thought");
+    await ctx.mutate((d) => { d.userMessages.find((x: { id: string }) => x.id === loose).via = "answer"; });
+    await fileUnreadAsDiscussion((rig.svc as any).ctx, loose);
+    expect(msg(loose).triage).toBeUndefined();
+  });
+
+  test("filing never overwrites a reading set meanwhile", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const m = await say("keep it fast");
+    await rig.call(id, "triage_message", { userMessageId: m, outcome: "unclear" });
+    await fileUnreadAsDiscussion((rig.svc as any).ctx, m);
+    expect(msg(m).triage?.outcome).toBe("unclear");
+  });
+
+  test("Not this on an unfiled chat message tells the Lead it was read as a discussion", async () => {
+    rig = makeRig();
+    await openLeadRow(rig);
+    const m = await say("maybe we should rethink the header");
+    await rig.svc.request({ kind: "not_this", userMessageId: m } as never, LOCAL);
+    await until(() => rig.injected.some((l) => l.text.includes("Not this")), "the event");
+    const told = rig.injected.find((l) => l.text.includes("Not this"))!;
+    expect(told.text).toContain("discussion");
+    expect(told.text).not.toContain("new_ask");
+  });
+
+  test("get_state lists neither a filed discussion nor a reading the Lead made", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const filed = await say("just thinking aloud");
+    const open = await say("another thought");
+    await fileUnreadAsDiscussion((rig.svc as any).ctx, filed);
+    const r = await rig.call(id, "get_state");
+    expect(r.ok).toBe(true);
+    const ids = ((r as any).result.untriagedMessages as { id: string }[]).map((x) => x.id);
+    expect(ids).toContain(open);
+    expect(ids).not.toContain(filed);
   });
 });

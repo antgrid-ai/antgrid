@@ -102,3 +102,80 @@ describe("lead mcp profile", () => {
     expect(await serverName(undefined)).toBe("antgrid");
   }, 30_000);
 });
+
+describe("lead mcp limits and failures", () => {
+  const sentence = (description: string) => description.slice(description.indexOf(" Limits: "));
+
+  test("every tool with a short string or a counted list ends its description with a Limits sentence", async () => {
+    const { tools } = await (await handlers(ENV, fetch)).list();
+    const byName = (n: string) => tools.find((t: { name: string }) => t.name === n).description as string;
+    expect(sentence(byName("describe_approval"))).toBe(" Limits: question at most 120 characters; touches at most 80 characters; blocksText at most 60 characters.");
+    expect(byName("mark_goal_done")).toContain("summary at most 60 characters");
+    expect(byName("start_worker")).toContain("goalIds at most 10 items");
+    expect(byName("create_task")).toMatch(/goals\[\]\.\w+ at most \d+ characters/);
+    for (const t of tools) {
+      expect(t.description.split(" Limits: ").length).toBeLessThanOrEqual(2);
+      expect(t.description.endsWith(".")).toBe(true);
+    }
+  });
+
+  test("a tool with only id fields gets no Limits sentence", async () => {
+    const { tools } = await (await handlers(ENV, fetch)).list();
+    for (const name of ["stop_worker", "get_state"]) {
+      expect(tools.find((t: { name: string }) => t.name === name).description).not.toContain("Limits:");
+    }
+  });
+
+  test("a read-only call that fails in transit is repeated once with the same call id", async () => {
+    const seen: Array<Record<string, string>> = [];
+    let n = 0;
+    const fake = (async (_url: string, init: RequestInit) => {
+      seen.push(init.headers as Record<string, string>);
+      if (++n === 1) throw Object.assign(new TypeError("fetch failed"), { code: "ECONNRESET" });
+      return Response.json({ ok: true, result: { n } });
+    }) as unknown as typeof fetch;
+    for (const name of ["get_state", "read_agent_history"]) {
+      seen.length = 0;
+      n = 0;
+      const r = await postLeadTool(ENV, name, {}, fake);
+      expect(r).toEqual({ ok: true, result: { n: 2 } });
+      expect(seen).toHaveLength(2);
+      expect(seen[0]!["x-antgrid-lead-call"]).toMatch(/^[0-9a-f-]{36}$/);
+      expect(seen[1]!["x-antgrid-lead-call"]).toBe(seen[0]!["x-antgrid-lead-call"]);
+    }
+  });
+
+  test("a mutating call is never repeated and tells the Lead to call get_state", async () => {
+    let calls = 0;
+    const fake = (async () => {
+      calls++;
+      throw Object.assign(new TypeError("fetch failed"), { code: "ECONNRESET" });
+    }) as unknown as typeof fetch;
+    const r = await postLeadTool(ENV, "create_task", {}, fake);
+    expect(calls).toBe(1);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.message).toBe("Antgrid did not answer, so this may or may not have happened. Call get_state before trying again.");
+    expect(r.error.detail).toMatchObject({ stage: "connect", cause: "TypeError ECONNRESET" });
+    expect(String(r.error.detail?.callId)).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
+  test("a reply that is not JSON reports the response stage with its status", async () => {
+    const fake = (async () => new Response("<html>", { status: 502 })) as unknown as typeof fetch;
+    const r = await postLeadTool(ENV, "create_task", {}, fake);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.detail).toMatchObject({ stage: "response", status: 502 });
+  });
+
+  test("an ok:false answer is never repeated, even for a read tool", async () => {
+    let calls = 0;
+    const fake = (async () => {
+      calls++;
+      return Response.json({ ok: false, error: { code: "TASK_FULL", message: "full" } }, { status: 409 });
+    }) as unknown as typeof fetch;
+    const r = await postLeadTool(ENV, "get_state", {}, fake);
+    expect(calls).toBe(1);
+    expect(r.ok).toBe(false);
+  });
+});

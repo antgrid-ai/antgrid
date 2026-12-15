@@ -424,10 +424,8 @@ export type LeadEventName =
   | "task_queued"
   | "slot_freed"
   | "approval_answered"
-  | "approval_auto_answered"
   | "worker_prompt_held"
   | "hard_line_held"
-  | "soft_warning_sent"
   | "stall_1"
   | "stall_2"
   | "runaway_held"
@@ -448,7 +446,6 @@ export type LeadEventName =
   | "user_changed_task"
   | "lead_paused"
   | "lead_resumed"
-  | "user_answered_directly"
   | "restarted"
   | "proof_interrupted"
   | "base_moved"
@@ -533,13 +530,10 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   task_queued: (a) => `Task "${t(a)}" is queued: ${oneLine(a.reason, 200)}.`,
   slot_freed: (a) => `Task "${t(a)}" may start now.`,
   approval_answered: (a) => `The user ${oneLine(a.decision, 40)} "${cmd(a)}" for task "${t(a)}".`,
-  approval_auto_answered: (a) => `Antgrid allowed "${cmd(a)}" for task "${t(a)}" because the user allowed it.`,
   worker_prompt_held: (a) =>
-    `An agent on task "${t(a)}" asked to run "${cmd(a)}", which the user has not allowed. Antgrid is asking the user (approval ${oneLine(a.approvalId, 64)}). Call describe_approval to word the question.`,
+    `An agent on task "${t(a)}" asked for "${cmd(a)}", which is not one exact command. Antgrid is asking the user (approval ${oneLine(a.approvalId, 64)}). Call describe_approval with one plain sentence of at most 120 characters saying what it would do. Do not write to the user about it.`,
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
-  soft_warning_sent: (a) =>
-    `Your message to the agent on task "${t(a)}" was sent. Antgrid saved a copy first because it contains "${oneLine(a.matched, 200)}".`,
   stall_1: (a) =>
     `Task "${t(a)}" made no progress over the last 3 agent turns. Before you send to or start any agent, call change_course with the lever you pull: give the agent what it is missing from the user's words or decisions, ask for one goal or a smaller part first, hand the work to a fresh agent or another kind of agent, or ask the user. Do not tell the agent how to build it.`,
   stall_2: (a) =>
@@ -583,8 +577,6 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   user_changed_task: (a) => `The user ${oneLine(a.verb, 20)} task "${t(a)}".`,
   lead_paused: () => "The user paused all work. Do not start agents or send messages until resumed.",
   lead_resumed: () => "The user resumed work.",
-  user_answered_directly: (a) =>
-    `The user answered the agent's request to run "${cmd(a)}" on task "${t(a)}" in its own session.`,
   restarted: (a) =>
     `Antgrid restarted. Resumed: ${listOrNone(a.resumed)}. Withdrawn approvals: ${listOrNone(a.withdrawn)}; ask again if still needed. Interrupted: ${listOrNone(a.interrupted)}.`,
   proof_interrupted: (a) => `The proof run for goal "${g(a)}" was cut off by a restart. Call run_proof again.`,
@@ -753,6 +745,8 @@ export interface LeadStateView {
   projectDecisions: { text: string; when: string }[];
   projectDecisionsMore: number;
   projectBacklog?: { running: number; upNext: number; suggestions: number; keepGoing: boolean };
+  /** How the user lets agents run shell commands; it decides whether a held prompt is likely. */
+  workerMode?: "ask" | "auto" | "full";
   tasks: LeadStateTaskView[];
   omitted: number;
 }
@@ -846,6 +840,7 @@ export function renderLeadStateBlock(v: LeadStateView): string {
       `Backlog: ${b.running} running, ${b.upNext} up next, ${b.suggestions} suggested by you, keep going ${b.keepGoing ? "on" : "off"}`,
     );
   }
+  if (v.workerMode) project.push(`Agent mode: ${v.workerMode}`);
   const parts: string[] = [];
   if (project.length > 0) parts.push(project.join("\n"));
   for (const task of v.tasks) parts.push(stateTaskSection(task));

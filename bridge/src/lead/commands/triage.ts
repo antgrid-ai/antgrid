@@ -196,6 +196,23 @@ export async function triageMessage(
   return { triage: i.outcome, forwarded };
 }
 
+const isUnreadChat = (m: UserMessage): boolean =>
+  m.via === "chat" && m.trimmed !== true && m.triage === undefined && m.taskId === null && (m.binding ?? null) === null;
+
+/** Files a chat message the Lead's finished turn read and left unfiled as a discussion, which is how the app already draws it. The Lead's own filing tools set a reading first, so this only fills the gap and never overwrites one. */
+export async function fileUnreadAsDiscussion(ctx: LeadCtx, messageId: string): Promise<void> {
+  const unread = (d: LeadStoreState): UserMessage | undefined => {
+    const m = d.userMessages.find((x) => x.id === messageId);
+    return m && isUnreadChat(m) ? m : undefined;
+  };
+  // Checked before the lock too, so the common case of an already-filed message writes nothing.
+  if (!unread(ctx.read())) return;
+  await ctx.mutate((d) => {
+    const m = unread(d);
+    if (m) setTriage(d, m, "discussion", [], undefined, ctx.now());
+  });
+}
+
 /** The owner's correction of a reading. The Lead is told and reads the message again. */
 export async function notThis(ctx: LeadCtx, actor: Actor, a: { userMessageId: string }): Promise<Result> {
   requireUser(actor, "correct a reading");
@@ -204,7 +221,7 @@ export async function notThis(ctx: LeadCtx, actor: Actor, a: { userMessageId: st
     const m = messageById(d, a.userMessageId);
     if (!isOwnerChat(m)) throw new LeadRefusal("INVALID_ARGUMENT", "Only a chat message can be corrected this way.");
     const at = ctx.now();
-    const reading = m.triage?.outcome ?? "new_ask";
+    const reading = m.triage?.outcome ?? "discussion";
     const passed = m.triage?.forwardedAt !== undefined ? 1 : 0;
     m.triage = { outcome: m.triage?.outcome ?? "unclear", taskIds: m.triage?.taskIds ?? [], at: m.triage?.at ?? at, ...(m.triage?.forwardedAt !== undefined ? { forwardedAt: m.triage.forwardedAt } : {}), notThisAt: at };
     let title = "";

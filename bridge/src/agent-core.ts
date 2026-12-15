@@ -5491,11 +5491,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     sessionBus: sessionBusApi,
     ...(lead
       ? {
-          lead: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown }) =>
+          lead: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown; callId?: string }) =>
             lead.tool(
               { terminalId: call.terminalId, secret: typeof call.secret === "string" ? call.secret : undefined },
               call.name,
               call.args,
+              call.callId ? { callId: call.callId } : undefined,
             ),
         }
       : {}),

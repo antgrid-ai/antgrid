@@ -118,6 +118,8 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
     answerPermission: () => {}, answerQuestion: () => {},
     reportError: (err) => errors.push(err),
     leadToolStatus: () => "ok",
+    // Delivery settling has its own tests; everywhere else a queued line is handed over at once.
+    deliverySettleMs: 0,
     ...over,
   });
   Object.assign(rig, {
@@ -204,6 +206,8 @@ export function restartedService(r: Rig, over: Partial<LeadServiceDeps> = {}, tr
     onStoreLoaded: () => { out.order.push("loaded"); },
     reportError: (err) => out.errors.push(err),
     leadToolStatus: () => "ok",
+    // Delivery settling has its own tests; everywhere else a queued line is handed over at once.
+    deliverySettleMs: 0,
     ...over,
   });
   track.push(out.svc);

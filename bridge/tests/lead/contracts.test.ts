@@ -23,6 +23,7 @@ import {
   uncite,
   type UserMessage,
   isLeadRow,
+  isReadOnlyLeadTool,
   LEAD_ERRORS,
   LEAD_TOOL_SPECS,
   LEAD_WORKER_TOOLS,
@@ -434,4 +435,27 @@ test("the user's merge and worker-mode actions parse, and a mode outside the thr
   expect(LeadActionSchema.safeParse({ kind: "merge_done_task", taskId: "t" }).success).toBe(true);
   expect(LeadActionSchema.safeParse({ kind: "set_worker_mode", mode: "full" }).success).toBe(true);
   expect(LeadActionSchema.safeParse({ kind: "set_worker_mode", mode: "yolo" }).success).toBe(false);
+});
+
+test("start_worker's schema carries the worker tool ids as an enum and its description names them", () => {
+  const schema = z.toJSONSchema(toolInput("start_worker")) as unknown as { properties: { tool: { enum?: string[] } } };
+  expect(schema.properties.tool.enum).toEqual([...leadWorkerTools()]);
+  const spec = LEAD_TOOL_SPECS.find((t) => t.name === "start_worker")!;
+  for (const id of LEAD_WORKER_TOOLS) expect(spec.description).toContain(id);
+  const base = { taskId: "t1", goalIds: ["g1"], name: "Fixer", instruction: "Fix it." };
+  expect(toolInput("start_worker").safeParse({ ...base, tool: "claude" }).success).toBe(false);
+  expect(toolInput("start_worker").safeParse({ ...base, tool: LEAD_WORKER_TOOLS[0] }).success).toBe(true);
+});
+
+test("isReadOnlyLeadTool is true for exactly the six read tools", () => {
+  const readOnly = LEAD_TOOL_SPECS.filter((s) => isReadOnlyLeadTool(s.name)).map((s) => s.name);
+  expect(readOnly).toEqual(["get_state", "read_file", "list_files", "search", "read_agent_history", "read_proof_output"]);
+  expect(isReadOnlyLeadTool("nope")).toBe(false);
+});
+
+test("the triage_message and describe_approval descriptions state when to use them", () => {
+  const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
+  expect(text("triage_message")).toContain("Use only for a follow-up to a task");
+  expect(text("triage_message")).toContain("recorded as discussion when your turn ends");
+  expect(text("describe_approval")).toContain("Only for an approval Antgrid asked you to describe.");
 });

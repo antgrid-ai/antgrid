@@ -93,7 +93,8 @@ test("decisions, backlog, readings, asking and research sections are present", (
   expect(text).toContain("record_decision");
   expect(text).toContain("When the user answers an agent's question with a choice, call record_decision citing that answer's message id.");
   expect(text).toContain("offer it as a plan card");
-  expect(text).toContain("Every chat message from the user needs one reading. Call triage_message");
+  expect(text).toContain("Discussion is the default reading of a chat message");
+  expect(text).toContain("Call triage_message only for a follow-up to a task");
   expect(text).toContain("You get one round.");
   expect(text).toContain("You may start research without asking: call create_task with research true.");
   expect(text).toContain("Only items the user confirmed can run;");
@@ -166,4 +167,21 @@ test("a done task is merged through its own task and agent, and a goal reaches t
   expect(text).toContain("never create a new task or start an agent for it");
   expect(text).toContain("give the goal to one with send_to_worker and goalIds");
   expect(text).toContain("call integrate at once without messaging the agent");
+});
+
+test("events and reports may end a turn with no text, the user's own messages never", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("end your turn without writing anything. Always reply to the user's own messages.");
+});
+
+test("a done goal is never reported as waiting on its proof", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("Once a goal is done its proof is finished: never tell the user you are waiting on it");
+});
+
+test("worker tool ids and describe_approval are left to the tool schemas and Antgrid's ask", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("Pick the agent's tool from the ids in start_worker's schema");
+  expect(text).toContain("Call describe_approval only when Antgrid asks you to describe an approval.");
+  expect(text).not.toContain("Every chat message from the user needs one reading");
 });
