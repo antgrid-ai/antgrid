@@ -234,7 +234,7 @@ class _LeadBacklogChangesCardState
       expand: phone,
       onPressed: _busy
           ? null
-          : () => unawaited(_run((a) => a.startTask(taskId))),
+          : () => unawaited(_run((a) => a.startTask(taskId, digest: item.digest))),
     );
     final notNow = CarbonButton(
       label: kLeadNotNow,

@@ -6,10 +6,14 @@ import type { LeadStoreState, LeadTask } from "./contracts";
 
 const byOrder = (a: LeadTask, b: LeadTask): number => a.order - b.order;
 
-/** A draft the owner can see in the backlog: confirmed, or a suggestion the
- *  Lead made and the owner has not answered. */
-function isOpenItem(t: LeadTask): boolean {
-  return t.state === "draft" && t.closedAt === undefined && t.backlog !== undefined && (t.backlog.confirmed !== undefined || t.backlog.suggested !== undefined);
+/** A draft that sits in the backlog rather than the card list: confirmed, a
+ *  suggestion the owner has not answered, or an item the Lead or an agent added
+ *  that the owner has not confirmed yet. The wire uses this same test, so the
+ *  positions it sends are the ranks the move commands read. */
+export function isOpenItem(t: LeadTask): boolean {
+  const b = t.backlog;
+  if (t.state !== "draft" || t.closedAt !== undefined || !b) return false;
+  return b.confirmed !== undefined || b.suggested !== undefined || b.source !== "user";
 }
 
 const isSuggestion = (t: LeadTask): boolean => t.backlog?.suggested !== undefined && t.backlog.confirmed === undefined;

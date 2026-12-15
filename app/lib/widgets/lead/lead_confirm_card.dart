@@ -361,7 +361,12 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
                     onPressed: _busy || _needsBase(draft)
                         ? null
                         : () => unawaited(
-                            _run((a) => a.startTask(widget.task.id)),
+                            _run(
+                              (a) => a.startTask(
+                                widget.task.id,
+                                digest: widget.task.digest,
+                              ),
+                            ),
                           ),
                   ),
                 ],
@@ -501,7 +506,12 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
                 onPressed: _busy || _needsBase(draft)
                     ? null
                     : () => unawaited(
-                        _run((a) => a.startTask(widget.task.id)),
+                        _run(
+                          (a) => a.startTask(
+                            widget.task.id,
+                            digest: widget.task.digest,
+                          ),
+                        ),
                       ),
               ),
             ],

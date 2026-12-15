@@ -340,7 +340,7 @@ void main() {
       await a.makeTaskFrom('m1');
       await a.confirmPlan('p1', null);
       await a.confirmPlan('p1', [
-        (questionId: 'q1', optionId: 'a', text: null),
+        (questionId: 'q1', optionId: 'a', text: null, needsYouId: 'ny1'),
       ]);
       await a.getPlan('p1');
       await a.backlogMove('t1', 2);
@@ -369,7 +369,7 @@ void main() {
         'kind': 'confirm_plan',
         'planId': 'p1',
         'answers': [
-          {'questionId': 'q1', 'optionId': 'a'},
+          {'questionId': 'q1', 'needsYouId': 'ny1', 'optionId': 'a'},
         ],
       },
       {'kind': 'get_plan', 'planId': 'p1'},

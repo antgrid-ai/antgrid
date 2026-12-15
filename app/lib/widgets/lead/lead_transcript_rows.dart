@@ -192,7 +192,10 @@ class _NextUpLine extends ConsumerWidget {
             label: leadStartItem(item.title),
             button: true,
             onPressed: () => unawaited(
-              LeadActions.of(context, ref).startTask(itemId),
+              LeadActions.of(context, ref).startTask(
+                itemId,
+                digest: item!.digest,
+              ),
             ),
           ),
         ],

@@ -23,13 +23,14 @@ Future<LeadTaskModel> _pump(
   List<Map<String, Object?>>? decisions,
   List<Map<String, Object?>>? landings,
   Map<String, Object?>? base,
+  String? digest,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = phone
       ? const Size(390, 844)
       : const Size(1280, 800);
   addTearDown(tester.view.reset);
-  final json = leadDraftJson(withBase: withBase);
+  final json = leadDraftJson(withBase: withBase, digest: digest);
   if (reportOnly) {
     json['goals'] = [
       {
@@ -114,6 +115,20 @@ void main() {
     await tester.tap(_button('Start'));
     await tester.pump();
     expect(sent.single, {'kind': 'start_task', 'taskId': 'd1'});
+  });
+
+  testWidgets('Start sends the fingerprint of the draft it showed', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, sent: sent, digest: 'dg1');
+    await tester.tap(_button('Start'));
+    await tester.pump();
+    expect(sent.single, {
+      'kind': 'start_task',
+      'taskId': 'd1',
+      'digest': 'dg1',
+    });
   });
 
   testWidgets('rename edits the title through edit_draft', (tester) async {

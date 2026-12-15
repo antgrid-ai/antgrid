@@ -385,7 +385,14 @@ void main() {
   });
 
   test('LeadDraftWire keys are all read by LeadTaskDetailModel.fromJson', () {
-    _expectRead(_tsKeys('LeadDraftWire'), 'LeadTaskDetailModel');
+    // The draft's digest belongs to the task summary that sends Start, so
+    // LeadTaskModel reads it from the same object.
+    _expectRead(
+      _tsKeys('LeadDraftWire'),
+      'LeadTaskDetailModel',
+      except: {'digest'},
+    );
+    expect(_dartBody('LeadTaskModel'), contains("json['digest']"));
   });
 
   test(

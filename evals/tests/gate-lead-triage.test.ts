@@ -201,7 +201,7 @@ describe("lead: triage", () => {
       kind: "answer_needs_you", needsYouId: card.id, choice: "answer", answers: [{ questionId: "q1", optionId: "a" }],
     })).ok).toBe(true);
     const told = await waitSink<string>(r.sink, "lead-prompts.log", (t) => t.includes("· answer to your question 1"), 30_000);
-    expect(told).toMatch(/· answer to your question 1\]\nThe button/);
+    expect(told).toMatch(/· answer to your question 1 on card [0-9a-f-]{36} · asked "Which thing do you mean\?"\]\nThe button/);
     expect(r.env.relay.pushDeliveries()).toHaveLength(1);
   }, 120_000);
 

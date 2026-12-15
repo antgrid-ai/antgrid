@@ -1,4 +1,5 @@
-import { firstUnfinishedDep, itemReady, keepGoingWaits, positionOf, readyItems } from "./backlog-order";
+import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, positionOf, readyItems } from "./backlog-order";
+import { draftDigest } from "./draft-digest";
 import {
   DECISION_WIRE_ENDED_MAX,
   LEAD_ANSWERS_WIRE_WINDOW_MS,
@@ -132,7 +133,9 @@ function startedTaskWire(
     ...(task.base?.landingId ? { landingId: task.base.landingId } : {}),
     ...(task.publishes ? { publishes: task.publishes } : {}),
     ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
-    questionWithLead: held ? { id: held.id, since: held.since } : null,
+    questionWithLead: held
+      ? { id: held.id, since: held.since, ...(held.workerId ? { workerId: held.workerId } : {}), ...(held.goalId ? { goalId: held.goalId } : {}) }
+      : null,
     needsYouIds,
     safeguardCount: task.safeguards.length,
     routineCount: task.safeguards.filter((s) => s.routine).length,
@@ -281,7 +284,7 @@ function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[])
   const { history: _h, historyDropped: _d, stall: _s, integration: _i, backlog, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
   const meta = backlog ? (({ changes: _c, pending: _p, ...kept }) => kept)(backlog) : undefined;
-  return { ...rest, ...(meta ? { backlog: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds };
+  return { ...rest, ...(meta ? { backlog: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
 }
 
 function approvalWire(a: LeadApproval): LeadApprovalWire {
@@ -403,13 +406,6 @@ function leadAnswersWire(state: LeadStoreState, open: ReadonlySet<string>, now: 
   return out;
 }
 
-/** A draft that sits in the compact backlog list instead of the card list. */
-function isBacklogItem(t: LeadTask): boolean {
-  const b = t.backlog;
-  if (t.state !== "draft" || t.closedAt !== undefined || !b) return false;
-  return b.confirmed !== undefined || b.suggested !== undefined || b.source !== "user";
-}
-
 function itemWire(t: LeadTask, state: LeadStoreState, titles: ReadonlyMap<string, string>): ItemWire {
   const b = t.backlog!;
   const suggested = b.suggested !== undefined && b.confirmed === undefined;
@@ -433,13 +429,14 @@ function itemWire(t: LeadTask, state: LeadStoreState, titles: ReadonlyMap<string
     ready: itemReady(state, t),
     ...(b.orderNote ? { orderNote: b.orderNote } : {}),
     ...(t.firstMessageId ? { firstMessageId: t.firstMessageId } : {}),
+    digest: draftDigest(t),
   };
 }
 
 function backlogWire(state: LeadStoreState, leadUp: boolean): BacklogWire {
   const b = state.backlog;
   const titles = new Map(state.tasks.map((t) => [t.id, t.title]));
-  const itemTasks = state.tasks.filter(isBacklogItem).sort((a, b2) => a.order - b2.order);
+  const itemTasks = state.tasks.filter(isOpenItem).sort((a, b2) => a.order - b2.order);
   const items = itemTasks.map((t) => itemWire(t, state, titles));
   items.sort((a, b2) => {
     if (a.suggested !== b2.suggested) return a.suggested ? 1 : -1;
@@ -588,7 +585,7 @@ export function buildLeadStateWire(input: {
   const visible = state.tasks.filter((t) => !isClosed(t)).sort((a, b) => a.order - b.order);
   const visibleIds = new Set(visible.map((t) => t.id));
   // Confirmed drafts and suggestions live in backlog.items; only drafts still awaiting a confirm card stay here.
-  const cards = visible.filter((t) => !isBacklogItem(t));
+  const cards = visible.filter((t) => !isOpenItem(t));
   const tasks = cards.map((t) => {
     const ids = idsByTask.get(t.id) ?? [];
     return t.state === "draft" ? draftWire(t, state, ids) : fitTaskWire(startedTaskWire(t, state, ids, heldByTask.get(t.id)));

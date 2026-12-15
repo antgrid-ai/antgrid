@@ -197,7 +197,7 @@ void main() {
     expect(confirm['kind'], LeadActionKind.confirmPlan);
     expect(confirm['planId'], 'p1');
     expect(confirm['answers'], [
-      {'questionId': 'q1', 'optionId': 'a'},
+      {'questionId': 'q1', 'needsYouId': 'ny9', 'optionId': 'a'},
     ]);
     semantics.dispose();
   });
@@ -223,7 +223,46 @@ void main() {
     await tester.pump();
 
     expect(rig.sent.last['answers'], [
-      {'questionId': 'q1', 'optionId': 'b'},
+      {'questionId': 'q1', 'needsYouId': 'ny9', 'optionId': 'b'},
+    ]);
+  });
+
+  testWidgets('two question rows keep their own picks and answers', (
+    tester,
+  ) async {
+    final rig = await _pump(
+      tester,
+      header: leadPlanHeaderJson(
+        'p1',
+        sourceLabel: 'Chat',
+        questionIds: const ['ny8', 'ny9'],
+      ),
+      needsYou: [
+        leadNeedsYouJson(
+          id: 'ny8',
+          kind: 'lead_question',
+          taskId: null,
+          ask: leadAskJson(itemIndex: 0),
+        ),
+        leadNeedsYouJson(
+          id: 'ny9',
+          kind: 'lead_question',
+          taskId: null,
+          ask: leadAskJson(itemIndex: 1),
+        ),
+      ],
+    );
+    await _load(tester, rig);
+
+    // Only the second row's "main" is picked.
+    await tester.tap(find.text('main').last);
+    await tester.pump();
+    await tester.tap(find.text('OK, start First item'));
+    await tester.pump();
+
+    expect(rig.sent.last['answers'], [
+      {'questionId': 'q1', 'needsYouId': 'ny8', 'optionId': 'a'},
+      {'questionId': 'q1', 'needsYouId': 'ny9', 'optionId': 'b'},
     ]);
   });
 

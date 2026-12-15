@@ -42,7 +42,7 @@ describe("ask_user", () => {
     const m = await say("fix the login");
     const r = await rig.call(id, "ask_user", ask([m]));
     expect(r.ok).toBe(true);
-    if (r.ok) expect((r.result as { questionIds: string[] }).questionIds).toEqual(["q1"]);
+    if (r.ok) expect(r.result).toEqual({ needsYouId: rows()[0]!.id });
     const row = rows()[0]!;
     expect(row.ask!.questions[0]!.options.map((o) => o.id)).toEqual(["a", "b"]);
     expect(rig.svc.state().userMessages.find((x) => x.id === m)!.triage?.outcome).toBe("unclear");
@@ -103,6 +103,9 @@ describe("answering a lead question", () => {
     }
     expect(answers[0]!.answerTo).toMatchObject({ needsYouId: row.id, question: "Which login do you mean?" });
     await until(() => rig.injected.some((l) => l.text.includes("answer to your question 2")), "the answers");
+    const first = rig.injected.find((l) => l.text.includes("answer to your question 1"))!;
+    expect(first.text).toContain(`on card ${row.id}`);
+    expect(first.text).toContain('asked "Which login do you mean?"');
     await expect(
       answerLeadQuestion(ctxOf(), "user", { needsYouId: row.id, answers: [{ questionId: "q1", optionId: "a" }, { questionId: "q2", optionId: "a" }] }),
     ).rejects.toMatchObject({ code: "ALREADY_ANSWERED" });

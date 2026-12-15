@@ -634,6 +634,22 @@ void main() {
     expect(s.leadAnswers.single.agentQuestion, contains('toggle'));
   });
 
+  test('a draft and a backlog item carry the fingerprint the owner saw', () {
+    expect(
+      LeadTaskModel.fromJson(leadDraftJson(digest: 'dg'))!.digest,
+      'dg',
+    );
+    expect(LeadTaskModel.fromJson(leadDraftJson())!.digest, isNull);
+    final item = LeadBacklogItemModel.fromJson(
+      leadBacklogItemJson('b1', digest: 'dg2'),
+    )!;
+    expect(item.digest, 'dg2');
+    expect(
+      LeadBacklogItemModel.fromJson(leadBacklogItemJson('b2'))!.digest,
+      isNull,
+    );
+  });
+
   test('the backlog block parses compact items, plan headers and change sets', () {
     final s = leadStateFixture(
       tasks: [leadTaskJson('t1')],
@@ -786,6 +802,20 @@ void main() {
     expect(t.afterTaskIds, ['t2', 't3']);
     expect(t.questionWithLead!.id, 'ny1');
     expect(t.questionWithLead!.since, 12);
+    expect(t.questionWithLead!.workerId, isNull);
+    final held = LeadTaskModel.fromJson(
+      leadTaskJson(
+        't7',
+        questionWithLead: {
+          'id': 'ny1',
+          'since': 12,
+          'workerId': 'w2',
+          'goalId': 'g4',
+        },
+      ),
+    )!;
+    expect(held.questionWithLead!.workerId, 'w2');
+    expect(held.questionWithLead!.goalId, 'g4');
     expect(t.research, isTrue);
     expect(t.landingId, 'ln1');
     expect(t.publishes, 'ln2');

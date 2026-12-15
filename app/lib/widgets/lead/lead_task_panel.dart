@@ -19,6 +19,7 @@ import '../carbon_confirm.dart';
 import 'lead_approval_card.dart';
 import 'lead_decision_list.dart';
 import 'lead_glyph.dart';
+import 'lead_panel_focus.dart';
 import 'lead_selectable.dart';
 import 'lead_task_ledger.dart';
 
@@ -74,7 +75,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   );
   final FocusNode _renameFocus = FocusNode();
   bool _renameHadFocus = false;
-  FocusNode? _returnFocus;
+  late final LeadPanelFocusHandoff _handoff = LeadPanelFocusHandoff(
+    _panelFocus,
+  );
 
   @override
   void initState() {
@@ -83,10 +86,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     if (widget.sheet) return;
     // A keyboard user opened this from a card or chip in the other pane, so
     // focus moves in, and goes back to where it came from on close.
-    _returnFocus = FocusManager.instance.primaryFocus;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _panelFocus.requestFocus();
-    });
+    _handoff.enter(isMounted: () => mounted);
   }
 
   void _onRenameFocus() {
@@ -104,12 +104,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
 
   @override
   void dispose() {
-    final back = _returnFocus;
-    if (back != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (back.context != null && back.canRequestFocus) back.requestFocus();
-      });
-    }
+    _handoff.leave();
     _renameFocus.removeListener(_onRenameFocus);
     _renameFocus.dispose();
     _panelFocus.dispose();
@@ -324,7 +319,12 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             );
           }
           final held = task.questionWithLead;
-          if (held != null) {
+          // The held question is the task's newest; only the goal whose agent
+          // asked it is waiting on the lead.
+          if (held != null &&
+              ((held.goalId != null && held.goalId == g.id) ||
+                  (held.workerId != null &&
+                      worker?.sessionId == held.workerId))) {
             return Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: CarbonSpacing.spacing04,

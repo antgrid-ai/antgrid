@@ -355,6 +355,8 @@ export function eventLinesOf(rendered: string): string[] | null {
   return rendered.slice(start + open.length + 1, end).split("\n");
 }
 
+const ANSWER_QUESTION_CHARS = 120;
+
 export function renderLeadUser(a: {
   messageId: string;
   text: string;
@@ -362,6 +364,10 @@ export function renderLeadUser(a: {
   clause?: "added" | "hint" | "answer";
   /** Which of the Lead's numbered questions an `answer` clause answers. */
   questionNo?: number;
+  /** The card the answer belongs to; several cards can be open at once, each with a question 1. */
+  cardId?: string;
+  /** The question as the Lead asked it, so a bare option label is never ambiguous. */
+  question?: string;
 }): string {
   // Not fenced: this is the user's own text in the user's own chat. The prefix
   // line guarantees the first character is "[", so no user text can reach the
@@ -373,7 +379,17 @@ export function renderLeadUser(a: {
     if (a.clause === "added") prefix += " · added to the task";
     else if (a.clause === "hint") prefix += " · hint, sent to the agent";
   }
-  if (a.clause === "answer") prefix += ` · answer to your question ${a.questionNo ?? 1}`;
+  if (a.clause === "answer") {
+    prefix += ` · answer to your question ${a.questionNo ?? 1}`;
+    if (a.cardId && /^[0-9a-zA-Z-]{1,64}$/.test(a.cardId)) prefix += ` on card ${a.cardId}`;
+    // The prefix pattern ends at the first "]" or newline, so neither may appear
+    // in the quoted text. Unlike the user's text below, this line gets no other
+    // cleaning, so control characters and line separators go too, and the cap
+    // counts code points so it never splits a surrogate pair.
+    const cleaned = (a.question ?? "").replace(/[\x00-\x1f\x7f\u0085\u2028\u2029\[\]"]+/g, " ").replace(/\s+/g, " ").trim();
+    const asked = Array.from(cleaned).slice(0, ANSWER_QUESTION_CHARS).join("").trim();
+    if (asked) prefix += ` · asked "${asked}"`;
+  }
   prefix += "]\n";
   const text = neutralizeFenced(a.text);
   if (prefix.length + text.length <= MAX_DELIVERY_CHARS) return prefix + text;

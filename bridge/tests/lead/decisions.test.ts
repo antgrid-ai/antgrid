@@ -90,8 +90,9 @@ test("a task holds twelve live decisions and the thirteenth is refused", async (
 test("a new decision can replace one, undo brings the old one back, drop does not", async () => {
   const { id, taskId, msg } = await started();
   const first = (await record(id, { taskId, text: "Storage is postgres", quote: "Use postgres for storage", userMessageId: msg })) as unknown as { result: { decisionId: string } };
+  const later = await say("Actually keep the old API. Keep the old API.");
   const second = (await record(id, {
-    taskId, text: "Keep the old API", quote: "Keep the old API", userMessageId: msg, supersedes: first.result.decisionId,
+    taskId, text: "Keep the old API", quote: "Keep the old API", userMessageId: later, supersedes: first.result.decisionId,
   })) as unknown as { result: { decisionId: string; replaced: string } };
   expect(second.result.replaced).toBe(first.result.decisionId);
   expect(decisions().find((d) => d.id === first.result.decisionId)).toMatchObject({
@@ -105,13 +106,28 @@ test("a new decision can replace one, undo brings the old one back, drop does no
   await until_(() => rig.injected.some((l) => l.text.includes("took back") || l.text.includes("undid")), "the event");
 
   const third = (await record(id, {
-    taskId, text: "Keep the old API", quote: "Keep the old API", userMessageId: msg, supersedes: first.result.decisionId,
+    taskId, text: "Keep the old API", quote: "Keep the old API", userMessageId: later, supersedes: first.result.decisionId,
   })) as unknown as { result: { decisionId: string } };
-  const dropped = await rig.call(id, "drop_decision", { decisionId: third.result.decisionId, quote: "Keep the old API", userMessageId: msg });
+  const forget = await say("Forget that, keep the old API is not needed.");
+  const dropped = await rig.call(id, "drop_decision", { decisionId: third.result.decisionId, quote: "keep the old API", userMessageId: forget });
   expect(dropped.ok).toBe(true);
   expect(live()).toHaveLength(0);
   expect(decisions().find((d) => d.id === first.result.decisionId)!.state).toBe("replaced");
   expect(errorCode((await rig.call(id, "drop_decision", { decisionId: third.result.decisionId, quote: "Keep the old API", userMessageId: msg })) as never)).toBe("ALREADY_ANSWERED");
+});
+
+test("a decision is not dropped or replaced by the message it came from, or one older than it", async () => {
+  const { id, taskId, msg } = await started();
+  const first = (await record(id, { taskId, text: "Do not touch billing", quote: "Do not touch the billing code", userMessageId: msg })) as unknown as { result: { decisionId: string } };
+  const own = await rig.call(id, "drop_decision", { decisionId: first.result.decisionId, quote: "Do not touch", userMessageId: msg });
+  expect(errorCode(own as never)).toBe("MESSAGE_NOT_ASKING");
+  const same = await record(id, { taskId, text: "Billing may change", quote: "billing code", userMessageId: msg, supersedes: first.result.decisionId });
+  expect(errorCode(same as never)).toBe("MESSAGE_NOT_ASKING");
+  const newer = await say("Also keep it small. Keep it small.");
+  const second = (await record(id, { taskId, text: "Keep it small", quote: "Keep it small", userMessageId: newer })) as unknown as { result: { decisionId: string } };
+  const older = await rig.call(id, "drop_decision", { decisionId: second.result.decisionId, quote: "Do not touch", userMessageId: msg });
+  expect(errorCode(older as never)).toBe("MESSAGE_NOT_ASKING");
+  expect(live().map((d) => d.id)).toEqual([first.result.decisionId, second.result.decisionId]);
 });
 
 async function until_(pred: () => boolean, what: string): Promise<void> {
@@ -250,4 +266,63 @@ test("a decision named as ended is not named again in the next update", async ()
   await until_(() => updates().length === 3, "the next update");
   expect(updates()[2]!.text).toContain("keep part b");
   expect(updates()[2]!.text).not.toContain("No longer in force");
+});
+
+function extraDecision(taskId: string, msg: string, n: number) {
+  return {
+    id: `extra-${n}`, text: `Extra ${n}`, quote: "Keep the old API", sourceMessageId: msg, scope: "task" as const, taskId,
+    scopeBy: "lead" as const, state: "live" as const, at: Date.now() + n,
+  };
+}
+
+test("an older update that finishes after a newer one does not overwrite what the agent was last told", async () => {
+  const { taskId, workerId, msg } = await started();
+  const ctx = ctxOf(rig);
+  const original = ctx.mutate;
+  await original((d) => {
+    d.decisions.push(extraDecision(taskId, msg, 1));
+  });
+  let newer: Promise<void> | undefined;
+  ctx.mutate = (async (fn: never, opts: never) => {
+    if (newer === undefined && String(fn).includes("decisionIdsSent")) {
+      await original((d) => {
+        d.decisions.push(extraDecision(taskId, msg, 2));
+      });
+      newer = syncWorkerDecisions(ctx, [workerId]);
+      await Promise.race([newer, new Promise((r) => setTimeout(r, 300))]);
+    }
+    return original(fn, opts);
+  }) as typeof ctx.mutate;
+  await syncWorkerDecisions(ctx, [workerId]);
+  expect(newer).toBeDefined();
+  await newer;
+  ctx.mutate = original;
+  expect([...rig.svc.state().workers[0]!.decisionIdsSent!].sort()).toEqual(["extra-1", "extra-2"]);
+});
+
+test("a decision dropped while its update was on the way is named as ended in the next one", async () => {
+  const { taskId, workerId, msg } = await started();
+  const ctx = ctxOf(rig);
+  const original = ctx.mutate;
+  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The user changed the decisions"));
+  await original((d) => {
+    d.decisions.push(extraDecision(taskId, msg, 1));
+  });
+  let dropped = false;
+  ctx.mutate = (async (fn: never, opts: never) => {
+    if (!dropped && String(fn).includes("decisionIdsSent")) {
+      dropped = true;
+      await original((d) => {
+        d.decisions.find((x) => x.id === "extra-1")!.state = "dropped";
+      });
+    }
+    return original(fn, opts);
+  }) as typeof ctx.mutate;
+  await syncWorkerDecisions(ctx, [workerId]);
+  ctx.mutate = original;
+  expect(dropped).toBe(true);
+  await until_(() => updates().length === 1, "the update that named it");
+  await syncWorkerDecisions(ctx, [workerId]);
+  await until_(() => updates().length === 2, "the update that ends it");
+  expect(updates()[1]!.text).toContain("No longer in force: \"Keep the old API\"");
 });

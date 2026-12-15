@@ -45,6 +45,7 @@ import {
   type WorkerPermissionInfo,
   type WorkerQuestionInfo,
   type WorkerTurnEndInfo,
+  taskBaseBranch,
 } from "./contracts";
 import { sweepHandlerData } from "./handler-sweep";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
@@ -57,7 +58,7 @@ import { LeadRunawayGuard } from "./runaway";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
 import { restartedTaskIds, withStateBlock } from "./state-header";
-import { LEAD_EVENT, renderLeadEvent, type EventTaskIds, type LeadEventName } from "./templates";
+import { LEAD_EVENT, renderLeadEvent, TASK_DONE_REPLAN_TAIL, type EventTaskIds, type LeadEventName } from "./templates";
 import { turnOutcome, type TurnOutcome } from "./turn-outcome";
 import { buildLeadStateWire } from "./wire";
 import {
@@ -794,8 +795,12 @@ export class LeadService implements LeadServiceHost {
         delete d.lead.unavailable;
         for (const n of d.needsYou) if (n.kind === "lead_unavailable" && n.resolvedAt === undefined) n.resolvedAt = at;
       }
-      const hadReplan = finished && d.backlog.replanPending !== undefined;
-      if (finished) delete d.backlog.replanPending;
+      // The line asking for the re-plan leaves the outbox once the Lead has been
+      // handed it, and a task finished mid-turn queues that line behind the turn.
+      // While it is still held the Lead has not read it, so the window stays open.
+      const replanUnread = this.ctx.outbox.lines.some((l) => l.text.includes(TASK_DONE_REPLAN_TAIL));
+      const hadReplan = finished && d.backlog.replanPending !== undefined && !replanUnread;
+      if (hadReplan) delete d.backlog.replanPending;
       const handed = handHeldQuestionsToUser(this.ctx, d, at, (n) => n.leadSeenAt !== undefined, reason).flatMap((id) => {
         const row = d.needsYou.find((n) => n.id === id);
         const task = row?.taskId ? d.tasks.find((t) => t.id === row.taskId) : undefined;
@@ -1253,7 +1258,7 @@ export class LeadService implements LeadServiceHost {
       try {
         const rec = await this.deps.worktrees.recordFor(this.projectId, row.checkoutId);
         if (!rec) continue;
-        const profile = await profileFor(this.ctx, task, task.integration?.base ?? "", rec.path, rec.branch ?? "", row.checkoutId);
+        const profile = await profileFor(this.ctx, task, taskBaseBranch(task) ?? "", rec.path, rec.branch ?? "", row.checkoutId);
         orphans.push({ row, branch: rec.branch, profile });
       } catch (err) {
         this.deps.reportError(err, "lead:adoptWorker");

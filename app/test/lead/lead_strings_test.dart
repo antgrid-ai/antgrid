@@ -118,6 +118,10 @@ void main() {
     expect(leadErrorText('BACKLOG_FULL'), 'The backlog is full. Drop some items first.');
     expect(leadErrorText('NEEDS_OK'), 'Review the change first.');
     expect(
+      leadErrorText('DRAFT_CHANGED'),
+      'This changed since you looked. Review it again.',
+    );
+    expect(
       leadErrorText('BRANCH_EXISTS'),
       'A branch with that name already exists. Pick it under Change, or ask for another name.',
     );
@@ -187,6 +191,11 @@ void main() {
       leadDroppedRow('T', '10:00', leadReason: 'dup'),
       "T · dropped by you, 10:00 · Lead's suggestion: dup",
     );
+    expect(
+      leadDroppedRow('T', '10:00', byYou: false, reason: 'Its message moved'),
+      'T · dropped, 10:00 · Its message moved',
+    );
+    expect(leadDroppedRow('T', '10:00', byYou: false), 'T · dropped, 10:00');
     expect(
       leadNextUpReason('A', '10:00'),
       'Ready now: A was the only thing it waited on. You confirmed it at 10:00.',

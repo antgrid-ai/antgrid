@@ -108,6 +108,8 @@ export const LEAD_ERRORS = {
   BACKLOG_FULL: 409,
   MESSAGE_NOT_ASKING: 403,
   ITEM_CONFIRMED: 409,
+  DRAFT_CHANGED: 409,
+  RESEARCH_TASK: 409,
   // landings
   BRANCH_EXISTS: 409,
   BRANCH_NAME_INVALID: 400,
@@ -766,7 +768,7 @@ export const LeadTaskSchema = z.object({
   lastActivityAt: Ms.optional(),
   afterTaskIds: z.array(Id).max(MAX_TASK_DEPS).default([]),
   backlog: LeadBacklogMetaSchema.optional(),
-  /** A label only: the bridge does not enforce that a research task is report-only. */
+  /** Reading and reporting only: report goals, no commands, never integrated. */
   research: z.literal(true).optional(),
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX), setAt: Ms }).optional(),
   /** The landing this task opens a pull request for; only the landings module sets it. */
@@ -1603,7 +1605,7 @@ export const LeadTaskWire = z.object({
     .optional(),
   afterTaskIds: z.array(Id).max(MAX_TASK_DEPS),
   /** The newest held agent question: with the Lead, not yet with the user. */
-  questionWithLead: z.object({ id: Id, since: Ms }).nullable().optional(),
+  questionWithLead: z.object({ id: Id, since: Ms, workerId: Id.optional(), goalId: Id.optional() }).nullable().optional(),
   research: z.literal(true).optional(),
   landingId: Id.optional(),
   publishes: Id.optional(),
@@ -1626,6 +1628,8 @@ export const LeadDraftWire = LeadTaskSchema.omit({
   state: z.literal("draft"),
   firstWords: z.string().max(200),
   needsYouIds: z.array(Id).max(MAX_NEEDS_YOU_KEPT),
+  /** What Start or OK authorizes, echoed back so a change since the card was read is refused. */
+  digest: z.string().min(1).max(64),
 });
 export type LeadDraftWire = z.infer<typeof LeadDraftWire>;
 
@@ -1702,6 +1706,7 @@ export const LeadBacklogItemWire = z.object({
   ready: z.boolean(),
   orderNote: z.string().max(60).optional(),
   firstMessageId: Id.optional(),
+  digest: z.string().min(1).max(64),
 });
 export type LeadBacklogItemWire = z.infer<typeof LeadBacklogItemWire>;
 
@@ -1852,6 +1857,8 @@ const PlanAnswers = z
   .array(
     z.object({
       questionId: Str(1, 8),
+      /** The card the question is on: question ids are numbered per card. */
+      needsYouId: Id.optional(),
       optionId: Str(1, 8).optional(),
       text: Str(1, USER_TEXT_MAX).optional(),
     }),
@@ -1874,7 +1881,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("set_concurrency"), concurrency: z.number().int().min(1).max(5) }),
   z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional() }),
   z.object({ kind: z.literal("rebind_message"), userMessageId: Id, taskId: Id.nullable() }),
-  z.object({ kind: z.literal("start_task"), taskId: Id }),
+  z.object({ kind: z.literal("start_task"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
   z.object({ kind: z.literal("discard_draft"), taskId: Id }),
   z.object({
     kind: z.literal("edit_draft"),
@@ -1920,7 +1927,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   S({ kind: z.literal("get_plan"), planId: Id }),
   S({ kind: z.literal("backlog_move"), taskId: Id, toPosition: z.number().int().min(1) }),
   S({ kind: z.literal("backlog_drop"), taskId: Id }),
-  S({ kind: z.literal("backlog_ok"), taskId: Id }),
+  S({ kind: z.literal("backlog_ok"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
   S({ kind: z.literal("backlog_keep"), taskId: Id }),
   S({ kind: z.literal("suggestion_add"), taskId: Id }),
   S({ kind: z.literal("suggestion_dismiss"), taskId: Id }),

@@ -380,6 +380,27 @@ test("an answer clause matches the prefix with and without a task title", () => 
   for (const out of [withTitle, without]) expect(LEAD_USER_PREFIX_RE.exec(out)?.[1]).toBe(ID);
 });
 
+test("an answer prefix names its card and the question, and stays matchable whatever the question holds", () => {
+  const card = "11111111-2222-3333-4444-555555555555";
+  const out = renderLeadUser({ messageId: ID, text: "The page", clause: "answer", questionNo: 1, cardId: card, question: 'Which [button]?\nThe "main" one' + "x".repeat(300) });
+  const head = out.slice(0, out.indexOf("\n") + 1);
+  expect(head).toContain(`on card ${card}`);
+  expect(head).toContain('asked "Which button ? The main one');
+  expect(head.length).toBeLessThan(400);
+  expect(LEAD_USER_PREFIX_RE.exec(out)?.[0]).toBe(head);
+  expect(out.slice(head.length)).toBe("The page");
+});
+
+test("an answer prefix carries no control characters, line separators or half a surrogate pair from the question", () => {
+  const question = "Which\x1b[2J one\u2028or\x07 this" + "x".repeat(95) + "😀".repeat(20);
+  const out = renderLeadUser({ messageId: ID, text: "The page", clause: "answer", questionNo: 1, question });
+  const head = out.slice(0, out.indexOf("\n") + 1);
+  expect(head).toContain('asked "Which 2J one or this');
+  expect(/[\x00-\x09\x0b-\x1f\x7f\u0085\u2028\u2029]/.test(head)).toBe(false);
+  expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(head)).toBe(false);
+  expect(LEAD_USER_PREFIX_RE.exec(out)?.[0]).toBe(head);
+});
+
 test("the publish preamble has no push ban and no unfilled braces", () => {
   const out = renderPublishPreamble({ checkoutPath: "/w/x", branch: "feat/x", remote: "origin", from: "development" });
   expect(out).not.toContain("Never push");

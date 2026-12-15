@@ -352,7 +352,12 @@ void main() {
         sent: sent,
         tasks: t1With({
           'state': 'working',
-          'questionWithLead': {'id': 'q1', 'since': leadAt(11, 0)},
+          'questionWithLead': {
+            'id': 'q1',
+            'since': leadAt(11, 0),
+            'workerId': 'w1',
+            'goalId': 't1-g2',
+          },
         }),
       );
       expect(find.text(heldLine), findsOneWidget);
@@ -373,6 +378,37 @@ void main() {
     });
   }
 
+  testWidgets('only the goal whose agent asked says the lead is reading', (
+    tester,
+  ) async {
+    final all = leadStoryTasks();
+    List<Map<String, Object?>> activeFourth(Object? goals) => [
+      for (final g in (goals! as List).cast<Map<String, Object?>>())
+        if (g['id'] == 't1-g4') {...g, 'state': 'active'} else g,
+    ];
+    final goals = activeFourth(all.first['goals']);
+    await _pump(
+      tester,
+      detailPatch: {'goals': activeFourth(leadDetailJson()['goals'])},
+      tasks: t1With({
+        'state': 'working',
+        'goals': goals,
+        'questionWithLead': {
+          'id': 'q1',
+          'since': leadAt(11, 0),
+          'workerId': 'w2',
+          'goalId': 't1-g4',
+        },
+      }),
+      workers: [
+        leadWorkerJson(goalIds: const ['t1-g2']),
+        leadWorkerJson(sessionId: 'w2', goalIds: const ['t1-g4']),
+      ],
+    );
+    expect(find.text(heldLine), findsOneWidget);
+    expect(link('Answer it yourself'), findsOneWidget);
+  });
+
   testWidgets('without a held question the goal says Working', (tester) async {
     await _pump(tester);
     expect(find.text(heldLine), findsNothing);
@@ -385,7 +421,12 @@ void main() {
     await _pump(
       tester,
       tasks: t1With({
-        'questionWithLead': {'id': 'q1', 'since': leadAt(11, 0)},
+        'questionWithLead': {
+            'id': 'q1',
+            'since': leadAt(11, 0),
+            'workerId': 'w1',
+            'goalId': 't1-g2',
+          },
       }),
       workers: [
         leadWorkerJson(goalIds: const ['t1-g2'], inControl: true),

@@ -16,6 +16,7 @@ import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import 'lead_decision_list.dart';
+import 'lead_panel_focus.dart';
 
 /// The widest the desktop column gets.
 const double kLeadBacklogColumnWidth = 440;
@@ -62,7 +63,9 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
   final Set<String> _reviewing = {};
   bool _droppedOpen = false;
   bool _suggestionsOpen = false;
-  FocusNode? _returnFocus;
+  late final LeadPanelFocusHandoff _handoff = LeadPanelFocusHandoff(
+    _panelFocus,
+  );
 
   @override
   void initState() {
@@ -70,20 +73,12 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
     if (widget.sheet) return;
     // A keyboard user opened this from the chat, so focus moves in and goes
     // back to where it came from on close.
-    _returnFocus = FocusManager.instance.primaryFocus;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _panelFocus.requestFocus();
-    });
+    _handoff.enter(isMounted: () => mounted);
   }
 
   @override
   void dispose() {
-    final back = _returnFocus;
-    if (back != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (back.context != null && back.canRequestFocus) back.requestFocus();
-      });
-    }
+    _handoff.leave();
     _panelFocus.dispose();
     super.dispose();
   }
@@ -428,7 +423,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
+              constraints: BoxConstraints(minHeight: t.touchTarget),
               child: Center(
                 widthFactor: 1,
                 child: CarbonLink(
@@ -481,6 +476,8 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
                 leadDroppedRow(
                   d.title,
                   clockTime(leadTime(d.at)),
+                  byYou: d.by == 'user',
+                  reason: d.by == 'user' ? null : d.reason,
                   leadReason: d.leadSuggested,
                 ),
                 style: _body(t, color: t.colors.textSecondary),
@@ -634,8 +631,8 @@ class _UpNextRow extends ConsumerWidget {
     final canStart = !review && item.ready;
 
     final handle = SizedBox(
-      width: phone ? 44 : 24,
-      height: phone ? 44 : 32,
+      width: phone ? t.touchTarget : CarbonSizes.xs,
+      height: phone ? t.touchTarget : CarbonSizes.sm,
       child: Center(
         child: ExcludeSemantics(
           child: Text(
@@ -660,7 +657,10 @@ class _UpNextRow extends ConsumerWidget {
               kind: CarbonButtonKind.tertiary,
               size: CarbonButtonSize.small,
               onPressed: () => unawaited(
-                LeadActions.of(context, ref).startTask(item.id),
+                LeadActions.of(context, ref).startTask(
+                  item.id,
+                  digest: item.digest,
+                ),
               ),
             ),
           if (review)
@@ -748,7 +748,9 @@ class _UpNextRow extends ConsumerWidget {
                 ],
               ),
               Padding(
-                padding: const EdgeInsets.only(left: 44 + CarbonSpacing.spacing06),
+                padding: EdgeInsetsDirectional.only(
+                  start: t.touchTarget + CarbonSpacing.spacing06,
+                ),
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: actions,
@@ -885,15 +887,15 @@ class _DashedBorderPainter extends CustomPainter {
 
   final Color color;
 
-  static const double _dash = 4;
-  static const double _gap = 3;
+  static const double _dash = CarbonSpacing.spacing02;
+  static const double _gap = CarbonSpacing.spacing02;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
       ..color = color
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1;
+      ..strokeWidth = CarbonBorders.hairline;
     final outline = Path()..addRect(Offset.zero & size);
     for (final PathMetric m in outline.computeMetrics()) {
       var at = 0.0;
@@ -1063,7 +1065,7 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
               size: CarbonButtonSize.small,
               onPressed: _busy
                   ? null
-                  : () => unawaited(_run((a) => a.backlogOk(item.id))),
+                  : () => unawaited(_run((a) => a.backlogOk(item.id, digest: item.digest))),
             ),
             if (canKeep)
               CarbonButton(
@@ -1081,7 +1083,7 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
                 size: CarbonButtonSize.small,
                 onPressed: _busy
                     ? null
-                    : () => unawaited(_run((a) => a.startTask(item.id))),
+                    : () => unawaited(_run((a) => a.startTask(item.id, digest: item.digest))),
               ),
           ],
         ),

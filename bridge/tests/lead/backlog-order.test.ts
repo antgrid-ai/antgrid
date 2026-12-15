@@ -140,3 +140,19 @@ describe("keep going and cards", () => {
     expect(keepGoingWaits(withCards([suggestion("s", 1)], [card("s")]), false)).toBe(false);
   });
 });
+
+describe("an item the Lead added that the owner has not confirmed", () => {
+  test("is placed and ranked like the wire lists it", () => {
+    const a = item("a", 1);
+    const lead = item("lead", 2, { backlog: { source: "lead" } });
+    const b = item("b", 3);
+    const s = store([a, lead, b]);
+    expect(openBacklogItems(s).map((t) => t.id)).toEqual(["a", "lead", "b"]);
+    expect([a, lead, b].map((t) => positionOf(s, t.id as string))).toEqual([1, 2, 3]);
+  });
+
+  test("an item the owner typed and has not confirmed stays out", () => {
+    const own = item("own", 1, { backlog: { source: "user" } });
+    expect(openBacklogItems(store([own]))).toEqual([]);
+  });
+});

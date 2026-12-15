@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { confirmPlan, keepGoingPicks, namesItem, onTaskFinishedForBacklog, renderOkText } from "../../src/lead/commands/backlog";
 import { LeadStoreStateSchema, REPLAN_WAIT_MS, authorizes, taskBaseBranch, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
+import { draftDigest } from "../../src/lead/draft-digest";
 import { decideWorkerPrompt } from "../../src/lead/worker-approvals";
 import { LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
 
@@ -174,6 +175,29 @@ describe("propose and confirm", () => {
     await confirm(planId, [{ questionId: q.id, optionId: q.options[0]!.id }]);
     expect(state().backlog.plans.find((p) => p.id === planId)!.status).toBe("confirmed");
     expect(state().needsYou.find((n) => n.id === row.id)!.resolvedAt).toBeDefined();
+  });
+
+  test("answers on two question cards each go to their own card", async () => {
+    const id = await setup();
+    const ask = async (said: string, text: string, labels: [string, string]) => {
+      const r = await rig.call(id, "ask_user", { aboutMessageIds: [said], questions: [{ text, options: [{ label: labels[0], recommended: true }, { label: labels[1] }] }] });
+      return String(((r as any).result as { needsYouId: string }).needsYouId);
+    };
+    const one = await ask(await chat("which parser should we use?"), "Which parser?", ["Fast parser", "Strict parser"]);
+    const two = await ask(await chat("and should it ship together?"), "Ship it all at once?", ["All at once", "One by one"]);
+    const row = (rowId: string) => state().needsYou.find((n) => n.id === rowId)!;
+    const q1 = row(one).ask!.questions[0]!;
+    const q2 = row(two).ask!.questions[0]!;
+    expect(q1.id).toBe(q2.id);
+    const planId = await propose(id, [item(1), item(2)], { questionIds: [one, two] });
+    await confirm(planId, [
+      { questionId: q1.id, needsYouId: one, optionId: q1.options[1]!.id },
+      { questionId: q2.id, needsYouId: two, optionId: q2.options[0]!.id },
+    ]);
+    const said = (rowId: string) => row(rowId).ask!.answerMessageIds!.map((mid) => state().userMessages.find((m) => m.id === mid)!.text).join(" ");
+    expect(said(one)).toContain("Strict parser");
+    expect(said(one)).not.toContain("All at once");
+    expect(said(two)).toContain("All at once");
   });
 
   test("a plan question may name the item it is about, within the plan's items, and a replacing plan restates it", async () => {
@@ -835,5 +859,175 @@ describe("what counts as the owner asking", () => {
     expect(r.ok).toBe(true);
     await confirm(String(((r as any).result as { planId: string }).planId));
     expect(state().userMessages.find((m) => m.id === said)!.taskId).toBe(task("Item 1").id);
+  });
+});
+
+describe("changes to a confirmed item need the owner's own words about it", () => {
+  const goalsFor = (quote: string) => [{ title: "Rewrite it", quote, proof: { kind: "report" } }];
+
+  test("a newer chat line that does not name the item cannot change its scope, split it or merge it away", async () => {
+    const id = await setup();
+    await confirmed(id, 3);
+    await wait();
+    const said = await chat("thanks, looks good");
+    const t2 = task("Item 2");
+    const t3 = task("Item 3");
+    const scope = await rig.call(id, "update_backlog", {
+      changes: [{ op: "change_scope", taskId: t2.id, goals: goalsFor("looks good"), commands: [], why: "w" }],
+      userMessageId: said,
+      quote: "looks good",
+    });
+    expect(scope.ok).toBe(true);
+    expect(task("Item 2").backlog!.needsOk).toBeDefined();
+    expect(task("Item 2").goals.map((g) => g.title)).toEqual(["Do 2"]);
+    await rig.svc.request({ kind: "backlog_keep", taskId: t2.id } as never, LOCAL);
+
+    const split = await rig.call(id, "update_backlog", {
+      changes: [{
+        op: "split",
+        taskId: t2.id,
+        into: [
+          { title: "A", short: "A", goals: goalsFor("looks good"), commands: [] },
+          { title: "B", short: "B", goals: goalsFor("thanks"), commands: [] },
+        ],
+        why: "w",
+      }],
+      userMessageId: said,
+      quote: "looks good",
+    });
+    expect(split.ok).toBe(true);
+    expect(task("Item 2").backlog!.needsOk).toBeDefined();
+
+    const merge = await rig.call(id, "update_backlog", {
+      changes: [{ op: "merge", taskIds: [t3.id, t2.id], into: { title: "M", short: "M", goals: goalsFor("thanks"), commands: [] }, why: "w" }],
+      userMessageId: said,
+      quote: "thanks",
+    });
+    expect(merge.ok).toBe(true);
+    expect(task("Item 2").state).toBe("draft");
+    expect(task("Item 3").state).toBe("draft");
+    expect(task("Item 2").backlog!.dropped).toBeUndefined();
+  });
+});
+
+describe("an OK is tied to what the owner looked at", () => {
+  test("backlog_ok with a stale digest is refused and changes nothing", async () => {
+    const id = await setup();
+    await confirmed(id, 3);
+    const t = task("Item 2");
+    await rig.call(id, "update_backlog", { changes: [{ op: "change_scope", taskId: t.id, commands: ["bun test"], why: "to prove it" }] });
+    const seen = draftDigest(task("Item 2"));
+    await rig.call(id, "update_backlog", { changes: [{ op: "change_scope", taskId: t.id, commands: ["bun run other"], why: "again" }] });
+    await expect(rig.svc.request({ kind: "backlog_ok", taskId: t.id, digest: seen } as never, LOCAL)).rejects.toMatchObject({ code: "DRAFT_CHANGED" });
+    expect(task("Item 2").backlog!.needsOk).toBeDefined();
+    expect(task("Item 2").allowedCommands.map((c) => c.command)).not.toContain("bun run other");
+    await rig.svc.request({ kind: "backlog_ok", taskId: t.id, digest: draftDigest(task("Item 2")) } as never, LOCAL);
+    expect(task("Item 2").backlog!.needsOk).toBeUndefined();
+  });
+});
+
+describe("the owner's own words about an item still change it at once", () => {
+  const goal = (quote: string) => [{ title: quote, quote, proof: { kind: "report" } }];
+
+  test("naming the item in chat changes its scope, splits it or merges it with no OK", async () => {
+    const id = await setup();
+    await confirmed(id, 5, (n) => (n === 5 ? { goals: goal("run bun test please") } : {}));
+    await wait();
+    const scopeMsg = await chat("for Item 2 also run bun test");
+    const scope = await rig.call(id, "update_backlog", {
+      changes: [{ op: "change_scope", taskId: task("Item 2").id, commands: ["bun test"], why: "asked" }],
+      userMessageId: scopeMsg,
+      quote: "for Item 2",
+    });
+    expect(scope.ok).toBe(true);
+    expect(task("Item 2").backlog!.needsOk).toBeUndefined();
+    expect(task("Item 2").allowedCommands.map((c) => c.command)).toEqual(["bun test"]);
+    expect(task("Item 2").backlog!.changes.at(-1)).toMatchObject({ actor: "user_chat", userMessageId: scopeMsg });
+
+    const splitMsg = await chat("split Item 3 into write the parser and write the printer");
+    const split = await rig.call(id, "update_backlog", {
+      changes: [{
+        op: "split",
+        taskId: task("Item 3").id,
+        into: [
+          { title: "Parser", short: "Parser", goals: goal("write the parser"), commands: [] },
+          { title: "Printer", short: "Printer", goals: goal("write the printer"), commands: [] },
+        ],
+        why: "asked",
+      }],
+      userMessageId: splitMsg,
+      quote: "split Item 3",
+    });
+    expect(split.ok).toBe(true);
+    expect(task("Parser").backlog!.needsOk).toBeUndefined();
+    expect(task("Printer").backlog!.confirmed).toBeDefined();
+
+    const mergeMsg = await chat("merge Item 4 and Item 5 into do both together");
+    const four = task("Item 4").id;
+    const five = task("Item 5").id;
+    const merge = await rig.call(id, "update_backlog", {
+      changes: [{ op: "merge", taskIds: [four, five], into: { title: "Both", short: "Both", goals: goal("do both together"), commands: [] }, why: "asked" }],
+      userMessageId: mergeMsg,
+      quote: "merge Item 4 and Item 5",
+    });
+    expect(merge.ok).toBe(true);
+    expect(state().tasks.find((t) => t.id === four)).toMatchObject({ title: "Both", state: "draft" });
+    expect(state().tasks.find((t) => t.id === five)!.backlog!.dropped).toMatchObject({ by: "user", userMessageId: mergeMsg });
+  });
+});
+
+describe("an item the Lead added that the owner has not OK'd yet", () => {
+  async function added(id: string): Promise<LeadTask> {
+    const said = await chat("please add the extra work");
+    const r = await rig.call(id, "update_backlog", {
+      changes: [{ op: "add", title: "Extra", short: "Extra", goals: goal("add the extra work"), commands: [], why: "asked" }],
+      userMessageId: said,
+      quote: "add the extra work",
+    });
+    if (!r.ok) throw new Error(`add refused: ${JSON.stringify(r.error)}`);
+    return task("Extra");
+  }
+  const goal = (quote: string) => [{ title: quote, quote, proof: { kind: "report" } }];
+
+  test("splits into parts that still need the owner's OK, placed beside it", async () => {
+    const id = await setup();
+    await confirmed(id, 3);
+    const extra = await added(id);
+    const r = await rig.call(id, "update_backlog", {
+      changes: [{
+        op: "split",
+        taskId: extra.id,
+        into: [
+          { title: "Extra one", short: "Extra one", goals: goal("add the extra work"), commands: [] },
+          { title: "Extra two", short: "Extra two", goals: goal("add the extra work"), commands: [] },
+        ],
+        why: "too big",
+      }],
+    });
+    expect(r).toMatchObject({ ok: true });
+    const two = task("Extra two");
+    expect(two.backlog).toMatchObject({ source: "lead" });
+    expect(two.backlog!.confirmed).toBeUndefined();
+    expect(two.backlog!.changes.at(-1)).toMatchObject({ actor: "lead" });
+    const order = state().tasks.filter((t) => t.state === "draft" && t.closedAt === undefined).sort((a, b) => a.order - b.order).map((t) => t.title);
+    expect(order.indexOf("Extra two")).toBe(order.indexOf("Extra one") + 1);
+  });
+
+  test("a scope change citing words that do not name it is the Lead's, not the owner's", async () => {
+    const id = await setup();
+    await confirmed(id, 2);
+    const extra = await added(id);
+    await wait();
+    const said = await chat("thanks, looks good");
+    const r = await rig.call(id, "update_backlog", {
+      changes: [{ op: "change_scope", taskId: extra.id, goals: goal("looks good"), why: "w" }],
+      userMessageId: said,
+      quote: "looks good",
+    });
+    expect(r.ok).toBe(true);
+    const after = task("Extra");
+    expect(after.backlog!.changes.at(-1)).toMatchObject({ actor: "lead" });
+    expect(after.backlog!.changes.at(-1)!.userMessageId).toBeUndefined();
+    expect(after.goals.map((g) => g.sourceMessageId)).toEqual([extra.firstMessageId]);
   });
 });

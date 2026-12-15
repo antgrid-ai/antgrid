@@ -350,6 +350,7 @@ async function claimIntegrate(
 ): Promise<Claimed> {
   const first = findTask(ctx.read(), taskId);
   if (first.publishes !== undefined) throw new LeadRefusal("PUBLISH_TASK", "This task only opens the pull request.");
+  if (first.research) throw new LeadRefusal("RESEARCH_TASK", "A research task only reports; it has nothing to merge.");
   if (first.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
   notBusy(first);
   if (openNeedsYou(ctx.read(), (n) => isGitSettingsCard(n) && n.taskId === taskId && n.id !== answers)) {

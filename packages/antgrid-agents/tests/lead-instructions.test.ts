@@ -127,7 +127,30 @@ test("a discussion's outcome is a plan card, for one task as well as several", (
 test("an assumed reading never stands in for the user's words", () => {
   const text = buildLeadInstructions(["get_state"]);
   expect(text).toContain("never quote it as a goal, a command or a decision");
-  expect(text).toContain("passed in questionIds so they show on the plan card");
+});
+
+test("plan questions travel as the card's needsYouId, one card per plan", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("asked with one ask_user call. Pass the needsYouId it returns in questionIds so they show on the plan card");
+  expect(text).toContain("when that card is about one item, name the item in questionItems with that needsYouId");
+  expect(text).not.toContain("when a question is about one item");
+});
+
+test("an answer to the lead's question names the card it answers", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("marked as an answer to your question, with the card it answers (the needsYouId ask_user returned) and the question");
+});
+
+test("a decision with no task yet, or for the project, names taskId null", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("call record_decision with taskId null");
+  expect(text).toContain('Pass scope "project", with taskId null, only when');
+  expect(text).not.toContain("without a taskId");
+});
+
+test("only a later message drops a decision", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("call drop_decision with their words from that later message; the message a decision came from never takes it back");
 });
 
 test("the lead re-reads state after compaction and on a wake", () => {

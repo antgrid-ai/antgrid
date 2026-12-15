@@ -957,16 +957,31 @@ class LeadAnswerSummary {
 /// The newest held agent question of a task: with the Lead, not yet the user.
 @immutable
 class LeadQuestionWithLead {
-  const LeadQuestionWithLead({required this.id, required this.since});
+  const LeadQuestionWithLead({
+    required this.id,
+    required this.since,
+    this.workerId,
+    this.goalId,
+  });
 
   final String id;
   final int since;
+
+  /// The worker session whose question is held, so only its goal says the
+  /// lead is reading it.
+  final String? workerId;
+  final String? goalId;
 
   static LeadQuestionWithLead? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final since = _int(json['since']);
     if (id is! String || since == null) return null;
-    return LeadQuestionWithLead(id: id, since: since);
+    return LeadQuestionWithLead(
+      id: id,
+      since: since,
+      workerId: _str(json['workerId']),
+      goalId: _str(json['goalId']),
+    );
   }
 }
 
@@ -1503,11 +1518,16 @@ class LeadBacklogItemModel {
     this.ready = false,
     this.orderNote,
     this.firstMessageId,
+    this.digest,
   });
 
   final String id;
   final String title;
   final String short;
+
+  /// Fingerprint of what the owner saw; sent back so the bridge can refuse a
+  /// start or OK for an item that changed since.
+  final String? digest;
 
   /// Rank among the open items that are not suggestions; 0 for a suggestion.
   final int position;
@@ -1559,6 +1579,7 @@ class LeadBacklogItemModel {
       ready: _bool(json['ready']),
       orderNote: _str(json['orderNote']),
       firstMessageId: _str(json['firstMessageId']),
+      digest: _str(json['digest']),
     );
   }
 }
@@ -2360,6 +2381,7 @@ class LeadTaskModel {
     this.routineCount = 0,
     this.reportOnly = false,
     this.draft,
+    this.digest,
     this.summaryHash = 0,
   });
 
@@ -2408,6 +2430,9 @@ class LeadTaskModel {
 
   /// Set only while [state] is [LeadTaskState.draft].
   final LeadTaskDetailModel? draft;
+
+  /// Fingerprint of a draft as the owner sees it; sent back with a start.
+  final String? digest;
 
   /// Hash of the raw task map, so a detail fetch can key on whether this
   /// task's summary changed rather than on every state frame.
@@ -2473,6 +2498,7 @@ class LeadTaskModel {
             live.isNotEmpty &&
             live.every((g) => g.proofKind == LeadProofKind.report),
         draft: draft,
+        digest: _str(json['digest']),
         summaryHash: summaryHash,
       );
     }

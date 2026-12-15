@@ -77,7 +77,7 @@ test("a task with no base cuts its agent's copy from the project's HEAD, and a t
     return real(name, spec);
   };
   expect((await start()).ok).toBe(true);
-  await mutateOf(rig)((d) => { delete d.tasks.find((t: any) => t.id === taskId).integration; });
+  await mutateOf(rig)((d) => { const t = d.tasks.find((x: any) => x.id === taskId); delete t.integration; delete t.base; });
   expect((await start()).ok).toBe(true);
   expect(specs).toEqual([{ baseBranch: base }, {}]);
 });

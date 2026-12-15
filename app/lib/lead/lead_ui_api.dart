@@ -1,3 +1,4 @@
+import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -125,12 +126,40 @@ final focusedLeadStateProvider = Provider<LeadStateModel?>((ref) {
   return ref.watch(leadStateProvider(entryId)).value;
 });
 
+/// A backlog item's full task. Items are not in the frame's task list, so the
+/// task providers cannot see them; the digest in the key refetches when the
+/// item changes under an open review.
+final leadBacklogItemDetailProvider = FutureProvider.autoDispose
+    .family<
+      LeadTaskDetailModel?,
+      ({String entryId, String taskId, String? digest})
+    >((ref, key) async {
+      final service = ref.read(leadServiceProvider(key.entryId));
+      if (service == null) return null;
+      return service.getTask(key.taskId);
+    });
+
 /// The focused project's full task (`get_task`; a draft answers locally).
 final focusedLeadTaskDetailProvider = Provider.autoDispose
     .family<AsyncValue<LeadTaskDetailModel?>, String>((ref, taskId) {
       final entryId = ref.watch(selectedRegistrationIdProvider);
       if (entryId == null || !ref.watch(focusedLeadSupportedProvider)) {
         return const AsyncData(null);
+      }
+      final itemDigest = ref.watch(
+        focusedLeadStateProvider.select((s) {
+          final item = s?.backlog.items.firstWhereOrNull((i) => i.id == taskId);
+          return item == null ? null : (digest: item.digest);
+        }),
+      );
+      if (itemDigest != null) {
+        return ref.watch(
+          leadBacklogItemDetailProvider((
+            entryId: entryId,
+            taskId: taskId,
+            digest: itemDigest.digest,
+          )),
+        );
       }
       return ref.watch(
         leadTaskDetailProvider((entryId: entryId, taskId: taskId)),
@@ -239,8 +268,13 @@ class LeadActions {
         'taskId': taskId,
       });
 
-  Future<LeadOutcome> startTask(String taskId) =>
-      send({'kind': LeadActionKind.startTask, 'taskId': taskId});
+  /// [digest] is the fingerprint of the draft the owner looked at; the bridge
+  /// refuses the start if the draft changed since.
+  Future<LeadOutcome> startTask(String taskId, {String? digest}) => send({
+    'kind': LeadActionKind.startTask,
+    'taskId': taskId,
+    'digest': ?digest,
+  });
 
   Future<LeadOutcome> discardDraft(String taskId) =>
       send({'kind': LeadActionKind.discardDraft, 'taskId': taskId});
@@ -412,14 +446,26 @@ class LeadActions {
   });
 
   /// An empty [answers] is left off: the bridge refuses an empty list.
+  /// Each answer names the question row it answers: every row numbers its
+  /// questions from `q1`, so the question id alone is ambiguous.
   Future<LeadOutcome> confirmPlan(
     String planId,
-    List<({String questionId, String? optionId, String? text})>? answers,
+    List<
+      ({String questionId, String? optionId, String? text, String needsYouId})
+    >?
+    answers,
   ) => send({
     'kind': LeadActionKind.confirmPlan,
     'planId': planId,
     if (answers != null && answers.isNotEmpty)
-      'answers': _answersWire(answers),
+      'answers': [
+        for (final a in answers)
+          {
+            'questionId': a.questionId,
+            'needsYouId': a.needsYouId,
+            if (a.optionId != null) 'optionId': a.optionId else 'text': a.text,
+          },
+      ],
   });
 
   /// A background read: the plan card shows its own failure.
@@ -437,8 +483,11 @@ class LeadActions {
   Future<LeadOutcome> backlogDrop(String taskId) =>
       send({'kind': LeadActionKind.backlogDrop, 'taskId': taskId});
 
-  Future<LeadOutcome> backlogOk(String taskId) =>
-      send({'kind': LeadActionKind.backlogOk, 'taskId': taskId});
+  Future<LeadOutcome> backlogOk(String taskId, {String? digest}) => send({
+    'kind': LeadActionKind.backlogOk,
+    'taskId': taskId,
+    'digest': ?digest,
+  });
 
   Future<LeadOutcome> backlogKeep(String taskId) =>
       send({'kind': LeadActionKind.backlogKeep, 'taskId': taskId});

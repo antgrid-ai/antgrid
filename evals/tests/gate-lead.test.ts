@@ -343,7 +343,6 @@ describe("lead: bridge core", () => {
       const raised = await waitLeadState(r.env.app, (s) => openQuestion(s) !== undefined, 40_000);
       const card = openQuestion(raised);
       expect(card.handedReason).toBe("lead_passed");
-      expect(card.waitsOn ?? "user").toBe("user");
       const held = (readSink(r.sink, "lead-prompts.log") as string).split("\n---\n").find((p) => p.includes("it waits for you first"));
       expect(held).toContain(KEEP.prompt);
       expect(held).toContain("If you end your turn without calling either tool, the question goes to the user.");

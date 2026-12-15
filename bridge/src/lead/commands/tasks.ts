@@ -26,6 +26,7 @@ import {
   type LeadApproval,
   type LeadGoal,
   type LeadNeedsYou,
+  REPLAN_WAIT_MS,
   type LeadStoreState,
   type LeadTask,
   type LeadTaskBase,
@@ -33,7 +34,8 @@ import {
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
-import { firstUnfinishedDep, itemReady, keepGoingWaits, openBacklogItems, positionOf } from "../backlog-order";
+import { draftDigest } from "../draft-digest";
+import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingCandidates, keepGoingWaits, openBacklogItems, positionOf } from "../backlog-order";
 import { liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
 import { leadBranchStem, taskSlug } from "../branch-names";
 import { commandsEqual, isSingleLineCommand } from "../command-match";
@@ -327,6 +329,13 @@ function pickId(p: unknown): string | undefined {
   return typeof id === "string" ? id : undefined;
 }
 
+function keepGoingStillAllows(ctx: LeadCtx, d: LeadStoreState, t: LeadTask, at: number): boolean {
+  if (!d.backlog.keepGoing || d.lead?.status !== "running" || !ctx.leadAvailable()) return false;
+  const pending = d.backlog.replanPending;
+  if (pending && pending.since + REPLAN_WAIT_MS > at) return false;
+  return keepGoingCandidates(d).some((x) => x.id === t.id);
+}
+
 /** Runs after every state change that can free or take a slot. Lowering the
  *  limit never stops anything; it only blocks starts. A task that is paused,
  *  held or waiting on a card gives its slot up, and resuming or answering never
@@ -379,6 +388,8 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         const base = pickBases.get(id);
         if (!t || t.state !== "draft" || base === undefined) continue;
         if (base === null && !isReportOnly(t)) continue;
+        // The picks were made before git was awaited; the user or the Lead may have changed what keep going may start since.
+        if (!keepGoingStillAllows(ctx, d, t, at)) continue;
         beginTask(d, t, at, { kind: "keep_going" }, base ?? undefined);
         promoted.push({ id: t.id, title: t.title });
       }
@@ -460,6 +471,7 @@ type CreateTaskInput = {
   newBranch?: { name: string; from?: string; fromQuote?: string; userMessageId?: string };
 };
 
+const DRAFT_CHANGED_TEXT = "This changed since you looked. Review it again.";
 const ANSWER_SOURCE_TEXT = "An answer to an agent's question can be a decision, not a goal or a task.";
 const PUBLISH_TASK_TEXT = "Antgrid made this task for the user's Create PR tap; it cannot be changed.";
 
@@ -527,6 +539,13 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
   if (input.research && input.newBranch) {
     throw new LeadRefusal("INVALID_ARGUMENT", "A research task does not land anywhere, so it takes no newBranch.");
   }
+  // A research task starts without the owner's Start, so it may only read and report: nothing it does can land on a branch.
+  if (input.research && (input.goals.length === 0 || input.goals.some((g) => g.proof.kind !== "report") || input.allowedCommands.length > 0)) {
+    throw new LeadRefusal(
+      "INVALID_ARGUMENT",
+      "Research is for reading and reporting only: every goal must be proved by a report and no commands are allowed. Propose a draft for work that changes code.",
+    );
+  }
   // Git reads stay outside the store lock.
   if (input.base) {
     if (!branchNameOk(input.base.branch) || !(await localBranchExists(ctx, input.base.branch))) {
@@ -540,10 +559,6 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
   const nb = input.newBranch ? await checkNewBranch(ctx, input.newBranch) : undefined;
   // Best effort: a failing git must not stop the proposal.
   const fallback = await defaultBase(ctx).catch(() => null);
-  const researchBase = input.research ? (input.base?.branch ?? fallback) : null;
-  if (researchBase && !input.base && !(await localBranchExists(ctx, researchBase))) {
-    throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${researchBase} no longer exists.`);
-  }
 
   const made = await ctx.mutate((d) => {
     const at = ctx.now();
@@ -720,19 +735,14 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     }
     const adoptedDecisionIds = adoptDecisions(d, id, input.userMessageIds, input.decisionIds);
 
-    let research: { base: string | undefined } | undefined;
     if (input.research) {
-      const pick = input.base?.branch ?? researchBase ?? undefined;
-      if (!pick && !isReportOnly(task)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
       task.research = true;
       task.state = "queued";
-      if (pick) task.integration = { base: pick, state: "pending" };
-      research = { base: pick };
     }
     return {
       taskId: id,
       title: task.title,
-      researching: research !== undefined,
+      researching: input.research === true,
       result: {
         taskId: id,
         state: task.state,
@@ -1371,8 +1381,7 @@ async function workerFacts(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, 
 export async function getState(ctx: LeadCtx): Promise<Result> {
   const state = ctx.read();
   const tasks = [];
-  const isBacklogItem = (t: LeadTask) => t.state === "draft" && t.backlog !== undefined && (t.backlog.confirmed !== undefined || t.backlog.suggested !== undefined);
-  for (const task of state.tasks.filter((t) => t.closedAt === undefined && !isBacklogItem(t)).sort((a, b) => a.order - b.order)) {
+  for (const task of state.tasks.filter((t) => t.closedAt === undefined && !isOpenItem(t)).sort((a, b) => a.order - b.order)) {
     const facts = await Promise.all(
       state.workers.filter((w) => w.taskId === task.id && !w.gone).map((w) => workerFacts(ctx, state, task, w)),
     );
@@ -1617,22 +1626,28 @@ export async function rebindMessage(
 
 export type StartedBy = { kind: "user" | "keep_going" | "message"; userMessageId?: string };
 
-export async function startTask(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<Result> {
+export async function startTask(ctx: LeadCtx, actor: Actor, input: { taskId: string; digest?: string }): Promise<Result> {
   requireUser(actor, "start a task");
-  return startTaskAs(ctx, actor, input.taskId, { kind: "user" });
+  return startTaskAs(ctx, actor, input.taskId, { kind: "user" }, input.digest);
 }
 
-export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by: StartedBy): Promise<Result> {
+function notWaitingOnOk(t: LeadTask, by: StartedBy): void {
+  if (t.backlog?.needsOk !== undefined) {
+    throw new LeadRefusal("NEEDS_OK", "The user has to OK this item's change before it starts.");
+  }
+  if (by.kind !== "user" && t.backlog?.confirmed === undefined) {
+    throw new LeadRefusal("NOT_CONFIRMED", "The user has not confirmed this item.");
+  }
+}
+
+export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by: StartedBy, digest?: string): Promise<Result> {
   if (by.kind === "user") requireUser(actor, "start a task");
   else if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts a task this way.");
   const draft = findTask(ctx.read(), taskId);
   if (draft.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
-  if (draft.backlog?.needsOk !== undefined) {
-    throw new LeadRefusal("NEEDS_OK", "The user has to OK this item's change before it starts.");
-  }
-  if (by.kind !== "user" && draft.backlog?.confirmed === undefined) {
-    throw new LeadRefusal("NOT_CONFIRMED", "The user has not confirmed this item.");
-  }
+  // Checked before git so a changed card never costs a cut branch; the lock check below is the one that decides.
+  if (digest !== undefined && digest !== draftDigest(draft)) throw new LeadRefusal("DRAFT_CHANGED", DRAFT_CHANGED_TEXT);
+  notWaitingOnOk(draft, by);
   if (by.kind === "message") {
     const m = by.userMessageId !== undefined ? ctx.read().userMessages.find((x) => x.id === by.userMessageId) : undefined;
     if (!m || !authorizes(m)) throw new LeadRefusal("INVALID_ARGUMENT", "Start only on a message the user typed.");
@@ -1654,6 +1669,8 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
     requireLeadOpen(d);
     const t = findTask(d, taskId);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
+    if (digest !== undefined && digest !== draftDigest(t)) throw new LeadRefusal("DRAFT_CHANGED", DRAFT_CHANGED_TEXT);
+    notWaitingOnOk(t, by);
     if ((t.base?.branch ?? null) !== (draft.base?.branch ?? null)) throw new LeadRefusal("TASK_BUSY", "The task changed while it was starting. Try again.");
     if (!pick && !isReportOnly(t)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
     const at = ctx.now();

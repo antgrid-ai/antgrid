@@ -64,6 +64,7 @@ String leadErrorText(String? code) => switch (code) {
   'PLAN_QUESTION_OPEN' => 'Answer the question first.',
   'BACKLOG_FULL' => 'The backlog is full. Drop some items first.',
   'NEEDS_OK' => 'Review the change first.',
+  'DRAFT_CHANGED' => 'This changed since you looked. Review it again.',
   'BRANCH_EXISTS' =>
     'A branch with that name already exists. Pick it under Change, or ask for another name.',
   'BRANCH_NAME_INVALID' => "Git can't use that branch name. Ask for another.",
@@ -761,11 +762,20 @@ const String kLeadAdd = 'Add';
 const String kLeadDismiss = 'Dismiss';
 String leadDroppedToggle(int n, {required bool open}) =>
     'Dropped · $n ${open ? '▾' : '▸'}';
-String leadDroppedRow(String title, String time, {String? leadReason}) {
-  final base = '$title · dropped by you, $time';
-  return leadReason == null || leadReason.isEmpty
+String leadDroppedRow(
+  String title,
+  String time, {
+  bool byYou = true,
+  String? reason,
+  String? leadReason,
+}) {
+  final base = byYou ? '$title · dropped by you, $time' : '$title · dropped, $time';
+  final withReason = reason == null || reason.isEmpty
       ? base
-      : "$base · Lead's suggestion: $leadReason";
+      : '$base · $reason';
+  return leadReason == null || leadReason.isEmpty
+      ? withReason
+      : "$withReason · Lead's suggestion: $leadReason";
 }
 
 String leadLeftOutAtImport(String text, String why) =>

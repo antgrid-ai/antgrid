@@ -20,6 +20,7 @@ import {
   type LeadTask,
   type LeadWorker,
   type WorkerTurnEndInfo,
+  taskBaseBranch,
 } from "../contracts";
 import { nextLeadBranch } from "../branch-names";
 import { gateOutbound, type GateOutcome } from "../outbound-gate";
@@ -263,8 +264,9 @@ export async function startWorker(
     if (live.some((w) => w.taskId === task.id)) throw new LeadRefusal("WORKER_LIMIT", "This task takes one agent.");
     if (!landing || landing.state !== "publishing" || !landing.publish) throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
   }
-  // A report-only task has no base: its copy is cut from the project's HEAD commit.
-  const base = landing ? landing.branch : (task.integration?.base ?? "");
+  // A report-only task with no base reads the project's HEAD commit; research
+  // never integrates, so a branch the user named for it is only where it reads.
+  const base = landing ? landing.branch : (taskBaseBranch(task) ?? "");
 
   const branch = await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name);
   const attemptId = randomUUID();
@@ -519,7 +521,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
     const preamble = renderWorkerPreamble({
       checkoutPath: old.profile.checkoutPath,
       branch: old.branch,
-      baseBranch: task.integration?.base ?? "",
+      baseBranch: taskBaseBranch(task) ?? "",
       allowedCommands: task.allowedCommands.map((a) => a.command),
     });
     const first = firstMessage(ctx, task.id, preamble);
@@ -720,7 +722,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   }
 
   const cwd = worker.profile.checkoutPath;
-  const base = task.integration?.base ?? "";
+  const base = taskBaseBranch(task) ?? "";
   const [tip, counts, status] = await Promise.all([
     gitOut(ctx, cwd, ["rev-parse", "HEAD"]),
     base ? gitOut(ctx, cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),

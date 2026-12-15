@@ -33,6 +33,7 @@ import {
 } from "../contracts";
 import { itemReady, keepGoingCandidates, openBacklogItems, positionOf } from "../backlog-order";
 import { taskSlug } from "../branch-names";
+import { draftDigest } from "../draft-digest";
 import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { readLeadFile, type LeadReadRoots } from "../read-tools";
 import type { LeadCtx } from "../service";
@@ -539,7 +540,7 @@ export function getPlan(ctx: LeadCtx, actor: Actor, input: { planId: string }): 
   return { plan };
 }
 
-type PlanAnswer = { questionId: string; optionId?: string | undefined; text?: string | undefined };
+type PlanAnswer = { questionId: string; needsYouId?: string | undefined; optionId?: string | undefined; text?: string | undefined };
 
 export async function confirmPlan(
   ctx: LeadCtx,
@@ -559,9 +560,11 @@ export async function confirmPlan(
     .map((id) => before.needsYou.find((n) => n.id === id))
     .filter((n): n is LeadNeedsYou => n !== undefined && n.kind === "lead_question" && n.resolvedAt === undefined && n.ask !== undefined);
   const answers = input.answers ?? [];
+  const forRow = (row: LeadNeedsYou) =>
+    answers.filter((a) => (a.needsYouId ?? row.id) === row.id && row.ask!.questions.some((q) => q.id === a.questionId));
   for (const row of rows) {
     for (const q of row.ask!.questions) {
-      if (!answers.some((a) => a.questionId === q.id)) {
+      if (!forRow(row).some((a) => a.questionId === q.id)) {
         throw new LeadRefusal("PLAN_QUESTION_OPEN", "Answer the plan's questions before confirming it.");
       }
     }
@@ -584,7 +587,7 @@ export async function confirmPlan(
   }
 
   for (const row of rows) {
-    const mine = answers.filter((a) => row.ask!.questions.some((q) => q.id === a.questionId));
+    const mine = forRow(row).map(({ needsYouId: _card, ...a }) => a);
     await answerLeadQuestion(ctx, actor, { needsYouId: row.id, answers: mine });
   }
 
@@ -747,6 +750,11 @@ interface ScopeResult {
   drop?: { why: string };
 }
 
+/** Any newer chat line would otherwise do: the owner's words must name the item, or be bound to it. */
+function askedAbout(d: LeadStoreState, c: Citation, t: LeadTask): boolean {
+  return boundTo(c.message, t) || namesItemNow(d, c.message, c.quote, t);
+}
+
 function ownerVerbatim(cite: Citation | undefined, goals: readonly GoalIn[], commands: readonly string[]): boolean {
   if (!cite) return false;
   return goals.every((g) => quoteIn(g.quote, cite.message.text)) && commands.every((c) => quoteIn(c, cite.message.text));
@@ -882,9 +890,10 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             const fileText = fileFor(op.fromFile);
             const { scope, verbatim } = scopeFor(t, op.goals, op.commands, fileText, c);
             if (fileText) t.backlog!.fromFile = fileText.path;
-            if (!guarded(t) || (c && verbatim)) {
-              applyScope(t, at, scope, c?.message.id ?? t.firstMessageId);
-              record(t, c ? "user_chat" : "lead", "reworded", `Changed the scope of ${t.title}`, op.why, c);
+            const asked = c !== undefined && askedAbout(d, c, t) ? c : undefined;
+            if (!guarded(t) || (asked && verbatim)) {
+              applyScope(t, at, scope, asked?.message.id ?? t.firstMessageId);
+              record(t, asked ? "user_chat" : "lead", "reworded", `Changed the scope of ${t.title}`, op.why, asked);
             } else {
               changeIds.push(propose(t, at, scope, "scope_proposed", op.why));
               proposed.add(t.id);
@@ -893,9 +902,8 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
           }
           case "drop": {
             const t = backlogDraft(d, op.taskId);
-            // Any newer chat line would otherwise do: the owner's words must name this item, or be bound to it.
             const c = citeFor(cite, t);
-            const asked = c !== undefined && (boundTo(c.message, t) || namesItemNow(d, c.message, c.quote, t));
+            const asked = c !== undefined && askedAbout(d, c, t);
             if (!guarded(t) || asked) {
               const leadSuggested = isSuggestion(t) ? (t.backlog!.why ?? t.title) : undefined;
               const r = dropItem(d, t, at, {
@@ -920,21 +928,26 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             const c = citeFor(cite, t);
             for (const b of op.into) checkBody(b);
             const parts = op.into.map((b) => scopeFor(undefined, b.goals, b.commands, undefined, c));
-            if (!guarded(t) || (c && parts.every((p) => p.verbatim))) {
+            const asked = c !== undefined && askedAbout(d, c, t) ? c : undefined;
+            if (!guarded(t) || (asked && parts.every((p) => p.verbatim))) {
               const at0 = placedItems(d).findIndex((x) => x.id === t.id);
               const [head, ...tail] = op.into;
-              applyScope(t, at, { title: head!.title, short: head!.short, ...parts[0]!.scope }, c?.message.id ?? t.firstMessageId);
+              const from = asked?.message.id ?? t.firstMessageId;
+              applyScope(t, at, { title: head!.title, short: head!.short, ...parts[0]!.scope }, from);
               const made = tail.map((b, k) => {
                 const n = newDraft(d, at, {
                   title: b.title,
                   short: b.short,
                   firstMessageId: t.firstMessageId,
-                  goals: makeGoals(at, b.goals, c?.message.id ?? t.firstMessageId),
+                  goals: makeGoals(at, b.goals, from),
                   commands: b.commands,
-                  commandsFrom: c?.message.id ?? t.firstMessageId,
+                  commandsFrom: from,
                   afterTaskIds: t.afterTaskIds,
+                  // A part keeps the source of its whole: a part of an item the owner has not OK'd
+                  // still needs their OK, and is placed in the backlog beside it.
                   backlog: {
-                    source: "user",
+                    source: t.backlog!.source,
+                    ...(t.backlog!.foundInTaskId ? { foundInTaskId: t.backlog!.foundInTaskId } : {}),
                     ...(t.backlog!.fromFile ? { fromFile: t.backlog!.fromFile } : {}),
                     ...(t.backlog!.confirmed ? { confirmed: { ...t.backlog!.confirmed } } : {}),
                     handPlaced: false,
@@ -945,8 +958,8 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
                 if (at0 >= 0) placeAt(d, n.id, at0 + 2 + k);
                 return n;
               });
-              record(t, c ? "user_chat" : "lead", "reworded", `Split into ${op.into.length} items`, op.why, c);
-              for (const n of made) note(n, at, c ? "user_chat" : "lead", "added", `Split from ${t.title}`, { userMessageId: c?.message.id });
+              record(t, asked ? "user_chat" : "lead", "reworded", `Split into ${op.into.length} items`, op.why, asked);
+              for (const n of made) note(n, at, asked ? "user_chat" : "lead", "added", `Split from ${t.title}`, { userMessageId: asked?.message.id });
             } else {
               // The remaining parts wait as suggestions; the first part waits as a change to this item.
               const [head, ...tail] = op.into;
@@ -977,8 +990,10 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             if (c) for (const t of tasks) citeFor(c, t);
             checkBody(op.into);
             const part = scopeFor(undefined, op.into.goals, op.into.commands, undefined, c);
-            if (!tasks.some(guarded) || (c && part.verbatim)) {
-              applyScope(lead, at, { title: op.into.title, short: op.into.short, ...part.scope }, c?.message.id ?? lead.firstMessageId);
+            const askedOf = (t: LeadTask): boolean => c !== undefined && askedAbout(d, c, t);
+            const asked = tasks.some(askedOf) ? c : undefined;
+            if (!tasks.some(guarded) || (asked && part.verbatim && tasks.every((t) => !guarded(t) || askedOf(t)))) {
+              applyScope(lead, at, { title: op.into.title, short: op.into.short, ...part.scope }, asked?.message.id ?? lead.firstMessageId);
               const gone = new Set(tasks.slice(1).map((t) => t.id));
               for (const other of d.tasks) {
                 if (!gone.has(other.id) && other.afterTaskIds.some((x) => gone.has(x))) {
@@ -986,10 +1001,17 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
                 }
               }
               for (const t of tasks.slice(1)) {
-                const r = dropItem(d, t, at, { actor: c ? "user_chat" : "lead", kind: "dropped", by: c ? "user" : "bridge", userMessageId: c?.message.id, reason: `Merged into ${lead.title}` });
+                const mine = askedOf(t);
+                const r = dropItem(d, t, at, {
+                  actor: mine ? "user_chat" : "lead",
+                  kind: "dropped",
+                  by: mine ? "user" : "bridge",
+                  userMessageId: mine ? c?.message.id : undefined,
+                  reason: `Merged into ${lead.title}`,
+                });
                 if (r) ready.push(r);
               }
-              record(lead, c ? "user_chat" : "lead", "reworded", `Merged ${tasks.length} items`, op.why, c);
+              record(lead, asked ? "user_chat" : "lead", "reworded", `Merged ${tasks.length} items`, op.why, asked);
             } else {
               changeIds.push(propose(lead, at, { title: op.into.title, short: op.into.short, ...part.scope }, "merge_proposed", op.why));
               proposed.add(lead.id);
@@ -1209,11 +1231,14 @@ export async function backlogDrop(ctx: LeadCtx, actor: Actor, i: { taskId: strin
   return {};
 }
 
-export async function backlogOk(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
+export async function backlogOk(ctx: LeadCtx, actor: Actor, i: { taskId: string; digest?: string }): Promise<Result> {
   requireUser(actor, "OK a backlog item");
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
     const t = backlogDraft(d, i.taskId);
+    if (i.digest !== undefined && i.digest !== draftDigest(t)) {
+      throw new LeadRefusal("DRAFT_CHANGED", "This changed since you looked. Review it again.");
+    }
     const b = t.backlog!;
     const at = ctx.now();
     if (isSuggestion(t)) throw new LeadRefusal("INVALID_ARGUMENT", "Use Add on a suggestion.");

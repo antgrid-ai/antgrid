@@ -191,6 +191,73 @@ void main() {
     );
   });
 
+  testWidgets('a drop the bridge made does not read as the owner\'s', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      backlog: leadBacklogJson(
+        dropped: [
+          {
+            'id': 'x2',
+            'title': 'Stale idea',
+            'at': leadAt(10, 7),
+            'by': 'bridge',
+            'reason': 'Its message moved to another task',
+          },
+        ],
+      ),
+    );
+    await _tap(tester, find.text('Dropped · 1 ▸'));
+    expect(
+      find.text('Stale idea · dropped, 10:07 · Its message moved to another task'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('dropped by you'), findsNothing);
+  });
+
+  testWidgets('Start and OK send the fingerprint of the item shown', (
+    tester,
+  ) async {
+    final sent = await _pump(
+      tester,
+      backlog: leadBacklogJson(
+        items: [
+          leadBacklogItemJson(
+            'b3',
+            title: 'Toast overlap',
+            confirmedAt: leadAt(9, 12),
+            digest: 'dg3',
+          ),
+          leadBacklogItemJson(
+            'b2',
+            position: 2,
+            title: 'Export logs',
+            source: 'agent',
+            confirmedAt: leadAt(9, 12),
+            needsOkReason: 'adds a command',
+            digest: 'dg2',
+            ready: false,
+          ),
+        ],
+      ),
+      details: {'b2': _detail('b2', backlog: {'source': 'agent'})},
+    );
+    await _tap(tester, find.text('Start'));
+    expect(sent.last, {
+      'kind': LeadActionKind.startTask,
+      'taskId': 'b3',
+      'digest': 'dg3',
+    });
+    await _tap(tester, find.text('Review'));
+    await _tap(tester, find.text('OK'));
+    expect(sent.last, {
+      'kind': LeadActionKind.backlogOk,
+      'taskId': 'b2',
+      'digest': 'dg2',
+    });
+  });
+
   testWidgets('review shows what changes in full and OK or keep sends it', (
     tester,
   ) async {

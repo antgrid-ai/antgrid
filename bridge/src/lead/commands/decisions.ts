@@ -34,6 +34,16 @@ function decisionMessage(state: LeadStoreState, id: string): UserMessage {
   return m;
 }
 
+/** A decision is only taken back or replaced by words the user said after the ones it rests on; its own source cannot undo it. */
+function saidAfterSource(d: LeadStoreState, m: UserMessage, decision: LeadDecision): boolean {
+  if (m.id === decision.sourceMessageId) return false;
+  const at = d.userMessages.findIndex((x) => x.id === decision.sourceMessageId);
+  const here = d.userMessages.findIndex((x) => x.id === m.id);
+  return at >= 0 && here >= 0 ? here > at : m.at > decision.at;
+}
+
+const NOT_NEWER = "That message is not newer than the one the decision came from. Cite what the user said after it.";
+
 const liveIn = (state: Pick<LeadStoreState, "decisions">, scope: LeadDecision["scope"], taskId: string | null): LeadDecision[] =>
   state.decisions.filter((d) => d.state === "live" && d.scope === scope && (scope === "project" || d.taskId === taskId));
 
@@ -116,6 +126,7 @@ export async function recordDecision(
           "A decision for a task already wins over one for every task; do not supersede across them.",
         );
       }
+      if (!saidAfterSource(d, m, old)) throw new LeadRefusal("MESSAGE_NOT_ASKING", NOT_NEWER);
     }
     if (liveIn(d, scope, taskId).length - (old ? 1 : 0) >= MAX_LIVE_DECISIONS_PER_SCOPE) {
       throw new LeadRefusal("INVALID_ARGUMENT", "Supersede one or ask the user which to drop.");
@@ -173,6 +184,7 @@ export async function dropDecisionTool(
     const decision = d.decisions.find((x) => x.id === i.decisionId);
     if (!decision) throw new LeadRefusal("UNKNOWN_DECISION", "There is no decision with that id.");
     if (decision.state !== "live") throw new LeadRefusal("ALREADY_ANSWERED", "That decision is no longer in force.");
+    if (!saidAfterSource(d, m, decision)) throw new LeadRefusal("MESSAGE_NOT_ASKING", NOT_NEWER);
     endDecision(decision, "dropped", ctx.now(), "lead");
     return workersToSync(d, decision.scope === "project" ? "all" : reachedTaskIds(decision)).map((w) => w.sessionId);
   });
@@ -316,7 +328,7 @@ export async function syncWorkerDecisions(
 ): Promise<void> {
   for (const workerId of workerIds) {
     try {
-      await syncOne(ctx, workerId, render);
+      await oneAtATime(ctx, workerId, () => syncOne(ctx, workerId, render));
     } catch (err) {
       // A gone agent or a full queue must not stop the others from hearing.
       if (err instanceof LeadRefusal) {
@@ -326,6 +338,22 @@ export async function syncWorkerDecisions(
       ctx.deps.reportError(err, "lead:syncWorkerDecisions");
     }
   }
+}
+
+const syncChains = new WeakMap<LeadCtx, Map<string, Promise<void>>>();
+
+/** Syncs for one agent run in turn: each reads what the one before it recorded,
+ *  so an older update finishing late can never overwrite what a newer one told. */
+function oneAtATime(ctx: LeadCtx, workerId: string, run: () => Promise<void>): Promise<void> {
+  let chains = syncChains.get(ctx);
+  if (!chains) syncChains.set(ctx, (chains = new Map()));
+  const next = (chains.get(workerId) ?? Promise.resolve()).then(run);
+  const settled = next.catch(() => undefined);
+  chains.set(workerId, settled);
+  void settled.then(() => {
+    if (chains.get(workerId) === settled) chains.delete(workerId);
+  });
+  return next;
 }
 
 async function syncOne(ctx: LeadCtx, workerId: string, render: typeof renderWorkerDecisionsUpdate): Promise<void> {

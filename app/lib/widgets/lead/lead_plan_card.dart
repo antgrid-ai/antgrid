@@ -47,9 +47,23 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
     setState(() => _busy = true);
     await actions.confirmPlan(widget.plan.id, [
       for (final a in answers ?? const <LeadChoiceAnswer>[])
-        (questionId: a.questionId, optionId: a.optionId, text: a.text),
+        (
+          questionId: _splitKey(a.questionId).questionId,
+          optionId: a.optionId,
+          text: a.text,
+          needsYouId: _splitKey(a.questionId).rowId,
+        ),
     ]);
     if (mounted) setState(() => _busy = false);
+  }
+
+  // Every row numbers its questions from q1, so a question is told apart from
+  // another row's by the row it belongs to.
+  static String _key(String rowId, String questionId) => '$rowId/$questionId';
+
+  static ({String rowId, String questionId}) _splitKey(String key) {
+    final at = key.lastIndexOf('/');
+    return (rowId: key.substring(0, at), questionId: key.substring(at + 1));
   }
 
   /// The open questions the lead asked while drafting this plan.
@@ -139,7 +153,7 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
       for (final r in rows)
         for (final q in r.ask!.questions)
           LeadChoiceQuestion(
-            id: q.id,
+            id: _key(r.id, q.id),
             text: q.text,
             options: [
               for (final o in q.options)

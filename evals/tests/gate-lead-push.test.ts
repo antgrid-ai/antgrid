@@ -28,6 +28,12 @@ function ask(index: number, command: string, question: string): Record<string, u
 
 const QUESTION_PROMPT = "Keep the old endpoint?";
 const SETTLED_PROMPT = "Which endpoint should stay?";
+/**
+ * Reads the scripted Lead makes before answering a held question. A scripted
+ * answer otherwise lands inside one state-coalescing window, so no frame would
+ * ever carry the held question and a card shown beside it would go unseen.
+ */
+const HOLD_READS = 30;
 
 function leadScript(sinkDir: string): Record<string, unknown> {
   const task = (title: string) => ({
@@ -111,6 +117,7 @@ function leadScript(sinkDir: string): Record<string, unknown> {
         on: `\\(question ([0-9a-f-]{36})\\): its agent asked[\\s\\S]*${SETTLED_PROMPT}`,
         capture: { qid: 1 },
         calls: [
+          ...Array.from({ length: HOLD_READS }, () => ({ tool: "get_state", args: {} })),
           { tool: "get_state", args: {}, save: { goalId: "tasks.3.goals.0.id" } },
           {
             tool: "answer_agent_question",
@@ -243,6 +250,19 @@ describe("gate: lead pushes", () => {
     expect((await leadRequest(env.app, pid, { kind: "say", text: "Start an answerer" })).ok).toBe(true);
     const drafted = await waitLeadState(env.app, (s) => s.tasks.some((t: any) => t.title === "Delta" && t.state === "draft"));
     const deltaId = drafted.tasks.find((t: any) => t.title === "Delta").id as string;
+    // The question is held only between the agent asking and the Lead answering, so every live
+    // frame is read as it arrives; a sample taken after the answer would see it already resolved.
+    let sawCard = false;
+    let sawHeld = false;
+    const look = (s: any) => {
+      sawCard ||= s.needsYou.some((n: any) => n.taskId === deltaId && n.kind === "worker_question");
+      sawHeld ||= s.tasks.some((t: any) => t.id === deltaId && t.questionWithLead);
+    };
+    // Never matches, so no frame is taken from the queue; it only reads each one as it is delivered.
+    void env.app.waitFor((m: any) => {
+      if (m.type === "lead:state" && m._streamId === pid) look(m);
+      return false;
+    }, 60_000).catch(() => {});
     expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: deltaId })).ok).toBe(true);
     await waitSink<any[]>(
       sink,
@@ -250,17 +270,15 @@ describe("gate: lead pushes", () => {
       (calls) => calls.some((c) => c.tool === "answer_agent_question" && c.result?.ok === true),
       40_000,
     );
-    let sawCard = false;
-    await waitLeadState(env.app, (s) => {
-      sawCard ||= s.needsYou.some((n: any) => n.taskId === deltaId && n.kind === "worker_question");
-      return true;
-    });
+    look(await waitLeadState(env.app, () => true));
     await Bun.sleep(2_000);
 
     const fresh = env.relay.pushDeliveries().slice(before)
       .map((d) => openSealedPush(d, keys.privateKey))
       .filter((p) => p.taskId === deltaId);
     expect(fresh).toHaveLength(0);
+    // The held question was on the wire while the Lead decided, so a card shown in that window would have been seen.
+    expect(sawHeld).toBe(true);
     expect(sawCard).toBe(false);
   }, 180_000);
 });

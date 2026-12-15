@@ -79,7 +79,7 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
     const row = raiseNeedsYou(d, at, { taskId, kind: "lead_question", ask });
     for (const m of about) setTriage(d, m, "unclear", m.triage?.taskIds ?? [], undefined, at);
     if (taskId !== null) hist(findTask(d, taskId), at, "lead_question_asked", "The lead asked the user a question.");
-    return { needsYouId: row.id, questionIds: ask.questions.map((q) => q.id) };
+    return { needsYouId: row.id };
   });
   return out;
 }
@@ -125,7 +125,7 @@ export async function answerLeadQuestion(
     }
     const at = ctx.now();
     const taskId = row.taskId !== null && d.tasks.some((t) => t.id === row.taskId && !isFinished(t)) ? row.taskId : null;
-    const sent: { id: string; text: string; no: number }[] = [];
+    const sent: { id: string; text: string; no: number; question: string }[] = [];
     const messageIds: string[] = [];
     for (const [no, q] of ask.questions.entries()) {
       const entry = a.answers.find((x) => x.questionId === q.id)!;
@@ -141,18 +141,18 @@ export async function answerLeadQuestion(
       }
       const id = recordLeadAnswer(d, at, { text, answerTo: { needsYouId: row.id, question: q.text }, taskId });
       messageIds.push(id);
-      sent.push({ id, text, no: no + 1 });
+      sent.push({ id, text, no: no + 1, question: q.text });
     }
     row.ask = { ...ask, answerMessageIds: messageIds };
     row.resolvedAt = at;
     const t = taskId ? d.tasks.find((x) => x.id === taskId) : undefined;
     if (t) hist(t, at, "lead_question_answered", "The user answered the lead's question.");
-    return { sent, title: t?.title };
+    return { sent, title: t?.title, cardId: row.id };
   });
   for (const s of out.sent) {
     ctx.queueUser(
       s.id,
-      renderLeadUser({ messageId: s.id, text: s.text, ...(out.title ? { taskTitle: out.title } : {}), clause: "answer", questionNo: s.no }),
+      renderLeadUser({ messageId: s.id, text: s.text, ...(out.title ? { taskTitle: out.title } : {}), clause: "answer", questionNo: s.no, cardId: out.cardId, question: s.question }),
     );
   }
   return {};

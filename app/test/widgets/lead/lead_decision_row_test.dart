@@ -58,6 +58,29 @@ void main() {
     expect(find.text('Noted for Dark mode: Use the existing token set'), findsOneWidget);
   });
 
+  testWidgets('a decision on a confirmed plan item names the item', (
+    tester,
+  ) async {
+    final s = leadStateFixture(
+      decisions: [leadDecisionJson('d1', taskId: 'b2')],
+      backlog: leadBacklogJson(
+        items: [
+          leadBacklogItemJson(
+            'b2',
+            title: 'Export logs',
+            short: 'Logs',
+            confirmedAt: leadAt(9, 12),
+          ),
+        ],
+      ),
+    );
+    await _pump(tester, s, 'd1');
+    expect(
+      find.text('Noted for Logs: Use the existing token set'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a project decision reads for every task', (tester) async {
     final s = _state([leadDecisionJson('d1', scope: 'project', taskId: null)]);
     await _pump(tester, s, 'd1');

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { AbMessageSchema } from "../../src/protocol";
-import { LeadStateWireSchema, LeadStoreStateSchema, LeadTaskDetailSchema, isReportOnly, LeadRefusal, USER_MESSAGE_PREVIEW_MAX, type LeadStoreState } from "../../src/lead/contracts";
+import { LeadStateWireSchema, LeadStoreStateSchema, LeadTaskDetailSchema, isReportOnly, LeadRefusal, USER_MESSAGE_PREVIEW_MAX, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { buildLeadStateWire, buildLeadTaskDetail, firstWords } from "../../src/lead/wire";
+import { draftDigest } from "../../src/lead/draft-digest";
 import { approval, evidence, goal, message, needsYou, store, task } from "./wire-fixtures";
 
 const H = 3_600_000;
@@ -305,7 +306,7 @@ describe("the lead's wire additions", () => {
     const tw = w.tasks[0] as any;
     expect(tw.state).toBe("working");
     expect(tw.needsYouIds).toEqual([]);
-    expect(tw.questionWithLead).toEqual({ id: held.id, since: 4 });
+    expect(tw.questionWithLead).toEqual({ id: held.id, since: 4, workerId: "w1" });
     expect(w.needsYou).toEqual([]);
     expect(JSON.stringify(w)).not.toContain("Which database?");
     expect(frame(w).success).toBe(true);
@@ -480,6 +481,31 @@ describe("the lead's wire additions", () => {
     expect(text).not.toContain("GOAL-QUOTE");
     expect(text).not.toContain("SECRET-CMD");
     expect(frame(w).success).toBe(true);
+  });
+
+  test("a draft card and a backlog item carry the digest of what they authorize", () => {
+    const card = draft({ id: "d", title: "Delta", order: 4, backlog: meta() });
+    const item = task({ id: "a", title: "Alpha", order: 1, state: "draft", backlog: meta({ confirmed, source: "user" }) });
+    const w = wire(store({ tasks: [card, item] }));
+    expect((w.tasks[0] as any).digest).toBe(draftDigest(card));
+    expect(w.backlog.items[0]!.digest).toBe(draftDigest(item));
+    const changed = { ...item, allowedCommands: [{ command: "bun test", sourceMessageId: "m1", at: 1 }] } as LeadTask;
+    expect(draftDigest(changed)).not.toBe(draftDigest(item));
+  });
+
+  test("a held question names the agent and the goal it came from", () => {
+    const held = heldRow("t1", { goalId: "g1" });
+    const w = wire(store({ tasks: [task({ id: "t1" })], needsYou: [held] }));
+    expect((w.tasks[0] as any).questionWithLead).toEqual({ id: held.id, since: 4, workerId: "w1", goalId: "g1" });
+    expect(frame(w).success).toBe(true);
+  });
+
+  test("an item the Lead added is ranked with the confirmed ones, not at zero", () => {
+    const a = task({ id: "a", title: "A", order: 1, state: "draft", backlog: meta({ confirmed, source: "user" }) });
+    const added = task({ id: "n", title: "New", order: 2, state: "draft", backlog: meta({ source: "lead" }) });
+    const b = task({ id: "b", title: "B", order: 3, state: "draft", backlog: meta({ confirmed, source: "user" }) });
+    const w = wire(store({ tasks: [a, added, b] }));
+    expect(w.backlog.items.map((i) => [i.id, i.position])).toEqual([["a", 1], ["n", 2], ["b", 3]]);
   });
 
   test("a draft card carries no backlog changes or pending proposal", () => {

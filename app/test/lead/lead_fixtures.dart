@@ -585,10 +585,12 @@ Map<String, Object?> leadDraftJson({
   String title = 'Add a settings toggle',
   int order = 6,
   bool withBase = true,
+  String? digest,
 }) => {
   'id': id,
   'title': title,
   'short': 'Toggle',
+  'digest': ?digest,
   'slug': 'add-a-settings-toggle',
   'areas': const ['app'],
   'state': 'draft',
@@ -787,6 +789,7 @@ Map<String, Object?> leadBacklogItemJson(
   String? needsOkReason,
   int? confirmedAt,
   String? orderNote,
+  String? digest,
 }) => {
   'id': id,
   'title': title ?? 'Item $id',
@@ -802,6 +805,7 @@ Map<String, Object?> leadBacklogItemJson(
   'handPlaced': handPlaced,
   'ready': ready,
   'orderNote': ?orderNote,
+  'digest': ?digest,
 };
 
 Map<String, Object?> leadPlanHeaderJson(
