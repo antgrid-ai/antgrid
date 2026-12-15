@@ -441,10 +441,14 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
 - **One authorization feed.** Which commands a worker may run for a task, which lines reach it and
   which approvals exist all come from the Lead service's store (`taskAuthorization`). Nothing else
   (bus lines, schedules, MCP) may widen them. The outbound floor (`gateOutbound`) holds HARD lines
-  for the user even when the Lead sends them.
+  for the user even when the Lead sends them. `lead_answer` is the only new authorizing `via`;
+  `answer`, `plan_ok` and `create_pr` never authorize.
 - **One auto-answer for worker prompts.** `decideWorkerPrompt` (`src/lead/worker-approvals.ts`)
   allows a worker's shell prompt only for an exact allowed or approved command or a routine git
   command `isRoutineGit` accepts; everything else asks the user. Workers get no `Bash(...)` rules.
+  Its publish arm is the only push auto-answer: it is keyed to tasks that carry `publishes`, which
+  only the `create_pr` user action creates, and it matches one exact push or pull-request command
+  for that branch at the pinned tip. The bridge itself never pushes.
 - **Proof is a command-execution path.** `src/lead/proof-runner.ts` runs only the task's allowed
   commands, matched exactly, in the shell of the worker's vendor (an explicit argv, never
   `shell: true`), in a managed copy, with `ANTGRID_*` and `CLAUDE*` variables removed
@@ -459,7 +463,9 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   fast-forward with `merge-base --is-ancestor`, never by reading git's messages, runs parsed git in
   the C locale, and moves the base by `merge --ff-only` in the project folder or `fetch .` into a
   base checked out nowhere, after a compare-and-swap on the base sha. It never resets, rebases,
-  pushes or force-updates a ref; a refusal becomes a card for the user.
+  pushes or force-updates a ref; a refusal becomes a card for the user. Integrate stays the only
+  write into the folder. A new branch is a create-only `update-ref` that never moves an existing
+  ref or touches the folder.
 - **The final-check copy is outside the worktree root on purpose,** so `reconcile` never sees it
   (`verifyCopyPath` in `src/lead/proof-runner.ts`).
 - **Store mutations are claim, work, commit.** The store lock is never held across git, a session

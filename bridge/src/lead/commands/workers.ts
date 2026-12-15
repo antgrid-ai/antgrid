@@ -597,7 +597,7 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionI
       hist(t, ctx.now(), "user_returned", "The user gave the agent back.");
     }
   });
-  ctx.event("user_returned", { t: task.title, headBefore, headAfter }, [task.id]);
+  ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter }, [task.id]);
   ctx.outbox.drain(w.sessionId);
   void refreshFreshness(ctx, task.id).catch((err) => ctx.deps.reportError(err, "lead:refreshFreshness"));
   return {};

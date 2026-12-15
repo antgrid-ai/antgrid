@@ -90,6 +90,21 @@ export function readSink(dir: string, file: string): any[] | string {
     : text;
 }
 
+/** The newest recorded call of one tool by the scripted Lead: its args and what the route answered. */
+export function getLeadToolResult(
+  dir: string,
+  tool: string,
+): { args: any; result: { ok: boolean; result?: any; error?: { code: string; message: string } } } | undefined {
+  const calls = readSink(dir, "lead-calls.jsonl") as Array<{ tool: string; args: any; result: any }>;
+  return calls.filter((c) => c.tool === tool).at(-1);
+}
+
+/** Every text the scripted Lead was handed, oldest first, as the driver logged it. */
+export function leadPrompts(dir: string): string[] {
+  const log = readSink(dir, "lead-prompts.log") as string;
+  return log.split("\n---\n").filter((p) => p.length > 0);
+}
+
 /** Poll a sink file until `pred` holds over its contents. */
 export async function waitSink<T extends any[] | string>(
   dir: string,

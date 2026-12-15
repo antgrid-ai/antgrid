@@ -31,7 +31,6 @@ function leadScript(sinkDir: string): Record<string, unknown> {
             userMessageIds: ["${mid}"],
             goals: [{ title: "Helper done", quote: "Start a helper", userMessageId: "${mid}", proof: { kind: "report" } }],
             allowedCommands: [],
-            plan: [{ goal: 0, text: "Help" }],
           },
         }],
         reply: "Drafted.",

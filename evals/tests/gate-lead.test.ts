@@ -24,9 +24,15 @@ const ALLOWED = "bun run check";
 interface Ask { command: string; exact?: boolean; offerAlways?: boolean }
 interface Question { prompt: string; kind: "text" | "single_select" | "multi_select"; options?: string[] }
 
-function scriptFor(sinkDir: string, workerAsks: Ask[], workerQuestions: Question[] = []): Record<string, unknown> {
+function scriptFor(
+  sinkDir: string,
+  workerAsks: Ask[],
+  workerQuestions: Question[] = [],
+  extraLead: Array<Record<string, unknown>> = [],
+): Record<string, unknown> {
   return {
     lead: [
+      ...extraLead,
       {
         on: "\\[Antgrid · message ([0-9a-f-]{36})",
         capture: { mid: 1 },
@@ -44,7 +50,6 @@ function scriptFor(sinkDir: string, workerAsks: Ask[], workerQuestions: Question
               proof: { kind: "report" },
             }],
             allowedCommands: [{ command: ALLOWED, userMessageId: "${mid}" }],
-            plan: [{ goal: 0, text: "Write the note" }],
           },
           save: { taskId: "taskId" },
         }],
@@ -130,12 +135,13 @@ async function openLead(r: Rig): Promise<string> {
 }
 
 /** Drive the scripted lead to a started task with one running worker, and return the worker's session id. */
-async function startWorkerTask(r: Rig): Promise<string> {
+async function startWorkerTask(r: Rig, text = USER_TEXT, beforeStart?: (taskId: string) => Promise<void>): Promise<string> {
   await openLead(r);
-  const said = await leadRequest(r.env.app, r.projectId, { kind: "say", text: USER_TEXT });
+  const said = await leadRequest(r.env.app, r.projectId, { kind: "say", text });
   expect(said.ok).toBe(true);
   const drafted = await waitLeadState(r.env.app, (s) => s.tasks.some((t: any) => t.state === "draft"));
   const taskId = drafted.tasks.find((t: any) => t.state === "draft").id as string;
+  await beforeStart?.(taskId);
   expect((await leadRequest(r.env.app, r.projectId, { kind: "start_task", taskId })).ok).toBe(true);
   const withWorker = await waitLeadState(r.env.app, (s) => s.workers.length > 0, 40_000);
   return withWorker.workers[0].sessionId as string;
@@ -246,11 +252,102 @@ describe("lead: bridge core", () => {
 
   describe("worker questions", () => {
     const KEEP: Question = { prompt: "Which endpoint should stay?", kind: "single_select", options: ["Keep the old endpoint", "Remove it"] };
+    const HELD = "\\(question ([0-9a-f-]{36})\\): its agent asked";
+    const SETTLED_TEXT = "Please keep the old endpoint.";
     const openQuestion = (s: any) =>
       s.needsYou.find((n: any) => n.kind === "worker_question" && n.resolvedAt === undefined);
     const questionsOf = (r: Rig, workerId: string) =>
       readSink(r.sink, `worker-${workerId}-questions.jsonl`) as Array<{ prompt: string; answer: unknown }>;
-    const toolCalls = (r: Rig) => readSink(r.sink, "lead-calls.jsonl") as Array<{ tool: string }>;
+    const toolCalls = (r: Rig) => readSink(r.sink, "lead-calls.jsonl") as Array<{ tool: string; result: any }>;
+
+    test("the lead answers a question the user already settled, and no card appears", async () => {
+      const held = {
+        on: HELD,
+        capture: { qid: 1 },
+        calls: [
+          { tool: "get_state", args: {}, save: { mid: "untriagedMessages.0.id" } },
+          {
+            tool: "answer_agent_question",
+            args: {
+              needsYouId: "${qid}",
+              answer: { options: [1] },
+              reason: "The user said to keep it",
+              basis: { kind: "user_words", userMessageId: "${mid}", quote: "keep the old endpoint" },
+            },
+          },
+        ],
+        reply: "Answered it from your words.",
+      };
+      const r = await boot([], initDevelopmentRepo, (sink) => scriptFor(sink, [], [KEEP], [held]));
+      // Said on the task before it starts: the question is asked at once, and the Lead reads this message's id from its state.
+      const workerId = await startWorkerTask(r, USER_TEXT, async (taskId) => {
+        expect((await leadRequest(r.env.app, r.projectId, { kind: "say", text: SETTLED_TEXT, targetTaskId: taskId })).ok).toBe(true);
+      });
+      let sawCard = false;
+      const done = await waitLeadState(r.env.app, (s) => {
+        sawCard ||= s.needsYou.some((n: any) => n.kind === "worker_question");
+        return s.tasks[0]?.goals?.[0]?.state === "done";
+      }, 60_000);
+      await waitSink<any[]>(r.sink, `worker-${workerId}-questions.jsonl`, (l) => l.some((q) => q.answer === "0"));
+      expect(sawCard).toBe(false);
+      expect(toolCalls(r).find((c) => c.tool === "answer_agent_question")!.result.ok).toBe(true);
+      expect(done.leadAnswers).toHaveLength(1);
+      expect(done.leadAnswers[0].basis.kind).toBe("user_words");
+      expect(done.leadAnswers[0].agentQuestion).toBe(KEEP.prompt);
+      expect(done.needsYou.some((n: any) => n.kind === "worker_question")).toBe(false);
+    }, 120_000);
+
+    test("a plain rewrite the lead forwards is answered by the user's pick, which stands for the agent's own option", async () => {
+      const held = {
+        on: HELD,
+        capture: { qid: 1 },
+        calls: [{
+          tool: "forward_agent_question",
+          args: {
+            needsYouId: "${qid}",
+            plain: {
+              prompt: "Should the old endpoint stay?",
+              options: [
+                { label: "Remove it", answer: { options: [2] } },
+                { label: "Keep it", answer: { options: [1] } },
+              ],
+              recommended: 1,
+            },
+          },
+        }],
+        reply: "Asked the user.",
+      };
+      const r = await boot([], initDevelopmentRepo, (sink) => scriptFor(sink, [], [KEEP], [held]));
+      const workerId = await startWorkerTask(r);
+      const raised = await waitLeadState(r.env.app, (s) => openQuestion(s)?.plain !== undefined, 40_000);
+      const card = openQuestion(raised);
+      expect(card.handedReason).toBe("forwarded");
+      expect(card.plain.options.map((o: any) => o.label)).toEqual(["Remove it", "Keep it"]);
+
+      const answered = await leadRequest(r.env.app, r.projectId, {
+        kind: "answer_needs_you", needsYouId: card.id, choice: "answer", plainOptionIndex: 0,
+      });
+      expect(answered.ok).toBe(true);
+      await waitSink<any[]>(r.sink, `worker-${workerId}-questions.jsonl`, (l) => l.some((q) => q.answer === "1"));
+      const after = await waitLeadState(r.env.app, (s) => openQuestion(s) === undefined && s.userMessages.some((m: any) => m.via === "answer"));
+      // The record keeps the words the user picked, and the Lead is told which message holds them.
+      const answer = after.userMessages.find((m: any) => m.via === "answer");
+      expect(answer.preview).toBe("Remove it");
+      await waitSink<string>(r.sink, "lead-prompts.log", (log) =>
+        log.includes(`answered its agent's question on the card (message ${answer.id})`) && log.includes("Answer: Remove it"));
+    }, 120_000);
+
+    test("a question the lead lets pass goes to the user as a card", async () => {
+      const r = await boot([], initDevelopmentRepo, (sink) => scriptFor(sink, [], [KEEP]));
+      await startWorkerTask(r);
+      const raised = await waitLeadState(r.env.app, (s) => openQuestion(s) !== undefined, 40_000);
+      const card = openQuestion(raised);
+      expect(card.handedReason).toBe("lead_passed");
+      expect(card.waitsOn ?? "user").toBe("user");
+      const held = (readSink(r.sink, "lead-prompts.log") as string).split("\n---\n").find((p) => p.includes("it waits for you first"));
+      expect(held).toContain(KEEP.prompt);
+      expect(held).toContain("If you end your turn without calling either tool, the question goes to the user.");
+    }, 120_000);
 
     test("a card answer reaches the agent, and the goal is marked done only after it", async () => {
       const r = await boot([], initDevelopmentRepo, (sink) => scriptFor(sink, [], [KEEP]));
@@ -283,6 +380,120 @@ describe("lead: bridge core", () => {
       await waitLeadState(r.env.app, (s) => openQuestion(s) === undefined);
       await waitLeadState(r.env.app, (s) => s.tasks[0]?.goals?.[0]?.state === "done", 40_000);
       expect(toolCalls(r).filter((c) => c.tool === "mark_goal_done")).toHaveLength(1);
+      await waitSink<string>(r.sink, "lead-prompts.log", (log) => log.includes("the user answered its agent's question in the agent's own session"));
+    }, 120_000);
+  });
+
+  test("a stalled task waits for change_course and the Now line follows the agent", async () => {
+    const lookup = { tool: "get_state", args: {}, save: { workerId: "tasks.0.workers.0.workerId", taskId: "tasks.0.id" } };
+    const send = (text: string) => ({
+      on: "Antgrid report for task",
+      calls: [lookup, { tool: "send_to_worker", args: { workerId: "${workerId}", text } }],
+      reply: "Sent.",
+    });
+    const stalled = {
+      on: "made no progress over the last 3 agent turns",
+      calls: [
+        lookup,
+        { tool: "send_to_worker", args: { workerId: "${workerId}", text: "probe" } },
+        { tool: "change_course", args: { taskId: "${taskId}", lever: "narrow", why: "one goal first" } },
+        { tool: "send_to_worker", args: { workerId: "${workerId}", text: "smaller part please" } },
+      ],
+      reply: "Changed course.",
+    };
+    const r = await boot([], initDevelopmentRepo, (sink) => {
+      const [create, start] = (scriptFor(sink, []) as { lead: Array<Record<string, unknown>> }).lead;
+      return {
+        lead: [create, start, stalled, send("try again one"), send("try again two"), send("try again three")],
+        worker: {
+          sinkDir: sink,
+          onPrompt: [
+            {
+              on: "smaller part please",
+              actions: [{ plan: [{ text: "checking the note", status: "running" }] }],
+              reply: "OK.",
+            },
+            {
+              on: "write the note",
+              actions: [{ write: { path: "hello.txt", content: "hello\n" } }],
+              reply: "Wrote it.\nNow: writing the hello note",
+            },
+            { on: "try again", actions: [], reply: "OK." },
+          ],
+        },
+      };
+    });
+    const workerId = await startWorkerTask(r);
+    await waitLeadState(r.env.app, (s) => s.tasks[0]?.now?.text === "writing the hello note" && s.tasks[0].now.by === "worker", 40_000);
+
+    const calls = await waitSink<any[]>(r.sink, "lead-calls.jsonl", (l) => l.some((c) => c.tool === "change_course"), 60_000);
+    expect(calls.some((c) => c.tool === "get_state" && c.result?.result?.tasks?.[0]?.stall?.waitingForChangeOfCourse === true)).toBe(true);
+    const probe = calls.find((c) => c.tool === "send_to_worker" && c.args.text === "probe")!;
+    expect(probe.result.error.code).toBe("TASK_HELD");
+    expect(probe.result.error.message).toContain("change_course");
+    expect(calls.find((c) => c.tool === "change_course")!.result.ok).toBe(true);
+
+    await waitSink<string>(r.sink, `worker-${workerId}.log`, (log) => log.includes("smaller part please"), 40_000);
+    await waitLeadState(r.env.app, (s) => s.tasks[0]?.now?.text === "checking the note" && s.tasks[0].now.by === "worker", 40_000);
+    const log = readSink(r.sink, `worker-${workerId}.log`) as string;
+    expect(log).not.toContain("probe");
+  }, 180_000);
+
+  describe("wake and an unavailable lead", () => {
+    test("a wake survives a restart and is removed when the task is paused", async () => {
+      const r = await boot([], initDevelopmentRepo, (sink) => {
+        const [create] = (scriptFor(sink, []) as { lead: Array<Record<string, unknown>> }).lead;
+        return {
+          lead: [create, {
+            on: "started\\. Its goals",
+            calls: [
+              { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id" } },
+              { tool: "start_worker", args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "claude-code", name: "hello-worker", instruction: "write the note" } },
+              { tool: "wake_me", args: { op: "set", taskId: "${taskId}", afterMinutes: 5, note: "check on the note" } },
+            ],
+            reply: "Started an agent and set a wake.",
+          }],
+          worker: { sinkDir: sink, onPrompt: [{ on: "write the note", actions: [], reply: "On it." }] },
+        };
+      });
+      await startWorkerTask(r);
+      const first = await waitLeadState(r.env.app, (s) => s.tasks[0]?.wake !== undefined, 40_000);
+      const wake = first.tasks[0].wake as { dueAt: number; note: string };
+      expect(wake.note).toBe("check on the note");
+      expect(wake.dueAt).toBeGreaterThan(Date.now());
+
+      await r.env.agent.restart();
+      await (await TestApp.connect(r.env)).recoverStateSnapshot({ timeoutMs: 30_000 });
+      await r.env.app.openProjectStream(r.projectId, 20_000);
+      const after = await waitLeadState(r.env.app, (s) => s.tasks[0]?.wake !== undefined, 60_000);
+      expect(after.tasks[0].wake).toEqual(wake);
+
+      const taskId = after.tasks[0].id as string;
+      expect((await leadRequest(r.env.app, r.projectId, { kind: "pause_task", taskId })).ok).toBe(true);
+      await waitLeadState(r.env.app, (s) => s.tasks[0]?.wake === undefined);
+    }, 180_000);
+
+    test("a rate-limited lead raises a card with its reset time, and waking it finishes the next turn", async () => {
+      const r = await boot([], initDevelopmentRepo, (sink) => ({
+        lead: [
+          { on: "Please check again", calls: [], fail: { category: "rate_limited", retryAfterMs: 600_000 } },
+          { on: "The user woke you after", calls: [{ tool: "list_files", args: { glob: "woken-marker" } }], reply: "Back." },
+        ],
+        worker: { sinkDir: sink, onPrompt: [] },
+      }));
+      await openLead(r);
+      expect((await leadRequest(r.env.app, r.projectId, { kind: "say", text: "Please check again" })).ok).toBe(true);
+      const unavailable = (s: any) => s.needsYou.find((n: any) => n.kind === "lead_unavailable" && n.resolvedAt === undefined);
+      const raised = await waitLeadState(r.env.app, (s) => unavailable(s) !== undefined, 40_000);
+      const card = unavailable(raised);
+      expect(card.taskId).toBeNull();
+      expect(card.detail.reason).toBe("usage_limit");
+      expect(card.detail.resetsAt).toBeGreaterThan(Date.now() + 500_000);
+
+      const woke = await leadRequest(r.env.app, r.projectId, { kind: "answer_needs_you", needsYouId: card.id, choice: "wake_lead" });
+      expect(woke.ok).toBe(true);
+      await waitSink<any[]>(r.sink, "lead-calls.jsonl", (l) => l.some((c) => c.tool === "list_files" && c.args.glob === "woken-marker"), 40_000);
+      await waitLeadState(r.env.app, (s) => !s.needsYou.some((n: any) => n.id === card.id), 40_000);
     }, 120_000);
   });
 
@@ -415,7 +626,6 @@ describe("gate: lead recovery", () => {
                 { title: "Merged into development", quote: QUOTE, userMessageId: "${mid}", proof: { kind: "merge" } },
               ],
               allowedCommands: commands.map((command) => ({ command, userMessageId: "${mid}" })),
-              plan: [{ goal: 0, text: "Write the greeting" }],
             },
           }],
           reply: "Proposed a task.",
@@ -466,7 +676,7 @@ describe("gate: lead recovery", () => {
           on: "it was cut off by a restart\\. The user was asked",
           calls: [
             { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
-            { tool: "set_now", args: { taskId: "${taskId}", text: "merge was cut off by a restart" } },
+            { tool: "list_files", args: { glob: "merge-cut-off-marker" } },
           ],
           reply: "Noted.",
         },
@@ -553,7 +763,7 @@ describe("gate: lead recovery", () => {
 
     await waitLeadState(r.env.app, openBlocked("INTERRUPTED"), 60_000);
     expect(await git(r.env.projectDir, ["rev-parse", "development"])).toBe(initial);
-    await waitSink(r.sink, "lead-calls.jsonl", (l: any[]) => l.some((c) => c.tool === "set_now" && c.args.text === "merge was cut off by a restart"), 40_000);
+    await waitSink(r.sink, "lead-calls.jsonl", (l: any[]) => l.some((c) => c.tool === "list_files" && c.args.glob === "merge-cut-off-marker"), 40_000);
 
     const detail = await taskDetail(r, taskId);
     const card = (await waitLeadState(r.env.app, openBlocked("INTERRUPTED"))).needsYou.find((n: any) => n.kind === "base_blocked");
@@ -700,7 +910,6 @@ describe("gate: project lead, start to merge", () => {
                 { command: LS_COMMAND, userMessageId: "${msg}" },
                 { command: TOP_COMMAND, userMessageId: "${msg}" },
               ],
-              plan: [{ goal: 0, text: "Write and commit greeting.txt" }, { goal: 1, text: "Merge it" }],
             },
           }],
           reply: "Task drafted.",

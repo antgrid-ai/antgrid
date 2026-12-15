@@ -7,7 +7,7 @@ import { createMessage } from "../../bridge/src/protocol";
 import { setupTestEnv, type TestEnv } from "../helpers/harness";
 import type { LocalTestClient } from "../helpers/local-client";
 import {
-  connectLoopbackOwner, initDevelopmentRepo, leadRequest, localLeadRequest, openSealedPush, waitLeadState,
+  connectLoopbackOwner, initDevelopmentRepo, leadRequest, localLeadRequest, openSealedPush, waitLeadState, waitSink,
 } from "../support/lead";
 import { firstProjectStream } from "../support/stream";
 
@@ -27,6 +27,7 @@ function ask(index: number, command: string, question: string): Record<string, u
 }
 
 const QUESTION_PROMPT = "Keep the old endpoint?";
+const SETTLED_PROMPT = "Which endpoint should stay?";
 
 function leadScript(sinkDir: string): Record<string, unknown> {
   const task = (title: string) => ({
@@ -38,7 +39,6 @@ function leadScript(sinkDir: string): Record<string, unknown> {
       userMessageIds: ["${mid}"],
       goals: [{ title: `${title} done`, quote: `Plan ${title.toLowerCase()}`, userMessageId: "${mid}", proof: { kind: "report" } }],
       allowedCommands: [],
-      plan: [{ goal: 0, text: "Do it" }],
     },
   });
   return {
@@ -48,6 +48,10 @@ function leadScript(sinkDir: string): Record<string, unknown> {
         on: "Ask me a question",
         actions: [{ question: { prompt: QUESTION_PROMPT, kind: "single_select", options: ["Keep", "Remove"] } }],
         reply: "Waiting.",
+      }, {
+        on: "Ask me a settled question",
+        actions: [{ question: { prompt: SETTLED_PROMPT, kind: "single_select", options: ["Keep the old endpoint", "Remove it"] } }],
+        reply: "Settled.",
       }],
     },
     lead: [
@@ -69,7 +73,7 @@ function leadScript(sinkDir: string): Record<string, unknown> {
           args: {
             title: "Gamma", short: "Gamma", areas: ["gamma"], userMessageIds: ["${mid}"],
             goals: [{ title: "Gamma done", quote: "Start a questioner", userMessageId: "${mid}", proof: { kind: "report" } }],
-            allowedCommands: [], plan: [{ goal: 0, text: "Ask" }],
+            allowedCommands: [],
           },
         }],
         reply: "Drafted.",
@@ -81,6 +85,39 @@ function leadScript(sinkDir: string): Record<string, unknown> {
           { tool: "start_worker", args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "claude-code", name: "gamma", instruction: "Ask me a question" } },
         ],
         reply: "Started.",
+      },
+      {
+        on: "\\[Antgrid · message ([0-9a-f-]{36})[\\s\\S]*Start an answerer",
+        capture: { mid: 1 },
+        calls: [{
+          tool: "create_task",
+          args: {
+            title: "Delta", short: "Delta", areas: ["delta"], userMessageIds: ["${mid}"],
+            goals: [{ title: "Delta done", quote: "Start an answerer", userMessageId: "${mid}", proof: { kind: "report" } }],
+            allowedCommands: [],
+          },
+        }],
+        reply: "Drafted.",
+      },
+      {
+        on: "Task \"Delta\" started",
+        calls: [
+          { tool: "get_state", args: {}, save: { taskId: "tasks.3.id", goalId: "tasks.3.goals.0.id" } },
+          { tool: "start_worker", args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "claude-code", name: "delta", instruction: "Ask me a settled question" } },
+        ],
+        reply: "Started.",
+      },
+      {
+        on: `\\(question ([0-9a-f-]{36})\\): its agent asked[\\s\\S]*${SETTLED_PROMPT}`,
+        capture: { qid: 1 },
+        calls: [
+          { tool: "get_state", args: {}, save: { goalId: "tasks.3.goals.0.id" } },
+          {
+            tool: "answer_agent_question",
+            args: { needsYouId: "${qid}", answer: { options: [1] }, reason: "The goal settles it", basis: { kind: "goal", goalId: "${goalId}" } },
+          },
+        ],
+        reply: "Answered.",
       },
     ],
   };
@@ -183,7 +220,9 @@ describe("gate: lead pushes", () => {
     const drafted = await waitLeadState(env.app, (s) => s.tasks.some((t: any) => t.title === "Gamma" && t.state === "draft"));
     const gammaId = drafted.tasks.find((t: any) => t.title === "Gamma").id as string;
     expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: gammaId })).ok).toBe(true);
-    await waitLeadState(env.app, (s) => s.needsYou.some((n: any) => n.kind === "worker_question" && n.resolvedAt === undefined), 40_000);
+    const raised = await waitLeadState(env.app, (s) => s.needsYou.some((n: any) => n.kind === "worker_question" && n.resolvedAt === undefined), 40_000);
+    // The Lead saw it first and ended its turn without answering; only then does it reach the user.
+    expect(raised.needsYou.find((n: any) => n.kind === "worker_question").handedReason).toBe("lead_passed");
     await waitCount(before + 1);
     await Bun.sleep(2_000);
 
@@ -195,5 +234,33 @@ describe("gate: lead pushes", () => {
     expect(fresh[0]!.leadEvent).toBe("needs_you");
     expect(fresh[0]!.title).toBe("Gamma needs you");
     expect(fresh[0]!.body).toBe(`${QUESTION_PROMPT} Tap to open.`);
+  }, 180_000);
+
+  test("a question the lead answers never pushes", async () => {
+    const pid = env.projectId;
+    const before = env.relay.pushDeliveries().length;
+
+    expect((await leadRequest(env.app, pid, { kind: "say", text: "Start an answerer" })).ok).toBe(true);
+    const drafted = await waitLeadState(env.app, (s) => s.tasks.some((t: any) => t.title === "Delta" && t.state === "draft"));
+    const deltaId = drafted.tasks.find((t: any) => t.title === "Delta").id as string;
+    expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: deltaId })).ok).toBe(true);
+    await waitSink<any[]>(
+      sink,
+      "lead-calls.jsonl",
+      (calls) => calls.some((c) => c.tool === "answer_agent_question" && c.result?.ok === true),
+      40_000,
+    );
+    let sawCard = false;
+    await waitLeadState(env.app, (s) => {
+      sawCard ||= s.needsYou.some((n: any) => n.taskId === deltaId && n.kind === "worker_question");
+      return true;
+    });
+    await Bun.sleep(2_000);
+
+    const fresh = env.relay.pushDeliveries().slice(before)
+      .map((d) => openSealedPush(d, keys.privateKey))
+      .filter((p) => p.taskId === deltaId);
+    expect(fresh).toHaveLength(0);
+    expect(sawCard).toBe(false);
   }, 180_000);
 });
