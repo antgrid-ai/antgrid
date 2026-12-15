@@ -1460,11 +1460,9 @@ export class SessionManager {
       // an unrelated chat (auto, acceptEdits), and replaying it would loosen a gated schedule's runs, or hand another
       // machine's prompt a session that never asks before running tools.
       if (inherited && (spec?.scheduleOwnerId || spec?.withoutInheritedChatMode || spec?.leadRole || spec?.leadWorker)) delete inherited.mode;
-      // A lead worker's edits are confined to its own copy, so an agent that names a
-      // chat mode for that case runs in it; shell commands still prompt and reach the bridge's own check.
-      const workerMode = spec?.leadWorker ? agentSpec(entry.tool)?.leadWorkerChatMode : undefined;
+      // A lead worker persists no chat mode: its mode comes from the Lead's profile each time its driver
+      // starts, and a persisted one would be replayed through setConfig and pull it back to another mode.
       const config = spec?.scheduleOwnerId && spec.scheduledChatMode ? { ...inherited, mode: spec.scheduledChatMode }
-        : workerMode ? { ...inherited, mode: workerMode }
         : inherited;
       if (config && Object.keys(config).length > 0) entry.config = config;
     }

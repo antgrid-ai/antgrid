@@ -47,6 +47,7 @@ export const LeadEvalScriptSchema = z.object({
           ask: z.object({
             command: z.string(),
             exact: z.boolean().optional(),
+            shell: z.enum(["posix", "powershell"]).optional(),
             offerAlways: z.boolean().default(true),
           }),
         }).strict(),
@@ -377,7 +378,7 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     open.settle(answer);
   }
 
-  private async ask(ask: { command: string; exact?: boolean; offerAlways: boolean }): Promise<void> {
+  private async ask(ask: { command: string; exact?: boolean; shell?: "posix" | "powershell"; offerAlways: boolean }): Promise<void> {
     const permissionId = `scripted-perm-${this.sessionId}-${++this.asks}`;
     const options = [
       { optionId: "allow_once", label: "Allow once", kind: "allow_once" as const },
@@ -400,6 +401,7 @@ export class ScriptedWorkerDriver extends ScriptedBase {
       title: `Run ${ask.command}`,
       command: ask.command,
       commandExact: ask.exact ?? isSingleLineCommand(ask.command),
+      ...(ask.shell !== undefined ? { commandShell: ask.shell } : {}),
       options,
     }));
     const optionId = await answered;

@@ -120,6 +120,7 @@ export function permissionInfoFrom(msg: AgentPermissionRequestMessage): WorkerPe
     ...(msg.command !== undefined ? { command: msg.command } : {}),
     ...(msg.commandExact !== undefined ? { commandExact: msg.commandExact } : {}),
     ...(msg.cwd !== undefined ? { cwd: msg.cwd } : {}),
+    ...(msg.commandShell !== undefined ? { commandShell: msg.commandShell } : {}),
     options: msg.options,
   };
 }

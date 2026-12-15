@@ -308,3 +308,16 @@ describe("claudeToolDisplay", () => {
     expect(claudeToolDisplay("Bash", { command: "ls", run_in_background: true }, cwd)).toEqual({ action: "run", target: "ls" });
   });
 });
+
+describe("PowerShell tool", () => {
+  it("is a shell kind", () => {
+    expect(mapToolKind("PowerShell")).toBe("shell");
+  });
+
+  it("displays like Bash, with PowerShell quoting", () => {
+    expect(claudeToolDisplay("PowerShell", { command: "Get-Content a.ts" }, "/w")).toEqual({ action: "read", target: "a.ts" });
+    expect(claudeToolDisplay("PowerShell", { command: "bun run check", description: "Run project tests" })).toMatchObject({ action: "run" });
+    expect(claudeToolDisplay("PowerShell", { command: "bun run check", run_in_background: true })).toMatchObject({ action: "run" });
+    expect(claudeToolDisplay("PowerShell", {})).toBeUndefined();
+  });
+});

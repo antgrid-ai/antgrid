@@ -54,3 +54,49 @@ test("lead denies every canUseTool call", async () => {
   expect(permissionFrame(h.sent)).toBeUndefined();
   await h.driver.dispose();
 });
+
+test("claude PowerShell prompt carries the command and its shell", async () => {
+  const h = make();
+  await h.driver.start();
+  void h.call("PowerShell", { command: "bun run check", description: "x" }, { toolUseID: "p1" });
+  const req = permissionFrame(h.sent);
+  expect(req.command).toBe("bun run check");
+  expect(req.commandExact).toBe(true);
+  expect(req.commandShell).toBe("powershell");
+  expect("cwd" in req).toBe(false);
+  await h.driver.dispose();
+});
+
+test("claude Bash prompt names the posix shell", async () => {
+  const h = make();
+  await h.driver.start();
+  void h.call("Bash", { command: "bun test" }, { toolUseID: "b1" });
+  expect(permissionFrame(h.sent).commandShell).toBe("posix");
+  await h.driver.dispose();
+});
+
+test("claude multi-line PowerShell is not exact", async () => {
+  const h = make();
+  await h.driver.start();
+  void h.call("PowerShell", { command: "a\nb" }, { toolUseID: "p2" });
+  expect(permissionFrame(h.sent).commandExact).toBe(false);
+  await h.driver.dispose();
+});
+
+test("claude PowerShell with a non-string command carries no command or shell", async () => {
+  const h = make();
+  await h.driver.start();
+  void h.call("PowerShell", { command: 5 }, { toolUseID: "p3" });
+  const req = permissionFrame(h.sent);
+  expect("command" in req).toBe(false);
+  expect("commandShell" in req).toBe(false);
+  await h.driver.dispose();
+});
+
+test("a lead still denies PowerShell", async () => {
+  const h = make(true);
+  await h.driver.start();
+  expect(await h.call("PowerShell", { command: "ls" }, { toolUseID: "p4" })).toMatchObject({ behavior: "deny" });
+  expect(permissionFrame(h.sent)).toBeUndefined();
+  await h.driver.dispose();
+});

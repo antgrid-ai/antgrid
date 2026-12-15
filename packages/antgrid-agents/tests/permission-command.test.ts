@@ -43,3 +43,10 @@ test("the payload schema accepts and caps the new fields", () => {
   expect(() => AgentPermissionRequestMessage.parse({ ...base, command: "a".repeat(501) })).toThrow();
   expect(() => AgentPermissionRequestMessage.parse({ ...base, cwd: "b".repeat(1001) })).toThrow();
 });
+
+test("the payload schema accepts only known shells", () => {
+  const base = { type: "agent:permission-request", sessionId: "s", permissionId: "p", title: "t", options: [] };
+  expect(AgentPermissionRequestMessage.parse({ ...base, commandShell: "posix" }).commandShell).toBe("posix");
+  expect(AgentPermissionRequestMessage.parse({ ...base, commandShell: "powershell" }).commandShell).toBe("powershell");
+  expect(() => AgentPermissionRequestMessage.parse({ ...base, commandShell: "cmd" })).toThrow();
+});

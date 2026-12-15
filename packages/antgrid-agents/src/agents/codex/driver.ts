@@ -88,7 +88,7 @@ export function createDriver(
     memoryGuidance: () => guidance ?? Promise.resolve(undefined),
     lead: ctx.lead ? { instructions: ctx.lead.instructions, onReadOnlyViolation: ctx.lead.onReadOnlyViolation } : undefined,
     worker: ctx.worker
-      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), gitCommonDir: ctx.worker.gitRoots.common }
+      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), gitCommonDir: ctx.worker.gitRoots.common, mode: ctx.worker.mode ?? "ask" }
       : undefined,
   });
   // Tie the spawned process lifetime to the driver's dispose. dispose
@@ -114,7 +114,7 @@ export function createDriver(
       guidance = ctx.lead ? undefined : ctx.memoryGuidance?.();
       // The Lead's argv is rendered here from its own profile and ignores the
       // augmentation, so no antgrid, memory or notify entry can reach it; the
-      // thread config turns unified exec off. A worker never bypasses approvals.
+      // thread config turns unified exec off. A worker's mode is set by its thread and turn params, never by the bypass argv.
       const args = ctx.lead
         ? ["app-server", ...codexLeadMcpArgs(ctx.lead.mcp)]
         : [

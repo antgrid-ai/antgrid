@@ -179,3 +179,13 @@ test("an unreadable store advertises the reset summary", () => {
   expect(svc.advert()).toEqual(UNREADABLE_LEAD_ADVERT);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("drafts are counted apart from tasks, and a closed draft is not", () => {
+  const s = store({
+    tasks: [task({ state: "draft" }), task({ state: "draft" }), task({ state: "draft", closedAt: 3 }), task({ state: "working" })],
+  });
+  const a = leadAdvertSummary(s)!;
+  expect(a.drafts).toBe(2);
+  expect(a.tasks).toBe(1);
+  expect(UNREADABLE_LEAD_ADVERT.drafts).toBe(0);
+});

@@ -178,8 +178,13 @@ export interface DriverLeadProfile {
   onReadOnlyViolation: (detail: string) => void;
 }
 
+/** ask: the bridge holds every command the user has not allowed. auto: the vendor's own checker decides most commands. full: commands run without asking. Publishing always reaches the bridge. */
+export type WorkerPermissionMode = "ask" | "auto" | "full";
+
 /** Launch facts of a lead-made worker. Each driver renders only what its vendor needs. */
 export interface DriverWorkerProfile {
+  /** How freely the worker runs commands. Absent means "ask", the strictest, so a profile that omits it fails safe. */
+  mode?: WorkerPermissionMode;
   allowedCommands: string[];
   routineGitBase: string;
   checkoutPath: string;
@@ -213,7 +218,7 @@ export interface DriverCtx {
   memoryGuidance?: () => Promise<string | undefined>;
   /** Set only for the project's current Lead row; selects the read-only profile. */
   lead?: DriverLeadProfile;
-  /** Set for every lead-made worker; never bypasses approvals. */
+  /** Set for every lead-made worker. Its mode comes from the Lead, never from `approvalPolicy`. */
   worker?: DriverWorkerProfile;
   /** Persist the agent-native resume id for this slot (overwrite-latest). */
   onAgentSession: (agentSessionId: string) => void;
@@ -683,8 +688,8 @@ export interface AgentSpec {
   lead?: { capable: true } | { capable: false; reason: "not_yet" | "no_read_only" };
   /** The Lead may start this agent as a worker. */
   leadWorker?: true;
-  /** Chat permission mode a lead worker starts in when its edits are confined to its own checkout. */
-  leadWorkerChatMode?: string;
+  /** The vendor chat mode a lead worker runs in for each worker mode; read by the bridge's set-config guard. */
+  leadWorkerChatModes?: Readonly<Record<WorkerPermissionMode, string>>;
   /** The shell this agent runs commands in when it is not the platform's own
    * (PowerShell on Windows, sh elsewhere); a Lead reruns proof in the same one. */
   leadWorkerShell?: "bash";

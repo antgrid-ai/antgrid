@@ -83,7 +83,7 @@ describe("ProjectCore with a lead", () => {
 
   test("a waiting lead raises the project status", async () => {
     const { pc, fake } = await startCore(true);
-    fake.state.advert = { open: true, status: "running", tasks: 1, unfinished: 1, needsYou: 1, needsYouItems: [] };
+    fake.state.advert = { open: true, status: "running", tasks: 1, drafts: 0, unfinished: 1, needsYou: 1, needsYouItems: [] };
     expect(pc.workStatus).toBe("attention");
     expect(pc.leadAdvert).toEqual(fake.state.advert);
   });
@@ -91,7 +91,7 @@ describe("ProjectCore with a lead", () => {
   test("a lead change re-advertises once", async () => {
     const { fake, adverts } = await startCore(true);
     const before = adverts();
-    fake.state.advert = { open: true, status: "running", tasks: 1, unfinished: 1, needsYou: 1, needsYouItems: [] };
+    fake.state.advert = { open: true, status: "running", tasks: 1, drafts: 0, unfinished: 1, needsYou: 1, needsYouItems: [] };
     fake.fire();
     fake.fire();
     await new Promise((r) => setTimeout(r, 20));

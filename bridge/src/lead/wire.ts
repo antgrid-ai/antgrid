@@ -6,6 +6,7 @@ import {
   LEAD_STATE_MAX_BYTES,
   LeadRefusal,
   isReportOnly,
+  isUnmergedDone,
   SHORT_TITLE_MAX,
   TASK_WIRE_TARGET_BYTES,
   USER_MESSAGE_PREVIEW_MAX,
@@ -128,6 +129,7 @@ function startedTaskWire(
           },
         }
       : {}),
+    ...(isUnmergedDone(task) ? { unmerged: true as const } : {}),
     afterTaskIds: task.afterTaskIds,
     ...(task.research ? { research: true as const } : {}),
     ...(task.base?.landingId ? { landingId: task.base.landingId } : {}),
@@ -622,6 +624,7 @@ export function buildLeadStateWire(input: {
     lead: lead
       ? {
           sessionId: lead.sessionId, tool: lead.tool, status: lead.status, concurrency: lead.concurrency,
+          workerMode: lead.workerMode,
           ...(since !== undefined ? { since } : {}),
         }
       : null,

@@ -30,7 +30,7 @@ test("hand_to_fresh reuses the copy and branch", async () => {
   expect(wire.checkoutBranch).toBe("lead/a/b");
   expect(wire.leadTaskId).toBe("t1");
   expect(f.prepared).toHaveLength(1);
-  expect(f.manager.chatModeOf(fresh.id)).toBe("acceptEdits");
+  expect(f.manager.chatModeOf(fresh.id)).toBeUndefined();
 });
 
 test("hand_to_fresh refuses a copy owned by another task", async () => {

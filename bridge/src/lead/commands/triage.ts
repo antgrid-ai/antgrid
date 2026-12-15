@@ -95,13 +95,19 @@ function notSendable(ctx: LeadCtx, task: LeadTask, workerId: string): string | u
   return undefined;
 }
 
-/** Sends one line to every running agent of a task. A refusal is reported per
- *  agent, never as a failure of the call, so the Lead knows what reached whom
- *  and does not resend. */
-async function sendToEachWorker(ctx: LeadCtx, taskId: string, text: string, from: "lead" | "user"): Promise<WorkerSendStatus[]> {
+/** Sends one line to every running agent of a task, or only to `only`. A
+ *  refusal is reported per agent, never as a failure of the call, so the Lead
+ *  knows what reached whom and does not resend. */
+async function sendToEachWorker(
+  ctx: LeadCtx,
+  taskId: string,
+  text: string,
+  from: "lead" | "user",
+  only?: readonly string[],
+): Promise<WorkerSendStatus[]> {
   const ids = ctx
     .read()
-    .workers.filter((w) => w.taskId === taskId && w.gone !== true && w.wantRunning)
+    .workers.filter((w) => w.taskId === taskId && w.gone !== true && w.wantRunning && (only === undefined || only.includes(w.sessionId)))
     .map((w) => w.sessionId);
   const out: WorkerSendStatus[] = [];
   for (const workerId of ids) {
@@ -127,6 +133,12 @@ async function sendToEachWorker(ctx: LeadCtx, taskId: string, text: string, from
  *  never labelled as the owner's words, whatever owner quotes it carries. */
 export async function sendToTaskWorkers(ctx: LeadCtx, taskId: string, text: string): Promise<WorkerSendStatus[]> {
   return sendToEachWorker(ctx, taskId, text, "lead");
+}
+
+/** A line Antgrid wrote, to one agent of a task, through the same outbound floor. */
+export async function sendToTaskWorker(ctx: LeadCtx, taskId: string, workerId: string, text: string): Promise<WorkerSendStatus> {
+  const [out] = await sendToEachWorker(ctx, taskId, text, "lead", [workerId]);
+  return out ?? { taskId, workerId, status: "refused", code: "WORKER_GONE" };
 }
 
 /** The only line an agent is told comes from the owner: the stored text of a

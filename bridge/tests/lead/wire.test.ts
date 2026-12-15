@@ -180,12 +180,12 @@ describe("buildLeadStateWire", () => {
 
   test("lastActivityAt is carried when the state has one and the lead keeps its status and since", () => {
     const s = store({
-      lead: { sessionId: "lead1", tool: "claude-code", concurrency: 2, status: "paused", pausedAt: 77, openedAt: 1 },
+      lead: { sessionId: "lead1", tool: "claude-code", concurrency: 2, workerMode: "auto", status: "paused", pausedAt: 77, openedAt: 1 },
       tasks: [task({ id: "t1", lastActivityAt: 123 })],
     });
     const w = wire(s);
     expect((w.tasks[0] as any).lastActivityAt).toBe(123);
-    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, since: 77 });
+    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, workerMode: "auto", since: 77 });
   });
 });
 

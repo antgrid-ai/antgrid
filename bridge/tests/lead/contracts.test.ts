@@ -56,7 +56,7 @@ test("persisted leadTaskId: a 65-char string, a number and an empty string read 
 
 test("isCurrentLead needs role lead, the store's sessionId and a non-closed status", () => {
   const store = (status: "running" | "closed", sessionId = "a"): Pick<LeadStoreState, "lead"> => ({
-    lead: { sessionId, tool: "claude-code", concurrency: 3, status, openedAt: 1 },
+    lead: { sessionId, tool: "claude-code", concurrency: 3, workerMode: "auto", status, openedAt: 1 },
   });
   expect(isCurrentLead({ id: "a", role: "lead" }, store("running"))).toBe(true);
   expect(isCurrentLead({ id: "a", role: "lead" }, store("closed"))).toBe(false);
@@ -418,4 +418,20 @@ test("a needs-you row carries the question state and a held row reports when the
   expect(row.waitsOn).toBe("lead");
   expect(LeadNeedsYouSchema.safeParse({ id: "n", taskId: null, kind: "lead_unavailable", since: 1 }).success).toBe(true);
   expect(LeadNeedsYouSchema.safeParse({ id: "n", taskId: null, kind: "lead_question", since: 1, handedReason: "timeout" }).success).toBe(false);
+});
+
+test("send_to_worker takes one to ten goalIds and no empty list", () => {
+  const spec = LEAD_TOOL_SPECS.find((s) => s.name === "send_to_worker")!;
+  const base = { workerId: "w", text: "hi" };
+  expect(spec.input.safeParse(base).success).toBe(true);
+  expect(spec.input.safeParse({ ...base, goalIds: ["g"] }).success).toBe(true);
+  expect(spec.input.safeParse({ ...base, goalIds: [] }).success).toBe(false);
+  expect(spec.input.safeParse({ ...base, goalIds: Array.from({ length: 11 }, (_, i) => `g${i}`) }).success).toBe(false);
+  expect(LEAD_ERRORS.NOTHING_TO_MERGE).toBe(409);
+});
+
+test("the user's merge and worker-mode actions parse, and a mode outside the three does not", () => {
+  expect(LeadActionSchema.safeParse({ kind: "merge_done_task", taskId: "t" }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "set_worker_mode", mode: "full" }).success).toBe(true);
+  expect(LeadActionSchema.safeParse({ kind: "set_worker_mode", mode: "yolo" }).success).toBe(false);
 });

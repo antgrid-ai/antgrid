@@ -24,6 +24,7 @@ import {
   STATE_SECTION_CHARS,
   USER_TOLD_CHARS,
   type LeadDecision,
+  type ProofSpec,
 } from "./contracts";
 
 /** The delivery kinds that travel in the Lead's outbox. The session bus's own
@@ -96,7 +97,7 @@ const WORKER_PREAMBLE_LINES = [
   "- Work only in this folder ({checkoutPath}) on branch {branch}. It is your own copy of the project.",
   "- Commit your work on this branch with clear messages. Never push, never rebase, never amend, never rewrite history, never delete branches, never run commands outside this folder.",
   MERGE_LINE,
-  "- The user allowed these commands without asking: {allowedCommandsOrNone}. Anything else may need the user's approval; wait for it. Run each command on its own, not joined with other commands.",
+  "- The user allowed these commands without asking: {allowedCommandsOrNone}. Anything else may need the user's approval; wait for it. Your shell already starts in this folder. Run each command as its own call, without cd, &&, ; or pipes: a joined command waits for the user if any part of it needs approval.",
   "- Your end-of-turn summary is how your results reach the lead. Do not message other sessions about this task.",
   "- End every turn with a short summary: what changed, what you ran and its result, what is left. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
 ];
@@ -157,6 +158,17 @@ export function renderUserRelay(taskTitle: string, text: string): string {
   });
 }
 
+/** The line an agent gets when a goal is given to it after it started: the
+ *  user's words and what proves the goal, so run_proof can run in its copy. */
+export function renderGoalAdded(a: { quote: string; proof: ProofSpec }): string {
+  const head = `The user added a goal to your task: "${oneLine(a.quote, 300)}". It is yours. `;
+  if (a.proof.kind === "commands") {
+    const cmds = a.proof.commands.map((c) => `\`${oneLine(c).replace(/`/g, "'")}\``).join(" and ");
+    return `${head}It is proven when ${cmds} pass at your latest commit.`;
+  }
+  return `${head}Say in your summary when it is done and what shows it.`;
+}
+
 export function renderGoalReplaced(oldQuote: string, newQuote: string): string {
   return `The user changed a goal. It was: "${oneLine(oldQuote, 300)}". It is now: "${oneLine(newQuote, 300)}". Work to the new goal; drop work that only served the old one.`;
 }
@@ -171,7 +183,7 @@ export function renderPublishPreamble(a: { checkoutPath: string; branch: string;
     `- You are in your own copy of this project at ${checkoutPath}. Do not change any file.`,
     `- Send branch ${branch} to ${remote} with: git push ${remote} ${branch}`,
     `- Then open one pull request with: gh pr create --base ${from} --head ${branch} --fill`,
-    "- Run each command on its own, exactly as written. Never force, never send any other branch, never move a branch, never run anything else or outside this folder.",
+    "- Run each command as its own call, exactly as written; a joined command waits for the user. Never force, never send any other branch, never move a branch, never run anything else or outside this folder.",
     "- When the pull request is open, end your turn with its full link. If a command fails, end your turn with its error.",
   ].join("\n");
 }
@@ -431,6 +443,7 @@ export type LeadEventName =
   | "worker_exited"
   | "user_restarted_worker"
   | "goal_added_by_user"
+  | "merge_requested"
   | "message_rebound"
   | "user_changed_task"
   | "lead_paused"
@@ -516,7 +529,7 @@ const listOrNone = (v: string | number | undefined): string => oneLine(v, 400) |
  *    (`1`/`0`), `resumed`/`withdrawn`/`interrupted` (already joined). */
 export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } = {
   task_started: (a) =>
-    `Task "${t(a)}" started. Its goals: ${oneLine(a.goals, 2000) || "none"}. You may start agents for it now.${oneLine(a.base, 200) ? ` Its base branch is ${oneLine(a.base, 200)}.` : " It has no base branch, so it cannot merge."}${oneLine(a.newBranch, 200) ? ` It lands on the new branch ${oneLine(a.newBranch, 200)}.` : ""}`,
+    `Task "${t(a)}" started. Its goals: ${oneLine(a.goals, 2000) || "none"}. You may start agents for it now.${Number(a.agents) > 0 ? " Its agent still has its copy; send it the next instruction instead of starting another." : ""}${oneLine(a.base, 200) ? ` Its base branch is ${oneLine(a.base, 200)}.` : " It has no base branch, so it cannot merge."}${oneLine(a.newBranch, 200) ? ` It lands on the new branch ${oneLine(a.newBranch, 200)}.` : ""}`,
   task_queued: (a) => `Task "${t(a)}" is queued: ${oneLine(a.reason, 200)}.`,
   slot_freed: (a) => `Task "${t(a)}" may start now.`,
   approval_answered: (a) => `The user ${oneLine(a.decision, 40)} "${cmd(a)}" for task "${t(a)}".`,
@@ -554,7 +567,14 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
     `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept. The user was asked.`,
   user_restarted_worker: (a) =>
     `The user ${Number(a.restarted) === 1 ? "restarted the agent" : "handed the work to a fresh agent"} on task "${t(a)}". Send it its next instruction.`,
-  goal_added_by_user: (a) => `The user added goal "${g(a)}" to task "${t(a)}". Check its proof.`,
+  goal_added_by_user: (a) =>
+    `The user added goal "${g(a)}" to task "${t(a)}".${
+      Number(a.attached) === 1
+        ? " Antgrid gave it to its agent and told it; check its proof when the agent reports."
+        : " Give it to an agent with send_to_worker and goalIds, or start_worker."
+    }`,
+  merge_requested: (a) =>
+    `The user asked to merge task "${t(a)}" into ${oneLine(a.base, 200)}. Its goal "${g(a)}" is open. ${oneLine(a.next, 400)}`,
   message_rebound: (a) => {
     const from = sanitizeProvenanceLabel(String(a.from ?? ""));
     const to = sanitizeProvenanceLabel(String(a.t ?? ""));
@@ -713,6 +733,8 @@ export interface LeadStateTaskView {
   title: string;
   stateWord: string;
   closed: boolean;
+  /** Done, and its work has not reached the base branch. */
+  notMerged?: true;
   hold?: "stuck" | "held as a loop" | "Lead stopped";
   userInControl: boolean;
   landsOn?: string;
@@ -760,7 +782,7 @@ function packLine(prefix: string, items: readonly string[], cap: number, extraMo
 }
 
 function stateHead(v: LeadStateTaskView): string {
-  const core = `${name(v.title)} (task ${clip(v.id, 64)})${STATE_SEP}${clip(v.stateWord, 20)}${v.closed ? `${STATE_SEP}closed` : ""}`;
+  const core = `${name(v.title)} (task ${clip(v.id, 64)})${STATE_SEP}${clip(v.stateWord, 20)}${v.closed ? `${STATE_SEP}closed` : ""}${v.notMerged ? `${STATE_SEP}not merged` : ""}`;
   const optional: { at: number; text: string }[] = [
     {
       at: 0,

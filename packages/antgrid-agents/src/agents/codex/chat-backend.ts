@@ -20,11 +20,15 @@ import {
 import { shellCommandText, codexCommandText, PERMISSION_CWD_MAX } from "../../structured/permission-command";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { LEAD_MCP_SERVER, leadViolation } from "../lead-profile";
+import type { WorkerPermissionMode } from "../types";
 import { logger } from "../../host";
 const log = logger.child({ component: "codex-driver" });
 
-// Newer Codex builds may default to an automatic reviewer; the bridge's worker approvals only see prompts routed to the user.
+// Newer Codex builds may default to an automatic reviewer. The Lead and ask-mode workers pin "user" so the
+// bridge sees every prompt; an auto-mode worker asks Codex's own reviewer, and escalations that reviewer
+// cannot settle still reach the bridge.
 const APPROVALS_REVIEWER = "user" as const;
+const AUTO_APPROVALS_REVIEWER = "auto_review" as const;
 
 // Config keys whose warning means the Lead may still hold a tool that reaches the bridge's loopback API.
 const LEAD_FAIL_CLOSED_WARNING = /shell_tool|unified_exec|browser_use|in_app_browser|computer_use/;
@@ -69,7 +73,7 @@ export interface CodexDriverOpts {
   memoryGuidance?: () => Promise<string | undefined>;
   lead?: { instructions: string; onReadOnlyViolation(detail: string): void };
   /** `gitCommonDir` is what the sandbox must never be able to write, hooks and config included. */
-  worker?: { writableRoots: readonly string[]; gitCommonDir: string };
+  worker?: { writableRoots: readonly string[]; gitCommonDir: string; mode: WorkerPermissionMode };
   /** Test seam; production reads process.platform. */
   platform?: NodeJS.Platform;
 }
@@ -135,6 +139,7 @@ export class CodexDriver extends ChatSession {
   private readonly memoryGuidance?: () => Promise<string | undefined>;
   private readonly lead?: CodexDriverOpts["lead"];
   private readonly worker?: CodexDriverOpts["worker"];
+  private workerMode: WorkerPermissionMode = "ask";
   private readonly platform: NodeJS.Platform;
   // Set when a config warning names a key that would leave the Lead's shell on,
   // before the thread exists to be torn down.
@@ -150,6 +155,7 @@ export class CodexDriver extends ChatSession {
     this.memoryGuidance = opts.memoryGuidance;
     this.lead = opts.lead;
     this.worker = opts.worker;
+    if (opts.worker) this.workerMode = opts.worker.mode;
     this.platform = opts.platform ?? process.platform;
     this.registerHandlers();
   }
@@ -225,12 +231,19 @@ export class CodexDriver extends ChatSession {
     const common = this.worker.gitCommonDir;
     const forbidden = new Set([common, join(common, "hooks"), join(common, "config")].map((d) => this.pathKey(d)));
     const roots: unknown[] = Array.isArray(sandbox?.writableRoots) ? sandbox.writableRoots : [];
-    const problem =
-      sandbox?.type !== "workspaceWrite" ? `sandbox ${JSON.stringify(sandbox?.type ?? null)}`
-      : res?.approvalPolicy !== "on-request" ? `approval policy ${JSON.stringify(res?.approvalPolicy ?? null)}`
-      : res?.approvalsReviewer !== APPROVALS_REVIEWER ? `approvals reviewer ${JSON.stringify(res?.approvalsReviewer ?? null)}`
-      : roots.some((r) => typeof r === "string" && isAbsolute(r) && forbidden.has(this.pathKey(r))) ? "writable roots include the git admin directory"
-      : undefined;
+    const reviewerOk = this.workerMode === "auto"
+      // A user echo is the safe direction: an account without the automatic reviewer asks the bridge.
+      ? res?.approvalsReviewer === AUTO_APPROVALS_REVIEWER || res?.approvalsReviewer === APPROVALS_REVIEWER
+      : res?.approvalsReviewer === APPROVALS_REVIEWER;
+    const problem = this.workerMode === "full"
+      ? (sandbox?.type !== "dangerFullAccess" ? `sandbox ${JSON.stringify(sandbox?.type ?? null)}`
+        : res?.approvalPolicy !== "never" ? `approval policy ${JSON.stringify(res?.approvalPolicy ?? null)}`
+        : undefined)
+      : (sandbox?.type !== "workspaceWrite" ? `sandbox ${JSON.stringify(sandbox?.type ?? null)}`
+        : res?.approvalPolicy !== "on-request" ? `approval policy ${JSON.stringify(res?.approvalPolicy ?? null)}`
+        : !reviewerOk ? `approvals reviewer ${JSON.stringify(res?.approvalsReviewer ?? null)}`
+        : roots.some((r) => typeof r === "string" && isAbsolute(r) && forbidden.has(this.pathKey(r))) ? "writable roots include the git admin directory"
+        : undefined);
     if (!problem) return;
     this.emitError(agentError({
       category: "unknown",
@@ -245,15 +258,47 @@ export class CodexDriver extends ChatSession {
     return this.platform === "win32" ? abs.toLowerCase() : abs;
   }
 
+  private workerReviewer() {
+    return this.workerMode === "auto" ? AUTO_APPROVALS_REVIEWER : APPROVALS_REVIEWER;
+  }
+
   private reviewerParams() {
-    return this.lead || this.worker ? { approvalsReviewer: APPROVALS_REVIEWER } : {};
+    if (this.worker) return { approvalsReviewer: this.workerReviewer() };
+    return this.lead ? { approvalsReviewer: APPROVALS_REVIEWER } : {};
+  }
+
+  /** The Lead changed how freely workers run; takes effect on the next turn/start, which carries the overrides. */
+  setWorkerMode(mode: WorkerPermissionMode): void {
+    if (this.worker) this.workerMode = mode;
+  }
+
+  // Sent on every worker turn rather than only on a change: turn/start overrides apply "for this turn and
+  // subsequent turns", are idempotent, and a steering turn/start may ignore them.
+  private workerTurnParams() {
+    if (!this.worker) return {};
+    return {
+      approvalPolicy: this.workerMode === "full" ? "never" : "on-request",
+      approvalsReviewer: this.workerReviewer(),
+      sandboxPolicy: this.workerMode === "full"
+        ? { type: "dangerFullAccess" }
+        : {
+          type: "workspaceWrite",
+          writableRoots: [...this.worker.writableRoots],
+          networkAccess: false,
+          excludeTmpdirEnvVar: false,
+          excludeSlashTmp: false,
+        },
+    };
   }
 
   private workerThreadParams() {
+    if (this.workerMode === "full") {
+      return { sandbox: "danger-full-access", approvalPolicy: "never", approvalsReviewer: APPROVALS_REVIEWER };
+    }
     return {
       sandbox: "workspace-write",
       approvalPolicy: "on-request",
-      approvalsReviewer: APPROVALS_REVIEWER,
+      approvalsReviewer: this.workerReviewer(),
       config: {
         // A user's `[windows] sandbox="elevated"` hangs every shell command under workspace-write.
         ...(this.platform === "win32" ? { "windows.sandbox": "unelevated" } : {}),
@@ -452,7 +497,7 @@ export class CodexDriver extends ChatSession {
       ...(this.selModel ? { model: this.selModel } : {}),
       ...(this.selEffort ? { effort: this.selEffort } : {}),
       ...(this.selMode && !this.lead && !this.worker ? { permissions: this.selMode } : {}),
-      ...this.reviewerParams(),
+      ...(this.worker ? this.workerTurnParams() : this.reviewerParams()),
     });
   }
 

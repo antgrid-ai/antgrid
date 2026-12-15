@@ -38,6 +38,7 @@ import {
   type LeadGuardContext,
   type LeadNotice,
   type LeadRowFields,
+  type LeadWorkerMode,
   type LeadServiceHost,
   type LeadStateWire,
   type LeadStoreState,
@@ -58,6 +59,7 @@ import { LeadRunawayGuard } from "./runaway";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
 import { restartedTaskIds, withStateBlock } from "./state-header";
+import { workerModeFor } from "./worker-mode";
 import { LEAD_EVENT, renderLeadEvent, TASK_DONE_REPLAN_TAIL, type EventTaskIds, type LeadEventName } from "./templates";
 import { turnOutcome, type TurnOutcome } from "./turn-outcome";
 import { buildLeadStateWire } from "./wire";
@@ -110,10 +112,12 @@ import {
   pauseTask,
   rebindMessage,
   renameTask,
+  mergeDoneTask,
   reopenGoal,
   resetStore,
   resumeTask,
   say,
+  setWorkerMode,
   startTask,
   undoSafeguard,
   openNeedsYou,
@@ -205,7 +209,10 @@ export interface LeadServiceDeps {
   /** The two checks above are synchronous, so whatever they read (which tools are installed) is refreshed here, before each call into the service and at boot. */
   refreshToolAvailability?(): Promise<void>;
   gatedChatMode?(tool: string | undefined, modeId: string): boolean;
-  workerLaunchMode?(sessionId: string): string | undefined;
+  /** The vendor chat mode a worker of `tool` runs in for `mode`; the set-config guard accepts only that one. */
+  workerChatMode?(tool: string, mode: LeadWorkerMode): string | undefined;
+  /** Moves one running worker to `mode` at once; a failure is logged and never fails the user's change. */
+  applyWorkerMode?(sessionId: string, mode: LeadWorkerMode): void;
   ledger?: SnapshotLedger;
   storeIo?: Partial<LeadStoreIo>;
   /** Test seams for the proof runner and the merge's index.lock wait. */
@@ -661,6 +668,8 @@ export class LeadService implements LeadServiceHost {
       case "stop_all": return stopAll(c, u);
       case "restart_lead": return restartLead(c, u);
       case "set_concurrency": return setConcurrency(c, u, a);
+      case "set_worker_mode": return setWorkerMode(c, u, a);
+      case "merge_done_task": return mergeDoneTask(c, u, a);
       case "say": return say(c, u, a);
       case "rebind_message": return rebindMessage(c, u, a);
       case "start_task": return startTask(c, u, a);
@@ -982,8 +991,10 @@ export class LeadService implements LeadServiceHost {
     return leadAdvertSummary(this.store.state());
   }
 
-  workerProfile(sessionId: string): DriverWorkerProfile | undefined {
-    return this.store.state().workers.find((w) => w.sessionId === sessionId)?.profile;
+  workerProfile(sessionId: string): (DriverWorkerProfile & { mode: LeadWorkerMode }) | undefined {
+    const state = this.store.state();
+    const w = state.workers.find((x) => x.sessionId === sessionId);
+    return w ? { ...w.profile, mode: workerModeFor(state, w) } : undefined;
   }
 
   guardContext(): LeadGuardContext {
@@ -994,7 +1005,11 @@ export class LeadService implements LeadServiceHost {
         return t ? t.closedAt !== undefined : undefined;
       },
       gatedChatMode: (tool, modeId) => this.deps.gatedChatMode?.(tool, modeId) ?? false,
-      workerLaunchMode: (id) => this.deps.workerLaunchMode?.(id),
+      workerLaunchMode: (id) => {
+        const state = this.store.state();
+        const w = state.workers.find((x) => x.sessionId === id);
+        return w ? this.deps.workerChatMode?.(w.tool, workerModeFor(state, w)) : undefined;
+      },
       permissionOptionKind: (sessionId, permissionId, optionId) => {
         const a = this.store
           .state()

@@ -12,7 +12,7 @@ type AbItemToolUse = { id: string; name: string; input: any };
 export function mapToolKind(sdkToolName: string): ToolKind {
   if (sdkToolName.startsWith("mcp__")) return "mcp";
   switch (sdkToolName) {
-    case "Bash": return "shell";
+    case "Bash": case "PowerShell": return "shell";
     case "Edit": case "Write": case "MultiEdit": case "NotebookEdit": return "edit";
     case "Read": case "NotebookRead": return "read";
     case "Glob": case "Grep": return "search";
@@ -39,6 +39,9 @@ export function claudeToolDisplay(name: string, input: any, cwd?: string): ToolD
     case "Bash":
       if (typeof inp.command !== "string") return undefined;
       return shellDisplay(inp.command, inp.description, cwd, { background: inp.run_in_background === true });
+    case "PowerShell":
+      if (typeof inp.command !== "string") return undefined;
+      return shellDisplay(inp.command, inp.description, cwd, { background: inp.run_in_background === true, windows: true });
     case "Read": case "NotebookRead": return one("read", rel(inp.file_path ?? inp.notebook_path));
     case "Write": return one("write", rel(inp.file_path));
     case "Edit": case "MultiEdit": case "NotebookEdit": return one("edit", rel(inp.file_path ?? inp.notebook_path));

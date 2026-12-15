@@ -213,6 +213,7 @@ export const AgentPermissionRequestMessage = z.object({
   reason: z.string().optional(),
   command: z.string().max(PERMISSION_COMMAND_MAX).optional(),
   commandExact: z.boolean().optional(),
+  commandShell: z.enum(["posix", "powershell"]).optional(),
   cwd: z.string().max(PERMISSION_CWD_MAX).optional(),
   // The exact thing being approved (a shell command), verbatim and unbounded,
   // so `title` can stay a short summary. Rendered as code, never abridged.

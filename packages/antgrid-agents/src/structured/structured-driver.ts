@@ -1,5 +1,6 @@
 import type { AbMessage } from "../protocol";
 import type { CapCommand } from "./chat-session";
+import type { WorkerPermissionMode } from "../agents/types";
 
 // Structural type the manager needs from a driver (CodexDriver satisfies it).
 export interface StructuredDriver {
@@ -21,6 +22,8 @@ export interface StructuredDriver {
   // the provider; at once when nothing is queued. A first prompt sent sooner
   // runs on the backend's default model.
   whenConfigApplied?(): Promise<void>;
+  // The Lead's worker mode changes while workers run; presence is the capability.
+  setWorkerMode?(mode: WorkerPermissionMode): void;
   // Re-derive this session's completed-turn transcript from the live backend on
   // demand (no restart). Optional: only chat-capable drivers implement it.
   // Returns [] when there's nothing to backfill, or a turn is actively

@@ -78,6 +78,7 @@ export const LEAD_ERRORS = {
   UNMERGED_WORKER_BRANCHES: 409,
   BASE_CHECKED_OUT_ELSEWHERE: 409,
   BASE_REQUIRED: 409,
+  NOTHING_TO_MERGE: 409,
   BASE_DIRTY: 409,
   BASE_MOVED: 409,
   NOT_FAST_FORWARD: 409,
@@ -786,6 +787,8 @@ export const LeadTaskSchema = z.object({
   doneSummary: z.string().max(120).optional(),
   doneWithoutProof: z.boolean().optional(),
   integration: IntegrationRecordSchema.optional(),
+  /** Set when a task that finished without a merge was reopened to take one. */
+  mergeAfterDone: z.object({ at: Ms, goalId: Id, userMessageId: Id }).optional(),
   finalCheck: z.array(EvidenceRefSchema).max(MAX_ALLOWED_COMMANDS).optional(),
   history: z.array(HistoryEventSchema).max(MAX_HISTORY_PER_TASK),
   historyDropped: z.number().int().nonnegative().optional(),
@@ -795,6 +798,25 @@ export type LeadTask = z.infer<typeof LeadTaskSchema>;
 
 export function taskBaseBranch(task: Pick<LeadTask, "integration" | "base">): string | undefined {
   return task.integration?.base ?? task.base?.branch;
+}
+
+/** A task that finished without its work reaching the base: nothing in the
+ *  store says it merged, and it has somewhere to merge, work to merge and an
+ *  owner (not closed, not a pull-request task). The one fact the Done card's
+ *  merge button and the Lead's state block both hang on. */
+export function isUnmergedDone(
+  task: Pick<LeadTask, "state" | "closedAt" | "research" | "publishes" | "goals" | "integration" | "base">,
+): boolean {
+  return (
+    task.state === "done" &&
+    task.closedAt === undefined &&
+    task.research === undefined &&
+    task.publishes === undefined &&
+    !isReportOnly(task) &&
+    taskBaseBranch(task) !== undefined &&
+    task.integration?.state !== "merged" &&
+    !task.goals.some((g) => g.proof.kind === "merge" && g.state !== "dropped")
+  );
 }
 
 /** True when every live goal is proved by a report, so nothing is merged. */
@@ -991,6 +1013,11 @@ export function emptyLeadBacklog(): LeadBacklogState {
 // Store root
 // ---------------------------------------------------------------------------
 
+/** How much a worker may do without asking the user: ask = every command, auto = the agent's own judgment, full = no prompts. */
+export const LEAD_WORKER_MODES = ["ask", "auto", "full"] as const;
+export const LeadWorkerModeSchema = z.enum(LEAD_WORKER_MODES);
+export type LeadWorkerMode = z.infer<typeof LeadWorkerModeSchema>;
+
 export const LeadStoreStateSchema = z.object({
   version: z.literal(LEAD_STORE_VERSION),
   projectId: z.string(),
@@ -999,6 +1026,7 @@ export const LeadStoreStateSchema = z.object({
       sessionId: Id,
       tool: z.string().min(1).max(64),
       concurrency: z.number().int().min(1).max(5),
+      workerMode: LeadWorkerModeSchema.default("auto"),
       status: z.enum(["running", "paused", "stopped", "closed"]),
       pausedAt: Ms.optional(),
       stoppedAt: Ms.optional(),
@@ -1247,7 +1275,7 @@ export const LEAD_TOOL_SPECS = [
     name: "add_goal",
     area: "tasks",
     description:
-      "Adds a goal to an unfinished task. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose.",
+      "Adds a goal to an unfinished task. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose. On a working task with one running agent, the goal goes to that agent and Antgrid tells it the user's words. With several agents, give it to one with send_to_worker and goalIds. A task that is done but not merged takes only a merge goal: it works again, and the result says whether each agent's branch contains the latest base.",
     input: S({
       taskId: Id,
       title: Str(1, TITLE_MAX),
@@ -1262,7 +1290,7 @@ export const LEAD_TOOL_SPECS = [
     name: "replace_goal",
     area: "tasks",
     description:
-      "Replaces a goal with a new one when the user changed what they want. The old goal is dropped and points to the new one, and the task's running agents are told. The quote must be a verbatim part of a user message for this task.",
+      "Replaces a goal with a new one when the user changed what they want. The old goal is dropped and points to the new one, and the task's running agents are told. The new goal goes to the agents that had the old one. The quote must be a verbatim part of a user message for this task.",
     input: S({
       goalId: Id,
       title: Str(1, TITLE_MAX),
@@ -1428,8 +1456,8 @@ export const LEAD_TOOL_SPECS = [
     name: "send_to_worker",
     area: "workers",
     description:
-      "Sends a message to a running worker. It is queued until the worker finishes its current turn and is refused while the user is in control of that worker.",
-    input: S({ workerId: Id, text: Str(1, LEAD_LINE_MAX) }),
+      "Sends a message to a running worker. It is queued until the worker finishes its current turn and is refused while the user is in control of that worker. Pass goalIds to give the agent goals of its task that it does not have yet, such as one added after it started; run_proof then runs them in its copy.",
+    input: S({ workerId: Id, text: Str(1, LEAD_LINE_MAX), goalIds: z.array(Id).min(1).max(10).optional() }),
   },
   {
     name: "stop_worker",
@@ -1488,7 +1516,7 @@ export const LEAD_TOOL_SPECS = [
     name: "run_proof",
     area: "proof",
     description:
-      "Runs a goal's proof commands in its worker's copy and returns at once. The result arrives later as an event and counts only while the branch has not moved.",
+      "Runs a goal's proof commands in the copy of the agent that has the goal and returns at once. The result arrives later as an event and counts only while the branch has not moved.",
     input: S({ goalId: Id }),
   },
   {
@@ -1509,7 +1537,7 @@ export const LEAD_TOOL_SPECS = [
     name: "integrate",
     area: "proof",
     description:
-      "Merges a task's worker branch into the base branch once every other goal is done. Returns at once and the outcome arrives as an event.",
+      "Merges a task's worker branch into the base branch once every other goal is done. A task that is done but not merged needs a merge goal from add_goal first. Returns at once and the outcome arrives as an event.",
     input: S({ taskId: Id, workerId: Id }),
   },
   {
@@ -1603,6 +1631,8 @@ export const LeadTaskWire = z.object({
   integration: z
     .object({ state: IntegrationRecordSchema.shape.state, mergedSha: z.string().optional(), base: z.string().max(200).optional() })
     .optional(),
+  /** Done, but its work is not in the base yet; the Done card offers the merge. */
+  unmerged: z.literal(true).optional(),
   afterTaskIds: z.array(Id).max(MAX_TASK_DEPS),
   /** The newest held agent question: with the Lead, not yet with the user. */
   questionWithLead: z.object({ id: Id, since: Ms, workerId: Id.optional(), goalId: Id.optional() }).nullable().optional(),
@@ -1805,6 +1835,7 @@ export const LeadStateWireSchema = z.object({
       tool: z.string().min(1).max(64),
       status: z.enum(["starting", "running", "paused", "stopped", "closed"]),
       concurrency: z.number().int().min(1).max(5),
+      workerMode: LeadWorkerModeSchema,
       since: z.number().optional(),
     })
     .nullable(),
@@ -1833,6 +1864,8 @@ export const LeadAdvertSummarySchema = z.object({
   status: z.enum(["running", "paused", "stopped", "closed"]),
   sessionId: z.string().optional(),
   tasks: z.number().int().nonnegative(),
+  /** Tasks proposed but not started. */
+  drafts: z.number().int().nonnegative(),
   unfinished: z.number().int().nonnegative(),
   needsYou: z.number().int().nonnegative(),
   needsYouItems: z
@@ -1879,6 +1912,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("stop_all") }),
   z.object({ kind: z.literal("restart_lead") }),
   z.object({ kind: z.literal("set_concurrency"), concurrency: z.number().int().min(1).max(5) }),
+  S({ kind: z.literal("set_worker_mode"), mode: LeadWorkerModeSchema }),
+  S({ kind: z.literal("merge_done_task"), taskId: Id }),
   z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional() }),
   z.object({ kind: z.literal("rebind_message"), userMessageId: Id, taskId: Id.nullable() }),
   z.object({ kind: z.literal("start_task"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
@@ -1984,6 +2019,8 @@ export interface WorkerPermissionInfo {
   title: string;
   command?: string;
   commandExact?: boolean;
+  /** The shell the command is written for; absent means the platform default. */
+  commandShell?: "posix" | "powershell";
   cwd?: string;
   options: ReadonlyArray<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
 }
@@ -2057,7 +2094,8 @@ export interface LeadServiceHost extends LeadServiceApi {
   onNotice(fn: (n: LeadNotice) => void): () => void;
   deliveryEdges(released: readonly string[], opened: readonly string[]): void;
   drainOutbox(): void;
-  workerProfile(sessionId: string): DriverWorkerProfile | undefined;
+  /** The persisted launch facts plus the mode the worker runs in now, worked out fresh from the Lead's setting. */
+  workerProfile(sessionId: string): (DriverWorkerProfile & { mode: LeadWorkerMode }) | undefined;
   guardContext(): LeadGuardContext;
   isCurrentLeadRow(sessionId: string): boolean;
   toolSecret(leadSessionId: string): { secret: string; runId: string } | undefined;

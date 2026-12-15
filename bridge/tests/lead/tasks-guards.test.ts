@@ -190,3 +190,36 @@ describe("keep going between the pick and the start", () => {
     expect(titled("Item 2").state).not.toBe("draft");
   });
 });
+
+describe("dropping goals", () => {
+  test("dropping the last open goal of a working task finishes it", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId } = await draftTask(rig, id);
+    await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+    const t = () => rig.svc.state().tasks.find((x) => x.id === taskId)!;
+    expect(t().state).toBe("working");
+    await ctxOf(rig).mutate((d) => {
+      const task = d.tasks.find((x) => x.id === taskId)!;
+      task.goals[0]!.state = "done";
+      task.goals.push({ ...structuredClone(task.goals[0]!), id: "last-goal", state: "open" });
+    });
+    await rig.svc.request({ kind: "drop_goal", goalId: "last-goal" } as never, LOCAL);
+    expect(t().state).toBe("done");
+    expect(t().finishedAt).toBeDefined();
+  });
+
+  test("dropping the merge goal while integrate holds the task is TASK_BUSY", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId } = await draftTask(rig, id);
+    await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+    await ctxOf(rig).mutate((d) => {
+      const task = d.tasks.find((x) => x.id === taskId)!;
+      task.goals.push({ ...structuredClone(task.goals[0]!), id: "merge-goal", proof: { kind: "merge" } });
+      task.busy = { op: "integrate", attemptId: "a", since: 1 };
+    });
+    const r = await rig.svc.request({ kind: "drop_goal", goalId: "merge-goal" } as never, LOCAL).then(() => "ok", (e: { code: string }) => e.code);
+    expect(r).toBe("TASK_BUSY");
+  });
+});

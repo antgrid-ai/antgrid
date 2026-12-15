@@ -400,13 +400,49 @@ function assertCanSend(ctx: LeadCtx, task: LeadTask, what: "start" | "send"): vo
   void what;
 }
 
-export async function sendToWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string; text: string }): Promise<Result> {
+const MAX_GOALS_PER_WORKER = 10;
+
+/** Gives the goals to the agent so run_proof runs them in its copy. It grants
+ *  nothing: commands still come only from the task's allowed commands. */
+async function attachGoals(ctx: LeadCtx, w: LeadWorker, goalIds: readonly string[]): Promise<void> {
+  const ids = [...new Set(goalIds)];
+  const check = (d: LeadStoreState): LeadWorker => {
+    const row = d.workers.find((x) => x.sessionId === w.sessionId);
+    if (!row || row.gone) throw new LeadRefusal("WORKER_GONE", "That agent is gone.");
+    const task = findTask(d, row.taskId);
+    for (const id of ids) {
+      const goal = task.goals.find((g) => g.id === id);
+      if (!goal) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${id} on this agent's task.`);
+      if (goal.state === "done" || goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", `Goal "${goal.title}" is already finished.`);
+      if (goal.proof.kind === "merge") throw new LeadRefusal("INVALID_ARGUMENT", "The merge goal is Antgrid's; it is not given to an agent.");
+    }
+    if (new Set([...row.goalIds, ...ids]).size > MAX_GOALS_PER_WORKER) {
+      throw new LeadRefusal("INVALID_ARGUMENT", "An agent holds at most 10 goals. Start another agent for the rest.");
+    }
+    return row;
+  };
+  check(ctx.read());
+  await ctx.mutate((d) => {
+    const row = check(d);
+    const task = findTask(d, row.taskId);
+    for (const id of ids) if (!row.goalIds.includes(id)) row.goalIds.push(id);
+    for (const g of task.goals) if (ids.includes(g.id) && g.state === "open") g.state = "active";
+  });
+}
+
+export async function sendToWorker(
+  ctx: LeadCtx,
+  actor: Actor,
+  input: { workerId: string; text: string; goalIds?: string[] },
+): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead sends messages to agents.");
   const w = liveWorker(ctx, input.workerId);
   if (w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly. Do not message it.");
   const task = findTask(ctx.read(), w.taskId);
   assertNotFailed(ctx, w.sessionId);
   assertCanSend(ctx, task, "send");
+  // Kept even if the gate refuses the text below: it grants nothing and the Lead may resend.
+  if (input.goalIds !== undefined) await attachGoals(ctx, w, input.goalIds);
   const outcome = await sendThroughGate(ctx, task.id, w.sessionId, input.text);
   if (outcome.status === "refused") throw gateRefusal(outcome);
   if (outcome.status === "held_for_approval") return { status: "held_for_approval", approvalId: outcome.approval.id };
@@ -919,7 +955,15 @@ export async function openLead(ctx: LeadCtx, actor: Actor, input: { tool: string
   // knows, never a running agent with tools and no record.
   await ctx.mutate((d) => {
     if (d.lead) ring.pastLead(d, d.lead.sessionId);
-    d.lead = { sessionId: entry.id, tool: input.tool, concurrency: input.concurrency, status: "running", openedAt: ctx.now() };
+    // The mode is the user's choice for this project, so it outlives one Lead session.
+    d.lead = {
+      sessionId: entry.id,
+      tool: input.tool,
+      concurrency: input.concurrency,
+      workerMode: d.lead?.workerMode ?? "auto",
+      status: "running",
+      openedAt: ctx.now(),
+    };
   });
   await ctx.deps.sessions.start(entry.id);
   return { sessionId: entry.id };

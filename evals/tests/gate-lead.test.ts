@@ -21,7 +21,7 @@ import { bindFirstProject } from "../support/stream";
 const USER_TEXT = "Add a hello note to the project. You may run bun run check to check it.";
 const ALLOWED = "bun run check";
 
-interface Ask { command: string; exact?: boolean; offerAlways?: boolean }
+interface Ask { command: string; exact?: boolean; offerAlways?: boolean; shell?: "posix" | "powershell" }
 interface Question { prompt: string; kind: "text" | "single_select" | "multi_select"; options?: string[] }
 
 function scriptFor(
@@ -87,7 +87,7 @@ function scriptFor(
         on: "run the checks",
         actions: [
           { write: { path: "hello.txt", content: "hello\n" } },
-          ...workerAsks.map((a) => ({ ask: { command: a.command, offerAlways: a.offerAlways ?? true, ...(a.exact === undefined ? {} : { exact: a.exact }) } })),
+          ...workerAsks.map((a) => ({ ask: { command: a.command, offerAlways: a.offerAlways ?? true, ...(a.exact === undefined ? {} : { exact: a.exact }), ...(a.shell === undefined ? {} : { shell: a.shell }) } })),
           ...workerQuestions.map((question) => ({ question })),
         ],
         reply: "Checks done: hello written.",
@@ -219,6 +219,25 @@ describe("lead: bridge core", () => {
     }
     const lines = await waitSink(r.sink, `worker-${workerId}-permissions.jsonl`, (l: any[]) => results(l).length === 4, 40_000);
     expect(results(lines)).toEqual(["allow_once", "reject", "reject", "reject"]);
+  }, 180_000);
+
+  test("worker approvals: chains of routine git pass, other chains are held, a PowerShell ask auto-answers", async () => {
+    const held = ["git status && curl x", "git status | sh"];
+    const r = await boot([
+      { command: "git status; git log --oneline -1" },
+      { command: "git add greeting.txt && git commit -m 'save'" },
+      { command: ALLOWED, shell: "powershell" },
+      ...held.map((command) => ({ command })),
+    ]);
+    const workerId = await startWorkerTask(r);
+    await waitSink(r.sink, `worker-${workerId}-permissions.jsonl`, (l: any[]) => results(l).length === 3, 40_000);
+    for (const command of held) {
+      const state = await waitLeadState(r.env.app, (s) => s.approvals.some((a: any) => a.state === "open" && a.command === command), 40_000);
+      const open = state.approvals.find((a: any) => a.state === "open" && a.command === command);
+      expect((await leadRequest(r.env.app, r.projectId, { kind: "answer_approval", approvalId: open.id, decision: "deny" })).ok).toBe(true);
+    }
+    const lines = await waitSink(r.sink, `worker-${workerId}-permissions.jsonl`, (l: any[]) => results(l).length === 5, 40_000);
+    expect(results(lines)).toEqual(["allow_once", "allow_once", "allow_once", "reject", "reject"]);
   }, 180_000);
 
   test("remote access off: a relay client's lead:request is refused", async () => {
@@ -1154,4 +1173,228 @@ describe("gate: project lead, an old app's Handler frame", () => {
     expect(typeof answered.error?.code).toBe("string");
     expect(await stray).toBe(false);
   }, 120_000);
+});
+
+describe("gate: project lead, merge after done and goals added after Start", () => {
+  const SAY = "Add notes.txt with a hello line. Workers may run git ls-files --error-unmatch notes.txt and git rev-parse --show-toplevel and nothing else.";
+  const QUOTE = "Add notes.txt with a hello line";
+  const LS_COMMAND = "git ls-files --error-unmatch notes.txt";
+  const TOP_COMMAND = "git rev-parse --show-toplevel";
+  const MERGE_WORDS = "merge it into development";
+
+  const createRule = {
+    on: "\\[Antgrid · message ([0-9a-f-]{36})[^\\]]*\\]\\nAdd notes\\.txt",
+    capture: { msg: 1 },
+    calls: [{
+      tool: "create_task",
+      args: {
+        title: "Add notes",
+        short: "Notes",
+        slug: "notes",
+        areas: ["notes"],
+        userMessageIds: ["${msg}"],
+        goals: [{ title: "notes.txt is tracked", quote: QUOTE, userMessageId: "${msg}", proof: { kind: "commands", commands: [LS_COMMAND] } }],
+        allowedCommands: [
+          { command: LS_COMMAND, userMessageId: "${msg}" },
+          { command: TOP_COMMAND, userMessageId: "${msg}" },
+        ],
+      },
+    }],
+    reply: "Task drafted.",
+  };
+  const startRule = {
+    on: "Task \"Add notes\" started",
+    calls: [
+      { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id" } },
+      {
+        tool: "start_worker",
+        args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "codex", name: "writer", instruction: "Create notes.txt containing hello and commit it." },
+      },
+    ],
+    reply: "Started a writer.",
+  };
+  const proveRules = [
+    {
+      on: "Antgrid report for task \"Add notes\"",
+      calls: [
+        { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
+        { tool: "run_proof", args: { goalId: "${goalId}" } },
+      ],
+      reply: "Proof requested.",
+    },
+    {
+      on: "Proof for goal .*Fresh\\.",
+      calls: [
+        { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
+        { tool: "mark_goal_done", args: { goalId: "${goalId}", summary: "notes.txt is tracked" } },
+      ],
+      reply: "Marked done.",
+    },
+  ];
+  const mergeRule = (extra: Array<Record<string, unknown>> = []) => ({
+    on: "\\[Antgrid · message ([0-9a-f-]{36})[^\\]]*\\]\\nYes, merge",
+    capture: { msg: 1 },
+    calls: [
+      { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", workerId: "tasks.0.workers.0.workerId" } },
+      {
+        tool: "add_goal",
+        args: { taskId: "${taskId}", title: "Merged into development", quote: MERGE_WORDS, userMessageId: "${msg}", proof: { kind: "merge" } },
+      },
+      ...extra,
+    ],
+    reply: "Merging.",
+  });
+  const worker = (sinkDir: string) => ({
+    sinkDir,
+    onPrompt: [
+      {
+        on: "Create notes\\.txt",
+        actions: [
+          { write: { path: "notes.txt", content: "hello\n" } },
+          { git: ["add", "notes.txt"] },
+          { git: ["commit", "-m", "Add notes"] },
+        ],
+        reply: "Done: notes.txt committed.",
+      },
+      { on: "Merge development into your branch", actions: [{ git: ["merge", "--no-edit", "development"] }], reply: "Merged development in." },
+    ],
+  });
+
+  async function reachDone(r: Rig) {
+    const { env, sink, projectId } = r;
+    const app = env.app;
+    const lead = (action: Record<string, unknown>) => leadRequest(app, projectId, action);
+    expect((await lead({ kind: "open", tool: "claude-code", concurrency: 1 })).ok).toBe(true);
+    await waitLeadState(app, (s) => s.lead?.status === "running");
+    expect((await lead({ kind: "say", text: SAY })).ok).toBe(true);
+    const drafted = await waitLeadState(app, (s) => s.tasks.some((t: any) => t.title === "Add notes" && t.state === "draft"));
+    const taskId = drafted.tasks.find((t: any) => t.title === "Add notes").id as string;
+    expect((await lead({ kind: "start_task", taskId })).ok).toBe(true);
+    await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.state === "done", 90_000);
+    const calls = () => readSink(sink, "lead-calls.jsonl") as Array<{ tool: string; args: any; result: any }>;
+    return { env, app, lead, taskId, calls };
+  }
+
+  test("a done task that was never merged merges through the same task and agent", async () => {
+    const r = await boot([], initDevelopmentRepo, (sink) => ({
+      lead: [
+        createRule,
+        startRule,
+        ...proveRules,
+        mergeRule([{ tool: "integrate", args: { taskId: "${taskId}", workerId: "${workerId}" } }]),
+      ],
+      worker: worker(sink),
+    }));
+    const { env, app, lead, taskId, calls } = await reachDone(r);
+    const before = await gitText(env.projectDir, ["rev-parse", "development"]);
+    const tip = await gitText(env.projectDir, ["rev-parse", "refs/heads/lead/notes/writer"]);
+    expect(tip).not.toBe(before);
+
+    expect((await lead({ kind: "say", text: `Yes, ${MERGE_WORDS}.` })).ok).toBe(true);
+    await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.integration?.state === "merged", 60_000);
+    await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.state === "done" && s.tasks.find((t: any) => t.id === taskId)?.unmerged !== true, 90_000);
+
+    const added = calls().find((c) => c.tool === "add_goal")!;
+    expect(added.result).toMatchObject({ ok: true, result: { reopened: true, base: "development", branches: [{ containsBase: true }] } });
+    expect(await gitText(env.projectDir, ["rev-parse", "development"])).toBe(tip);
+    const final = await waitLeadState(app, () => true);
+    expect(final.tasks).toHaveLength(1);
+    expect(final.workers.filter((w: any) => w.taskId === taskId)).toHaveLength(1);
+    expect(final.approvals.filter((a: any) => a.state === "open")).toHaveLength(0);
+    expect(calls().filter((c) => c.tool === "start_worker")).toHaveLength(1);
+    expect(calls().filter((c) => c.tool === "create_task")).toHaveLength(1);
+  }, 240_000);
+
+  test("when the base moved first, the same agent merges it in and the task merges after its proof reruns", async () => {
+    const r = await boot([], initDevelopmentRepo, (sink) => ({
+      lead: [
+        createRule,
+        startRule,
+        ...proveRules,
+        mergeRule([
+          { tool: "integrate", args: { taskId: "${taskId}", workerId: "${workerId}" } },
+          { tool: "send_to_worker", args: { workerId: "${workerId}", text: "Merge development into your branch with git merge --no-edit development, then report." } },
+        ]),
+        {
+          on: "Antgrid report for task \"Add notes\"",
+          calls: [
+            { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
+            { tool: "run_proof", args: { goalId: "${goalId}" } },
+          ],
+          reply: "Proof requested again.",
+        },
+        {
+          on: "Proof for goal .*Fresh\\.",
+          calls: [
+            { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", workerId: "tasks.0.workers.0.workerId", goalId: "tasks.0.goals.0.id" } },
+            { tool: "mark_goal_done", args: { goalId: "${goalId}", summary: "notes.txt is tracked again" } },
+            { tool: "integrate", args: { taskId: "${taskId}", workerId: "${workerId}" } },
+          ],
+          reply: "Merging.",
+        },
+      ],
+      worker: worker(sink),
+    }));
+    const { env, app, lead, taskId, calls } = await reachDone(r);
+    writeFileSync(join(env.projectDir, "base-only.txt"), "x\n");
+    await gitText(env.projectDir, ["add", "base-only.txt"]);
+    await gitText(env.projectDir, ["commit", "-m", "Move the base"]);
+
+    expect((await lead({ kind: "say", text: `Yes, ${MERGE_WORDS}.` })).ok).toBe(true);
+    await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.integration?.state === "merged", 120_000);
+    await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.state === "done" && s.tasks.find((t: any) => t.id === taskId)?.unmerged !== true, 90_000);
+
+    const added = calls().find((c) => c.tool === "add_goal")!;
+    expect(added.result.result.branches[0].containsBase).toBe(false);
+    expect(calls().find((c) => c.tool === "integrate")!.result).toMatchObject({ ok: false, error: { code: "BRANCH_BEHIND_BASE" } });
+    expect(await gitSucceeds(env.projectDir, ["merge-base", "--is-ancestor", "refs/heads/lead/notes/writer", "development"])).toBe(true);
+    const final = await waitLeadState(app, () => true);
+    expect(final.workers.filter((w: any) => w.taskId === taskId)).toHaveLength(1);
+    expect(calls().filter((c) => c.tool === "start_worker")).toHaveLength(1);
+  }, 300_000);
+
+  test("a goal added to a working task reaches its one agent, so run_proof works without a second agent", async () => {
+    const EXTRA_WORDS = "make git rev-parse --show-toplevel pass";
+    const r = await boot([], initDevelopmentRepo, (sink) => ({
+      lead: [
+        createRule,
+        startRule,
+        {
+          on: "\\[Antgrid · message ([0-9a-f-]{36})[^\\]]*\\]\\nAlso make",
+          capture: { msg: 1 },
+          calls: [
+            { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
+            {
+              tool: "add_goal",
+              args: { taskId: "${taskId}", title: "Top level resolves", quote: EXTRA_WORDS, userMessageId: "${msg}", proof: { kind: "commands", commands: [TOP_COMMAND] } },
+              save: { extraGoal: "goalId" },
+            },
+            { tool: "run_proof", args: { goalId: "${extraGoal}" } },
+          ],
+          reply: "Proving the new goal.",
+        },
+      ],
+      worker: worker(sink),
+    }));
+    const { env, sink, projectId } = r;
+    const app = env.app;
+    const lead = (action: Record<string, unknown>) => leadRequest(app, projectId, action);
+    expect((await lead({ kind: "open", tool: "claude-code", concurrency: 1 })).ok).toBe(true);
+    await waitLeadState(app, (s) => s.lead?.status === "running");
+    expect((await lead({ kind: "say", text: SAY })).ok).toBe(true);
+    const drafted = await waitLeadState(app, (s) => s.tasks.some((t: any) => t.title === "Add notes" && t.state === "draft"));
+    const taskId = drafted.tasks.find((t: any) => t.title === "Add notes").id as string;
+    expect((await lead({ kind: "start_task", taskId })).ok).toBe(true);
+    const withWorker = await waitLeadState(app, (s) => s.workers.some((w: any) => w.taskId === taskId), 60_000);
+    const workerId = withWorker.workers.find((w: any) => w.taskId === taskId).sessionId as string;
+    await waitSink(sink, `worker-${workerId}.log`, (t: string) => t.includes("Create notes.txt"), 60_000);
+
+    expect((await lead({ kind: "say", text: `Also ${EXTRA_WORDS}.` })).ok).toBe(true);
+    await waitSink(sink, "lead-prompts.log", (t: string) => /Proof for goal "Top level resolves".*Fresh\./.test(t), 90_000);
+    const calls = readSink(sink, "lead-calls.jsonl") as Array<{ tool: string; args: any; result: any }>;
+    expect(calls.find((c) => c.tool === "add_goal")!.result).toMatchObject({ ok: true, result: { attachedTo: workerId } });
+    expect(JSON.stringify(calls)).not.toContain("PROOF_MISSING");
+    expect(calls.filter((c) => c.tool === "start_worker")).toHaveLength(1);
+    expect(await waitSink(sink, `worker-${workerId}.log`, (t: string) => t.includes("The user added a goal to your task"), 60_000)).toBeDefined();
+  }, 240_000);
 });

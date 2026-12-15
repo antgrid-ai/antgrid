@@ -1,3 +1,5 @@
+import type { WorkerPermissionMode } from "../types";
+
 // The SDK's fixed PermissionMode enum (setPermissionMode), NOT a discovered
 // catalog — supportedAgents() lists subagent definitions, which are not modes.
 // bypassPermissions is deliberately not offered remotely (it skips every
@@ -13,3 +15,19 @@ export const PERMISSION_MODES = [
   { id: "acceptEdits", name: "Accept edits", description: "Auto-approve file edits", gated: false },
   { id: "plan", name: "Plan", description: "Read-only planning mode", gated: true },
 ] as const;
+
+// The one mapping from a worker mode to its Claude permission mode, shared by
+// spawn, the driver and the registry so they cannot disagree.
+export const CLAUDE_WORKER_CHAT_MODES = {
+  ask: "acceptEdits",
+  auto: "auto",
+  full: "bypassPermissions",
+} as const satisfies Record<WorkerPermissionMode, string>;
+
+// Display-only: PERMISSION_MODES stays free of bypassPermissions because the
+// scheduler cap and the remote picker read it.
+export const WORKER_FULL_ACCESS_ROW = {
+  id: "bypassPermissions",
+  name: "Full access",
+  description: "Runs tools without asking; publishing still asks",
+} as const;

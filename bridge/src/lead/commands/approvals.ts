@@ -20,7 +20,7 @@ import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { leadLineDigest } from "../outbound-gate";
 import type { LeadCtx } from "../service";
 import { LEAD_EVENT, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
-import { answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt, hooksPathInsideCheckout } from "../worker-approvals";
+import { answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt, hooksPathInsideCheckout, promptRunsGitHooks } from "../worker-approvals";
 import {
   assignSlots,
   cancelTask,
@@ -231,8 +231,9 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
       ...(req.command !== undefined ? { command: req.command } : {}),
       ...(req.commandExact !== undefined ? { commandExact: req.commandExact } : {}),
       ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
+      ...(req.commandShell !== undefined ? { commandShell: req.commandShell } : {}),
       checkoutPath: worker.profile.checkoutPath,
-      ...(req.command !== undefined && /^git[ \t]+(commit|merge|push)(\s|$)/.test(req.command)
+      ...(req.command !== undefined && promptRunsGitHooks(req.command, req.commandShell)
         ? { hooksInCheckout: hooksPathInsideCheckout(worker.profile.checkoutPath) }
         : {}),
     },
@@ -247,7 +248,15 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
 
   if (decision.answer === "allow" && hasAllowOnce) {
     const shown = (req.command ?? req.title).slice(0, COMMAND_MAX);
-    log.info({ taskId: task.id, workerId: sessionId, reason: decision.reason, ...lineKey(shown) }, "worker_prompt_auto");
+    const partReasons = decision.parts?.map((p) => p.reason);
+    log.info(
+      { taskId: task.id, workerId: sessionId, reason: decision.reason, ...(partReasons ? { partReasons } : {}), ...lineKey(shown) },
+      "worker_prompt_auto",
+    );
+    const label = (r: string) => r.replaceAll("_", " ");
+    const described = partReasons
+      ? `chain: ${[...new Set(partReasons)].map(label).join(", ")}`
+      : label(decision.reason);
     persist((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
       if (!t) return;
@@ -255,15 +264,19 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
       hist(t, at, "approval_auto_answered", `Allowed: ${shown}`);
       const sg: LeadSafeguard = {
         id: randomUUID(), at, kind: "unallowed_prompt_held", routine: true, command: shown,
-        description: `Allowed (${decision.reason.replace("_", " ")})`.slice(0, 200),
+        description: `Allowed (${described})`.slice(0, 200),
       };
       t.safeguards.push(sg);
       if (t.safeguards.length > 50) t.safeguards.splice(0, t.safeguards.length - 50);
-      if (decision.reason === "approved_command") {
-        t.approvedCommands = t.approvedCommands.filter((a) => !(a.once === true && commandsEqual(a.command, shown)));
+      const consumed = decision.parts
+        ? decision.parts.filter((p) => p.reason === "approved_command").map((p) => p.command)
+        : decision.reason === "approved_command" ? [shown] : [];
+      if (consumed.length > 0) {
+        t.approvedCommands = t.approvedCommands.filter((a) => !(a.once === true && consumed.some((c) => commandsEqual(a.command, c))));
       }
     });
-    if (decision.reason !== "routine_git") ctx.event("approval_auto_answered", { t: task.title, command: shown }, [task.id]);
+    const quiet = (r: string) => r === "routine_git" || r === "cd_own_copy";
+    if (!(partReasons ?? [decision.reason]).every(quiet)) ctx.event("approval_auto_answered", { t: task.title, command: shown }, [task.id]);
     return "auto_allowed";
   }
 

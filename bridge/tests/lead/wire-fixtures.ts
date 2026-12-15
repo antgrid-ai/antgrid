@@ -47,7 +47,7 @@ export function evidence(over: Record<string, unknown> = {}) {
 export function store(over: Record<string, unknown> = {}): LeadStoreState {
   return LeadStoreStateSchema.parse({
     version: 1, projectId: "p1",
-    lead: { sessionId: "lead1", tool: "claude-code", concurrency: 3, status: "running", openedAt: 1 },
+    lead: { sessionId: "lead1", tool: "claude-code", concurrency: 3, workerMode: "auto", status: "running", openedAt: 1 },
     pastLeadSessionIds: [], tasks: [], userMessages: [], approvals: [], needsYou: [], workers: [], evidence: [],
     decisions: [], landings: [], ...over,
   });

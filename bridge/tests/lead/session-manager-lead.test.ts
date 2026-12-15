@@ -51,12 +51,14 @@ test("a session:create spec from the wire cannot set leadRole", () => {
   expect(parsed).not.toHaveProperty("leadTaskId");
 });
 
-test("a claude worker starts in acceptEdits", async () => {
+test("a lead worker's row persists no chat mode", async () => {
   const f = fixture();
+  const other = f.manager.create("Other", { tool: "claude-code", mode: "chat" });
+  f.manager.setSessionConfig(other.id, "mode", "auto");
   const claude = await f.manager.create("W", {
     tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "lead/a/b" },
   });
-  expect(f.manager.chatModeOf(claude.id)).toBe("acceptEdits");
+  expect(f.manager.chatModeOf(claude.id)).toBeUndefined();
   const lead = f.manager.create("L", { tool: "claude-code", mode: "chat", leadRole: "lead" });
   expect(f.manager.chatModeOf(lead.id)).toBeUndefined();
 });

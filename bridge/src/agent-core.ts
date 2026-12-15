@@ -1077,7 +1077,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         workerToolAvailable: (tool) => leadToolInstalled(tool) && isChatCapableTool(tool),
         gatedChatMode: (tool, modeId) =>
           agentSpec(tool ?? "")?.chatPermissionModes?.some((m) => m.id === modeId && m.gated) === true,
-        workerLaunchMode: (id) => agentSpec(sessions?.get(id)?.tool ?? "")?.leadWorkerChatMode,
+        workerChatMode: (tool, mode) => agentSpec(tool)?.leadWorkerChatModes?.[mode],
+        applyWorkerMode: (id, mode) => structured?.applyWorkerMode(id, mode),
       })
     : null;
   // Built once with the core, not with a relay stream: a planner that restarted

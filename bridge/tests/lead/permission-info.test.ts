@@ -14,3 +14,11 @@ test("a permission request's detail is what the Lead's approval shows", () => {
   const plain = createMessage("agent:permission-request", { sessionId: "s1", permissionId: "p2", title: "Edit a.txt", options });
   expect(permissionInfoFrom(plain as never).title).toBe("Edit a.txt");
 });
+
+test("a permission request's command shell reaches the Lead, and is omitted when absent", () => {
+  const base = { sessionId: "s1", permissionId: "p3", title: "Run", command: "bun test", commandExact: true, options };
+  const ps = createMessage("agent:permission-request", { ...base, commandShell: "powershell" } as never);
+  expect(permissionInfoFrom(ps as never).commandShell).toBe("powershell");
+  const none = createMessage("agent:permission-request", base as never);
+  expect("commandShell" in permissionInfoFrom(none as never)).toBe(false);
+});

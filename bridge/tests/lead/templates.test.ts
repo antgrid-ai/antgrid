@@ -8,6 +8,7 @@ import {
   WORKER_PREAMBLE,
   eventLinesOf,
   renderAgentHistory,
+  renderGoalAdded,
   renderGoalReplaced,
   renderLeadEvent,
   renderLeadInstruction,
@@ -410,7 +411,7 @@ test("the publish preamble has no push ban and no unfilled braces", () => {
     "- You are in your own copy of this project at /w/x. Do not change any file.",
     "- Send branch feat/x to origin with: git push origin feat/x",
     "- Then open one pull request with: gh pr create --base development --head feat/x --fill",
-    "- Run each command on its own, exactly as written. Never force, never send any other branch, never move a branch, never run anything else or outside this folder.",
+    "- Run each command as its own call, exactly as written; a joined command waits for the user. Never force, never send any other branch, never move a branch, never run anything else or outside this folder.",
     "- When the pull request is open, end your turn with its full link. If a command fails, end your turn with its error.",
   ]);
 });
@@ -457,7 +458,7 @@ test("an answered card names the message id", () => {
 });
 
 test("the changed and new events match their text", () => {
-  expect(LEAD_EVENT.goal_added_by_user({ t: "T", g: "G" })).toBe('The user added goal "G" to task "T". Check its proof.');
+  expect(LEAD_EVENT.goal_added_by_user({ t: "T", g: "G" })).toBe('The user added goal "G" to task "T". Give it to an agent with send_to_worker and goalIds, or start_worker.');
   expect(LEAD_EVENT.user_restarted_worker({ t: "T", restarted: 1 })).toBe('The user restarted the agent on task "T". Send it its next instruction.');
   expect(LEAD_EVENT.proof_result({ g: "G", command: "bun test", code: 0, evidence: "ev-1", shortSha: "abc", clean: 1, fresh: 1 })).toBe(
     'Proof for goal "G": bun test exited 0 (evidence ev-1) at abc. Fresh.',
@@ -513,4 +514,26 @@ test("task-scoped events need a task id and project events do not", () => {
   const rebound: EventTaskIds<"message_rebound"> = [];
   const ok: EventTaskIds<"task_done"> = ["t1"];
   expect([paused, rebound, ok]).toHaveLength(3);
+});
+
+test("renderGoalAdded gives the quote and what proves it", () => {
+  expect(renderGoalAdded({ quote: "make bun test pass", proof: { kind: "commands", commands: ["bun test", "bun run lint"] } })).toBe(
+    'The user added a goal to your task: "make bun test pass". It is yours. It is proven when `bun test` and `bun run lint` pass at your latest commit.',
+  );
+  expect(renderGoalAdded({ quote: "update the readme", proof: { kind: "report" } })).toBe(
+    'The user added a goal to your task: "update the readme". It is yours. Say in your summary when it is done and what shows it.',
+  );
+});
+
+test("goal_added_by_user says whether the agent was told, and task_started whether an agent still has its copy", () => {
+  expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 1 })).toContain("Antgrid gave it to its agent and told it");
+  expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 0 })).toContain("send_to_worker and goalIds");
+  expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main", agents: 1 })).toContain("send it the next instruction instead of starting another");
+  expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main" })).not.toContain("next instruction");
+});
+
+test("the worker preamble says why a command runs as its own call", () => {
+  expect(WORKER_PREAMBLE).toContain(
+    "Your shell already starts in this folder. Run each command as its own call, without cd, &&, ; or pipes: a joined command waits for the user if any part of it needs approval.",
+  );
 });

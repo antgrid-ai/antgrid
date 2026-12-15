@@ -13,7 +13,7 @@ import { readCodexVersionJson, codexHomeDir } from "./codex/home";
 import { observeAntigravityTitles } from "./antigravity/title-watcher";
 import { isAntigravityBinary, primeAntigravityCertCache } from "./antigravity/startup";
 import { antigravityCliHome, resolveAntigravityTitle } from "./antigravity/title";
-import { PERMISSION_MODES as CLAUDE_PERMISSION_MODES } from "./claude-code/permission-modes";
+import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES as CLAUDE_PERMISSION_MODES } from "./claude-code/permission-modes";
 import { resolveClaudeTranscriptTitle } from "./claude-code/title";
 import { codexThreadExistsSync, resolveCodexThreadTitle } from "./codex/title";
 import { copilotSessionExistsSync, resolveCopilotSessionTitle } from "./github-copilot/title";
@@ -79,7 +79,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     label: "Claude Code",
     lead: { capable: true },
     leadWorker: true,
-    leadWorkerChatMode: "acceptEdits",
+    leadWorkerChatModes: CLAUDE_WORKER_CHAT_MODES,
     leadWorkerShell: "bash",
     installUrl: "https://code.claude.com/docs/en/quickstart",
     defaultApprovalGated: true,

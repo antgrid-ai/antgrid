@@ -120,6 +120,8 @@ export interface PermissionRequest {
   reason?: string;
   command?: string;
   commandExact?: boolean;
+  /** The shell `command` is written for; cd paths and backslashes mean different things in each. */
+  commandShell?: "posix" | "powershell";
   cwd?: string;
   detail?: string;
   options: ReadonlyArray<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
@@ -607,6 +609,7 @@ export abstract class ChatSession implements StructuredDriver {
       ...(req.reason !== undefined ? { reason: req.reason } : {}),
       ...(req.command !== undefined ? { command: req.command } : {}),
       ...(req.commandExact !== undefined ? { commandExact: req.commandExact } : {}),
+      ...(req.commandShell !== undefined ? { commandShell: req.commandShell } : {}),
       ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
       ...(req.detail !== undefined ? { detail: req.detail } : {}),
       options: req.options as Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>,

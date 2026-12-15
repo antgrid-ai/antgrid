@@ -443,9 +443,14 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   (bus lines, schedules, MCP) may widen them. The outbound floor (`gateOutbound`) holds HARD lines
   for the user even when the Lead sends them. `lead_answer` is the only new authorizing `via`;
   `answer`, `plan_ok` and `create_pr` never authorize.
-- **One auto-answer for worker prompts.** `decideWorkerPrompt` (`src/lead/worker-approvals.ts`)
-  allows a worker's shell prompt only for an exact allowed or approved command or a routine git
-  command `isRoutineGit` accepts; everything else asks the user. Workers get no `Bash(...)` rules.
+- **One auto-answer for worker prompts.** A worker runs in the Lead's worker mode, computed fresh by
+  `workerModeFor` (`src/lead/worker-mode.ts`): the project setting (default Auto), but Ask for a
+  Create PR task. In Ask, `decideWorkerPrompt` (`src/lead/worker-approvals.ts`) allows a worker's
+  shell prompt only for an exact allowed or approved command or a routine git command
+  `isRoutineGit` accepts; everything else asks the user. In Auto and Full the vendor decides,
+  except publish-shaped commands, which a hook still sends to the bridge (Claude). Codex Auto
+  escalations are judged by Codex's own reviewer and Codex Full never asks; those are documented
+  vendor limits. Workers get no `Bash(...)` rules.
   Its publish arm is the only push auto-answer: it is keyed to tasks that carry `publishes`, which
   only the `create_pr` user action creates, and it matches one exact push or pull-request command
   for that branch at the pinned tip. The bridge itself never pushes.

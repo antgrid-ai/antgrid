@@ -18,7 +18,9 @@ import { shellCommandText } from "../../structured/permission-command";
 import { adoptLiveTurn, claudeResumeReplay } from "./resume-replay";
 import { readClaudeTranscript } from "./transcript-read";
 import { logger } from "../../host";
-import { PERMISSION_MODES } from "./permission-modes";
+import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES, WORKER_FULL_ACCESS_ROW } from "./permission-modes";
+import type { WorkerPermissionMode } from "../types";
+import type { CapMode } from "../../structured/chat-session";
 const log = logger.child({ component: "claude-driver" });
 
 // The SDK's `displayName` is a bare family name ("Sonnet"); the version lives
@@ -124,23 +126,33 @@ const RECENTLY_SETTLED_CAP = 20;
 // wedged control channel can't stall teardown.
 const BACKGROUND_REAP_GRACE_MS = 1_000;
 
-// `auto` lets a classifier answer Bash prompts, so a worker never reaches it.
-const WORKER_MODE_IDS: ReadonlySet<string> = new Set(["default", "acceptEdits", "plan"]);
+// The chat modes a worker may hold: the two read-only-ish picks plus the one its Lead mode maps to.
+// A pick outside this set is refused so the worker pane cannot widen what the Lead allows, and a
+// persisted mode left over from a looser Lead mode cannot be replayed after the Lead tightens it.
+function workerModeIds(mode: WorkerPermissionMode): ReadonlySet<string> {
+  return new Set(["default", "plan", CLAUDE_WORKER_CHAT_MODES[mode]]);
+}
+
+function shellPermission(toolName: string, command: unknown): { command: string; commandExact: boolean; commandShell: "posix" | "powershell" } | {} {
+  if (toolName !== "Bash" && toolName !== "PowerShell") return {};
+  const text = shellCommandText(command);
+  return text ? { ...text, commandShell: toolName === "PowerShell" ? "powershell" : "posix" } : {};
+}
 
 export interface ClaudeDriverOpts {
   sessionId: string;
   sendMessage: (m: AbMessage) => void;
   model?: string;
   // Injected so tests supply a fake query; agent-core passes real spawnClaude.
-  spawn: (args: { canUseTool: CanUseTool; onElicitation: OnElicitation; abort: AbortController; resume?: string; onExit?: (code: number | null) => void }) => { query: ClaudeQueryLike; controller: PromptStreamController };
+  spawn: (args: { canUseTool: CanUseTool; onElicitation: OnElicitation; abort: AbortController; resume?: string; onExit?: (code: number | null) => void; workerMode?: WorkerPermissionMode }) => { query: ClaudeQueryLike; controller: PromptStreamController };
   // Project cwd — needed to locate Claude Code's on-disk transcript for
   // cold-resume backfill (getTranscriptSnapshot). Omitted by tests that don't
   // exercise disk backfill (then the in-memory fallback is used).
   cwd?: string;
   /** Read-only Lead: no mode list, no ultracode, and an init that must prove the tool set. */
   lead?: { toolNames: readonly string[]; onReadOnlyViolation(detail: string): void };
-  /** Lead-made worker: only modes that still route Bash through the bridge are offered or applied. */
-  worker?: boolean;
+  /** Lead-made worker: only the modes its Lead-set worker mode allows are offered or applied. */
+  worker?: { mode: WorkerPermissionMode };
   // Injected transcript reader (tests supply a fake; agent-core omits it to use
   // the real on-disk reader). Returns claudeResumeReplay-shaped history entries.
   readTranscript?: (cwd: string, agentSessionId: string) => Promise<any[]> | any[];
@@ -243,6 +255,7 @@ export class ClaudeDriver extends ChatSession {
   private readonly cwd?: string;
   private readonly lead?: ClaudeDriverOpts["lead"];
   private readonly worker: boolean;
+  private workerMode?: WorkerPermissionMode;
   private leadFailed = false;
   // Recorded by the child's own exit event, which fires before the SDK's
   // iterator ends or throws; undefined until then.
@@ -263,13 +276,33 @@ export class ClaudeDriver extends ChatSession {
     this.modelExplicit = !!opts.model;
     this.lead = opts.lead;
     this.worker = !!opts.worker;
-    this.capModes = this.lead ? [] : PERMISSION_MODES
-      .filter((mode) => !this.worker || WORKER_MODE_IDS.has(mode.id))
-      .map(({ gated: _gated, ...mode }) => mode);
+    this.workerMode = opts.worker?.mode;
+    this.capModes = this.buildCapModes();
     this.onSessionId = opts.onSessionId;
     this.stderrTail = opts.stderrTail;
     this.cwd = opts.cwd;
     this.readTranscript = opts.readTranscript ?? readClaudeTranscript;
+  }
+
+  private buildCapModes(): CapMode[] {
+    if (this.lead) return [];
+    if (!this.workerMode) return PERMISSION_MODES.map(({ gated: _gated, ...mode }) => mode);
+    const ids = workerModeIds(this.workerMode);
+    const rows: CapMode[] = PERMISSION_MODES.filter((mode) => ids.has(mode.id)).map(({ gated: _gated, ...mode }) => mode);
+    if (this.workerMode === "full") rows.push({ ...WORKER_FULL_ACCESS_ROW });
+    return rows;
+  }
+
+  /** The Lead changed how freely its workers run; applies to the live query at once. */
+  setWorkerMode(mode: WorkerPermissionMode): void {
+    if (!this.worker || this.workerMode === mode) return;
+    const prev = this.selMode;
+    this.workerMode = mode;
+    this.capModes = this.buildCapModes();
+    const id = CLAUDE_WORKER_CHAT_MODES[mode];
+    this.selMode = id;
+    this.guardPick(this.q?.setPermissionMode(id), "mode", id, () => { this.selMode = prev; });
+    this.emitCapabilities();
   }
 
   protected async startBackend(resumeId?: string): Promise<string> {
@@ -278,7 +311,8 @@ export class ClaudeDriver extends ChatSession {
     // holds the pre-resume conversation), before init reports anything.
     this.agentSessionId = resumeId;
     const spawned = this.spawnFn({ canUseTool: this.makeCanUseTool(), onElicitation: this.elicitMcp, abort: this.abort, resume: resumeId,
-      onExit: (code) => { this.childExitCode = code; } });
+      onExit: (code) => { this.childExitCode = code; },
+      ...(this.workerMode ? { workerMode: this.workerMode } : {}) });
     this.q = spawned.query;
     this.controller = spawned.controller;
     // Stored (not fire-and-forget) so dispose() can await the loop actually
@@ -790,7 +824,7 @@ export class ClaudeDriver extends ChatSession {
   protected applySelection(pick: ConfigPick, prev: SelectionSnapshot): void {
     // Second wall behind the bridge's refusal: the Lead's mode and ultracode never change.
     if (this.lead && pick.key === "mode") { this.selMode = prev.mode; return; }
-    if (this.worker && pick.key === "mode" && !WORKER_MODE_IDS.has(pick.id)) { this.selMode = prev.mode; return; }
+    if (this.worker && pick.key === "mode" && !workerModeIds(this.workerMode ?? "ask").has(pick.id)) { this.selMode = prev.mode; return; }
     if (this.lead && pick.key === "effort" && pick.id === "ultracode") {
       this.selEffort = prev.effort; this.effortExplicit = prev.effortExplicit; return;
     }
@@ -1055,8 +1089,8 @@ export class ClaudeDriver extends ChatSession {
           itemId: `tool:${options?.toolUseID ?? ""}`,
           title: options?.title ?? `Allow ${toolName}?`,
           reason: options?.description !== undefined ? String(options.description) : undefined,
-          // A Claude Bash call runs in the session's cwd, so no cwd is reported.
-          ...(toolName === "Bash" ? shellCommandText((input as any)?.command) ?? {} : {}),
+          // A Claude shell call runs in the session's own shell, whose cwd the SDK does not report.
+          ...shellPermission(toolName, (input as any)?.command),
           options: [
             { optionId: "once", label: "Allow once", kind: "allow_once" as const },
             ...(suggestions.length ? [{ optionId: "always", label: "Always allow", kind: "allow_always" as const }] : []),

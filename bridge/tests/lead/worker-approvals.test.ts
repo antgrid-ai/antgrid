@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PERMISSION_COMMAND_MAX } from "antgrid-agents/structured/permission-command";
 import { codexCommandText } from "../../src/lead/command-match";
 import { LeadRefusal, LeadTaskSchema, type LeadTask, type WorkerPermissionInfo } from "../../src/lead/contracts";
 import {
-  answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt, isRoutineGit, type WorkerPromptFacts,
+  answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt, isRoutineGit, promptRunsGitHooks, type WorkerPromptFacts,
 } from "../../src/lead/worker-approvals";
 
 function task(allowed: string[] = [], approved: string[] = []): LeadTask {
@@ -141,6 +141,7 @@ describe("isRoutineGit", () => {
     "git add src/a.ts", "git add . ", "git add a.ts b.ts",
     "git commit -m 'x'", `git commit -m "fix the thing"`, "git commit -m 'it is a $(literal)'",
     `git merge --no-edit ${BASE}`, `git merge ${BASE}`,
+    "git commit -q -m 'x'", "git commit --quiet -m 'x'", `git commit -m "Make farewell return 'Goodbye, <name>!'"`,
     "git rev-parse HEAD", "git rev-parse --abbrev-ref HEAD", "git rev-parse --show-toplevel", "git rev-parse --verify main",
   ];
   const refused = [
@@ -163,6 +164,8 @@ describe("isRoutineGit", () => {
     "git log \\--output=x", "git add \\-f x", "git diff \\--ext-diff", "git diff \\-Osh", "git add src\\a.ts",
     "git commit -m 'x\u2018; Remove-Item -Recurse -Force ~; \u2018y'", "git commit -m \"x\u201d; id; \u201cy\"",
     "git log \u2018--output=C:/x.ps1\u2019", "git commit -m 'caf\u00e9'", "git commit -m 'a\tb'",
+    "git commit -m 'x\" --amend \"'", "git commit -m 'a\\'", "git log --%", "git log --% %USERPROFILE%",
+    "git commit -q -q -m 'x'", "git commit -n -q -m 'x'", "git commit -q 'x'",
     "git diff --no-index a b", "git diff --no-ind a b", "git diff --no-index /etc/passwd /dev/null",
     "git diff /dev/null C:/Users/u/.ssh/id_rsa", "git add ../x", "git add a/../../x", "git show ~/x", "git log \\\\server\\share",
   ];
@@ -353,5 +356,201 @@ describe("the publish arm", () => {
 
   test("routine git is unchanged", () => {
     expect(decideWorkerPrompt(facts({ command: "git status -s" }), task(), BASE)).toEqual({ answer: "allow", reason: "routine_git" });
+  });
+});
+
+describe("chains", () => {
+  const OBSERVED = "git add src/a.ts src/b.ts && git commit -m 'x' && git merge development && git log";
+  const chain = (command: string, over: Partial<WorkerPromptFacts> = {}, t: LeadTask = task()) =>
+    decideWorkerPrompt(facts({ command, hooksInCheckout: false, ...over }), t, BASE);
+
+  test("a chain of routine git is allowed, with each part's reason", () => {
+    expect(chain(OBSERVED)).toEqual({
+      answer: "allow",
+      reason: "chain",
+      parts: [
+        { command: "git add src/a.ts src/b.ts", reason: "routine_git" },
+        { command: "git commit -m 'x'", reason: "routine_git" },
+        { command: "git merge development", reason: "routine_git" },
+        { command: "git log", reason: "routine_git" },
+      ],
+    });
+    expect(chain("git log A; git log B").answer).toBe("allow");
+  });
+
+  test("the hooks rule applies to a commit that is not the first part", () => {
+    expect(chain(OBSERVED, { hooksInCheckout: undefined }).answer).toBe("ask");
+    expect(chain(OBSERVED, { hooksInCheckout: true }).answer).toBe("ask");
+    expect(chain("git status && git commit -m 'x'", { hooksInCheckout: true }).answer).toBe("ask");
+  });
+
+  test("allowed and approved commands may be chained", () => {
+    expect(chain("bun run check && git status", {}, task(["bun run check"]))).toMatchObject({ answer: "allow", reason: "chain" });
+    expect(chain("make lint; git status", {}, task([], ["make lint"])).answer).toBe("allow");
+  });
+
+  test("a one-time approval covers one part only", () => {
+    const once = task();
+    once.approvedCommands.push({ command: "make lint", approvalId: "a2", at: 1, once: true });
+    expect(chain("make lint; git status", {}, once).answer).toBe("allow");
+    expect(chain("make lint; make lint", {}, once).answer).toBe("ask");
+  });
+
+  test("any part that would ask makes the chain ask", () => {
+    expect(chain("bun test && rm -rf .").answer).toBe("ask");
+    expect(chain("git status && curl x").answer).toBe("ask");
+    expect(chain("git status && git push origin b").answer).toBe("ask");
+    expect(chain("bun run check && git status", {}, task(["bun run"])).answer).toBe("ask");
+  });
+
+  test("shell syntax that hides a command is refused", () => {
+    for (const c of [
+      "git status | sh", "git status || id", "git status & id", "git status > f", "git status 2>&1",
+      "git status && (id)", "git status; $x", "git status; `id`", "git status # x", "git status;\nid",
+      "git status && git log --%", "git status ‘;’ id",
+    ]) {
+      expect([c, chain(c).answer]).toEqual([c, "ask"]);
+    }
+  });
+
+  test("an inexact command, or a cwd outside the copy, asks", () => {
+    expect(chain("git status && git log", { commandExact: false }).answer).toBe("ask");
+    expect(chain("git status && git log", { cwd: tmpdir() }).answer).toBe("ask");
+  });
+
+  test("a chain never matches the publish arm", () => {
+    const { makeRepo, git } = require("./support") as typeof import("./support");
+    const repo = makeRepo();
+    try {
+      git(repo, "branch", "feat-pr");
+      const tipSha = git(repo, "rev-parse", "refs/heads/feat-pr");
+      const publish = { branch: "feat-pr", from: "development", remote: "origin", tipSha };
+      const t = { ...task(), publishes: "l1" } as LeadTask;
+      const run = (command: string, commandShell?: "posix" | "powershell") =>
+        decideWorkerPrompt(facts({ command, checkoutPath: repo, hooksInCheckout: false, ...(commandShell ? { commandShell } : {}) }), t, BASE, publish);
+      expect(run("git push origin feat-pr")).toEqual({ answer: "allow", reason: "publish" });
+      expect(run("git push origin feat-pr", "powershell")).toEqual({ answer: "allow", reason: "publish" });
+      expect(run("gh pr create --base development --head feat-pr --fill", "powershell").answer).toBe("allow");
+      expect(run("git status && git push origin feat-pr").answer).toBe("ask");
+      expect(run("git push origin feat-pr; git status").answer).toBe("ask");
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  test("a PowerShell-shelled exact allowed command is allowed", () => {
+    expect(decideWorkerPrompt(facts({ command: "bun run check", commandShell: "powershell" }), task(["bun run check"]), BASE))
+      .toEqual({ answer: "allow", reason: "allowed_command" });
+  });
+
+  test("a backslash outside quotes needs PowerShell", () => {
+    const t = task(["bun run check"]);
+    const ps = (c: string, commandShell?: "posix" | "powershell") =>
+      decideWorkerPrompt(facts({ command: c, hooksInCheckout: false, ...(commandShell ? { commandShell } : {}) }), t, BASE, undefined, "linux").answer;
+    expect(ps("bun run check; git add .", "powershell")).toBe("allow");
+    expect(ps("git add a\\b; git status", "powershell")).toBe("ask");
+    expect(ps("git add a\\b; git status")).toBe("ask");
+  });
+});
+
+describe("cd as the first part of a chain", () => {
+  let copy = "";
+  const T = () => task(["bun test"]);
+  const run = (command: string, commandShell?: "posix" | "powershell", platform: NodeJS.Platform = process.platform) =>
+    decideWorkerPrompt(
+      facts({ command, checkoutPath: copy, hooksInCheckout: false, ...(commandShell ? { commandShell } : {}) }),
+      T(), BASE, undefined, platform,
+    );
+  const own = () => copy.replace(/\\/g, "/");
+  const setup = () => {
+    copy = mkdtempSync(join(tmpdir(), "antgrid-wa-cd-"));
+    mkdirSync(join(copy, "sub"));
+  };
+  const teardown = () => rmSync(copy, { recursive: true, force: true });
+  const shellFor = process.platform === "win32" ? "powershell" : "posix";
+
+  test("an absolute path inside the copy is allowed", () => {
+    setup();
+    try {
+      const target = process.platform === "win32" ? own() : copy;
+      expect(run(`cd ${target} && bun test`, shellFor).answer).toBe("allow");
+      expect(run(`cd ${target}/sub && bun test`, shellFor).answer).toBe("allow");
+      expect(run(`cd ${target}`, shellFor)).toEqual({ answer: "allow", reason: "cd_own_copy" });
+    } finally {
+      teardown();
+    }
+  });
+
+  test("everything else about cd asks", () => {
+    setup();
+    try {
+      const t = process.platform === "win32" ? own() : copy;
+      for (const c of [
+        `cd ${t}/.. && bun test`, "cd sub && bun test", "cd ~ && git status", "cd - && git status", "cd && git status",
+        `cd -P ${t} && git status`, `bun test && cd ${t}`, `cd ${t} && cd ${t} && git status`,
+        `cd ${t}; cd ${t}`, "cd $HOME && git status", "cd \\\\server\\share && git status", "cd //server/share && git status",
+        `cd ${t} ${t}`, `cd '${t}/sub' x`,
+      ]) {
+        expect([c, run(c, shellFor).answer]).toEqual([c, "ask"]);
+      }
+    } finally {
+      teardown();
+    }
+  });
+
+  test("a link that leads out of the copy asks", () => {
+    setup();
+    const outside = mkdtempSync(join(tmpdir(), "antgrid-wa-out-"));
+    try {
+      try {
+        symlinkSync(outside, join(copy, "link"), "junction");
+      } catch {
+        return;
+      }
+      const t = process.platform === "win32" ? own() : copy;
+      expect(run(`cd ${t}/link && bun test`, shellFor).answer).toBe("ask");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+      teardown();
+    }
+  });
+
+  test("a posix path form on a non-Windows host", () => {
+    setup();
+    try {
+      expect(run(`cd ${copy} && bun test`, "posix", "linux").answer).toBe(process.platform === "win32" ? "ask" : "allow");
+    } finally {
+      teardown();
+    }
+  });
+
+  test.if(process.platform === "win32")("Windows path forms depend on the shell", () => {
+    setup();
+    try {
+      const real = realpathSync(copy);
+      const drive = real[0]!;
+      const msys = `/${drive.toLowerCase()}${real.slice(2).replace(/\\/g, "/")}`;
+      const win = real.replace(/\\/g, "/");
+      expect(run(`cd ${msys} && bun test`, "posix").answer).toBe("allow");
+      expect(run(`cd ${msys} && bun test`, "powershell").answer).toBe("ask");
+      expect(run(`cd ${real} && bun test`, "posix").answer).toBe("ask");
+      expect(run(`cd ${real} && bun test`, "powershell").answer).toBe("allow");
+      expect(run(`cd ${win} && bun test`).answer).toBe("allow");
+      expect(run(`cd ${real} && bun test`).answer).toBe("ask");
+      expect(run(`cd ${drive.toLowerCase()}${win.slice(1)} && bun test`, "powershell").answer).toBe("allow");
+      expect(run(`cd '${real}' && bun test`, "powershell").answer).toBe("allow");
+      expect(run("cd \\\\server\\share && git status", "powershell").answer).toBe("ask");
+    } finally {
+      teardown();
+    }
+  });
+});
+
+describe("promptRunsGitHooks", () => {
+  test("is true when any part commits, merges or pushes", () => {
+    expect(promptRunsGitHooks("git status && git commit -m 'x'")).toBe(true);
+    expect(promptRunsGitHooks("cd /x && git push o b")).toBe(true);
+    expect(promptRunsGitHooks("git merge development")).toBe(true);
+    expect(promptRunsGitHooks("git status; git log")).toBe(false);
   });
 });

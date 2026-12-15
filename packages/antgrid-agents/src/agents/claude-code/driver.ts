@@ -28,8 +28,8 @@ export function allowedToolsArg(args: string[]): string[] | undefined {
   return tools?.length ? tools : undefined;
 }
 
-function withoutBashRules(tools: string[] | undefined): string[] | undefined {
-  const kept = tools?.filter((t) => t !== "Bash" && !t.startsWith("Bash("));
+function withoutShellRules(tools: string[] | undefined): string[] | undefined {
+  const kept = tools?.filter((t) => !/^(Bash|PowerShell)(\(|$)/.test(t));
   return kept?.length ? kept : undefined;
 }
 
@@ -81,19 +81,21 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
   const pluginDir = pluginDirArg(chatAug.args);
   const mcpConfig = joinedFlagValue(chatAug.args, "--mcp-config");
   const augAllowed = allowedToolsArg(chatAug.args);
-  // A lead-made worker never bypasses approvals and never holds a standing
-  // Bash allowance; shell commands reach the bridge's own prompt handling.
-  const allowedTools = ctx.worker ? withoutBashRules(augAllowed) : augAllowed;
+  // A worker's mode comes from the Lead's profile, never from approvalPolicy, and
+  // it holds no standing shell allow rule, so a publish-shaped call still reaches
+  // the bridge's own prompt handling.
+  const allowedTools = ctx.worker ? withoutShellRules(augAllowed) : augAllowed;
   const approvalPolicy = ctx.worker ? "default" : ctx.approvalPolicy;
   return new ClaudeDriver({
     sessionId: ctx.sessionId,
     sendMessage: ctx.send,
     cwd: ctx.projectPath,
-    ...(ctx.worker ? { worker: true } : {}),
-    spawn: ({ canUseTool, onElicitation, abort, resume, onExit }) =>
+    ...(ctx.worker ? { worker: { mode: ctx.worker.mode ?? "ask" } } : {}),
+    spawn: ({ canUseTool, onElicitation, abort, resume, onExit, workerMode }) =>
       spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume, onExit,
         approvalPolicy,
-        ...(ctx.worker ? { worker: true } : {}),
+        // The driver's live value, so a mode set between construction and spawn is not lost.
+        ...(ctx.worker ? { worker: { mode: workerMode ?? ctx.worker.mode ?? "ask" } } : {}),
         ...(allowedTools ? { allowedTools } : {}),
         onStderr: pushStderr, abortController: abort,
         extraArgs: {

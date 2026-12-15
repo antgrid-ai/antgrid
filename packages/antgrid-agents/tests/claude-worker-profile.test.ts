@@ -29,8 +29,11 @@ test("a worker never bypasses", async () => {
   expect((await run({ worker }, aug)).approvalPolicy).toBe("default");
 });
 
-test("a worker's allowedTools carries no Bash rule", async () => {
+test("a worker's allowedTools carries no shell rule", async () => {
   expect((await run({ worker }, aug)).allowedTools).toEqual(["mcp__antgrid-memory__memory_search"]);
+  const withPowerShell = ["--allowedTools=PowerShell,PowerShell(git status),Bash(git status),Read,mcp__antgrid-memory__memory_search"];
+  expect((await run({ worker }, withPowerShell)).allowedTools).toEqual(["Read", "mcp__antgrid-memory__memory_search"]);
+  expect((await run({}, withPowerShell)).allowedTools).toEqual(["PowerShell", "PowerShell(git status)", "Bash(git status)", "Read", "mcp__antgrid-memory__memory_search"]);
   const onlyBash = await run({ worker }, ["--allowedTools=Bash,Bash(ls:*)"]);
   expect(onlyBash.allowedTools).toBeUndefined();
 });
@@ -45,7 +48,8 @@ test("an ordinary session is unchanged", async () => {
   expect(c.allowedTools).toEqual(["Bash(git commit:*)", "Bash", "mcp__antgrid-memory__memory_search"]);
 });
 
-test("a worker spawn is flagged so its mode and Bash prompts stay with the bridge", async () => {
-  expect((await run({ worker }, aug)).worker).toBe(true);
+test("a worker spawn carries its mode, and a profile without one is ask", async () => {
+  expect((await run({ worker }, aug)).worker).toEqual({ mode: "ask" });
+  expect((await run({ worker: { ...worker, mode: "full" } }, aug)).worker).toEqual({ mode: "full" });
   expect((await run({}, aug)).worker).toBeUndefined();
 });

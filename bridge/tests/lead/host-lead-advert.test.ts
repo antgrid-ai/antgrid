@@ -35,7 +35,7 @@ async function openTemp(): Promise<string> {
 }
 
 const SUMMARY: LeadAdvertSummary = {
-  open: true, status: "running", sessionId: "lead1", tasks: 2, unfinished: 1, needsYou: 1,
+  open: true, status: "running", sessionId: "lead1", tasks: 2, drafts: 0, unfinished: 1, needsYou: 1,
   needsYouItems: [{ taskId: "t1", title: "Dark mode", question: "Run it?", since: 5 }],
 };
 

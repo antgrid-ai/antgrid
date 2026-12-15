@@ -180,7 +180,10 @@ export async function runProof(ctx: LeadCtx, actor: Actor, input: { goalId: stri
         return { runId: goal.proofRun.runId, started: false as const };
       }
       const worker = provableWorker(task, d.workers, goal.id);
-      if (!worker) throw new LeadRefusal("PROOF_MISSING", "No agent with its own copy is working on this goal.");
+      if (!worker) throw new LeadRefusal(
+          "PROOF_MISSING",
+          "No agent with its own copy has this goal. Give it to the agent that did the work with send_to_worker and goalIds, then call run_proof again.",
+        );
       notBusy(task);
       const runId = randomUUID();
       const at = ctx.now();
@@ -460,6 +463,14 @@ async function claimIntegrate(
   return { status: "claimed", attemptId };
 }
 
+/** The Done card's merge: the same claim and merge as the Lead's integrate, run as the user. */
+export async function integrateForUser(ctx: LeadCtx, taskId: string, workerId: string): Promise<Result> {
+  const claimed = await claimIntegrate(ctx, taskId, workerId);
+  if (claimed.status === "base_moved") return { status: "base_moved" };
+  background(ctx, executeIntegrate(ctx, taskId, claimed.attemptId), "lead:integrate");
+  return { status: "started" };
+}
+
 export async function integrate(ctx: LeadCtx, actor: Actor, input: { taskId: string; workerId: string }): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead merges tasks.");
   const claimed = await claimIntegrate(ctx, input.taskId, input.workerId);
@@ -689,7 +700,8 @@ async function runFinalCheckFor(ctx: LeadCtx, taskId: string, attemptId: string)
         t.doneSummary = line;
         hist(t, at, "task_done", "Task done.");
         const landing = settleLanding(d, t.base?.landingId, at);
-        const replan = onTaskFinishedForBacklog(d, t, at);
+        // A merge after done already had its backlog turn when the task first finished.
+        const replan = t.mergeAfterDone ? false : onTaskFinishedForBacklog(d, t, at);
         return {
           kind: "done" as const,
           title: t.title,

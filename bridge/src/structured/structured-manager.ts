@@ -4,7 +4,7 @@ import { isChatCapableTool } from "../agent-runtime";
 import type { AgentRuntime } from "antgrid-agents/runtime";
 import { createAgentRunScope, AgentOutputEventSchema, type OwnedAgentRunScope, type AgentOutputEvent } from "antgrid-agents/contracts";
 import type { CapCommand } from "antgrid-agents/structured/chat-session";
-import type { ApprovalPolicy } from "antgrid-agents/contracts";
+import type { ApprovalPolicy, WorkerPermissionMode } from "antgrid-agents/contracts";
 
 import type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
 export type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
@@ -219,6 +219,11 @@ export class StructuredAgentManager {
     // applies to this first turn.
     if (!run.abort.signal.aborted) await this.deliverInitialPrompt(sessionId, initialPrompt, resumeId);
     return run.abort.signal.aborted ? "cancelled" : "ready";
+  }
+
+  /** Synchronous so a driver still starting, which reads the mode from its profile when built, never misses a change. */
+  applyWorkerMode(sessionId: string, mode: WorkerPermissionMode): void {
+    (this.drivers.get(sessionId) ?? this.runs.get(sessionId)?.driver)?.setWorkerMode?.(mode);
   }
 
   // A prompt failure is surfaced as agent:error but must NOT tear down the

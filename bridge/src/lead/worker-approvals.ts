@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import { classifyDestructive } from "../safety/destructive-floor";
 import { pathBelow } from "../worktrees/path-guard";
-import { commandsEqual, isSingleLineCommand } from "./command-match";
+import { commandsEqual, isSingleLineCommand, normalizeCommand, splitChain, type CommandShell } from "./command-match";
 import {
   COMMAND_MAX,
   LeadRefusal,
@@ -22,10 +22,18 @@ export interface WorkerPromptFacts {
   /** True when the repository's hooks directory lives inside the worker's copy,
    *  where the worker can rewrite it without a prompt. */
   hooksInCheckout?: boolean;
+  /** Which shell the agent runs the command in; decides how a `cd` path is read. */
+  commandShell?: CommandShell;
 }
 
+export type PartReason = "allowed_command" | "approved_command" | "routine_git";
+
 export type WorkerPromptDecision =
-  | { answer: "allow"; reason: "allowed_command" | "approved_command" | "routine_git" | "publish" }
+  | {
+      answer: "allow";
+      reason: PartReason | "cd_own_copy" | "publish" | "chain";
+      parts?: ReadonlyArray<{ command: string; reason: PartReason | "cd_own_copy" }>;
+    }
   | { answer: "ask" };
 
 function realOrResolved(p: string): string {
@@ -38,12 +46,14 @@ function realOrResolved(p: string): string {
 
 function insideCheckout(checkoutPath: string, cwd: string): boolean {
   const target = resolve(checkoutPath, cwd);
-  if (target === resolve(checkoutPath)) return true;
+  // `relative` compares case-insensitively on Windows, where a drive letter
+  // translated from `/c/` comes out upper case.
+  if (relative(resolve(checkoutPath), target) === "") return true;
   if (!pathBelow(resolve(checkoutPath), target)) return false;
   // A link inside the copy can lead out of it, so compare the real locations too.
   const realRoot = realOrResolved(checkoutPath);
   const realTarget = realOrResolved(target);
-  return realTarget === realRoot || pathBelow(realRoot, realTarget);
+  return relative(realRoot, realTarget) === "" || pathBelow(realRoot, realTarget);
 }
 
 /** What a pull request task may send: the landing branch to its remote, pinned
@@ -55,6 +65,79 @@ export interface PublishFacts {
   tipSha: string;
 }
 
+const HOOK_RUNNING_GIT = /^git[ \t]+(commit|merge)(\s|$)/;
+const HOOK_OR_PUSH_GIT = /^git[ \t]+(commit|merge|push)(\s|$)/;
+
+/** Whether the command, or any part of a chain, runs git hooks or pushes: the
+ *  facts the caller must look up before asking {@link decideWorkerPrompt}. */
+export function promptRunsGitHooks(command: string, shell?: CommandShell): boolean {
+  if (HOOK_OR_PUSH_GIT.test(command)) return true;
+  const chain = splitChain(command, shell);
+  return chain !== null && chain.parts.some((p) => HOOK_OR_PUSH_GIT.test(p));
+}
+
+/** A command the task already covers on its own: allowed by the user's message,
+ *  approved on a card, or routine git. A one-time approval is consumed by its
+ *  first use in a chain. */
+function decidePart(
+  command: string,
+  prompt: WorkerPromptFacts,
+  task: LeadTask,
+  base: string,
+  onceUsed: Set<string>,
+): PartReason | null {
+  if (task.allowedCommands.some((c) => commandsEqual(command, c.command))) return "allowed_command";
+  const approved = task.approvedCommands.filter((c) => commandsEqual(command, c.command));
+  if (approved.length > 0) {
+    if (approved.some((c) => c.once !== true)) return "approved_command";
+    const key = normalizeCommand(command);
+    if (!onceUsed.has(key)) {
+      onceUsed.add(key);
+      return "approved_command";
+    }
+  }
+  if (isRoutineGit(command, { base })) {
+    // Commit and merge run the repository's hooks; a hooks folder the worker
+    // can edit would turn this auto-answer into arbitrary code execution.
+    if (HOOK_RUNNING_GIT.test(command) && prompt.hooksInCheckout !== false) return null;
+    return "routine_git";
+  }
+  return null;
+}
+
+/** The directory a `cd <dir>` names as an absolute path, or null for anything
+ *  else: a relative or home path, `-`, flags, variables, UNC, or a form the
+ *  shell would read differently from this reading. */
+export function cdTarget(part: string, shell: CommandShell | undefined, platform: NodeJS.Platform): string | null {
+  const m = /^cd[ \t]+(.+?)[ \t]*$/.exec(part);
+  if (!m) return null;
+  let arg = m[1]!;
+  const quote = arg[0];
+  if (quote === "'" || quote === '"') {
+    if (arg.length < 2 || arg[arg.length - 1] !== quote) return null;
+    arg = arg.slice(1, -1);
+    // No glob characters: PowerShell's cd treats them as a wildcard and may pick another folder.
+    if (!/^[\x20-\x7e]+$/.test(arg) || /[$`'"\[\]*?]/.test(arg)) return null;
+    // A backslash is literal only inside single quotes.
+    if (quote === '"' && arg.includes("\\")) return null;
+  } else if (!/^[A-Za-z0-9_.\/:\\+=%^@,-]+$/.test(arg)) {
+    return null;
+  }
+  if (arg.startsWith("-") || arg.startsWith("~") || arg.startsWith("\\\\") || arg.startsWith("//")) return null;
+  if (platform !== "win32") return arg.startsWith("/") && !arg.includes("\\") ? arg : null;
+  const drive = /^([A-Za-z]):([\\/].*|)$/.exec(arg);
+  if (drive) {
+    if (drive[2] === "") return null;
+    if (arg.includes("\\") && shell !== "powershell") return null;
+    return arg;
+  }
+  if (shell === "posix") {
+    const msys = /^\/([A-Za-z])(\/.*)?$/.exec(arg);
+    if (msys && !arg.includes("\\")) return `${msys[1]!.toUpperCase()}:${msys[2] ?? "/"}`;
+  }
+  return null;
+}
+
 /** The one auto-answer for a worker's shell prompt. It never answers on a
  *  command it cannot be sure the agent will run verbatim: a truncated or
  *  argv-joined display string is not that, whatever a tokenizer says of it. */
@@ -63,6 +146,7 @@ export function decideWorkerPrompt(
   task: LeadTask,
   base: string,
   publish?: PublishFacts,
+  platform: NodeJS.Platform = process.platform,
 ): WorkerPromptDecision {
   const ask: WorkerPromptDecision = { answer: "ask" };
   const { command } = prompt;
@@ -70,22 +154,37 @@ export function decideWorkerPrompt(
   if (!isSingleLineCommand(command)) return ask;
   if (prompt.cwd !== undefined && !insideCheckout(prompt.checkoutPath, prompt.cwd)) return ask;
 
-  if (task.allowedCommands.some((c) => commandsEqual(command, c.command))) {
-    return { answer: "allow", reason: "allowed_command" };
-  }
-  if (task.approvedCommands.some((c) => commandsEqual(command, c.command))) {
-    return { answer: "allow", reason: "approved_command" };
-  }
-  if (isRoutineGit(command, { base })) {
-    // Commit and merge run the repository's hooks; a hooks folder the worker
-    // can edit would turn this auto-answer into arbitrary code execution.
-    if (/^git[ \t]+(commit|merge)(\s|$)/.test(command) && prompt.hooksInCheckout !== false) return ask;
-    return { answer: "allow", reason: "routine_git" };
-  }
+  const cdInside = (part: string): boolean => {
+    const target = cdTarget(part, prompt.commandShell, platform);
+    return target !== null && insideCheckout(prompt.checkoutPath, target);
+  };
+
+  const whole = decidePart(command, prompt, task, base, new Set());
+  if (whole !== null) return { answer: "allow", reason: whole };
+  if (cdInside(command)) return { answer: "allow", reason: "cd_own_copy" };
   if (publish !== undefined && task.publishes !== undefined && task.hold === undefined && isPublishStep(command, prompt, publish)) {
     return { answer: "allow", reason: "publish" };
   }
-  return ask;
+
+  // A chain is judged before any part runs, so a part that moves the branch
+  // would carry a later push past the tip check; publish is matched only as a
+  // whole command.
+  const chain = splitChain(command, prompt.commandShell);
+  if (chain === null || chain.parts.length < 2) return ask;
+  const onceUsed = new Set<string>();
+  const parts: Array<{ command: string; reason: PartReason | "cd_own_copy" }> = [];
+  for (let i = 0; i < chain.parts.length; i++) {
+    const part = chain.parts[i]!;
+    if (/^cd([ \t]|$)/.test(part)) {
+      if (i !== 0 || !cdInside(part)) return ask;
+      parts.push({ command: part, reason: "cd_own_copy" });
+      continue;
+    }
+    const reason = decidePart(part, prompt, task, base, onceUsed);
+    if (reason === null) return ask;
+    parts.push({ command: part, reason });
+  }
+  return { answer: "allow", reason: "chain", parts };
 }
 
 function branchTipIs(checkoutPath: string, branch: string, sha: string): boolean {
@@ -195,6 +294,9 @@ function lex(command: string): Tok[] | null {
       const body = command.slice(i + 1, end);
       if (!SAFE_MESSAGE.test(body)) return null;
       if (ch === '"' && /[$`\\]/.test(body)) return null;
+      // Windows PowerShell 5.1 hands an embedded double quote to a native
+      // program unescaped, so it would split the message into extra git arguments.
+      if (ch === "'" && /["\\]/.test(body)) return null;
       const after = command[end + 1];
       if (after !== undefined && after !== " " && after !== "\t") return null;
       out.push({ kind: "message", text: body });
@@ -204,7 +306,7 @@ function lex(command: string): Tok[] | null {
     let j = i;
     while (j < n && command[j] !== " " && command[j] !== "\t") j++;
     const word = command.slice(i, j);
-    if (!SAFE_WORD.test(word)) return null;
+    if (!SAFE_WORD.test(word) || word === "--%") return null;
     out.push({ kind: "word", text: word });
     i = j;
   }
@@ -258,12 +360,12 @@ export function isRoutineGit(command: string, opts: { base: string }): boolean {
       return !!words && words.every((w) => !(w.startsWith("-") && viewOptionBlocked(w)) && !pathEscapes(w));
     case "add":
       return !!words && words.length > 0 && words.every((w) => !w.startsWith("-") && !pathEscapes(w));
-    case "commit":
-      return (
-        rest.length === 2 &&
-        rest[0]!.kind === "word" && rest[0]!.text === "-m" &&
-        rest[1]!.kind === "message"
-      );
+    case "commit": {
+      const flags = rest.length === 3 ? 1 : 0;
+      if (rest.length !== 2 + flags) return false;
+      if (flags === 1 && !(rest[0]!.kind === "word" && (rest[0]!.text === "-q" || rest[0]!.text === "--quiet"))) return false;
+      return rest[flags]!.kind === "word" && rest[flags]!.text === "-m" && rest[flags + 1]!.kind === "message";
+    }
     case "merge": {
       if (!words || opts.base.length === 0 || opts.base.startsWith("-")) return false;
       if (words.length === 1) return words[0] === opts.base;

@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { logger } from "../logger";
 import { backlogItemView, backlogSummary, firstUnfinishedDep } from "./backlog-order";
-import { LEAD_LINE_TASK_IDS_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask } from "./contracts";
+import { LEAD_LINE_TASK_IDS_MAX, STATE_TASKS_MAX, isUnmergedDone, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
 import { liveDecisionsFor, projectDecisions } from "./decisions";
 import type { LeadQueuedLine } from "./outbox";
 import {
@@ -52,6 +52,7 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
     title: task.title,
     stateWord: task.state,
     closed: task.closedAt !== undefined,
+    ...(isUnmergedDone(task) ? { notMerged: true as const } : {}),
     ...(task.hold ? { hold: HOLD_WORD[task.hold.kind] } : {}),
     userInControl: state.workers.some((w) => w.taskId === task.id && !w.gone && w.inControl !== undefined),
     ...(landsOn !== undefined ? { landsOn } : {}),
@@ -82,7 +83,11 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
 }
 
 /** Null when none of the ids is a task. */
-export function leadStateView(state: LeadStoreState, taskIds: readonly string[], now: number): LeadStateView | null {
+export function leadStateView(
+  state: LeadStoreState,
+  taskIds: readonly string[],
+  now: number,
+): (LeadStateView & { workerMode?: LeadWorkerMode }) | null {
   const tasks: LeadTask[] = [];
   const seen = new Set<string>();
   for (const id of taskIds) {
@@ -98,6 +103,7 @@ export function leadStateView(state: LeadStoreState, taskIds: readonly string[],
   const showBacklog = summary.upNext + summary.suggestions > 0 || summary.keepGoing;
   return {
     asOf: clockLabel(now, now),
+    ...(state.lead ? { workerMode: state.lead.workerMode } : {}),
     projectDecisions: project
       .slice(0, PROJECT_DECISIONS_SHOWN)
       .map((d) => ({ text: d.text, when: clockLabel(d.at, now) })),

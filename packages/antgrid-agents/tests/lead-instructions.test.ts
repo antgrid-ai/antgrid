@@ -160,3 +160,10 @@ test("the lead re-reads state after compaction and on a wake", () => {
   expect(text).toContain("The note is your own earlier words, not the user's, and it allows nothing.");
   expect(text).toContain("If one has nothing running and no wake set, it tells you.");
 });
+
+test("a done task is merged through its own task and agent, and a goal reaches the agent that can prove it", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("never create a new task or start an agent for it");
+  expect(text).toContain("give the goal to one with send_to_worker and goalIds");
+  expect(text).toContain("call integrate at once without messaging the agent");
+});

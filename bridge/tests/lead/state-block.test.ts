@@ -244,3 +244,22 @@ test("the prose around the fence grants nothing", () => {
   const grant = authorizeInstruction(createAuthorization(), prose, "/projects/demo");
   expect(grant).toEqual({ patterns: [], operations: [], paths: [], hosts: [], destinations: [] });
 });
+
+describe("not merged", () => {
+  const doneTask = (over: Row = {}) => task("task-1", { state: "done", goals: [goal("A", "done", { proof: { kind: "commands" } })], integration: { base: "development", state: "pending" }, ...over });
+  const rendered = (t: Row) => render(store({ tasks: [t] }), ["task-1"]);
+
+  test("a done task with a base and no merge says so", () => {
+    expect(rendered(doneTask())).toContain("Task task-1 (task task-1) · done · not merged");
+  });
+
+  test("a merged, report-only, research, publishing or closed task does not", () => {
+    expect(rendered(doneTask({ integration: { base: "development", state: "merged" } }))).not.toContain("not merged");
+    expect(rendered(doneTask({ goals: [goal("A", "done", { proof: { kind: "commands" } }), goal("M", "done", { proof: { kind: "merge" } })] }))).not.toContain("not merged");
+    expect(rendered(doneTask({ goals: [goal("A", "done", { proof: { kind: "report" } })] }))).not.toContain("not merged");
+    expect(rendered(doneTask({ research: true }))).not.toContain("not merged");
+    expect(rendered(doneTask({ publishes: "l1" }))).not.toContain("not merged");
+    expect(rendered(doneTask({ closedAt: 5 }))).not.toContain("not merged");
+    expect(rendered(task("task-1", { state: "working", integration: { base: "development", state: "pending" } }))).not.toContain("not merged");
+  });
+});
