@@ -1,9 +1,10 @@
 import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/open_lead.dart';
+import 'package:antgrid/navigation/nav_controller.dart';
+import 'package:antgrid/providers/open_target_session.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/project_catalog.dart';
-import 'package:antgrid/models/recent_session_row.dart';
-import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/machine_directory.dart';
@@ -47,26 +48,6 @@ class _FakeSession implements ProjectSession {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-RecentSessionRow _leadRow() => const RecentSessionRow(
-  session: SessionEntry(
-    id: 's-lead',
-    name: 'lead',
-    createdAt: 0,
-    lastUsedAt: 1,
-    archived: false,
-    running: true,
-    role: 'lead',
-  ),
-  origin: RecentOrigin(
-    isLocal: true,
-    registrationId: 'p',
-    projectId: 'p',
-    machineUuid: null,
-    projectName: 'antgrid',
-    deviceName: 'here',
-  ),
-);
-
 Future<({BuildContext context, ProviderContainer container})> _pump(
   WidgetTester tester,
   List<Override> overrides,
@@ -92,12 +73,21 @@ Future<({BuildContext context, ProviderContainer container})> _pump(
   return (context: ctx, container: ProviderScope.containerOf(ctx));
 }
 
-List<Override> _overrides(LeadStateModel? state, {bool withRow = true}) => [
+List<Override> _overrides(LeadStateModel? state) => [
   projectSessionProvider('p').overrideWith(
     (ref) async => _FakeSession(_FakeLead(state)),
   ),
-  recentSessionsProvider.overrideWithValue(withRow ? [_leadRow()] : const []),
+  // The old failure: no sidebar row for the Lead exists.
+  recentSessionsProvider.overrideWithValue(const []),
 ];
+
+OpenLeadSession _opens(
+  List<String> into, [
+  OpenSessionOutcome outcome = OpenSessionOutcome.opened,
+]) => (container, {required registrationId, required sessionId}) async {
+  into.add('$registrationId/$sessionId');
+  return outcome;
+};
 
 void main() {
   testWidgets('openLeadChat opens the lead row and leaves the task pending',
@@ -109,10 +99,15 @@ void main() {
       h.container,
       entryId: 'p',
       taskId: 't1',
-      openRow: (_, _, row) async => opened.add(row.session.id),
+      openSession: _opens(opened),
     );
     expect(ok, isTrue);
-    expect(opened, ['s-lead']);
+    expect(opened, ['p/s-lead']);
+    expect(
+      h.container.read(workbenchSurfaceProvider),
+      WorkbenchSurface.workspace,
+    );
+    expect(h.container.read(navControllerProvider).current?.sessionId, 's-lead');
     expect(
       h.container.read(pendingLeadTaskProvider),
       const PendingLeadTask(entryId: 'p', sessionId: 's-lead', taskId: 't1'),
@@ -129,7 +124,7 @@ void main() {
       h.context,
       h.container,
       entryId: 'p',
-      openRow: (_, _, row) async => opened.add(row.session.id),
+      openSession: _opens(opened),
     );
     expect(ok, isFalse);
     expect(opened, isEmpty);
@@ -155,10 +150,10 @@ void main() {
       h.context,
       h.container,
       entryId: 'p',
-      openRow: (_, _, row) async => opened.add(row.session.id),
+      openSession: _opens(opened),
     );
     expect(ok, isTrue);
-    expect(opened, ['s-lead']);
+    expect(opened, ['p/s-lead']);
   });
 
   testWidgets('a second Open lead still navigates', (tester) async {
@@ -170,12 +165,62 @@ void main() {
           h.context,
           h.container,
           entryId: 'p',
-          openRow: (_, _, _) async => opens++,
+          openSession: (_, {required registrationId, required sessionId}) async {
+            opens++;
+            return OpenSessionOutcome.opened;
+          },
         ),
         isTrue,
       );
     }
     expect(opens, 2);
+  });
+
+  testWidgets('unreachable toasts and still shows the surface', (tester) async {
+    final h = await _pump(tester, _overrides(leadStateFixture()));
+    final ok = await openLeadChat(
+      h.context,
+      h.container,
+      entryId: 'p',
+      openSession: _opens([], OpenSessionOutcome.unreachable),
+    );
+    await tester.pump();
+    expect(ok, isFalse);
+    expect(find.text(kLeadCouldNotReach), findsOneWidget);
+    expect(
+      h.container.read(workbenchSurfaceProvider),
+      WorkbenchSurface.workspace,
+    );
+  });
+
+  testWidgets('a chat being removed toasts and does not navigate', (
+    tester,
+  ) async {
+    final h = await _pump(tester, _overrides(leadStateFixture()));
+    final ok = await openLeadChat(
+      h.context,
+      h.container,
+      entryId: 'p',
+      openSession: _opens([], OpenSessionOutcome.refused),
+    );
+    await tester.pump();
+    expect(ok, isFalse);
+    expect(find.text(kLeadChatBeingRemoved), findsOneWidget);
+    expect(h.container.read(navControllerProvider).current?.sessionId, isNull);
+  });
+
+  testWidgets('a throwing open toasts and returns false', (tester) async {
+    final h = await _pump(tester, _overrides(leadStateFixture()));
+    final ok = await openLeadChat(
+      h.context,
+      h.container,
+      entryId: 'p',
+      openSession: (_, {required registrationId, required sessionId}) =>
+          throw StateError('boom'),
+    );
+    await tester.pump();
+    expect(ok, isFalse);
+    expect(find.text(kLeadCouldNotReach), findsOneWidget);
   });
 
   testWidgets(

@@ -1,10 +1,12 @@
 import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';
 
 import '../../models/agent_event.dart';
 import '../../util/detached.dart';
 import '../carbon_bottom_sheet.dart';
 import '../composer/composer_summary.dart';
+import 'composer_override.dart';
 import 'context_meter.dart';
 
 typedef _SetConfig = void Function(String key, String value);
@@ -21,11 +23,16 @@ class ComposerSelectors extends StatelessWidget {
     super.key,
     this.capabilities,
     this.usage,
+    this.extras = const [],
     required this.onSetConfig,
   });
 
   final AgentCapabilities? capabilities;
   final AgentUsage? usage;
+
+  /// Pickers an override adds after the agent's own; they do not depend on
+  /// the agent's capabilities, so they show while those are still loading.
+  final List<ComposerExtraSetting> extras;
   final void Function(String key, String value) onSetConfig;
 
   @override
@@ -56,13 +63,16 @@ class ComposerSelectors extends StatelessWidget {
     if (t.isTouch) {
       if (loading) return placeholder;
       final hasContext = usage != null && ContextMeter.shows(usage);
-      if (settingCaps == null && !hasContext) return const SizedBox.shrink();
+      if (settingCaps == null && !hasContext && extras.isEmpty) {
+        return const SizedBox.shrink();
+      }
       return Align(
         alignment: AlignmentDirectional.centerStart,
         widthFactor: 1,
         child: ComposerSettingsSummary(
           capabilities: settingCaps,
           usage: usage,
+          extras: extras,
           onSetConfig: onSetConfig,
         ),
       );
@@ -75,23 +85,26 @@ class ComposerSelectors extends StatelessWidget {
           const SizedBox(width: CarbonSpacing.spacing03),
         ],
         Expanded(
-          child: loading
-              ? placeholder
-              : settingCaps == null
-              ? const SizedBox.shrink()
-              : Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    // Opens above the control strip so the menu never covers
-                    // the transcript's newest rows or the editor.
-                    for (final (_, picker) in composerSettingPickers(
-                      settingCaps,
-                      onSetConfig,
-                      preferAbove: true,
-                    ))
-                      picker,
-                  ],
-                ),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (loading) placeholder,
+              // Opens above the control strip so the menu never covers the
+              // transcript's newest rows or the editor.
+              if (settingCaps != null)
+                for (final (_, picker) in composerSettingPickers(
+                  settingCaps,
+                  onSetConfig,
+                  preferAbove: true,
+                ))
+                  picker,
+              for (final (_, picker) in composerExtraPickers(
+                extras,
+                preferAbove: true,
+              ))
+                picker,
+            ],
+          ),
         ),
       ],
     );
@@ -108,28 +121,45 @@ class ComposerSettingsSummary extends StatefulWidget {
     super.key,
     required this.capabilities,
     required this.usage,
+    this.extras = const [],
     required this.onSetConfig,
   });
 
   /// Null when the agent offers no setting and only the gauge is left.
   final AgentCapabilities? capabilities;
   final AgentUsage? usage;
+  final List<ComposerExtraSetting> extras;
   final void Function(String key, String value) onSetConfig;
 
   /// The button's text for [caps]. The capabilities carry no explicit default
   /// mode, so the first advertised mode counts as the default and is left out
   /// of the label.
-  static String labelFor(AgentCapabilities caps) {
+  ///
+  /// An extra reads as "label: value" and only when its value is not its
+  /// [ComposerExtraSetting.quietValue], unless it is all there is to read.
+  static String labelFor(
+    AgentCapabilities? caps, {
+    List<ComposerExtraSetting> extras = const [],
+  }) {
     final parts = <String>[];
-    if (caps.models.isNotEmpty) parts.add(caps.currentModel?.name ?? 'Model');
-    if (_efforts(caps).isNotEmpty) parts.add(_effortLabel(caps));
-    if (caps.modes.isNotEmpty) {
+    if (caps != null && caps.models.isNotEmpty) {
+      parts.add(caps.currentModel?.name ?? 'Model');
+    }
+    if (caps != null && _efforts(caps).isNotEmpty) parts.add(_effortLabel(caps));
+    if (caps != null && caps.modes.isNotEmpty) {
       final mode = _currentMode(caps);
       final isDefault = mode != null && mode.id == caps.modes.first.id;
       // A mode-only agent still needs something to read, default or not.
       if (parts.isEmpty || (mode != null && !isDefault)) {
         parts.add(_modeLabel(caps));
       }
+    }
+    for (final e in extras) {
+      if (e.value != e.quietValue) parts.add('${e.label}: ${e.valueLabel}');
+    }
+    // Nothing else to read: the button still needs a label, default or not.
+    if (parts.isEmpty && extras.isNotEmpty) {
+      parts.add('${extras.first.label}: ${extras.first.valueLabel}');
     }
     return parts.join(' · ');
   }
@@ -139,7 +169,11 @@ class ComposerSettingsSummary extends StatefulWidget {
       _ComposerSettingsSummaryState();
 }
 
-typedef _SheetState = ({AgentCapabilities? capabilities, AgentUsage? usage});
+typedef _SheetState = ({
+  AgentCapabilities? capabilities,
+  AgentUsage? usage,
+  List<ComposerExtraSetting> extras,
+});
 
 class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
   // The open sheet lives on its own route, outside this subtree, so it reads
@@ -149,7 +183,11 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
   bool _sheetOpen = false;
 
   _SheetState get _current =>
-      (capabilities: widget.capabilities, usage: widget.usage);
+      (
+        capabilities: widget.capabilities,
+        usage: widget.usage,
+        extras: widget.extras,
+      );
 
   @override
   void didUpdateWidget(ComposerSettingsSummary oldWidget) {
@@ -158,7 +196,8 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
     // to an open sheet.
     if (!_sheetOpen ||
         (oldWidget.capabilities == widget.capabilities &&
-            oldWidget.usage == widget.usage)) {
+            oldWidget.usage == widget.usage &&
+            listEquals(oldWidget.extras, widget.extras))) {
       return;
     }
     // Post-frame: notifying during this build would mark the sheet's route
@@ -187,6 +226,7 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
             builder: (_, state, _) => ComposerSettingsSheet(
               capabilities: state.capabilities,
               usage: state.usage,
+              extras: state.extras,
               onSetConfig: widget.onSetConfig,
             ),
           ),
@@ -202,7 +242,10 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
     final t = CarbonTheme.of(context);
     final caps = widget.capabilities;
     final usage = widget.usage;
-    final label = caps == null ? '' : ComposerSettingsSummary.labelFor(caps);
+    final label = ComposerSettingsSummary.labelFor(
+      caps,
+      extras: widget.extras,
+    );
     final contextLine = usage == null ? null : ContextMeter.describe(usage);
     final style = ComposerSummaryButton.textStyle(t);
     return ComposerSummaryButton(
@@ -241,11 +284,13 @@ class ComposerSettingsSheet extends StatelessWidget {
     super.key,
     required this.capabilities,
     required this.usage,
+    this.extras = const [],
     required this.onSetConfig,
   });
 
   final AgentCapabilities? capabilities;
   final AgentUsage? usage;
+  final List<ComposerExtraSetting> extras;
   final void Function(String key, String value) onSetConfig;
 
   @override
@@ -257,6 +302,7 @@ class ComposerSettingsSheet extends StatelessWidget {
     final rows = <(String, Widget)>[
       if (caps != null)
         ...composerSettingPickers(caps, onSetConfig, preferAbove: false),
+      ...composerExtraPickers(extras, preferAbove: false),
       if (tokens != null)
         (
           'Context',
@@ -279,7 +325,10 @@ class ComposerSettingsSheet extends StatelessWidget {
           ),
         ),
     ];
-    final labelWidth = composerSheetLabelWidth(context, _sheetLabels);
+    final labelWidth = composerSheetLabelWidth(context, [
+      ..._sheetLabels,
+      for (final e in extras) e.label,
+    ]);
     return CarbonModal.informational(
       title: 'Session settings',
       size: CarbonModalSize.lg,
@@ -343,6 +392,43 @@ List<(String, Widget)> composerSettingPickers(
       ('Mode', picker('Mode', _modeLabel(caps), _modeGroup(caps, onSetConfig))),
   ];
 }
+
+/// A labelled trigger per [extras] entry, in the same shape as
+/// [composerSettingPickers] so both lay out alike.
+List<(String, Widget)> composerExtraPickers(
+  List<ComposerExtraSetting> extras, {
+  required bool preferAbove,
+}) => [
+  for (final e in extras)
+    (
+      e.label,
+      CarbonMenuButton(
+        key: ValueKey('composer-setting-${e.field}'),
+        label: e.valueLabel,
+        enabled: e.enabled,
+        kind: CarbonButtonKind.ghost,
+        neutral: true,
+        entries: [
+          CarbonMenuRadioGroup<String>(
+            value: e.value,
+            options: [
+              for (final o in e.options)
+                CarbonOption(
+                  value: o.value,
+                  label: o.label,
+                  description: o.description,
+                ),
+            ],
+            onChanged: e.onChanged,
+          ),
+        ],
+        maxLines: 1,
+        preferAbove: preferAbove,
+        semanticLabel: e.label,
+        triggerSemanticLabel: '${e.label}: ${e.valueLabel}',
+      ),
+    ),
+];
 
 bool _hasAnySetting(AgentCapabilities caps) =>
     caps.models.isNotEmpty || _efforts(caps).isNotEmpty || caps.modes.isNotEmpty;

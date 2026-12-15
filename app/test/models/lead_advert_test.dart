@@ -88,4 +88,18 @@ void main() {
     })!;
     expect(s.status, LeadRunStatus.unknown);
   });
+
+  test('drafts parse, default to zero and keep a lead from reading as done', () {
+    final base = {'open': true, 'status': 'running', 'tasks': 2, 'unfinished': 0};
+    final none = LeadAdvertSummary.fromJson(base)!;
+    expect(none.drafts, 0);
+    expect(none.finished, isTrue);
+    final held = LeadAdvertSummary.fromJson({...base, 'drafts': 1})!;
+    expect(held.drafts, 1);
+    expect(held.finished, isFalse);
+    expect(held, isNot(none));
+    expect(held.hashCode, isNot(none.hashCode));
+    expect(LeadAdvertSummary.fromJson({...base, 'drafts': -3})!.drafts, 0);
+    expect(LeadAdvertSummary.fromJson({...base, 'drafts': 'x'})!.drafts, 0);
+  });
 }

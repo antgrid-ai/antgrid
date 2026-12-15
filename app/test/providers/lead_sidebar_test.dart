@@ -70,6 +70,7 @@ LeadAdvertSummary _summary({
   String? sessionId = 'lead-row',
   int tasks = 2,
   int unfinished = 1,
+  int drafts = 0,
   int needsYou = 0,
   List<LeadAdvertNeedsYouItem> items = const [],
 }) => LeadAdvertSummary(
@@ -78,6 +79,7 @@ LeadAdvertSummary _summary({
   sessionId: sessionId,
   tasks: tasks,
   unfinished: unfinished,
+  drafts: drafts,
   needsYou: needsYou,
   needsYouItems: items,
 );
@@ -208,6 +210,18 @@ void main() {
     expect(rows.map((r) => r.entryId), ['p2', 'p1']);
     expect(rows.last.summary.finished, isTrue);
     expect(rows.last.machineLabel, isNull);
+  });
+
+  test('a closed lead that still holds a draft keeps its row', () {
+    final c = make(rows: const [], views: [_view([local])]);
+    c.read(leadSummaryProvider.notifier).setLocal({
+      'p1': _summary(open: false, tasks: 0, unfinished: 0, drafts: 1),
+    });
+    expect(c.read(leadRowsProvider).map((r) => r.entryId), ['p1']);
+    c.read(leadSummaryProvider.notifier).setLocal({
+      'p1': _summary(open: false, tasks: 0, unfinished: 0),
+    });
+    expect(c.read(leadRowsProvider), isEmpty);
   });
 
   test('leadNeedsYouProvider names the task and the lead-level item', () {

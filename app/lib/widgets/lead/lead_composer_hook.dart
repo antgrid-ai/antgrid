@@ -9,6 +9,7 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/agent_event.dart';
 import '../../models/lead_state.dart';
+import '../../util/detached.dart';
 import '../transcript/composer_override.dart';
 import 'lead_composer_target.dart';
 
@@ -60,6 +61,42 @@ class LeadComposerOverride extends ComposerOverride {
           currentModelId: c.currentModelId,
           currentEffortId: c.currentEffortId,
         );
+
+  @override
+  List<ComposerExtraSetting> extraSettings(BuildContext context) {
+    final run = _ref.watch(focusedLeadStateProvider.select((s) => s?.lead));
+    final mode = run?.workerMode;
+    if (run == null || run.status == LeadRunStatus.closed || mode == null) {
+      return const [];
+    }
+    // No optimistic value: the label moves when the bridge echoes the change.
+    return [
+      ComposerExtraSetting(
+        field: 'workerMode',
+        label: kLeadWorkerModeField,
+        value: mode.wire,
+        quietValue: LeadWorkerMode.auto.wire,
+        options: [
+          for (final m in LeadWorkerMode.values)
+            ComposerExtraOption(
+              value: m.wire,
+              label: leadWorkerModeLabel(m),
+              description: leadWorkerModeHelp(m),
+            ),
+        ],
+        onChanged: (wire) {
+          final picked = LeadWorkerMode.fromWire(wire);
+          if (picked == null) return;
+          final actions = LeadActions.of(context, _ref);
+          detached(
+            'LeadComposer',
+            'set worker mode failed',
+            () => actions.setWorkerMode(picked),
+          );
+        },
+      ),
+    ];
+  }
 
   ({int start, String query, List<LeadTaskModel> tasks})? _open(
     ComposerOverrideInput input,

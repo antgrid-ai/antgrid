@@ -112,9 +112,11 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
     final finished = summary.finished;
     final muted = c.textSecondary;
     final name = widget.inProject ? kLeadRowLeadLabel : row.projectName;
-    final tasksText = finished
-        ? leadRowDone(summary.tasks)
-        : leadRowTasks(summary.tasks);
+    final tasksText = leadRowCount(
+      tasks: summary.tasks,
+      drafts: summary.drafts,
+      finished: finished,
+    );
     final needsYou = summary.needsYou > 0;
     final paused = summary.status == LeadRunStatus.paused;
     final running = summary.status == LeadRunStatus.running;
@@ -138,29 +140,42 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
               hollowFill: c.background.withValues(alpha: 0),
             )
           : null,
-      content: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(
-            child: Text(
-              name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: finished ? TextStyle(color: muted) : null,
-            ),
+      // The name opens the chat; the dot, count, chevron and padding still
+      // expand the row, because the innermost detector wins the tap.
+      content: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => detached(
+            'SidebarLeads',
+            'open lead failed',
+            () => openLeadChat(context, container, entryId: row.entryId),
           ),
-          if (row.machineLabel != null) ...[
-            const SizedBox(width: CarbonSpacing.spacing02),
-            Flexible(
-              child: Text(
-                row.machineLabel!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: t.typography.helper.copyWith(color: muted),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: finished ? TextStyle(color: muted) : null,
+                ),
               ),
-            ),
-          ],
-        ],
+              if (row.machineLabel != null) ...[
+                const SizedBox(width: CarbonSpacing.spacing02),
+                Flexible(
+                  child: Text(
+                    row.machineLabel!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.typography.helper.copyWith(color: muted),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
       expanded: expanded,
       onExpandedChanged: (open) {

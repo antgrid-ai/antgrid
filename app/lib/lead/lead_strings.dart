@@ -26,6 +26,7 @@ String leadStateWord(LeadTaskState s) => switch (s) {
 };
 
 const String kLeadCouldNotReach = "Couldn't reach your computer.";
+const String kLeadChatBeingRemoved = 'That lead chat is being removed.';
 const String kLeadStepInOnComputer = 'Step in on your computer.';
 const String kLeadStoreWriteFailing = "Couldn't save the lead's tasks. Retrying.";
 const String kLeadTaskBusy =
@@ -426,6 +427,9 @@ const String kLeadAllowedRerun = 'your allowed commands, rerun after the merge';
 const String kLeadCheckItYourself = 'Check it yourself ▸';
 const String kLeadReopenGoal = 'Reopen a goal';
 const String kLeadUnmergedKept = 'Unmerged work is kept.';
+String leadMergeInto(String base) =>
+    base.isEmpty ? 'Merge' : 'Merge into $base';
+const String kLeadMerging = 'Merging…';
 
 /// Header line of the Done card; the merge sentence is left out when the task
 /// had no merge goal.
@@ -535,6 +539,19 @@ String leadNeedsYouLeadRow(String project, String question) =>
 const String kLeadSectionLabel = 'LEADS';
 String leadRowTasks(int n) => n == 1 ? '1 task' : '$n tasks';
 String leadRowDone(int n) => n == 1 ? 'Done · 1 task' : 'Done · $n tasks';
+String _leadDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
+
+/// The sidebar row's count: tasks (or Done) and the drafts waiting on the user.
+String leadRowCount({
+  required int tasks,
+  required int drafts,
+  required bool finished,
+}) {
+  final taskText = finished ? leadRowDone(tasks) : leadRowTasks(tasks);
+  if (drafts == 0) return taskText;
+  if (tasks == 0) return _leadDrafts(drafts);
+  return '$taskText · ${_leadDrafts(drafts)}';
+}
 const String kLeadRowNeedsYouTitle = 'A task needs you';
 const String kLeadMenuOpen = 'Open lead';
 const String kLeadMenuPause = 'Pause the lead';
@@ -862,3 +879,31 @@ String leadSignInBody(String tool) =>
     'Sign in to $tool on this computer, then wake the lead.';
 const String kLeadWakeLead = 'Wake the lead';
 const String kLeadWaking = 'Waking the lead…';
+
+// ---- Worker permission mode ------------------------------------------------
+
+const String kLeadWorkerModeField = 'Workers';
+const String kLeadWorkerModeAsk = 'Ask';
+const String kLeadWorkerModeAuto = 'Auto';
+const String kLeadWorkerModeFull = 'Full access';
+const String kLeadWorkerModeAskHelp = 'Agents ask before each command';
+const String kLeadWorkerModeAutoHelp =
+    'Agents decide with their own safety review; publishing still asks';
+const String kLeadWorkerModeFullHelp =
+    'Agents run commands without asking; publishing still asks';
+
+String leadWorkerModeLabel(LeadWorkerMode m) => switch (m) {
+  LeadWorkerMode.ask => kLeadWorkerModeAsk,
+  LeadWorkerMode.auto => kLeadWorkerModeAuto,
+  LeadWorkerMode.full => kLeadWorkerModeFull,
+};
+
+String leadWorkerModeHelp(LeadWorkerMode m) => switch (m) {
+  LeadWorkerMode.ask => kLeadWorkerModeAskHelp,
+  LeadWorkerMode.auto => kLeadWorkerModeAutoHelp,
+  LeadWorkerMode.full => kLeadWorkerModeFullHelp,
+};
+
+// ---- First run -------------------------------------------------------------
+
+const String kLeadRequestEnterHint = 'Enter to send, Shift+Enter for a new line';

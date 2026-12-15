@@ -64,6 +64,7 @@ class LeadAdvertSummary {
     required this.status,
     this.sessionId,
     required this.tasks,
+    this.drafts = 0,
     required this.unfinished,
     required this.needsYou,
     this.needsYouItems = const [],
@@ -76,6 +77,9 @@ class LeadAdvertSummary {
   /// The current Lead's session row, which the session lists keep out.
   final String? sessionId;
   final int tasks;
+
+  /// Tasks the user has not started yet; the bridge keeps them out of [tasks].
+  final int drafts;
   final int unfinished;
   final int needsYou;
 
@@ -84,7 +88,7 @@ class LeadAdvertSummary {
   final bool storeUnreadable;
 
   /// Every task is done or cancelled, so the row reads muted rather than busy.
-  bool get finished => unfinished == 0 && tasks > 0;
+  bool get finished => unfinished == 0 && drafts == 0 && tasks > 0;
 
   /// Null for anything that is not a summary object; a malformed item drops
   /// that item only.
@@ -102,6 +106,7 @@ class LeadAdvertSummary {
       status: LeadRunStatus.fromWire(status is String ? status : null),
       sessionId: sessionId is String && sessionId.isNotEmpty ? sessionId : null,
       tasks: _count(tasks),
+      drafts: _count(json['drafts']),
       unfinished: _count(json['unfinished']),
       needsYou: _count(json['needsYou']),
       needsYouItems: [
@@ -122,6 +127,7 @@ class LeadAdvertSummary {
       other.status == status &&
       other.sessionId == sessionId &&
       other.tasks == tasks &&
+      other.drafts == drafts &&
       other.unfinished == unfinished &&
       other.needsYou == needsYou &&
       _items.equals(other.needsYouItems, needsYouItems) &&
@@ -133,6 +139,7 @@ class LeadAdvertSummary {
     status,
     sessionId,
     tasks,
+    drafts,
     unfinished,
     needsYou,
     _items.hash(needsYouItems),

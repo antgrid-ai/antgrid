@@ -143,6 +143,7 @@ Map<String, Object?> leadTaskJson(
   int safeguardCount = 0,
   int routineCount = 0,
   Map<String, Object?>? integration,
+  bool unmerged = false,
 }) => {
   'id': id,
   'title': title ?? 'Task $id',
@@ -161,6 +162,7 @@ Map<String, Object?> leadTaskJson(
   'finishedAt': ?finishedAt,
   'doneSummary': ?doneSummary,
   'afterTaskIds': afterTaskIds,
+  if (unmerged) 'unmerged': true,
   'questionWithLead': ?questionWithLead,
   if (research) 'research': true,
   'landingId': ?landingId,

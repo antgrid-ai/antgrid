@@ -1,15 +1,13 @@
-import 'dart:async';
 
-import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/app_toast.dart';
 import '../models/lead_state.dart';
-import '../models/recent_session_row.dart';
 import '../navigation/root_navigator.dart';
 import '../providers/lead_summary.dart';
 import '../providers/new_session_picker.dart';
+import '../providers/open_target_session.dart';
 import '../providers/open_checkout.dart';
 import '../providers/pending_lead_task.dart';
 import '../providers/project_composer.dart';
@@ -23,31 +21,32 @@ import 'lead_strings.dart';
 final newSessionLeadTabProvider =
     NotifierProvider<ValueController<bool>, bool>(() => ValueController(false));
 
-typedef OpenLeadRow =
-    Future<void> Function(
-      BuildContext context,
-      ProviderContainer container,
-      RecentSessionRow row,
-    );
+/// Seam for tests; production navigates by id through
+/// [openTargetAndFocusSession].
+typedef OpenLeadSession =
+    Future<OpenSessionOutcome> Function(
+      ProviderContainer container, {
+      required String registrationId,
+      required String sessionId,
+    });
 
 const _kStateWait = Duration(seconds: 10);
-const _kRowWait = Duration(seconds: 5);
 
 /// Opens the Lead chat of [entryId]'s project, optionally with [taskId]'s
 /// panel beside it. Returns false when it cannot: after a toast when the
-/// project is unreachable or the row never appeared, silently when the project
-/// has never had a Lead so the caller can decide what to offer instead.
+/// project is unreachable or the chat is being removed, silently when the
+/// project has never had a Lead so the caller can decide what to offer instead.
 ///
+/// Navigates by the Lead's session id from its state, so the session need not
+/// be listed in any sidebar yet and a closed Lead still opens as a past chat.
 /// Deliberately not routed through `applyNotificationRoute`: that claims a
 /// route for good, so a second "Open lead" for the same Lead would do nothing.
-/// [openRow] is a seam for tests; production opens the row like any other
-/// recent session.
 Future<bool> openLeadChat(
   BuildContext? context,
   ProviderContainer container, {
   required String entryId,
   String? taskId,
-  OpenLeadRow openRow = openRecentSession,
+  OpenLeadSession openSession = openTargetAndFocusSession,
 }) async {
   BuildContext? liveContext() {
     if (context != null && context.mounted) return context;
@@ -82,17 +81,28 @@ Future<bool> openLeadChat(
   // A closed Lead still has its row; it opens as a past chat.
   if (state == null || lead == null) return false;
 
-  final row = await _leadRow(container, entryId, lead.sessionId);
-  if (row == null) {
+  final OpenSessionOutcome outcome;
+  try {
+    outcome = await openSession(
+      container,
+      registrationId: entryId,
+      sessionId: lead.sessionId,
+    );
+  } catch (_) {
     toast(kLeadCouldNotReach);
     return false;
   }
-
-  final navContext = liveContext();
-  if (navContext == null) return false;
-  // `openRow` re-guards each of its own context uses.
-  // ignore: use_build_context_synchronously
-  await openRow(navContext, container, row);
+  if (outcome == OpenSessionOutcome.refused) {
+    toast(kLeadChatBeingRemoved);
+    return false;
+  }
+  // Unreachable still focuses the project: the surface is empty rather than
+  // wrong, and the toast says why.
+  showSessionInWorkspace(container, lead.sessionId);
+  if (outcome == OpenSessionOutcome.unreachable) {
+    toast(kLeadCouldNotReach);
+    return false;
+  }
 
   if (taskId != null) {
     container
@@ -106,39 +116,6 @@ Future<bool> openLeadChat(
         );
   }
   return true;
-}
-
-RecentSessionRow? _find(
-  ProviderContainer container,
-  String entryId,
-  String sessionId,
-) => container
-    .read(recentSessionsProvider)
-    .firstWhereOrNull(
-      (r) => r.origin.registrationId == entryId && r.session.id == sessionId,
-    );
-
-/// The Lead's session row, which can land a moment after the Lead opens.
-Future<RecentSessionRow?> _leadRow(
-  ProviderContainer container,
-  String entryId,
-  String sessionId,
-) async {
-  final now = _find(container, entryId, sessionId);
-  if (now != null) return now;
-  final found = Completer<RecentSessionRow?>();
-  final sub = container.listen<List<RecentSessionRow>>(
-    recentSessionsProvider,
-    (_, _) {
-      final row = _find(container, entryId, sessionId);
-      if (row != null && !found.isCompleted) found.complete(row);
-    },
-  );
-  try {
-    return await found.future.timeout(_kRowWait, onTimeout: () => null);
-  } finally {
-    sub.close();
-  }
 }
 
 /// "Open lead": the chat when the project has an open Lead, else the

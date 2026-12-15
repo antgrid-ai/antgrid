@@ -23,6 +23,7 @@ import 'package:antgrid/widgets/new_session/new_session_content.dart';
 import 'package:antgrid/widgets/new_session/picker_sources.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -274,6 +275,87 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(seconds: 6));
     expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
+  });
+
+  testWidgets('the request field wraps and grows to at most eight lines', (
+    tester,
+  ) async {
+    await pump(tester, const SingleChildScrollView(child: LeadFirstRun()));
+    final field = find.byType(EditableText);
+    final h0 = tester.getSize(field).height;
+    await tester.enterText(field, List.filled(5, 'line').join('\n'));
+    await tester.pump();
+    final h5 = tester.getSize(field).height;
+    expect(h5, greaterThan(h0));
+    await tester.enterText(field, List.filled(20, 'line').join('\n'));
+    await tester.pump();
+    final h20 = tester.getSize(field).height;
+    await tester.enterText(field, List.filled(8, 'line').join('\n'));
+    await tester.pump();
+    expect(h20, tester.getSize(field).height);
+  });
+
+  group('request field keys', () {
+    Future<_FakeLead> focused(WidgetTester tester, {String text = ''}) async {
+      final lead = _FakeLead(leadStateFixture());
+      await pump(
+        tester,
+        const SingleChildScrollView(child: LeadFirstRun()),
+        lead: lead,
+        leadOpen: true,
+      );
+      await tester.enterText(find.byType(EditableText), text);
+      await tester.pump();
+      return lead;
+    }
+
+    String text(WidgetTester tester) =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+
+    Future<void> settle(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(const Duration(seconds: 6));
+    }
+
+    testWidgets('Enter submits once', (tester) async {
+      final lead = await focused(tester, text: 'go');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
+      expect(text(tester), '');
+    });
+
+    testWidgets('Shift+Enter inserts a newline and does not submit', (
+      tester,
+    ) async {
+      final lead = await focused(tester, text: 'go');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await settle(tester);
+      expect(lead.sent, isEmpty);
+      expect(text(tester), 'go\n');
+    });
+
+    testWidgets('Enter on an empty field does nothing', (tester) async {
+      final lead = await focused(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      expect(lead.sent, isEmpty);
+      expect(text(tester), '');
+    });
+
+    testWidgets('Enter while a request is running does not send again', (
+      tester,
+    ) async {
+      final lead = await focused(tester, text: 'go');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
+    });
   });
 
   testWidgets('each suggestion fills the field and can be sent as it is',

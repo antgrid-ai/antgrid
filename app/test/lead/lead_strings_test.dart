@@ -224,4 +224,27 @@ void main() {
       'The lead decides what gets done and checks it. Its agents plan and make the changes.',
     );
   });
+
+  test('leadRowCount joins tasks and drafts', () {
+    String c(int tasks, int drafts, {bool finished = false}) =>
+        leadRowCount(tasks: tasks, drafts: drafts, finished: finished);
+    expect(c(2, 0), '2 tasks');
+    expect(c(2, 1), '2 tasks · 1 draft');
+    expect(c(1, 3), '1 task · 3 drafts');
+    expect(c(0, 1), '1 draft');
+    expect(c(0, 2), '2 drafts');
+    expect(c(1, 0, finished: true), 'Done · 1 task');
+    expect(c(3, 1, finished: true), 'Done · 3 tasks · 1 draft');
+  });
+
+  test('worker modes read Ask, Auto and Full access with a help line each', () {
+    expect(
+      [for (final m in LeadWorkerMode.values) leadWorkerModeLabel(m)],
+      ['Ask', 'Auto', 'Full access'],
+    );
+    for (final m in LeadWorkerMode.values) {
+      expect(leadWorkerModeHelp(m), isNotEmpty);
+    }
+    expect(leadMergeInto('development'), 'Merge into development');
+  });
 }

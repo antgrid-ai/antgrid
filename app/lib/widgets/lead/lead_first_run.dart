@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:collection/collection.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -18,6 +19,7 @@ import '../../providers/new_session_picker.dart';
 import '../../providers/providers.dart';
 import '../../lead/lead_capability.dart';
 import '../../services/lead_service.dart';
+import '../../utils/platform_utils.dart';
 import '../new_session/environment_menu.dart';
 import '../new_session/launch_pad_header.dart';
 import '../new_session/project_menu.dart';
@@ -60,8 +62,52 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
   int? _concurrency;
   bool _busy = false;
 
+  /// Set by build while the button would be enabled; the Enter key goes
+  /// through the same guard as a press.
+  VoidCallback? _submit;
+  late final FocusNode _requestFocus = FocusNode(onKeyEvent: _onRequestKey);
+
+  /// Hardware keys only: a phone's soft-keyboard Enter stays a newline and the
+  /// primary button submits.
+  KeyEventResult _onRequestKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    // An IME commits its composition with Enter; let the field have it.
+    if (_text.value.composing.isValid && !_text.value.composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    // Swallowed while a start runs: this handler writes the controller
+    // directly, so read-only alone would still let Shift+Enter edit the text.
+    if (_busy) return KeyEventResult.handled;
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      _insertNewline();
+      return KeyEventResult.handled;
+    }
+    _submit?.call();
+    return KeyEventResult.handled;
+  }
+
+  void _insertNewline() {
+    final value = _text.value;
+    final selection = value.selection.isValid
+        ? value.selection
+        : TextSelection.collapsed(offset: value.text.length);
+    _text.value = TextEditingValue(
+      text: value.text.replaceRange(selection.start, selection.end, '\n'),
+      selection: TextSelection.collapsed(offset: selection.start + 1),
+    );
+    setState(() {});
+  }
+
   @override
   void dispose() {
+    _requestFocus.dispose();
     _text.dispose();
     super.dispose();
   }
@@ -159,6 +205,9 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
 
     final canSubmit =
         !_busy && entryId != null && chosen != null && _text.text.trim().isNotEmpty;
+
+    final submit = canSubmit ? () => unawaited(_run(entryId, chosen.tool, n)) : null;
+    _submit = submit;
 
     final body = t.typography.body;
     final dot = Text(
@@ -267,6 +316,9 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
         CarbonTextInput(
           controller: _text,
           label: 'Your request',
+          variant: CarbonTextInputVariant.multiline,
+          focusNode: _requestFocus,
+          helperText: isMobilePlatform ? null : kLeadRequestEnterHint,
           placeholder: kLeadFirstRunPlaceholder,
           minLines: 3,
           maxLines: 8,
@@ -290,9 +342,7 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
           child: CarbonButton(
             label: kLeadShowGoals,
             kind: CarbonButtonKind.primary,
-            onPressed: canSubmit
-                ? () => unawaited(_run(entryId, chosen.tool, n))
-                : null,
+            onPressed: submit,
           ),
         ),
       ],

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,6 +18,81 @@ class ComposerOverrideInput {
   final void Function(int start, int length) deleteText;
 }
 
+/// One choice of a [ComposerExtraSetting].
+@immutable
+class ComposerExtraOption {
+  const ComposerExtraOption({
+    required this.value,
+    required this.label,
+    this.description,
+  });
+
+  final String value;
+  final String label;
+  final String? description;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ComposerExtraOption &&
+      other.value == value &&
+      other.label == label &&
+      other.description == description;
+
+  @override
+  int get hashCode => Object.hash(value, label, description);
+}
+
+/// A picker an override adds beside Model and Effort for something the agent
+/// does not own. It shows [value] as echoed by whoever owns it, with no
+/// optimistic state.
+///
+/// Equality leaves [onChanged] out so an open touch sheet only refreshes when
+/// something visible changed.
+@immutable
+class ComposerExtraSetting {
+  const ComposerExtraSetting({
+    required this.field,
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onChanged,
+    this.quietValue,
+    this.enabled = true,
+  });
+
+  /// Names the picker's key and its accessible label.
+  final String field;
+  final String label;
+  final String value;
+  final List<ComposerExtraOption> options;
+  final ValueChanged<String> onChanged;
+
+  /// The value the phone summary leaves unsaid, as it does for a default mode.
+  final String? quietValue;
+  final bool enabled;
+
+  String get valueLabel {
+    for (final o in options) {
+      if (o.value == value) return o.label;
+    }
+    return value;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ComposerExtraSetting &&
+      other.field == field &&
+      other.label == label &&
+      other.value == value &&
+      other.quietValue == quietValue &&
+      other.enabled == enabled &&
+      listEquals(other.options, options);
+
+  @override
+  int get hashCode =>
+      Object.hash(field, label, value, quietValue, enabled, Object.hashAll(options));
+}
+
 /// A session whose composer talks to something other than the agent.
 abstract class ComposerOverride {
   const ComposerOverride();
@@ -26,6 +102,9 @@ abstract class ComposerOverride {
   bool get attachments => false;
   bool get stopKey => false;
   AgentCapabilities? capabilities(AgentCapabilities? c) => c;
+
+  /// Pickers shown after Model and Effort.
+  List<ComposerExtraSetting> extraSettings(BuildContext context) => const [];
 
   /// Takes the slash-suggestion slot above the field.
   Widget? panel(BuildContext context, ComposerOverrideInput input);

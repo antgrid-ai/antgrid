@@ -54,6 +54,19 @@ enum LeadTaskState {
   );
 }
 
+/// How freely the Lead's workers may run commands.
+enum LeadWorkerMode {
+  ask('ask'),
+  auto('auto'),
+  full('full');
+
+  const LeadWorkerMode(this.wire);
+  final String wire;
+
+  static LeadWorkerMode? fromWire(Object? s) =>
+      values.firstWhereOrNull((v) => v.wire == s);
+}
+
 enum LeadRunStatus {
   starting('starting'),
   running('running'),
@@ -406,6 +419,7 @@ class LeadRunModel {
     required this.status,
     required this.concurrency,
     this.since,
+    this.workerMode,
   });
 
   final String sessionId;
@@ -413,6 +427,10 @@ class LeadRunModel {
   final LeadRunStatus status;
   final int concurrency;
   final int? since;
+
+  /// Null when the bridge sent nothing or a value this app does not know, so
+  /// the picker hides rather than guesses.
+  final LeadWorkerMode? workerMode;
 
   static LeadRunModel? fromJson(Map<String, dynamic> json) {
     final sessionId = json['sessionId'];
@@ -432,6 +450,7 @@ class LeadRunModel {
       status: LeadRunStatus.fromWire(status),
       concurrency: concurrency.toInt().clamp(1, 5),
       since: _int(json['since']),
+      workerMode: LeadWorkerMode.fromWire(json['workerMode']),
     );
   }
 }
@@ -2198,6 +2217,7 @@ class LeadTaskDetailModel {
     this.busy = false,
     this.doneSummary,
     this.doneWithoutProof = false,
+    this.mergeAfterDone = false,
     this.integration,
     this.base,
     this.finalCheck = const [],
@@ -2243,6 +2263,9 @@ class LeadTaskDetailModel {
   final bool busy;
   final String? doneSummary;
   final bool doneWithoutProof;
+
+  /// A task that finished without a merge was reopened to take one.
+  final bool mergeAfterDone;
   final LeadIntegrationModel? integration;
   final LeadTaskBaseModel? base;
 
@@ -2329,6 +2352,7 @@ class LeadTaskDetailModel {
       busy: json['busy'] is Map,
       doneSummary: _str(json['doneSummary']),
       doneWithoutProof: _bool(json['doneWithoutProof']),
+      mergeAfterDone: json['mergeAfterDone'] is Map,
       integration: integration is Map<String, dynamic>
           ? LeadIntegrationModel.fromJson(integration)
           : null,
@@ -2380,6 +2404,7 @@ class LeadTaskModel {
     this.safeguardCount = 0,
     this.routineCount = 0,
     this.reportOnly = false,
+    this.unmerged = false,
     this.draft,
     this.digest,
     this.summaryHash = 0,
@@ -2427,6 +2452,10 @@ class LeadTaskModel {
   final int safeguardCount;
   final int routineCount;
   final bool reportOnly;
+
+  /// Finished without its work landing on [baseBranch]; the Done card offers
+  /// to merge it.
+  final bool unmerged;
 
   /// Set only while [state] is [LeadTaskState.draft].
   final LeadTaskDetailModel? draft;
@@ -2545,6 +2574,7 @@ class LeadTaskModel {
       safeguardCount: _int(json['safeguardCount']) ?? 0,
       routineCount: _int(json['routineCount']) ?? 0,
       reportOnly: _bool(json['reportOnly']),
+      unmerged: _bool(json['unmerged']),
       summaryHash: summaryHash,
     );
   }

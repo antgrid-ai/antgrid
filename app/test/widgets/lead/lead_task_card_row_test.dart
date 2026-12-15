@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/git_sync_state.dart';
 import 'package:antgrid/models/lead_state.dart';
@@ -80,7 +83,10 @@ LeadTaskDetailModel _detail() =>
     LeadTaskDetailModel.fromJson(Map<String, dynamic>.from(leadDetailJson()))!;
 
 /// A finished task with a merge goal and two areas.
-LeadStateModel _doneState({Map<String, Object?>? integration}) =>
+LeadStateModel _doneState({
+  Map<String, Object?>? integration,
+  bool unmerged = false,
+}) =>
     leadStateFixture(
   tasks: [
     leadTaskJson(
@@ -95,6 +101,7 @@ LeadStateModel _doneState({Map<String, Object?>? integration}) =>
         leadGoalJson('g2', state: 'done', proofKind: 'merge'),
       ],
       finishedAt: leadAt(11, 2),
+      unmerged: unmerged,
       integration:
           integration ??
           const {
@@ -110,6 +117,7 @@ Widget _done(
   LeadStateModel s, {
   void Function(String)? onOpen,
   Future<void> Function(String)? onClose,
+  Future<void> Function(String)? onMerge,
 }) => SizedBox(
   width: 600,
   child: LeadDoneCard(
@@ -117,6 +125,7 @@ Widget _done(
     state: s,
     onOpenTask: onOpen ?? (_) {},
     onClose: onClose ?? (_) async {},
+    onMerge: onMerge,
   ),
 );
 
@@ -367,6 +376,71 @@ void main() {
       find.text('Cleans up 2 copies. Unmerged work is kept.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('an unmerged done task offers Merge into its base', (
+    tester,
+  ) async {
+    final s = _doneState(
+      unmerged: true,
+      integration: const {'state': 'refused', 'base': 'development'},
+    );
+    final merged = <String>[];
+    await _pump(
+      tester,
+      _done(s, onMerge: (id) async => merged.add(id)),
+      state: s,
+    );
+    final button = find.byWidgetPredicate(
+      (w) => w is CarbonButton && w.label == 'Merge into development',
+    );
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pump();
+    expect(merged, ['tx']);
+  });
+
+  testWidgets('a merged or non-merging done task has no Merge button', (
+    tester,
+  ) async {
+    final s = _doneState();
+    await _pump(tester, _done(s, onMerge: (_) async {}), state: s);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is CarbonButton && (w.label ?? '').startsWith('Merge'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('Merge is disabled while it runs', (tester) async {
+    final s = _doneState(
+      unmerged: true,
+      integration: const {'state': 'refused', 'base': 'development'},
+    );
+    final gate = Completer<void>();
+    var calls = 0;
+    await _pump(
+      tester,
+      _done(
+        s,
+        onMerge: (_) {
+          calls++;
+          return gate.future;
+        },
+      ),
+      state: s,
+    );
+    await tester.tap(find.text('Merge into development'));
+    await tester.pump();
+    expect(find.text(kLeadMerging), findsOneWidget);
+    await tester.tap(find.text(kLeadMerging), warnIfMissed: false);
+    await tester.pump();
+    expect(calls, 1);
+    gate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Merge into development'), findsOneWidget);
   });
 
   testWidgets('Close task passes the task id to onClose', (tester) async {

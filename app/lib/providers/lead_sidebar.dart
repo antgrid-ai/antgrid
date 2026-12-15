@@ -164,7 +164,7 @@ final leadRowsProvider = Provider<List<LeadSidebarRow>>((ref) {
       for (final m in view.members)
         if (leadSupportedOn(support, m.machineId))
           if (summaries[m.entryId] case final s?)
-            if (s.open || s.tasks > 0) (member: m, summary: s),
+            if (s.open || s.tasks > 0 || s.drafts > 0) (member: m, summary: s),
     ];
     for (final h in hits) {
       rows.add(

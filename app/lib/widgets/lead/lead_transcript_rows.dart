@@ -152,6 +152,9 @@ Widget _doneRow(BuildContext context, String sessionId, Object payload) {
             onClose: (id) async {
               await LeadActions.of(context, ref).closeTask(id);
             },
+            onMerge: (id) async {
+              await LeadActions.of(context, ref).mergeDoneTask(id);
+            },
           ),
           if (p.nextReadyId != null)
             _NextUpLine(state: p.state, itemId: p.nextReadyId!),

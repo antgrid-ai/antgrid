@@ -82,6 +82,8 @@ abstract final class LeadActionKind {
   static const setKeepGoing = 'set_keep_going';
   static const nextUpNotNow = 'next_up_not_now';
   static const createPr = 'create_pr';
+  static const setWorkerMode = 'set_worker_mode';
+  static const mergeDoneTask = 'merge_done_task';
 
   static const all = <String>{
     open,
@@ -132,6 +134,8 @@ abstract final class LeadActionKind {
     setKeepGoing,
     nextUpNotNow,
     createPr,
+    setWorkerMode,
+    mergeDoneTask,
   };
 }
 

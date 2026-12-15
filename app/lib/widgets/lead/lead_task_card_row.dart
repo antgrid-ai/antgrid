@@ -381,6 +381,7 @@ class LeadDoneCard extends ConsumerStatefulWidget {
     required this.state,
     required this.onOpenTask,
     required this.onClose,
+    this.onMerge,
   });
 
   final LeadTaskModel task;
@@ -388,12 +389,27 @@ class LeadDoneCard extends ConsumerStatefulWidget {
   final void Function(String taskId) onOpenTask;
   final Future<void> Function(String taskId) onClose;
 
+  /// Lands a task that finished without merging; null hides the button.
+  final Future<void> Function(String taskId)? onMerge;
+
   @override
   ConsumerState<LeadDoneCard> createState() => _LeadDoneCardState();
 }
 
 class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
   bool _closing = false;
+  bool _merging = false;
+
+  Future<void> _merge() async {
+    final onMerge = widget.onMerge;
+    if (_merging || onMerge == null) return;
+    setState(() => _merging = true);
+    try {
+      await onMerge(widget.task.id);
+    } finally {
+      if (mounted) setState(() => _merging = false);
+    }
+  }
 
   Future<void> _close() async {
     if (_closing) return;
@@ -570,6 +586,16 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                     spacing: CarbonSpacing.spacing03,
                     runSpacing: CarbonSpacing.spacing03,
                     children: [
+                      if (task.unmerged && widget.onMerge != null)
+                        CarbonButton(
+                          label: _merging
+                              ? kLeadMerging
+                              : leadMergeInto(base),
+                          kind: CarbonButtonKind.tertiary,
+                          onPressed: _merging || _closing
+                              ? null
+                              : () => unawaited(_merge()),
+                        ),
                       if (canPush)
                         CarbonButton(
                           label:

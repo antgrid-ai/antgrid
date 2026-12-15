@@ -951,6 +951,36 @@ void main() {
     expect(cleared.commands, isEmpty);
     expect(cleared.goals, isNull);
   });
+
+  test('workerMode parses ask, auto and full; absent or unknown is null', () {
+    LeadRunModel? run(Object? mode) => LeadStateModel.fromJson(
+      _frame(
+        extra: {
+          'lead': {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            'workerMode': ?mode,
+          },
+        },
+      ),
+    )!.lead;
+    expect(run('ask')!.workerMode, LeadWorkerMode.ask);
+    expect(run('auto')!.workerMode, LeadWorkerMode.auto);
+    expect(run('full')!.workerMode, LeadWorkerMode.full);
+    expect(run(null)!.workerMode, isNull);
+    expect(run('yolo')!.workerMode, isNull);
+    expect(run('yolo')!.sessionId, 's-lead');
+  });
+
+  test('a task reads unmerged only when the bridge says so', () {
+    expect(LeadTaskModel.fromJson(_task('1'))!.unmerged, isFalse);
+    expect(
+      LeadTaskModel.fromJson(_task('1', extra: {'unmerged': true}))!.unmerged,
+      isTrue,
+    );
+  });
 }
 
 Map<String, dynamic> _now(String text) => {'text': text, 'at': 1, 'by': 'worker'};

@@ -506,6 +506,12 @@ class LeadActions {
     'changeSetId': changeSetId,
   });
 
+  Future<LeadOutcome> setWorkerMode(LeadWorkerMode mode) =>
+      send({'kind': LeadActionKind.setWorkerMode, 'mode': mode.wire});
+
+  Future<LeadOutcome> mergeDoneTask(String taskId) =>
+      send({'kind': LeadActionKind.mergeDoneTask, 'taskId': taskId});
+
   Future<LeadOutcome> createPr(String landingId) =>
       send({'kind': LeadActionKind.createPr, 'landingId': landingId});
 }

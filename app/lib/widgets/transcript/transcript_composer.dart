@@ -1095,6 +1095,7 @@ class _TranscriptComposerState extends ConsumerState<TranscriptComposer> {
                         ? capabilities
                         : o.capabilities(capabilities),
                     usage: usage,
+                    extras: o?.extraSettings(context) ?? const [],
                     onSetConfig: (key, value) => _service()?.setConfig(
                       widget.sessionId,
                       key,

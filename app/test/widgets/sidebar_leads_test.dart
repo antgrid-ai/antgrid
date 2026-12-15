@@ -45,6 +45,7 @@ LeadAdvertSummary _summary({
   LeadRunStatus status = LeadRunStatus.running,
   int tasks = 5,
   int unfinished = 4,
+  int drafts = 0,
   int needsYou = 0,
   bool open = true,
 }) => LeadAdvertSummary(
@@ -52,6 +53,7 @@ LeadAdvertSummary _summary({
   status: status,
   sessionId: 'lead-row',
   tasks: tasks,
+  drafts: drafts,
   unfinished: unfinished,
   needsYou: needsYou,
 );
@@ -186,17 +188,58 @@ void main() {
   testWidgets('the lead row expands to its tasks in order', (tester) async {
     await pump(tester);
     expect(find.text('First task'), findsNothing);
-    await tester.tap(find.text('antgrid'));
+    await tester.tap(find.text('5 tasks'));
     await tester.pumpAndSettle();
     expect(find.text('First task'), findsOneWidget);
     expect(top(tester, 'First task'), greaterThan(top(tester, 'antgrid')));
     expect(top(tester, 'First task'), lessThan(top(tester, 'Second task')));
   });
 
-  testWidgets('expanding a lead row warms its project', (tester) async {
+  testWidgets('tapping the lead name opens the chat and does not expand', (
+    tester,
+  ) async {
     await pump(tester);
     expect(warmed, 0);
     await tester.tap(find.text('antgrid'));
+    await tester.pumpAndSettle();
+    // openLeadChat warms the project; the row stays folded.
+    expect(warmed, 1);
+    expect(find.text('First task'), findsNothing);
+  });
+
+  testWidgets('tapping the chevron expands without opening the chat', (
+    tester,
+  ) async {
+    await pump(tester);
+    final chevron = find.byWidgetPredicate(
+      (w) => w is CarbonIcon && w.icon == CarbonIcons.chevronDown,
+    );
+    expect(chevron, findsOneWidget);
+    await tester.tap(chevron);
+    await tester.pumpAndSettle();
+    expect(find.text('First task'), findsOneWidget);
+  });
+
+  testWidgets('drafts join the count', (tester) async {
+    await pump(tester, summary: _summary(tasks: 2, drafts: 1));
+    expect(find.text('2 tasks · 1 draft'), findsOneWidget);
+  });
+
+  testWidgets('a lead with only a draft reads as a draft, not Done', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      summary: _summary(tasks: 0, unfinished: 0, drafts: 1),
+    );
+    expect(find.text('1 draft'), findsOneWidget);
+    expect(find.textContaining('Done'), findsNothing);
+  });
+
+  testWidgets('expanding a lead row warms its project', (tester) async {
+    await pump(tester);
+    expect(warmed, 0);
+    await tester.tap(find.text('5 tasks'));
     await tester.pumpAndSettle();
     expect(warmed, 1);
   });
@@ -238,7 +281,7 @@ void main() {
   testWidgets("a task row's spoken name includes its state", (tester) async {
     final handle = tester.ensureSemantics();
     await pump(tester, summary: _summary());
-    await tester.tap(find.text('antgrid'));
+    await tester.tap(find.text('5 tasks'));
     await tester.pumpAndSettle();
     expect(
       find.bySemanticsLabel(
