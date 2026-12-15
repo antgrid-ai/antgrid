@@ -88,6 +88,15 @@ describe("sessionAttention", () => {
     expect(pc.sessionAttention.s1.message).toBe("Run rm -rf build");
   });
 
+  test("a permission request's detail joins its title, flattened to one line", async () => {
+    const { pc, publish } = await startCore();
+    publish({
+      type: "agent:permission-request", sessionId: "s1", permissionId: "p1",
+      title: "Run command?", detail: "cd site\nrm -rf build", options: [],
+    });
+    expect(pc.sessionAttention.s1.message).toBe("Run command?: cd site rm -rf build");
+  });
+
   test("the entry goes away when the session returns to working or done", async () => {
     const { pc, publish, notify } = await startCore();
     notify("permission_request", "Allow?");

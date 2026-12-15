@@ -32,6 +32,7 @@ import 'machine_directory.dart' show machineDirectoryProvider, scopeCandidates;
 import 'projects.dart';
 import 'recent_agents.dart';
 import 'new_session_attachments.dart';
+import 'new_session_model_pick.dart';
 import 'sessions.dart';
 import 'supervisor_status.dart';
 import 'ui_attention_providers.dart';
@@ -1103,6 +1104,7 @@ void resetNewSessionForm(ProviderContainer ref) {
   ref.read(newSessionIsolatedProvider.notifier).set(false);
   ref.read(newSessionAttachmentsProvider.notifier).clear();
   ref.read(newSessionCopyProgressProvider.notifier).clear();
+  ref.read(newSessionModelDraftProvider.notifier).set(null);
 }
 
 /// Leave the New Session page while preserving its draft, then record the

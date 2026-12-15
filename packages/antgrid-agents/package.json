@@ -35,6 +35,7 @@
     "./structured/permission-command": "./src/structured/permission-command.ts",
     "./structured/set-config": "./src/structured/set-config.ts",
     "./structured/tool-card": "./src/structured/tool-card.ts",
+    "./structured/tool-display": "./src/structured/tool-display.ts",
     "./known-agents": "./src/known-agents.ts",
     "./initial-prompt": "./src/initial-prompt.ts",
     "./agent-approval-policy": "./src/agent-approval-policy.ts",

@@ -548,6 +548,31 @@ describe("ChatSession capabilities and config", () => {
     expect((sent.findLast((m) => m.type === "agent:capabilities") as any).currentModeId).toBe("safe");
   });
 
+  it("whenConfigApplied holds while a pick is queued or in flight, and not otherwise", async () => {
+    const { s } = make();
+    await s.start();
+    let settled = false;
+    await s.whenConfigApplied();
+
+    s.setConfig("model", "m1");
+    const waiting = s.whenConfigApplied().then(() => { settled = true; });
+    await flush();
+    expect(settled).toBe(false);
+    s.seedCatalog();
+    await waiting;
+    expect(settled).toBe(true);
+
+    let resolvePick!: () => void;
+    s.guard(new Promise<void>((r) => { resolvePick = r; }), "model", "m1", () => {});
+    settled = false;
+    const inFlight = s.whenConfigApplied().then(() => { settled = true; });
+    await flush();
+    expect(settled).toBe(false);
+    resolvePick();
+    await inFlight;
+    expect(settled).toBe(true);
+  });
+
   it("contains a rejected pick whose rollback re-emit also fails", async () => {
     const sent: AbMessage[] = [];
     let fail = false;

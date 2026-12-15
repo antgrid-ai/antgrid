@@ -1,5 +1,5 @@
 import type { CanUseTool, OnElicitation } from "@anthropic-ai/claude-agent-sdk";
-import { planElicitation, McpElicitationContentSchema } from "../../structured/mcp-elicitation";
+import { confirmOptions, confirmReply, planElicitation, McpElicitationContentSchema } from "../../structured/mcp-elicitation";
 import { type AbMessage } from "../../protocol";
 import type { ClaudeQueryLike, PromptStreamController } from "./spawn";
 import type { ConfigPick } from "../../structured/set-config";
@@ -9,7 +9,7 @@ import {
   type SelectionSnapshot,
 } from "../../structured/chat-session";
 import {
-  mapAssistantContent, mapToolKind, mapUsage, addUsage, mapResultError, mapFailureError,
+  claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage, addUsage, mapResultError, mapFailureError,
   type ClaudeUsageTotals, type ClaudeRateLimit,
 } from "./mapping";
 import { LEAD_MCP_SERVER, LEAD_READ_TOOLS, leadViolation } from "../lead-profile";
@@ -320,7 +320,7 @@ export class ClaudeDriver extends ChatSession {
       const disk = await this.readTranscript(this.cwd, resumeId);
       if (!disk.length) return;
       this.replayedResume = true;
-      this.emitTranscriptReplay(claudeResumeReplay(this.sessionId, disk));
+      this.emitTranscriptReplay(claudeResumeReplay(this.sessionId, disk, this.cwd));
     } catch (err) {
       log.warn("claude resume-replay failed for session %s (%s): %s", this.sessionId, resumeId, err);
     }
@@ -874,8 +874,10 @@ export class ClaudeDriver extends ChatSession {
       }, uuid: c?.uuid });
     }
     for (const t of toolUses) {
+      const display = claudeToolDisplay(t.name, t.input, this.cwd);
       this.emitItem(`tool:${t.id}`, {
         kind: "tool_call", status: "running", toolKind: mapToolKind(t.name), title: t.name, rawInput: t.input,
+        ...(display ? { display } : {}),
       }, { turnId });
     }
   }
@@ -988,7 +990,7 @@ export class ClaudeDriver extends ChatSession {
     if (this.cwd && this.agentSessionId) {
       try {
         const disk = await this.readTranscript(this.cwd, this.agentSessionId);
-        if (disk.length) return claudeResumeReplay(this.sessionId, disk);
+        if (disk.length) return claudeResumeReplay(this.sessionId, disk, this.cwd);
       } catch (err) {
         log.warn("claude transcript read failed for session %s (%s); falling back to in-memory: %s",
           this.sessionId, this.agentSessionId, err);
@@ -997,7 +999,7 @@ export class ClaudeDriver extends ChatSession {
     // Fallback: id/cwd not known yet, or nothing on disk — replay whatever this
     // instance has seen live.
     if (this.history.length === 0) return [];
-    return claudeResumeReplay(this.sessionId, this.history);
+    return claudeResumeReplay(this.sessionId, this.history, this.cwd);
   }
 
   private readonly elicitMcp: OnElicitation = async (request, { signal }) => {
@@ -1006,8 +1008,16 @@ export class ClaudeDriver extends ChatSession {
     const group = this.promptGroup();
     const abort = () => group.retract();
     signal.addEventListener("abort", abort, { once: true });
-    const questions = plan.mode === "form" ? plan.questions : [plan.question];
     try {
+      if (plan.mode === "confirm") {
+        return confirmReply(await new Promise<string | null>((resolve) => {
+          this.askPermission({
+            title: `${request.serverName}: ${plan.message || "Allow this request?"}`,
+            options: confirmOptions(plan.persist),
+          }, resolve, group);
+        }));
+      }
+      const questions = plan.mode === "form" ? plan.questions : [plan.question];
       const answers = await Promise.all(questions.map((question) => new Promise<string | null>((resolve) => {
         this.askQuestion({
           kind: question.kind,

@@ -24,6 +24,7 @@ import 'transcript/background_tasks_strip.dart';
 import 'transcript/pending_prompt_panel.dart';
 import 'transcript/rows/compaction_divider.dart';
 import 'transcript/rows/error_banner.dart';
+import 'transcript/rows/explore_group_row.dart';
 import 'transcript/rows/message_row.dart';
 import 'transcript/rows/plan_checklist.dart';
 import 'transcript/rows/prompt_marker_row.dart';
@@ -37,6 +38,7 @@ import 'transcript/rows/working_row.dart';
 import 'transcript/selection/transcript_clipboard.dart';
 import 'transcript/selection/transcript_selection_scope.dart';
 import 'transcript/selection/transcript_selection_menu.dart';
+import 'transcript/transcript_carbon_kit.dart';
 import 'transcript/transcript_composer.dart';
 import 'transcript/transcript_row_memo.dart';
 import 'transcript/transcript_rows.dart';
@@ -128,6 +130,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   final _expandedTurnIds = <String>{};
   final _expandedItemIds = <String>{};
   final _expandedReasoningIds = <String>{};
+  final _expandedGroupIds = <String>{};
   final _dismissedErrorTurnIds = <String>{};
 
   /// Latest version whose update chip the user dismissed for this view. A newer
@@ -193,7 +196,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   // Rows are a pure function of (state, expansion/dismiss sets). This gate
   // skips re-deriving on rebuilds that changed neither (scroll-follow flips,
   // the update banner).
-  // `_ephemeralVersion` bumps on every mutation of the four sets above (all
+  // `_ephemeralVersion` bumps on every mutation of the five sets above (all
   // routed through _toggle / the dismiss handler), so a stale list can't
   // outlive a set change, and a new state object from the stream also misses.
   // A miss goes through TranscriptRowCache: it hands back the previous rows of
@@ -552,6 +555,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         _cachedRows = _rowCache.derive(
           state,
           expandedTurnIds: _expandedTurnIds,
+          expandedGroupIds: _expandedGroupIds,
           dismissedErrorTurnIds: _dismissedErrorTurnIds,
         );
         _cachedState = state;
@@ -920,6 +924,17 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         },
       );
 
+  // Lines a group's children up under the header's title, past its chevron.
+  Widget _nestedInset(bool nested, Widget child) => nested
+      ? Padding(
+          padding: const EdgeInsetsDirectional.only(
+            start:
+                TranscriptDisclosureRow.iconSlot + CarbonSpacing.spacing03,
+          ),
+          child: child,
+        )
+      : child;
+
   Widget _buildRow(
     BuildContext context,
     TranscriptRow row,
@@ -939,23 +954,35 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
             )
           : null,
     ),
-    ReasoningRowData r => ReasoningBlock(
-      data: r,
-      rowIndex: rowIndex,
-      expanded: _expandedReasoningIds.contains(r.item.itemId),
-      onToggle: () => _toggleWithScrollStability(
-        () => _toggle(_expandedReasoningIds, r.item.itemId),
+    ReasoningRowData r => _nestedInset(
+      r.nested,
+      ReasoningBlock(
+        data: r,
+        rowIndex: rowIndex,
+        expanded: _expandedReasoningIds.contains(r.item.itemId),
+        onToggle: () => _toggleWithScrollStability(
+          () => _toggle(_expandedReasoningIds, r.item.itemId),
+        ),
       ),
     ),
-    ToolCallRowData r => ToolCallCard(
-      data: r,
-      rowIndex: rowIndex,
-      expanded: _expandedItemIds.contains(r.item.itemId),
-      isBackground: backgroundItemIds.contains(r.item.itemId),
-      onToggle: () => _toggleWithScrollStability(
-        () => _toggle(_expandedItemIds, r.item.itemId),
+    ToolCallRowData r => _nestedInset(
+      r.nested,
+      ToolCallCard(
+        data: r,
+        rowIndex: rowIndex,
+        expanded: _expandedItemIds.contains(r.item.itemId),
+        isBackground: backgroundItemIds.contains(r.item.itemId),
+        onToggle: () => _toggleWithScrollStability(
+          () => _toggle(_expandedItemIds, r.item.itemId),
+        ),
+        onOpenPath: _openToolPath,
       ),
-      onOpenPath: _openToolPath,
+    ),
+    ExploreGroupRowData r => ExploreGroupRow(
+      data: r,
+      onToggle: () => _toggleWithScrollStability(
+        () => _toggle(_expandedGroupIds, r.groupKey),
+      ),
     ),
     PlanRowData r => PlanChecklist(data: r, rowIndex: rowIndex),
     SubtaskRowData r => SubtaskRow(data: r),

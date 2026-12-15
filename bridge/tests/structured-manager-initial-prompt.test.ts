@@ -68,6 +68,27 @@ describe("startChat initialPrompt", () => {
     expect(driver.prompts).toEqual(["hello agent"]);
   });
 
+  // A model picked before start is queued until the agent reports its catalog;
+  // a prompt sent sooner would run the opening turn on the default model.
+  it("holds the initial prompt until replayed config is applied", async () => {
+    const events: string[] = [];
+    let applied!: () => void;
+    const driver = makeFakeDriver({
+      setConfig: (key, value) => { events.push(`config:${key}=${String(value)}`); },
+      prompt: async (text) => { events.push(`prompt:${text}`); },
+      whenConfigApplied: () => new Promise<void>((r) => { applied = r; }),
+    });
+    const mgr = makeManager(driver, []);
+    const started = mgr.startChat({
+      sessionId: "s1", tool: "codex", config: { model: "m1" }, initialPrompt: "hello",
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(events).toEqual(["config:model=m1"]);
+    applied();
+    await started;
+    expect(events).toEqual(["config:model=m1", "prompt:hello"]);
+  });
+
   it("a genuine restart after stop can deliver a fresh initial prompt again", async () => {
     // The guard is per session LIFETIME: tearing the session down clears it so a
     // later relaunch with its own prompt is not mistaken for a replay.

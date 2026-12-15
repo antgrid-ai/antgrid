@@ -115,7 +115,8 @@ type AgentPermissionRequestMessage = Extract<AbMessage, { type: "agent:permissio
 export function permissionInfoFrom(msg: AgentPermissionRequestMessage): WorkerPermissionInfo {
   return {
     permissionId: msg.permissionId,
-    title: msg.title,
+    // A long command travels as the detail; it is what the user needs to see.
+    title: msg.detail ?? msg.title,
     ...(msg.command !== undefined ? { command: msg.command } : {}),
     ...(msg.commandExact !== undefined ? { commandExact: msg.commandExact } : {}),
     ...(msg.cwd !== undefined ? { cwd: msg.cwd } : {}),

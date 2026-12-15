@@ -139,6 +139,7 @@ class QuietNavigationDelegate extends PlatformNavigationDelegate {
   PageEventCallback? onPageStarted;
   PageEventCallback? onPageFinished;
   UrlChangeCallback? onUrlChange;
+  WebResourceErrorCallback? onWebResourceError;
 
   @override
   Future<void> setOnNavigationRequest(
@@ -162,7 +163,7 @@ class QuietNavigationDelegate extends PlatformNavigationDelegate {
   @override
   Future<void> setOnWebResourceError(
     WebResourceErrorCallback onWebResourceError,
-  ) async {}
+  ) async => this.onWebResourceError = onWebResourceError;
 
   @override
   Future<void> setOnUrlChange(UrlChangeCallback onUrlChange) async =>

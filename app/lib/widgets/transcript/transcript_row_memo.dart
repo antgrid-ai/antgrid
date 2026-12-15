@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../../models/agent_event.dart';
 import 'transcript_rows.dart';
 
 /// Whether two rows would build identical widgets, so a widget built for [a]
@@ -20,8 +21,16 @@ bool sameRowInputs(TranscriptRow a, TranscriptRow b) {
           a.timestamp == b.timestamp &&
           identical(a.usage, b.usage),
     (ReasoningRowData a, ReasoningRowData b) =>
-      identical(a.item, b.item) && a.isStreaming == b.isStreaming,
-    (ToolCallRowData a, ToolCallRowData b) => identical(a.item, b.item),
+      identical(a.item, b.item) &&
+          a.isStreaming == b.isStreaming &&
+          a.nested == b.nested,
+    (ToolCallRowData a, ToolCallRowData b) =>
+      identical(a.item, b.item) && a.nested == b.nested,
+    (ExploreGroupRowData a, ExploreGroupRowData b) =>
+      a.live == b.live &&
+          a.expanded == b.expanded &&
+          a.items.length == b.items.length &&
+          _sameItems(a.items, b.items),
     (PlanRowData a, PlanRowData b) => identical(a.item, b.item),
     (SubtaskRowData a, SubtaskRowData b) => identical(a.item, b.item),
     (CompactionRowData a, CompactionRowData b) => identical(a.item, b.item),
@@ -48,6 +57,13 @@ bool sameRowInputs(TranscriptRow a, TranscriptRow b) {
       a.kind == b.kind && a.key == b.key && a.payload == b.payload,
     _ => false,
   };
+}
+
+bool _sameItems(List<AgentItem> a, List<AgentItem> b) {
+  for (var i = 0; i < a.length; i++) {
+    if (!identical(a[i], b[i])) return false;
+  }
+  return true;
 }
 
 class _Entry {

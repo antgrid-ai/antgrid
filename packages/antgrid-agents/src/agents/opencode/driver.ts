@@ -55,6 +55,6 @@ export function createDriver(ctx: DriverCtx, spawn = spawnOpencode): StructuredD
   return new OpencodeDriver({
     onAgentSession: ctx.onAgentSession,
     sessionId: ctx.sessionId, client: lazy, sendMessage: ctx.send,
-    onLifecycle: ctx.onLifecycle,
+    onLifecycle: ctx.onLifecycle, cwd: ctx.projectPath,
   });
 }

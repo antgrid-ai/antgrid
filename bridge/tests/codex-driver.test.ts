@@ -31,6 +31,7 @@ function makeFakeEndpoint(opts?: { onRequest?: (method: string, params: any) => 
     ] },
     "permissionProfile/list": { data: [
       { id: ":workspace", allowed: true },
+      { id: ":danger-full-access", allowed: true },
       { id: "locked", description: "not allowed", allowed: false },
     ] },
     "skills/list": { data: [
@@ -317,6 +318,17 @@ describe("CodexDriver", () => {
     driver.resolvePermission(permissionId, "ok");
     const reply = await replyPromise;
     expect(reply).toEqual({ decision: "accept" });
+  });
+
+  it("command approval keeps the title short and carries the command verbatim as detail", async () => {
+    const { fire, reqHandlers, sent } = await startedDriver();
+    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    const command = "/bin/zsh -lc \"cd site\ncat > index.html <<'EOF'\n<!doctype html>\n<html></html>\nEOF\"";
+    void reqHandlers.get("item/commandExecution/requestApproval")!({ itemId: "i1", command });
+    const perm = sent.find((m) => m.type === "agent:permission-request");
+    if (perm?.type !== "agent:permission-request") throw new Error("no permission request");
+    expect(perm.title).toBe("Run command?");
+    expect(perm.detail).toBe(command);
   });
 
   it("command approval offers allow-for-session and maps it to acceptForSession", async () => {
@@ -706,6 +718,44 @@ describe("CodexDriver", () => {
     expect(await replyPromise).toEqual({ action: "accept", content: { confirmed: true } });
   });
 
+  // The shape codex 0.177 sends for its own MCP tool-call approval (captured
+  // live); the browser plugin's origin approvals arrive the same way.
+  const toolApproval = {
+    threadId: "th1", turnId: "tn1", serverName: "node_repl", mode: "form",
+    message: 'Allow the node_repl MCP server to run tool "js"?',
+    requestedSchema: { type: "object", properties: {} },
+    _meta: { codex_approval_kind: "mcp_tool_call", persist: ["session", "always"], tool_name: "js" },
+  };
+
+  it("an MCP tool approval is a permission prompt whose scope rides back in _meta.persist", async () => {
+    const { fire, reqHandlers, sent, driver } = await startedDriver();
+    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    const handler = reqHandlers.get("mcpServer/elicitation/request")!;
+    const answer = async (optionId: string) => {
+      const reply = handler(toolApproval);
+      const perm = sent.filter((m) => m.type === "agent:permission-request").at(-1);
+      if (perm?.type !== "agent:permission-request") throw new Error("no permission-request");
+      expect(perm.title).toBe(toolApproval.message);
+      expect(perm.options.map((o) => o.optionId)).toEqual(["ok", "session", "always", "no"]);
+      driver.resolvePermission(perm.permissionId, optionId);
+      return reply;
+    };
+    expect(await answer("ok")).toEqual({ action: "accept", content: {} });
+    expect(await answer("session")).toEqual({ action: "accept", content: {}, _meta: { persist: "session" } });
+    expect(await answer("always")).toEqual({ action: "accept", content: {}, _meta: { persist: "always" } });
+    expect(await answer("no")).toEqual({ action: "decline" });
+    expect(sent.some((m) => m.type === "agent:question")).toBe(false);
+  });
+
+  it("an approval without persist scopes offers only Allow and Deny", async () => {
+    const { fire, reqHandlers, sent } = await startedDriver();
+    fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    void reqHandlers.get("mcpServer/elicitation/request")!({ ...toolApproval, _meta: {} });
+    const perm = sent.find((m) => m.type === "agent:permission-request");
+    if (perm?.type !== "agent:permission-request") throw new Error("no permission-request");
+    expect(perm.options.map((o) => o.optionId)).toEqual(["ok", "no"]);
+  });
+
   it("elicitation url mode accepts on done and declines on decline", async () => {
     const { fire, reqHandlers, sent, driver } = await startedDriver();
     fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
@@ -816,7 +866,11 @@ describe("capabilities discovery", () => {
     expect(caps.models).toEqual([
       { id: "gpt-5.2", name: "GPT-5.2", efforts: ["low", "high"], defaultEffort: "medium" },
     ]); // hidden model filtered
-    expect(caps.modes).toEqual([{ id: ":workspace", name: ":workspace" }]); // allowed:false filtered
+    // allowed:false filtered; full access gets a display name, its id unchanged.
+    expect(caps.modes).toEqual([
+      { id: ":workspace", name: ":workspace" },
+      { id: ":danger-full-access", name: "Full access" },
+    ]);
     expect(caps.commands.map((c: any) => c.id)).toEqual(["skill:code-review", "builtin:compact", "builtin:review"]);
   });
 

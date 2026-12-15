@@ -45,6 +45,14 @@ export const AgentItemSchema = z.object({
   rawOutput: z.unknown().optional(),
   content: z.array(ToolContentSchema).optional(),
   error: AgentErrorSchema.optional(),
+  // Open string: a newer bridge may name an action this build does not know.
+  display: z.object({
+    action: z.string(),
+    target: z.string().optional(),
+    scope: z.string().optional(),
+    summary: z.string().optional(),
+    more: z.number().int().positive().optional(),
+  }).optional(),
   // plan
   entries: z.array(z.object({ text: z.string(), status: z.string() })).optional(),
   // subtask
@@ -206,6 +214,9 @@ export const AgentPermissionRequestMessage = z.object({
   command: z.string().max(PERMISSION_COMMAND_MAX).optional(),
   commandExact: z.boolean().optional(),
   cwd: z.string().max(PERMISSION_CWD_MAX).optional(),
+  // The exact thing being approved (a shell command), verbatim and unbounded,
+  // so `title` can stay a short summary. Rendered as code, never abridged.
+  detail: z.string().optional(),
   options: z.array(z.object({
     optionId: z.string(),
     label: z.string(),

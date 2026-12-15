@@ -102,9 +102,11 @@ describe("mapThreadItem", () => {
   it("maps webSearch, imageView and imageGeneration to tool_call items", () => {
     expect(mapThreadItem({ type: "webSearch", id: "w1", query: "bun test" })).toEqual({
       itemId: "w1", kind: "tool_call", toolKind: "search", title: "bun test",
+      display: { action: "web", target: "bun test" },
     });
     expect(mapThreadItem({ type: "imageView", id: "v1", path: "/tmp/x.png" })).toEqual({
       itemId: "v1", kind: "tool_call", toolKind: "read", title: "/tmp/x.png",
+      display: { action: "view", target: "/tmp/x.png" },
     });
     expect(mapThreadItem({ type: "imageGeneration", id: "g1", status: "completed", revisedPrompt: "a cat" })).toEqual({
       itemId: "g1", kind: "tool_call", toolKind: "image", status: "completed", title: "a cat",
@@ -190,5 +192,145 @@ describe("mapTurnStatusToStopReason", () => {
     expect(mapTurnStatusToStopReason("completed")).toBe("end_turn");
     expect(mapTurnStatusToStopReason("interrupted")).toBe("cancelled");
     expect(mapTurnStatusToStopReason("failed")).toBe("error");
+  });
+});
+
+describe("mapThreadItem display", () => {
+  const exec = (over: Record<string, unknown>) => mapThreadItem(
+    { type: "commandExecution", id: "c1", status: "completed", cwd: "/proj", ...over },
+    { cwd: "/proj" },
+  )?.display;
+
+  it("maps a single read action", () => {
+    expect(exec({
+      command: "/bin/zsh -lc \"cat /proj/src/a.ts\"",
+      commandActions: [{ type: "read", command: "cat /proj/src/a.ts", name: "a.ts", path: "/proj/src/a.ts" }],
+    })).toEqual({ action: "read", target: "src/a.ts" });
+  });
+
+  it("maps listFiles, defaulting the path to the project", () => {
+    expect(exec({ command: "ls", commandActions: [{ type: "listFiles", command: "ls", path: null }] }))
+      .toEqual({ action: "list", target: "." });
+    expect(exec({ command: "ls src", commandActions: [{ type: "listFiles", command: "ls src", path: "/proj/src" }] }))
+      .toEqual({ action: "list", target: "src" });
+  });
+
+  it("maps search with and without a query", () => {
+    expect(exec({
+      command: "rg foo src",
+      commandActions: [{ type: "search", command: "rg foo src", query: "foo", path: "/proj/src" }],
+    })).toEqual({ action: "search", target: "foo", scope: "src" });
+    expect(exec({
+      command: "rg --files",
+      commandActions: [{ type: "search", command: "rg --files", query: null, path: null }],
+    })).toEqual({ action: "list", target: "." });
+  });
+
+  it("falls back to the classifier when codex says unknown", () => {
+    expect(exec({
+      command: "cat a.ts",
+      commandActions: [{ type: "unknown", command: "cat a.ts" }],
+    })).toEqual({ action: "read", target: "a.ts" });
+    expect(exec({
+      command: "bun test",
+      commandActions: [{ type: "unknown", command: "bun test" }],
+    })).toEqual({ action: "run", target: "bun test" });
+  });
+
+  it("uses the classifier when commandActions is absent", () => {
+    expect(exec({ command: "/bin/zsh -lc \"cat src/a.ts\"" })).toEqual({ action: "read", target: "src/a.ts" });
+  });
+
+  it("appends a count when codex split the command into several actions", () => {
+    expect(exec({
+      command: "cat a.ts && cat b.ts",
+      commandActions: [
+        { type: "read", command: "cat a.ts", name: "a.ts", path: "/proj/a.ts" },
+        { type: "read", command: "cat b.ts", name: "b.ts", path: "/proj/b.ts" },
+      ],
+    })).toEqual({ action: "read", target: "a.ts", more: 1 });
+  });
+
+  it("does not trust a known action whose script redirects", () => {
+    expect(exec({
+      command: "cat a > b",
+      commandActions: [{ type: "read", command: "cat a > b", name: "a", path: "a" }],
+    })).toEqual({ action: "run", target: "cat a > b" });
+    expect(exec({
+      command: "cat \"$(rm x)\"",
+      commandActions: [{ type: "read", command: "cat \"$(rm x)\"", name: "x", path: "x" }],
+    })).toEqual({ action: "run", target: "cat \"$(rm x)\"" });
+  });
+
+  it("does not trust codex's summary of a pipeline that writes or executes", () => {
+    const cases: [string, any][] = [
+      ["rg -l foo | xargs rm", { type: "search", command: "rg -l foo", query: "foo", path: null }],
+      ["find . -name '*.tmp' -delete", { type: "search", command: "find .", query: null, path: null }],
+      ["cat a | tee b", { type: "read", command: "cat a", name: "a", path: "a" }],
+      ["cat a | awk '{system(\"rm x\")}'", { type: "read", command: "cat a", name: "a", path: "a" }],
+    ];
+    for (const [command, act] of cases) {
+      expect(exec({ command: `/bin/zsh -lc "${command.replace(/"/g, '\\"')}"`, commandActions: [act] })?.action)
+        .toBe("run");
+    }
+  });
+
+  it("reads a PowerShell script on a drive-letter cwd as Windows", () => {
+    expect(mapThreadItem({
+      type: "commandExecution", id: "c2", cwd: "C:\\Repo",
+      command: "type a.ts", commandActions: [{ type: "unknown", command: "type a.ts" }],
+    })?.display).toEqual({ action: "read", target: "a.ts" });
+    expect(mapThreadItem({
+      type: "commandExecution", id: "c3", cwd: "/repo", command: "type a.ts",
+    })?.display).toEqual({ action: "run", target: "type a.ts" });
+    expect(exec({
+      command: "powershell.exe -NoProfile -Command 'Get-Content a.ts'",
+      commandActions: [{ type: "unknown", command: "Get-Content a.ts" }],
+    })).toEqual({ action: "read", target: "a.ts" });
+  });
+
+  it("summarises a heredoc command as a run of its first line", () => {
+    const command = "/bin/zsh -lc \"cd site\ncat > index.html <<'EOF'\n<html></html>\nEOF\"";
+    expect(exec({ command })).toEqual({ action: "run", target: "cd site …" });
+  });
+
+  it("leaves title and rawInput alone", () => {
+    const item = mapThreadItem({ type: "commandExecution", id: "c4", command: "cat a.ts", cwd: "/proj" });
+    expect(item?.title).toBe("cat a.ts");
+    expect(item?.rawInput).toEqual({ command: "cat a.ts", cwd: "/proj" });
+  });
+
+  it("maps fileChange by kind", () => {
+    const fc = (changes: any[]) => mapThreadItem({ type: "fileChange", id: "f", changes }, { cwd: "/proj" })?.display;
+    expect(fc([{ path: "/proj/a.ts", kind: { type: "add" }, diff: "" }])).toEqual({ action: "create", target: "a.ts" });
+    expect(fc([{ path: "/proj/a.ts", kind: { type: "delete" }, diff: "" }])).toEqual({ action: "delete", target: "a.ts" });
+    expect(fc([{ path: "/proj/a.ts", kind: { type: "update", move_path: null }, diff: "" }]))
+      .toEqual({ action: "edit", target: "a.ts" });
+    expect(fc([{ path: "/proj/a.ts", kind: { type: "update", move_path: "/proj/b.ts" }, diff: "" }]))
+      .toEqual({ action: "move", target: "a.ts", scope: "b.ts" });
+    expect(fc([
+      { path: "/proj/a.ts", kind: { type: "add" }, diff: "" },
+      { path: "/proj/b.ts", kind: { type: "add" }, diff: "" },
+      { path: "/proj/c.ts", kind: { type: "add" }, diff: "" },
+    ])).toEqual({ action: "create", target: "a.ts", more: 2 });
+    expect(fc([
+      { path: "/proj/a.ts", kind: { type: "add" }, diff: "" },
+      { path: "/proj/b.ts", kind: { type: "delete" }, diff: "" },
+    ])).toEqual({ action: "edit", target: "a.ts", more: 1 });
+    expect(fc([])).toBeUndefined();
+  });
+
+  it("maps mcpToolCall", () => {
+    expect(mapThreadItem({ type: "mcpToolCall", id: "m", server: "s", tool: "t" })?.display)
+      .toEqual({ action: "call", target: "s/t" });
+  });
+
+  it("maps webSearch page actions to a fetch in either casing", () => {
+    const ws = (action: any, query?: string) => mapThreadItem({ type: "webSearch", id: "w", query, action })?.display;
+    expect(ws({ type: "openPage", url: "https://x.test" })).toEqual({ action: "fetch", target: "https://x.test" });
+    expect(ws({ type: "open_page", url: "https://x.test" })).toEqual({ action: "fetch", target: "https://x.test" });
+    expect(ws({ type: "findInPage", url: "https://y.test", pattern: "p" })).toEqual({ action: "fetch", target: "https://y.test" });
+    expect(ws({ type: "search", queries: ["first", "second"] })).toEqual({ action: "web", target: "first" });
+    expect(ws({ type: "other" })).toBeUndefined();
   });
 });

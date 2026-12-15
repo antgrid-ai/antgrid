@@ -972,6 +972,8 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
           tab.currentUrl ?? 'http://localhost:${tab.localPort}';
       final tabState = _tabStates.putIfAbsent(tab.port, _TabWebViewState.new);
       final linkTarget = previewService?.takeNavRequest(tab.port);
+      final listenerRevived =
+          previewService?.takeListenerRevived(tab.port) ?? false;
       // Rebuild only on an actual target change: webview_flutter builds the
       // controller eagerly (unlike inappwebview's onWebViewCreated), so a
       // fresh target means a fresh controller and the ValueKey below swaps
@@ -993,6 +995,12 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
           );
         } else if (linkTarget != null && tabState.pendingLoadUrl != null) {
           _queuePendingLoad(tab.port, tabState, linkTarget);
+        } else if (listenerRevived &&
+            controller != null &&
+            (tabState.unreachable || tabState.failedSincePageStart)) {
+          // The page failed against the listener the OS took; a page that
+          // loaded fine is left alone.
+          _webViewDetached('reload after listener re-bound', controller.reload);
         }
         continue;
       }
@@ -2090,8 +2098,21 @@ class _PreviewScreenState extends ConsumerState<PreviewScreen> {
                   label: 'Retry',
                   icon: const CarbonIcon(CarbonIcons.renew),
                   kind: CarbonButtonKind.tertiary,
-                  onPressed: () =>
-                      _webViewDetached('retry dead port', controller.reload),
+                  // The dev server may be fine and this device's listener the
+                  // thing that died, so the listener is checked first.
+                  onPressed: () => _webViewDetached('retry dead port', () async {
+                    await focusedCheckoutServiceOrNull(
+                      ref.container,
+                      (s) => s.previewService,
+                    )?.reviveListener(tab.port);
+                    // A listener that moved port rebuilt the tab on a new
+                    // controller, which loads by itself.
+                    if (!mounted ||
+                        !identical(_tabStates[tab.port]?.controller, controller)) {
+                      return;
+                    }
+                    await controller.reload();
+                  }),
                 ),
               ),
             ),

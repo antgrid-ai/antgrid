@@ -31,7 +31,8 @@ describe("codex permission command fields", () => {
     expect(f.command).toBe("bun test");
     expect(f.commandExact).toBe(true);
     expect(f.cwd).toBe("/w");
-    expect(f.title).toBe("bun test");
+    expect(f.title).toBe("Run command?");
+    expect(f.detail).toBe("bun test");
   });
 
   it("codex array command joins with spaces", () => {
@@ -39,7 +40,8 @@ describe("codex permission command fields", () => {
     const f = frame(ask("item/commandExecution/requestApproval", { itemId: "i", command: ["git", "status"] }));
     expect(f.command).toBe("git status");
     expect(f.commandExact).toBe(true);
-    expect(f.title).toBe("git status");
+    expect(f.title).toBe("Run command?");
+    expect(f.detail).toBe("git status");
   });
 
   it("stdin input is not a command", () => {
