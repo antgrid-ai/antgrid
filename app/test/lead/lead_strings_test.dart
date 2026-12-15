@@ -247,4 +247,18 @@ void main() {
     }
     expect(leadMergeInto('development'), 'Merge into development');
   });
+
+  test('worker mode help does not promise publishing asks for every agent', () {
+    for (final m in [LeadWorkerMode.auto, LeadWorkerMode.full]) {
+      final help = leadWorkerModeHelp(m);
+      expect(help, contains('Claude asks before publishing'));
+      expect(help, contains('Codex'));
+      expect(help, isNot(contains('publishing still asks')));
+    }
+  });
+
+  test('merge refusals read as plain sentences', () {
+    expect(leadErrorText('NOTHING_TO_MERGE'), 'This work is already on the base branch.');
+    expect(leadErrorText('LEAD_NOT_OPEN'), kLeadNotRunning);
+  });
 }

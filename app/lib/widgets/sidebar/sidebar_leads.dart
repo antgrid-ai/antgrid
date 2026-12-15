@@ -151,29 +151,34 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
             'open lead failed',
             () => openLeadChat(context, container, entryId: row.entryId),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: finished ? TextStyle(color: muted) : null,
-                ),
-              ),
-              if (row.machineLabel != null) ...[
-                const SizedBox(width: CarbonSpacing.spacing02),
+          // The target fills the row's height, not just the text line, so a
+          // thumb anywhere in the row's height opens the chat.
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: t.isTouch ? t.minTarget : 0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 Flexible(
                   child: Text(
-                    row.machineLabel!,
+                    name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: t.typography.helper.copyWith(color: muted),
+                    style: finished ? TextStyle(color: muted) : null,
                   ),
                 ),
+                if (row.machineLabel != null) ...[
+                  const SizedBox(width: CarbonSpacing.spacing02),
+                  Flexible(
+                    child: Text(
+                      row.machineLabel!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.typography.helper.copyWith(color: muted),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

@@ -532,6 +532,7 @@ test("renderGoalAdded gives the quote and what proves it", () => {
 test("goal_added_by_user says whether the agent was told, and task_started whether an agent still has its copy", () => {
   expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 1 })).toContain("Antgrid gave it to its agent and told it");
   expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 0 })).toContain("send_to_worker and goalIds");
+  expect(LEAD_EVENT.goal_added_by_user({ g: "Docs", t: "Fix", attached: 0, why: "WORKER_BUSY" })).toContain("could not tell its agent (WORKER_BUSY)");
   expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main", agents: 1 })).toContain("send it the next instruction instead of starting another");
   expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main" })).not.toContain("next instruction");
 });

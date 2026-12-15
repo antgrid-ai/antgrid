@@ -806,7 +806,12 @@ export function taskBaseBranch(task: Pick<LeadTask, "integration" | "base">): st
  *  merge button and the Lead's state block both hang on. */
 export function isUnmergedDone(
   task: Pick<LeadTask, "state" | "closedAt" | "research" | "publishes" | "goals" | "integration" | "base">,
+  landings: ReadonlyArray<Pick<LeadLanding, "id" | "state">>,
 ): boolean {
+  // A branch that already has a pull request cannot be merged this way, so a
+  // button offering it would only ever be refused.
+  const landing = task.base?.landingId ? landings.find((l) => l.id === task.base!.landingId) : undefined;
+  if (landing && (landing.state === "publishing" || landing.state === "published")) return false;
   return (
     task.state === "done" &&
     task.closedAt === undefined &&

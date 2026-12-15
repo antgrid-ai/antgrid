@@ -943,7 +943,7 @@ export async function addGoalTool(
 
 type MergeSource =
   | { by: "lead"; title: string; ref?: string; quote: string; userMessageId: string; assumed?: string }
-  | { by: "user" };
+  | { by: "user"; /** Runs once the branches are known and before anything is written. */ gate?: (branches: MergeBranch[]) => void };
 
 type MergeBranch = { workerId: string; branch: string; ahead: number; containsBase: boolean; running: boolean };
 
@@ -1000,8 +1000,16 @@ async function mergeAfterDone(ctx: LeadCtx, taskId: string, src: MergeSource): P
     });
   }
   if (!branches.some((b) => b.ahead > 0)) {
+    // Recorded before refusing so the Done card's Merge button and the Lead's
+    // not-merged flag stop offering a merge that can never do anything.
+    await ctx.mutate((d) => {
+      const t = findTask(d, taskId);
+      if (t.state === "done" && t.integration?.state !== "merged") t.integration = { base, state: "merged" };
+    });
     throw new LeadRefusal("NOTHING_TO_MERGE", `Task "${first.task.title}"'s work is already in ${base}.`);
   }
+
+  if (src.by === "user") src.gate?.(branches);
 
   const goalId = await ctx.mutate((d) => {
     let task: LeadTask;
@@ -1066,7 +1074,14 @@ async function mergeAfterDone(ctx: LeadCtx, taskId: string, src: MergeSource): P
  *  agent; anything else is handed to the Lead as a request. */
 export async function mergeDoneTask(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<Result> {
   requireUser(actor, "merge a task");
-  const r = await mergeAfterDone(ctx, input.taskId, { by: "user" });
+  // Anything but the direct merge below is a request to the Lead, which a
+  // closed Lead cannot take; refuse before the task is reopened for it.
+  const gate = (branches: MergeBranch[]): void => {
+    const held = branches.filter((b) => b.ahead > 0);
+    if (held.length === 1 && held[0]!.containsBase) return;
+    requireLeadOpen(ctx.read());
+  };
+  const r = await mergeAfterDone(ctx, input.taskId, { by: "user", gate });
   const ahead = r.branches.filter((b) => b.ahead > 0);
   const only = ahead.length === 1 ? ahead[0]! : undefined;
   const task = findTask(ctx.read(), input.taskId);
@@ -1090,18 +1105,18 @@ export async function mergeDoneTask(ctx: LeadCtx, actor: Actor, input: { taskId:
 /** Records the user's choice of how much workers may do without asking and moves the running agents to it at once. It wakes nobody. */
 export async function setWorkerMode(ctx: LeadCtx, actor: Actor, input: { mode: LeadWorkerMode }): Promise<Result> {
   requireUser(actor, "change what agents may do");
-  const liveModes = () =>
-    new Map(
-      ctx.read().workers.filter((w) => !w.gone && w.stoppedAt === undefined).map((w) => [w.sessionId, workerModeFor(ctx.read(), w)] as const),
-    );
-  const before = liveModes();
   await ctx.mutate((d) => {
     if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
     d.lead.workerMode = input.mode;
   });
-  // After the commit: the stored choice stands even when an agent cannot be moved.
-  for (const [sessionId, mode] of liveModes()) {
-    if (before.get(sessionId) === mode) continue;
+  // After the commit, from the committed state for every live worker: a
+  // before/after diff taken outside the lock could skip a worker when two
+  // requests overlap. The driver ignores a mode it already has. The stored
+  // choice stands even when an agent cannot be moved.
+  const state = ctx.read();
+  for (const w of state.workers.filter((x) => !x.gone && x.stoppedAt === undefined)) {
+    const sessionId = w.sessionId;
+    const mode = workerModeFor(state, w);
     try {
       ctx.deps.applyWorkerMode?.(sessionId, mode);
     } catch (err) {
@@ -1305,6 +1320,17 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     // Dropping the last open goal leaves nothing to wait for, so the task is done.
     let finished: { ready?: string; replan: boolean } | undefined;
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
+      // Cards and a failed merge attempt belonged to goals that are no longer
+      // wanted; the git-settings card is about the repository, not a goal.
+      resolveNeedsYou(
+        d,
+        at,
+        (n) =>
+          n.taskId === task.id &&
+          ((n.kind === "base_blocked" && n.detail?.reason !== "git_settings_changed") || n.kind === "final_check_blocked"),
+      );
+      if (task.integration && task.integration.state !== "merged") task.integration = { base: task.integration.base, state: "pending" };
+      delete task.finalCheck;
       finished = {
         ready: settleLanding(d, task.base?.landingId, at).ready,
         replan: task.mergeAfterDone ? false : onTaskFinishedForBacklog(d, task, at),
@@ -1664,7 +1690,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       ...(task.busy ? { busy: task.busy.op } : {}),
       ...(task.integration ? { integration: task.integration.state } : {}),
       ...(task.mergeAfterDone ? { mergeAfterDone: true } : {}),
-      ...(isUnmergedDone(task) ? { notMerged: true } : {}),
+      ...(isUnmergedDone(task, state.landings) ? { notMerged: true } : {}),
       goals: task.goals.map((g) => ({
         id: g.id,
         title: g.title,
@@ -2082,10 +2108,19 @@ export async function addGoalAction(ctx: LeadCtx, actor: Actor, input: { taskId:
     ctx.idleTold.delete(t.id);
     return { goalId: goal.id, title: goal.title, quote: goal.quote, t: t.title, id: t.id, started: t.startedAt !== undefined, attachedTo };
   });
+  let notTold: string | undefined;
   if (out.attachedTo !== null) {
-    await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ quote: out.quote, proof: { kind: "report" } }));
+    const told = await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ quote: out.quote, proof: { kind: "report" } }));
+    if (told.status !== "queued") notTold = told.code ?? told.status;
   }
-  if (out.started) ctx.event("goal_added_by_user", { g: out.title, t: out.t, attached: out.attachedTo !== null ? 1 : 0 }, [out.id]);
+  // The Lead is told the agent has the goal only when the line was queued for it.
+  if (out.started) {
+    ctx.event(
+      "goal_added_by_user",
+      { g: out.title, t: out.t, attached: out.attachedTo !== null && notTold === undefined ? 1 : 0, ...(notTold !== undefined ? { why: notTold } : {}) },
+      [out.id],
+    );
+  }
   return { goalId: out.goalId };
 }
 

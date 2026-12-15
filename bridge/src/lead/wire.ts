@@ -129,7 +129,7 @@ function startedTaskWire(
           },
         }
       : {}),
-    ...(isUnmergedDone(task) ? { unmerged: true as const } : {}),
+    ...(isUnmergedDone(task, state.landings) ? { unmerged: true as const } : {}),
     afterTaskIds: task.afterTaskIds,
     ...(task.research ? { research: true as const } : {}),
     ...(task.base?.landingId ? { landingId: task.base.landingId } : {}),

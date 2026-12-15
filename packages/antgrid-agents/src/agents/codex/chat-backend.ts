@@ -292,19 +292,17 @@ export class CodexDriver extends ChatSession {
   }
 
   private workerThreadParams() {
-    if (this.workerMode === "full") {
-      return { sandbox: "danger-full-access", approvalPolicy: "never", approvalsReviewer: APPROVALS_REVIEWER };
-    }
-    return {
-      sandbox: "workspace-write",
-      approvalPolicy: "on-request",
-      approvalsReviewer: this.workerReviewer(),
-      config: {
-        // A user's `[windows] sandbox="elevated"` hangs every shell command under workspace-write.
-        ...(this.platform === "win32" ? { "windows.sandbox": "unelevated" } : {}),
-        "sandbox_workspace_write.writable_roots": [...(this.worker?.writableRoots ?? [])],
-      },
+    // Thread-level config is fixed at thread/start, so a full worker carries it too: a later live
+    // switch to ask or auto then runs under the same confinement settings as one that started there.
+    const config = {
+      // A user's `[windows] sandbox="elevated"` hangs every shell command under workspace-write.
+      ...(this.platform === "win32" ? { "windows.sandbox": "unelevated" } : {}),
+      "sandbox_workspace_write.writable_roots": [...(this.worker?.writableRoots ?? [])],
     };
+    if (this.workerMode === "full") {
+      return { sandbox: "danger-full-access", approvalPolicy: "never", approvalsReviewer: APPROVALS_REVIEWER, config };
+    }
+    return { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: this.workerReviewer(), config };
   }
 
   private async startLead(resumeId?: string): Promise<string> {

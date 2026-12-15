@@ -565,7 +565,9 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
     `The user added goal "${g(a)}" to task "${t(a)}".${
       Number(a.attached) === 1
         ? " Antgrid gave it to its agent and told it; check its proof when the agent reports."
-        : " Give it to an agent with send_to_worker and goalIds, or start_worker."
+        : a.why !== undefined
+          ? ` Antgrid could not tell its agent (${oneLine(a.why, 40)}). Send it the goal yourself with send_to_worker once the agent is free.`
+          : " Give it to an agent with send_to_worker and goalIds, or start_worker."
     }`,
   merge_requested: (a) =>
     `The user asked to merge task "${t(a)}" into ${oneLine(a.base, 200)}. Its goal "${g(a)}" is open. ${oneLine(a.next, 400)}`,

@@ -245,8 +245,12 @@ test("the worker hook asks every shell call unless the CLI is in auto or bypassP
   expect(await mcpCall("auto", "mcp__github__create_pull_request")).toEqual(ASK);
   expect(await mcpCall("bypassPermissions", "mcp__x__publish_package")).toEqual(ASK);
   expect(await mcpCall("auto", "mcp__antgrid-memory__memory_search")).toEqual({});
-  // Outside the narrow modes the mode itself prompts, so the hook adds nothing.
-  expect(await mcpCall("acceptEdits", "mcp__github__create_pull_request")).toEqual({});
+  // Settings allow rules skip canUseTool in every mode, acceptEdits included, so no mode exempts a publish.
+  for (const mode of ["acceptEdits", "default", "plan", "auto", "bypassPermissions"]) {
+    expect(await mcpCall(mode, "mcp__github__create_pull_request")).toEqual(ASK);
+    expect(await mcpCall(mode, "mcp__github__create_or_update_file")).toEqual(ASK);
+    expect(await mcpCall(mode, "mcp__antgrid-memory__memory_search")).toEqual({});
+  }
 });
 
 function workerHarness(mode: "ask" | "auto" | "full") {
@@ -313,6 +317,24 @@ test("setWorkerMode switches the live query, re-offers modes, and then guards ag
   driver.setWorkerMode("full");
   await tick();
   expect(fake.control.setPermissionMode).toEqual(["auto", "bypassPermissions"]);
+  await driver.dispose();
+});
+
+test("a refused live mode switch restores the worker mode, reports false, and lets the same mode re-apply", async () => {
+  const { sent, fake, driver } = workerHarness("ask");
+  let refuse = true;
+  const real = fake.q.setPermissionMode;
+  fake.q.setPermissionMode = async (m: any) => { if (refuse) throw new Error("refused"); return real(m); };
+  await driver.start();
+  fake.emit(init({ tools: ["Bash"], mcp_servers: [], permissionMode: "acceptEdits" }));
+  await tick();
+  expect(await driver.setWorkerMode("full")).toBe(false);
+  await tick();
+  expect(sent.some((m) => m.type === "agent:error")).toBe(true);
+  expect(modeIds(sent)).not.toContain("bypassPermissions");
+  refuse = false;
+  expect(await driver.setWorkerMode("full")).toBe(true);
+  expect(fake.control.setPermissionMode).toEqual(["bypassPermissions"]);
   await driver.dispose();
 });
 

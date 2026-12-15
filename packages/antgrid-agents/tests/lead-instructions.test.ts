@@ -185,3 +185,9 @@ test("worker tool ids and describe_approval are left to the tool schemas and Ant
   expect(text).toContain("Call describe_approval only when Antgrid asks you to describe an approval.");
   expect(text).not.toContain("Every chat message from the user needs one reading");
 });
+
+test("the contains-base fact is scoped to the reopened done task", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("When add_goal reopens a done task that was not merged, its result lists each branch");
+  expect(text).not.toContain("add_goal with a merge goal tells you");
+});

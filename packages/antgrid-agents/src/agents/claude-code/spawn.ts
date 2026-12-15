@@ -152,8 +152,8 @@ const WORKER_ASK_HOOKS = [
   },
   {
     matcher: "^mcp__",
-    hooks: [async (input: any) =>
-      narrowMode(input?.permission_mode) && isPublishShapedToolName(String(input?.tool_name ?? "")) ? ASK_HOOK_OUTPUT : {}],
+    // Every mode: an allow rule in settings skips canUseTool in acceptEdits too, so the mode never covers a remote-writing MCP tool.
+    hooks: [async (input: any) => isPublishShapedToolName(String(input?.tool_name ?? "")) ? ASK_HOOK_OUTPUT : {}],
   },
 ];
 

@@ -23,7 +23,8 @@ export interface StructuredDriver {
   // runs on the backend's default model.
   whenConfigApplied?(): Promise<void>;
   // The Lead's worker mode changes while workers run; presence is the capability.
-  setWorkerMode?(mode: WorkerPermissionMode): void;
+  // Resolves false (or returns false) when the live switch was refused and the driver kept its previous mode.
+  setWorkerMode?(mode: WorkerPermissionMode): void | boolean | Promise<boolean>;
   // Re-derive this session's completed-turn transcript from the live backend on
   // demand (no restart). Optional: only chat-capable drivers implement it.
   // Returns [] when there's nothing to backfill, or a turn is actively

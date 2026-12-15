@@ -469,13 +469,30 @@ describe("cd as the first part of a chain", () => {
   const teardown = () => rmSync(copy, { recursive: true, force: true });
   const shellFor = process.platform === "win32" ? "powershell" : "posix";
 
-  test("an absolute path inside the copy is allowed", () => {
+  test("an absolute path to the copy root is allowed, a subdirectory is not", () => {
     setup();
     try {
       const target = process.platform === "win32" ? own() : copy;
       expect(run(`cd ${target} && bun test`, shellFor).answer).toBe("allow");
-      expect(run(`cd ${target}/sub && bun test`, shellFor).answer).toBe("allow");
+      expect(run(`cd ${target}/sub && bun test`, shellFor).answer).toBe("ask");
+      expect(run(`cd ${target}/sub`, shellFor).answer).toBe("ask");
+      expect(run(`cd ${target} && git status`, shellFor).answer).toBe("allow");
+      expect(run(`cd ${target}/sub && git status`, shellFor).answer).toBe("ask");
       expect(run(`cd ${target}`, shellFor)).toEqual({ answer: "allow", reason: "cd_own_copy" });
+    } finally {
+      teardown();
+    }
+  });
+
+  test("routine git asks when the reported cwd is not the copy root", () => {
+    setup();
+    try {
+      const at = (cwd: string, command: string) =>
+        decideWorkerPrompt(facts({ command, checkoutPath: copy, cwd, hooksInCheckout: false }), T(), BASE).answer;
+      expect(at(join(copy, "sub"), "git status")).toBe("ask");
+      expect(at(join(copy, "sub"), "bun test && git status")).toBe("ask");
+      expect(at(copy, "git status")).toBe("allow");
+      expect(at(join(copy, "sub"), "bun test")).toBe("allow");
     } finally {
       teardown();
     }

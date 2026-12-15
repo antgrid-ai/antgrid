@@ -209,6 +209,29 @@ describe("dropping goals", () => {
     expect(t().finishedAt).toBeDefined();
   });
 
+  test("dropping the last open goal resolves the cards and the failed merge that belonged to it", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId } = await draftTask(rig, id);
+    await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+    const open = () => rig.svc.state().needsYou.filter((n) => n.taskId === taskId && n.resolvedAt === undefined).map((n) => `${n.kind}:${n.detail?.reason ?? ""}`).sort();
+    await ctxOf(rig).mutate((d) => {
+      const task = d.tasks.find((x) => x.id === taskId)!;
+      task.goals[0]!.state = "done";
+      task.goals.push({ ...structuredClone(task.goals[0]!), id: "last-goal", state: "open" });
+      task.integration = { base: "development", state: "refused" };
+      for (const [i, n] of [
+        { kind: "base_blocked", detail: { reason: "INTERRUPTED" } },
+        { kind: "base_blocked", detail: { reason: "git_settings_changed" } },
+        { kind: "final_check_blocked" },
+      ].entries()) d.needsYou.push({ id: `n${i}`, since: 1, taskId, ...n } as never);
+    });
+    await rig.svc.request({ kind: "drop_goal", goalId: "last-goal" } as never, LOCAL);
+    expect(rig.svc.state().tasks.find((x) => x.id === taskId)!.state).toBe("done");
+    expect(open()).toEqual(["base_blocked:git_settings_changed"]);
+    expect(rig.svc.state().tasks.find((x) => x.id === taskId)!.integration).toEqual({ base: "development", state: "pending" });
+  });
+
   test("dropping the merge goal while integrate holds the task is TASK_BUSY", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);

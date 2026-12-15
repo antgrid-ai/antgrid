@@ -86,6 +86,7 @@ void main() {
     LeadAdvertSummary? summary,
     SidebarGroupBy mode = SidebarGroupBy.date,
     bool needsYou = false,
+    CarbonDensity? density,
   }) async {
     final s = summary ?? _summary();
     final List<Override> o = [
@@ -123,6 +124,7 @@ void main() {
         overrides: o,
         child: MaterialApp(
           home: AbCarbonScope(
+            density: density,
             child: Scaffold(
               body: CarbonSideNav(
                 width: 288,
@@ -205,6 +207,24 @@ void main() {
     // openLeadChat warms the project; the row stays folded.
     expect(warmed, 1);
     expect(find.text('First task'), findsNothing);
+  });
+
+  testWidgets('on touch the open-chat target fills the row height', (
+    tester,
+  ) async {
+    await pump(tester, density: CarbonDensity.touch);
+    final target = find.ancestor(
+      of: find.text('antgrid'),
+      matching: find.byType(GestureDetector),
+    );
+    expect(target, findsWidgets);
+    final size = tester.getSize(target.first);
+    expect(size.height, greaterThanOrEqualTo(AbCarbonScope.touchTarget));
+    // A tap in the row's lower edge, outside the text line, opens the chat.
+    final rect = tester.getRect(target.first);
+    await tester.tapAt(Offset(rect.left + 4, rect.bottom - 2));
+    await tester.pumpAndSettle();
+    expect(warmed, 1);
   });
 
   testWidgets('tapping the chevron expands without opening the chat', (

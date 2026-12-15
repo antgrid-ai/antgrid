@@ -201,6 +201,42 @@ describe("merge_done_task", () => {
     expect(await call()).toBe("TASK_NOT_FINISHED");
   });
 
+  test("a task with nothing ahead of the base records itself merged when the merge is refused", async () => {
+    const t = await doneUnmerged();
+    const view = () => ({
+      wire: (rig.svc.wire() as any).tasks.find((x: any) => x.id === t.taskId).unmerged,
+      header: (rig.svc.state() as any).tasks.find((x: any) => x.id === t.taskId).integration,
+    });
+    git(rig.repo, "branch", "same-as-work", t.branch);
+    await ctxOf().mutate((d) => (d.tasks[0].integration = { base: "same-as-work", state: "pending" }));
+    expect(view().wire).toBe(true);
+    const refused = await rig.svc.request({ kind: "merge_done_task", taskId: t.taskId } as never, LOCAL).then(() => "ok", (e: { code: string }) => e.code);
+    expect(refused).toBe("NOTHING_TO_MERGE");
+    expect(view().wire).toBeUndefined();
+    expect(view().header.state).toBe("merged");
+  });
+
+  test("a task whose pull request is open is not offered the merge", async () => {
+    const t = await doneUnmerged();
+    const wire = () => (rig.svc.wire() as any).tasks.find((x: any) => x.id === t.taskId);
+    expect(wire().unmerged).toBe(true);
+    await ctxOf().mutate((d) => {
+      d.landings.push({ id: "l9", branch: "feat", from: "development", state: "publishing", proposedAt: 1 });
+      d.tasks[0].base = { branch: "development", by: "default", landingId: "l9", at: 1 };
+    });
+    expect(wire().unmerged).toBeUndefined();
+  });
+
+  test("a closed Lead refuses a merge that would need it, before the task is reopened", async () => {
+    const t = await doneUnmerged();
+    commitIn(rig.repo, "base-only.txt");
+    await ctxOf().mutate((d) => (d.lead.status = "closed"));
+    const out = await rig.svc.request({ kind: "merge_done_task", taskId: t.taskId } as never, LOCAL).then(() => "ok", (e: { code: string }) => e.code);
+    expect(out).toBe("LEAD_NOT_OPEN");
+    expect(t.task().state).toBe("done");
+    expect(t.task().goals.some((g) => g.proof.kind === "merge")).toBe(false);
+  });
+
   test("the wire marks a done task unmerged and drops the mark once it merges", async () => {
     const t = await doneUnmerged();
     expect(t.task().state).toBe("done");

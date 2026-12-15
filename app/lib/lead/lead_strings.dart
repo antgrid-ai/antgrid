@@ -34,6 +34,7 @@ const String kLeadTaskBusy =
 const String kLeadDisabled = 'The lead is turned off on this computer.';
 const String kLeadTaskFull =
     'This task has too much to go on. Start a new task for the rest.';
+const String kLeadNothingToMerge = 'This work is already on the base branch.';
 const String kLeadRequestRefused = "The lead couldn't do that.";
 
 /// Maps a `lead:result` error code to what the user reads; the bridge's
@@ -55,6 +56,7 @@ String leadErrorText(String? code) => switch (code) {
   'TASK_FINISHED' || 'GOAL_FINISHED' => kLeadAlreadyFinished,
   'TASK_NOT_ACTIVE' => kLeadTaskNotRunning,
   'LEAD_NOT_OPEN' => kLeadNotRunning,
+  'NOTHING_TO_MERGE' => kLeadNothingToMerge,
   'APPROVE_ONCE_ONLY' => kLeadApproveOnceOnly,
   'LEAD_STORE_UNREADABLE' => kLeadStoreUnreadable,
   'ANSWER_IS_OPTION_NUMBER' => kLeadQuestionPickOption,
@@ -888,9 +890,9 @@ const String kLeadWorkerModeAuto = 'Auto';
 const String kLeadWorkerModeFull = 'Full access';
 const String kLeadWorkerModeAskHelp = 'Agents ask before each command';
 const String kLeadWorkerModeAutoHelp =
-    'Agents decide with their own safety review; publishing still asks';
+    'Claude asks before publishing; Codex reviews its own requests';
 const String kLeadWorkerModeFullHelp =
-    'Agents run commands without asking; publishing still asks';
+    'Claude asks before publishing; Codex never asks';
 
 String leadWorkerModeLabel(LeadWorkerMode m) => switch (m) {
   LeadWorkerMode.ask => kLeadWorkerModeAsk,

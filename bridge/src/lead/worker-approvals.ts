@@ -56,6 +56,14 @@ function insideCheckout(checkoutPath: string, cwd: string): boolean {
   return relative(realRoot, realTarget) === "" || pathBelow(realRoot, realTarget);
 }
 
+/** Whether `dir` is the copy's root itself (compared by real location, so a link
+ *  cannot stand in for it). */
+function isCopyRoot(checkoutPath: string, dir: string): boolean {
+  const target = resolve(checkoutPath, dir);
+  if (relative(resolve(checkoutPath), target) === "") return true;
+  return relative(realOrResolved(checkoutPath), realOrResolved(target)) === "";
+}
+
 /** What a pull request task may send: the landing branch to its remote, pinned
  *  to the tip the owner's tap saw. */
 export interface PublishFacts {
@@ -85,6 +93,7 @@ function decidePart(
   task: LeadTask,
   base: string,
   onceUsed: Set<string>,
+  gitAtRoot: boolean,
 ): PartReason | null {
   if (task.allowedCommands.some((c) => commandsEqual(command, c.command))) return "allowed_command";
   const approved = task.approvedCommands.filter((c) => commandsEqual(command, c.command));
@@ -96,7 +105,12 @@ function decidePart(
       return "approved_command";
     }
   }
-  if (isRoutineGit(command, { base })) {
+  // Git finds a repository from its working directory, and the worker can write
+  // one into any subdirectory of its copy, including an implicit bare one whose
+  // config runs commands (core.fsmonitor, diff textconv). Routine git is
+  // therefore routine only at the copy root, whose repository the worker cannot
+  // swap.
+  if (gitAtRoot && isRoutineGit(command, { base })) {
     // Commit and merge run the repository's hooks; a hooks folder the worker
     // can edit would turn this auto-answer into arbitrary code execution.
     if (HOOK_RUNNING_GIT.test(command) && prompt.hooksInCheckout !== false) return null;
@@ -154,14 +168,17 @@ export function decideWorkerPrompt(
   if (!isSingleLineCommand(command)) return ask;
   if (prompt.cwd !== undefined && !insideCheckout(prompt.checkoutPath, prompt.cwd)) return ask;
 
-  const cdInside = (part: string): boolean => {
+  // Only the root: a cd into a subdirectory would leave later git in a
+  // directory the worker may have turned into a repository.
+  const cdToRoot = (part: string): boolean => {
     const target = cdTarget(part, prompt.commandShell, platform);
-    return target !== null && insideCheckout(prompt.checkoutPath, target);
+    return target !== null && isCopyRoot(prompt.checkoutPath, target);
   };
+  const startsAtRoot = prompt.cwd === undefined || isCopyRoot(prompt.checkoutPath, prompt.cwd);
 
-  const whole = decidePart(command, prompt, task, base, new Set());
+  const whole = decidePart(command, prompt, task, base, new Set(), startsAtRoot);
   if (whole !== null) return { answer: "allow", reason: whole };
-  if (cdInside(command)) return { answer: "allow", reason: "cd_own_copy" };
+  if (cdToRoot(command)) return { answer: "allow", reason: "cd_own_copy" };
   if (publish !== undefined && task.publishes !== undefined && task.hold === undefined && isPublishStep(command, prompt, publish)) {
     return { answer: "allow", reason: "publish" };
   }
@@ -173,14 +190,16 @@ export function decideWorkerPrompt(
   if (chain === null || chain.parts.length < 2) return ask;
   const onceUsed = new Set<string>();
   const parts: Array<{ command: string; reason: PartReason | "cd_own_copy" }> = [];
+  let gitAtRoot = startsAtRoot;
   for (let i = 0; i < chain.parts.length; i++) {
     const part = chain.parts[i]!;
     if (/^cd([ \t]|$)/.test(part)) {
-      if (i !== 0 || !cdInside(part)) return ask;
+      if (i !== 0 || !cdToRoot(part)) return ask;
+      gitAtRoot = true;
       parts.push({ command: part, reason: "cd_own_copy" });
       continue;
     }
-    const reason = decidePart(part, prompt, task, base, onceUsed);
+    const reason = decidePart(part, prompt, task, base, onceUsed, gitAtRoot);
     if (reason === null) return ask;
     parts.push({ command: part, reason });
   }

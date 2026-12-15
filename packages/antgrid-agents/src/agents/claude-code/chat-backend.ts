@@ -294,15 +294,27 @@ export class ClaudeDriver extends ChatSession {
   }
 
   /** The Lead changed how freely its workers run; applies to the live query at once. */
-  setWorkerMode(mode: WorkerPermissionMode): void {
-    if (!this.worker || this.workerMode === mode) return;
+  setWorkerMode(mode: WorkerPermissionMode): Promise<boolean> | boolean {
+    if (!this.worker || this.workerMode === mode) return true;
     const prev = this.selMode;
+    const prevMode = this.workerMode;
+    const prevCaps = this.capModes;
     this.workerMode = mode;
     this.capModes = this.buildCapModes();
     const id = CLAUDE_WORKER_CHAT_MODES[mode];
     this.selMode = id;
-    this.guardPick(this.q?.setPermissionMode(id), "mode", id, () => { this.selMode = prev; });
+    const call = this.q?.setPermissionMode(id);
+    // The old mode is restored whole, so a later re-apply of the same mode is not short-circuited above.
+    this.guardPick(call, "mode", id, () => {
+      this.selMode = prev; this.workerMode = prevMode; this.capModes = prevCaps;
+      this.emitError(agentError({
+        category: "unknown",
+        message: "The worker could not switch its permission mode and keeps its previous one.",
+        retryable: true,
+      }));
+    });
     this.emitCapabilities();
+    return call ? call.then(() => true, () => false) : true;
   }
 
   protected async startBackend(resumeId?: string): Promise<string> {

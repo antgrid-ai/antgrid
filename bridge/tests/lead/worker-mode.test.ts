@@ -89,17 +89,29 @@ test("a worker's launch profile carries the computed mode, a publishing task's s
   expect(LeadStoreStateSchema.shape.workers.element.shape.profile.shape).not.toHaveProperty("mode");
 });
 
-test("a change reaches each running worker whose mode changed, and only those", async () => {
+test("a change reaches every running worker with the mode computed for it now", async () => {
   const applied: [string, string][] = [];
   rig = makeRig({ applyWorkerMode: (id, mode) => applied.push([id, mode]) });
   const { workerId, taskId } = await working(rig);
-  await rig.svc.request({ kind: "set_worker_mode", mode: "auto" } as never, LOCAL);
-  expect(applied).toEqual([]);
   await rig.svc.request({ kind: "set_worker_mode", mode: "full" } as never, LOCAL);
   expect(applied).toEqual([[workerId, "full"]]);
   await ctxOf().mutate((d) => { d.tasks.find((t) => t.id === taskId)!.publishes = "land1"; });
-  await rig.svc.request({ kind: "set_worker_mode", mode: "ask" } as never, LOCAL);
-  expect(applied).toEqual([[workerId, "full"]]);
+  await rig.svc.request({ kind: "set_worker_mode", mode: "auto" } as never, LOCAL);
+  expect(applied).toEqual([[workerId, "full"], [workerId, "ask"]]);
+});
+
+test("overlapping changes leave the running worker in the stored mode", async () => {
+  const applied: [string, string][] = [];
+  rig = makeRig({ applyWorkerMode: (id, mode) => applied.push([id, mode]) });
+  const { workerId } = await working(rig);
+  // The starting mode is auto: a diff against the mode read before the lock
+  // would skip the second request and strand the worker in ask.
+  await Promise.all([
+    rig.svc.request({ kind: "set_worker_mode", mode: "ask" } as never, LOCAL),
+    rig.svc.request({ kind: "set_worker_mode", mode: "auto" } as never, LOCAL),
+  ]);
+  expect(rig.svc.state().lead!.workerMode).toBe("auto");
+  expect(applied.filter(([id]) => id === workerId).at(-1)).toEqual([workerId, "auto"]);
 });
 
 test("a failing apply is logged and does not fail the user's change", async () => {

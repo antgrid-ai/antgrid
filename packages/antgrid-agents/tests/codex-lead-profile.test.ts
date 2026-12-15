@@ -374,6 +374,20 @@ describe("codex worker and ordinary sessions", () => {
     expect("permissions" in turn).toBe(false);
   });
 
+  it("a full worker carries the thread config so a later switch to ask inherits it", async () => {
+    const FULL_ECHO = { thread: { id: "th" }, model: "gpt", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } };
+    const fake = fakeEndpoint({ "thread/start": () => FULL_ECHO });
+    const driver = new CodexDriver({
+      sessionId: "s", endpoint: fake.endpoint, sendMessage: () => {}, cwd: "/p",
+      worker: { writableRoots: ["/c/objects"], gitCommonDir: COMMON, mode: "full" }, platform: "win32",
+    });
+    await driver.start();
+    driver.setWorkerMode("ask");
+    const params = fake.calls.find((c) => c.method === "thread/start")!.params;
+    expect(params.sandbox).toBe("danger-full-access");
+    expect(params.config).toEqual({ "windows.sandbox": "unelevated", "sandbox_workspace_write.writable_roots": ["/c/objects"] });
+  });
+
   it("worker thread and turn params follow the mode, and a mode change applies from the next turn", async () => {
     const ROOT = "/c/objects";
     const confined = { type: "workspaceWrite", writableRoots: [ROOT], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };

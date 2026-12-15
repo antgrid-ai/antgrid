@@ -52,7 +52,7 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
     title: task.title,
     stateWord: task.state,
     closed: task.closedAt !== undefined,
-    ...(isUnmergedDone(task) ? { notMerged: true as const } : {}),
+    ...(isUnmergedDone(task, state.landings) ? { notMerged: true as const } : {}),
     ...(task.hold ? { hold: HOLD_WORD[task.hold.kind] } : {}),
     userInControl: state.workers.some((w) => w.taskId === task.id && !w.gone && w.inControl !== undefined),
     ...(landsOn !== undefined ? { landsOn } : {}),

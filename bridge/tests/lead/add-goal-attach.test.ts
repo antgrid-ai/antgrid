@@ -79,6 +79,18 @@ describe("a goal added after Start reaches the running agent", () => {
     expect(workers()[0]!.goalIds).toEqual([t.goalId]);
   });
 
+  test("the user's Add goal tells the Lead to send it when the agent could not be told", async () => {
+    const t = await started();
+    await ctxOf().mutate((d) => (d.tasks[0].hold = { kind: "stuck", since: 1 }));
+    const r = await rig.svc.request({ kind: "add_goal", taskId: t.taskId, text: "also update the readme" } as never, LOCAL);
+    expect(r.goalId).toBeDefined();
+    await until(() => rig.injected.some((l) => l.text.includes("added goal")), "the event");
+    const line = rig.injected.find((l) => l.text.includes("added goal"))!.text;
+    expect(line).not.toContain("gave it to its agent");
+    expect(line).toContain("could not tell its agent");
+    expect(line).toContain("send_to_worker");
+  });
+
   test("the user's Add goal attaches and says so in the event", async () => {
     const t = await started();
     const r = await rig.svc.request({ kind: "add_goal", taskId: t.taskId, text: "also update the readme" } as never, LOCAL);
