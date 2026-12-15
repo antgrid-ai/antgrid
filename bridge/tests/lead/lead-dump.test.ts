@@ -50,6 +50,27 @@ describe("lead dump", () => {
     expect(parsed.state.userMessages[0]).toMatchObject({ id: "m1", via: "chat", text: `<${CANARY.length} chars>` });
   });
 
+  test("lead dump redacts a decision's words but keeps its scope, state and ids", async () => {
+    const CANARY = "canary-decision-7c1";
+    const state = emptyLeadState("proj1");
+    state.decisions.push({
+      id: "d1", text: `${CANARY}-text`, quote: `${CANARY}-quote`, sourceMessageId: "m1",
+      why: { quote: `${CANARY}-why`, sourceMessageId: "m2" }, scope: "project", taskId: null,
+      scopeQuote: `${CANARY}-scope`, scopeBy: "user", state: "replaced", replacedBy: "d2", at: 1, endedBy: "lead",
+    });
+    const path = leadStorePath(dir, "proj1");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, JSON.stringify(state));
+
+    await runLeadDumpCli("proj1");
+    expect(out).not.toContain(CANARY);
+    expect(JSON.parse(out).state.decisions[0]).toMatchObject({
+      id: "d1", scope: "project", scopeBy: "user", state: "replaced", replacedBy: "d2", endedBy: "lead", sourceMessageId: "m1",
+      text: `<${CANARY.length + 5} chars>`,
+      why: { quote: `<${CANARY.length + 4} chars>`, sourceMessageId: "m2" },
+    });
+  });
+
   test("lead dump reports an unreadable store by reason only", async () => {
     const path = leadStorePath(dir, "proj1");
     mkdirSync(dirname(path), { recursive: true });

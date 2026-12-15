@@ -159,7 +159,7 @@ export async function draftTask(rig: Rig, leadId: string, n = 1): Promise<{ r: L
   const r = await rig.call(leadId, "create_task", {
     title: `Fix bug ${n}`, short: `Bug ${n}`, areas: [`area-${n}`], userMessageIds: [msgId],
     goals: [{ title: "Fix it", quote: `fix bug number ${n}`, userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
   });
   const taskId = r.ok ? String((r.result as { taskId?: string }).taskId) : "";
   return { r, msgId, taskId };
@@ -254,7 +254,6 @@ export async function provenTask(r: Rig, opts: { merge?: boolean } = {}) {
   const made = await r.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId], goals,
     allowedCommands: [{ command: "bun test", userMessageId: msgId }],
-    plan: [{ goal: 0, text: "Fix it" }],
   });
   if (!made.ok) throw new Error(`create_task refused: ${JSON.stringify(made)}`);
   const taskId = String((made.result as { taskId?: string }).taskId);

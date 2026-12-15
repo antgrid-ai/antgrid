@@ -4,15 +4,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKeyedLock } from "../../src/keyed-lock";
 import {
+  LEAD_MAX_LANDINGS,
   LeadRefusal,
   MAX_APPROVALS_KEPT,
+  MAX_DECISIONS_STORED,
   MAX_EVIDENCE_KEPT,
+  MAX_FINISHED_TASKS_KEPT,
   MAX_HISTORY_PER_TASK,
   MAX_NEEDS_YOU_KEPT,
   MAX_PAST_LEAD_SESSIONS,
   MAX_USER_MESSAGES,
+  USER_TEXT_BUDGET,
+  USER_TEXT_MAX,
+  type BacklogPlan,
   type LeadApproval,
+  type LeadDecision,
   type LeadEvidence,
+  type LeadLanding,
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
@@ -66,7 +74,6 @@ function task(over: Partial<LeadTask> = {}): LeadTask {
     goals: [],
     allowedCommands: [],
     approvedCommands: [],
-    plan: { steps: [] },
     stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
     history: [],
     safeguards: [],
@@ -157,7 +164,7 @@ test("1,000 appends of each kind, then a reload, gives ok", () => {
   for (let i = 0; i < 1000; i++) {
     store.mutate((s) => {
       const row = s.tasks[0]!;
-      ring.history(row, { id: uid(), at: i, kind: "plan_changed", text: `e${i}` });
+      ring.history(row, { id: uid(), at: i, kind: "course_changed", text: `e${i}` });
       ring.pastLead(s, `lead-${i}`);
       ring.approval(s, approval(i % 2 ? "open" : "denied"));
       ring.needsYou(s, needs(i % 2 === 0));
@@ -471,4 +478,223 @@ test("dispose makes one last attempt at a failing write", () => {
   failing = false;
   store.dispose();
   expect(JSON.parse(writes[0]!).tasks).toHaveLength(1);
+});
+
+function decision(over: Partial<LeadDecision> = {}): LeadDecision {
+  return {
+    id: uid(), text: "Use tabs", quote: "use tabs", sourceMessageId: "m1", scope: "task", taskId: null,
+    scopeBy: "lead", state: "live", at: 1, ...over,
+  };
+}
+
+function landing(over: Partial<LeadLanding> = {}): LeadLanding {
+  return { id: uid(), branch: "feat/x", from: "main", state: "open", proposedAt: 1, ...over };
+}
+
+function plan(status: BacklogPlan["status"]): BacklogPlan {
+  return {
+    id: uid(), at: 1, status, source: { kind: "chat", userMessageIds: ["m1"] }, intro: "", items: [{
+      title: "T", short: "T", orderNote: "", after: [], commands: [],
+      goals: [{ title: "G", quote: "q", proof: { kind: "report" } }],
+    }], leftOut: [], questionIds: [],
+  };
+}
+
+const openTask = (id: string) => task({ id });
+const closedTask = (id: string) => task({ id, state: "done", closedAt: 5 });
+
+test("decisions and a worker's sent and seen decision ids persist across a load", () => {
+  const store = new LeadStore(dir, PID);
+  store.mutate((s) => {
+    s.tasks.push(openTask("t1"));
+    ring.decision(s, decision({ id: "d1", taskId: "t1" }));
+    ring.decision(s, decision({ id: "d2", scope: "project", scopeQuote: "everywhere", scopeBy: "user" }));
+    s.workers.push({
+      sessionId: "w1", taskId: "t1", goalIds: [], tool: "codex", name: "w", branch: null, checkoutKind: "project",
+      startedAt: 1, wantRunning: true, decisionIdsSent: ["d1"], decisionIdsSeen: ["d1", "d2"],
+      profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+    });
+  });
+  store.dispose();
+  const load = loadLeadStore(dir, PID);
+  expect(load.kind).toBe("ok");
+  if (load.kind !== "ok") return;
+  expect(load.state.decisions.map((d) => d.id)).toEqual(["d1", "d2"]);
+  expect(load.state.workers[0]).toMatchObject({ decisionIdsSent: ["d1"], decisionIdsSeen: ["d1", "d2"] });
+});
+
+test("ring.decision makes room by evicting an ended decision first and never refuses", () => {
+  const s = emptyLeadState(PID);
+  s.tasks.push(openTask("t1"), closedTask("t2"));
+  for (let i = 0; i < MAX_DECISIONS_STORED; i++) s.decisions.push(decision({ id: `d${i}`, taskId: "t1" }));
+  s.decisions[7]!.state = "undone";
+  ring.decision(s, decision({ id: "new", taskId: "t1" }));
+  expect(s.decisions.length).toBe(MAX_DECISIONS_STORED);
+  expect(s.decisions.some((d) => d.id === "d7")).toBe(false);
+  expect(s.decisions.some((d) => d.id === "d0")).toBe(true);
+
+  s.decisions[3]!.taskId = "t2";
+  ring.decision(s, decision({ id: "newer", taskId: "t1" }));
+  expect(s.decisions.some((d) => d.id === "d3")).toBe(false);
+  expect(s.decisions.some((d) => d.id === "d0")).toBe(true);
+
+  ring.decision(s, decision({ id: "newest", taskId: "t1" }));
+  expect(s.decisions.length).toBe(MAX_DECISIONS_STORED);
+  expect(s.decisions.some((d) => d.id === "d0")).toBe(false);
+  expect(s.decisions.at(-1)!.id).toBe("newest");
+});
+
+test("pruning finished tasks drops their decisions and the plans and change sets only they referenced", () => {
+  const store = new LeadStore(dir, PID);
+  store.mutate((s) => {
+    s.tasks.push(openTask("keep"));
+    for (let i = 0; i < MAX_FINISHED_TASKS_KEPT; i++) s.tasks.push(closedTask(`c${i}`));
+    ring.decision(s, decision({ id: "dc0", taskId: "c0" }));
+    ring.decision(s, decision({ id: "dc1", taskId: "c1" }));
+    ring.decision(s, decision({ id: "dkeep", taskId: "keep" }));
+    ring.decision(s, decision({ id: "dproject", scope: "project", taskId: null }));
+    const settled = { ...plan("confirmed"), id: "p-old", taskIds: ["c0"] };
+    s.backlog.plans.push(settled, { ...plan("confirmed"), id: "p-live", taskIds: ["c1", "keep"] }, { ...plan("waiting"), id: "p-wait", taskIds: ["c0"] });
+    s.backlog.leftOut.push({ id: "lo1", text: "x", why: "y", planId: "p-old", at: 1 }, { id: "lo2", text: "x", why: "y", planId: "p-live", at: 1 });
+    s.backlog.changeSets.push({ id: "cs1", at: 1, finishedTaskId: "c0", changeIds: [], nextUp: "none" });
+  });
+  expect(store.state().decisions.length).toBe(4);
+  store.mutate((s) => {
+    s.tasks.push(closedTask("c-extra"));
+  });
+  const s = store.state();
+  expect(s.tasks.some((t) => t.id === "c0")).toBe(false);
+  expect(s.decisions.map((d) => d.id).sort()).toEqual(["dc1", "dkeep", "dproject"]);
+  expect(s.backlog.plans.map((p) => p.id).sort()).toEqual(["p-live", "p-wait"]);
+  expect(s.backlog.leftOut.map((l) => l.id)).toEqual(["lo2"]);
+  expect(s.backlog.changeSets).toEqual([]);
+  store.dispose();
+});
+
+test("pruning keeps a finished task an open item still waits on and drops the next oldest instead", () => {
+  const store = new LeadStore(dir, PID, { writeFile: () => {}, writeFileDurable: () => {} });
+  store.mutate((s) => {
+    for (let i = 0; i < MAX_FINISHED_TASKS_KEPT; i++) s.tasks.push(task({ id: `done-${i}`, state: "done", closedAt: i + 1 }));
+    s.tasks.push(task({ id: "item", state: "draft", afterTaskIds: ["done-0"] }));
+  });
+  store.mutate((s) => {
+    s.tasks.push(task({ id: "done-new", state: "done", closedAt: 10_000 }));
+  });
+  const ids = store.state().tasks.map((t) => t.id);
+  expect(ids).toContain("done-0");
+  expect(ids).not.toContain("done-1");
+  expect(store.state().tasks.filter((t) => t.closedAt !== undefined)).toHaveLength(MAX_FINISHED_TASKS_KEPT);
+  store.dispose();
+});
+
+test("an over-long decisions array on disk is trimmed on load, oldest first", () => {
+  const state = emptyLeadState(PID);
+  for (let i = 0; i < MAX_DECISIONS_STORED + 4; i++) state.decisions.push(decision({ id: `d${i}` }));
+  seed(JSON.stringify(state));
+  const load = loadLeadStore(dir, PID);
+  expect(load.kind).toBe("ok");
+  if (load.kind !== "ok") return;
+  expect(load.state.decisions.length).toBe(MAX_DECISIONS_STORED);
+  expect(load.state.decisions[0]!.id).toBe("d4");
+  expect(load.trimmed).toEqual([{ field: "decisions", dropped: 4 }]);
+});
+
+test("a worker's over-long decision id lists on disk are trimmed on load, not refused", () => {
+  const state = emptyLeadState(PID);
+  state.workers.push({
+    sessionId: "w1", taskId: "t1", goalIds: [], tool: "codex", name: "w", branch: null, checkoutKind: "project",
+    startedAt: 1, wantRunning: true,
+    decisionIdsSent: Array.from({ length: 30 }, (_, i) => `s${i}`),
+    decisionIdsSeen: Array.from({ length: MAX_DECISIONS_STORED + 2 }, (_, i) => `d${i}`),
+    profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+  });
+  seed(JSON.stringify(state));
+  const load = loadLeadStore(dir, PID);
+  expect(load.kind).toBe("ok");
+  if (load.kind !== "ok") return;
+  expect(load.state.workers[0]!.decisionIdsSent).toHaveLength(24);
+  expect(load.state.workers[0]!.decisionIdsSeen).toHaveLength(MAX_DECISIONS_STORED);
+  expect(load.state.workers[0]!.decisionIdsSeen![0]).toBe("d2");
+});
+
+test("an over-long plans array on disk keeps the waiting plan", () => {
+  const state = emptyLeadState(PID);
+  state.backlog.plans.push({ ...plan("waiting"), id: "waiting" });
+  for (let i = 0; i < 11; i++) state.backlog.plans.push({ ...plan("confirmed"), id: `p${i}` });
+  seed(JSON.stringify(state));
+  const load = loadLeadStore(dir, PID);
+  expect(load.kind).toBe("ok");
+  if (load.kind !== "ok") return;
+  expect(load.state.backlog.plans.length).toBe(10);
+  expect(load.state.backlog.plans.some((p) => p.id === "waiting")).toBe(true);
+});
+
+test("ring.plan never drops a waiting plan while a settled one exists", () => {
+  const s = emptyLeadState(PID);
+  s.backlog.plans.push({ ...plan("waiting"), id: "w" });
+  for (let i = 0; i < 9; i++) s.backlog.plans.push({ ...plan("replaced"), id: `r${i}` });
+  ring.plan(s, { ...plan("waiting"), id: "w2" });
+  expect(s.backlog.plans.length).toBe(10);
+  expect(s.backlog.plans.map((p) => p.id)).toContain("w");
+  expect(s.backlog.plans.map((p) => p.id)).not.toContain("r0");
+});
+
+test("a message whose primary task is closed but whose extra task is open is neither evicted nor trimmed", () => {
+  const s = emptyLeadState(PID);
+  s.tasks.push(closedTask("tc"), openTask("to"));
+  ring.userMessage(s, userMsg({ id: "shared", taskId: "tc", binding: "lead", alsoTaskIds: ["to"] }));
+  ring.userMessage(s, userMsg({ id: "closed-only", taskId: "tc", binding: "explicit" }));
+  while (s.userMessages.length < MAX_USER_MESSAGES) ring.userMessage(s, userMsg({ taskId: "to", binding: "explicit" }));
+  ring.userMessage(s, userMsg({ id: "latest", taskId: "to", binding: "explicit" }));
+  expect(s.userMessages.length).toBe(MAX_USER_MESSAGES);
+  expect(s.userMessages.some((m) => m.id === "shared")).toBe(true);
+  expect(s.userMessages.some((m) => m.id === "closed-only")).toBe(false);
+
+  const b = emptyLeadState(PID);
+  b.tasks.push(closedTask("tc"), openTask("to"));
+  const big = "x".repeat(USER_TEXT_MAX);
+  ring.userMessage(b, userMsg({ id: "shared", text: big, taskId: "tc", binding: "lead", alsoTaskIds: ["to"] }));
+  for (let i = 0; i < Math.ceil(USER_TEXT_BUDGET / USER_TEXT_MAX) + 2; i++) {
+    ring.userMessage(b, userMsg({ text: big, taskId: "tc", binding: "explicit" }));
+  }
+  expect(b.userMessages[0]!.trimmed).toBeUndefined();
+  expect(b.userMessages.some((m) => m.trimmed === true)).toBe(true);
+});
+
+test("a plan_ok message of an open task is never trimmed and is evicted last", () => {
+  const b = emptyLeadState(PID);
+  b.tasks.push(closedTask("tc"), openTask("to"));
+  const big = "x".repeat(USER_TEXT_MAX);
+  ring.userMessage(b, userMsg({ id: "ok", text: big, via: "plan_ok", taskId: "to", binding: "explicit" }));
+  for (let i = 0; i < Math.ceil(USER_TEXT_BUDGET / USER_TEXT_MAX) + 2; i++) {
+    ring.userMessage(b, userMsg({ text: big, taskId: "tc", binding: "explicit" }));
+  }
+  expect(b.userMessages[0]!.id).toBe("ok");
+  expect(b.userMessages[0]!.trimmed).toBeUndefined();
+
+  const s = emptyLeadState(PID);
+  s.tasks.push(openTask("to"));
+  ring.userMessage(s, userMsg({ id: "ok", via: "plan_ok", taskId: "to", binding: "explicit" }));
+  while (s.userMessages.length < MAX_USER_MESSAGES) ring.userMessage(s, userMsg({ taskId: null, binding: null }));
+  ring.userMessage(s, userMsg({ id: "latest", taskId: "to", binding: "explicit" }));
+  expect(s.userMessages.some((m) => m.id === "ok")).toBe(true);
+  expect(s.userMessages.length).toBe(MAX_USER_MESSAGES);
+});
+
+test("landings round-trip, and a full ring drops published ones oldest first", () => {
+  const store = new LeadStore(dir, PID);
+  store.mutate((s) => {
+    ring.landing(s, landing({ id: "l1", state: "cutting", remote: null }));
+    ring.landing(s, landing({ id: "l2", state: "publishing", publish: { taskId: "t", messageId: "m", remote: "origin", tipSha: "a".repeat(40), requestedAt: 1 } }));
+  });
+  store.dispose();
+  const load = loadLeadStore(dir, PID);
+  expect(load.kind === "ok" && load.state.landings.map((l) => l.id)).toEqual(["l1", "l2"]);
+
+  const s = emptyLeadState(PID);
+  for (let i = 0; i < LEAD_MAX_LANDINGS; i++) s.landings.push(landing({ id: `l${i}`, state: i === 4 || i === 9 ? "published" : "open" }));
+  ring.landing(s, landing({ id: "fresh" }));
+  expect(s.landings.length).toBe(LEAD_MAX_LANDINGS);
+  expect(s.landings.some((l) => l.id === "l4")).toBe(false);
+  expect(s.landings.some((l) => l.id === "l9")).toBe(true);
 });

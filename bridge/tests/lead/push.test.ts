@@ -5,6 +5,7 @@ import { leadStorePath } from "../../src/lead/store";
 import { goal, needsYou as needsYouRow, store as storeFixture, task as taskRow } from "./wire-fixtures";
 import type { ComposedPush } from "../../src/push/compose";
 import { LeadPushPlanner } from "../../src/lead/push";
+import { buildLeadStateWire } from "../../src/lead/wire";
 import type { LeadService } from "../../src/lead/service";
 import { commitIn, fakeProofRun, git, makeRig, proofSeams, provenTask, restartedService, stopEverything, until, working, type Rig } from "./support";
 
@@ -23,10 +24,13 @@ interface FakeWire {
   tasks: Record<string, unknown>[];
   approvals: Record<string, unknown>[];
   needsYou: Record<string, unknown>[];
+  landings: Record<string, unknown>[];
+  backlog: { items: Record<string, unknown>[] };
+  at: number;
 }
 
 function rig(projectLabel = "antgrid") {
-  const wire: FakeWire = { quiet: false, lead: { sessionId: "LEAD" }, tasks: [], approvals: [], needsYou: [] };
+  const wire: FakeWire = { quiet: false, lead: { sessionId: "LEAD" }, tasks: [], approvals: [], needsYou: [], landings: [], backlog: { items: [] }, at: new Date(2030, 0, 1, 8, 0).getTime() };
   let listener: (() => void) | null = null;
   const sent: { c: ComposedPush; suffix: string }[] = [];
   let wireThrows = false;
@@ -157,7 +161,7 @@ describe("lead push planner", () => {
     r.need("n3", "worker_exited", "T1");
     await r.fire();
     expect(r.sent.map((s) => [s.c.leadEvent, s.c.title, s.c.body])).toEqual([
-      ["stuck", "Cache is stuck", "The new plan made no progress either. Tap to open."],
+      ["stuck", "Cache is stuck", "Still no progress after the lead changed course. Tap to open."],
       ["runaway", "Cache was paused", "It looked like a loop. Tap to open."],
       ["worker_exited", "Cache stopped unexpectedly", "Its work is kept. Tap to open."],
     ]);
@@ -200,6 +204,100 @@ describe("lead push planner", () => {
     r.need("n2", "worker_question", "T1", { question: { prompt: "Again?" } });
     await r.fire();
     expect(r.sent).toHaveLength(1);
+  });
+
+  test("a held question never reaches the wire, and the hand-off pushes once with the plain prompt", async () => {
+    const r = rig();
+    r.task("T1", "Dark mode");
+    r.planner.seed();
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+    // A re-seed while the Lead still holds the question must not swallow the later hand-off.
+    r.planner.seed();
+    r.need("n1", "worker_question", "T1", {
+      question: { prompt: "raw agent wording" },
+      plain: { prompt: "Which database should it use?" },
+    });
+    await r.fire();
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.c).toMatchObject({ title: "Dark mode needs you", body: "Which database should it use? Tap to open." });
+  });
+
+  test("a question the Lead answered never pushes", async () => {
+    const r = rig();
+    r.task("T1", "Dark mode");
+    r.planner.seed();
+    r.wire.needsYou.push({ id: "n1", kind: "worker_question", taskId: "T1", since: 1, resolvedAt: 2, answeredBy: "lead" });
+    await r.fire();
+    expect(r.sent).toHaveLength(0);
+  });
+
+  test("a question from the lead pushes once and not again after a seed", async () => {
+    const r = rig("antgrid");
+    r.task("T1", "Dark mode");
+    r.planner.seed();
+    const ask = { questions: [{ id: "q1", text: "Ship dark mode first?", options: [] }, { id: "q2", text: "Other?", options: [] }] };
+    r.need("n1", "lead_question", "T1", { ask });
+    r.need("n2", "lead_question", null, { ask });
+    await r.fire();
+    expect(r.sent.map((s) => [s.c.leadEvent, s.c.title, s.c.body])).toEqual([
+      ["needs_you", "Dark mode needs you", "Ship dark mode first? (+1 more). Tap to open."],
+      ["needs_you", "The antgrid lead needs you", "Ship dark mode first? (+1 more). Tap to open."],
+    ]);
+    r.planner.seed();
+    await r.fire();
+    expect(r.sent).toHaveLength(2);
+  });
+
+  test("an unavailable lead pushes once per card, worded by reason", async () => {
+    const r = rig("antgrid");
+    r.planner.seed();
+    r.need("u1", "lead_unavailable", null, { detail: { reason: "usage_limit", tool: "claude-code", resetsAt: new Date(2030, 0, 1, 9, 5).getTime() } });
+    r.need("u2", "lead_unavailable", null, { detail: { reason: "usage_limit", tool: "claude-code" } });
+    r.need("u3", "lead_unavailable", null, { detail: { reason: "sign_in", tool: "Claude Code" } });
+    r.need("u4", "lead_unavailable", null, { detail: { reason: "error", tool: "claude-code" } });
+    await r.fire();
+    expect(r.sent.map((s) => [s.c.leadEvent, s.c.title, s.c.body])).toEqual([
+      ["lead_unavailable", "The antgrid lead is unavailable", "Usage limit, resets 09:05. Your tasks wait. Tap to wake it."],
+      ["lead_unavailable", "The antgrid lead is unavailable", "Usage limit. Your tasks wait. Tap to wake it."],
+      ["lead_unavailable", "The antgrid lead can't sign in", "Sign in to Claude Code on this computer, then wake it."],
+      ["lead_unavailable", "The antgrid lead is unavailable", "It failed twice. Tap to see why."],
+    ]);
+    // The same card failing again is the same row.
+    r.wire.needsYou[0]!.detail = { reason: "error", tool: "claude-code" };
+    await r.fire();
+    expect(r.sent).toHaveLength(4);
+  });
+
+  test("a task done onto a ready landing says so, and the publish task says nothing", async () => {
+    const r = rig();
+    r.task("T1", "Dark mode", { landingId: "L1" });
+    r.task("T2", "Open the pull request", { publishes: "L1" });
+    r.wire.landings.push({ id: "L1", branch: "feature/dark-mode", state: "ready" });
+    r.planner.seed();
+    r.wire.tasks[0]!.state = "done";
+    r.wire.tasks[1]!.state = "done";
+    await r.fire();
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.c).toMatchObject({ title: "Dark mode is done", body: "feature/dark-mode is ready to hand off. Tap to open.", leadEvent: "done" });
+  });
+
+  test("a question about a backlog item names the item", async () => {
+    const r = rig();
+    r.wire.backlog.items.push({ id: "item-1", title: "Export to CSV" });
+    r.planner.seed();
+    r.need("n1", "lead_question", "item-1", { ask: { questions: [{ id: "q1", text: "Which columns?", options: [] }] } });
+    await r.fire();
+    expect(r.sent[0]!.c.title).toBe("Export to CSV needs you");
+  });
+
+  test("a usage limit that resets on another day says which day", async () => {
+    const r = rig();
+    r.planner.seed();
+    r.need("u1", "lead_unavailable", null, { detail: { reason: "usage_limit", tool: "claude-code", resetsAt: new Date(2030, 0, 3, 9, 5).getTime() } });
+    await r.fire();
+    expect(r.sent[0]!.c.body).toBe("Usage limit, resets 3 Jan 09:05. Your tasks wait. Tap to wake it.");
   });
 
   test("a failed agent pushes with its name", async () => {
@@ -295,6 +393,51 @@ describe("lead push planner", () => {
     r.need("n1", "no_proof", "T1");
     await r.fire();
     expect(r.sent).toHaveLength(0);
+  });
+});
+
+describe("lead push planner over the real wire", () => {
+  test("a question the Lead holds rings only when it is handed to the user, even across a re-seed", async () => {
+    const plain = {
+      prompt: "Which database should it use?",
+      options: [{ label: "Postgres", answer: { optionIds: ["a"] } }, { label: "SQLite", answer: { optionIds: ["b"] } }],
+      recommended: 0,
+    };
+    const held = needsYouRow({
+      id: "n1", kind: "worker_question", taskId: "t1", waitsOn: "lead", since: 5, plain,
+      question: { questionId: "q", kind: "text", prompt: "raw agent wording" },
+    });
+    let state = storeFixture({ projectId: "p", tasks: [taskRow({ id: "t1", title: "Dark mode" })], needsYou: [held] });
+    let listener: (() => void) | undefined;
+    const api = {
+      wire: () => buildLeadStateWire({ state, projectId: "p", now: 10, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true }),
+      state: () => state,
+      onChange: (fn: () => void) => { listener = fn; return () => {}; },
+    };
+    const sent: ComposedPush[] = [];
+    const planner = new LeadPushPlanner({ api: api as never, projectLabel: () => "p", send: (c) => sent.push(c) });
+    const fire = async () => { listener?.(); await Promise.resolve(); await Promise.resolve(); };
+
+    planner.seed();
+    await fire();
+    planner.seed();
+    await fire();
+    expect(sent).toHaveLength(0);
+
+    state = { ...state, needsYou: [{ ...held, waitsOn: "user", handedReason: "lead_passed" }] };
+    await fire();
+    await fire();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ title: "Dark mode needs you", body: "Which database should it use? Tap to open.", taskId: "t1" });
+
+    // A second question the Lead answers while it holds it never reaches the owner.
+    const second = { ...held, id: "n2", since: 30 };
+    state = { ...state, needsYou: [...state.needsYou, second] };
+    await fire();
+    state = { ...state, needsYou: [state.needsYou[0]!, { ...second, resolvedAt: 40, answeredBy: "lead" as const }] };
+    await fire();
+    expect(sent).toHaveLength(1);
+    planner.dispose();
   });
 });
 

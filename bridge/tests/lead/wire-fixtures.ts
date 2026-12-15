@@ -21,7 +21,7 @@ export function goal(over: Record<string, unknown> = {}) {
 export function task(over: Record<string, unknown> = {}): LeadTask {
   return LeadTaskSchema.parse({
     id: uid(), title: "Dark mode", short: "Dark mode", slug: "dark-mode", areas: [], state: "working", order: 0,
-    createdAt: 1, firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [], plan: { steps: [] },
+    createdAt: 1, firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [],
     stall: quiet, history: [], safeguards: [], ...over,
   });
 }
@@ -48,6 +48,7 @@ export function store(over: Record<string, unknown> = {}): LeadStoreState {
   return LeadStoreStateSchema.parse({
     version: 1, projectId: "p1",
     lead: { sessionId: "lead1", tool: "claude-code", concurrency: 3, status: "running", openedAt: 1 },
-    pastLeadSessionIds: [], tasks: [], userMessages: [], approvals: [], needsYou: [], workers: [], evidence: [], ...over,
+    pastLeadSessionIds: [], tasks: [], userMessages: [], approvals: [], needsYou: [], workers: [], evidence: [],
+    decisions: [], landings: [], ...over,
   });
 }

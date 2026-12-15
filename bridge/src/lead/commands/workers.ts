@@ -23,15 +23,27 @@ import {
 } from "../contracts";
 import { nextLeadBranch } from "../branch-names";
 import { gateOutbound, type GateOutcome } from "../outbound-gate";
+import { liveDecisionsFor } from "../decisions";
+import { nowFromPlan, nowFromReport, workerNowText } from "../now-line";
+import { classifyDestructive } from "../../safety/destructive-floor";
+import { MAX_LINE_CHARS, checkLineShape } from "../../safety/reply-shape";
 import type { LeadCtx } from "../service";
 import { progressKey } from "../stall";
 import { escalatesToUser, turnOutcome, turnOutcomeLabel } from "../turn-outcome";
 import { ring } from "../store";
 import { taskAuthorization } from "../task-authorization";
-import { renderLeadReport, renderWorkerPreamble } from "../templates";
+import {
+  renderLeadReport,
+  renderPublishPreamble,
+  renderUserToldAgent,
+  renderWorkerDecisions,
+  renderWorkerPreamble,
+} from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
 import { refreshFreshness } from "./proof";
-import { withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
+import { resolveLeadQuestionsFor } from "./ask-user";
+import { syncWorkerDecisions } from "./decisions";
+import { handHeldQuestionsToUser, withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
 import {
   assignSlots,
   cleanupCopies,
@@ -79,7 +91,13 @@ const REPORT_RING = 20;
 
 /** Every line from the Lead (or a user hint) to a worker goes through here, and
  *  the outcome is recorded so the app and the Lead both see what happened to it. */
-export async function sendThroughGate(ctx: LeadCtx, taskId: string, workerId: string, text: string): Promise<GateOutcome> {
+export async function sendThroughGate(
+  ctx: LeadCtx,
+  taskId: string,
+  workerId: string,
+  text: string,
+  opts: { lineIdPrefix?: "decisions"; from?: "lead" | "user" } = {},
+): Promise<GateOutcome> {
   const state = ctx.read();
   const task = findTask(state, taskId);
   const worker = state.workers.find((w) => w.sessionId === workerId);
@@ -96,9 +114,9 @@ export async function sendThroughGate(ctx: LeadCtx, taskId: string, workerId: st
       },
       enqueue: (line) => ctx.outbox.queue(line) as { ok: true } | { ok: false; code: "QUEUE_FULL" },
       now: ctx.now,
-      emitEvent: (line) => ctx.eventLine(line),
+      emitEvent: (line, id) => ctx.eventLine(line, [id]),
     },
-    { task, workerId, text, auth, approvedLines: ctx.approvedLines },
+    { task, workerId, text, auth, approvedLines: ctx.approvedLines, ...opts },
   );
 
   if (outcome.status === "queued") {
@@ -121,7 +139,7 @@ export async function sendThroughGate(ctx: LeadCtx, taskId: string, workerId: st
       t: task.title,
       matched: outcome.safeguards[0]?.command ?? "",
       approvalId: outcome.approval.id,
-    });
+    }, [taskId]);
   } else if (outcome.code === "RUNAWAY") {
     const count = ctx.runaway.countInWindow(taskId);
     await ctx.mutate((d) => {
@@ -134,7 +152,7 @@ export async function sendThroughGate(ctx: LeadCtx, taskId: string, workerId: st
         raiseNeedsYou(d, at, { taskId: t.id, kind: "runaway", workerId, detail: { count, workerId } });
       }
     });
-    ctx.event("runaway_held", { t: task.title, count });
+    ctx.event("runaway_held", { t: task.title, count }, [taskId]);
   }
   return outcome;
 }
@@ -146,6 +164,22 @@ function appendSafeguards(t: LeadTask, list: readonly LeadTask["safeguards"][num
 
 function gateRefusal(outcome: Extract<GateOutcome, { status: "refused" }>, extra?: Record<string, unknown>): LeadRefusal {
   return new LeadRefusal(outcome.code, outcome.message, extra);
+}
+
+/** The checks an answer the Lead gives for the user takes before it reaches the
+ *  agent: the same shape, floor and loop guard a message to it takes. A hit
+ *  means the user decides, so the caller hands the question over. */
+export function gateLeadAnswer(ctx: LeadCtx, row: { taskId: string | null; workerId?: string }, text: string): void {
+  const shape = checkLineShape(text);
+  if (!shape.ok) throw new LeadRefusal("REPLY_SHAPE", `The answer was not sent: it is ${shape.reason.replace("_", " ")}.`);
+  const checkout = ctx.read().workers.find((w) => w.sessionId === row.workerId)?.profile.checkoutPath ?? ctx.projectPath;
+  const floor = classifyDestructive(shape.text, checkout);
+  if (floor.hard.length > 0 || floor.warnings.length > 0) {
+    throw new LeadRefusal("ANSWER_NEEDS_USER", "That answer touches something the user must decide.");
+  }
+  if (row.taskId && row.workerId && ctx.runaway.check(row.taskId, row.workerId, shape.text) !== null) {
+    throw new LeadRefusal("RUNAWAY", "That answer looks like a loop with this agent.");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +211,32 @@ function liveWorker(ctx: LeadCtx, workerId: string): LeadWorker {
 // Lead tools
 // ---------------------------------------------------------------------------
 
+/** What a fresh agent is told first: the rules, then the decisions in force, then the work.
+ *  Without decisions it is exactly the rules and the work. */
+function firstMessage(ctx: LeadCtx, taskId: string, preamble: string, instruction?: string): { text: string; ids: string[]; omitted: number } {
+  const budget = MAX_LINE_CHARS - preamble.length - (instruction?.length ?? 0) - 4;
+  const block = renderWorkerDecisions(liveDecisionsFor(ctx.read(), taskId), budget);
+  // A block that cannot fit even its header is left to the follow-up message.
+  const fits = block.text.length > 0 && block.text.length <= budget;
+  const parts = [preamble, ...(fits ? [block.text] : []), ...(instruction !== undefined ? [instruction] : [])];
+  return {
+    text: parts.join("\n\n"),
+    ids: fits ? block.ids : [],
+    omitted: fits ? block.omitted : liveDecisionsFor(ctx.read(), taskId).length,
+  };
+}
+
+/** Remembers which decisions an agent was told, once the line is queued or held for approval. */
+async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly string[]): Promise<void> {
+  if (ids.length === 0) return;
+  await ctx.mutate((d) => {
+    const w = d.workers.find((x) => x.sessionId === workerId);
+    if (!w) return;
+    w.decisionIdsSent = [...ids];
+    w.decisionIdsSeen = [...new Set([...(w.decisionIdsSeen ?? []), ...ids])].slice(-300);
+  });
+}
+
 export async function startWorker(
   ctx: LeadCtx,
   actor: Actor,
@@ -198,8 +258,13 @@ export async function startWorker(
   if (live.filter((w) => w.taskId === task.id).length >= MAX_WORKERS_PER_TASK || live.length >= MAX_WORKERS_PER_LEAD) {
     throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
+  const landing = task.publishes !== undefined ? state.landings.find((l) => l.id === task.publishes) : undefined;
+  if (task.publishes !== undefined) {
+    if (live.some((w) => w.taskId === task.id)) throw new LeadRefusal("WORKER_LIMIT", "This task takes one agent.");
+    if (!landing || landing.state !== "publishing" || !landing.publish) throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
+  }
   // A report-only task has no base: its copy is cut from the project's HEAD commit.
-  const base = task.integration?.base ?? "";
+  const base = landing ? landing.branch : (task.integration?.base ?? "");
 
   const branch = await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name);
   const attemptId = randomUUID();
@@ -280,14 +345,21 @@ export async function startWorker(
       }).catch(() => undefined);
       throw err;
     }
-    const preamble = renderWorkerPreamble({
-      checkoutPath: record.path,
-      branch,
-      baseBranch: base,
-      allowedCommands: task.allowedCommands.map((a) => a.command),
-    });
-    const outcome = await sendThroughGate(ctx, task.id, entry.id, `${preamble}\n\n${input.instruction}`);
+    const preamble = landing
+      ? renderPublishPreamble({ checkoutPath: record.path, branch: landing.branch, remote: landing.publish!.remote, from: landing.from })
+      : renderWorkerPreamble({
+          checkoutPath: record.path,
+          branch,
+          baseBranch: base,
+          allowedCommands: task.allowedCommands.map((a) => a.command),
+        });
+    const first = landing
+      ? { text: `${preamble}\n\n${input.instruction}`, ids: [] as string[], omitted: 0 }
+      : firstMessage(ctx, task.id, preamble, input.instruction);
+    const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status === "refused") throw gateRefusal(outcome, { workerId: entry.id });
+    await noteDecisionsSent(ctx, entry.id, first.ids);
+    if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
     return {
       workerId: entry.id,
       branch,
@@ -322,7 +394,7 @@ function assertCanSend(ctx: LeadCtx, task: LeadTask, what: "start" | "send"): vo
   notBusy(task);
   if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
   if (task.hold) throw new LeadRefusal("TASK_HELD", "The task is on hold until the user answers.");
-  if (ctx.stall.sendGateClosed(task.stall)) throw new LeadRefusal("TASK_HELD", "Call update_plan first.");
+  if (ctx.stall.sendGateClosed(task.stall)) throw new LeadRefusal("TASK_HELD", "The task made no progress. Call change_course first.");
   void what;
 }
 
@@ -398,7 +470,8 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
     delete t.busy;
     hist(t, ctx.now(), "worker_restarted", `Agent restarted: ${w.name}`.slice(0, 200));
   });
-  if (actor === "user") ctx.event("user_restarted_worker", { t: task.title, restarted: 1 });
+  if (actor === "user") ctx.event("user_restarted_worker", { t: task.title, restarted: 1 }, [task.id]);
+  void syncWorkerDecisions(ctx, [w.sessionId]);
   return { restarted: true };
 }
 
@@ -449,8 +522,11 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
       baseBranch: task.integration?.base ?? "",
       allowedCommands: task.allowedCommands.map((a) => a.command),
     });
-    const outcome = await sendThroughGate(ctx, task.id, entry.id, preamble);
-    ctx.event("user_restarted_worker", { t: task.title, restarted: 0 });
+    const first = firstMessage(ctx, task.id, preamble);
+    const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
+    if (outcome.status !== "refused") await noteDecisionsSent(ctx, entry.id, first.ids);
+    if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
+    ctx.event("user_restarted_worker", { t: task.title, restarted: 0 }, [task.id]);
     return { workerId: entry.id, ...(outcome.status === "refused" ? { status: outcome.code } : {}) };
   } catch (err) {
     await ctx.mutate((d) => {
@@ -471,8 +547,17 @@ export async function stepIn(ctx: LeadCtx, actor: Actor, client: LeadClientInfo,
   requireUser(actor, "step in");
   if (!client.local) throw new LeadRefusal("LEAD_ROW_LOCKED", LOCAL_ONLY);
   const task = findTask(ctx.read(), liveWorker(ctx, input.sessionId).taskId);
-  if (await markInControl(ctx, input.sessionId, "step_in")) ctx.event("user_stepped_in", { t: task.title });
+  if (await markInControl(ctx, input.sessionId, "step_in")) ctx.event("user_stepped_in", { t: task.title }, [task.id]);
+  await handWorkerQuestions(ctx, input.sessionId);
   return {};
+}
+
+/** A question the Lead was still reading becomes the user's when they take the agent over. */
+async function handWorkerQuestions(ctx: LeadCtx, sessionId: string): Promise<void> {
+  if (!ctx.read().needsYou.some((n) => n.waitsOn === "lead" && n.resolvedAt === undefined && n.workerId === sessionId)) return;
+  await ctx.mutate((d) => {
+    handHeldQuestionsToUser(ctx, d, ctx.now(), (n) => n.workerId === sessionId, "user_in_control");
+  });
 }
 
 /** True only for the call that actually took control, so a caller announces a take-over once. */
@@ -512,22 +597,64 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionI
       hist(t, ctx.now(), "user_returned", "The user gave the agent back.");
     }
   });
-  ctx.event("user_returned", { t: task.title, headBefore, headAfter });
+  ctx.event("user_returned", { t: task.title, headBefore, headAfter }, [task.id]);
   ctx.outbox.drain(w.sessionId);
   void refreshFreshness(ctx, task.id).catch((err) => ctx.deps.reportError(err, "lead:refreshFreshness"));
   return {};
 }
 
-/** Typing to a lead-made worker is taking control of it. The caller has already refused a phone. */
-export function onUserPromptToWorker(ctx: LeadCtx, sessionId: string): void {
+/** Typing to a lead-made worker is taking control of it. The caller has already refused a phone.
+ *  The Lead hears every prompt, since what the user told the agent may change its plans. */
+export function onUserPromptToWorker(ctx: LeadCtx, sessionId: string, text: string, commandId?: string): void {
   const w = ctx.read().workers.find((x) => x.sessionId === sessionId);
   if (!w || w.gone) return;
   const task = ctx.read().tasks.find((t) => t.id === w.taskId);
+  if (!task) return;
   void markInControl(ctx, sessionId, "typed")
-    .then((took) => {
-      if (took && task) ctx.event("user_prompted_worker", { t: task.title });
+    .then(async (took) => {
+      await handWorkerQuestions(ctx, sessionId);
+      // Characters only: what the user typed to the agent never reaches a log.
+      log.info({ workerId: sessionId, chars: text.length, took }, "lead_user_prompted_worker");
+      ctx.queueLead(
+        "lead-report",
+        renderUserToldAgent({
+          taskTitle: task.title,
+          workerName: w.name,
+          workerId: sessionId,
+          text,
+          ...(commandId !== undefined ? { commandId } : {}),
+          tookControl: took,
+        }),
+        [task.id],
+      );
     })
     .catch((err) => ctx.deps.reportError(err, "lead:onUserPromptToWorker"));
+}
+
+/** Plan updates keep the task's "now" line current between reports. */
+export function onWorkerPlan(
+  ctx: LeadCtx,
+  sessionId: string,
+  entries: ReadonlyArray<{ text: string; status: string }>,
+  at: number,
+): void {
+  if (ctx.shuttingDown()) return;
+  const state = ctx.read();
+  const w = state.workers.find((x) => x.sessionId === sessionId);
+  const task = w ? state.tasks.find((t) => t.id === w.taskId) : undefined;
+  if (!w || w.gone || !task || task.state !== "working") return;
+  const running = nowFromPlan(entries);
+  if (running === undefined) return;
+  const live = state.workers.filter((x) => x.taskId === task.id && !x.gone).length;
+  const text = workerNowText(running, live > 1 ? w.name : undefined);
+  if (text === undefined || text === task.now?.text) return;
+  void ctx
+    .mutate((d) => {
+      const t = d.tasks.find((x) => x.id === task.id);
+      if (!t || t.state !== "working") return;
+      t.now = { text, at, by: "worker" };
+    })
+    .catch((err) => ctx.deps.reportError(err, "lead:onWorkerPlan"));
 }
 
 // ---------------------------------------------------------------------------
@@ -554,14 +681,23 @@ function settleTurnEnding(ctx: LeadCtx, sessionId: string, at: number): boolean 
   return true;
 }
 
+/** A turn end counts as pending from the moment it is noticed until its report is queued or dropped. */
+function reportSettled(ctx: LeadCtx, sessionId: string): void {
+  const left = (ctx.reportsPending.get(sessionId) ?? 0) - 1;
+  if (left > 0) ctx.reportsPending.set(sessionId, left);
+  else ctx.reportsPending.delete(sessionId);
+}
+
 export function onWorkerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEndInfo): void {
   if (ctx.shuttingDown()) {
     settleTurnEnding(ctx, sessionId, info.at);
+    reportSettled(ctx, sessionId);
     return;
   }
   void workerTurnEnd(ctx, sessionId, info)
     .catch((err) => ctx.deps.reportError(err, "lead:onWorkerTurnEnd"))
     .finally(() => {
+      reportSettled(ctx, sessionId);
       // Lines held only for this decision go now; an open card still holds them in canDeliver.
       if (settleTurnEnding(ctx, sessionId, info.at)) ctx.outbox.drain(sessionId);
     });
@@ -601,6 +737,10 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     : "";
 
   const excerpt = outcome.excerpt;
+  // A turn that follows a decisions update is the agent reading it, not its own progress.
+  const decisionTurn = ctx.decisionTurns.delete(sessionId);
+  const said = outcome.failed ? undefined : nowFromReport(tail);
+  const nowText = said === undefined ? undefined : workerNowText(said, live.length > 1 ? worker.name : undefined);
   const result = await ctx.mutate((d) => {
     const t = d.tasks.find((x) => x.id === task.id);
     const w = d.workers.find((x) => x.sessionId === sessionId);
@@ -639,13 +779,14 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
         raised = true;
       }
     }
+    if (nowText !== undefined && !isFinished(t)) t.now = { text: nowText, at, by: "worker" };
     if (!countStalls || t.state !== "working") return { step: "none" as const, progressed: false, raised };
     const sinceStall = goalsDone > (ctx.stallGoalCount.get(t.id) ?? goalsDone);
-    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked, goalDoneSinceStall: sinceStall, now: ctx.now() });
+    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn, goalDoneSinceStall: sinceStall, now: ctx.now() });
     t.stall = r.next;
-    if (r.step === "replan") {
+    if (r.step === "change_course") {
       ctx.stallGoalCount.set(t.id, goalsDone);
-      hist(t, at, "stall", "No progress over several turns; the lead was asked to change the plan.");
+      hist(t, at, "stall", "No progress over several turns; the lead was asked to change course.");
     } else if (r.step === "stuck") {
       t.hold = { kind: "stuck", since: at };
       hist(t, at, "stuck", "Stuck a second time; the user was asked.");
@@ -667,11 +808,12 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     );
   }
   if (result.progressed) ctx.runaway.recordProgress(sessionId);
-  if (result.step === "replan") ctx.event("stall_1", { t: task.title });
-  if (result.step === "stuck") ctx.event("stall_2", { t: task.title });
+  if (result.step === "change_course") ctx.event("stall_1", { t: task.title }, [task.id]);
+  if (result.step === "stuck") ctx.event("stall_2", { t: task.title }, [task.id]);
   if (result.raised) {
-    ctx.event("worker_failed", { t: task.title, w: worker.name, reason: outcome.kind === "sign_in" ? "sign-in" : "an error" });
+    ctx.event("worker_failed", { t: task.title, w: worker.name, reason: outcome.kind === "sign_in" ? "sign-in" : "an error" }, [task.id]);
   }
+  ctx.idleTold.delete(task.id);
 
   ctx.queueLead(
     "lead-report",
@@ -690,6 +832,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       reportTail: outcome.failed ? "" : tail,
       ...(outcome.failed ? { failure: { ...(excerpt ? { excerpt } : {}) } } : {}),
     }),
+    [task.id],
   );
   // The commits this turn made may have outdated a goal that was already done.
   void refreshFreshness(ctx, task.id).catch((err) => ctx.deps.reportError(err, "lead:refreshFreshness"));
@@ -727,7 +870,7 @@ export function onWorkerExited(ctx: LeadCtx, sessionId: string, info: { exitCode
       });
     })
     .then(() => {
-      if (!isFinished(task)) ctx.event("worker_exited", { t: task.title, code: info.exitCode ?? "unknown", ...(info.during ? { during: info.during } : {}) });
+      if (!isFinished(task)) ctx.event("worker_exited", { t: task.title, code: info.exitCode ?? "unknown", ...(info.during ? { during: info.during } : {}) }, [task.id]);
     })
     .catch((err) => ctx.deps.reportError(err, "lead:onWorkerExited"));
 }
@@ -744,6 +887,7 @@ export function onLeadExited(ctx: LeadCtx, info: { exitCode: number | null }): v
       const at = ctx.now();
       d.lead.status = "stopped";
       d.lead.stoppedAt = at;
+      handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
       for (const t of d.tasks) if (!isFinished(t) && t.closedAt === undefined && t.state !== "draft") t.hold ??= { kind: "lead_stopped", since: at };
       if (!openNeedsYou(d, (n) => n.kind === "lead_stopped")) {
         raiseNeedsYou(d, at, { taskId: null, kind: "lead_stopped", detail: { exitCode: info.exitCode ?? -1 } });
@@ -799,11 +943,17 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     }
     const running = d.workers.filter((w) => !w.gone);
     for (const w of d.workers) w.wantRunning = false;
+    handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
+    resolveLeadQuestionsFor(d, at, "all");
+    resolveNeedsYou(d, at, (n) => n.kind === "lead_unavailable");
     ring.pastLead(d, d.lead.sessionId);
     d.lead.status = "closed";
     d.lead.closedAt = at;
     return running.map((w) => w.sessionId);
   });
+  ctx.leadHeld = false;
+  ctx.leadFailures = 0;
+  ctx.idleTold.clear();
   ctx.bridgeStopped.add(lead.sessionId);
   await stopWorkerSessions(ctx, ids);
   try { await ctx.deps.sessions.stop(lead.sessionId); } catch (err) { ctx.deps.reportError(err, "lead:closeLead"); }
@@ -818,8 +968,9 @@ export async function pauseLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     if (!d.lead || d.lead.status !== "running") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not running.");
     d.lead.status = "paused";
     d.lead.pausedAt = ctx.now();
+    handHeldQuestionsToUser(ctx, d, ctx.now(), () => true, "lead_unavailable");
   });
-  ctx.event("lead_paused");
+  ctx.event("lead_paused", {}, []);
   return {};
 }
 
@@ -830,7 +981,7 @@ export async function resumeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     d.lead.status = "running";
     delete d.lead.pausedAt;
   });
-  ctx.event("lead_resumed");
+  ctx.event("lead_resumed", {}, []);
   // A bridge restart can leave a paused Lead's row stopped; resuming has to bring it back.
   const lead = ctx.read().lead;
   if (lead && !ctx.deps.sessions.isRunning(lead.sessionId)) {
@@ -850,6 +1001,7 @@ export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
       d.lead.status = "paused";
       d.lead.pausedAt = at;
     }
+    handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     for (const t of d.tasks) {
       if (t.state === "working") {
         t.state = "paused";
@@ -861,7 +1013,7 @@ export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
     return live.map((w) => w.sessionId);
   });
   await stopWorkerSessions(ctx, ids);
-  ctx.event("lead_paused");
+  ctx.event("lead_paused", {}, []);
   return {};
 }
 
@@ -874,12 +1026,17 @@ export async function restartLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     const at = ctx.now();
     d.lead.status = "running";
     delete d.lead.stoppedAt;
+    delete d.lead.unavailable;
+    handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     for (const t of d.tasks) if (t.hold?.kind === "lead_stopped") delete t.hold;
-    resolveNeedsYou(d, at, (n) => n.kind === "lead_stopped");
+    resolveNeedsYou(d, at, (n) => n.kind === "lead_stopped" || n.kind === "lead_unavailable");
   });
+  ctx.leadHeld = false;
+  ctx.leadFailures = 0;
+  ctx.idleTold.clear();
   ctx.bridgeStopped.delete(lead.sessionId);
   await ctx.deps.sessions.start(lead.sessionId);
-  ctx.event("restarted", { resumed: "", withdrawn: "", interrupted: "" });
+  ctx.event("restarted", { resumed: "", withdrawn: "", interrupted: "" }, []);
   ctx.outbox.drainAll();
   return {};
 }

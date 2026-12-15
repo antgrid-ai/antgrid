@@ -48,6 +48,24 @@ describe("lead observers in the core", () => {
     expect(seen).not.toHaveBeenCalled();
   });
 
+  test("a worker plan item reaches onWorkerPlan and is still forwarded; deltas and messages do not", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
+    const chat = await rig.startChat("w1");
+    const seen = spyOn(rig.core.lead!, "onWorkerPlan");
+    const entries = [{ text: "Do it", status: "running" }];
+    chat.send(createMessage("agent:item-updated", {
+      sessionId: "w1", turnId: "t1", itemId: "plan:t1", item: { itemId: "plan:t1", kind: "plan", entries },
+    }));
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0]![0]).toBe("w1");
+    expect(seen.mock.calls[0]![1]).toEqual(entries);
+    expect(rig.sent.some((m) => m.type === "agent:item-updated" && m.sessionId === "w1")).toBe(true);
+    chat.send(createMessage("agent:item-added", {
+      sessionId: "w1", turnId: "t1", itemId: "m1", item: { itemId: "m1", kind: "message", role: "assistant", text: "hi" },
+    }));
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
   test("a worker turn end reaches onWorkerTurnEnd with the report tail", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
     const chat = await rig.startChat("w1");
@@ -174,6 +192,29 @@ describe("lead observers in the core", () => {
     chat.exited!({ exitCode: 9 });
     await rig.waitFor(() => lead.mock.calls.length > 0, "onLeadExited");
     expect(lead.mock.calls[0]![0]).toEqual({ exitCode: 9 });
+  });
+
+  test("the lead's own turn end reaches onLeadTurnEnding before it is forwarded; a worker's does not", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "L1", role: "lead" }, { id: "w1", leadTaskId: "t1" }] });
+    spyOn(rig.core.lead!, "isCurrentLeadRow").mockImplementation((id: string) => id === "L1");
+    const chat = await rig.startChat("L1");
+    const turnEnds = () => rig!.sent.filter((m) => m.type === "agent:turn-end" && m.sessionId === "L1").length;
+    const forwardedFirst: number[] = [];
+    const seen = spyOn(rig.core.lead!, "onLeadTurnEnding").mockImplementation(() => { forwardedFirst.push(turnEnds()); });
+    chat.send(createMessage("agent:turn-start", { sessionId: "L1", turnId: "t1" }));
+    chat.send(createMessage("agent:turn-end", {
+      sessionId: "L1", turnId: "t1", stopReason: "error",
+      error: { category: "rate_limited", message: "limit reached", retryable: false },
+    }));
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen.mock.calls[0]![0]).toBe("L1");
+    expect(seen.mock.calls[0]![1]).toMatchObject({ stopReason: "error", error: { category: "rate_limited" } });
+    expect(forwardedFirst).toEqual([0]);
+    await rig.waitFor(() => turnEnds() === 1, "the forwarded turn end");
+
+    const worker = await rig.startChat("w1");
+    worker.send(createMessage("agent:turn-end", { sessionId: "w1", turnId: "t2", stopReason: "end_turn" }));
+    expect(seen).toHaveBeenCalledTimes(1);
   });
 
   const questionFrame = (sessionId: string) => createMessage("agent:question", {

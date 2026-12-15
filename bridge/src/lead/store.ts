@@ -25,10 +25,13 @@ import { dirname, join } from "node:path";
 import { atomicWriteFile } from "../discovery";
 import { logger } from "../logger";
 import {
+  LEAD_MAX_LANDINGS,
   LEAD_STORE_VERSION,
   LeadRefusal,
   LeadStoreStateSchema,
   MAX_APPROVALS_KEPT,
+  MAX_DECISIONS_STORED,
+  MAX_LIVE_DECISIONS_PER_SCOPE,
   MAX_WORKERS_STORED,
   MAX_EVIDENCE_KEPT,
   MAX_FINISHED_TASKS_KEPT,
@@ -46,9 +49,15 @@ import {
   USER_MESSAGE_PREVIEW_MAX,
   USER_TEXT_BUDGET,
   authorizes,
+  citesTask,
+  emptyLeadBacklog,
+  type BacklogChangeSet,
+  type BacklogPlan,
   type HistoryEvent,
   type LeadApproval,
+  type LeadDecision,
   type LeadEvidence,
+  type LeadLanding,
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
@@ -93,6 +102,9 @@ export function emptyLeadState(projectId: string): LeadStoreState {
     needsYou: [],
     workers: [],
     evidence: [],
+    decisions: [],
+    landings: [],
+    backlog: emptyLeadBacklog(),
   };
 }
 
@@ -184,7 +196,15 @@ const TOP_LEVEL_CAPS: [string, number][] = [
   ["needsYou", MAX_NEEDS_YOU_KEPT],
   ["workers", MAX_WORKERS_STORED],
   ["evidence", MAX_EVIDENCE_KEPT],
+  ["decisions", MAX_DECISIONS_STORED],
+  ["landings", LEAD_MAX_LANDINGS],
 ];
+
+const MAX_PLANS_KEPT = 10;
+const MAX_LEFT_OUT_KEPT = 50;
+const MAX_CHANGE_SETS_KEPT = 20;
+const MAX_IMPORTS_KEPT = 20;
+const MAX_CHANGES_PER_ITEM = 30;
 
 /** Oldest first, so an over-long array keeps its tail. Runs before the root
  *  parse because an array one row over its cap must not make a store unreadable. */
@@ -211,7 +231,35 @@ function trimOverlong(raw: unknown): { field: string; dropped: number }[] {
         t.historyDropped = prior + (before - t.history.length);
       }
       trimArray(t, "safeguards", MAX_SAFEGUARDS_PER_TASK, `tasks[${i}].safeguards`);
+      if (t.backlog !== null && typeof t.backlog === "object") {
+        trimArray(t.backlog as Record<string, unknown>, "changes", MAX_CHANGES_PER_ITEM, `tasks[${i}].backlog.changes`);
+      }
     });
+  }
+  if (Array.isArray(root.workers)) {
+    root.workers.forEach((worker, i) => {
+      if (worker === null || typeof worker !== "object") return;
+      const w = worker as Record<string, unknown>;
+      trimArray(w, "decisionIdsSent", 2 * MAX_LIVE_DECISIONS_PER_SCOPE, `workers[${i}].decisionIdsSent`);
+      trimArray(w, "decisionIdsSeen", MAX_DECISIONS_STORED, `workers[${i}].decisionIdsSeen`);
+    });
+  }
+  const backlog = root.backlog;
+  if (backlog !== null && typeof backlog === "object") {
+    const b = backlog as Record<string, unknown>;
+    // A waiting plan is the card the owner is looking at, so it outlives older ones.
+    if (Array.isArray(b.plans) && b.plans.length > MAX_PLANS_KEPT) {
+      const plans = [...b.plans] as { status?: unknown }[];
+      while (plans.length > MAX_PLANS_KEPT) {
+        const idx = plans.findIndex((p) => p?.status !== "waiting");
+        plans.splice(idx >= 0 ? idx : 0, 1);
+      }
+      trimmed.push({ field: "backlog.plans", dropped: b.plans.length - plans.length });
+      b.plans = plans;
+    }
+    trimArray(b, "leftOut", MAX_LEFT_OUT_KEPT, "backlog.leftOut");
+    trimArray(b, "changeSets", MAX_CHANGE_SETS_KEPT, "backlog.changeSets");
+    trimArray(b, "imports", MAX_IMPORTS_KEPT, "backlog.imports");
   }
   return trimmed;
 }
@@ -268,9 +316,9 @@ export function loadLeadStore(abDir: string, projectId: string, ioOverride?: Par
 
 /** Drops rows until one slot is free, preferring rows `expendable` accepts and
  *  falling back to the oldest, so a full array can never refuse an append. */
-function makeRoom<T>(rows: T[], cap: number, expendable: (row: T) => boolean): void {
+function makeRoom<T>(rows: T[], cap: number, ...expendable: ((row: T) => boolean)[]): void {
   while (rows.length >= cap) {
-    const idx = rows.findIndex(expendable);
+    const idx = expendable.reduce((found, pick) => (found >= 0 ? found : rows.findIndex(pick)), -1);
     rows.splice(idx >= 0 ? idx : 0, 1);
   }
 }
@@ -279,6 +327,15 @@ function taskIsOpen(state: LeadStoreState, taskId: string | null): boolean {
   if (taskId === null) return false;
   const task = state.tasks.find((t) => t.id === taskId);
   return task !== undefined && task.closedAt === undefined;
+}
+
+/** A message cited by several tasks stays authoritative while any one is open. */
+function messageIsOnOpenTask(state: LeadStoreState, m: UserMessage): boolean {
+  return [m.taskId, ...(m.alsoTaskIds ?? [])].some((id) => taskIsOpen(state, id));
+}
+
+function messageIsOnTask(m: UserMessage): boolean {
+  return m.taskId !== null || (m.alsoTaskIds ?? []).length > 0;
 }
 
 function preview(text: string): string {
@@ -294,7 +351,8 @@ function enforceUserTextBudget(state: LeadStoreState): void {
     // Unbound text is still waiting for its task; an authorizing message of an
     // open task is the evidence its allowed commands rest on.
     if (m.trimmed || m.binding === null) continue;
-    if (authorizes(m) && taskIsOpen(state, m.taskId)) continue;
+    // A plan_ok is the evidence its item's goals and commands rest on.
+    if ((authorizes(m) || m.via === "plan_ok") && messageIsOnOpenTask(state, m)) continue;
     const before = m.text.length;
     m.text = preview(m.text);
     m.trimmed = true;
@@ -360,9 +418,50 @@ export const ring = {
   },
 
   userMessage(state: LeadStoreState, m: UserMessage): void {
-    makeRoom(state.userMessages, MAX_USER_MESSAGES, (x) => x.taskId !== null && !taskIsOpen(state, x.taskId));
+    makeRoom(
+      state.userMessages,
+      MAX_USER_MESSAGES,
+      (x) => messageIsOnTask(x) && !messageIsOnOpenTask(state, x),
+      (x) => !messageIsOnTask(x) && x.via !== "plan_ok",
+      (x) => !(x.via === "plan_ok" && messageIsOnOpenTask(state, x)),
+    );
     state.userMessages.push(m);
     enforceUserTextBudget(state);
+  },
+
+  /** An ended decision goes first, then a live one of a closed task, then the
+   *  oldest: a full ring never refuses a new one. */
+  decision(state: LeadStoreState, d: LeadDecision): void {
+    makeRoom(
+      state.decisions,
+      MAX_DECISIONS_STORED,
+      (x) => x.state !== "live",
+      (x) => x.taskId !== null && !taskIsOpen(state, x.taskId),
+    );
+    state.decisions.push(d);
+  },
+
+  /** A waiting plan is never the one dropped while an older settled one exists. */
+  plan(state: LeadStoreState, p: BacklogPlan): void {
+    makeRoom(state.backlog.plans, MAX_PLANS_KEPT, (x) => x.status !== "waiting");
+    state.backlog.plans.push(p);
+  },
+
+  leftOut(state: LeadStoreState, row: LeadStoreState["backlog"]["leftOut"][number]): void {
+    makeRoom(state.backlog.leftOut, MAX_LEFT_OUT_KEPT);
+    state.backlog.leftOut.push(row);
+  },
+
+  changeSet(state: LeadStoreState, c: BacklogChangeSet): void {
+    makeRoom(state.backlog.changeSets, MAX_CHANGE_SETS_KEPT);
+    state.backlog.changeSets.push(c);
+  },
+
+  /** Published landings go first, oldest first; the caller refuses before the
+   *  ring is full of unpublished ones. */
+  landing(state: LeadStoreState, l: LeadLanding): void {
+    makeRoom(state.landings, LEAD_MAX_LANDINGS, (x) => x.state === "published");
+    state.landings.push(l);
   },
 };
 
@@ -370,11 +469,31 @@ function pruneFinishedTasks(state: LeadStoreState): void {
   const finished = state.tasks.filter((t) => t.closedAt !== undefined);
   const over = finished.length - MAX_FINISHED_TASKS_KEPT;
   if (over <= 0) return;
+  // A missing dependency never counts as done, so pruning one would hold its open dependent forever.
+  const needed = new Set(state.tasks.filter((t) => t.closedAt === undefined).flatMap((t) => t.afterTaskIds));
   const drop = new Set(
-    [...finished].sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0)).slice(0, over).map((t) => t.id),
+    finished
+      .filter((t) => !needed.has(t.id))
+      .sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0))
+      .slice(0, over)
+      .map((t) => t.id),
   );
   state.tasks = state.tasks.filter((t) => !drop.has(t.id));
   state.workers = state.workers.filter((w) => !drop.has(w.taskId));
+  state.decisions = state.decisions.filter((d) => d.taskId === null || !drop.has(d.taskId));
+
+  const onlyPruned = (ids: readonly (string | undefined)[]): boolean => {
+    const named = ids.filter((id): id is string => id !== undefined);
+    return named.length > 0 && named.every((id) => drop.has(id));
+  };
+  const b = state.backlog;
+  const prunedPlans = new Set(
+    b.plans.filter((p) => p.status !== "waiting" && onlyPruned(p.taskIds ?? [])).map((p) => p.id),
+  );
+  b.plans = b.plans.filter((p) => !prunedPlans.has(p.id));
+  b.changeSets = b.changeSets.filter((c) => !onlyPruned([c.finishedTaskId, c.nextUpTaskId]));
+  b.leftOut = b.leftOut.filter((l) => !prunedPlans.has(l.planId));
+  if (b.replanPending && drop.has(b.replanPending.taskId)) delete b.replanPending;
 }
 
 // ---------------------------------------------------------------------------

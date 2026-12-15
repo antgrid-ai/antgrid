@@ -1,20 +1,27 @@
-// Task, goal and chat commands. Every command takes the actor, and only "user"
-// may record user text: the one writer of it is module-private here, and
-// authorization-feed.test.ts scans for every call site.
+// Task, goal and chat commands. Every command takes the actor; only "user" may
+// record the owner's text, and the writers of it live in user-text.ts, whose
+// call sites authorization-feed.test.ts scans.
 
 import { randomUUID } from "node:crypto";
+import { LS_REMOTE_TIMEOUT_MS, runGitRemote } from "../../git-branches";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import {
+  COURSE_LEVER_TEXT,
   DONE_AUTO_CLOSE_MS,
   LeadRefusal,
   MAX_GOALS_PER_TASK,
+  MAX_TASK_DEPS,
   NOW_TEXT_MAX,
   isReportOnly,
   TITLE_MAX,
   authorizes,
+  citesTask,
   shortTitle,
+  taskBaseBranch,
+  uncite,
   type ClosePreview,
+  type CourseLever,
   type HistoryEvent,
   type LeadApproval,
   type LeadGoal,
@@ -26,15 +33,28 @@ import {
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
+import { firstUnfinishedDep, itemReady, keepGoingWaits, openBacklogItems, positionOf } from "../backlog-order";
+import { liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
 import { leadBranchStem, taskSlug } from "../branch-names";
 import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { ring } from "../store";
 import { proofLine as joinProofLine } from "../proof-runner";
-import { renderLeadUser } from "../templates";
-import { buildLeadTaskDetail, firstWords } from "../wire";
+import { LEAD_EVENT, renderGoalReplaced, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
+import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
+import { renderOkText, keepGoingPicks, onTaskFinishedForBacklog } from "./backlog";
+import {
+  adoptDecisions,
+  followMessageDecisions,
+  releaseTaskDecisions,
+  syncWorkerDecisions,
+} from "./decisions";
+import { resolveLeadQuestionsFor } from "./ask-user";
+import { cutLanding, dropEmptyProposedLanding, finishPublish, landingMembers, proposeLanding, settleLanding } from "./landings";
 import { checkGoal, refreshFreshness } from "./proof";
 import { withdrawStoppedWorkerQuestions } from "./questions";
+import { sendToTaskWorkers, setTriage } from "./triage";
+import { recordPlanOk, recordUserText } from "./user-text";
 
 export type Actor = "lead" | "user";
 export type Result = Record<string, unknown>;
@@ -192,20 +212,6 @@ async function defaultBase(ctx: LeadCtx): Promise<string | null> {
 const BASE_REQUIRED_TEXT = "This task merges, so it needs a branch to merge into. The user can pick one on the draft card.";
 const AGENT_BRANCH_TEXT = "That branch belongs to an agent. Pick the branch the work should land on.";
 
-/** The only writer of user text. Module-private: a tool argument must never reach it. */
-function recordUserText(
-  draft: LeadStoreState,
-  at: number,
-  text: string,
-  via: UserMessage["via"],
-  taskId: string | null,
-  binding: UserMessage["binding"],
-): UserMessage {
-  const m: UserMessage = { id: randomUUID(), at, text, via, taskId, binding };
-  ring.userMessage(draft, m);
-  return draft.userMessages.find((x) => x.id === m.id) ?? m;
-}
-
 /** The text of a hint is recorded through here so `commands/approvals.ts` never holds the writer itself. */
 export function recordHintForUser(
   actor: Actor,
@@ -215,7 +221,8 @@ export function recordHintForUser(
   taskId: string,
 ): UserMessage {
   requireUser(actor, "send a hint");
-  return recordUserText(draft, at, text, "hint", taskId, "explicit");
+  const id = recordUserText(draft, at, text, "hint", taskId, "explicit");
+  return draft.userMessages.find((x) => x.id === id) ?? { id, at, text, via: "hint", taskId, binding: "explicit" };
 }
 
 function goalList(task: LeadTask): string {
@@ -240,7 +247,7 @@ function singleLine(command: string): void {
   }
 }
 
-function messageById(state: LeadStoreState, id: string): UserMessage {
+export function messageById(state: LeadStoreState, id: string): UserMessage {
   const m = state.userMessages.find((x) => x.id === id);
   if (!m) throw new LeadRefusal("UNKNOWN_MESSAGE", `There is no message ${id}. Call get_state to see the unbound messages.`);
   return m;
@@ -254,33 +261,175 @@ function nextOrder(state: LeadStoreState): number {
 // Slot assignment
 // ---------------------------------------------------------------------------
 
+/** Open cards that stop a task's agents until the user answers. A question the
+ *  Lead still holds is not one: the user has not been asked yet. */
+const BLOCKING_NEEDS_YOU: ReadonlySet<LeadNeedsYou["kind"]> = new Set([
+  "approval",
+  "worker_question",
+  "worker_failed",
+  "stuck",
+  "runaway",
+  "base_blocked",
+  "final_check_blocked",
+  "worker_exited",
+]);
+
+function holdsSlot(d: LeadStoreState, t: LeadTask): boolean {
+  if (t.state !== "working" || t.hold || t.publishes !== undefined) return false;
+  return !d.needsYou.some(
+    (n) =>
+      n.resolvedAt === undefined &&
+      n.taskId === t.id &&
+      BLOCKING_NEEDS_YOU.has(n.kind) &&
+      !(n.kind === "worker_question" && n.waitsOn === "lead"),
+  );
+}
+
+/** Only a finished dependency unblocks: one that was cancelled, dropped or deleted keeps the task waiting for the Lead or the user. */
+function depBlocked(d: Pick<LeadStoreState, "tasks">, t: Pick<LeadTask, "afterTaskIds">): boolean {
+  return t.afterTaskIds.some((id) => d.tasks.find((x) => x.id === id)?.state !== "done");
+}
+
+export function appendChange(
+  t: LeadTask,
+  at: number,
+  actor: "user_panel" | "user_chat" | "lead" | "bridge",
+  kind: NonNullable<LeadTask["backlog"]>["changes"][number]["kind"],
+  detail: string,
+  extra: { userMessageId?: string; reason?: string } = {},
+): void {
+  if (!t.backlog) return;
+  t.backlog.changes.push({ id: randomUUID(), at, actor, kind, detail: detail.slice(0, 120), ...extra });
+  if (t.backlog.changes.length > 30) t.backlog.changes.splice(0, t.backlog.changes.length - 30);
+}
+
+/** One writer of "this task begins": slot assignment, the owner's Start and keep going all end here. */
+function beginTask(
+  d: LeadStoreState,
+  t: LeadTask,
+  at: number,
+  by: { kind: "user" | "keep_going" | "message"; userMessageId?: string },
+  base: string | undefined,
+): void {
+  t.state = "queued";
+  if (base) t.integration = { base, state: "pending" };
+  if (t.backlog) {
+    t.backlog.startedBy = { kind: by.kind, ...(by.userMessageId ? { userMessageId: by.userMessageId } : {}), at };
+    appendChange(t, at, by.kind === "keep_going" ? "bridge" : "user_chat", "started", by.kind === "keep_going" ? "Started by keep going" : "Started", by.userMessageId ? { userMessageId: by.userMessageId } : {});
+  }
+  settleLanding(d, t.base?.landingId, at);
+}
+
+function pickId(p: unknown): string | undefined {
+  if (typeof p === "string") return p;
+  const o = p as { taskId?: unknown; id?: unknown } | null;
+  const id = o?.taskId ?? o?.id;
+  return typeof id === "string" ? id : undefined;
+}
+
 /** Runs after every state change that can free or take a slot. Lowering the
- *  limit never stops anything; it only blocks starts. */
+ *  limit never stops anything; it only blocks starts. A task that is paused,
+ *  held or waiting on a card gives its slot up, and resuming or answering never
+ *  waits for one, so more tasks can briefly run than the limit. */
 export async function assignSlots(ctx: LeadCtx): Promise<void> {
-  const started = await ctx.mutate((d) => {
-    const used = () => d.tasks.filter((t) => t.state === "working" || t.state === "paused").length;
-    const out: LeadTask[] = [];
+  // Git and the keep-going choice stay outside the store lock. Only as many
+  // picks as there are free slots are prepared, so keep going never cuts a
+  // branch for an item that will not start now.
+  const free = (() => {
+    const s = ctx.read();
+    return (s.lead?.concurrency ?? 1) - s.tasks.filter((t) => holdsSlot(s, t)).length - s.tasks.filter((t) => t.state === "queued" && !depBlocked(s, t)).length;
+  })();
+  const picked = free <= 0
+    ? []
+    : ((await keepGoingPicks(ctx)) as readonly unknown[]).map(pickId).filter((x): x is string => x !== undefined).slice(0, free);
+  const pickBases = new Map<string, string | null>();
+  if (picked.length > 0) {
+    const fallback = await defaultBase(ctx).catch(() => null);
+    for (const id of picked) {
+      const t = ctx.read().tasks.find((x) => x.id === id);
+      if (!t) continue;
+      const landing = t.base?.landingId ? ctx.read().landings.find((l) => l.id === t.base!.landingId) : undefined;
+      if (landing && (landing.state === "proposed" || landing.state === "cutting")) {
+        try {
+          await cutLanding(ctx, landing.id);
+        } catch (err) {
+          log.warn({ taskId: id, code: (err as { code?: string }).code }, "lead_keep_going_cut_failed");
+          continue;
+        }
+      }
+      const b = t.base?.branch ?? fallback;
+      pickBases.set(id, b && (await localBranchExists(ctx, b)) ? b : null);
+    }
+  }
+
+  const out = await ctx.mutate((d) => {
     const at = ctx.now();
     const concurrency = d.lead?.concurrency ?? 1;
+    const open = d.lead !== null && d.lead.status !== "closed";
+    const used = () => d.tasks.filter((t) => holdsSlot(d, t)).length;
+    const started: { id: string; title: string; goals: string; base: string; newBranch: string }[] = [];
+    const promoted: { id: string; title: string }[] = [];
+    const orphaned: { id: string; title: string; dep: string }[] = [];
+
+    if (open) {
+      const waiting = () => d.tasks.filter((t) => t.state === "queued" && !depBlocked(d, t)).length;
+      for (const id of picked) {
+        if (concurrency - used() - waiting() <= 0) break;
+        const t = d.tasks.find((x) => x.id === id);
+        const base = pickBases.get(id);
+        if (!t || t.state !== "draft" || base === undefined) continue;
+        if (base === null && !isReportOnly(t)) continue;
+        beginTask(d, t, at, { kind: "keep_going" }, base ?? undefined);
+        promoted.push({ id: t.id, title: t.title });
+      }
+    }
+
     for (const t of [...d.tasks].filter((x) => x.state === "queued").sort((a, b) => a.order - b.order)) {
-      const dep = t.dependsOnTaskId ? d.tasks.find((x) => x.id === t.dependsOnTaskId) : undefined;
-      const depOpen = dep !== undefined && !isFinished(dep);
-      if (!depOpen && used() < concurrency && d.lead?.status !== "closed") {
+      const blocked = depBlocked(d, t);
+      if (!blocked && open && used() < concurrency) {
         t.state = "working";
         t.startedAt = at;
         delete t.now;
+        ctx.idleTold.delete(t.id);
         hist(t, at, "task_started", "Task started.");
-        out.push(t);
-      } else {
-        const text = depOpen
-          ? `Queued · Starts when ${dep.title} finishes`
-          : "Queued · Starts when a slot frees up";
-        t.now = { text: text.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
+        const landing = t.base?.landingId ? d.landings.find((l) => l.id === t.base!.landingId) : undefined;
+        started.push({
+          id: t.id,
+          title: t.title,
+          goals: goalList(t),
+          base: taskBaseBranch(t) ?? "",
+          newBranch: landing && t.base?.from !== undefined ? landing.branch : "",
+        });
+        continue;
       }
+      let text = "Queued · Starts when a slot frees up";
+      if (blocked) {
+        // A dropped dependency blocks for good, so it is named before one that is merely unfinished.
+        const goneId = t.afterTaskIds.find((id) => {
+          const s = d.tasks.find((x) => x.id === id)?.state;
+          return s === undefined || s === "cancelled";
+        });
+        const dep = goneId === undefined ? firstUnfinishedDep(d, t) : undefined;
+        if (goneId !== undefined || dep === undefined) {
+          const title = d.tasks.find((x) => x.id === goneId)?.title ?? "a task that is gone";
+          text = `Waits on ${title}, which was dropped`.slice(0, NOW_TEXT_MAX);
+          if (t.now?.text !== text) {
+            appendChange(t, at, "bridge", "dep_gone", `${title} was dropped`);
+            orphaned.push({ id: t.id, title: t.title, dep: title });
+          }
+        } else {
+          text = `Queued · Starts when ${dep.title} finishes`;
+        }
+      }
+      t.now = { text: text.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
     }
-    return out.map((t) => ({ title: t.title, goals: goalList(t), base: t.integration?.base ?? "" }));
+    return { started, promoted, orphaned };
   });
-  for (const t of started) ctx.event("task_started", { t: t.title, goals: t.goals, base: t.base });
+  for (const t of out.promoted) ctx.event("backlog_started", { t: t.title }, [t.id]);
+  for (const t of out.orphaned) ctx.event("backlog_dep_gone", { t: t.title, dep: t.dep }, [t.id]);
+  for (const t of out.started) {
+    ctx.event("task_started", { t: t.title, goals: t.goals, base: t.base, ...(t.newBranch ? { newBranch: t.newBranch } : {}) }, [t.id]);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -300,16 +449,84 @@ type CreateTaskInput = {
     userMessageId: string;
     dependsOn?: number[];
     proof: ProofSpec;
+    assumed?: string;
   }[];
   allowedCommands: { command: string; userMessageId: string }[];
-  plan: { goal: number; text: string }[];
-  dependsOnTaskId?: string;
+  decisionIds?: string[];
+  afterTaskIds?: string[];
+  research?: true;
   replaceDraftId?: string;
   base?: { branch: string; quote: string; userMessageId: string };
+  newBranch?: { name: string; from?: string; fromQuote?: string; userMessageId?: string };
 };
+
+const ANSWER_SOURCE_TEXT = "An answer to an agent's question can be a decision, not a goal or a task.";
+const PUBLISH_TASK_TEXT = "Antgrid made this task for the user's Create PR tap; it cannot be changed.";
+
+export function notPublishTask(t: Pick<LeadTask, "publishes">): void {
+  if (t.publishes !== undefined) throw new LeadRefusal("PUBLISH_TASK", PUBLISH_TASK_TEXT);
+}
+
+function reachesTask(d: LeadStoreState, from: string, target: string, seen = new Set<string>()): boolean {
+  if (from === target) return true;
+  if (seen.has(from)) return false;
+  seen.add(from);
+  return (d.tasks.find((t) => t.id === from)?.afterTaskIds ?? []).some((id) => reachesTask(d, id, target, seen));
+}
+
+/** Another task already holds this message by the owner's choice, so the Lead may not share it. */
+function heldByOwnerElsewhere(d: LeadStoreState, m: UserMessage, taskId: string | undefined): LeadTask | undefined {
+  if (m.taskId === null || m.taskId === taskId || (taskId !== undefined && citesTask(m, taskId))) return undefined;
+  if (m.binding === "lead") return undefined;
+  return d.tasks.find((t) => t.id === m.taskId) ?? ({ title: "another task" } as LeadTask);
+}
+
+/** Every refusal that needs git, run before the store lock is taken. */
+async function checkNewBranch(
+  ctx: LeadCtx,
+  nb: NonNullable<CreateTaskInput["newBranch"]>,
+): Promise<{ name: string; from: string; fromDefault: boolean }> {
+  const name = nb.name;
+  const bad = (why: string) => new LeadRefusal("BRANCH_NAME_INVALID", `Git can't use "${name.slice(0, 60)}" as a branch name: ${why}. Pick another name.`);
+  if (!branchNameOk(name)) throw bad("it is not a plain branch name");
+  const lower = name.toLowerCase();
+  if (lower === "lead" || lower === "antgrid-lead" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-lead/") || lower.startsWith("lead/")) {
+    throw bad("the name belongs to Antgrid's agents");
+  }
+  if (await isLeadBranch(ctx, ctx.read(), name)) throw bad("the name belongs to an agent");
+  if ((await ctx.git(ctx.projectPath, ["check-ref-format", `refs/heads/${name}`])).exitCode !== 0) throw bad("git refuses it");
+
+  const owner = ctx.read().landings.find((l) => l.branch === name);
+  if (owner && (owner.state === "publishing" || owner.state === "published")) {
+    throw new LeadRefusal("LANDING_PUBLISHED", "That branch already has a pull request. Pick another name.");
+  }
+  if (!owner) {
+    for (const b of (await localBranches(ctx)) ?? []) {
+      const l = b.toLowerCase();
+      if (l === lower || lower.startsWith(`${l}/`) || l.startsWith(`${lower}/`)) {
+        throw new LeadRefusal("BRANCH_EXISTS", "That branch already exists; pass it as base instead.");
+      }
+    }
+  }
+  const dflt = await defaultBase(ctx).catch(() => null);
+  const from = nb.from ?? dflt;
+  if (from === null) throw new LeadRefusal("BASE_NOT_FOUND", "There is no branch to make the new branch from. Ask the user which existing branch to use.");
+  if (!branchNameOk(from) || !(await localBranchExists(ctx, from))) {
+    throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${from}. Ask the user which existing branch to start from.`);
+  }
+  if (from !== dflt && (await isLeadBranch(ctx, ctx.read(), from))) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+  return { name, from, fromDefault: from === dflt };
+}
 
 export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskInput): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead proposes tasks.");
+  if (input.base && input.newBranch) throw new LeadRefusal("INVALID_ARGUMENT", "Pass base or newBranch, not both.");
+  if (input.research && input.replaceDraftId !== undefined) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "A research task starts at once, so it cannot replace a draft.");
+  }
+  if (input.research && input.newBranch) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "A research task does not land anywhere, so it takes no newBranch.");
+  }
   // Git reads stay outside the store lock.
   if (input.base) {
     if (!branchNameOk(input.base.branch) || !(await localBranchExists(ctx, input.base.branch))) {
@@ -320,10 +537,17 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     }
     if (await isLeadBranch(ctx, ctx.read(), input.base.branch)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
   }
+  const nb = input.newBranch ? await checkNewBranch(ctx, input.newBranch) : undefined;
   // Best effort: a failing git must not stop the proposal.
   const fallback = await defaultBase(ctx).catch(() => null);
-  return ctx.mutate((d) => {
+  const researchBase = input.research ? (input.base?.branch ?? fallback) : null;
+  if (researchBase && !input.base && !(await localBranchExists(ctx, researchBase))) {
+    throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${researchBase} no longer exists.`);
+  }
+
+  const made = await ctx.mutate((d) => {
     const at = ctx.now();
+    if (input.research) requireLeadOpen(d);
     let draftOrder: number | undefined;
     let draftId: string | undefined;
     let oldBase: LeadTaskBase | undefined;
@@ -336,12 +560,22 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
           "The task has started. Use add_goal for new goals and request_approval for new commands.",
         );
       }
+      if (old.backlog?.confirmed !== undefined) {
+        throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this backlog item. Change it through update_backlog.");
+      }
+      notPublishTask(old);
       draftOrder = old.order;
       draftId = old.id;
       oldBase = old.base;
     }
-    if (input.dependsOnTaskId !== undefined && !d.tasks.some((t) => t.id === input.dependsOnTaskId && t.id !== draftId)) {
-      throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${input.dependsOnTaskId}.`);
+    const afterTaskIds = [...new Set(input.afterTaskIds ?? [])];
+    if (afterTaskIds.length > MAX_TASK_DEPS) throw new LeadRefusal("INVALID_ARGUMENT", "A task waits on at most 10 others.");
+    for (const dep of afterTaskIds) {
+      if (draftId !== undefined && dep === draftId) throw new LeadRefusal("BAD_DEPENDENCY", "A task cannot wait on itself.");
+      if (!d.tasks.some((t) => t.id === dep)) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${dep}.`);
+      if (draftId !== undefined && reachesTask(d, dep, draftId)) {
+        throw new LeadRefusal("BAD_DEPENDENCY", "That dependency would make tasks wait on each other.");
+      }
     }
 
     const ids = new Set(input.userMessageIds);
@@ -349,8 +583,10 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       const m = messageById(d, id);
       if (m.trimmed) throw new LeadRefusal("INVALID_ARGUMENT", "That message was cut short and cannot be a source.");
       if (m.via === "hint") throw new LeadRefusal("INVALID_ARGUMENT", "A hint cannot be the source of a task.");
-      if (m.taskId !== null && m.taskId !== draftId) {
-        throw new LeadRefusal("MESSAGE_NOT_BOUND", "This message already belongs to another task.");
+      if (m.via === "answer") throw new LeadRefusal("INVALID_ARGUMENT", ANSWER_SOURCE_TEXT);
+      const held = heldByOwnerElsewhere(d, m, draftId);
+      if (held) {
+        throw new LeadRefusal("MESSAGE_NOT_BOUND", `The user put this message on task "${held.title}"; quote it only there, or ask the user.`);
       }
     }
 
@@ -379,6 +615,13 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       }
       if (d.workers.some((w) => w.branch === input.base!.branch)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
     }
+    if (nb && !nb.fromDefault) {
+      const spec = input.newBranch!;
+      const m = spec.userMessageId !== undefined && ids.has(spec.userMessageId) ? messageById(d, spec.userMessageId) : undefined;
+      if (!m || !spec.fromQuote || !authorizes(m) || !quoteIn(spec.fromQuote, m.text) || !namesBranch(spec.fromQuote, nb.from)) {
+        throw new LeadRefusal("QUOTE_NOT_FOUND", "newBranch.from must quote the user's own words that name the branch.");
+      }
+    }
     if (input.goals.filter((g) => g.proof.kind === "merge").length > 1) {
       throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
     }
@@ -389,22 +632,29 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         if (dep >= i) throw new LeadRefusal("INVALID_ARGUMENT", "A goal can only depend on an earlier goal.");
       }
     });
-    for (const p of input.plan) {
-      if (p.goal >= input.goals.length) throw new LeadRefusal("INVALID_ARGUMENT", "A plan step names a goal that does not exist.");
-    }
 
+    let base: LeadTaskBase | undefined;
+    let baseKept: string | undefined;
+    let replacedLanding: string | undefined;
     if (draftId) {
       d.tasks = d.tasks.filter((t) => t.id !== draftId);
+      replacedLanding = oldBase?.landingId;
       // The replacement keeps the draft's id, so messages the user put on this
       // task stay with it; only the ones the lead bound itself and no longer
       // cites are let go.
+      const dropped: string[] = [];
       for (const m of d.userMessages) {
-        if (m.taskId === draftId && m.binding === "lead" && !ids.has(m.id)) { m.taskId = null; m.binding = null; }
+        if (!citesTask(m, draftId) || m.binding !== "lead" || ids.has(m.id)) continue;
+        uncite(m, draftId);
+        dropped.push(m.id);
       }
+      if (dropped.length > 0) releaseTaskDecisions(d, draftId, dropped);
     }
-    let base: LeadTaskBase | undefined;
-    let baseKept: string | undefined;
-    if (oldBase?.by === "user") {
+    if (nb) {
+      const owner = d.landings.find((l) => l.branch === nb.name && l.state !== "publishing" && l.state !== "published");
+      const landingId = owner?.id ?? proposeLanding(d, { name: nb.name, from: nb.from, at });
+      base = { branch: nb.name, by: "lead", at, landingId, from: nb.from };
+    } else if (oldBase?.by === "user") {
       base = oldBase;
       if (input.base && input.base.branch !== oldBase.branch) baseKept = oldBase.branch;
     } else if (input.base) {
@@ -414,6 +664,12 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     } else if (fallback !== null) {
       base = { branch: fallback, by: "default", at };
     }
+    if (base && base.landingId === undefined) {
+      const owner = d.landings.find((l) => l.branch === base!.branch && (l.state === "open" || l.state === "ready"));
+      if (owner) base = { ...base, landingId: owner.id };
+    }
+    if (replacedLanding !== undefined && replacedLanding !== base?.landingId) dropEmptyProposedLanding(d, replacedLanding);
+
     const id = draftId ?? randomUUID();
     const goalIds = input.goals.map(() => randomUUID());
     const task: LeadTask = {
@@ -438,11 +694,12 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         proof: g.proof,
         state: "open",
         evidence: [],
+        ...(g.assumed !== undefined ? { assumed: g.assumed } : {}),
       })),
       allowedCommands: input.allowedCommands.map((a) => ({ command: a.command, sourceMessageId: a.userMessageId, at })),
       approvedCommands: [],
-      plan: { steps: input.plan.map((p) => ({ goalId: goalIds[p.goal]!, text: p.text, state: "next" as const })) },
-      ...(input.dependsOnTaskId ? { dependsOnTaskId: input.dependsOnTaskId } : {}),
+      afterTaskIds,
+      backlog: { source: "user", handPlaced: false, changes: [] },
       ...(base ? { base } : {}),
       stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
       history: [],
@@ -452,18 +709,50 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     d.tasks.push(task);
     for (const mid of ids) {
       const m = messageById(d, mid);
-      if (m.taskId === null) { m.taskId = id; m.binding = "lead"; }
+      if (m.taskId === null) {
+        m.taskId = id;
+        m.binding = "lead";
+      } else if (!citesTask(m, id)) {
+        if ((m.alsoTaskIds ?? []).length >= 5) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
+        m.alsoTaskIds = [...(m.alsoTaskIds ?? []), id];
+      }
+      setTriage(d, m, "new_ask", [id], undefined, at);
+    }
+    const adoptedDecisionIds = adoptDecisions(d, id, input.userMessageIds, input.decisionIds);
+
+    let research: { base: string | undefined } | undefined;
+    if (input.research) {
+      const pick = input.base?.branch ?? researchBase ?? undefined;
+      if (!pick && !isReportOnly(task)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
+      task.research = true;
+      task.state = "queued";
+      if (pick) task.integration = { base: pick, state: "pending" };
+      research = { base: pick };
     }
     return {
       taskId: id,
-      state: "draft",
-      base: task.base?.branch ?? null,
-      baseBy: task.base?.by ?? null,
-      ...(baseKept !== undefined
-        ? { baseKept, note: `The user picked ${baseKept} on the draft card, so it stays. Ask the user to change it there.` }
-        : {}),
+      title: task.title,
+      researching: research !== undefined,
+      result: {
+        taskId: id,
+        state: task.state,
+        base: task.base?.branch ?? null,
+        baseBy: task.base?.by ?? null,
+        ...(task.base?.landingId ? { landingId: task.base.landingId } : {}),
+        adoptedDecisionIds,
+        ...(baseKept !== undefined
+          ? { baseKept, note: `The user picked ${baseKept} on the draft card, so it stays. Ask the user to change it there.` }
+          : {}),
+      } as Result,
     };
   });
+  if (made.researching) {
+    await assignSlots(ctx);
+    const after = ctx.read().tasks.find((t) => t.id === made.taskId);
+    if (after?.state === "queued") ctx.event("task_queued", { t: made.title, reason: after.now?.text ?? "waiting for a slot" }, [made.taskId]);
+    return { ...made.result, state: after?.state ?? "queued" };
+  }
+  return made.result;
 }
 
 export async function listBranches(ctx: LeadCtx): Promise<Result> {
@@ -484,40 +773,60 @@ export async function listBranches(ctx: LeadCtx): Promise<Result> {
   }
 }
 
-export async function bindMessage(ctx: LeadCtx, actor: Actor, input: { userMessageId: string; taskId: string }): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead binds messages.");
-  return ctx.mutate((d) => {
-    const m = messageById(d, input.userMessageId);
-    const task = findTask(d, input.taskId);
-    unfinished(task);
-    if (m.binding === "explicit" || m.binding === "user_rebind") {
-      throw new LeadRefusal("MESSAGE_NOT_BOUND", "The user chose this message's task.");
+
+/** Where a Lead-quoted message may be used for a task: one that cites it, or one nobody placed by choice. */
+function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: string): UserMessage {
+  const m = messageById(d, id);
+  if (m.via === "answer") throw new LeadRefusal("INVALID_ARGUMENT", ANSWER_SOURCE_TEXT);
+  if (m.trimmed || m.via === "hint" || m.via === "add_goal" || m.via === "plan_ok" || m.via === "create_pr") {
+    throw new LeadRefusal("MESSAGE_NOT_BOUND", "Quote a message the user typed in the chat.");
+  }
+  if (!citesTask(m, task.id)) {
+    const held = heldByOwnerElsewhere(d, m, task.id);
+    if (held) {
+      throw new LeadRefusal(
+        "MESSAGE_NOT_BOUND",
+        `The user put this message on task "${held.title}". Quote a message from this task, or ask the user.`,
+      );
     }
-    if (m.taskId !== null) throw new LeadRefusal("INVALID_ARGUMENT", "This message is already bound to a task.");
-    if (m.via !== "chat") throw new LeadRefusal("INVALID_ARGUMENT", "Only a chat message can be bound.");
+  }
+  if (!quoteIn(quote, m.text)) {
+    throw new LeadRefusal("QUOTE_NOT_FOUND", "The quote is not a verbatim part of the user's message.");
+  }
+  return m;
+}
+
+function citeQuoted(m: UserMessage, task: LeadTask): void {
+  if (citesTask(m, task.id)) return;
+  if (m.taskId === null) {
     m.taskId = task.id;
     m.binding = "lead";
-    hist(task, ctx.now(), "message_bound", "A message was attached to this task.");
-    return { bound: true };
-  });
+    return;
+  }
+  if ((m.alsoTaskIds ?? []).length >= 5) throw new LeadRefusal("INVALID_ARGUMENT", "That message already backs as many tasks as it can.");
+  m.alsoTaskIds = [...(m.alsoTaskIds ?? []), task.id];
 }
 
 export async function addGoalTool(
   ctx: LeadCtx,
   actor: Actor,
-  input: { taskId: string; title: string; ref?: string; quote: string; userMessageId: string; dependsOn?: string[]; proof: ProofSpec },
+  input: {
+    taskId: string;
+    title: string;
+    ref?: string;
+    quote: string;
+    userMessageId: string;
+    dependsOn?: string[];
+    proof: ProofSpec;
+    assumed?: string;
+  },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead adds goals this way.");
   return ctx.mutate((d) => {
     const task = findTask(d, input.taskId);
     unfinished(task);
-    const m = messageById(d, input.userMessageId);
-    if (m.taskId !== task.id || m.trimmed || m.via === "hint") {
-      throw new LeadRefusal("MESSAGE_NOT_BOUND", "Quote a message the user bound to this task.");
-    }
-    if (!quoteIn(input.quote, m.text)) {
-      throw new LeadRefusal("QUOTE_NOT_FOUND", "The quote is not a verbatim part of the user's message.");
-    }
+    notPublishTask(task);
+    const m = quoteSource(d, task, input.userMessageId, input.quote);
     if (task.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
     checkProof(task, input.proof);
     if (input.proof.kind === "merge" && task.state !== "draft" && !task.integration?.base) {
@@ -533,6 +842,7 @@ export async function addGoalTool(
       if (!task.goals.some((g) => g.id === dep)) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${dep} on this task.`);
     }
     const at = ctx.now();
+    citeQuoted(m, task);
     const goal: LeadGoal = {
       id: randomUUID(),
       title: input.title,
@@ -545,45 +855,92 @@ export async function addGoalTool(
       proof: input.proof,
       state: "open",
       evidence: [],
+      ...(input.assumed !== undefined ? { assumed: input.assumed } : {}),
     };
     task.goals.push(goal);
+    setTriage(d, m, "new_goal", [task.id], undefined, at);
+    ctx.idleTold.delete(task.id);
     hist(task, at, "goal_added", `Goal added: ${goal.title}`, goal.id);
     return { goalId: goal.id };
   });
 }
 
-export async function updatePlan(
+export async function replaceGoal(
   ctx: LeadCtx,
   actor: Actor,
-  input: { taskId: string; steps: { goalId: string; text: string; state: "next" | "now" | "done" }[] },
+  input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead changes the plan.");
-  return ctx.mutate((d) => {
-    const task = findTask(d, input.taskId);
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead replaces goals.");
+  const swapped = await ctx.mutate((d) => {
+    const found = findGoal(d, input.goalId);
+    const task = found.task;
+    const old = found.goal;
+    notBusy(task);
     unfinished(task);
-    for (const s of input.steps) {
-      if (!task.goals.some((g) => g.id === s.goalId)) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${s.goalId} on this task.`);
+    notPublishTask(task);
+    if (old.proof.kind === "merge") throw new LeadRefusal("MERGE_GOAL_BRIDGE_OWNED", "The merge goal is the bridge's. Cancel the task or ask the user.");
+    if (old.state === "done" || old.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "That goal is already finished.");
+    if (input.proof.kind === "merge") throw new LeadRefusal("INVALID_ARGUMENT", "A replacement goal cannot be a merge goal.");
+    const m = quoteSource(d, task, input.userMessageId, input.quote);
+    checkProof(task, input.proof);
+    // The replaced goal stays stored beside its replacement, so the cap counts every goal.
+    if (task.goals.length >= MAX_GOALS_PER_TASK) {
+      throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
     }
     const at = ctx.now();
-    task.plan = { steps: input.steps };
-    // Lifts the send gate only: three more idle turn-ends must still reach the second stall.
-    task.stall = ctx.stall.onPlanUpdated(task.stall);
-    hist(task, at, "plan_changed", "The plan changed.");
-    return { changedAt: at };
+    citeQuoted(m, task);
+    const goal: LeadGoal = {
+      id: randomUUID(),
+      title: input.title,
+      ref: input.ref ?? old.ref,
+      quote: input.quote,
+      sourceMessageId: m.id,
+      addedAt: at,
+      addedAfterStart: task.startedAt !== undefined,
+      dependsOn: old.dependsOn,
+      proof: input.proof,
+      state: "open",
+      evidence: [],
+      replaces: old.id,
+    };
+    old.state = "dropped";
+    old.replacedBy = goal.id;
+    task.goals.push(goal);
+    for (const g of task.goals) g.dependsOn = g.dependsOn.map((x) => (x === old.id ? goal.id : x));
+    for (const w of d.workers) {
+      if (w.taskId === task.id) w.goalIds = w.goalIds.map((x) => (x === old.id ? goal.id : x));
+    }
+    setTriage(d, m, "new_goal", [task.id], undefined, at);
+    ctx.idleTold.delete(task.id);
+    hist(task, at, "goal_replaced", `Goal replaced: ${old.title}`, goal.id);
+    return { goalId: goal.id, taskId: task.id, working: task.state === "working", oldQuote: old.quote };
   });
+  const told = swapped.working
+    ? (await sendToTaskWorkers(ctx, swapped.taskId, renderGoalReplaced(swapped.oldQuote, input.quote))).map(
+        ({ workerId, status, code }) => ({ workerId, status, ...(code !== undefined ? { code } : {}) }),
+      )
+    : [];
+  return { newGoalId: swapped.goalId, told };
 }
 
-export async function setNow(ctx: LeadCtx, actor: Actor, input: { taskId: string; text: string }): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead sets the status line.");
-  if (/[\u0000-\u001f\u007f]/.test(input.text)) throw new LeadRefusal("INVALID_ARGUMENT", "The status line is one line without control characters.");
+export async function changeCourse(
+  ctx: LeadCtx,
+  actor: Actor,
+  input: { taskId: string; lever: CourseLever; why: string },
+): Promise<Result> {
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead changes course.");  if (/[\u0000-\u001f\u007f]/.test(input.why)) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "why is one line without control characters.");
+  }
   return ctx.mutate((d) => {
     const task = findTask(d, input.taskId);
-    unfinished(task);
-    if (task.state !== "working" && task.state !== "paused") {
-      throw new LeadRefusal("TASK_NOT_ACTIVE", "The task has not started, so its status line is Antgrid's.");
+    if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
+    if (!ctx.stall.sendGateClosed(task.stall)) {
+      throw new LeadRefusal("INVALID_ARGUMENT", "The task has not stalled, so there is no course to change.");
     }
-    task.now = { text: input.text, at: ctx.now(), by: "lead" };
-    return {};
+    const at = ctx.now();
+    task.stall = ctx.stall.onCourseChanged(task.stall, input.lever, at);
+    hist(task, at, "course_changed", `Changed course: ${COURSE_LEVER_TEXT[input.lever]}. ${input.why}`);
+    return { changedAt: at, lever: input.lever };
   });
 }
 
@@ -596,6 +953,9 @@ export async function changeTask(
     | { taskId: string; op: "rename"; title: string; short?: string }
     | { taskId: string; op: "drop_goal"; goalId: string },
 ): Promise<Result> {
+  if (input.op !== "cancel" && actor === "lead") {
+    notPublishTask(findTask(ctx.read(), input.taskId));
+  }
   switch (input.op) {
     case "move": return moveTask(ctx, actor, input.taskId, input.beforeTaskId);
     case "pause": return pauseTask(ctx, actor, input.taskId);
@@ -610,6 +970,9 @@ export async function moveTask(ctx: LeadCtx, actor: Actor, taskId: string, befor
   const r = await ctx.mutate((d) => {
     const task = findTask(d, taskId);
     unfinished(task);
+    if (actor === "lead" && task.backlog?.handPlaced) {
+      throw new LeadRefusal("HAND_PLACED", "The user placed this item by hand. Suggest a move instead.");
+    }
     const rest = d.tasks.filter((t) => t.id !== taskId).sort((a, b) => a.order - b.order);
     let idx = rest.length;
     if (beforeTaskId !== null) {
@@ -618,10 +981,19 @@ export async function moveTask(ctx: LeadCtx, actor: Actor, taskId: string, befor
     }
     rest.splice(idx, 0, task);
     rest.forEach((t, i) => { t.order = i; });
-    hist(task, ctx.now(), "task_moved", "The task moved in the queue.");
-    return { title: task.title };
+    const at = ctx.now();
+    hist(task, at, "task_moved", "The task moved in the queue.");
+    const draftMove = actor === "user" && task.state === "draft" && task.backlog !== undefined;
+    if (draftMove) {
+      task.backlog!.handPlaced = true;
+      appendChange(task, at, "user_panel", "moved", "Moved by the user");
+    }
+    return { id: task.id, title: task.title, n: rest.findIndex((t) => t.id === taskId) + 1, draftMove };
   });
-  if (actor === "user") ctx.event("user_changed_task", { t: String(r.title), verb: "moved" });
+  if (actor === "user") {
+    if (r.draftMove) ctx.event("backlog_user_moved", { t: r.title, n: r.n }, [r.id]);
+    else ctx.event("user_changed_task", { t: r.title, verb: "moved" }, [r.id]);
+  }
   await assignSlots(ctx);
   return {};
 }
@@ -632,10 +1004,12 @@ export async function pauseTask(ctx: LeadCtx, actor: Actor, taskId: string): Pro
     notBusy(task);
     if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a working task can be paused.");
     task.state = "paused";
+    ctx.idleTold.delete(task.id);
     hist(task, ctx.now(), "task_paused", "Task paused.");
-    return { title: task.title };
+    return { id: task.id, title: task.title };
   });
-  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "paused" });
+  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "paused" }, [r.id]);
+  await assignSlots(ctx);
   return {};
 }
 
@@ -645,10 +1019,11 @@ export async function resumeTask(ctx: LeadCtx, actor: Actor, taskId: string): Pr
     notBusy(task);
     if (task.state !== "paused") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a paused task can be resumed.");
     task.state = "working";
+    ctx.idleTold.delete(task.id);
     hist(task, ctx.now(), "task_resumed", "Task resumed.");
-    return { title: task.title };
+    return { id: task.id, title: task.title };
   });
-  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "resumed" });
+  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "resumed" }, [r.id]);
   ctx.outbox.drainAll();
   return {};
 }
@@ -660,9 +1035,9 @@ export async function renameTask(ctx: LeadCtx, actor: Actor, taskId: string, tit
     task.title = title;
     task.short = short ?? shortTitle(title);
     hist(task, ctx.now(), "task_renamed", "Task renamed.");
-    return { title };
+    return { id: task.id, title };
   });
-  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "renamed" });
+  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "renamed" }, [r.id]);
   return {};
 }
 
@@ -671,12 +1046,15 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     const { task, goal } = findGoal(d, goalId);
     if (taskId !== undefined && task.id !== taskId) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${goalId} on this task.`);
     unfinished(task);
+    if (actor === "lead" && task.state === "draft" && task.backlog?.confirmed !== undefined) {
+      throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this backlog item. Change it through update_backlog.");
+    }
     if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "A goal that is done cannot be dropped.");
     goal.state = "dropped";
     hist(task, ctx.now(), "goal_dropped", `Goal dropped: ${goal.title}`, goal.id);
-    return { title: task.title, goal: goal.title };
+    return { id: task.id, title: task.title, goal: goal.title };
   });
-  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "dropped a goal from" });
+  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "dropped a goal from" }, [r.id]);
   return {};
 }
 
@@ -751,9 +1129,9 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
     { durable: true },
   );
   await stopWorkerSessions(ctx, claim);
-  await ctx.mutate((d) => {
+  const ready = await ctx.mutate((d): string | undefined => {
     const t = d.tasks.find((x) => x.id === input.taskId);
-    if (!t || t.busy?.attemptId !== attemptId) return;
+    if (!t || t.busy?.attemptId !== attemptId) return undefined;
     const at = ctx.now();
     delete t.busy;
     t.state = "cancelled";
@@ -761,9 +1139,20 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
     delete t.hold;
     withdrawApprovals(d, at, (a) => a.taskId === t.id);
     resolveNeedsYou(d, at, (n) => n.taskId === t.id);
+    ctx.idleTold.delete(t.id);
     hist(t, at, "task_cancelled", "Task cancelled. Copies and branches are kept.");
+    if (t.publishes !== undefined) {
+      const l = d.landings.find((x) => x.id === t.publishes);
+      if (l?.publish && l.state === "publishing") {
+        l.publish.failedAt = at;
+        l.state = "ready";
+      }
+      return undefined;
+    }
+    return settleLanding(d, t.base?.landingId, at).ready;
   });
-  ctx.event("user_changed_task", { t: before.title, verb: "cancelled" });
+  ctx.event("user_changed_task", { t: before.title, verb: "cancelled" }, [before.id]);
+  if (ready) ctx.event("landing_ready", { branch: ready }, [before.id]);
   await assignSlots(ctx);
   return { cancelled: true };
 }
@@ -793,6 +1182,41 @@ export async function stopWorkerSessions(
 // Proof (report and commands arms; the runner is separate)
 // ---------------------------------------------------------------------------
 
+const PR_LINK_TEXT = "Quote the pull request link from the agent's report.";
+
+/** The first https link in the quoted report line, so a pull request task finishes only on a real one. */
+function pullRequestUrl(citation: string): string {
+  for (const word of citation.split(/\s+/)) {
+    const raw = word.replace(/^[<(\[]+|[>)\].,;]+$/g, "");
+    try {
+      const u = new URL(raw);
+      if (u.protocol === "https:" && raw.length <= 500) return raw;
+    } catch {
+      // not a link
+    }
+  }
+  throw new LeadRefusal("PR_LINK_MISSING", PR_LINK_TEXT);
+}
+
+/** Done only counts once the branch is on the remote at the finished work. */
+async function requirePushed(ctx: LeadCtx, landingId: string): Promise<void> {
+  const l = ctx.read().landings.find((x) => x.id === landingId);
+  const pub = l?.publish;
+  if (!l || !pub) throw new LeadRefusal("NOT_PUSHED", "Antgrid has no record of the user's Create PR tap for this task.");
+  const notPushed = new LeadRefusal(
+    "NOT_PUSHED",
+    `${l.branch} is not on ${pub.remote} at the finished work yet. Ask the agent to send it, then try again.`,
+  );
+  let r: { exitCode: number; stdout: string };
+  try {
+    r = await runGitRemote(ctx.projectPath, ["ls-remote", "--heads", "--", pub.remote, `refs/heads/${l.branch}`], LS_REMOTE_TIMEOUT_MS);
+  } catch {
+    throw notPushed;
+  }
+  const sha = r.exitCode === 0 ? r.stdout.trim().split(/\s+/)[0] : undefined;
+  if (!sha || sha !== pub.tipSha) throw notPushed;
+}
+
 export async function markGoalDone(
   ctx: LeadCtx,
   actor: Actor,
@@ -813,13 +1237,16 @@ export async function markGoalDone(
   const workers = state.workers.filter((w) => w.taskId === task.id && !w.gone && (w.goalIds.includes(goal.id) || proof.kind === "report"));
   let citation: string | undefined;
   let proofText: string | undefined;
+  let prUrl: string | undefined;
   if (proof.kind === "report") {
     if (!input.citation) throw new LeadRefusal("CITATION_NOT_FOUND", "Quote the agent's own report in `citation`.");
+    if (task.publishes !== undefined) prUrl = pullRequestUrl(input.citation);
     const hay = workers.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
     if (!checkCitation(input.citation, hay)) {
       throw new LeadRefusal("CITATION_NOT_FOUND", "The citation is not in any agent's report. Quote it verbatim.");
     }
     citation = input.citation;
+    if (task.publishes !== undefined) await requirePushed(ctx, task.publishes);
   } else {
     await refreshFreshness(ctx, task.id);
     const w = workers.find((x) => x.goalIds.includes(goal.id));
@@ -867,14 +1294,28 @@ export async function markGoalDone(
       found.task.state = "done";
       found.task.finishedAt = at;
       found.task.doneSummary = input.summary.slice(0, 120);
+      ctx.idleTold.delete(found.task.id);
       hist(found.task, at, "task_done", "Task done.");
-      return { finished: found.task.title, proofLine: found.goal.proofLine ?? "" };
+      let replan = false;
+      let ready: string | undefined;
+      let opened: string | undefined;
+      if (found.task.publishes !== undefined && prUrl !== undefined) {
+        finishPublish(d, found.task.publishes, prUrl, at);
+        opened = d.landings.find((l) => l.id === found.task.publishes)?.branch;
+      } else {
+        ready = settleLanding(d, found.task.base?.landingId, at).ready;
+        replan = onTaskFinishedForBacklog(d, found.task, at);
+      }
+      return { finished: found.task.title, id: found.task.id, replan, ready, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     }
     return { proofLine: found.goal.proofLine ?? "" };
   });
   ctx.noProofSeen.delete(goal.id);
   if (done.finished) {
-    ctx.event("task_done", { t: String(done.finished) });
+    const doneLine = LEAD_EVENT.task_done({ t: String(done.finished) });
+    ctx.eventLine(done.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [done.id!]);
+    if (done.ready) ctx.event("landing_ready", { branch: done.ready }, [done.id!]);
+    if (done.opened && done.prUrl) ctx.event("pr_opened", { branch: done.opened, url: done.prUrl }, [done.id!]);
     await assignSlots(ctx);
   }
   return { done: true, proofLine: done.proofLine };
@@ -930,7 +1371,8 @@ async function workerFacts(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, 
 export async function getState(ctx: LeadCtx): Promise<Result> {
   const state = ctx.read();
   const tasks = [];
-  for (const task of state.tasks.filter((t) => t.closedAt === undefined).sort((a, b) => a.order - b.order)) {
+  const isBacklogItem = (t: LeadTask) => t.state === "draft" && t.backlog !== undefined && (t.backlog.confirmed !== undefined || t.backlog.suggested !== undefined);
+  for (const task of state.tasks.filter((t) => t.closedAt === undefined && !isBacklogItem(t)).sort((a, b) => a.order - b.order)) {
     const facts = await Promise.all(
       state.workers.filter((w) => w.taskId === task.id && !w.gone).map((w) => workerFacts(ctx, state, task, w)),
     );
@@ -962,25 +1404,93 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       allowedCommands: task.allowedCommands.map((a) => a.command),
       approvedCommands: task.approvedCommands.map((a) => a.command),
       ...(task.hold ? { hold: task.hold } : {}),
-      stall: { noProgressTurnEnds: task.stall.noProgressTurnEnds, stalls: task.stall.stalls },
+      stall: {
+        noProgressTurnEnds: task.stall.noProgressTurnEnds,
+        stalls: task.stall.stalls,
+        waitingForChangeOfCourse: ctx.stall.sendGateClosed(task.stall),
+        ...(task.stall.course ? { lastCourse: task.stall.course.lever } : {}),
+      },
+      now: task.now ? { text: task.now.text, by: task.now.by, at: task.now.at } : null,
+      decisions: liveDecisionsFor(state, task.id).map(decisionView),
+      leadQuestions: leadCards(state, task.id),
+      ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
+      ...(task.publishes ? { publishes: task.publishes } : {}),
+      ...(task.research ? { research: true } : {}),
+      afterTaskIds: task.afterTaskIds,
       workers: facts.map((f) => f.worker),
       openApprovals: state.approvals
         .filter((a) => a.taskId === task.id && a.state === "open")
         .map((a) => ({ id: a.id, command: a.command, state: a.state })),
-      ...(task.dependsOnTaskId ? { dependsOnTaskId: task.dependsOnTaskId } : {}),
-      base: (task.integration?.base ?? task.base?.branch)
-        ? { branch: task.integration?.base ?? task.base!.branch, by: task.base?.by ?? "default" }
+      base: taskBaseBranch(task)
+        ? { branch: taskBaseBranch(task)!, by: task.base?.by ?? "default", ...(task.base?.landingId ? { landingId: task.base.landingId } : {}) }
         : null,
       // Ids only: the question text reaches the Lead inside a fenced report.
       openQuestions: state.needsYou
         .filter((n) => !n.resolvedAt && n.kind === "worker_question" && n.taskId === task.id)
-        .map((n) => ({ needsYouId: n.id, workerId: n.workerId, since: n.since })),
+        .map((n) => ({ needsYouId: n.id, workerId: n.workerId, since: n.since, waitsOn: n.waitsOn ?? "user" })),
     });
   }
+  const items = openBacklogItems(state).map((t) => {
+    const b = t.backlog!;
+    const dep = firstUnfinishedDep(state, t);
+    const itemState = b.suggested !== undefined && b.confirmed === undefined ? "suggested" : b.needsOk !== undefined ? "needs_ok" : "up_next";
+    return {
+      id: t.id,
+      position: positionOf(state, t.id),
+      title: t.title,
+      source: b.source,
+      state: itemState,
+      handPlaced: b.handPlaced,
+      afterTaskIds: t.afterTaskIds,
+      ready: itemReady(state, t),
+      ...(dep ? { blockedBy: dep.title } : {}),
+      ...(b.confirmed ? { confirmedAt: b.confirmed.at } : {}),
+      goals: t.goals.filter((g) => g.state !== "dropped").map((g) => ({ title: g.title })),
+      commands: t.allowedCommands.map((c) => c.command),
+    };
+  });
+  const bl = state.backlog;
+  const lead = state.lead;
   return {
     nowMs: ctx.now(),
-    lead: state.lead ? { concurrency: state.lead.concurrency, status: state.lead.status } : null,
+    lead: lead
+      ? {
+          concurrency: lead.concurrency,
+          status: lead.status,
+          ...(lead.unavailable ? { unavailable: { reason: lead.unavailable.reason, resetsAt: lead.unavailable.resetsAt ?? null } } : {}),
+        }
+      : null,
     tasks,
+    projectDecisions: projectDecisions(state).map(decisionView),
+    unusedDecisions: unusedDecisions(state).map(decisionView),
+    chatQuestions: leadCards(state, null),
+    untriagedMessages: state.userMessages
+      .filter((m) => (m.via === "chat" || m.via === "add_to_task") && (m.triage === undefined || m.triage.notThisAt !== undefined))
+      .slice(-30)
+      .map((m) => ({ id: m.id, at: m.at, taskId: m.taskId, text: m.text })),
+    landings: state.landings.map((l) => ({
+      id: l.id,
+      branch: l.branch,
+      from: l.from,
+      state: l.state,
+      taskIds: landingMembers(state, l.id).map((t) => t.id),
+      remote: l.remote ?? null,
+      ...(l.publish?.prUrl ? { prUrl: l.publish.prUrl } : {}),
+    })),
+    backlog: {
+      keepGoing: bl.keepGoing,
+      keepGoingWaits: keepGoingWaits(state, ctx.leadAvailable()),
+      ...(bl.replanPending ? { replanPendingFor: bl.replanPending.taskId } : {}),
+      ...(bl.plans.find((p) => p.status === "waiting") ? { waitingPlanId: bl.plans.find((p) => p.status === "waiting")!.id } : {}),
+      imports: bl.imports.map((i) => ({ path: i.path, at: i.at })),
+      suggestionsWaiting: items.filter((i) => i.state === "suggested").length,
+      recentlyDismissed: state.tasks
+        .filter((t) => t.backlog?.dropped !== undefined)
+        .sort((a, b) => b.backlog!.dropped!.at - a.backlog!.dropped!.at)
+        .slice(0, 10)
+        .map((t) => t.title),
+      items,
+    },
     unboundMessages: state.userMessages
       .filter((m) => m.taskId === null && m.via === "chat")
       .slice(-30)
@@ -988,11 +1498,33 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
   };
 }
 
+function decisionView(d: LeadStoreState["decisions"][number]) {
+  return {
+    id: d.id,
+    text: d.text,
+    quote: d.quote,
+    ...(d.why ? { why: d.why.quote } : {}),
+    scopeBy: d.scopeBy,
+    at: d.at,
+  };
+}
+
+/** Open cards the Lead itself raised, for one task or (null) for the chat. */
+function leadCards(state: LeadStoreState, taskId: string | null) {
+  return state.needsYou
+    .filter((n) => n.resolvedAt === undefined && n.kind === "lead_question" && n.ask !== undefined && n.taskId === taskId)
+    .map((n) => ({
+      needsYouId: n.id,
+      since: n.since,
+      questions: n.ask!.questions.map((q) => ({ id: q.id, text: q.text, options: q.options.map((o) => o.label) })),
+    }));
+}
+
 // ---------------------------------------------------------------------------
 // App actions: chat and drafts
 // ---------------------------------------------------------------------------
 
-function requireLeadOpen(state: LeadStoreState): void {
+export function requireLeadOpen(state: LeadStoreState): void {
   if (!state.lead || state.lead.status === "closed") {
     throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
   }
@@ -1009,9 +1541,22 @@ export async function say(
     requireLeadOpen(d);
     const task = target !== undefined ? findTask(d, target) : undefined;
     if (task) unfinished(task);
-    const m = recordUserText(d, ctx.now(), input.text, "chat", task?.id ?? null, task ? "explicit" : null);
-    return { id: m.id, text: input.text, title: task?.title };
+    const at = ctx.now();
+    const id = recordUserText(d, at, input.text, "chat", task?.id ?? null, task ? "explicit" : null);
+    // A message the owner types is the one thing that brings an unavailable Lead back.
+    const u = d.lead?.unavailable;
+    let woke = false;
+    if (u && u.wokenAt === undefined) {
+      u.wokenAt = at;
+      woke = true;
+    }
+    if (task) ctx.idleTold.delete(task.id);
+    return { id, text: input.text, title: task?.title, woke };
   });
+  if (out.woke) {
+    ctx.leadHeld = false;
+    ctx.leadFailures = 0;
+  }
   ctx.queueUser(out.id, renderLeadUser({ messageId: out.id, text: out.text, ...(out.title ? { taskTitle: out.title } : {}) }));
   return { messageId: out.id };
 }
@@ -1029,26 +1574,77 @@ export async function rebindMessage(
     if (from && from.firstMessageId === m.id && from.state !== "draft" && from.id !== to?.id) {
       throw new LeadRefusal("INVALID_ARGUMENT", "This message started a task, so it cannot move away from it.");
     }
+    const at = ctx.now();
+    const before = [m.taskId, ...(m.alsoTaskIds ?? [])].filter((x): x is string => x !== null);
     m.taskId = to?.id ?? null;
     m.binding = "user_rebind";
-    // A draft the lead made from this message alone has nothing left to start
-    // once the message leaves, so it goes in the same write: a second request
-    // from the app could lose the race with another device's Start.
-    if (from && from.state === "draft" && from.id !== to?.id && !d.userMessages.some((x) => x.taskId === from.id)) {
-      d.tasks = d.tasks.filter((t) => t.id !== from.id);
+    delete m.alsoTaskIds;
+    followMessageDecisions(d, m.id, to?.id ?? null);
+    const touched = new Set<string>(before);
+    if (to) touched.add(to.id);
+    // A draft nothing cites any more has nothing left to start once the
+    // message leaves, so it goes in the same write: a second request from the
+    // app could lose the race with another device's Start.
+    for (const id of before) {
+      const t = d.tasks.find((x) => x.id === id);
+      if (!t || t.id === to?.id || t.state !== "draft") continue;
+      if (d.userMessages.some((x) => citesTask(x, t.id) && x.via !== "plan_ok")) continue;
+      if (t.backlog) {
+        t.state = "cancelled";
+        t.finishedAt = at;
+        t.closedAt = at;
+        t.backlog.dropped = { at, by: "bridge", reason: "Its message moved to another task" };
+      } else {
+        d.tasks = d.tasks.filter((x) => x.id !== t.id);
+      }
+      releaseTaskDecisions(d, t.id);
+      resolveLeadQuestionsFor(d, at, t.id);
+      dropEmptyProposedLanding(d, t.base?.landingId);
     }
-    if (to) hist(to, ctx.now(), "message_rebound", "A message was moved to this task.");
-    return { from: from?.title ?? "", t: to?.title ?? "" };
+    for (const id of touched) ctx.idleTold.delete(id);
+    if (to) hist(to, at, "message_rebound", "A message was moved to this task.");
+    return {
+      from: from?.title ?? "",
+      t: to?.title ?? "",
+      ids: [...touched].filter((id) => d.tasks.some((t) => t.id === id)),
+      workers: workersToSync(d, [...touched]).map((w) => w.sessionId),
+    };
   });
-  ctx.event("message_rebound", out);
+  ctx.event("message_rebound", { from: out.from, t: out.t }, out.ids);
+  await syncWorkerDecisions(ctx, out.workers);
   return {};
 }
 
+export type StartedBy = { kind: "user" | "keep_going" | "message"; userMessageId?: string };
+
 export async function startTask(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<Result> {
   requireUser(actor, "start a task");
-  const draft = findTask(ctx.read(), input.taskId);
+  return startTaskAs(ctx, actor, input.taskId, { kind: "user" });
+}
+
+export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by: StartedBy): Promise<Result> {
+  if (by.kind === "user") requireUser(actor, "start a task");
+  else if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts a task this way.");
+  const draft = findTask(ctx.read(), taskId);
   if (draft.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
-  // Read outside the store lock: git can take as long as it likes.
+  if (draft.backlog?.needsOk !== undefined) {
+    throw new LeadRefusal("NEEDS_OK", "The user has to OK this item's change before it starts.");
+  }
+  if (by.kind !== "user" && draft.backlog?.confirmed === undefined) {
+    throw new LeadRefusal("NOT_CONFIRMED", "The user has not confirmed this item.");
+  }
+  if (by.kind === "message") {
+    const m = by.userMessageId !== undefined ? ctx.read().userMessages.find((x) => x.id === by.userMessageId) : undefined;
+    if (!m || !authorizes(m)) throw new LeadRefusal("INVALID_ARGUMENT", "Start only on a message the user typed.");
+  }
+
+  // Git stays outside the store lock; the new branch is cut before the base check so a name that now exists leaves a draft.
+  const landing = draft.base?.landingId ? ctx.read().landings.find((l) => l.id === draft.base!.landingId) : undefined;
+  let cut: { branch: string; from: string; created: boolean } | undefined;
+  if (landing && (landing.state === "proposed" || landing.state === "cutting")) {
+    requireLeadOpen(ctx.read());
+    cut = await cutLanding(ctx, landing.id);
+  }
   const pick = draft.base?.branch ?? (await defaultBase(ctx));
   if (pick && !(await localBranchExists(ctx, pick))) {
     throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${pick} no longer exists. The user can pick another branch on the draft card.`);
@@ -1056,28 +1652,57 @@ export async function startTask(ctx: LeadCtx, actor: Actor, input: { taskId: str
   if (!pick && !isReportOnly(draft)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
   const title = await ctx.mutate((d) => {
     requireLeadOpen(d);
-    const t = findTask(d, input.taskId);
+    const t = findTask(d, taskId);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
     if ((t.base?.branch ?? null) !== (draft.base?.branch ?? null)) throw new LeadRefusal("TASK_BUSY", "The task changed while it was starting. Try again.");
     if (!pick && !isReportOnly(t)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
-    t.state = "queued";
-    if (pick) t.integration = { base: pick, state: "pending" };
+    const at = ctx.now();
+    let startedBy: StartedBy = by;
+    if (by.kind === "user" && t.backlog && t.backlog.confirmed === undefined) {
+      // The tap OKs the card's text, commands included, so that OK is what authorizes the goals and commands.
+      const okId = recordPlanOk(d, at, renderOkText(t), t.id);
+      for (const g of t.goals) g.sourceMessageId = okId;
+      t.allowedCommands = t.allowedCommands.map((a) => ({ ...a, sourceMessageId: okId }));
+      t.backlog.confirmed = { at, by: "card", okMessageId: okId };
+      delete t.backlog.suggested;
+      startedBy = { kind: "user", userMessageId: okId };
+    }
+    beginTask(d, t, at, startedBy, pick ?? undefined);
+    ctx.idleTold.delete(t.id);
     return t.title;
   });
+  if (cut?.created) ctx.event("branch_cut", { branch: cut.branch, from: cut.from, t: title }, [taskId]);
   await assignSlots(ctx);
-  const after = findTask(ctx.read(), input.taskId);
-  if (after.state === "queued") ctx.event("task_queued", { t: title, reason: after.now?.text ?? "waiting for a slot" });
+  const after = findTask(ctx.read(), taskId);
+  if (after.state === "queued") ctx.event("task_queued", { t: title, reason: after.now?.text ?? "waiting for a slot" }, [taskId]);
   return { state: after.state };
 }
 
 export async function discardDraft(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<Result> {
   requireUser(actor, "discard a draft");
-  await ctx.mutate((d) => {
+  const out = await ctx.mutate((d) => {
     const t = findTask(d, input.taskId);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
-    d.tasks = d.tasks.filter((x) => x.id !== t.id);
-    for (const m of d.userMessages) if (m.taskId === t.id) { m.taskId = null; m.binding = null; }
+    const at = ctx.now();
+    for (const m of d.userMessages) {
+      if (!citesTask(m, t.id) || m.via === "plan_ok") continue;
+      if (m.via === "chat" || m.via === "add_to_task") uncite(m, t.id);
+    }
+    t.state = "cancelled";
+    t.finishedAt = at;
+    t.closedAt = at;
+    if (t.backlog) {
+      t.backlog.dropped = { at, by: "user", ...(t.backlog.pending?.drop ? { leadSuggested: t.backlog.pending.drop.why } : {}) };
+    }
+    releaseTaskDecisions(d, t.id);
+    resolveLeadQuestionsFor(d, at, t.id);
+    resolveNeedsYou(d, at, (n) => n.taskId === t.id);
+    dropEmptyProposedLanding(d, t.base?.landingId);
+    ctx.idleTold.delete(t.id);
+    return { id: t.id, title: t.title, backlog: t.backlog !== undefined };
   });
+  ctx.event("backlog_user_dropped", { t: out.title }, [out.id]);
+  await assignSlots(ctx);
   return {};
 }
 
@@ -1111,7 +1736,10 @@ export async function editDraft(
         throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
       }
       // The owner's own act, so it needs no quote.
-      t.base = { branch: input.base, by: "user", at };
+      const old = t.base?.landingId;
+      const landing = d.landings.find((l) => l.branch === input.base && (l.state === "open" || l.state === "ready"));
+      t.base = { branch: input.base, by: "user", at, ...(landing ? { landingId: landing.id } : {}) };
+      if (old !== undefined && old !== landing?.id) dropEmptyProposedLanding(d, old);
     }
     if (input.title !== undefined) {
       t.title = input.title;
@@ -1123,16 +1751,15 @@ export async function editDraft(
       const g = t.goals.find((x) => x.id === e.goalId);
       if (!g) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${e.goalId} on this task.`);
       // A retyped goal is the user's own text, so it becomes the quote's source.
-      const m = recordUserText(d, at, e.title, "add_goal", t.id, "explicit");
+      const mid = recordUserText(d, at, e.title, "add_goal", t.id, "explicit");
       g.title = e.title.slice(0, TITLE_MAX);
       g.quote = e.title.slice(0, 500);
-      g.sourceMessageId = m.id;
+      g.sourceMessageId = mid;
     }
     const remove = new Set(input.removeGoalIds ?? []);
     if (remove.size > 0) {
       t.goals = t.goals.filter((g) => !remove.has(g.id));
       for (const g of t.goals) g.dependsOn = g.dependsOn.filter((x) => !remove.has(x));
-      t.plan.steps = t.plan.steps.filter((s) => !remove.has(s.goalId));
     }
     if (t.goals.length === 0) throw new LeadRefusal("INVALID_ARGUMENT", "A task needs at least one goal.");
     for (const cmd of input.removeAllowedCommands ?? []) {
@@ -1154,13 +1781,13 @@ export async function addGoalAction(ctx: LeadCtx, actor: Actor, input: { taskId:
     unfinished(t);
     if (t.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
     const at = ctx.now();
-    const m = recordUserText(d, at, input.text, "add_goal", t.id, "explicit");
+    const mid = recordUserText(d, at, input.text, "add_goal", t.id, "explicit");
     const goal: LeadGoal = {
       id: randomUUID(),
       title: input.text.slice(0, TITLE_MAX),
       ref: `G${t.goals.length + 1}`,
       quote: input.text.slice(0, 500),
-      sourceMessageId: m.id,
+      sourceMessageId: mid,
       addedAt: at,
       addedAfterStart: t.startedAt !== undefined,
       dependsOn: [],
@@ -1170,9 +1797,10 @@ export async function addGoalAction(ctx: LeadCtx, actor: Actor, input: { taskId:
     };
     t.goals.push(goal);
     hist(t, at, "goal_added", `Goal added by the user: ${goal.title}`, goal.id);
-    return { goalId: goal.id, title: goal.title, t: t.title, started: t.startedAt !== undefined };
+    ctx.idleTold.delete(t.id);
+    return { goalId: goal.id, title: goal.title, t: t.title, id: t.id, started: t.startedAt !== undefined };
   });
-  if (out.started) ctx.event("goal_added_by_user", { g: out.title, t: out.t });
+  if (out.started) ctx.event("goal_added_by_user", { g: out.title, t: out.t }, [out.id]);
   return { goalId: out.goalId };
 }
 
@@ -1182,11 +1810,12 @@ export async function addToTask(ctx: LeadCtx, actor: Actor, input: { taskId: str
     requireLeadOpen(d);
     const t = findTask(d, input.taskId);
     unfinished(t);
-    if (d.userMessages.filter((m) => m.taskId === t.id).length >= MAX_BOUND_MESSAGES) {
+    if (d.userMessages.filter((m) => citesTask(m, t.id)).length >= MAX_BOUND_MESSAGES) {
       throw new LeadRefusal("TASK_FULL", "This task has as many messages as it can hold. Start a new task.");
     }
-    const m = recordUserText(d, ctx.now(), input.text, "add_to_task", t.id, "explicit");
-    return { id: m.id, title: t.title };
+    const id = recordUserText(d, ctx.now(), input.text, "add_to_task", t.id, "explicit");
+    ctx.idleTold.delete(t.id);
+    return { id, title: t.title };
   });
   ctx.queueUser(out.id, renderLeadUser({ messageId: out.id, text: input.text, taskTitle: out.title, clause: "added" }));
   return { messageId: out.id };
@@ -1198,6 +1827,11 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     const { task, goal } = findGoal(d, input.goalId);
     notBusy(task);
     if (goal.state === "open" || goal.state === "active") throw new LeadRefusal("INVALID_ARGUMENT", "This goal is already open.");
+    notPublishTask(task);
+    const landing = task.base?.landingId ? d.landings.find((l) => l.id === task.base!.landingId) : undefined;
+    if (landing && (landing.state === "publishing" || landing.state === "published")) {
+      throw new LeadRefusal("LANDING_PUBLISHED", "This task's branch already has a pull request, so its goals cannot be reopened.");
+    }
     const at = ctx.now();
     goal.state = "open";
     goal.reopenedAt = at;
@@ -1226,10 +1860,12 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
       delete task.doneWithoutProof;
       hist(task, at, "task_reopened", "Task reopened.");
     }
-    return { t: task.title, g: goal.title };
+    settleLanding(d, task.base?.landingId, at);
+    ctx.idleTold.delete(task.id);
+    return { t: task.title, g: goal.title, id: task.id };
   });
   await assignSlots(ctx);
-  ctx.event("goal_added_by_user", { g: out.g, t: out.t });
+  ctx.event("goal_added_by_user", { g: out.g, t: out.t }, [out.id]);
   return {};
 }
 
@@ -1382,9 +2018,11 @@ export async function closeTask(
       hist(t, at, cause === "auto" ? "auto_closed" : "task_closed", cause === "auto" ? "Closed after 7 days." : "Task closed.");
       withdrawApprovals(d, at, (a) => a.taskId === t.id);
       resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind !== "cleanup_held");
+      resolveLeadQuestionsFor(d, at, t.id);
+      ctx.idleTold.delete(t.id);
       for (const h of result.held) raiseNeedsYou(d, at, { taskId: t.id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
     });
-    if (cause === "auto") ctx.event("auto_closed", { t: claim.task.title });
+    if (cause === "auto") ctx.event("auto_closed", { t: claim.task.title }, [input.taskId]);
     return { removed: result.removed, kept: result.kept };
   } catch (err) {
     await ctx.mutate((d) => {

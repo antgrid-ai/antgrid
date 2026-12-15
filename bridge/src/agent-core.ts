@@ -9,6 +9,7 @@ import type { ComposedPush } from "./push/compose";
 import { createLeadService, staticLeadToolStatus, type LeadService } from "./lead/service";
 import { leadVerbRefusal } from "./lead/session-guards";
 import { leadInstructions } from "./lead/instructions";
+import { readSavedHistory } from "./lead/saved-history";
 import {
   createLeadStateEmitter, FAIL_CLOSED_GUARD_CONTEXT, guardVerbOf, lastAssistantReport, LeadRequestReplay, permissionInfoFrom,
   refusalReply, runningTransitions, type LeadResultBody,
@@ -999,6 +1000,26 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   const lead: LeadService | null = leadEnabled(env)
     ? createLeadService({
         onStoreLoaded: () => leadPlanner?.seed(),
+        // readTranscript is hoisted and only called after the core is built.
+        transcript: (id) => readTranscript(id).then((r) => ({ liveTurn: r.liveBefore, frames: r.frames })),
+        savedTranscript: async (id, checkoutPath) => {
+          const row = sessions?.get(id);
+          const tool = agentKeyFor(id);
+          const fork = tool === undefined ? undefined : agentRuntime.get(tool)?.fork;
+          if (!row || !fork) return undefined;
+          return readSavedHistory({
+            sessionId: id,
+            fork,
+            snapshotOpts: {
+              maxMsgs: 500,
+              projectPath: checkoutPath,
+              sourceCwd: checkoutPath,
+              sourceCreatedAt: row.createdAt,
+              ...(row.agentSessionId ? { agentSessionId: row.agentSessionId } : {}),
+              ...(sessions?.getAgentTranscriptPath(id) ? { transcriptPath: sessions.getAgentTranscriptPath(id) } : {}),
+            },
+          });
+        },
         projectId: project.id,
         projectPath: project.path,
         abDir,
@@ -1867,7 +1888,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         else if (guarded.verb === "agent:permission-resolve" && guarded.detail?.permissionId) {
           workerPromptOptions.get(guarded.sessionId)?.delete(guarded.detail.permissionId);
         } else if (guarded.verb === "agent:prompt" && leadOwned(row) && msg.type === "agent:prompt") {
-          lead?.onUserPromptToWorker(guarded.sessionId, msg.text);
+          lead?.onUserPromptToWorker(guarded.sessionId, msg.text, msg.commandId);
         } else if (msg.type === "agent:question-resolve" && leadOwned(row)) {
           // Before the forward below: ChatSession.resolveQuestion emits its
           // retraction synchronously, and the service must already know why.
@@ -4705,7 +4726,17 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       switch (msg.type) {
         case "agent:turn-end": {
           workerPromptOptions.delete(msg.sessionId);
-          if (!lead.isLeadOwned(msg.sessionId)) return;
+          if (!lead.isLeadOwned(msg.sessionId)) {
+            // The Lead's own turn end, ahead of the forward: forwarding releases the outbox.
+            if (lead.isCurrentLeadRow(msg.sessionId)) {
+              lead.onLeadTurnEnding(msg.sessionId, {
+                stopReason: msg.stopReason,
+                ...(msg.error ? { error: msg.error } : {}),
+                at: Date.now(),
+              });
+            }
+            return;
+          }
           const sessionId = msg.sessionId;
           const info = { stopReason: msg.stopReason, ...(msg.error ? { error: msg.error } : {}), at: Date.now() };
           // Now, before the frame is forwarded: forwarding it can release the outbox.
@@ -4726,7 +4757,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         case "agent:item-added":
         case "agent:item-updated":
         case "agent:item-delta":
-          if (lead.isLeadOwned(msg.sessionId)) lead.onWorkerItem(msg.sessionId, Date.now());
+          if (lead.isLeadOwned(msg.sessionId)) {
+            lead.onWorkerItem(msg.sessionId, Date.now());
+            if (msg.type !== "agent:item-delta" && msg.item.kind === "plan" && msg.item.entries) {
+              lead.onWorkerPlan(msg.sessionId, msg.item.entries, Date.now());
+            }
+          }
           return;
         case "agent:permission-request": {
           if (!lead.isLeadOwned(msg.sessionId)) return;

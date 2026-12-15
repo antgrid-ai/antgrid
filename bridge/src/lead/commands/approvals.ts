@@ -19,7 +19,7 @@ import {
 import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { leadLineDigest } from "../outbound-gate";
 import type { LeadCtx } from "../service";
-import { renderLeadUser } from "../templates";
+import { LEAD_EVENT, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
 import { answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt, hooksPathInsideCheckout } from "../worker-approvals";
 import {
   assignSlots,
@@ -39,7 +39,10 @@ import {
   type Actor,
   type Result,
 } from "./tasks";
-import { answerWorkerQuestion } from "./questions";
+import { answerLeadQuestion } from "./ask-user";
+import { noteLandingRemote, settleLanding } from "./landings";
+import { onTaskFinishedForBacklog } from "./backlog";
+import { answerWorkerQuestion, takeQuestion } from "./questions";
 import { clearWorkerFailed, handToFresh, restartLead, restartWorker, retryCleanup, sendThroughGate } from "./workers";
 import { retryBlockedIntegration } from "./proof";
 
@@ -177,7 +180,7 @@ export async function answerApproval(
   });
 
   const phrase = input.decision === "deny" ? "denied" : input.decision === "approve_once" ? "approved once" : "approved for this task";
-  ctx.event("approval_answered", { t: decided.taskTitle, command: decided.command, decision: phrase });
+  ctx.event("approval_answered", { t: decided.taskTitle, command: decided.command, decision: phrase }, [decided.taskId]);
 
   if (decided.kind === "worker_prompt" && option && before.permission && decided.workerId) {
     ctx.deps.answerPermission(decided.workerId, before.permission.permissionId, option.optionId);
@@ -193,6 +196,7 @@ export async function answerApproval(
       ctx.approvedLines.delete(leadLineDigest(decided.lineText));
     }
   }
+  await assignSlots(ctx);
   return {};
 }
 
@@ -218,18 +222,23 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
   if (!worker || !task || isFinished(task)) return "held";
 
   const base = task.integration?.base ?? "";
+  const landing = task.publishes !== undefined ? state.landings.find((l) => l.id === task.publishes) : undefined;
+  const publish = landing?.publish
+    ? { branch: landing.branch, from: landing.from, remote: landing.publish.remote, tipSha: landing.publish.tipSha }
+    : undefined;
   const decision = decideWorkerPrompt(
     {
       ...(req.command !== undefined ? { command: req.command } : {}),
       ...(req.commandExact !== undefined ? { commandExact: req.commandExact } : {}),
       ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
       checkoutPath: worker.profile.checkoutPath,
-      ...(req.command !== undefined && /^git[ \t]+(commit|merge)(\s|$)/.test(req.command)
+      ...(req.command !== undefined && /^git[ \t]+(commit|merge|push)(\s|$)/.test(req.command)
         ? { hooksInCheckout: hooksPathInsideCheckout(worker.profile.checkoutPath) }
         : {}),
     },
     task,
     base,
+    publish,
   );
   const hasAllowOnce = req.options.some((o) => o.kind === "allow_once");
   const persist = (fn: Parameters<LeadCtx["mutate"]>[0]) => {
@@ -254,7 +263,7 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
         t.approvedCommands = t.approvedCommands.filter((a) => !(a.once === true && commandsEqual(a.command, shown)));
       }
     });
-    if (decision.reason !== "routine_git") ctx.event("approval_auto_answered", { t: task.title, command: shown });
+    if (decision.reason !== "routine_git") ctx.event("approval_auto_answered", { t: task.title, command: shown }, [task.id]);
     return "auto_allowed";
   }
 
@@ -266,7 +275,7 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
     const t = d.tasks.find((x) => x.id === task.id);
     if (t) hist(t, at, "approval_opened", `Agent asked to run: ${approval.command}`.slice(0, 200));
   });
-  ctx.event("worker_prompt_held", { t: task.title, command: approval.command, approvalId: approval.id });
+  ctx.event("worker_prompt_held", { t: task.title, command: approval.command, approvalId: approval.id }, [task.id]);
   return "held";
 }
 
@@ -279,7 +288,7 @@ export function onWorkerRequestRetracted(ctx: LeadCtx, sessionId: string, permis
   void ctx
     .mutate((d) => withdrawOne(d, a.id, ctx.now()))
     .catch((err) => ctx.deps.reportError(err, "lead:onWorkerRequestRetracted"));
-  if (task) ctx.event("user_answered_directly", { t: task.title, command: a.command });
+  if (task) ctx.event("user_answered_directly", { t: task.title, command: a.command }, [task.id]);
 }
 
 // ---------------------------------------------------------------------------
@@ -297,21 +306,41 @@ const CHOICES: Record<LeadNeedsYouKind, readonly string[]> = {
   cleanup_held: ["retry"],
   lead_stopped: ["restart_lead"],
   cancel_confirm: ["cancel_task", "keep_working"],
-  worker_question: ["answer"],
+  worker_question: ["answer", "take"],
   worker_failed: ["stop_task", "retry"],
+  lead_question: ["answer"],
+  lead_unavailable: ["wake_lead"],
 };
 
-export async function answerNeedsYou(
-  ctx: LeadCtx,
-  actor: Actor,
-  input: { needsYouId: string; choice: string; text?: string; optionIds?: string[] },
-): Promise<Result> {
+type NeedsYouAnswer = {
+  needsYouId: string;
+  choice: string;
+  text?: string;
+  optionIds?: string[];
+  plainOptionIndex?: number;
+  answers?: { questionId: string; optionId?: string; text?: string }[];
+};
+
+/** Any answer can free what a card was holding, so slots are reassigned once it lands. */
+export async function answerNeedsYou(ctx: LeadCtx, actor: Actor, input: NeedsYouAnswer): Promise<Result> {
+  const out = await answerNeedsYouOnce(ctx, actor, input);
+  await assignSlots(ctx);
+  return out;
+}
+
+async function answerNeedsYouOnce(ctx: LeadCtx, actor: Actor, input: NeedsYouAnswer): Promise<Result> {
   requireUser(actor, "answer this");
   const ny = ctx.read().needsYou.find((n) => n.id === input.needsYouId);
   if (!ny) throw new LeadRefusal("INVALID_ARGUMENT", `There is no item ${input.needsYouId}.`);
   if (ny.resolvedAt !== undefined) throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: "resolved" });
   if (!CHOICES[ny.kind].includes(input.choice)) {
     throw new LeadRefusal("INVALID_ARGUMENT", `${input.choice} is not an answer to this.`);
+  }
+  if (input.answers !== undefined && ny.kind !== "lead_question") {
+    throw new LeadRefusal("INVALID_ARGUMENT", "Only a question from the Lead takes answers.");
+  }
+  if (input.plainOptionIndex !== undefined && (ny.kind !== "worker_question" || input.choice !== "answer")) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "Only an answer to an agent's question picks a card option.");
   }
 
   const resolve = () =>
@@ -349,12 +378,39 @@ export async function answerNeedsYou(
         return true;
       });
       if (!retried) throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: "resolved" });
-      ctx.event("worker_retry", { t: task.title, w: worker.name });
+      ctx.event("worker_retry", { t: task.title, w: worker.name }, [task.id]);
       ctx.outbox.drain(worker.sessionId);
       return {};
     }
     case "worker_question:answer":
-      return answerWorkerQuestion(ctx, ny, { ...(input.text !== undefined ? { text: input.text } : {}), ...(input.optionIds ? { optionIds: input.optionIds } : {}) });
+      return answerWorkerQuestion(ctx, actor, ny, {
+        ...(input.text !== undefined ? { text: input.text } : {}),
+        ...(input.optionIds ? { optionIds: input.optionIds } : {}),
+        ...(input.plainOptionIndex !== undefined ? { plainOptionIndex: input.plainOptionIndex } : {}),
+      });
+    case "worker_question:take":
+      return takeQuestion(ctx, actor, ny);
+    case "lead_question:answer":
+      return answerLeadQuestion(ctx, actor, { needsYouId: ny.id, answers: input.answers ?? [] });
+    case "lead_unavailable:wake_lead": {
+      const reason = await ctx.mutate((d) => {
+        const row = d.needsYou.find((n) => n.id === ny.id);
+        const u = d.lead?.unavailable;
+        if (!row || row.resolvedAt !== undefined || !u || u.wokenAt !== undefined) {
+          throw new LeadRefusal("ALREADY_ANSWERED", "The Lead was already woken.", { state: "resolved" });
+        }
+        const at = ctx.now();
+        u.wokenAt = at;
+        row.detail = { ...(row.detail ?? {}), wokenAt: at };
+        return u.reason;
+      });
+      ctx.leadHeld = false;
+      ctx.leadFailures = 0;
+      const why = reason === "usage_limit" ? "a usage limit" : reason === "sign_in" ? "a sign-in failure" : "repeated errors";
+      ctx.event("lead_woken", { reason: why }, []);
+      ctx.outbox.drainAll();
+      return {};
+    }
     case "stuck:send_hint":
       return sendHint(ctx, ny, input.text);
     case "runaway:let_continue": {
@@ -370,7 +426,7 @@ export async function answerNeedsYou(
         }
         resolveNeedsYou(d, ctx.now(), (n) => n.id === ny.id);
       });
-      ctx.event("runaway_released", { t: task.title });
+      ctx.event("runaway_released", { t: task.title }, [task.id]);
       ctx.outbox.drainAll();
       return {};
     }
@@ -389,7 +445,7 @@ export async function answerNeedsYou(
     case "no_proof:ask_for_proof": {
       const goal = ny.goalId ? ctx.read().tasks.flatMap((t) => t.goals).find((g) => g.id === ny.goalId) : undefined;
       await resolve();
-      if (goal) ctx.event("no_proof_asked", { g: goal.title });
+      if (goal && ny.taskId) ctx.event("no_proof_asked", { g: goal.title }, [ny.taskId]);
       return {};
     }
     case "base_blocked:retry":
@@ -463,10 +519,16 @@ async function sendHint(ctx: LeadCtx, ny: LeadNeedsYou, text: string | undefined
 }
 
 async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
+  let landing: { ready?: string } = {};
+  let replan = false;
   const out = await ctx.mutate((d) => {
     const t = ny.taskId ? d.tasks.find((x) => x.id === ny.taskId) : undefined;
     const g = t?.goals.find((x) => x.id === ny.goalId);
     if (!t || !g) throw new LeadRefusal("UNKNOWN_GOAL", "That goal is gone.");
+    // A second tap must not finish the task, open a re-plan window or settle its branch twice.
+    if (!openNeedsYou(d, (n) => n.id === ny.id)) throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: "resolved" });
+    // Only a pull request link finishes a publish; without one the branch would stay publishing for good.
+    if (t.publishes !== undefined) throw new LeadRefusal("PUBLISH_TASK", "This task only opens the pull request.");
     const at = ctx.now();
     g.state = "done";
     g.doneAt = at;
@@ -480,10 +542,15 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
       t.state = "done";
       t.finishedAt = at;
       hist(t, at, "task_done", "Task done.");
+      landing = settleLanding(d, t.base?.landingId, at);
+      replan = onTaskFinishedForBacklog(d, t, at);
     }
-    return { g: g.title, finished: t.state === "done" };
+    return { g: g.title, title: t.title, taskId: t.id, landingId: t.base?.landingId, finished: t.state === "done" };
   });
-  ctx.event("done_anyway", { g: out.g });
+  ctx.event("done_anyway", { g: out.g }, [out.taskId]);
+  if (replan) ctx.eventLine(`${LEAD_EVENT.task_done({ t: out.title })}${TASK_DONE_REPLAN_TAIL}`, [out.taskId]);
+  if (landing.ready !== undefined) ctx.event("landing_ready", { branch: landing.ready }, [out.taskId]);
+  if (landing.ready !== undefined && out.landingId !== undefined) await noteLandingRemote(ctx, out.landingId);
   if (out.finished) await assignSlots(ctx);
   return {};
 }

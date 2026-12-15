@@ -33,6 +33,9 @@ import {
 } from "../proof-runner";
 import type { LeadCtx } from "../service";
 import { ring } from "../store";
+import { LEAD_EVENT, TASK_DONE_REPLAN_TAIL } from "../templates";
+import { onTaskFinishedForBacklog } from "./backlog";
+import { noteLandingRemote, settleLanding } from "./landings";
 import {
   assignSlots,
   findGoal,
@@ -130,7 +133,7 @@ export async function refreshFreshness(ctx: LeadCtx, taskId: string): Promise<vo
     const t = d.tasks.find((x) => x.id === taskId && x.closedAt === undefined);
     if (!t || isFinished(t) || t.integration?.state === "running" || t.integration?.state === "merged") return [];
     const at = ctx.now();
-    const out: { title: string; branch: string; tip: string }[] = [];
+    const out: { title: string; branch: string; tip: string; taskId: string }[] = [];
     for (const s of stale) {
       const g = t.goals.find((x) => x.id === s.goalId);
       if (!g || g.state !== "done" || g.waived) continue;
@@ -138,11 +141,11 @@ export async function refreshFreshness(ctx: LeadCtx, taskId: string): Promise<vo
       delete g.doneAt;
       delete g.proofLine;
       hist(t, at, "proof_stale", `Proof is out of date: ${g.title}`, g.id);
-      out.push({ title: g.title, branch: s.branch, tip: s.tip });
+      out.push({ title: g.title, branch: s.branch, tip: s.tip, taskId: t.id });
     }
     return out;
   });
-  for (const r of reopened) ctx.event("proof_stale", { g: r.title, branch: r.branch, shortSha: short(r.tip) });
+  for (const r of reopened) ctx.event("proof_stale", { g: r.title, branch: r.branch, shortSha: short(r.tip) }, [r.taskId]);
 }
 
 // ---------------------------------------------------------------------------
@@ -224,7 +227,11 @@ async function completeProof(
     }
   }
 
-  let lines: { goal: string; refusal?: string; rows: { command: string; code: string; sha: string; clean: boolean; fresh: boolean }[] };
+  let lines: {
+    goal: string;
+    refusal?: string;
+    rows: { evidenceId: string; command: string; code: string; sha: string; clean: boolean; fresh: boolean }[];
+  };
   try {
     lines = await ctx.mutate(
       (d) => {
@@ -249,6 +256,7 @@ async function completeProof(
           goal: g.title,
           ...(refusal !== undefined ? { refusal } : {}),
           rows: evidence.map((e) => ({
+            evidenceId: e.id,
             command: e.command,
             code: e.exitCode === null ? "timeout" : String(e.exitCode),
             sha: e.sha,
@@ -264,9 +272,21 @@ async function completeProof(
     return;
   }
   for (const r of lines.rows) {
-    ctx.event("proof_result", { g: lines.goal, command: r.command, code: r.code, shortSha: short(r.sha), clean: r.clean ? 1 : 0, fresh: r.fresh ? 1 : 0 });
+    ctx.event(
+      "proof_result",
+      {
+        g: lines.goal,
+        command: r.command,
+        code: r.code,
+        evidence: r.evidenceId,
+        shortSha: short(r.sha),
+        clean: r.clean ? 1 : 0,
+        fresh: r.fresh ? 1 : 0,
+      },
+      [args.taskId],
+    );
   }
-  if (lines.refusal !== undefined) ctx.eventLine(`Proof for goal "${oneLine(lines.goal)}": ${oneLine(lines.refusal)}`);
+  if (lines.refusal !== undefined) ctx.eventLine(`Proof for goal "${oneLine(lines.goal)}": ${oneLine(lines.refusal)}`, [args.taskId]);
 }
 
 // ---------------------------------------------------------------------------
@@ -329,6 +349,7 @@ async function claimIntegrate(
   answers?: string,
 ): Promise<Claimed> {
   const first = findTask(ctx.read(), taskId);
+  if (first.publishes !== undefined) throw new LeadRefusal("PUBLISH_TASK", "This task only opens the pull request.");
   if (first.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
   notBusy(first);
   if (openNeedsYou(ctx.read(), (n) => isGitSettingsCard(n) && n.taskId === taskId && n.id !== answers)) {
@@ -361,7 +382,7 @@ async function claimIntegrate(
   if (!(await isAncestor(ctx.git, ctx.projectPath, `refs/heads/${base}`, branchRef))) {
     const other = await movedByAnotherTask(ctx, task, base);
     if (other) {
-      ctx.event("base_moved", { t: task.title, base, other: other.title });
+      ctx.event("base_moved", { t: task.title, base, other: other.title }, [task.id]);
       if (answers) await ctx.mutate((d) => resolveNeedsYou(d, ctx.now(), (n) => n.id === answers));
       return { status: "base_moved" };
     }
@@ -510,12 +531,12 @@ async function executeIntegrate(ctx: LeadCtx, taskId: string, attemptId: string)
         t.busy = { op: "final_check", attemptId: finalCheckAttempt, since: at };
         resolveNeedsYou(d, at, (n) => n.taskId === t.id && ((n.kind === "base_blocked" && !isGitSettingsCard(n)) || n.kind === "final_check_blocked"));
         hist(t, at, "integrated", `Merged into ${base} at ${short(result.mergedSha)}.`);
-        return { kind: "merged" as const, title: t.title, sha: result.mergedSha };
+        return { kind: "merged" as const, taskId: t.id, title: t.title, sha: result.mergedSha };
       }
       if (movedBy) {
         t.integration = { ...integration, state: "pending" };
         delete t.busy;
-        return { kind: "moved" as const, title: t.title, other: movedBy.title };
+        return { kind: "moved" as const, taskId: t.id, title: t.title, other: movedBy.title };
       }
       const reason = result.reason === "busy" ? "busy" : result.code;
       t.integration = {
@@ -539,6 +560,7 @@ async function executeIntegrate(ctx: LeadCtx, taskId: string, attemptId: string)
       delete t.busy;
       return {
         kind: "refused" as const,
+        taskId: t.id,
         title: t.title,
         text: (BLOCKED_TEXT[reason] ?? BLOCKED_TEXT.INTEGRATE_FAILED!)(base, result.detail),
       };
@@ -549,14 +571,14 @@ async function executeIntegrate(ctx: LeadCtx, taskId: string, attemptId: string)
   switch (outcome.kind) {
     case "merged":
       ctx.notice({ kind: "integrated", taskId, sha: outcome.sha });
-      ctx.event("integrate_ok", { t: outcome.title, base, shortSha: short(outcome.sha) });
+      ctx.event("integrate_ok", { t: outcome.title, base, shortSha: short(outcome.sha) }, [outcome.taskId]);
       background(ctx, runFinalCheckFor(ctx, taskId, finalCheckAttempt), "lead:finalCheck");
       break;
     case "moved":
-      ctx.event("base_moved", { t: outcome.title, base, other: outcome.other });
+      ctx.event("base_moved", { t: outcome.title, base, other: outcome.other }, [outcome.taskId]);
       break;
     case "refused":
-      ctx.event("integrate_refused", { t: outcome.title, reason: outcome.text });
+      ctx.event("integrate_refused", { t: outcome.title, reason: outcome.text }, [outcome.taskId]);
       break;
     case "changed":
       log.info({ taskId, attemptId, merged: outcome.merged }, "lead_integrate_after_change");
@@ -665,7 +687,15 @@ async function runFinalCheckFor(ctx: LeadCtx, taskId: string, attemptId: string)
         t.finishedAt = at;
         t.doneSummary = line;
         hist(t, at, "task_done", "Task done.");
-        return { kind: "done" as const, title: t.title };
+        const landing = settleLanding(d, t.base?.landingId, at);
+        const replan = onTaskFinishedForBacklog(d, t, at);
+        return {
+          kind: "done" as const,
+          title: t.title,
+          replan,
+          landingId: t.base?.landingId,
+          ...(landing.ready !== undefined ? { landingReady: landing.ready } : {}),
+        };
       }
       return { kind: "passed" as const, title: t.title };
     },
@@ -673,16 +703,33 @@ async function runFinalCheckFor(ctx: LeadCtx, taskId: string, attemptId: string)
   );
 
   if (outcome.kind === "blocked") {
-    ctx.event("final_check_blocked", { t: outcome.title, reason: outcome.reason });
+    ctx.event("final_check_blocked", { t: outcome.title, reason: outcome.reason }, [taskId]);
     return;
   }
   if (outcome.kind === "dropped") return;
   for (const row of rows) {
-    ctx.event("final_check", { base: plan.base, shortSha: short(plan.mergedSha), command: row.command, code: row.exitCode === null ? "timeout" : String(row.exitCode) });
+    ctx.event(
+      "final_check",
+      {
+        base: plan.base,
+        shortSha: short(plan.mergedSha),
+        command: row.command,
+        code: row.exitCode === null ? "timeout" : String(row.exitCode),
+        evidence: row.id,
+      },
+      [taskId],
+    );
   }
   if (outcome.kind === "done") {
-    ctx.event("task_done", { t: outcome.title });
+    const doneLine = LEAD_EVENT.task_done({ t: outcome.title });
+    ctx.eventLine(outcome.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [taskId]);
+    if (outcome.landingReady !== undefined) {
+      ctx.event("landing_ready", { branch: outcome.landingReady }, [taskId]);
+    }
     await assignSlots(ctx);
+    if (outcome.landingId !== undefined) {
+      await noteLandingRemote(ctx, outcome.landingId).catch((err) => ctx.deps.reportError(err, "lead:noteLandingRemote"));
+    }
   }
 }
 
@@ -792,7 +839,7 @@ export async function recoverOperations(ctx: LeadCtx): Promise<RecoveredOperatio
             const { title } = t;
             lines.push(() => {
               ctx.notice({ kind: "integrated", taskId: t.id, sha });
-              ctx.event("integrate_ok", { t: title, base: rec.base, shortSha: short(sha) });
+              ctx.event("integrate_ok", { t: title, base: rec.base, shortSha: short(sha) }, [t.id]);
             });
           } else if (isFinished(t)) {
             t.integration = { ...rec, state: "refused", refusedCode: "INTERRUPTED", at };
@@ -803,7 +850,7 @@ export async function recoverOperations(ctx: LeadCtx): Promise<RecoveredOperatio
             hist(t, at, "integrate_interrupted", "The merge was cut off by a restart.");
             interrupted.push(t.title);
             const { title } = t;
-            lines.push(() => ctx.event("integrate_interrupted", { t: title }));
+            lines.push(() => ctx.event("integrate_interrupted", { t: title }, [t.id]));
           }
         } else if (rec?.state === "merged" && (rec.finalCheck === undefined || rec.finalCheck === "running") && !isFinished(t)) {
           finalChecks.push(t.id);
@@ -814,7 +861,7 @@ export async function recoverOperations(ctx: LeadCtx): Promise<RecoveredOperatio
           hist(t, at, "proof_interrupted", `The proof run was cut off by a restart: ${g.title}`, g.id);
           interrupted.push(g.title);
           const title = g.title;
-          lines.push(() => ctx.event("proof_interrupted", { g: title }));
+          lines.push(() => ctx.event("proof_interrupted", { g: title }, [t.id]));
         }
       }
       return lines;

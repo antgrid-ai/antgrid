@@ -26,6 +26,16 @@ describe("lead mcp profile", () => {
     }
   });
 
+  test("wake_me lists a set-or-clear schema", async () => {
+    const h = await handlers(ENV, fetch);
+    const { tools } = await h.list();
+    const wake = tools.find((t: { name: string }) => t.name === "wake_me");
+    expect(wake).toBeDefined();
+    const text = JSON.stringify(wake.inputSchema);
+    expect(text).toContain('"set"');
+    expect(text).toContain('"clear"');
+  });
+
   test("posts secret, name and args to /lead/tool with the terminal id", async () => {
     const seen: { url: string; init: RequestInit }[] = [];
     const fake = (async (url: string, init: RequestInit) => {

@@ -13,7 +13,7 @@ const AGENT_KINDS: Record<string, { label: string; symbol: string }> = {
   error: { label: "Agent error", symbol: "⚠️" },
 };
 
-export const LEAD_PUSH_EVENTS = ["needs_you", "stuck", "runaway", "worker_exited", "lead_stopped", "done"] as const;
+export const LEAD_PUSH_EVENTS = ["needs_you", "stuck", "runaway", "worker_exited", "lead_stopped", "lead_unavailable", "done"] as const;
 export type LeadPushEvent = (typeof LEAD_PUSH_EVENTS)[number];
 
 /** The routing ids ride along with the strings because this is the only

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type LeadGit, type StallCounter } from "./contracts";
+import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type CourseLever, type LeadGit, type StallCounter } from "./contracts";
 
 /** One digest of everything that would change if the task's workers did real work. */
 export async function progressKey(
@@ -27,7 +27,7 @@ export async function progressKey(
   return createHash("sha1").update(out.join("\n")).digest("hex");
 }
 
-export type StallStep = "none" | "progress" | "replan" | "stuck";
+export type StallStep = "none" | "progress" | "change_course" | "stuck";
 
 export class StallTracker {
   onTurnEnd(
@@ -46,7 +46,8 @@ export class StallTracker {
       };
       if (stall.stalls === 1 && ctx.goalDoneSinceStall) {
         next.stalls = 0;
-        delete next.replanDemandedAt;
+        delete next.changeDemandedAt;
+        delete next.course;
       }
       return { next, step: "progress" };
     }
@@ -61,20 +62,21 @@ export class StallTracker {
       return { next: { ...stall, noProgressTurnEnds: count }, step: "none" };
     }
     if (stall.stalls === 0) {
-      return { next: { ...stall, noProgressTurnEnds: 0, stalls: 1, replanDemandedAt: ctx.now }, step: "replan" };
+      return { next: { ...stall, noProgressTurnEnds: 0, stalls: 1, changeDemandedAt: ctx.now }, step: "change_course" };
     }
     return { next: { ...stall, noProgressTurnEnds: 0, stalls: 2 }, step: "stuck" };
   }
 
-  /** Lifts only the send gate; the counter keeps running so a plan that changes nothing still reaches stall 2. */
-  onPlanUpdated(stall: StallCounter): StallCounter {
-    const next = { ...stall };
-    delete next.replanDemandedAt;
+  /** Lifts only the send gate; the counter keeps running so a course that changes nothing still reaches stall 2. */
+  onCourseChanged(stall: StallCounter, lever: CourseLever, at: number): StallCounter {
+    const next = { ...stall, course: { lever, at } };
+    delete next.changeDemandedAt;
     return next;
   }
 
+  /** Closed until the Lead picks a coordinator lever, so it cannot send the same worker the same push again. */
   sendGateClosed(stall: StallCounter): boolean {
-    return stall.replanDemandedAt !== undefined;
+    return stall.changeDemandedAt !== undefined;
   }
 
   afterHint(stall: StallCounter): StallCounter {

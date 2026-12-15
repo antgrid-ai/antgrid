@@ -25,7 +25,7 @@ export interface WorkerPromptFacts {
 }
 
 export type WorkerPromptDecision =
-  | { answer: "allow"; reason: "allowed_command" | "approved_command" | "routine_git" }
+  | { answer: "allow"; reason: "allowed_command" | "approved_command" | "routine_git" | "publish" }
   | { answer: "ask" };
 
 function realOrResolved(p: string): string {
@@ -46,10 +46,24 @@ function insideCheckout(checkoutPath: string, cwd: string): boolean {
   return realTarget === realRoot || pathBelow(realRoot, realTarget);
 }
 
+/** What a pull request task may send: the landing branch to its remote, pinned
+ *  to the tip the owner's tap saw. */
+export interface PublishFacts {
+  branch: string;
+  from: string;
+  remote: string;
+  tipSha: string;
+}
+
 /** The one auto-answer for a worker's shell prompt. It never answers on a
  *  command it cannot be sure the agent will run verbatim: a truncated or
  *  argv-joined display string is not that, whatever a tokenizer says of it. */
-export function decideWorkerPrompt(prompt: WorkerPromptFacts, task: LeadTask, base: string): WorkerPromptDecision {
+export function decideWorkerPrompt(
+  prompt: WorkerPromptFacts,
+  task: LeadTask,
+  base: string,
+  publish?: PublishFacts,
+): WorkerPromptDecision {
   const ask: WorkerPromptDecision = { answer: "ask" };
   const { command } = prompt;
   if (command === undefined || prompt.commandExact !== true) return ask;
@@ -68,7 +82,64 @@ export function decideWorkerPrompt(prompt: WorkerPromptFacts, task: LeadTask, ba
     if (/^git[ \t]+(commit|merge)(\s|$)/.test(command) && prompt.hooksInCheckout !== false) return ask;
     return { answer: "allow", reason: "routine_git" };
   }
+  if (publish !== undefined && task.publishes !== undefined && task.hold === undefined && isPublishStep(command, prompt, publish)) {
+    return { answer: "allow", reason: "publish" };
+  }
   return ask;
+}
+
+function branchTipIs(checkoutPath: string, branch: string, sha: string): boolean {
+  try {
+    const r = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+      cwd: checkoutPath, encoding: "utf8", timeout: 5000, windowsHide: true,
+    });
+    return !r.error && r.status === 0 && r.stdout.trim() === sha;
+  } catch {
+    return false;
+  }
+}
+
+/** Exactly the push and the pull request the owner's tap asked for, and no
+ *  variant: any extra flag, a quoted span, a refspec or another remote asks. */
+function isPublishStep(command: string, prompt: WorkerPromptFacts, publish: PublishFacts): boolean {
+  if (publish.branch.startsWith("-") || publish.from.startsWith("-") || publish.remote.startsWith("-")) return false;
+  const toks = lex(command);
+  if (toks === null || toks.some((t) => t.kind !== "word")) return false;
+  const w = toks.map((t) => t.text);
+  if (w[0] === "git") {
+    if (w.length !== 4 || w[1] !== "push" || w[2] !== publish.remote || w[3] !== publish.branch) return false;
+    if (prompt.hooksInCheckout !== false) return false;
+    return branchTipIs(prompt.checkoutPath, publish.branch, publish.tipSha);
+  }
+  if (w[0] === "gh" && w[1] === "pr" && w[2] === "create") {
+    let base = false;
+    let head = false;
+    let fill = false;
+    let draft = false;
+    for (let i = 3; i < w.length; i++) {
+      const flag = w[i]!;
+      if (flag === "--base" || flag === "--head") {
+        const value = w[++i];
+        if (flag === "--base") {
+          if (base || value !== publish.from) return false;
+          base = true;
+        } else {
+          if (head || value !== publish.branch) return false;
+          head = true;
+        }
+      } else if (flag === "--fill") {
+        if (fill) return false;
+        fill = true;
+      } else if (flag === "--draft") {
+        if (draft) return false;
+        draft = true;
+      } else {
+        return false;
+      }
+    }
+    return base && head && fill;
+  }
+  return false;
 }
 
 /** Whether `core.hooksPath` resolves inside the worker's copy. Anything the

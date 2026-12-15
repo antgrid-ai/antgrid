@@ -378,11 +378,26 @@ export class SessionBusDeliveryQueue {
    * No drain follows. A turn is open, so the next line is not deliverable
    * anyway, and its boundary is the close of the turn this one just opened.
    */
-  confirm(sessionId: string): void {
+  confirm(sessionId: string): QueuedLine | undefined {
     const line = linesFor(this.state, sessionId)[0];
-    if (!line || line.sentAt === undefined) return;
+    if (!line || line.sentAt === undefined) return undefined;
     log.debug({ ...lineKey(line.text), id: line.id, sessionId, kind: line.kind }, "bus confirm: submitted line opened its turn");
     this.commit(removeLine(this.state, line.id));
+    return line;
+  }
+
+  /** Put a line back at the head of its session's queue, unsent. Bypasses
+   *  admission: the line was already admitted once, so no merge and no cap.
+   *  Attempts reset because a turn that opened and then failed proves the agent
+   *  read the line, and a kept count could drop it at the attempt cap. No drain
+   *  follows; the next turn boundary offers it. */
+  requeueFront(sessionId: string, line: QueuedLine): void {
+    const { sentAt: _sentAt, ...unsent } = line;
+    const requeued: QueuedLine = { ...unsent, sessionId, attempts: 0 };
+    const lines = this.state.lines.filter((l) => l.id !== line.id);
+    const at = lines.findIndex((l) => l.sessionId === sessionId);
+    lines.splice(at === -1 ? lines.length : at, 0, requeued);
+    this.commit({ lines });
   }
 
   /** Attempt one line for every session holding one. The startup drain: nothing

@@ -1114,7 +1114,9 @@ export class HostServer {
       const { tasks, workers } = load.state;
       const resumable = tasks.some((t) => t.state === "working" && !t.hold
         && workers.some((w) => w.taskId === t.id && w.wantRunning && !w.gone));
-      if (resumable) candidates.push([id, seen]);
+      // A wake on a task with no agent to resume would otherwise never fire after a restart.
+      const wakeDue = tasks.some((t) => t.state === "working" && t.closedAt === undefined && t.wake !== undefined);
+      if (resumable || wakeDue) candidates.push([id, seen]);
     }
     // Serial: opening them together would start every project's agents at once.
     for (const [id, seen] of candidates) {

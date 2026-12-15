@@ -19,8 +19,8 @@ describe("rows the lead owns, through a real core", () => {
     rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
     await rig.startChat("w1");
     const notified = spyOn(rig.core.lead!, "onUserPromptToWorker");
-    rig.dispatch(createMessage("agent:prompt", { sessionId: "w1", requestId: "q1", text: "hello" }));
-    expect(notified).toHaveBeenCalledWith("w1", "hello");
+    rig.dispatch(createMessage("agent:prompt", { sessionId: "w1", requestId: "q1", text: "hello", commandId: "review" } as never));
+    expect(notified).toHaveBeenCalledWith("w1", "hello", "review");
     expect(errorsFor(rig.sent, "w1")).toHaveLength(0);
   });
 

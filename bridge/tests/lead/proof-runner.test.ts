@@ -46,7 +46,6 @@ function makeTask(allowed: string[], approved: string[] = [], proof: string[] = 
     }],
     allowedCommands: allowed.map((command) => ({ command, sourceMessageId: "m1", at: 1 })),
     approvedCommands: approved.map((command) => ({ command, approvalId: "a1", at: 1 })),
-    plan: { steps: [] },
     stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
     history: [], safeguards: [],
   });

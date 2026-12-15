@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LeadNeedsYouKindSchema, type LeadNeedsYouKind } from "../../src/lead/contracts";
+import { leadRollupStatus } from "../../src/lead/rollup";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary, needsYouQuestion } from "../../src/lead/lead-advert";
 import { LeadService } from "../../src/lead/service";
 import { makeRig, type Rig } from "./support";
@@ -100,6 +101,50 @@ test("a worker question is its prompt on one line, cut to 120", () => {
   expect(q("Which\n  database   should I use?")).toBe("Which database should I use?");
   expect(q("x".repeat(300))).toHaveLength(120);
   expect(needsYouQuestion({ kind: "worker_question", taskId: null }, s)).toBe("An agent has a question.");
+});
+
+test("a held question is not counted and the project is not dotted until it is the user's", () => {
+  const t = task();
+  const held = needsYou({ taskId: t.id, kind: "worker_question", waitsOn: "lead", question: { questionId: "q", kind: "text", prompt: "Which?" } });
+  const s = store({ tasks: [t], needsYou: [held] });
+  const a = leadAdvertSummary(s)!;
+  expect(a.needsYou).toBe(0);
+  expect(a.needsYouItems).toEqual([]);
+  expect(leadRollupStatus("done", a)).toBe("done");
+  const handed = { ...held, waitsOn: "user" as const };
+  const b = leadAdvertSummary(store({ tasks: [t], needsYou: [handed] }))!;
+  expect(b.needsYou).toBe(1);
+  expect(leadRollupStatus("done", b)).toBe("attention");
+});
+
+test("a worker question prefers the plain prompt", () => {
+  const s = store();
+  expect(
+    needsYouQuestion({ kind: "worker_question", taskId: null, question: { prompt: "raw" }, plain: { prompt: "In plain words" } }, s),
+  ).toBe("In plain words");
+});
+
+test("a lead question reads its first question and counts the rest", () => {
+  const s = store();
+  const opt = [{ id: "a", label: "A" }, { id: "b", label: "B" }];
+  const ask = (texts: string[]) => ({
+    questions: texts.map((text, i) => ({ id: `q${i + 1}`, text, options: opt })),
+    aboutMessageIds: ["m1"],
+  });
+  expect(needsYouQuestion({ kind: "lead_question", taskId: null, ask: ask(["Ship it?"]) }, s)).toBe("Ship it?");
+  expect(needsYouQuestion({ kind: "lead_question", taskId: null, ask: ask(["Ship it?", "Or not?", "Why?"]) }, s)).toBe("Ship it? (+2 more)");
+  const long = needsYouQuestion({ kind: "lead_question", taskId: null, ask: ask(["x".repeat(200), "y"]) }, s);
+  expect(long).toHaveLength(120);
+  expect(long.endsWith("(+1 more)")).toBe(true);
+});
+
+test("an unavailable lead is worded by reason", () => {
+  const s = store();
+  const q = (reason?: string) => needsYouQuestion({ kind: "lead_unavailable", taskId: null, detail: reason ? { reason } : undefined }, s);
+  expect(q("sign_in")).toBe("The lead can't sign in");
+  expect(q("error")).toBe("The lead keeps failing");
+  expect(q("usage_limit")).toBe("Lead unavailable");
+  expect(q()).toBe("Lead unavailable");
 });
 
 test("a failed agent names itself and whether it is sign-in", () => {

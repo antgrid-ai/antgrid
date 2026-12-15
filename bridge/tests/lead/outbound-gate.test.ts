@@ -5,6 +5,7 @@ import type { SnapshotOutcome } from "../../src/safety/snapshot";
 import type { LeadTask } from "../../src/lead/contracts";
 import { gateOutbound, leadLineDigest, type OutboundGateDeps } from "../../src/lead/outbound-gate";
 import { lineKey } from "../../src/line-key";
+import { renderUserRelay } from "../../src/lead/templates";
 
 const TASK = { id: "task-1", title: "Dark mode" } as unknown as LeadTask;
 const WORKER = "worker-1";
@@ -28,6 +29,7 @@ function harness(over: { present?: boolean; full?: boolean; runaway?: string | n
   const released: SnapshotOutcome[][] = [];
   const recorded: Array<{ flagged: number }> = [];
   const events: string[] = [];
+  const eventTasks: string[] = [];
   let sinks: Parameters<SnapshotLedger["recordOutcomes"]>[3] | undefined;
   const snapshots = over.snapshots ?? [snapshotted()];
   const ledger = {
@@ -50,13 +52,24 @@ function harness(over: { present?: boolean; full?: boolean; runaway?: string | n
     workerPresent: () => { calls.push("presence"); return over.present ?? true; },
     enqueue: (l) => { calls.push("enqueue"); if (over.full) return { ok: false, code: "QUEUE_FULL" }; enqueued.push(l); return { ok: true }; },
     now: () => 1000,
-    emitEvent: (l) => events.push(l),
+    emitEvent: (l, taskId) => {
+      events.push(l);
+      eventTasks.push(taskId);
+    },
   };
-  return { deps, calls, enqueued, released, recorded, events, sinks: () => sinks };
+  return { deps, calls, enqueued, released, recorded, events, eventTasks, sinks: () => sinks };
 }
 
-const run = (h: ReturnType<typeof harness>, text: string, extra: { auth?: ReturnType<typeof createAuthorization>; approved?: Set<string> } = {}) =>
-  gateOutbound(h.deps, { task: TASK, workerId: WORKER, text, auth: extra.auth ?? createAuthorization(), approvedLines: extra.approved ?? new Set() });
+const run = (
+  h: ReturnType<typeof harness>,
+  text: string,
+  extra: { auth?: ReturnType<typeof createAuthorization>; approved?: Set<string>; lineIdPrefix?: "decisions"; from?: "lead" | "user" } = {},
+) =>
+  gateOutbound(h.deps, {
+    task: TASK, workerId: WORKER, text, auth: extra.auth ?? createAuthorization(), approvedLines: extra.approved ?? new Set(),
+    ...(extra.lineIdPrefix ? { lineIdPrefix: extra.lineIdPrefix } : {}),
+    ...(extra.from ? { from: extra.from } : {}),
+  });
 
 describe("gateOutbound", () => {
   test("a shape failure never reaches enqueue", async () => {
@@ -102,6 +115,37 @@ describe("gateOutbound", () => {
     expect(out.safeguards.find((s) => s.kind === "snapshot")).toMatchObject({ snapshotId: "snap-1", undoUntil: "next_commit" });
     expect(h.events).toHaveLength(1);
     expect(h.events[0]).toContain("Antgrid saved a copy first");
+    expect(h.eventTasks).toEqual(["task-1"]);
+  });
+
+  test("from user wraps with the user relay and still runs the floor and the runaway guard", async () => {
+    const h = harness();
+    const out = await run(h, "Use the blue one.", { from: "user" });
+    expect(out.status).toBe("queued");
+    expect(h.enqueued[0]!.text).toBe(renderUserRelay("Dark mode", "Use the blue one."));
+    expect(h.enqueued[0]!.text).not.toContain("coordinating your task");
+
+    const hard = harness();
+    expect((await run(hard, HARD, { from: "user" })).status).toBe("held_for_approval");
+    expect(hard.enqueued).toEqual([]);
+
+    const loop = harness({ runaway: "circular exchange" });
+    expect(await run(loop, "Use the blue one.", { from: "user" })).toMatchObject({ status: "refused", code: "RUNAWAY" });
+    expect(loop.enqueued).toEqual([]);
+
+    const shape = harness();
+    expect(await run(shape, "a\x1bb", { from: "user" })).toMatchObject({ status: "refused", code: "REPLY_SHAPE" });
+  });
+
+  test("a line id prefix marks a decisions line", async () => {
+    const h = harness();
+    const out = await run(h, "Decisions follow.", { lineIdPrefix: "decisions" });
+    if (out.status !== "queued") throw new Error("unreachable");
+    expect(out.lineId).toMatch(/^decisions:[0-9a-f-]{36}$/);
+    expect(h.enqueued[0]!.id).toBe(out.lineId);
+    const plain = await run(harness(), "Hello.");
+    if (plain.status !== "queued") throw new Error("unreachable");
+    expect(plain.lineId).toMatch(/^[0-9a-f-]{36}$/);
   });
 
   test("soft authorized warning is routine", async () => {

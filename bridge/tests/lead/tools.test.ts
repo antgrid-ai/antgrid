@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { defaultLeadGit, LEAD_TOOL_SPECS, READ_FILE_MAX_BYTES, READ_FILE_MAX_LINES } from "../../src/lead/contracts";
 import { LEAD_TOOLS } from "../../src/lead/tools";
-import { LOCAL, makeRig, openLeadRow, type Rig } from "./support";
+import { LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -45,7 +45,7 @@ function taskArgs(msgId: string, over: Record<string, unknown> = {}) {
   return {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
     goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
     ...over,
   };
 }
@@ -100,7 +100,6 @@ describe("lead tool refusals", () => {
     const m = rig.svc.state().userMessages.find((x) => x.id === owned)!;
     expect(m.taskId).toBe(taskId);
     expect(m.binding).toBe("explicit");
-    expect(code(await rig.call(id, "bind_message", { userMessageId: owned, taskId }))).toBe("MESSAGE_NOT_BOUND");
   });
 
   test("replacing a draft lets go of a message the lead no longer cites", async () => {
@@ -114,7 +113,6 @@ describe("lead tool refusals", () => {
         { title: "Fix it", quote: "fix the login bug", userMessageId: first, proof: { kind: "report" } },
         { title: "Tidy", quote: "tidy the login page", userMessageId: second, proof: { kind: "report" } },
       ],
-      plan: [{ goal: 0, text: "Fix it" }],
     });
     expect((await rig.call(id, "create_task", both)).ok).toBe(true);
     const taskId = rig.svc.state().tasks[0]!.id;
@@ -132,7 +130,8 @@ describe("lead tool refusals", () => {
     const draftId = rig.svc.state().tasks.find((t) => t.state === "draft")!.id;
     expect(draftId).not.toBe(started);
     await rig.svc.request({ kind: "rebind_message", userMessageId: msgId, taskId: started } as never, LOCAL);
-    expect(rig.svc.state().tasks.map((t) => t.id)).toEqual([started]);
+    expect(rig.svc.state().tasks.filter((t) => t.closedAt === undefined).map((t) => t.id)).toEqual([started]);
+    expect(rig.svc.state().tasks.find((t) => t.id === draftId)?.backlog?.dropped?.reason).toBe("Its message moved to another task");
     expect(rig.svc.state().userMessages.find((x) => x.id === msgId)!.taskId).toBe(started);
   });
 
@@ -225,7 +224,7 @@ describe("lead tool refusals", () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     expect(code(await rig.call(id, "rm_rf", {}))).toBe("INVALID_ARGUMENT");
-    expect(code(await rig.call(id, "set_now", { taskId: "t", text: "x", extra: 1 }))).toBe("INVALID_ARGUMENT");
+    expect(code(await rig.call(id, "change_course", { taskId: "t", lever: "narrow", why: "x", extra: 1 }))).toBe("INVALID_ARGUMENT");
     const secret = rig.svc.toolSecret(id)?.secret;
     expect(code(await rig.svc.tool({ terminalId: id, secret }, { toString: 1 }, {}))).toBe("INVALID_ARGUMENT");
   });
@@ -248,14 +247,135 @@ describe("lead tool refusals", () => {
     }
   });
 
-  test("set_now on a queued task is TASK_NOT_ACTIVE", async () => {
+  test("a message the lead bound to one draft can back a second draft, and replacing one uncites only it", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const msgId = await say();
+    expect((await rig.call(id, "create_task", taskArgs(msgId))).ok).toBe(true);
+    const a = rig.svc.state().tasks[0]!.id;
+    const second = await rig.call(id, "create_task", taskArgs(msgId, { title: "Fix login again" }));
+    expect(second.ok).toBe(true);
+    const b = rig.svc.state().tasks.find((t) => t.id !== a)!.id;
+    const m = () => rig.svc.state().userMessages.find((x) => x.id === msgId)!;
+    expect(m().taskId).toBe(a);
+    expect(m().alsoTaskIds).toEqual([b]);
+    const other = await say("and tidy the page");
+    expect((await rig.call(id, "create_task", taskArgs(other, {
+      replaceDraftId: a,
+      goals: [{ title: "Tidy", quote: "tidy the page", userMessageId: other, proof: { kind: "report" } }],
+    }))).ok).toBe(true);
+    expect(m().taskId).toBe(b);
+    expect(m().alsoTaskIds).toBeUndefined();
+  });
+
+  test("an answer to an agent's question is not a source for a task or a goal", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId } = await draft(id);
+    const answerId = "answer-1";
+    await ctxOf().mutate((d) => {
+      d.userMessages.push({ id: answerId, at: 1, text: "use the second one, fix the login bug", via: "answer", taskId: null, binding: null });
+    });
+    const made = await rig.call(id, "create_task", taskArgs(answerId, { title: "From answer" }));
+    expect(code(made)).toBe("INVALID_ARGUMENT");
+    const goal = await rig.call(id, "add_goal", {
+      taskId, title: "More", quote: "fix the login bug", userMessageId: answerId, proof: { kind: "report" },
+    });
+    expect(code(goal)).toBe("INVALID_ARGUMENT");
+  });
+
+  test("add_goal names the task the user put the message on", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId } = await draft(id);
+    const other = await say("also handle the logout bug", taskId);
+    const msg = await say("and add the signup bug");
+    await rig.call(id, "create_task", taskArgs(msg, {
+      title: "Signup",
+      goals: [{ title: "Signup", quote: "add the signup bug", userMessageId: msg, proof: { kind: "report" } }],
+    }));
+    const second = rig.svc.state().tasks.find((t) => t.id !== taskId)!.id;
+    const r = await rig.call(id, "add_goal", {
+      taskId: second, title: "Logout", quote: "handle the logout bug", userMessageId: other, proof: { kind: "report" },
+    });
+    expect(code(r)).toBe("MESSAGE_NOT_BOUND");
+    expect(!r.ok && r.error.message).toContain("The user put this message on task");
+  });
+
+  test("update_plan, set_now and bind_message are gone, and create_task takes no plan", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    expect(code(await rig.call(id, "update_plan", {}))).toBe("INVALID_ARGUMENT");
+    expect(code(await rig.call(id, "set_now", {}))).toBe("INVALID_ARGUMENT");
+    expect(code(await rig.call(id, "bind_message", {}))).toBe("INVALID_ARGUMENT");
+    const msgId = await say();
+    expect(code(await rig.call(id, "create_task", taskArgs(msgId, { plan: [{ goal: 0, text: "x" }] })))).toBe("INVALID_ARGUMENT");
+  });
+
+  test("a research task starts at once, still checks quotes and cannot replace a draft", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const msgId = await say();
+    const bad = await rig.call(id, "create_task", taskArgs(msgId, {
+      research: true,
+      goals: [{ title: "Fix it", quote: "not in the message", userMessageId: msgId, proof: { kind: "report" } }],
+    }));
+    expect(code(bad)).toBe("QUOTE_NOT_FOUND");
+    const ok = await rig.call(id, "create_task", taskArgs(msgId, { research: true }));
+    expect(ok.ok).toBe(true);
+    const t = rig.svc.state().tasks[0]!;
+    expect(t.research).toBe(true);
+    expect(["queued", "working"]).toContain(t.state);
+    const { taskId: d } = await draft(id, { title: "Another" });
+    const replaced = await rig.call(id, "create_task", taskArgs(msgId, { research: true, replaceDraftId: d }));
+    expect(code(replaced)).toBe("INVALID_ARGUMENT");
+  });
+
+  test("a stalled task needs change_course before anything is sent", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const { taskId, workerId } = await withWorker(id);
+    const GRANT = { taskId, lever: "narrow", why: "Ask for the login form first" };
+    expect(code(await rig.call(id, "change_course", GRANT))).toBe("INVALID_ARGUMENT");
+    await ctxOf().mutate((d) => {
+      const t = d.tasks.find((x: any) => x.id === taskId);
+      t.stall = { ...t.stall, noProgressTurnEnds: 3, changeDemandedAt: 1 };
+    });
+    const held = await rig.call(id, "send_to_worker", { workerId, text: "keep going" });
+    expect(code(held)).toBe("TASK_HELD");
+    expect(!held.ok && held.error.message).toBe("The task made no progress. Call change_course first.");
+    expect(code(await rig.call(id, "change_course", { ...GRANT, why: "two\nlines" }))).toBe("INVALID_ARGUMENT");
+    expect(code(await rig.call(id, "change_course", { ...GRANT, lever: "pray" }))).toBe("INVALID_ARGUMENT");
+    expect((await rig.call(id, "change_course", GRANT)).ok).toBe(true);
+    expect(rig.svc.state().tasks[0]!.history.some((h) => h.kind === "course_changed")).toBe(true);
+    const state = await rig.call(id, "get_state");
+    const task = (state.ok ? (state.result as any).tasks[0] : undefined);
+    expect(task.stall.waitingForChangeOfCourse).toBe(false);
+    expect(task.stall.lastCourse).toBe("narrow");
+    expect((await rig.call(id, "send_to_worker", { workerId, text: "keep going" })).ok).toBe(true);
+  });
+
+  test("change_course on a queued task is TASK_NOT_ACTIVE", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const { taskId } = await draft(id);
     await ctxOf().mutate((d) => {
       d.tasks.find((t: any) => t.id === taskId).state = "queued";
     });
-    expect(code(await rig.call(id, "set_now", { taskId, text: "busy" }))).toBe("TASK_NOT_ACTIVE");
+    expect(code(await rig.call(id, "change_course", { taskId, lever: "narrow", why: "x" }))).toBe("TASK_NOT_ACTIVE");
+  });
+
+  test("get_state carries decisions", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const r = await rig.call(id, "get_state");
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      const s = r.result as any;
+      expect(s.projectDecisions).toEqual([]);
+      expect(s.unusedDecisions).toEqual([]);
+      expect(s.backlog.items).toEqual([]);
+    }
   });
 });
 
@@ -311,5 +431,36 @@ describe("lead tool evidence", () => {
     expect(noProof()).toHaveLength(1);
     expect(code(await done())).toBe("PROOF_MISSING");
     expect(noProof()).toHaveLength(1);
+  });
+});
+
+describe("queued tasks", () => {
+  test("a dropped dependency is named before one that is still running", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const ids: string[] = [];
+    for (const n of [1, 2, 3]) {
+      const m = await say(`please fix bug number ${n}`);
+      const r = await rig.call(id, "create_task", taskArgs(m, {
+        title: `Fix bug ${n}`, short: `Bug ${n}`, areas: [`area-${n}`],
+        goals: [{ title: "Fix it", quote: `fix bug number ${n}`, userMessageId: m, proof: { kind: "report" } }],
+      }));
+      expect(r.ok).toBe(true);
+      ids.push(r.ok ? String((r.result as { taskId: string }).taskId) : "");
+    }
+    const [running, dropped, waiter] = ids as [string, string, string];
+    await ctxOf().mutate((d) => {
+      d.tasks.find((t: any) => t.id === running).state = "working";
+      d.tasks.find((t: any) => t.id === dropped).state = "cancelled";
+      const w = d.tasks.find((t: any) => t.id === waiter);
+      w.state = "queued";
+      w.afterTaskIds = [running, dropped];
+    });
+    const { assignSlots } = await import("../../src/lead/commands/tasks");
+    await assignSlots((rig.svc as unknown as { ctx: never }).ctx);
+    const w = rig.svc.state().tasks.find((t) => t.id === waiter)!;
+    expect(w.state).toBe("queued");
+    expect(w.now?.text).toBe("Waits on Fix bug 2, which was dropped");
+    await until(() => rig.injected.some((l) => l.text.includes("Fix bug 2")), "the dropped-dependency event");
   });
 });

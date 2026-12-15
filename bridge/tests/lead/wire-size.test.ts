@@ -24,11 +24,11 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         state: g % 2 ? "done" : "active",
         quote: "Q".repeat(500), citation: "C".repeat(2000),
       })),
-      now: { text: "N".repeat(NOW_TEXT_MAX), at: 1, by: "lead" },
+      now: { text: "N".repeat(NOW_TEXT_MAX), at: 1, by: "worker" },
       doneSummary: "D".repeat(120),
       lastActivityAt: 1_700_000_000_000,
       integration: { base: "development", state: "merged", mergedSha: "a".repeat(40) },
-      dependsOnTaskId: "33333333-3333-4333-8333-333333333333",
+      afterTaskIds: ["33333333-3333-4333-8333-333333333333"],
       safeguards: [{ id: "s", at: 1, kind: "soft_warning", routine: false, command: "x".repeat(500), description: "y".repeat(200) }],
       history: Array.from({ length: 200 }, (_, h) => ({ id: `h${h}`, at: 1, kind: "stall", text: "h".repeat(200) })),
     }));
@@ -106,4 +106,212 @@ test("once goals cannot shrink the frame, the oldest full question gives up its 
   expect(bySince[1]!.more).toBe(QUESTION_OPTIONS_MAX);
   expect(bySince[2]!.options).toHaveLength(QUESTION_OPTIONS_MAX);
   expect(bySince[3]!.options).toHaveLength(QUESTION_OPTIONS_MAX);
+});
+
+const MAX = LEAD_STATE_MAX_BYTES;
+const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
+const uuid = (prefix: string, i: number) => `${prefix}-0000-4000-8000-${String(i).padStart(12, "0")}`.padStart(36, "0");
+const build = (state: ReturnType<typeof store>, now = 1_000_000) =>
+  buildLeadStateWire({ state, projectId: "p1", now, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => true });
+
+function fullTasks(count = 20) {
+  return Array.from({ length: count }, (_, i) => task({
+    id: uuid("00000000", i), order: i + 10, title: "T".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
+    goals: Array.from({ length: GOALS_AT_CAP }, (_, g) => goal({
+      id: uuid("22222222", i * 100 + g), title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
+    })),
+  }));
+}
+
+/** A frame whose never-shed padding brings the unshed size to `MAX + over`. */
+function overflowing(make: (pad: number) => ReturnType<typeof store>, over: number) {
+  const unpadded = bytes(build(make(0)));
+  return build(make(MAX - unpadded + over));
+}
+// Drafts never shed their goals, so their citations pad the frame byte for byte.
+const padTasks = (pad: number) =>
+  [0, 1].map((n) => {
+    const share = Math.floor(pad / 2) + (n === 0 ? pad % 2 : 0);
+    const each = Math.floor(share / MAX_GOALS_PER_TASK);
+    return task({
+      id: uuid("99999999", n), state: "draft", order: n,
+      goals: Array.from({ length: MAX_GOALS_PER_TASK }, (_, g) => goal({
+        id: uuid("22222222", 90_000 + n * 100 + g), citation: "C".repeat(each + (g === 0 ? share - each * MAX_GOALS_PER_TASK : 0)),
+      })),
+    });
+  });
+
+const maxPlain = () => ({
+  prompt: "P".repeat(300),
+  options: Array.from({ length: 4 }, (_, o) => ({
+    label: "L".repeat(QUESTION_LABEL_MAX), detail: "D".repeat(QUESTION_DESCRIPTION_MAX),
+    answer: { optionIds: [`${o}`.repeat(QUESTION_OPTION_ID_MAX).slice(0, QUESTION_OPTION_ID_MAX)] },
+  })),
+  recommended: 0,
+});
+const answeredByLead = (taskId: string, i: number) => needsYou({
+  taskId, kind: "worker_question", since: 1, resolvedAt: 900_000 - i, answeredBy: "lead",
+  question: { questionId: "q", kind: "text", prompt: "Q".repeat(500) },
+  leadAnswer: { summary: "S".repeat(200), reason: "R".repeat(120), basis: { kind: "goal", goalTitle: "G".repeat(TITLE_MAX), at: 5 } },
+});
+const decisionRow = (i: number, over: Record<string, unknown> = {}) => ({
+  id: uuid("dddddddd", i), text: "T".repeat(120), quote: "Q".repeat(500), sourceMessageId: "m1", scope: "project", taskId: null,
+  scopeBy: "lead", state: "live", at: 1 + i, why: { quote: "W".repeat(500), sourceMessageId: "m1" }, ...over,
+});
+
+test("fifty maximum plain questions and ten lead answers beside twenty full tasks fit the frame", () => {
+  const tasks = fullTasks();
+  const rows = [
+    ...Array.from({ length: 50 }, (_, i) => needsYou({
+      taskId: tasks[i % 20]!.id, kind: "worker_question", since: i + 1, plain: maxPlain(),
+      question: { questionId: "q", kind: "single_select", prompt: "P".repeat(QUESTION_PROMPT_MAX), options: Array.from({ length: QUESTION_OPTIONS_MAX }, (_, o) => ({ id: `o${o}`, label: "L".repeat(QUESTION_LABEL_MAX) })) },
+    })),
+    ...Array.from({ length: 10 }, (_, i) => answeredByLead(tasks[i]!.id, i)),
+  ];
+  const w = build(store({ tasks, needsYou: rows }));
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.needsYou).toHaveLength(50);
+});
+
+test("a hundred messages with full triage fit the frame beside twenty full tasks", () => {
+  const tasks = fullTasks();
+  const ids = (n: number, o: number) => Array.from({ length: n }, (_, i) => uuid("00000000", o + i));
+  const messages = Array.from({ length: 130 }, (_, i) => message({
+    id: uuid("11111111", i), at: i, taskId: tasks[0]!.id, binding: "lead", text: "word ".repeat(80).trim(),
+    triage: { outcome: "follow_up", taskIds: ids(5, 0), at: i, assumed: "A".repeat(120), forwardedAt: i, notThisAt: i },
+    alsoTaskIds: ids(5, 5),
+    answerTo: { needsYouId: uuid("33333333", i), question: "Q".repeat(200) },
+  } as never));
+  const w = build(store({ tasks, userMessages: messages }));
+  expect(w.userMessages).toHaveLength(100);
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.userMessages[99]!.triage).toBeDefined();
+});
+
+test("a full backlog with closed items, a waiting plan and twenty change sets fits beside twenty full tasks", () => {
+  const tasks = fullTasks();
+  const items = Array.from({ length: 100 }, (_, i) => task({
+    id: uuid("44444444", i), state: "draft", order: 100 + i, title: "I".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
+    backlog: { source: "agent", handPlaced: false, why: "W".repeat(200), changes: [], suggested: { at: 1 } },
+  }));
+  const dropped = Array.from({ length: 100 }, (_, i) => task({
+    id: uuid("55555555", i), state: "cancelled", finishedAt: 2, closedAt: 2, title: "D".repeat(TITLE_MAX),
+    backlog: { source: "user", handPlaced: false, changes: [], dropped: { at: i + 1, by: "user", reason: "R".repeat(120), leadSuggested: "L".repeat(120) } },
+  }));
+  const plan = {
+    id: "pl", at: 1, status: "waiting", source: { kind: "file", path: "p".repeat(260) }, intro: "i", questionIds: [], leftOut: [],
+    items: Array.from({ length: 30 }, () => ({
+      title: "P".repeat(TITLE_MAX), short: "S", after: [], commands: [],
+      goals: [{ title: "g", quote: "q", proof: { kind: "merge" } }],
+    })),
+  };
+  const w = build(store({
+    tasks: [...tasks, ...items, ...dropped],
+    backlog: { keepGoing: true, imports: [], plans: [plan], leftOut: [], changeSets: [] },
+  }));
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.tasks).toHaveLength(20);
+  expect(w.backlog.items).toHaveLength(100);
+  expect(w.backlog.plans[0]!.itemTitles).toHaveLength(30);
+  expect(w.backlog.droppedCount).toBe(100);
+});
+
+test("worst-case landings and decisions fit beside twenty full tasks", () => {
+  const tasks = fullTasks().map((t, i) => ({ ...t, base: { branch: "b", by: "lead" as const, at: 1, landingId: uuid("66666666", i) } }));
+  const landings = Array.from({ length: 20 }, (_, i) => ({
+    id: uuid("66666666", i), branch: "B".repeat(200), from: "F".repeat(200), state: i % 2 ? "ready" : "open", proposedAt: 1, readyAt: 2,
+    remote: "origin", publish: { taskId: tasks[i]!.id, messageId: "m", remote: "origin", tipSha: "a".repeat(40), requestedAt: 3, prUrl: `https://example.test/${"u".repeat(400)}` },
+  }));
+  const decisions = Array.from({ length: 40 }, (_, i) => decisionRow(i, i % 3 === 0 ? { taskId: tasks[i % 20]!.id, scope: "task" } : {}));
+  const w = build(store({ tasks, landings, decisions }));
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.tasks).toHaveLength(20);
+  expect(w.landings.length).toBeGreaterThan(0);
+});
+
+test("when the frame overflows the lead's answers go first, oldest first, before any decision", () => {
+  const answers = Array.from({ length: 10 }, (_, i) => answeredByLead("00000000-0000-4000-8000-000000000001", i));
+  const t = task({ id: "00000000-0000-4000-8000-000000000001" });
+  const decisions = Array.from({ length: 5 }, (_, i) => decisionRow(i, { state: "undone", endedAt: 5, endedBy: "user" }));
+  const w = overflowing((pad) => store({ tasks: [t, ...padTasks(pad)], needsYou: answers, decisions }), 300);
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.leadAnswers.length).toBeLessThan(10);
+  expect(w.leadAnswers.length).toBeGreaterThan(0);
+  expect(w.decisions).toHaveLength(5);
+  const kept = w.leadAnswers.map((a) => a.at);
+  expect(kept).toEqual([...kept].sort((a, b) => b - a));
+  expect(kept[0]).toBe(900_000);
+});
+
+test("ended decisions go before live quotes are clipped, and both before any goal", () => {
+  const t = task({ id: "00000000-0000-4000-8000-000000000001", goals: [goal({ id: "22222222-2222-4222-8222-000000000001" })] });
+  const ended = Array.from({ length: 40 }, (_, i) => decisionRow(i, { state: "dropped", endedAt: 10 + i, endedBy: "lead" }));
+  const live = Array.from({ length: 10 }, (_, i) => decisionRow(100 + i));
+  const make = (pad: number) => store({ tasks: [t, ...padTasks(pad)], decisions: [...ended, ...live] });
+  const some = overflowing(make, 1_500);
+  expect(bytes(some)).toBeLessThanOrEqual(MAX);
+  const keptEnded = some.decisions.filter((d) => d.state !== "live");
+  expect(keptEnded.length).toBeLessThan(40);
+  expect(keptEnded.length).toBeGreaterThan(0);
+  expect(keptEnded.map((d) => d.endedAt)).toContain(49);
+  expect(some.decisions.filter((d) => d.state === "live").every((d) => d.quote.length === 200)).toBe(true);
+
+  const all = overflowing(make, bytes(build(make(0)).decisions.filter((d) => d.state !== "live")) + 200);
+  expect(bytes(all)).toBeLessThanOrEqual(MAX);
+  expect(all.decisions.filter((d) => d.state !== "live")).toHaveLength(0);
+  const live80 = all.decisions.filter((d) => d.state === "live");
+  expect(live80.some((d) => d.quote.length === 80 && d.quoteClipped)).toBe(true);
+  expect((all.tasks.find((x) => x.id === t.id) as any).goals).toHaveLength(1);
+});
+
+test("backlog history goes before any task data: dropped rows, left-out rows, then older change sets", () => {
+  const owner = task({
+    id: "00000000-0000-4000-8000-000000000001", state: "draft", order: 1, title: "O".repeat(TITLE_MAX),
+    backlog: {
+      source: "user", handPlaced: false, confirmed: { at: 1, by: "card", okMessageId: "ok" },
+      changes: Array.from({ length: 30 }, (_, i) => ({ id: `c${i}`, at: i + 1, actor: "lead", kind: "moved", detail: "d", reason: "R".repeat(200) })),
+    },
+  });
+  const started = task({ id: "00000000-0000-4000-8000-000000000002", order: 0, goals: [goal({ id: "22222222-2222-4222-8222-000000000001" })] });
+  const items = Array.from({ length: 99 }, (_, i) => task({
+    id: uuid("44444444", i), state: "draft", order: 10 + i, title: "I".repeat(TITLE_MAX),
+    backlog: { source: "user", handPlaced: false, confirmed: { at: 1, by: "card", okMessageId: "ok" }, why: "W".repeat(200), changes: [] },
+  }));
+  const dropped = Array.from({ length: 20 }, (_, i) => task({
+    id: uuid("55555555", i), state: "cancelled", finishedAt: 2, closedAt: 2, title: "D".repeat(TITLE_MAX),
+    backlog: { source: "user", handPlaced: false, changes: [], dropped: { at: i + 1, by: "user", reason: "R".repeat(120) } },
+  }));
+  const changeSets = Array.from({ length: 20 }, (_, i) => ({
+    id: `cs${i}`, at: i + 1, nextUp: "none", changeIds: Array.from({ length: 20 }, (_, c) => `c${c}`),
+  }));
+  const leftOut = Array.from({ length: 20 }, (_, i) => ({ id: `lo${i}`, text: "T".repeat(120), why: "W".repeat(80), planId: "pl", at: i + 1 }));
+  const w = build(store({
+    tasks: [owner, started, ...items, ...dropped],
+    backlog: { keepGoing: false, imports: [], plans: [], leftOut, changeSets },
+  }));
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  expect(w.backlog.dropped).toHaveLength(0);
+  expect(w.backlog.leftOut).toHaveLength(0);
+  expect(w.backlog.changeSets.length).toBeLessThan(5);
+  expect(w.backlog.droppedCount).toBe(20);
+  expect(w.backlog.items).toHaveLength(100);
+  expect((w.tasks[0] as any).goals).toHaveLength(1);
+});
+
+test("a plain wording sheds its option details before the agent's own options", () => {
+  const rows = [1, 2, 3].map((since) => needsYou({
+    kind: "worker_question", since, plain: maxPlain(),
+    question: {
+      questionId: "q", kind: "multi_select", prompt: "P".repeat(QUESTION_PROMPT_MAX),
+      options: Array.from({ length: QUESTION_OPTIONS_MAX }, (_, o) => ({
+        id: `${o}`.repeat(QUESTION_OPTION_ID_MAX).slice(0, QUESTION_OPTION_ID_MAX), label: "L".repeat(QUESTION_LABEL_MAX), description: "D".repeat(QUESTION_DESCRIPTION_MAX),
+      })),
+    },
+  }));
+  const w = overflowing((pad) => store({ tasks: [...padTasks(pad)], needsYou: rows }), 200);
+  expect(bytes(w)).toBeLessThanOrEqual(MAX);
+  const oldest = w.needsYou.find((n) => n.since === 1)!;
+  expect(oldest.plain!.options.every((o) => o.detail === undefined)).toBe(true);
+  expect(oldest.question!.options).toHaveLength(QUESTION_OPTIONS_MAX);
+  expect(w.needsYou.find((n) => n.since === 3)!.plain!.options.every((o) => o.detail !== undefined)).toBe(true);
 });

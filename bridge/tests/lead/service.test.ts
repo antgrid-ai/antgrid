@@ -55,7 +55,7 @@ describe("lead service", () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const a = await rig.call(id, "nope", {});
-    const b = await rig.call(id, "bind_message", { extra: 1 });
+    const b = await rig.call(id, "get_state", { extra: 1 });
     expect(a.ok === false && a.error.code).toBe("INVALID_ARGUMENT");
     expect(b.ok === false && b.error.code).toBe("INVALID_ARGUMENT");
   });
@@ -402,7 +402,7 @@ describe("lead service: the user takes control and gives it back", () => {
     await expect(rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, REMOTE)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
   });
 
-  test("typing to an agent takes control once and tells the lead once", async () => {
+  test("typing to an agent takes control once and tells the lead each time", async () => {
     rig = makeRig();
     const { id, workerId } = await working(rig);
     const state = () => rig.svc.state();
@@ -412,7 +412,9 @@ describe("lead service: the user takes control and gives it back", () => {
     expect(state().tasks[0]!.history.some((h) => h.text === "The user typed to an agent and took control of it.")).toBe(true);
     rig.svc.onUserPromptToWorker(workerId, "b");
     await new Promise((r) => setTimeout(r, 30));
-    expect(leadEvents(rig).split("now has control of it").length - 1).toBe(1);
+    const told = rig.injected.filter((l) => l.kind === "lead-report" && l.text.includes("wrote to agent"));
+    expect(told.length).toBe(2);
+    expect(told.filter((l) => l.text.includes("The user now has control")).length).toBe(1);
     const refused = await rig.call(id, "send_to_worker", { workerId, text: "hello" });
     expect(refused.ok === false && refused.error.code).toBe("WORKER_BUSY_USER");
     await rig.svc.request({ kind: "return_to_lead", sessionId: workerId } as never, REMOTE);
@@ -787,7 +789,120 @@ describe("lead service: failures", () => {
   test("a refusal is not reported as an error", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
-    await rig.call(id, "bind_message", { userMessageId: "nope", taskId: "nope" });
+    const r = await rig.call(id, "wake_me", { op: "clear", taskId: "nope" });
+    expect(r.ok === false && r.error.code).toBe("UNKNOWN_TASK");
     expect(rig.errors).toEqual([]);
+  });
+});
+
+describe("lead service: the state block", () => {
+  const userTold = (r: Rig) => r.injected.filter((l) => l.kind === "lead-report" && l.text.includes("wrote to agent"));
+
+  test("a report carries the block, built when the Lead can read it", async () => {
+    rig = makeRig();
+    const { workerId, taskId } = await working(rig);
+    rig.deliverable = new Set([workerId]);
+    rig.svc.onUserPromptToWorker(workerId, "hello");
+    await until(() => ctxOf(rig).outbox.lines.some((l) => (l as { kind?: string }).kind === "lead-report"), "the queued report");
+    await ctxOf(rig).mutate((d) => {
+      d.tasks.find((t: any) => t.id === taskId).now = { text: "Writing the parser", at: Date.now(), by: "worker" };
+    });
+    expect(userTold(rig)).toHaveLength(0);
+    rig.deliverable = "all";
+    rig.svc.drainOutbox();
+    const report = userTold(rig)[0]!;
+    expect(report.text.startsWith('Antgrid report for task "')).toBe(true);
+    expect(report.text.endsWith("----- END STATE -----")).toBe(true);
+    expect(report.text).toContain("Writing the parser");
+  });
+
+  test("a retried delivery rebuilds the block", async () => {
+    let refuse = true;
+    const seen: { text: string; kind: string }[] = [];
+    rig = makeRig({
+      inject: (line) => {
+        seen.push(line);
+        if (refuse && line.kind === "lead-report") return "refused" as never;
+        rig.injected.push(line);
+        return "submitted" as never;
+      },
+    });
+    const { workerId, taskId } = await working(rig);
+    rig.svc.onUserPromptToWorker(workerId, "hello");
+    await until(() => seen.some((l) => l.kind === "lead-report"), "the first try");
+    expect(seen.find((l) => l.kind === "lead-report")!.text).not.toContain("Writing the parser");
+    await ctxOf(rig).mutate((d) => {
+      d.tasks.find((t: any) => t.id === taskId).now = { text: "Writing the parser", at: Date.now(), by: "worker" };
+    });
+    refuse = false;
+    rig.svc.drainOutbox();
+    expect(userTold(rig)[0]!.text).toContain("Writing the parser");
+  });
+
+  test("the owner's words and a worker's instruction carry no block", async () => {
+    rig = makeRig();
+    const { workerId } = await working(rig);
+    await rig.svc.request({ kind: "say", text: "how is it going" } as never, LOCAL);
+    const user = rig.injected.filter((l) => l.kind === "lead-user");
+    expect(user.length).toBeGreaterThan(0);
+    for (const l of [...user, ...workerLines(rig, workerId)]) expect(l.text).not.toContain("BEGIN STATE");
+  });
+
+  test("pausing the Lead tells it without a block", async () => {
+    rig = makeRig();
+    await working(rig);
+    await rig.svc.request({ kind: "pause_lead" } as never, LOCAL);
+    await rig.svc.request({ kind: "resume_lead" } as never, LOCAL);
+    const told = rig.injected.filter((l) => l.kind === "lead-event" && /paused|resumed/i.test(l.text));
+    expect(told.length).toBeGreaterThan(0);
+    for (const l of told) expect(l.text).not.toContain("BEGIN STATE");
+  });
+
+  test("create_pr is the owner's tap, never a Lead tool", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const r = await rig.call(id, "create_pr", { landingId: "nope" });
+    expect(r.ok === false && r.error.code).toBe("INVALID_ARGUMENT");
+    await expect(rig.svc.request({ kind: "create_pr", landingId: "nope" } as never, LOCAL)).rejects.toMatchObject({ code: "UNKNOWN_LANDING" });
+  });
+});
+
+describe("lead service: where the work stands", () => {
+  const now = (r: Rig) => r.svc.state().tasks[0]!.now;
+  const report = (r: Rig, workerId: string, reportTail: string, stopReason = "end_turn") =>
+    r.svc.onWorkerTurnEnd(workerId, { stopReason, reportTail, at: Date.now() } as never);
+
+  test("a report's last Now: line becomes the task's line, even past a long tail", async () => {
+    rig = makeRig();
+    const { workerId } = await working(rig);
+    report(rig, workerId, `${"x".repeat(20_000)}\nDone with the parser.\nNow: writing the tests`);
+    await until(() => now(rig)?.text === "writing the tests", "the Now line");
+    expect(now(rig)!.by).toBe("worker");
+  });
+
+  test("a failed turn or a report with no marker leaves it alone", async () => {
+    rig = makeRig();
+    const { workerId } = await working(rig);
+    report(rig, workerId, "Now: first");
+    await until(() => now(rig)?.text === "first", "the first line");
+    report(rig, workerId, "Now: broken", "error");
+    report(rig, workerId, "Nothing to say.");
+    await until(() => rig.injected.filter((l) => l.kind === "lead-report").length >= 3, "the reports");
+    expect(now(rig)!.text).toBe("first");
+  });
+
+  test("a plan's running entry sets it once, and a paused task keeps its line", async () => {
+    rig = makeRig();
+    const { workerId, taskId } = await working(rig);
+    const plan = [{ text: "Read the code", status: "completed" }, { text: "Write the fix", status: "running" }];
+    rig.svc.onWorkerPlan(workerId, plan, 1000);
+    await until(() => now(rig)?.text === "Write the fix", "the plan line");
+    rig.svc.onWorkerPlan(workerId, plan, 2000);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(now(rig)!.at).toBe(1000);
+    await rig.svc.request({ kind: "pause_task", taskId } as never, LOCAL);
+    rig.svc.onWorkerPlan(workerId, [{ text: "Something else", status: "running" }], 3000);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(now(rig)?.text).not.toBe("Something else");
   });
 });

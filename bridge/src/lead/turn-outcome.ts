@@ -72,6 +72,17 @@ export function escalatesToUser(o: Pick<TurnOutcome, "kind">): boolean {
 
 const pad = (n: number): string => String(n).padStart(2, "0");
 
+function formatClock(d: Date, withDate: boolean): string {
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return withDate ? `${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}` : hm;
+}
+
+/** Local time, with the date once the moment is a day or more from `now`
+ *  in either direction. */
+export function clockLabel(ms: number, now: number): string {
+  return formatClock(new Date(ms), Math.abs(now - ms) >= DAY_MS);
+}
+
 export function turnOutcomeLabel(o: TurnOutcome, now: number): string {
   switch (o.kind) {
     case "finished":
@@ -80,10 +91,9 @@ export function turnOutcomeLabel(o: TurnOutcome, now: number): string {
       return "cancelled";
     case "usage_limit": {
       if (o.resetsAt === undefined) return "failed: usage limit, no reset time given";
-      const d = new Date(o.resetsAt);
-      const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-      if (o.resetsAt - now < DAY_MS) return `failed: usage limit, resets ${hm}`;
-      return `failed: usage limit, resets ${d.getDate()} ${MONTHS[d.getMonth()]} ${hm}`;
+      const minutes = Math.max(1, Math.ceil((o.resetsAt - now) / 60_000));
+      const when = formatClock(new Date(o.resetsAt), o.resetsAt - now >= DAY_MS);
+      return `failed: usage limit, resets ${when} (in ${minutes} min)`;
     }
     case "outage":
       return "failed: service unavailable";

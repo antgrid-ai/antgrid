@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { sessionFixture } from "./session-fixture";
+import { makeRig, until, working, type Rig } from "./support";
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -60,4 +61,28 @@ test("restart reuses the row", async () => {
   expect(f.manager.get(row.id)).toMatchObject({ id: row.id, checkoutId, leadTaskId: "t1" });
   expect(f.manager.list().filter((s) => s.leadTaskId === "t1")).toHaveLength(1);
   void mkdirSync; void join;
+});
+
+test("a turn that only read a decisions update is not counted as no progress, and the next idle turn is", async () => {
+  const rig: Rig = makeRig();
+  cleanups.push(() => rig.cleanup());
+  const { id, workerId, taskId } = await working(rig);
+  const stall = () => rig.svc.state().tasks[0]!.stall;
+  rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "First.", at: Date.now() });
+  await until(() => stall().recentProgressKeys.length === 1, "the first key");
+  await new Promise((r) => setTimeout(r, 5));
+
+  const msg = rig.svc.state().userMessages.find((m) => m.via === "chat")!;
+  const made = await rig.call(id, "record_decision", { taskId, text: "Bug number one first", quote: "fix bug number 1", userMessageId: msg.id });
+  expect(made.ok).toBe(true);
+  await until(() => rig.injected.some((l) => l.text.includes("The user changed the decisions for this task")), "the update");
+  await new Promise((r) => setTimeout(r, 5));
+  const second = Date.now();
+  rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "Noted.", at: second });
+  await until(() => rig.svc.state().workers[0]!.lastReportAt === second, "the second turn");
+  expect(stall().noProgressTurnEnds).toBe(0);
+
+  await new Promise((r) => setTimeout(r, 5));
+  rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "Nothing more.", at: Date.now() });
+  await until(() => stall().noProgressTurnEnds === 1, "the stall count");
 });

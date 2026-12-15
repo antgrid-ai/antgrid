@@ -31,6 +31,8 @@ export function needsYouQuestion(
     goalId?: string;
     approvalId?: string;
     question?: { prompt: string };
+    plain?: { prompt: string };
+    ask?: LeadNeedsYou["ask"];
     detail?: LeadNeedsYou["detail"];
   },
   state: LeadStoreState,
@@ -74,8 +76,20 @@ export function needsYouQuestion(
       text = `Cancel ${taskName}?`;
       break;
     case "worker_question":
-      text = item.question?.prompt.replace(/\s+/g, " ").trim() || "An agent has a question.";
+      text = (item.plain?.prompt ?? item.question?.prompt)?.replace(/\s+/g, " ").trim() || "An agent has a question.";
       break;
+    case "lead_question": {
+      const asked = item.ask?.questions[0]?.text.replace(/\s+/g, " ").trim() || "The lead has a question.";
+      const more = (item.ask?.questions.length ?? 1) - 1;
+      const suffix = more > 0 ? ` (+${more} more)` : "";
+      text = `${asked.slice(0, QUESTION_MAX - suffix.length)}${suffix}`;
+      break;
+    }
+    case "lead_unavailable": {
+      const reason = item.detail?.reason;
+      text = reason === "sign_in" ? "The lead can't sign in" : reason === "error" ? "The lead keeps failing" : "Lead unavailable";
+      break;
+    }
     case "worker_failed": {
       const named = item.detail?.agent;
       const agent = typeof named === "string" && named ? named : "An agent";
@@ -103,7 +117,8 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
   const items: { taskId: string | null; title: string; question: string; since: number }[] = [];
   const mirrored = new Set<string>();
   for (const n of state.needsYou) {
-    if (n.resolvedAt !== undefined || !alive(n.taskId)) continue;
+    // A held question is the Lead's to read first; it counts only once it is the user's.
+    if (n.resolvedAt !== undefined || n.waitsOn === "lead" || !alive(n.taskId)) continue;
     if (n.approvalId) mirrored.add(n.approvalId);
     items.push({
       taskId: n.taskId,

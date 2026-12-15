@@ -42,7 +42,7 @@ function taskOf(over: Partial<LeadTask>): LeadTask {
   return {
     id: "t1", title: "Add dark mode", short: "Dark mode", slug: "dark-mode", areas: [], state: "working", order: 0,
     createdAt: 1, firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [],
-    plan: { steps: [] }, stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
+    stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
     history: [], safeguards: [], ...over,
   } as unknown as LeadTask;
 }

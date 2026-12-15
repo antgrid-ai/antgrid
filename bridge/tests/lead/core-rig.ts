@@ -82,7 +82,7 @@ export async function bootCore(o: {
       state.tasks.push(LeadTaskSchema.parse({
         id: taskId, title: taskId, short: taskId, slug: taskId, areas: [], state: "working", order: state.tasks.length, createdAt: 1,
         firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [],
-        plan: { steps: [] }, stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] }, history: [], safeguards: [],
+        stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] }, history: [], safeguards: [],
       }));
     }
     for (const r of workerRows) {

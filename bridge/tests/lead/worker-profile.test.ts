@@ -8,7 +8,7 @@ function task(commands: string[]): LeadTask {
     id: "t1", title: "T", short: "T", slug: "t", areas: [], state: "working", order: 0, createdAt: 1,
     firstMessageId: "m1", goals: [],
     allowedCommands: commands.map((command) => ({ command, sourceMessageId: "m1", at: 1 })),
-    approvedCommands: [], plan: { steps: [] }, stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
+    approvedCommands: [], stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
     history: [], safeguards: [],
   });
 }

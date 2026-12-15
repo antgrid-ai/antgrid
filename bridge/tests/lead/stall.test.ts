@@ -19,24 +19,26 @@ function feed(tracker: StallTracker, start: StallCounter, keys: string[], over =
   return { stall, step };
 }
 
-test("three turn-ends without progress demand a replan", () => {
+test("three turn-ends without progress demand a change of course", () => {
   const t = new StallTracker();
   const first = feed(t, fresh(), ["A"]);
   expect(first.step).toBe("progress");
   const r = feed(t, first.stall, ["A", "A", "A"]);
-  expect(r.step).toBe("replan");
+  expect(r.step).toBe("change_course");
   expect(r.stall.stalls).toBe(1);
   expect(r.stall.noProgressTurnEnds).toBe(0);
-  expect(r.stall.replanDemandedAt).toBe(1000);
+  expect(r.stall.changeDemandedAt).toBe(1000);
   expect(t.sendGateClosed(r.stall)).toBe(true);
 });
 
-test("update_plan lifts the send gate but the next three idle turn-ends raise stuck", () => {
+test("a changed course lifts the send gate, records the lever, and the next three idle turn-ends raise stuck", () => {
   const t = new StallTracker();
   let s = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
   expect(s.stalls).toBe(1);
-  s = t.onPlanUpdated(s);
+  s = t.onCourseChanged(s, "narrow", 2000);
   expect(t.sendGateClosed(s)).toBe(false);
+  expect(s.changeDemandedAt).toBeUndefined();
+  expect(s.course).toEqual({ lever: "narrow", at: 2000 });
   expect(s.stalls).toBe(1);
   const mid = feed(t, s, ["A", "A"]);
   expect(mid.step).toBe("none");
@@ -45,17 +47,17 @@ test("update_plan lifts the send gate but the next three idle turn-ends raise st
   expect(last.stall.stalls).toBe(2);
 });
 
-test("update_plan does not reset noProgressTurnEnds", () => {
+test("a changed course does not reset noProgressTurnEnds", () => {
   const t = new StallTracker();
   const s = feed(t, fresh(), ["A", "A", "A", "A", "A"]).stall;
   expect(s.noProgressTurnEnds).toBe(1);
-  expect(t.onPlanUpdated(s).noProgressTurnEnds).toBe(1);
+  expect(t.onCourseChanged(s, "fresh_agent", 1).noProgressTurnEnds).toBe(1);
 });
 
 test("a key flip-flop A,B,A,B counts as no progress", () => {
   const t = new StallTracker();
   const r = feed(t, fresh(), ["A", "B", "A", "B", "A"]);
-  expect(r.step).toBe("replan");
+  expect(r.step).toBe("change_course");
 });
 
 test("limit_hit neither counts nor resets", () => {
@@ -76,7 +78,18 @@ test("a goal done after stall 1 clears it", () => {
   const r = t.onTurnEnd(stalled, "B", ctx({ goalDoneSinceStall: true }));
   expect(r.step).toBe("progress");
   expect(r.next.stalls).toBe(0);
-  expect(r.next.replanDemandedAt).toBeUndefined();
+  expect(r.next.changeDemandedAt).toBeUndefined();
+  expect(r.next.course).toBeUndefined();
+});
+
+test("a goal done clears the demand and the course together", () => {
+  const t = new StallTracker();
+  const demanded = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
+  expect(demanded.changeDemandedAt).toBe(1000);
+  const r = t.onTurnEnd({ ...demanded, course: { lever: "give_missing", at: 5 } }, "B", ctx({ goalDoneSinceStall: true }));
+  expect(r.next.stalls).toBe(0);
+  expect(r.next.changeDemandedAt).toBeUndefined();
+  expect(r.next.course).toBeUndefined();
 });
 
 test("progress without a finished goal keeps the stall", () => {

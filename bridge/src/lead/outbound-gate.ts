@@ -13,7 +13,7 @@ import type { InstructionAuthorization } from "../safety/authorization";
 import type { SnapshotLedger } from "../safety/snapshot-ledger";
 import type { QueuedLine } from "../session-bus/delivery-queue";
 import { COMMAND_MAX, type LeadApproval, type LeadSafeguard, type LeadTask } from "./contracts";
-import { LEAD_EVENT, renderLeadInstruction } from "./templates";
+import { LEAD_EVENT, renderLeadInstruction, renderUserRelay } from "./templates";
 
 const log = logger.child({ component: "lead" });
 
@@ -33,7 +33,7 @@ export interface OutboundGateDeps {
   now?: () => number;
   /** Told when a line went out after a soft warning, so the Lead learns its
    *  message was saved first. */
-  emitEvent?: (line: string) => void;
+  emitEvent?: (line: string, taskId: string) => void;
 }
 
 export type GateOutcome =
@@ -59,6 +59,10 @@ export async function gateOutbound(
     text: string;
     auth: InstructionAuthorization;
     approvedLines: ReadonlySet<string>;
+    /** Marks a line carrying decisions, so the delivery queue can tell it apart. */
+    lineIdPrefix?: "decisions";
+    /** Whose words the line carries. Every guard runs on the raw text either way. */
+    from?: "lead" | "user";
   },
 ): Promise<GateOutcome> {
   const { task, workerId, auth } = input;
@@ -130,12 +134,15 @@ export async function gateOutbound(
   }
 
   const { warn, authorized, snapshots } = verdict;
-  const lineId = randomUUID();
+  const lineId = input.lineIdPrefix ? `${input.lineIdPrefix}:${randomUUID()}` : randomUUID();
   const queued = deps.enqueue({
     id: lineId,
     sessionId: workerId,
     kind: "lead-instruction",
-    text: renderLeadInstruction({ taskTitle: task.title, text }),
+    text:
+      input.from === "user"
+        ? renderUserRelay(task.title, text)
+        : renderLeadInstruction({ taskTitle: task.title, text }),
   });
   if (!queued.ok) {
     deps.ledger.releaseOutcomes(snapshots);
@@ -193,7 +200,7 @@ export async function gateOutbound(
     });
   }
   if (warn.length > 0) {
-    deps.emitEvent?.(LEAD_EVENT.soft_warning_sent({ t: task.title, matched: warn[0]!.matched }));
+    deps.emitEvent?.(LEAD_EVENT.soft_warning_sent({ t: task.title, matched: warn[0]!.matched }), task.id);
   }
   log.info(
     { taskId: task.id, workerId, verdict: "queued", warnings: warn.length, authorized: authorized.length, ...key },

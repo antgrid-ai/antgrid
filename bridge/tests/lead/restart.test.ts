@@ -2,12 +2,16 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { LeadService, type LeadServiceDeps } from "../../src/lead/service";
-import { git, LOCAL, makeRig, restartedService, stopEverything, working, type Again, type Rig } from "./support";
+import { draftTask, git, LOCAL, makeRig, restartedService, stopEverything, until, working, type Again, type Rig } from "./support";
 
 let rig: Rig;
 let extras: LeadService[] = [];
-afterEach(() => {
-  for (const s of extras) s.dispose();
+afterEach(async () => {
+  // A restarted service sweeps with git in the background; the repo cannot be removed under it on Windows.
+  for (const s of extras) {
+    await s.sweeping;
+    s.dispose();
+  }
   extras = [];
   rig?.cleanup();
 });
@@ -296,3 +300,77 @@ function rmPrev(r: Rig): void {
   const { rmSync } = require("node:fs");
   rmSync(join(r.abDir, "agents", "p", "lead.json.prev"), { force: true });
 }
+
+const ctxOf = (r: Rig | Again) =>
+  (r.svc as unknown as {
+    ctx: {
+      mutate<T>(fn: (d: any) => T): Promise<T>;
+      queueLead(kind: "lead-event", text: string, taskIds: readonly [string, ...string[]]): void;
+      outbox: { lines: { kind: string; sessionId: string }[] };
+    };
+  }).ctx;
+
+test("a question held for the Lead is withdrawn by a restart", async () => {
+  rig = makeRig();
+  const { workerId } = await working(rig);
+  rig.svc.onWorkerQuestion(workerId, { questionId: "q1", kind: "text", prompt: "Which database?" });
+  await until(() => rig.svc.state().needsYou.some((n) => n.kind === "worker_question" && n.waitsOn === "lead"), "the held question");
+  stopEverything(rig);
+  const again = restarted(rig);
+  await again.svc.start();
+  expect(again.svc.state().needsYou.filter((n) => n.kind === "worker_question" && n.resolvedAt === undefined)).toEqual([]);
+});
+
+test("a worker that missed a decision gets exactly one update after a restart", async () => {
+  rig = makeRig();
+  const { taskId, workerId } = await working(rig);
+  const source = rig.svc.state().userMessages[0]!.id;
+  await ctxOf(rig).mutate((d) => {
+    d.decisions.push({
+      id: "d1", text: "Keep the old login page", quote: "fix bug number 1", sourceMessageId: source,
+      scope: "task", taskId, scopeBy: "lead", state: "live", at: Date.now(),
+    });
+  });
+  stopEverything(rig);
+  const again = restarted(rig);
+  await again.svc.start();
+  const updates = again.injected.filter((l) => l.sessionId === workerId && l.id.startsWith("decisions:"));
+  expect(updates).toHaveLength(1);
+  expect(updates[0]!.text).toContain('"fix bug number 1"');
+  again.svc.dispose();
+
+  stopEverything(rig);
+  const third = restarted(rig);
+  await third.svc.start();
+  expect(third.injected.filter((l) => l.sessionId === workerId && l.id.startsWith("decisions:"))).toHaveLength(0);
+});
+
+test("the restarted event carries a state block for the working and paused tasks, in order", async () => {
+  rig = makeRig();
+  const { id } = await working(rig);
+  const second = await draftTask(rig, id, 2);
+  await rig.svc.request({ kind: "start_task", taskId: second.taskId } as never, LOCAL);
+  await rig.svc.request({ kind: "pause_task", taskId: second.taskId } as never, LOCAL);
+  stopEverything(rig);
+  const again = restarted(rig);
+  await again.svc.start();
+  const event = again.injected.find((l) => l.text.includes("Antgrid restarted"))!;
+  expect(event.text).toContain("----- BEGIN STATE");
+  expect(event.text.endsWith("----- END STATE -----")).toBe(true);
+  const block = event.text.slice(event.text.indexOf("----- BEGIN STATE"));
+  expect(block.indexOf("Fix bug 1")).toBeGreaterThan(-1);
+  expect(block.indexOf("Fix bug 2")).toBeGreaterThan(block.indexOf("Fix bug 1"));
+});
+
+test("a line that waited through a restart gets its block when it is delivered", async () => {
+  rig = makeRig();
+  const { id, taskId } = await working(rig);
+  rig.deliverable = new Set();
+  ctxOf(rig).queueLead("lead-event", "Waiting line.", [taskId]);
+  expect(ctxOf(rig).outbox.lines.some((l) => l.sessionId === id && l.kind === "lead-event")).toBe(true);
+  stopEverything(rig);
+  const again = restarted(rig);
+  await again.svc.start();
+  const line = again.injected.find((l) => l.text.startsWith("Waiting line."))!;
+  expect(line.text).toContain("----- BEGIN STATE");
+});

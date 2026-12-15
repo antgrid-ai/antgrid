@@ -1,0 +1,93 @@
+// A wake is the Lead's note to itself: Antgrid says so when the time comes and
+// does nothing else. It never starts, restarts or resumes a session, and the
+// note allows nothing.
+
+import { LeadRefusal, type LeadStoreState } from "../contracts";
+import type { LeadCtx } from "../service";
+import { findTask, hist, isFinished, type Actor, type Result } from "./tasks";
+
+type WakeInput =
+  | { op: "set"; taskId: string; afterMinutes: number; note: string }
+  | { op: "clear"; taskId: string };
+
+const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+const MS_PER_MINUTE = 60_000;
+
+export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<Result> {
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead can set a wake.");
+  const note = i.op === "set" ? i.note.replace(/\s+/g, " ").trim() : "";
+  if (i.op === "set" && (note === "" || UNSAFE_TEXT_RE.test(note))) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "The note must be plain text.");
+  }
+  const out = await ctx.mutate((d) => {
+    const task = findTask(d, i.taskId);
+    if (isFinished(task)) throw new LeadRefusal("TASK_FINISHED", "This task is finished.");
+    if (task.state !== "working") {
+      throw new LeadRefusal(
+        "TASK_NOT_ACTIVE",
+        "A paused, queued or draft task waits for the user; there is nothing to wake for.",
+      );
+    }
+    const at = ctx.now();
+    if (i.op === "clear") {
+      const had = task.wake !== undefined;
+      if (had) {
+        delete task.wake;
+        hist(task, at, "wake_cleared", "The lead's wake was cleared.");
+      }
+      return { cleared: had };
+    }
+    const replaced = task.wake !== undefined;
+    const dueAt = at + i.afterMinutes * MS_PER_MINUTE;
+    task.wake = { dueAt, note, setAt: at };
+    hist(task, at, "wake_set", `The lead set a wake: ${note}`);
+    return { dueAt, replaced };
+  });
+  ctx.idleTold.delete(i.taskId);
+  return out;
+}
+
+/** Pure, so the service can run it inside every write: any path that moves a
+ *  task off `working` drops its wake without each command remembering to. */
+export function clearWakesOffWorking(d: LeadStoreState, now: number): void {
+  for (const t of d.tasks) {
+    if (t.wake === undefined) continue;
+    if (t.state === "working" && t.closedAt === undefined) continue;
+    delete t.wake;
+    hist(t, now, "wake_cleared", "The lead's wake was cleared.");
+  }
+}
+
+/** Tells the Lead about each due wake once, then forgets it. A stopped or
+ *  unavailable Lead keeps the line queued, so nothing is lost while it is away. */
+export async function fireDueWakes(ctx: LeadCtx): Promise<void> {
+  const at = ctx.now();
+  const due = (t: LeadStoreState["tasks"][number]): boolean =>
+    t.state === "working" && t.closedAt === undefined && t.wake !== undefined && t.wake.dueAt <= at;
+  // Every tick comes through here; a write that changes nothing would still push a frame.
+  if (!ctx.read().tasks.some(due)) return;
+  const fired = await ctx.mutate((d) => {
+    const out: { id: string; title: string; note: string }[] = [];
+    for (const t of d.tasks) {
+      if (!due(t)) continue;
+      out.push({ id: t.id, title: t.title, note: t.wake!.note });
+      delete t.wake;
+      hist(t, at, "wake_fired", "The lead's wake came due.");
+    }
+    return out;
+  });
+  for (const f of fired) {
+    ctx.idleTold.delete(f.id);
+    ctx.event("wake_due", { t: f.title, note: f.note }, [f.id]);
+  }
+}
+
+export function nextWakeAt(state: LeadStoreState): number | undefined {
+  let next: number | undefined;
+  for (const t of state.tasks) {
+    // A wake that cannot fire would re-arm the timer at zero forever.
+    if (t.wake === undefined || t.state !== "working" || t.closedAt !== undefined) continue;
+    if (next === undefined || t.wake.dueAt < next) next = t.wake.dueAt;
+  }
+  return next;
+}

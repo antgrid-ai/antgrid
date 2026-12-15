@@ -123,6 +123,56 @@ describe("eval drivers", () => {
     expect(readFileSync(join(sink, "worker-w1.log"), "utf8")).toBe("first\n---\nboom\n---\n");
   });
 
+  test("a plan action emits a plan item before the reply and the turn end", async () => {
+    const sink = tmp();
+    const sent: AbMessage[] = [];
+    const entries = [{ text: "Fix it", status: "running" as const }];
+    const worker = new ScriptedWorkerDriver("w1", (m) => sent.push(m), script(sink, {
+      worker: { sinkDir: sink, onPrompt: [{ on: "go", actions: [{ plan: entries }], reply: "done" }] },
+    }), tmp());
+    await worker.prompt("go");
+    const kinds = sent.map((m) => (m.type === "agent:item-updated" || m.type === "agent:item-added" ? `${m.type}:${m.item.kind}` : m.type));
+    const plan = kinds.indexOf("agent:item-updated:plan");
+    expect(plan).toBeGreaterThan(-1);
+    expect(plan).toBeLessThan(kinds.lastIndexOf("agent:turn-end"));
+    const frame = sent.find((m) => m.type === "agent:item-updated" && m.item.kind === "plan") as Extract<AbMessage, { type: "agent:item-updated" }>;
+    expect(frame.item).toMatchObject({ kind: "plan", entries });
+  });
+
+  test("a prompt reaches the worker's snapshot as a user message but is never forwarded", async () => {
+    const sink = tmp();
+    const sent: AbMessage[] = [];
+    const worker = new ScriptedWorkerDriver("w1", (m) => sent.push(m), script(sink), tmp());
+    await worker.prompt("hello there");
+    expect(sent.some((m) => m.type === "agent:item-added" && m.item.kind === "message" && m.item.role === "user")).toBe(false);
+    const snapshot = JSON.stringify((worker as unknown as { frames: AbMessage[] }).frames);
+    expect(snapshot).toContain("hello there");
+  });
+
+  test("the lead logs each prompt it receives with a separator", async () => {
+    const sink = tmp();
+    const driver = new ScriptedLeadDriver("lead-1", () => {}, script(sink), () => leadEnv(1));
+    await driver.start();
+    await driver.prompt("one");
+    await driver.prompt("two");
+    expect(readFileSync(join(sink, "lead-prompts.log"), "utf8")).toBe("one\n---\ntwo\n---\n");
+  });
+
+  test("a failing rule ends the lead's turn as an error without any call", async () => {
+    const sink = tmp();
+    const srv = toolServer(() => ({}));
+    const sent: AbMessage[] = [];
+    const driver = new ScriptedLeadDriver("lead-1", (m) => sent.push(m), script(sink, {
+      lead: [{ on: "go", calls: [{ tool: "ping", args: {} }], reply: "OK.", once: true, fail: { category: "rate_limited", message: "limit" } }],
+    }), () => leadEnv(srv.port));
+    await driver.start();
+    await driver.prompt("go");
+    expect(srv.calls).toHaveLength(0);
+    const end = sent.find((m) => m.type === "agent:turn-end") as Extract<AbMessage, { type: "agent:turn-end" }>;
+    expect(end.stopReason).toBe("error");
+    expect(end.error?.category).toBe("rate_limited");
+  });
+
   test("a worker ask emits a permission request and records the answer", async () => {
     const sink = tmp();
     const sent: AbMessage[] = [];

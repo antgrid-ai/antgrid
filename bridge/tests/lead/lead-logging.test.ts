@@ -21,9 +21,9 @@ test("nothing the user or the lead said reaches a log line, at any level", async
   await rig.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
     goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
   });
-  await rig.call(id, "bind_message", { userMessageId: msgId, taskId: "nope" });
+  await rig.call(id, "wake_me", { op: "clear", taskId: "nope" });
   const all = lines.join("\n");
   expect(all).toContain('"component":"lead"');
   for (let i = 0; i + WINDOW <= SECRET.length; i++) {
@@ -45,12 +45,12 @@ test("every tool line carries tool, ok, ms and lockWaitMs, and a refusal adds it
   rig = makeRig();
   const id = await openLeadRow(rig);
   await rig.call(id, "get_state", {});
-  await rig.call(id, "bind_message", { userMessageId: "nope", taskId: "nope" });
+  await rig.call(id, "wake_me", { op: "clear", taskId: "nope" });
   await rig.call(id, "no_such_tool", {});
   await rig.svc.tool({ terminalId: id, secret: "wrong" }, "get_state", {});
 
   const tools = logged("lead_tool");
-  expect(tools.map((o) => o.tool)).toEqual(["get_state", "bind_message", "no_such_tool", "get_state"]);
+  expect(tools.map((o) => o.tool)).toEqual(["get_state", "wake_me", "no_such_tool", "get_state"]);
   for (const o of tools) {
     expect(o.component).toBe("lead");
     expect(typeof o.tool).toBe("string");
@@ -84,15 +84,23 @@ test("every request line carries action, ok, ms and lockWaitMs, and a refusal ad
   expect(requests[2]).toMatchObject({ ok: false, code: "LEAD_ALREADY_OPEN" });
 });
 
-test("a proof run and a merge log ids, shas, codes and timings and never the user's or the command's text", async () => {
+test("a proof run, its stored output, a history search and a merge log ids, shas, codes and timings and never the text", async () => {
   lines.length = 0;
   __setRootForTest(capture, "trace");
   const runner = fakeProofRun({ current: { exitCode: 0, tail: `output ${SECRET}` } });
-  rig = makeRig(proofSeams(runner));
+  const chat = [{
+    type: "agent:transcript-replay",
+    frames: [{ type: "agent:item-added", turnId: "t1", itemId: "a", item: { kind: "message", role: "assistant", text: `found ${SECRET}` } }],
+  }];
+  rig = makeRig({ ...proofSeams(runner), transcript: async () => ({ liveTurn: null, frames: chat as never }) });
   const t = await provenTask(rig);
   commitIn(t.copy, "work.txt");
   await rig.call(t.id, "run_proof", { goalId: t.goalId });
   await until(() => t.task().busy === undefined && rig.svc.state().evidence.length === 1, "the proof");
+  const output = await rig.call(t.id, "read_proof_output", { goalId: t.goalId });
+  expect(output.ok && JSON.stringify(output.result)).toContain(SECRET);
+  const history = await rig.call(t.id, "read_agent_history", { workerId: t.workerId, search: SECRET });
+  expect(history.ok && JSON.stringify(history.result)).toContain(SECRET);
   await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: `summary ${SECRET}` });
   runner.answer.current = PASSING;
   await rig.call(t.id, "integrate", { taskId: t.taskId, workerId: t.workerId });

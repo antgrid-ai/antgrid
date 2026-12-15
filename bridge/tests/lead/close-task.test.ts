@@ -11,7 +11,7 @@ test("closing a task that is still running is refused", async () => {
   await rig.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [String(said.messageId)],
     goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: String(said.messageId), proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
   });
   const taskId = rig.svc.state().tasks[0]!.id;
   await expect(rig.svc.request({ kind: "close_task", taskId } as never, LOCAL)).rejects.toMatchObject({ code: "TASK_NOT_FINISHED" });
@@ -25,7 +25,7 @@ test("a cancelled task's clean merged copy is removed and an unmerged one is kep
   await rig.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
     goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
   });
   const taskId = rig.svc.state().tasks[0]!.id;
   await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
@@ -79,7 +79,7 @@ async function cancelledWithWorker(over: { commit?: boolean } = {}) {
   await rig.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
     goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
   });
   const taskId = rig.svc.state().tasks[0]!.id;
   await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);

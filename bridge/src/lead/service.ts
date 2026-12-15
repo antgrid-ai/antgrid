@@ -18,6 +18,7 @@ import { SnapshotLedger } from "../safety/snapshot-ledger";
 import type { SessionLaunchSpec, DeleteSessionOptions } from "../session-manager";
 import type { BusInjectOutcome, QueuedLine, SessionBusDeliveryQueue } from "../session-bus/delivery-queue";
 import type { RemoveWorktreeArgs } from "../worktrees/worktree-manager";
+import type { AbMessage } from "../protocol";
 import type { LeadCaller } from "./caller";
 import { resolveLeadCaller } from "./caller";
 import {
@@ -25,6 +26,7 @@ import {
   AUTO_CLOSE_CHECK_MS,
   LeadActionSchema,
   LeadRefusal,
+  REPLAN_WAIT_MS,
   VIEW_LEASE_TTL_MS,
   defaultLeadGit,
   type ClosePreview,
@@ -47,11 +49,16 @@ import {
 import { sweepHandlerData } from "./handler-sweep";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
 import { ProofChildren, sweepVerifyCopies, type CommandRunner, type ProofDeps } from "./proof-runner";
-import { createLeadOutbox } from "./outbox";
+import { positionOf } from "./backlog-order";
+import { workersToSync } from "./decisions";
+import { createLeadOutbox, leadLineNeedsYouIds, leadLineTaskIds, type LeadQueuedLine } from "./outbox";
+import { withoutQuestionReports } from "./withdrawn-reports";
 import { LeadRunawayGuard } from "./runaway";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
-import { LEAD_EVENT, renderLeadEvent, type LeadEventName } from "./templates";
+import { restartedTaskIds, withStateBlock } from "./state-header";
+import { LEAD_EVENT, renderLeadEvent, type EventTaskIds, type LeadEventName } from "./templates";
+import { turnOutcome, type TurnOutcome } from "./turn-outcome";
 import { buildLeadStateWire } from "./wire";
 import {
   answerApproval,
@@ -59,15 +66,34 @@ import {
   onWorkerPermissionRequest,
   onWorkerRequestRetracted,
 } from "./commands/approvals";
+import { runIdleCheck } from "./commands/idle-check";
 import {
+  backlogDrop,
+  backlogKeep,
+  backlogMove,
+  backlogOk,
+  confirmPlan,
+  getPlan,
+  nextUpNotNow,
+  setKeepGoing,
+  suggestionAdd,
+  suggestionDismiss,
+} from "./commands/backlog";
+import { setDecisionScope, syncWorkerDecisions, undoDecision } from "./commands/decisions";
+import { createPr, recoverLandings } from "./commands/landings";
+import {
+  handHeldQuestionsToUser,
   onWorkerQuestion,
   onWorkerQuestionAnsweredInSession,
   onWorkerQuestionRetracted,
   withdrawStoppedWorkerQuestions,
 } from "./commands/questions";
+import { makeTaskFrom, notThis } from "./commands/triage";
+import { fireDueWakes, clearWakesOffWorking, nextWakeAt } from "./commands/wake";
 import {
   addGoalAction,
   addToTask,
+  assignSlots,
   autoCloseFinished,
   cancelTask,
   closePreview,
@@ -102,6 +128,7 @@ import {
   onUserPromptToWorker,
   onWorkerExited,
   noteWorkerTurnEnding,
+  onWorkerPlan,
   onWorkerTurnEnd,
   openLead,
   pauseLead,
@@ -187,6 +214,11 @@ export interface LeadServiceDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Test seam for the one-time removal of what the retired Handler left behind. */
   sweepHandlerData?: typeof sweepHandlerData;
+  /** An agent's chat as the app would read it; absent reads as no chat. */
+  transcript?(sessionId: string): Promise<{ liveTurn: string | null | undefined; frames: AbMessage[] }>;
+  /** The agent's chat from its vendor's own saved conversation, for when no live
+   *  driver holds it; undefined when the vendor keeps nothing Antgrid can read. */
+  savedTranscript?(sessionId: string, checkoutPath: string): Promise<AbMessage[] | undefined>;
 }
 
 type ResolvedDeps = LeadServiceDeps & {
@@ -219,11 +251,30 @@ export interface LeadCtx {
   readonly failingTurnEnds: Map<string, number[]>;
   readonly noProofSeen: Map<string, string>;
   readonly stallGoalCount: Map<string, number>;
+  /** Workers whose last prompt was a decisions update: that turn is not the agent's own progress. */
+  readonly decisionTurns: Set<string>;
+  /** Tasks the Lead was told have nothing running; cleared as soon as something changes. */
+  readonly idleTold: Set<string>;
+  /** Per worker, turn ends whose report is still being built. */
+  readonly reportsPending: Map<string, number>;
+  /** The Lead's open turn: the line that opened it and how many writes it made, so a failed turn that changed nothing can be retried. */
+  leadTurn: { line?: QueuedLine; changes: number } | undefined;
+  leadFailures: number;
+  /** Mirrors "unavailable and not woken" synchronously: the store write that records it lands after the frame that caused it is forwarded. */
+  leadHeld: boolean;
+  /** True when a line handed to the Lead now would be read. */
+  leadAvailable(): boolean;
   read(): LeadStoreState;
   mutate<T>(fn: (draft: LeadStoreState) => T, opts?: { durable?: boolean; silent?: boolean }): Promise<T>;
-  event(name: LeadEventName, args?: Record<string, string | number>): void;
-  eventLine(line: string): void;
-  queueLead(kind: "lead-report" | "lead-event", text: string): void;
+  event<N extends LeadEventName>(name: N, args: Record<string, string | number>, taskIds: EventTaskIds<N>): void;
+  eventLine(line: string, taskIds: readonly [string, ...string[]]): void;
+  /** `needsYouIds` names the held agent questions the text carries: delivering the line is the only proof the Lead has read them. */
+  queueLead(
+    kind: "lead-report" | "lead-event",
+    text: string,
+    taskIds: readonly [string, ...string[]],
+    needsYouIds?: readonly string[],
+  ): void;
   queueUser(messageId: string, text: string): void;
   notice(n: LeadNotice): void;
   shuttingDown(): boolean;
@@ -273,6 +324,8 @@ export class LeadService implements LeadServiceHost {
   sweeping: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
   private ioRetryTimer: ReturnType<typeof setInterval> | null = null;
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private replanTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly ctx: LeadCtx;
   /** Final checks recovery found to be unfinished; claimed once start-up has cleared stale claims. */
   private pendingFinalChecks: string[] = [];
@@ -297,12 +350,19 @@ export class LeadService implements LeadServiceHost {
       abDir: deps.abDir,
       projectId: deps.projectId,
       canDeliver: (id) => this.canDeliver(id),
-      inject: (line) => deps.inject(line),
+      // The state block is built when the Lead can read the line, so a retry carries a fresh one.
+      inject: (line) => {
+        const outcome = deps.inject(withStateBlock(line as LeadQueuedLine, this.store.state(), now()));
+        if (outcome !== "refused" && line.id.startsWith("decisions:")) this.ctx.decisionTurns.add(line.sessionId);
+        // An agent that does not announce its turns never confirms a line, so the hand-over is all the proof there is.
+        if (outcome === "submitted" && line.sessionId === this.currentLeadId()) this.noteLeadRead(line);
+        return outcome;
+      },
       leadSessionId: () => this.currentLeadId(),
       onWorkerDrop: (line) => {
         const w = this.store.state().workers.find((x) => x.sessionId === line.sessionId);
         const task = w ? this.store.state().tasks.find((t) => t.id === w.taskId) : undefined;
-        if (task) this.ctx.event("could_not_deliver", { t: task.title });
+        if (task) this.ctx.event("could_not_deliver", { t: task.title }, [task.id]);
       },
       now,
     });
@@ -341,16 +401,18 @@ export class LeadService implements LeadServiceHost {
       failingTurnEnds: new Map(),
       noProofSeen: new Map(),
       stallGoalCount: new Map(),
+      decisionTurns: new Set(),
+      idleTold: new Set(),
+      reportsPending: new Map(),
+      leadTurn: undefined,
+      leadFailures: 0,
+      leadHeld: false,
+      leadAvailable: () => this.leadAvailable(),
       read: () => this.store.state(),
       mutate: (fn, opts) => this.mutate(fn, opts),
-      event: (name, args = {}) => this.ctx.eventLine(LEAD_EVENT[name](args)),
-      eventLine: (line) => this.ctx.queueLead("lead-event", renderLeadEvent([line])),
-      queueLead: (kind, text) => {
-        const id = this.currentLeadId();
-        if (!id || this.store.unreadable || this.disposed) return;
-        const r = this.ctx.outbox.queue({ id: crypto.randomUUID(), sessionId: id, kind, text });
-        if (!r.ok) log.warn({ kind, code: r.code }, "lead_queue_refused");
-      },
+      event: (name, args, taskIds) => this.queueLeadLine("lead-event", renderLeadEvent([LEAD_EVENT[name](args)]), taskIds),
+      eventLine: (line, taskIds) => this.queueLeadLine("lead-event", renderLeadEvent([line]), taskIds),
+      queueLead: (kind, text, taskIds, needsYouIds) => this.queueLeadLine(kind, text, taskIds, needsYouIds),
       queueUser: (messageId, text) => {
         const id = this.currentLeadId();
         if (!id || this.disposed) return;
@@ -376,6 +438,37 @@ export class LeadService implements LeadServiceHost {
     return lead && lead.status !== "closed" ? lead.sessionId : undefined;
   }
 
+  private queueLeadLine(
+    kind: "lead-report" | "lead-event",
+    text: string,
+    taskIds: readonly string[],
+    needsYouIds: readonly string[] = [],
+  ): void {
+    const id = this.currentLeadId();
+    if (!id || this.store.unreadable || this.disposed) return;
+    const line: Omit<LeadQueuedLine, "queuedAt"> = {
+      id: crypto.randomUUID(),
+      sessionId: id,
+      kind,
+      text,
+      ...(taskIds.length > 0 ? { taskIds: [...taskIds] } : {}),
+      ...(needsYouIds.length > 0 ? { needsYouIds: [...needsYouIds] } : {}),
+    };
+    const r = this.ctx.outbox.queue(line);
+    if (!r.ok) log.warn({ kind, code: r.code }, "lead_queue_refused");
+  }
+
+  private leadAvailable(): boolean {
+    const lead = this.store.state().lead;
+    return (
+      lead !== null &&
+      lead.status === "running" &&
+      this.deps.sessions.isRunning(lead.sessionId) &&
+      !this.ctx.leadHeld &&
+      !(lead.unavailable && lead.unavailable.wokenAt === undefined)
+    );
+  }
+
   private notify(): void {
     for (const fn of [...this.listeners]) {
       try {
@@ -397,8 +490,14 @@ export class LeadService implements LeadServiceHost {
       if (this.disposed) throw new LeadRefusal("INTERNAL", "The lead service was shut down.");
       const slot = lockWait.getStore();
       if (slot) slot.ms += Date.now() - asked;
-      return this.store.mutate(fn, opts.durable ? { durable: true } : {});
+      // Every write passes the invariant: a task that is not working holds no wake.
+      return this.store.mutate((d) => {
+        const r = fn(d);
+        clearWakesOffWorking(d, this.nowMs);
+        return r;
+      }, opts.durable ? { durable: true } : {});
     });
+    this.armTimers();
     const failing = this.store.writeFailing;
     if (!opts.silent || failing !== this.lastWriteFailing) this.notify();
     this.lastWriteFailing = failing;
@@ -409,7 +508,9 @@ export class LeadService implements LeadServiceHost {
     if (this.store.unreadable) return false;
     if (!this.deps.delivery.busDeliverable(id)) return false;
     const state = this.store.state();
-    if (state.lead && id === state.lead.sessionId) return state.lead.status !== "closed";
+    if (state.lead && id === state.lead.sessionId) {
+      return state.lead.status !== "closed" && !this.ctx.leadHeld && !(state.lead.unavailable && state.lead.unavailable.wokenAt === undefined);
+    }
     const worker = state.workers.find((w) => w.sessionId === id);
     if (!worker) return true;
     if (state.lead?.status !== "running") return false;
@@ -481,6 +582,8 @@ export class LeadService implements LeadServiceHost {
         const parsed = tool.schema.safeParse(rawArgs ?? {});
         if (!parsed.success) throw new LeadRefusal("INVALID_ARGUMENT", flattenZodError(parsed.error));
         const result = await tool.run(this.ctx, parsed.data);
+        // A turn that only read can be retried without repeating anything.
+        if (tool.area !== "read" && tool.name !== "read_proof_output" && this.ctx.leadTurn) this.ctx.leadTurn.changes++;
         return { ok: true as const, result: { ...result } };
       });
     } catch (err) {
@@ -583,10 +686,30 @@ export class LeadService implements LeadServiceHost {
       case "get_evidence": return getEvidenceAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
+      case "undo_decision": return undoDecision(c, u, a);
+      case "set_decision_scope": return setDecisionScope(c, u, a);
+      case "not_this": return notThis(c, u, a);
+      case "make_task_from": return makeTaskFrom(c, u, a);
+      case "confirm_plan": return confirmPlan(c, u, a);
+      case "get_plan": return getPlan(c, u, a);
+      case "backlog_move": return backlogMove(c, u, a);
+      case "backlog_drop": return backlogDrop(c, u, a);
+      case "backlog_ok": return backlogOk(c, u, a);
+      case "backlog_keep": return backlogKeep(c, u, a);
+      case "suggestion_add": return suggestionAdd(c, u, a);
+      case "suggestion_dismiss": return suggestionDismiss(c, u, a);
+      case "set_keep_going": return setKeepGoing(c, u, a);
+      case "next_up_not_now": return nextUpNotNow(c, u, a);
+      case "create_pr": return createPr(c, u, a);
     }
   }
 
   private async moveUp(taskId: string): Promise<Result> {
+    const task = this.store.state().tasks.find((t) => t.id === taskId);
+    const position = task?.state === "draft" ? positionOf(this.store.state(), taskId) : 0;
+    if (position > 0) {
+      return backlogMove(this.ctx, "user", { taskId, toPosition: Math.max(1, position - 1) });
+    }
     const open = this.store.state().tasks.filter((t) => t.closedAt === undefined).sort((a, b) => a.order - b.order);
     const idx = open.findIndex((t) => t.id === taskId);
     if (idx < 0) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}.`);
@@ -604,7 +727,130 @@ export class LeadService implements LeadServiceHost {
 
   onWorkerTurnEnding(sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
     if (this.store.unreadable || this.shutdown) return;
+    this.ctx.reportsPending.set(sessionId, (this.ctx.reportsPending.get(sessionId) ?? 0) + 1);
     noteWorkerTurnEnding(this.ctx, sessionId, info);
+  }
+
+  /** Synchronous and ahead of the forward: forwarding the frame releases the outbox, and a Lead that just failed must not be handed the next line. */
+  onLeadTurnEnding(sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
+    if (this.shutdown || this.disposed || this.store.unreadable) return;
+    if (!this.isCurrentLeadRow(sessionId)) return;
+    const outcome = turnOutcome({ ...info, reportTail: "" });
+    const turn = this.ctx.leadTurn;
+    this.ctx.leadTurn = undefined;
+    log.info({ category: outcome.kind, failures: this.ctx.leadFailures, changes: turn?.changes ?? 0 }, "lead_turn_end");
+    try {
+      this.settleLeadTurn(sessionId, outcome, turn, info.at);
+    } catch (err) {
+      this.deps.reportError(err, "lead:onLeadTurnEnding");
+    }
+  }
+
+  private settleLeadTurn(
+    sessionId: string,
+    outcome: TurnOutcome,
+    turn: LeadCtx["leadTurn"],
+    at: number,
+  ): void {
+    // A stopped turn says nothing about the Lead's health, but a question it was shown is no longer being answered.
+    if (outcome.kind === "cancelled") {
+      this.passHeldQuestions(at, false);
+      return;
+    }
+    if (!outcome.failed) {
+      this.ctx.leadFailures = 0;
+      this.ctx.leadHeld = false;
+      this.passHeldQuestions(at, true);
+      return;
+    }
+
+    let unavailable: "usage_limit" | "sign_in" | "error" | undefined;
+    if (outcome.kind === "usage_limit") unavailable = "usage_limit";
+    else if (outcome.kind === "sign_in") unavailable = "sign_in";
+    else {
+      this.ctx.leadFailures++;
+      if (this.ctx.leadFailures >= WORKER_FAILED_AFTER) unavailable = "error";
+    }
+    // Not delivered if the turn changed something: the Lead may already have acted on it.
+    const retry = turn?.line !== undefined && turn.changes === 0 ? turn.line : undefined;
+    if (unavailable) this.ctx.leadHeld = true;
+    if (retry) this.ctx.outbox.requeueFront(sessionId, retry);
+    if (unavailable) this.becomeUnavailable(unavailable, outcome, at);
+    else if (retry) this.unseeQuestions(retry);
+    // Nothing to read again, and a turn that failed did not pass on the question: it could not finish.
+    else this.passHeldQuestions(at, false, "lead_unavailable");
+  }
+
+  /** The Lead's turn ended with a question still held that its report reached: the user answers it. */
+  private passHeldQuestions(at: number, finished: boolean, reason: "lead_passed" | "lead_unavailable" = "lead_passed"): void {
+    const s = this.store.state();
+    const heldRows = s.needsYou.some((n) => n.resolvedAt === undefined && n.waitsOn === "lead");
+    if (!s.lead?.unavailable && s.backlog.replanPending === undefined && !heldRows) {
+      if (finished) runIdleCheck(this.ctx);
+      return;
+    }
+    void this.mutate((d) => {
+      if (finished && d.lead?.unavailable) {
+        delete d.lead.unavailable;
+        for (const n of d.needsYou) if (n.kind === "lead_unavailable" && n.resolvedAt === undefined) n.resolvedAt = at;
+      }
+      const hadReplan = finished && d.backlog.replanPending !== undefined;
+      if (finished) delete d.backlog.replanPending;
+      const handed = handHeldQuestionsToUser(this.ctx, d, at, (n) => n.leadSeenAt !== undefined, reason).flatMap((id) => {
+        const row = d.needsYou.find((n) => n.id === id);
+        const task = row?.taskId ? d.tasks.find((t) => t.id === row.taskId) : undefined;
+        return task ? [{ id: task.id, title: task.title }] : [];
+      });
+      return { handed, hadReplan };
+    })
+      .then(async ({ handed, hadReplan }) => {
+        for (const h of handed) this.ctx.event("question_to_user_unhandled", { t: h.title }, [h.id]);
+        if (hadReplan) await assignSlots(this.ctx);
+        if (finished) runIdleCheck(this.ctx);
+      })
+      .catch((err) => this.deps.reportError(err, "lead:turnEnd"));
+  }
+
+  /** A requeued line is read again, so the questions it carries have not been seen yet. */
+  private unseeQuestions(line: QueuedLine): void {
+    const ids = this.questionIdsIn(line);
+    if (ids.length === 0) return;
+    void this.mutate((d) => {
+      for (const n of d.needsYou) if (n.resolvedAt === undefined && ids.includes(n.id)) delete n.leadSeenAt;
+    }).catch((err) => this.deps.reportError(err, "lead:unseeQuestions"));
+  }
+
+  private questionIdsIn(line: QueuedLine): string[] {
+    const named = new Set(leadLineNeedsYouIds(line));
+    // A report names its question in its header, whichever caller queued it.
+    return this.store
+      .state()
+      .needsYou.filter((n) => n.resolvedAt === undefined && n.waitsOn === "lead" && (named.has(n.id) || line.text.includes(n.id)))
+      .map((n) => n.id);
+  }
+
+  private becomeUnavailable(reason: "usage_limit" | "sign_in" | "error", outcome: TurnOutcome, at: number): void {
+    void this.mutate((d) => {
+      const lead = d.lead;
+      if (!lead || lead.status === "closed") return;
+      lead.unavailable = {
+        reason,
+        since: at,
+        ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}),
+        ...(outcome.excerpt ? { message: outcome.excerpt } : {}),
+      };
+      const detail: Record<string, string | number> = {
+        reason,
+        tool: (AGENTS as Record<string, { label?: string } | undefined>)[lead.tool]?.label ?? lead.tool,
+        ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}),
+        ...(outcome.excerpt ? { message: outcome.excerpt } : {}),
+      };
+      // In place, so a second failure does not ring the owner again.
+      const open = d.needsYou.find((n) => n.kind === "lead_unavailable" && n.resolvedAt === undefined);
+      if (open) open.detail = detail;
+      else raiseNeedsYou(d, at, { taskId: null, kind: "lead_unavailable", detail });
+      handHeldQuestionsToUser(this.ctx, d, at, () => true, "lead_unavailable");
+    }).catch((err) => this.deps.reportError(err, "lead:becomeUnavailable"));
   }
 
   onWorkerTurnEnd(sessionId: string, info: WorkerTurnEndInfo): void {
@@ -671,13 +917,20 @@ export class LeadService implements LeadServiceHost {
   }
 
   onLeadExited(info: { exitCode: number | null }): void {
+    // A turn the exit cut short is over: a later turn end must not requeue its line or count its changes.
+    this.ctx.leadTurn = undefined;
     if (this.store.unreadable) return;
     onLeadExited(this.ctx, info);
   }
 
-  onUserPromptToWorker(sessionId: string, _text: string): void {
+  onWorkerPlan(sessionId: string, entries: ReadonlyArray<{ text: string; status: string }>, at: number): void {
     if (this.store.unreadable || this.shutdown) return;
-    onUserPromptToWorker(this.ctx, sessionId);
+    onWorkerPlan(this.ctx, sessionId, entries, at);
+  }
+
+  onUserPromptToWorker(sessionId: string, text: string, commandId?: string): void {
+    if (this.store.unreadable || this.shutdown) return;
+    onUserPromptToWorker(this.ctx, sessionId, text, commandId);
   }
 
   // -- queries -------------------------------------------------------------
@@ -747,8 +1000,30 @@ export class LeadService implements LeadServiceHost {
   }
 
   deliveryEdges(released: readonly string[], opened: readonly string[]): void {
-    for (const id of opened) this.ctx.outbox.confirm(id);
+    for (const id of opened) {
+      const line = this.ctx.outbox.confirm(id);
+      if (id === this.currentLeadId()) {
+        this.ctx.leadTurn = { ...(line ? { line } : {}), changes: 0 };
+        if (line) this.noteLeadRead(line);
+        continue;
+      }
+      const w = this.store.state().workers.find((x) => x.sessionId === id);
+      if (w) this.ctx.idleTold.delete(w.taskId);
+    }
     for (const id of released) this.ctx.outbox.drain(id);
+  }
+
+  /** The line is the Lead's now, so a question it carries has been put in front of it. */
+  private noteLeadRead(line: QueuedLine): void {
+    // Not filtered on leadSeenAt here: a failed turn's unseeing can still be waiting
+    // for the lock, and skipping on the mark it is about to clear would leave the
+    // question held after the Lead has read it. Mutations apply in order.
+    const ids = this.questionIdsIn(line);
+    if (ids.length === 0) return;
+    const at = this.nowMs;
+    void this.mutate((d) => {
+      for (const n of d.needsYou) if (ids.includes(n.id) && n.resolvedAt === undefined && n.leadSeenAt === undefined) n.leadSeenAt = at;
+    }, { silent: true }).catch((err) => this.deps.reportError(err, "lead:noteLeadRead"));
   }
 
   drainOutbox(): void {
@@ -783,6 +1058,8 @@ export class LeadService implements LeadServiceHost {
   private async afterLoad(): Promise<void> {
     if (this.afterLoaded || this.disposed) return;
     this.afterLoaded = true;
+    const unavailable = this.store.state().lead?.unavailable;
+    this.ctx.leadHeld = unavailable !== undefined && unavailable.wokenAt === undefined;
     const step = async (name: string, fn: () => void | Promise<void>): Promise<void> => {
       try {
         await fn();
@@ -812,12 +1089,66 @@ export class LeadService implements LeadServiceHost {
     this.timer = setInterval(() => {
       if (this.shutdown || this.store.unreadable) return;
       void autoCloseFinished(this.ctx).catch((err) => this.deps.reportError(err, "lead:autoClose"));
+      void this.checkWakes();
     }, every);
     this.timer.unref?.();
+    // After recovery, so a wake that came due while the bridge was down fires now.
+    await step("assignSlots", () => assignSlots(this.ctx));
+    this.armTimers();
+    void this.checkWakes();
     this.drainOutbox();
     // Off the `ready` chain: the sweep removes a machine-wide trash tree and spawns git per ref,
     // and no tool call or request should wait on that.
     this.sweeping = this.sweepHandlerLeftovers().catch((err) => this.deps.reportError(err, "lead:sweepHandlerData"));
+  }
+
+  /** An overdue wake fires at once; a later one waits on a single timer. The delay is clamped because setTimeout wraps past 2^31 ms. */
+  private armTimers(): void {
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+    if (this.replanTimer) clearTimeout(this.replanTimer);
+    this.replanTimer = null;
+    if (this.disposed || this.shutdown || this.store.unreadable) return;
+    const state = this.store.state();
+    const now = this.nowMs;
+    const clamp = (ms: number): number => Math.min(Math.max(ms, 0), 2 ** 31 - 1);
+
+    const wakeAt = nextWakeAt(state);
+    if (wakeAt !== undefined) {
+      this.wakeTimer = setTimeout(() => void this.checkWakes(), clamp(wakeAt - now));
+      this.wakeTimer.unref?.();
+    }
+    const pending = state.backlog.replanPending;
+    if (pending) {
+      const since = pending.since;
+      this.replanTimer = setTimeout(() => void this.expireReplan(since), clamp(since + REPLAN_WAIT_MS - now));
+      this.replanTimer.unref?.();
+    }
+  }
+
+  private async checkWakes(): Promise<void> {
+    if (this.shutdown || this.disposed || this.store.unreadable) return;
+    try {
+      await fireDueWakes(this.ctx);
+    } catch (err) {
+      this.deps.reportError(err, "lead:checkWakes");
+    }
+    this.armTimers();
+  }
+
+  /** The Lead had its chance to re-plan after a finished task; a start that waited on it goes ahead. */
+  private async expireReplan(since: number): Promise<void> {
+    if (this.shutdown || this.disposed || this.store.unreadable) return;
+    try {
+      const cleared = await this.mutate((d) => {
+        if (d.backlog.replanPending?.since !== since) return false;
+        delete d.backlog.replanPending;
+        return true;
+      });
+      if (cleared) await assignSlots(this.ctx);
+    } catch (err) {
+      this.deps.reportError(err, "lead:expireReplan");
+    }
   }
 
   /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */
@@ -904,6 +1235,7 @@ export class LeadService implements LeadServiceHost {
         }
       }
       raiseNeedsYou(d, at, { taskId: null, kind: "lead_stopped", detail: { reason } });
+      handHeldQuestionsToUser(this.ctx, d, at, () => true, "lead_unavailable");
     });
   }
 
@@ -960,9 +1292,11 @@ export class LeadService implements LeadServiceHost {
 
       const withdrawn = d.approvals.filter((a) => a.kind === "worker_prompt" && a.state === "open");
       const withdrawnQuestions: string[] = [];
+      const questionIds: string[] = [];
       withdrawApprovals(d, at, (a) => a.kind === "worker_prompt");
       for (const n of d.needsYou) {
         if (n.resolvedAt !== undefined || n.kind !== "worker_question") continue;
+        questionIds.push(n.id);
         const t = n.taskId ? d.tasks.find((x) => x.id === n.taskId) : undefined;
         if (t) {
           hist(t, at, "question_withdrawn", "Withdrawn: Antgrid restarted.");
@@ -978,8 +1312,9 @@ export class LeadService implements LeadServiceHost {
         if (!w.wantRunning || w.gone || !t || t.state !== "working" || t.hold) continue;
         toResume.push({ id: w.sessionId, name: w.name });
       }
-      return { toResume, withdrawn: [...withdrawn.map((a) => a.command), ...withdrawnQuestions] };
+      return { toResume, questionIds, withdrawn: [...withdrawn.map((a) => a.command), ...withdrawnQuestions] };
     });
+    this.dropWithdrawnReports(summary.questionIds);
 
     const resumed: { id: string; name: string }[] = [];
     const failed: { id: string; name: string }[] = [];
@@ -1012,14 +1347,48 @@ export class LeadService implements LeadServiceHost {
         }
       });
     }
+    // A crash between a decision's write and its queued update leaves a worker behind.
+    try {
+      await syncWorkerDecisions(this.ctx, workersToSync(this.store.state(), "all").map((w) => w.sessionId));
+    } catch (err) {
+      this.deps.reportError(err, "lead:syncDecisions");
+    }
+    try {
+      await recoverLandings(this.ctx);
+    } catch (err) {
+      this.deps.reportError(err, "lead:recoverLandings");
+    }
     await autoCloseFinished(this.ctx);
 
     if (resumed.length > 0 || failed.length > 0 || summary.withdrawn.length > 0 || operations.interrupted.length > 0) {
-      this.ctx.event("restarted", {
-        resumed: resumed.map((r) => r.name).join(", "),
-        withdrawn: summary.withdrawn.join(", "),
-        interrupted: [...failed.map((r) => r.name), ...operations.interrupted].join(", "),
-      });
+      this.ctx.event(
+        "restarted",
+        {
+          resumed: resumed.map((r) => r.name).join(", "),
+          withdrawn: summary.withdrawn.join(", "),
+          interrupted: [...failed.map((r) => r.name), ...operations.interrupted].join(", "),
+        },
+        restartedTaskIds(this.store.state()),
+      );
+    }
+  }
+
+  /** Rewrites the queues holding a report of a question the restart withdrew.
+   *  Each queue is rebuilt in order, as the outbox has no in-place edit. */
+  private dropWithdrawnReports(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    const outbox = this.ctx.outbox;
+    const touched = new Set(outbox.lines.filter((l) => withoutQuestionReports(l, ids) !== l).map((l) => l.sessionId));
+    for (const sessionId of touched) {
+      const kept = outbox.lines
+        .filter((l) => l.sessionId === sessionId)
+        .flatMap((l) => {
+          const next = withoutQuestionReports(l, ids);
+          return next ? [next] : [];
+        });
+      outbox.forget(sessionId);
+      for (const l of kept.reverse()) outbox.requeueFront(sessionId, l);
+      log.info({ sessionId, kept: kept.length }, "lead_withdrawn_reports_dropped");
     }
   }
 
@@ -1030,6 +1399,10 @@ export class LeadService implements LeadServiceHost {
     void this.ctx.proof.children.killAll();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = null;
+    if (this.replanTimer) clearTimeout(this.replanTimer);
+    this.replanTimer = null;
     if (this.ioRetryTimer) clearInterval(this.ioRetryTimer);
     this.ioRetryTimer = null;
     this.store.dispose();

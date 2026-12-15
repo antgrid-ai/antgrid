@@ -38,7 +38,7 @@ test("run_proof returns at once and records evidence with a Fresh event", async 
   expect(t.task().goals[0]!.evidence).toEqual([{ evidenceId: row.id }]);
   expect(t.task().goals[0]!.proofRun).toBeUndefined();
   await until(() => events().includes("Fresh."), "the proof result event");
-  expect(events()).toContain(`exited 0 at ${row.sha.slice(0, 7)}`);
+  expect(events()).toContain(`bun test exited 0 (evidence ${row.id}) at ${row.sha.slice(0, 7)}. Fresh.`);
 });
 
 test("a second run_proof while running returns the same runId", async () => {

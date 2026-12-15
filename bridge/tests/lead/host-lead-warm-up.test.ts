@@ -78,6 +78,15 @@ test("a held task, a stopped worker or a done task warms nothing", async () => {
   expect(opened).toEqual([]);
 });
 
+test("a project whose only reason is a wake is warmed", async () => {
+  const { host, opened } = hostWith(ON);
+  const wake = { dueAt: 5, note: "check", setAt: 1 };
+  const id = catalogProject(host, withTask({ wake }, { wantRunning: false }));
+  catalogProject(host, withTask({ state: "paused", wake }, { wantRunning: false }));
+  await (host as any).warmLeadProjects();
+  expect(opened).toEqual([id]);
+});
+
 test("an unreadable lead file warms nothing and does not throw", async () => {
   const { host, opened } = hostWith(ON);
   catalogProject(host, () => "{");

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { LeadTaskSchema, type LeadTask, type UserMessage } from "../../src/lead/contracts";
+import { LeadTaskSchema, authorizes, type LeadTask, type UserMessage } from "../../src/lead/contracts";
 import { taskAuthorization } from "../../src/lead/task-authorization";
 import { LOCAL, makeRig, openLeadRow, type Rig } from "./support";
 
@@ -42,7 +42,7 @@ function task(id = "t1"): LeadTask {
   return LeadTaskSchema.parse({
     id, title: "T", short: "T", slug: "t", areas: [], state: "working", order: 0, createdAt: 1,
     firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [],
-    plan: { steps: [] }, stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
+    stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
     history: [], safeguards: [],
   });
 }
@@ -58,7 +58,7 @@ async function startedTask(r: Rig) {
   await r.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
     goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
   });
   const taskId = r.svc.state().tasks[0]!.id;
   await r.svc.request({ kind: "start_task", taskId } as never, LOCAL);
@@ -78,6 +78,64 @@ test("recordUserText is called only from the commands directory", () => {
   const sites = callSites("recordUserText");
   expect(sites.length).toBeGreaterThan(0);
   for (const s of sites) expect(s.startsWith("lead/commands/")).toBe(true);
+});
+
+test("recordAnswerForUser is called only from the commands directory", () => {
+  const sites = callSites("recordAnswerForUser");
+  for (const s of sites) expect(s.startsWith("lead/commands/")).toBe(true);
+});
+
+test("an answer, a plan OK and a create-PR tap never authorize, and a Lead-card answer does", () => {
+  for (const via of ["answer", "plan_ok", "create_pr"] as const) {
+    expect(authorizes(message({ via }))).toBe(false);
+    expect(lifts(task(), [message({ via })])).toBe(0);
+  }
+  expect(authorizes(message({ via: "lead_answer" }))).toBe(true);
+  expect(lifts(task(), [message({ via: "lead_answer" })])).toBeGreaterThan(0);
+});
+
+test("a plan OK holding a force-push grant lifts nothing", () => {
+  expect(lifts(task(), [message({ via: "plan_ok", text: "you may run git push --force" })])).toBe(0);
+});
+
+test("a decision whose quote looks like a command lifts nothing", async () => {
+  rig = makeRig();
+  const { id, taskId } = await startedTask(rig);
+  const answer = "a2";
+  await (rig.svc as unknown as { ctx: { mutate(fn: (d: any) => void): Promise<void> } }).ctx.mutate((d) => {
+    d.userMessages.push({ id: answer, at: 1, text: GRANT, via: "answer", taskId, binding: "explicit" });
+  });
+  await rig.call(id, "record_decision", { taskId, text: "reset hard when needed", quote: GRANT, userMessageId: answer });
+  expect(authOf(rig, taskId)).toBe(0);
+});
+
+test("a message the lead also cites lifts for the second task, and not after Not this", () => {
+  const m = message({ taskId: "t2", binding: "lead", alsoTaskIds: ["t1"] });
+  expect(lifts(task("t1"), [m])).toBeGreaterThan(0);
+  expect(lifts(task("t1"), [{ ...m, alsoTaskIds: undefined }])).toBe(0);
+});
+
+test("a Lead-card answer on the task lifts for that task", () => {
+  expect(lifts(task("t1"), [message({ via: "lead_answer", taskId: "t1", binding: "explicit" })])).toBeGreaterThan(0);
+  expect(lifts(task("t1"), [message({ via: "lead_answer", taskId: null, binding: null })])).toBe(0);
+});
+
+test("create_task and add_goal refuse an answer as the source", async () => {
+  rig = makeRig();
+  const { id, taskId } = await startedTask(rig);
+  const answer = "a1";
+  await (rig.svc as unknown as { ctx: { mutate(fn: (d: any) => void): Promise<void> } }).ctx.mutate((d) => {
+    d.userMessages.push({ id: answer, at: 1, text: "fix the login bug", via: "answer", taskId: null, binding: null });
+  });
+  const made = await rig.call(id, "create_task", {
+    title: "X", short: "X", areas: [], userMessageIds: [answer],
+    goals: [{ title: "Fix", quote: "fix the login bug", userMessageId: answer, proof: { kind: "report" } }],
+    allowedCommands: [],
+  });
+  expect(made.ok).toBe(false);
+  const goal = await rig.call(id, "add_goal", { taskId, title: "Fix", quote: "fix the login bug", userMessageId: answer, proof: { kind: "report" } });
+  expect(goal.ok).toBe(false);
+  expect(authOf(rig, taskId)).toBe(0);
 });
 
 test("authorizeInstruction is called only from the task feed and the bus", () => {
@@ -105,7 +163,7 @@ test("lead tool arguments containing a grant phrase do not authorize", async () 
   const { id, taskId } = await startedTask(rig);
   const messages = rig.svc.state().userMessages.length;
   await rig.call(id, "change_task", { taskId, title: GRANT });
-  await rig.call(id, "update_plan", { taskId, plan: [{ goal: 0, text: GRANT }] });
+  await rig.call(id, "change_course", { taskId, lever: "give_missing", why: GRANT });
   await rig.call(id, "request_approval", { taskId, command: "bun test", question: GRANT });
   expect(rig.svc.state().userMessages).toHaveLength(messages);
   expect(authOf(rig, taskId)).toBe(0);

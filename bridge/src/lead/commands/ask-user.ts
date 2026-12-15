@@ -1,0 +1,167 @@
+// The Lead's own questions to the owner. A card lists one to three questions
+// with options; the owner's pick is recorded as an owner message so a command
+// that appears only in a picked label still passes create_task's quote check,
+// while the question text, which the Lead wrote, never does.
+
+import {
+  LeadRefusal,
+  type LeadLeadQuestion,
+  type LeadNeedsYou,
+  type LeadStoreState,
+} from "../contracts";
+import type { LeadCtx } from "../service";
+import { renderLeadUser } from "../templates";
+import { setTriage } from "./triage";
+import { findTask, hist, isFinished, messageById, raiseNeedsYou, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
+import { recordLeadAnswer } from "./user-text";
+
+const MAX_OPEN_CHAT_CARDS = 3;
+const OPTION_IDS = ["a", "b", "c", "d"] as const;
+
+const isLeadCard = (n: LeadNeedsYou): boolean => n.kind === "lead_question" && n.ask !== undefined;
+
+type AskInput = {
+  taskId?: string | null;
+  aboutMessageIds: string[];
+  questions: { text: string; options: { label: string; recommended?: true }[] }[];
+};
+
+export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<Result> {
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead asks the user.");
+  i.questions.forEach((q, n) => {
+    if (q.options.filter((o) => o.recommended).length !== 1) {
+      throw new LeadRefusal("INVALID_ARGUMENT", `Question ${n + 1} needs exactly one recommended option.`);
+    }
+    const labels = q.options.map((o) => o.label.trim().toLowerCase());
+    if (new Set(labels).size !== labels.length) {
+      throw new LeadRefusal("INVALID_ARGUMENT", `Question ${n + 1} has two options with the same label.`);
+    }
+  });
+  const taskId = i.taskId ?? null;
+  const out = await ctx.mutate((d) => {
+    requireLeadOpen(d);
+    const about = [...new Set(i.aboutMessageIds)].map((id) => messageById(d, id));
+    for (const m of about) {
+      if ((m.via !== "chat" && m.via !== "add_to_task") || m.trimmed === true) {
+        throw new LeadRefusal("INVALID_ARGUMENT", "A question can only be about a message the user typed in the chat.");
+      }
+    }
+    if (taskId !== null && isFinished(findTask(d, taskId))) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
+
+    for (const n of d.needsYou) {
+      if (!isLeadCard(n)) continue;
+      const hit = about.some((m) => n.ask!.aboutMessageIds.includes(m.id));
+      if (!hit) continue;
+      throw new LeadRefusal(
+        "ALREADY_ASKED",
+        n.resolvedAt === undefined
+          ? "You already asked; wait for the answer and keep other work going."
+          : "You already asked about this message. Take the recommended reading, pass it as assumed, and tell the user in one sentence what you assumed.",
+      );
+    }
+    const open = d.needsYou.filter((n) => n.resolvedAt === undefined && isLeadCard(n));
+    if (taskId !== null && open.some((n) => n.taskId === taskId)) {
+      throw new LeadRefusal("ALREADY_ASKED", "This task already has an open question for the user; wait for the answer.");
+    }
+    if (taskId === null && open.filter((n) => n.taskId === null).length >= MAX_OPEN_CHAT_CARDS) {
+      throw new LeadRefusal("ALREADY_ASKED", "Three questions are already waiting on the user. Wait for an answer.");
+    }
+
+    const ask: LeadLeadQuestion = {
+      questions: i.questions.map((q, n) => ({
+        id: `q${n + 1}`,
+        text: q.text,
+        options: q.options.map((o, k) => ({ id: OPTION_IDS[k]!, label: o.label, ...(o.recommended ? { recommended: true as const } : {}) })),
+      })),
+      aboutMessageIds: about.map((m) => m.id),
+    };
+    const at = ctx.now();
+    const row = raiseNeedsYou(d, at, { taskId, kind: "lead_question", ask });
+    for (const m of about) setTriage(d, m, "unclear", m.triage?.taskIds ?? [], undefined, at);
+    if (taskId !== null) hist(findTask(d, taskId), at, "lead_question_asked", "The lead asked the user a question.");
+    return { needsYouId: row.id, questionIds: ask.questions.map((q) => q.id) };
+  });
+  return out;
+}
+
+export async function withdrawLeadQuestion(
+  ctx: LeadCtx,
+  actor: Actor,
+  i: { needsYouId: string; userMessageId: string },
+): Promise<Result> {
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead withdraws its own question.");
+  return ctx.mutate((d) => {
+    const row = d.needsYou.find((n) => n.id === i.needsYouId && isLeadCard(n));
+    if (!row) throw new LeadRefusal("UNKNOWN_QUESTION", "There is no such question.");
+    if (row.resolvedAt !== undefined) throw new LeadRefusal("ALREADY_ANSWERED", "That question is already settled.");
+    const later = messageById(d, i.userMessageId);
+    if ((later.via !== "chat" && later.via !== "add_to_task") || later.trimmed === true || later.at <= row.since) {
+      throw new LeadRefusal("INVALID_ARGUMENT", "Cite a chat message the user wrote after the question was asked.");
+    }
+    const at = ctx.now();
+    row.ask = { ...row.ask!, withdrawnBy: later.id };
+    row.resolvedAt = at;
+    const t = row.taskId ? d.tasks.find((x) => x.id === row.taskId) : undefined;
+    if (t) hist(t, at, "lead_question_withdrawn", "The lead withdrew its question.");
+    return {};
+  });
+}
+
+export async function answerLeadQuestion(
+  ctx: LeadCtx,
+  actor: Actor,
+  a: { needsYouId: string; answers: { questionId: string; optionId?: string; text?: string }[] },
+): Promise<Result> {
+  requireUser(actor, "answer the lead's question");
+  const out = await ctx.mutate((d) => {
+    requireLeadOpen(d);
+    const row = d.needsYou.find((n) => n.id === a.needsYouId && isLeadCard(n));
+    if (!row) throw new LeadRefusal("UNKNOWN_QUESTION", "There is no such question.");
+    if (row.resolvedAt !== undefined) throw new LeadRefusal("ALREADY_ANSWERED", "That question is already answered.");
+    const ask = row.ask!;
+    const ids = a.answers.map((x) => x.questionId);
+    if (a.answers.length !== ask.questions.length || new Set(ids).size !== ids.length || ask.questions.some((q) => !ids.includes(q.id))) {
+      throw new LeadRefusal("INVALID_ARGUMENT", "Answer every question exactly once.");
+    }
+    const at = ctx.now();
+    const taskId = row.taskId !== null && d.tasks.some((t) => t.id === row.taskId && !isFinished(t)) ? row.taskId : null;
+    const sent: { id: string; text: string; no: number }[] = [];
+    const messageIds: string[] = [];
+    for (const [no, q] of ask.questions.entries()) {
+      const entry = a.answers.find((x) => x.questionId === q.id)!;
+      const typed = entry.text?.trim() ?? "";
+      if ((entry.optionId === undefined) === (typed === "")) {
+        throw new LeadRefusal("INVALID_ARGUMENT", "Each answer is one option or some text.");
+      }
+      let text = typed;
+      if (entry.optionId !== undefined) {
+        const o = q.options.find((x) => x.id === entry.optionId);
+        if (!o) throw new LeadRefusal("INVALID_ARGUMENT", `Question ${q.id} has no option ${entry.optionId}.`);
+        text = o.label;
+      }
+      const id = recordLeadAnswer(d, at, { text, answerTo: { needsYouId: row.id, question: q.text }, taskId });
+      messageIds.push(id);
+      sent.push({ id, text, no: no + 1 });
+    }
+    row.ask = { ...ask, answerMessageIds: messageIds };
+    row.resolvedAt = at;
+    const t = taskId ? d.tasks.find((x) => x.id === taskId) : undefined;
+    if (t) hist(t, at, "lead_question_answered", "The user answered the lead's question.");
+    return { sent, title: t?.title };
+  });
+  for (const s of out.sent) {
+    ctx.queueUser(
+      s.id,
+      renderLeadUser({ messageId: s.id, text: s.text, ...(out.title ? { taskTitle: out.title } : {}), clause: "answer", questionNo: s.no }),
+    );
+  }
+  return {};
+}
+
+/** Closes the Lead's open cards for a task, or for every task when the Lead itself closes. */
+export function resolveLeadQuestionsFor(d: LeadStoreState, at: number, taskId: string | "all"): void {
+  for (const n of d.needsYou) {
+    if (n.resolvedAt !== undefined || !isLeadCard(n)) continue;
+    if (taskId === "all" || n.taskId === taskId) n.resolvedAt = at;
+  }
+}

@@ -15,7 +15,7 @@ function task(allowed: string[] = [], approved: string[] = []): LeadTask {
     firstMessageId: "m1", goals: [],
     allowedCommands: allowed.map((command) => ({ command, sourceMessageId: "m1", at: 1 })),
     approvedCommands: approved.map((command) => ({ command, approvalId: "a1", at: 1 })),
-    plan: { steps: [] }, stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
+    stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
     history: [], safeguards: [],
   });
 }
@@ -261,5 +261,97 @@ describe("approvals", () => {
       expect((e as LeadRefusal).code).toBe("APPROVE_ONCE_ONLY");
     }
     expect(answerWorkerPrompt(a, "approve_once", OPTIONS).optionId).toBe("once");
+  });
+});
+
+describe("the publish arm", () => {
+  const { makeRepo, git } = require("./support") as typeof import("./support");
+  let repo = "";
+  let tip = "";
+  const pubTask = (over: Record<string, unknown> = {}): LeadTask => ({ ...task(), publishes: "l1", ...over }) as LeadTask;
+  const publish = () => ({ branch: "feat-pr", from: "development", remote: "origin", tipSha: tip });
+  const ask = (command: string, t: LeadTask = pubTask(), over: Partial<WorkerPromptFacts> = {}) =>
+    decideWorkerPrompt(facts({ command, checkoutPath: repo, hooksInCheckout: false, ...over }), t, BASE, publish());
+
+  function setup() {
+    repo = makeRepo();
+    git(repo, "branch", "feat-pr");
+    tip = git(repo, "rev-parse", "refs/heads/feat-pr");
+  }
+  function teardown() {
+    rmSync(repo, { recursive: true, force: true });
+  }
+
+  test("the exact push and pull request are allowed", () => {
+    setup();
+    try {
+      expect(ask("git push origin feat-pr")).toEqual({ answer: "allow", reason: "publish" });
+      expect(ask("gh pr create --base development --head feat-pr --fill")).toEqual({ answer: "allow", reason: "publish" });
+      expect(ask("gh pr create --fill --draft --head feat-pr --base development").answer).toBe("allow");
+    } finally {
+      teardown();
+    }
+  });
+
+  test("every variant asks", () => {
+    setup();
+    try {
+      for (const c of [
+        "git push --force origin feat-pr",
+        "git push -f origin feat-pr",
+        "git push origin +feat-pr",
+        "git push origin other",
+        "git push origin HEAD:x",
+        "git push origin feat-pr:main",
+        "git push upstream feat-pr",
+        "git push -u origin feat-pr",
+        "git push origin feat-pr --tags",
+        "git push origin 'feat-pr'",
+        "git push origin feat-pr; rm -rf .",
+        "gh pr create --base development --head feat-pr",
+        "gh pr create --base development --head feat-pr --fill --repo other/x",
+        "gh pr create --base development --head feat-pr --fill -R other/x",
+        "gh pr create --base development --head feat-pr --fill --web",
+        "gh pr create --base development --head feat-pr --fill --title hi",
+        "gh pr create --base development --head feat-pr --fill --body hi",
+        "gh pr create --base main --head feat-pr --fill",
+        "gh pr create --base development --head feat-pr --head feat-pr --fill",
+        "gh pr create --base development --head other --fill",
+        "gh pr create --base --head feat-pr --fill",
+      ]) {
+        expect([c, ask(c).answer]).toEqual([c, "ask"]);
+      }
+    } finally {
+      teardown();
+    }
+  });
+
+  test("a push asks when the branch moved, when hooks may run, or for an ordinary task", () => {
+    setup();
+    try {
+      expect(ask("git push origin feat-pr", pubTask(), { hooksInCheckout: true }).answer).toBe("ask");
+      expect(ask("git push origin feat-pr", pubTask(), { hooksInCheckout: undefined }).answer).toBe("ask");
+      expect(ask("git push origin feat-pr", task()).answer).toBe("ask");
+      expect(ask("gh pr create --base development --head feat-pr --fill", task()).answer).toBe("ask");
+      expect(ask("git push origin feat-pr", pubTask({ hold: { reason: "stuck", at: 1 } })).answer).toBe("ask");
+      git(repo, "-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x");
+      git(repo, "branch", "-f", "feat-pr", "HEAD");
+      expect(ask("git push origin feat-pr").answer).toBe("ask");
+    } finally {
+      teardown();
+    }
+  });
+
+  test("no publish facts means no publish arm", () => {
+    setup();
+    try {
+      expect(decideWorkerPrompt(facts({ command: "git push origin feat-pr", checkoutPath: repo, hooksInCheckout: false }), pubTask(), BASE).answer).toBe("ask");
+    } finally {
+      teardown();
+    }
+  });
+
+  test("routine git is unchanged", () => {
+    expect(decideWorkerPrompt(facts({ command: "git status -s" }), task(), BASE)).toEqual({ answer: "allow", reason: "routine_git" });
   });
 });

@@ -29,6 +29,12 @@ export const LeadEvalScriptSchema = z.object({
     })),
     reply: z.string().default("OK."),
     once: z.boolean().default(true),
+    /** Ends the turn as a failed one without making any call, as a vendor outage or limit does. */
+    fail: z.object({
+      category: z.enum(["rate_limited", "server_error", "auth", "context_overflow", "quota_exceeded", "network", "aborted", "unknown"]),
+      message: z.string().optional(),
+      retryAfterMs: z.number().int().positive().optional(),
+    }).strict().optional(),
   }).strict()),
   worker: z.object({
     sinkDir: z.string(),
@@ -50,6 +56,9 @@ export const LeadEvalScriptSchema = z.object({
             kind: z.enum(["text", "single_select", "multi_select"]),
             options: z.array(z.string()).optional(),
           }),
+        }).strict(),
+        z.object({
+          plan: z.array(z.object({ text: z.string(), status: z.enum(["pending", "running", "completed"]) }).strict()),
         }).strict(),
       ])),
       reply: z.string(),
@@ -96,6 +105,11 @@ abstract class ScriptedBase implements StructuredDriver {
     this.forward(m);
   };
 
+  /** Adds to the transcript without forwarding: a vendor replays the user's prompt in its history, but never streams it back. */
+  protected record(m: AbMessage): void {
+    this.frames.push(m);
+  }
+
   async getTranscriptSnapshot(): Promise<Awaited<ReturnType<NonNullable<StructuredDriver["getTranscriptSnapshot"]>>>> {
     return this.frames.filter((m) => m.type === "agent:item-added") as never;
   }
@@ -126,6 +140,39 @@ function pickPath(root: unknown, path: string): unknown {
     cur = (cur as Record<string, unknown>)[part];
   }
   return cur;
+}
+
+interface StateTask {
+  id: string;
+  title: string;
+  goals: { id: string; title: string; state: string }[];
+  workers: { lastReport?: { text: string } }[];
+}
+
+/** A script cannot know the ids a run mints, so a call may name its task and goal by title instead. The keys are removed before the call, which is strict about its fields. */
+async function resolveTitles(env: Record<string, string>, tool: string, args: unknown): Promise<unknown> {
+  if (tool !== "start_worker" && tool !== "mark_goal_done") return args;
+  if (!args || typeof args !== "object") return args;
+  const { taskTitle, goalTitle, quoteLastReport, ...rest } = args as Record<string, unknown>;
+  if (typeof taskTitle !== "string") return args;
+  const state = await postLeadTool(env, "get_state", {});
+  const tasks = state.ok ? ((state.result as { tasks?: StateTask[] }).tasks ?? []) : [];
+  const task = tasks.find((t) => t.title === taskTitle);
+  if (!task) return { ...rest, taskId: `no task titled ${taskTitle}` };
+  if (tool === "start_worker") {
+    return {
+      taskId: task.id,
+      goalIds: task.goals.filter((g) => g.state !== "done" && g.state !== "dropped").map((g) => g.id),
+      ...rest,
+    };
+  }
+  const goal = task.goals.find((g) => g.title === goalTitle);
+  const report = task.workers.map((w) => w.lastReport?.text).filter((t): t is string => t !== undefined).at(-1);
+  return {
+    ...rest,
+    goalId: goal?.id ?? `no goal titled ${String(goalTitle)}`,
+    ...(quoteLastReport === true && report ? { citation: report.trim().slice(0, 500) } : {}),
+  };
 }
 
 export class ScriptedLeadDriver extends ScriptedBase {
@@ -163,6 +210,10 @@ export class ScriptedLeadDriver extends ScriptedBase {
   }
 
   private async handle(text: string): Promise<void> {
+    // Before anything runs, so a gate can read what the Lead was told even when its script fails.
+    const prompts = join(this.sinkDir(), "lead-prompts.log");
+    mkdirSync(dirname(prompts), { recursive: true });
+    appendFileSync(prompts, `${text}\n---\n`);
     const turnId = this.nextTurnId();
     const index = this.script.lead.findIndex(
       (rule, i) => !(rule.once && this.fired.has(i)) && new RegExp(rule.on).test(text),
@@ -173,6 +224,21 @@ export class ScriptedLeadDriver extends ScriptedBase {
     }
     const rule = this.script.lead[index]!;
     this.fired.add(index);
+    if (rule.fail) {
+      this.send(createMessage("agent:turn-start", { sessionId: this.sessionId, turnId }));
+      this.send(createMessage("agent:turn-end", {
+        sessionId: this.sessionId,
+        turnId,
+        stopReason: "error",
+        error: {
+          category: rule.fail.category,
+          message: rule.fail.message ?? "The scripted lead failed.",
+          retryable: false,
+          ...(rule.fail.retryAfterMs !== undefined ? { retryAfterMs: rule.fail.retryAfterMs } : {}),
+        },
+      }));
+      return;
+    }
     const vars: Record<string, string> = {};
     if (rule.capture) {
       const match = new RegExp(rule.on).exec(text);
@@ -185,7 +251,7 @@ export class ScriptedLeadDriver extends ScriptedBase {
     const sink = join(this.sinkDir(), "lead-calls.jsonl");
     mkdirSync(dirname(sink), { recursive: true });
     for (const call of rule.calls) {
-      const args = substitute(call.args, vars);
+      const args = await resolveTitles(env, call.tool, substitute(call.args, vars));
       const result = await postLeadTool(env, call.tool, args);
       appendFileSync(sink, `${JSON.stringify({ tool: call.tool, args, result })}\n`);
       for (const [name, path] of Object.entries(call.save ?? {})) {
@@ -245,11 +311,16 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     appendFileSync(this.file(".log"), `${text}\n---\n`);
     const turnId = this.nextTurnId();
     this.send(createMessage("agent:turn-start", { sessionId: this.sessionId, turnId }));
+    const promptId = `${turnId}-prompt`;
+    this.record(createMessage("agent:item-added", {
+      sessionId: this.sessionId, turnId, itemId: promptId,
+      item: { itemId: promptId, kind: "message", role: "user", text },
+    }));
     const rule = this.script.worker.onPrompt.find((r) => new RegExp(r.on).test(text));
     let reply = "OK.";
     if (rule) {
       reply = rule.reply;
-      for (const action of rule.actions) await this.act(action);
+      for (const action of rule.actions) await this.act(action, turnId);
     }
     const itemId = `${turnId}-reply`;
     this.send(createMessage("agent:item-added", {
@@ -259,8 +330,14 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     this.send(createMessage("agent:turn-end", { sessionId: this.sessionId, turnId, stopReason: "end_turn" }));
   }
 
-  private async act(action: LeadEvalScript["worker"]["onPrompt"][number]["actions"][number]): Promise<void> {
-    if ("write" in action) {
+  private async act(action: LeadEvalScript["worker"]["onPrompt"][number]["actions"][number], turnId: string): Promise<void> {
+    if ("plan" in action) {
+      const itemId = `plan:${turnId}`;
+      this.send(createMessage("agent:item-updated", {
+        sessionId: this.sessionId, turnId, itemId,
+        item: { itemId, kind: "plan", entries: action.plan },
+      }));
+    } else if ("write" in action) {
       const target = resolve(this.checkoutPath, action.write.path);
       if (!pathBelow(this.checkoutPath, target)) throw new Error(`scripted write escapes the checkout: ${action.write.path}`);
       mkdirSync(dirname(target), { recursive: true });

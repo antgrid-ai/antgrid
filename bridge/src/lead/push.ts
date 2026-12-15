@@ -2,6 +2,7 @@ import { logger } from "../logger";
 import type { ComposedPush, LeadPushEvent } from "../push/compose";
 import type { LeadNeedsYouKind, LeadServiceApi, LeadStateWire } from "./contracts";
 import { needsYouQuestion } from "./lead-advert";
+import { clockLabel } from "./turn-outcome";
 
 const log = logger.child({ component: "lead-push" });
 
@@ -13,6 +14,8 @@ export interface LeadPushPlannerDeps {
   send: (composed: ComposedPush, collapseSuffix: string) => void;
 }
 
+type NeedsYouRow = LeadStateWire["needsYou"][number];
+
 function eventForKind(kind: LeadNeedsYouKind): Exclude<LeadPushEvent, "done"> {
   switch (kind) {
     case "approval":
@@ -23,6 +26,7 @@ function eventForKind(kind: LeadNeedsYouKind): Exclude<LeadPushEvent, "done"> {
     case "cancel_confirm":
     case "worker_question":
     case "worker_failed":
+    case "lead_question":
       return "needs_you";
     case "stuck":
       return "stuck";
@@ -32,6 +36,8 @@ function eventForKind(kind: LeadNeedsYouKind): Exclude<LeadPushEvent, "done"> {
       return "worker_exited";
     case "lead_stopped":
       return "lead_stopped";
+    case "lead_unavailable":
+      return "lead_unavailable";
     default: {
       const never: never = kind;
       return never;
@@ -142,7 +148,7 @@ export class LeadPushPlanner {
       this.seenNeeds.add(n.id);
       if (n.kind === "approval" && n.approvalId && this.pushedApprovals.has(n.approvalId)) continue;
       if (n.approvalId) this.pushedApprovals.add(n.approvalId);
-      this.emit(w, eventForKind(n.kind), n.taskId, needsYouQuestion(n, this.deps.api.state()));
+      this.emit(w, eventForKind(n.kind), n.taskId, needsYouQuestion(n, this.deps.api.state()), n);
     }
 
     const mirrored = new Set(unresolved.map((n) => n.approvalId).filter((id): id is string => !!id));
@@ -166,17 +172,32 @@ export class LeadPushPlanner {
 
   private taskTitle(w: LeadStateWire, taskId: string | null): string {
     if (taskId === null) return `The ${this.deps.projectLabel()} lead`;
-    return w.tasks.find((t) => t.id === taskId)?.title ?? "A task";
+    // A question about a backlog item names it: items ride the backlog, not the task list.
+    return w.tasks.find((t) => t.id === taskId)?.title ?? w.backlog.items.find((i) => i.id === taskId)?.title ?? "A task";
   }
 
   private emitDone(w: LeadStateWire, t: WireTask): void {
+    // The task that only opens the pull request has nothing of its own to announce.
+    if ("publishes" in t && t.publishes) return;
+    const landingId = "landingId" in t ? t.landingId : undefined;
+    const landing = landingId ? w.landings.find((l) => l.id === landingId && l.state === "ready") : undefined;
+    if (landing) {
+      this.send(w, "done", t.id, `${t.title} is done`, `${landing.branch} is ready to hand off. Tap to open.`);
+      return;
+    }
     const summary = ("doneSummary" in t ? t.doneSummary : undefined)?.trim();
     const reportOnly = "reportOnly" in t && t.reportOnly;
     const body = summary ? `${finish(summary)} ${reportOnly ? "Tap to read them." : "Tap to open."}` : "Tap to open.";
     this.send(w, "done", t.id, `${t.title} is done`, body);
   }
 
-  private emit(w: LeadStateWire, event: Exclude<LeadPushEvent, "done">, taskId: string | null, question: string): void {
+  private emit(
+    w: LeadStateWire,
+    event: Exclude<LeadPushEvent, "done">,
+    taskId: string | null,
+    question: string,
+    item?: NeedsYouRow,
+  ): void {
     const name = this.taskTitle(w, taskId);
     switch (event) {
       case "needs_you":
@@ -189,7 +210,7 @@ export class LeadPushPlanner {
         );
         return;
       case "stuck":
-        this.send(w, event, taskId, `${name} is stuck`, "The new plan made no progress either. Tap to open.");
+        this.send(w, event, taskId, `${name} is stuck`, "Still no progress after the lead changed course. Tap to open.");
         return;
       case "runaway":
         this.send(w, event, taskId, `${name} was paused`, "It looked like a loop. Tap to open.");
@@ -206,6 +227,24 @@ export class LeadPushPlanner {
           "Your tasks finish their current step, then wait. Tap to open.",
         );
         return;
+      case "lead_unavailable": {
+        const label = this.deps.projectLabel();
+        const detail = item?.detail;
+        const reason = detail?.reason;
+        const resetsAt = typeof detail?.resetsAt === "number" ? detail.resetsAt : undefined;
+        const tool = typeof detail?.tool === "string" && detail.tool ? detail.tool : "the agent";
+        if (reason === "sign_in") {
+          this.send(w, event, taskId, `The ${label} lead can't sign in`, `Sign in to ${tool} on this computer, then wake it.`);
+        } else if (reason === "usage_limit") {
+          const body = resetsAt !== undefined
+            ? `Usage limit, resets ${clockLabel(resetsAt, w.at)}. Your tasks wait. Tap to wake it.`
+            : "Usage limit. Your tasks wait. Tap to wake it.";
+          this.send(w, event, taskId, `The ${label} lead is unavailable`, body);
+        } else {
+          this.send(w, event, taskId, `The ${label} lead is unavailable`, "It failed twice. Tap to see why.");
+        }
+        return;
+      }
       default: {
         const never: never = event;
         return never;

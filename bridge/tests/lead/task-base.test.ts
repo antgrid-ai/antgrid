@@ -19,7 +19,7 @@ async function propose(
   const res = await r.call(leadId, "create_task", {
     title: "Fix it", short: "Fix", areas: ["a"], userMessageIds: [msgId],
     goals: [{ title: "Fix it", quote: text.slice(0, 12), userMessageId: msgId, proof: over.proof ?? { kind: "report" } }],
-    allowedCommands: [], plan: [{ goal: 0, text: "Fix it" }],
+    allowedCommands: [],
     ...(over.base ? { base: over.base(msgId) } : {}),
     ...(over.replaceDraftId ? { replaceDraftId: over.replaceDraftId } : {}),
   });
@@ -340,10 +340,10 @@ describe("task base", () => {
       d.needsYou.push({ id: "11111111-1111-4111-8111-111111111111", taskId, workerId, kind: "worker_question", since: 1, detail: {} });
       d.needsYou.push({ id: "33333333-3333-4333-8333-333333333333", taskId, workerId: otherId, kind: "worker_question", since: 2, detail: {} });
     });
-    const s = (await rig.call(id, "get_state")) as { ok: true; result: { tasks: { openQuestions: { needsYouId: string; workerId: string; since: number }[] }[] } };
+    const s = (await rig.call(id, "get_state")) as { ok: true; result: { tasks: { openQuestions: { needsYouId: string; workerId: string; since: number; waitsOn: string }[] }[] } };
     expect(s.result.tasks[0]!.openQuestions).toEqual([
-      { needsYouId: "11111111-1111-4111-8111-111111111111", workerId, since: 1 },
-      { needsYouId: "33333333-3333-4333-8333-333333333333", workerId: otherId, since: 2 },
+      { needsYouId: "11111111-1111-4111-8111-111111111111", workerId, since: 1, waitsOn: "user" },
+      { needsYouId: "33333333-3333-4333-8333-333333333333", workerId: otherId, since: 2, waitsOn: "user" },
     ]);
     // stop_worker resolves only the stopped agent's cards; cancel would sweep the whole task.
     const stopped = await rig.call(id, "stop_worker", { workerId });

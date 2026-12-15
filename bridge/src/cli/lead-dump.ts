@@ -11,6 +11,7 @@ const KEPT_KEYS = new Set([
   "id", "sessionId", "taskId", "goalId", "workerId", "messageId", "firstMessageId", "userMessageId",
   "evidenceId", "approvalId", "tool", "kind", "state", "status", "role", "via", "by", "op", "version",
   "tip", "sha", "attemptId", "runId", "checkoutId",
+  "scope", "scopeBy", "replaces", "replacedBy", "endedBy", "sourceMessageId", "decisionIdsSent",
 ]);
 
 export function redactLeadState(value: unknown, key?: string): unknown {

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { answerNeedsYou } from "../../src/lead/commands/approvals";
-import { answerWorkerQuestion } from "../../src/lead/commands/questions";
+import { answerWorkerQuestion, takeQuestion } from "../../src/lead/commands/questions";
 import { buildLeadStateWire } from "../../src/lead/wire";
 import type { LeadCtx } from "../../src/lead/service";
 import type { LeadNeedsYou, WorkerQuestionInfo } from "../../src/lead/contracts";
@@ -32,10 +32,18 @@ const reports = (r: Rig) => r.injected.filter((l) => l.kind === "lead-report");
 const events = (r: Rig) => r.injected.filter((l) => l.kind === "lead-event").map((l) => l.text).join("\n");
 const history = (r: Rig) => r.svc.state().tasks[0]!.history.map((h) => `${h.kind}: ${h.text}`).join("\n");
 
-const ask = async (workerId: string, over: Partial<WorkerQuestionInfo> = {}): Promise<LeadNeedsYou> => {
+/** Raises a question and, unless `held`, takes it so it waits on the user as a card does. */
+const ask = async (
+  workerId: string,
+  over: Partial<WorkerQuestionInfo> = {},
+  opts: { held?: boolean } = {},
+): Promise<LeadNeedsYou> => {
+  const questionId = over.questionId ?? "q1";
   rig.svc.onWorkerQuestion(workerId, { questionId: "q1", kind: "text", prompt: "Which database?", ...over });
-  await until(() => openRows(rig).length > 0, "the question card");
-  return openRows(rig)[0]!;
+  const mine = () => openRows(rig).find((n) => n.question!.questionId === questionId);
+  await until(() => mine() !== undefined, "the question card");
+  if (!opts.held) await takeQuestion(ctxOf(rig), "user", mine()!);
+  return mine()!;
 };
 
 const answer = (ny: LeadNeedsYou, body: { text?: string; optionIds?: string[] }) =>
@@ -196,7 +204,7 @@ test("a card answer queued just ahead of an in-session answer still loses to it"
   const { workerId } = await working(rig);
   const ny = await ask(workerId);
   // The card's write is queued first; the in-session answer arrives before it runs.
-  const card = answerWorkerQuestion(ctxOf(rig), ny, { text: "mysql" });
+  const card = answerWorkerQuestion(ctxOf(rig), "user", ny, { text: "mysql" });
   rig.svc.onWorkerQuestionAnsweredInSession(workerId, "q1", "postgres");
   expect(await code(card)).toBe("ALREADY_ANSWERED");
   await until(() => history(rig).includes("Answered in its own session: postgres"), "the in-session answer");
@@ -407,4 +415,327 @@ test("the same question from the same run still raises one card", async () => {
   await new Promise((r) => setTimeout(r, 50));
   expect(rig.svc.state().needsYou.filter((n) => n.kind === "worker_question")).toHaveLength(1);
   expect(reports(rig)).toHaveLength(1);
+});
+
+// ---------------------------------------------------------------------------
+// The Lead and a held question
+// ---------------------------------------------------------------------------
+
+const row = (r: Rig, id: string): LeadNeedsYou => r.svc.state().needsYou.find((n) => n.id === id)!;
+const answerMessages = (r: Rig) => r.svc.state().userMessages.filter((m) => m.via === "answer");
+const userWords = (r: Rig, taskId: string) => {
+  const m = r.svc.state().userMessages.find((x) => x.taskId === taskId && x.via === "chat")!;
+  return { userMessageId: m.id, quote: "fix bug number 1", at: m.at };
+};
+
+async function leadAnswer(leadId: string, ny: LeadNeedsYou, over: Record<string, unknown>) {
+  return rig.call(leadId, "answer_agent_question", { needsYouId: ny.id, reason: "The user said so.", ...over });
+}
+const errorCode = (r: { ok: boolean } & Record<string, unknown>): string | undefined =>
+  r.ok ? undefined : (r.error as { code: string }).code;
+
+test("the Lead answers from the user's words, the agent gets the option and the user is not bothered", async () => {
+  const answers = rigWithAnswers();
+  const { id, workerId, taskId } = await working(rig);
+  const ny = await ask(workerId, { kind: "single_select", options: THREE }, { held: true });
+  expect(ny.waitsOn).toBe("lead");
+  const words = userWords(rig, taskId);
+  const r = await leadAnswer(id, ny, { answer: { options: [2] }, basis: { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote } });
+  expect(r).toMatchObject({ ok: true, result: { answered: true } });
+  expect(answers).toEqual([[workerId, "q1", "1"]]);
+  const done = row(rig, ny.id);
+  expect(done.resolvedAt).toBeDefined();
+  expect(done).toMatchObject({ answeredBy: "lead", leadAnswer: { summary: "Beta", basis: { kind: "user_words", at: words.at } } });
+  expect(history(rig)).toContain("question_answered_by_lead: Answered by the lead: Beta, from your words");
+  const wire = buildLeadStateWire({
+    state: rig.svc.state(), projectId: "p", now: Date.now(), storeUnreadable: false,
+    storeWriteFailing: false, quiet: false, running: () => true,
+  });
+  expect(wire.needsYou.some((n) => n.id === ny.id)).toBe(false);
+  expect(answerMessages(rig)).toHaveLength(0);
+});
+
+test("an answer the basis does not support is refused and the question stays with the Lead", async () => {
+  const answers = rigWithAnswers();
+  const { id, workerId, taskId } = await working(rig);
+  const ny = await ask(workerId, { kind: "single_select", options: THREE }, { held: true });
+  const words = userWords(rig, taskId);
+  const cases: [Record<string, unknown>, string][] = [
+    [{ answer: { options: [1] } }, "INVALID_ARGUMENT"],
+    [{ answer: { options: [1] }, basis: { kind: "user_words", userMessageId: words.userMessageId, quote: "not in there at all" } }, "QUOTE_NOT_FOUND"],
+    [{ answer: { options: [1] }, basis: { kind: "user_words", userMessageId: "nope", quote: words.quote } }, "UNKNOWN_MESSAGE"],
+    [{ answer: { options: [1] }, basis: { kind: "goal", goalId: "nope" } }, "NOT_SETTLED"],
+    [{ answer: { options: [1] }, basis: { kind: "decision", decisionId: "nope" } }, "NOT_SETTLED"],
+    [{ answer: { options: [4] }, basis: { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote } }, "NOT_AN_OPTION"],
+    [{ answer: { text: "free" }, basis: { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote }, extra: 1 }, "INVALID_ARGUMENT"],
+  ];
+  for (const [body, expected] of cases) {
+    const r = await leadAnswer(id, ny, body);
+    expect(errorCode(r as never)).toBe(expected);
+  }
+  expect(answers).toEqual([]);
+  expect(row(rig, ny.id)).toMatchObject({ waitsOn: "lead" });
+  expect(row(rig, ny.id).resolvedAt).toBeUndefined();
+});
+
+test("a goal or a live decision of the task settles a question too", async () => {
+  const answers = rigWithAnswers();
+  const { id, workerId } = await working(rig);
+  const goal = rig.svc.state().tasks[0]!.goals[0]!;
+  const first = await ask(workerId, { kind: "single_select", options: THREE }, { held: true });
+  const byGoal = await leadAnswer(id, first, { answer: { options: [3] }, basis: { kind: "goal", goalId: goal.id } });
+  expect(byGoal.ok).toBe(true);
+  expect(row(rig, first.id).leadAnswer!.basis).toEqual({ kind: "goal", goalTitle: goal.title });
+  expect(history(rig)).toContain(`Answered by the lead: Gamma, from goal "${goal.title}"`);
+  expect(answers).toEqual([[workerId, "q1", "2"]]);
+});
+
+test("questions that are with the user are not the Lead's to answer", async () => {
+  rigWithAnswers();
+  const { id, workerId, taskId } = await working(rig);
+  const words = userWords(rig, taskId);
+  const basis = { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote };
+  const secret = await ask(workerId, { questionId: "s", isSecret: true }, { held: true });
+  expect(secret).toMatchObject({ waitsOn: "user", handedReason: "secret" });
+  expect(errorCode((await leadAnswer(id, secret, { answer: { text: "x" }, basis })) as never)).toBe("QUESTION_SECRET");
+  const taken = await ask(workerId, { questionId: "t" });
+  expect(errorCode((await leadAnswer(id, taken, { answer: { text: "x" }, basis })) as never)).toBe("QUESTION_WITH_USER");
+  expect(errorCode((await rig.call(id, "forward_agent_question", { needsYouId: taken.id })) as never)).toBe("QUESTION_WITH_USER");
+  expect(errorCode((await leadAnswer(id, { ...taken, id: "missing" }, { answer: { text: "x" }, basis })) as never)).toBe("UNKNOWN_QUESTION");
+});
+
+test("a risky question goes to the user without waiting for the Lead", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  const ny = await ask(workerId, { prompt: "May I run rm -rf node_modules and reinstall?" }, { held: true });
+  expect(ny).toMatchObject({ waitsOn: "user", handedReason: "sensitive" });
+});
+
+test("a task on hold or an agent the user drives hands its question over when the Lead tries to answer", async () => {
+  rigWithAnswers();
+  const { id, workerId, taskId } = await working(rig);
+  const ny = await ask(workerId, {}, { held: true });
+  await ctxOf(rig).mutate((d) => { d.workers[0]!.inControl = { since: Date.now(), via: "typed" }; });
+  const words = userWords(rig, taskId);
+  const r = await leadAnswer(id, ny, { answer: { text: "x" }, basis: { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote } });
+  expect(errorCode(r as never)).toBe("QUESTION_WITH_USER");
+  expect(row(rig, ny.id)).toMatchObject({ waitsOn: "user", handedReason: "user_in_control" });
+  expect(history(rig)).toContain("Sent to you: you took over the agent.");
+});
+
+test("a held question goes to the user when the Lead's turn ends without an answer", async () => {
+  // A line stays queued until the session opens a turn for it, as with a real agent.
+  rig = makeRig({ inject: (line) => (rig.injected.push(line), "awaiting-turn" as never) });
+  const { id, workerId } = await working(rig);
+  const ny = await ask(workerId, {}, { held: true });
+  // The host confirms an injected line when the Lead's session takes it up, one turn per line.
+  for (let i = 0; i < 12 && row(rig, ny.id).leadSeenAt === undefined; i++) {
+    await new Promise((r) => setTimeout(r, 30));
+    rig.svc.deliveryEdges([id], []);
+    await new Promise((r) => setTimeout(r, 10));
+    rig.svc.deliveryEdges([], [id]);
+  }
+  await until(() => row(rig, ny.id).leadSeenAt !== undefined, "the Lead to receive the report");
+  rig.svc.onLeadTurnEnding(id, { stopReason: "end_turn", at: Date.now() } as never);
+  await until(() => row(rig, ny.id).waitsOn === "user", "the question to move");
+  expect(row(rig, ny.id).handedReason).toBe("lead_passed");
+  expect(history(rig)).toContain("Sent to you: the lead did not answer.");
+  await until(() => events(rig).includes("question"), "the event");
+});
+
+test("a held question whose report the Lead has not received yet stays held through an earlier turn end", async () => {
+  rigWithAnswers();
+  const { id, workerId } = await working(rig);
+  rig.deliverable = new Set();
+  const ny = await ask(workerId, {}, { held: true });
+  rig.svc.onLeadTurnEnding(id, { stopReason: "end_turn", at: Date.now() } as never);
+  await new Promise((r) => setTimeout(r, 60));
+  expect(row(rig, ny.id)).toMatchObject({ waitsOn: "lead" });
+  expect(row(rig, ny.id).leadSeenAt).toBeUndefined();
+});
+
+test("an unavailable Lead sends the question straight to the user", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  await rig.svc.request({ kind: "pause_lead" } as never, LOCAL);
+  const ny = await ask(workerId, {}, { held: true });
+  expect(ny).toMatchObject({ waitsOn: "user", handedReason: "lead_unavailable" });
+});
+
+test("pausing, stopping or closing the Lead hands every held question to the user", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  const a = await ask(workerId, { questionId: "a" }, { held: true });
+  await rig.svc.request({ kind: "pause_lead" } as never, LOCAL);
+  expect(row(rig, a.id)).toMatchObject({ waitsOn: "user", handedReason: "lead_unavailable" });
+  await rig.svc.request({ kind: "resume_lead" } as never, LOCAL);
+  const b = await ask(workerId, { questionId: "b" }, { held: true });
+  expect(b.waitsOn).toBe("lead");
+  await rig.svc.request({ kind: "close" } as never, LOCAL);
+  expect(row(rig, b.id)).toMatchObject({ waitsOn: "user", handedReason: "lead_unavailable" });
+});
+
+test("the Lead exiting hands its held questions to the user", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  const ny = await ask(workerId, {}, { held: true });
+  rig.svc.onLeadExited({ exitCode: 1 });
+  await until(() => row(rig, ny.id).waitsOn === "user", "the hand-over");
+  expect(row(rig, ny.id).handedReason).toBe("lead_unavailable");
+});
+
+test("stepping into an agent or typing to it hands its held question to the user", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  const stepped = await ask(workerId, { questionId: "a" }, { held: true });
+  await rig.svc.request({ kind: "step_in", sessionId: workerId } as never, LOCAL);
+  expect(row(rig, stepped.id)).toMatchObject({ waitsOn: "user", handedReason: "user_in_control" });
+
+  await ctxOf(rig).mutate((d) => { delete d.workers[0]!.inControl; });
+  const typed = await ask(workerId, { questionId: "b" }, { held: true });
+  rig.svc.onUserPromptToWorker(workerId, "do it differently");
+  await until(() => row(rig, typed.id).waitsOn === "user", "the hand-over");
+  expect(row(rig, typed.id).handedReason).toBe("user_in_control");
+});
+
+test("the user taking a held question moves it to them once", async () => {
+  rigWithAnswers();
+  const { workerId } = await working(rig);
+  const ny = await ask(workerId, {}, { held: true });
+  await takeQuestion(ctxOf(rig), "user", ny);
+  expect(row(rig, ny.id)).toMatchObject({ waitsOn: "user", handedReason: "user_opened" });
+  await takeQuestion(ctxOf(rig), "user", ny);
+  expect(history(rig).split("you opened it").length - 1).toBe(1);
+  expect(events(rig).split("took").length - 1).toBeLessThanOrEqual(1);
+  expect(await code(takeQuestion(ctxOf(rig), "lead", ny))).toBe("NOT_THE_LEAD");
+  await answerWorkerQuestion(ctxOf(rig), "user", ny, { text: "pg" });
+  expect(await code(takeQuestion(ctxOf(rig), "user", ny))).toBe("ALREADY_ANSWERED");
+});
+
+test("the owner's answer wins over a held question and says who answered", async () => {
+  const answers = rigWithAnswers();
+  const { workerId } = await working(rig);
+  const ny = await ask(workerId, {}, { held: true });
+  await answerWorkerQuestion(ctxOf(rig), "user", ny, { text: "postgres" });
+  expect(answers).toEqual([[workerId, "q1", "postgres"]]);
+  expect(row(rig, ny.id).answeredBy).toBe("user");
+  await until(() => events(rig).includes("question"), "the event");
+
+  const second = await ask(workerId, { questionId: "q2" }, { held: true });
+  rig.svc.onWorkerQuestionAnsweredInSession(workerId, "q2", "mysql");
+  await until(() => row(rig, second.id).resolvedAt !== undefined, "the in-session answer");
+  expect(row(rig, second.id).answeredBy).toBe("session");
+});
+
+test("the Lead's answer needs the user when it touches something risky, and the question goes to them", async () => {
+  const answers = rigWithAnswers();
+  const { id, workerId, taskId } = await working(rig);
+  const ny = await ask(workerId, {}, { held: true });
+  const words = userWords(rig, taskId);
+  const r = await leadAnswer(id, ny, {
+    answer: { text: "just rm -rf the build folder" },
+    basis: { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote },
+  });
+  expect(errorCode(r as never)).toBe("ANSWER_NEEDS_USER");
+  expect(answers).toEqual([]);
+  expect(row(rig, ny.id)).toMatchObject({ waitsOn: "user", handedReason: "flagged" });
+});
+
+test("'your call' sends the exact line and cites no basis", async () => {
+  const answers = rigWithAnswers();
+  const { id, workerId, taskId } = await working(rig);
+  const first = await ask(workerId, { questionId: "a" }, { held: true });
+  const words = userWords(rig, taskId);
+  const withBasis = await leadAnswer(id, first, {
+    answer: { yourCall: true },
+    basis: { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote },
+  });
+  expect(errorCode(withBasis as never)).toBe("INVALID_ARGUMENT");
+  const ok = await leadAnswer(id, first, { answer: { yourCall: true } });
+  expect(ok.ok).toBe(true);
+  expect(answers).toEqual([[workerId, "a", "This is your call. Choose what fits the code, within these decisions: none recorded."]]);
+  expect(row(rig, first.id)).toMatchObject({ answeredBy: "lead", leadAnswer: { summary: "its call", basis: { kind: "your_call" } } });
+  expect(history(rig)).toContain("Answered by the lead: the agent's call");
+});
+
+test("forwarding with a plain rewrite stores it, and the card's pick answers the agent in its own terms", async () => {
+  const answers = rigWithAnswers();
+  const { id, workerId } = await working(rig);
+  const ny = await ask(workerId, { kind: "single_select", options: THREE }, { held: true });
+  const r = await rig.call(id, "forward_agent_question", {
+    needsYouId: ny.id,
+    plain: {
+      prompt: "Which flavour should the report use?",
+      options: [
+        { label: "The first style", detail: "Quicker", answer: { options: [1] } },
+        { label: "Something else", answer: { text: "custom" } },
+      ],
+      recommended: 0,
+    },
+  });
+  expect(r).toMatchObject({ ok: true, result: { forwarded: true, plain: true } });
+  const stored = row(rig, ny.id);
+  expect(stored).toMatchObject({ waitsOn: "user", handedReason: "forwarded" });
+  expect(stored.plain!.options.map((o) => o.answer)).toEqual([{ optionIds: ["0"] }, { text: "custom" }]);
+  expect(history(rig)).toContain("Sent to you: Which flavour should the report use?");
+
+  expect(await code(answerWorkerQuestion(ctxOf(rig), "user", ny, { plainOptionIndex: 5 }))).toBe("INVALID_ARGUMENT");
+  expect(await code(answerWorkerQuestion(ctxOf(rig), "user", ny, { plainOptionIndex: 0, text: "x" }))).toBe("INVALID_ARGUMENT");
+  await answerWorkerQuestion(ctxOf(rig), "user", ny, { plainOptionIndex: 0 });
+  expect(answers).toEqual([[workerId, "q1", "0"]]);
+  // What the owner chose is what they were shown.
+  expect(answerMessages(rig).map((m) => m.text)).toEqual(["The first style"]);
+});
+
+test("a plain rewrite without a plain option rejects the index, and one with risky text forwards the original", async () => {
+  rigWithAnswers();
+  const { id, workerId } = await working(rig);
+  const plainless = await ask(workerId, { questionId: "p" }, { held: true });
+  await rig.call(id, "forward_agent_question", { needsYouId: plainless.id });
+  expect(row(rig, plainless.id).plain).toBeUndefined();
+  expect(await code(answerWorkerQuestion(ctxOf(rig), "user", plainless, { plainOptionIndex: 0 }))).toBe("INVALID_ARGUMENT");
+
+  const risky = await ask(workerId, { questionId: "r", kind: "single_select", options: THREE }, { held: true });
+  const r = await rig.call(id, "forward_agent_question", {
+    needsYouId: risky.id,
+    plain: {
+      prompt: "Shall we run rm -rf on the cache?",
+      options: [{ label: "Yes", answer: { options: [1] } }, { label: "No", answer: { options: [2] } }],
+      recommended: 1,
+    },
+  });
+  expect(r).toMatchObject({ ok: true, result: { forwarded: true, plain: false } });
+  expect(row(rig, risky.id).plain).toBeUndefined();
+  expect(row(rig, risky.id).waitsOn).toBe("user");
+});
+
+test("a card or in-session answer records the owner's words once, and nothing else does", async () => {
+  rigWithAnswers();
+  const { id, workerId, taskId } = await working(rig);
+  const ny = await ask(workerId, { kind: "single_select", options: THREE });
+  await answerWorkerQuestion(ctxOf(rig), "user", ny, { optionIds: ["1"] });
+  const recorded = answerMessages(rig);
+  expect(recorded).toHaveLength(1);
+  expect(recorded[0]).toMatchObject({ text: "Beta", taskId, binding: "explicit", via: "answer" });
+  await until(() => reports(rig).some((l) => l.text.includes("the user answered")), "the answered report");
+  expect(reports(rig).find((l) => l.text.includes("the user answered"))!.text).toContain(`message ${recorded[0]!.id}`);
+
+  const second = await ask(workerId, { questionId: "q2", kind: "single_select", options: THREE });
+  rig.svc.onWorkerQuestionAnsweredInSession(workerId, "q2", "2");
+  await until(() => answerMessages(rig).length === 2, "the in-session record");
+  expect(answerMessages(rig)[1]!.text).toBe("Gamma");
+
+  const secret = await ask(workerId, { questionId: "q3", isSecret: true });
+  await answerWorkerQuestion(ctxOf(rig), "user", secret, { text: "hunter2-secret" });
+  const gone = await ask(workerId, { questionId: "q4" }, { held: true });
+  rig.svc.onWorkerQuestionRetracted(workerId, "q4");
+  await until(() => row(rig, gone.id).resolvedAt !== undefined, "the withdrawal");
+  expect(answerMessages(rig)).toHaveLength(2);
+
+  const words = userWords(rig, taskId);
+  const viaLead = await ask(workerId, { questionId: "q5" }, { held: true });
+  await leadAnswer(id, viaLead, { answer: { text: "go" }, basis: { kind: "user_words", userMessageId: words.userMessageId, quote: words.quote } });
+  expect(answerMessages(rig)).toHaveLength(2);
+  expect(JSON.stringify(rig.svc.state())).not.toContain("hunter2-secret");
+  void second;
 });
