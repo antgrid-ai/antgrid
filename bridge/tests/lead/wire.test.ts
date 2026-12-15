@@ -402,7 +402,7 @@ describe("the lead's wire additions", () => {
     expect(w.userMessages[0]!.id).toBe("c0");
   });
 
-  test("triage, alsoTaskIds, goal links, research, afterTaskIds, landing, publishes and wake are mapped", () => {
+  test("triage, alsoTaskIds, goal links, research, afterTaskIds, landing and wake are mapped", () => {
     const dep = task({ id: "t0", title: "First" });
     const t = task({
       id: "t1", afterTaskIds: ["t0"], research: true, wake: { dueAt: 9_000, note: "check the build", setAt: 1 },
@@ -410,12 +410,11 @@ describe("the lead's wire additions", () => {
       goals: [goal({ id: "g1", state: "dropped", replacedBy: "g2" }), goal({ id: "g2", replaces: "g1", assumed: "tabs not spaces" })],
       now: { text: "Reading", at: 2, by: "worker" },
     });
-    const pub = task({ id: "t3", publishes: "L1" });
     const m = message({
       id: "m1", taskId: "t1", binding: "lead", alsoTaskIds: ["t0"],
       triage: { outcome: "follow_up", taskIds: ["t1"], at: 3, assumed: "meant t1" },
     } as never);
-    const w = wire(store({ tasks: [dep, t, pub], userMessages: [m] }));
+    const w = wire(store({ tasks: [dep, t], userMessages: [m] }));
     const tw = w.tasks.find((x) => x.id === "t1") as any;
     expect(tw).toMatchObject({
       afterTaskIds: ["t0"], research: true, landingId: "L1", wake: { dueAt: 9_000, note: "check the build" }, now: { by: "worker" },
@@ -423,7 +422,6 @@ describe("the lead's wire additions", () => {
     expect("dependsOnTaskId" in tw).toBe(false);
     expect(tw.goals[0]).toMatchObject({ replacedBy: "g2" });
     expect(tw.goals[1]).toMatchObject({ replaces: "g1", assumed: "tabs not spaces" });
-    expect((w.tasks.find((x) => x.id === "t3") as any).publishes).toBe("L1");
     expect(w.userMessages[0]).toMatchObject({ alsoTaskIds: ["t0"], triage: { outcome: "follow_up", taskIds: ["t1"], assumed: "meant t1" } });
     expect(frame(w).success).toBe(true);
   });

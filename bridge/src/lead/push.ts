@@ -177,8 +177,8 @@ export class LeadPushPlanner {
   }
 
   private emitDone(w: LeadStateWire, t: WireTask): void {
-    // The task that only opens the pull request has nothing of its own to announce.
-    if ("publishes" in t && t.publishes) return;
+    // A task reopened only to open the pull request has already announced its own work.
+    if ("goals" in t && t.goals.some((g) => "proofKind" in g && g.proofKind === "pull_request" && g.state === "done")) return;
     const landingId = "landingId" in t ? t.landingId : undefined;
     const landing = landingId ? w.landings.find((l) => l.id === landingId && l.state === "ready") : undefined;
     if (landing) {

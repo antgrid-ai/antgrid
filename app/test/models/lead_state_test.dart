@@ -212,10 +212,9 @@ void main() {
           {
             'id': 'a1',
             'taskId': '1',
-            'kind': 'worker_prompt',
+            'kind': 'lead_request',
             'command': 'bun run --filter antgrid-relay migrate',
             'commandExact': true,
-            'hard': false,
             'createdAt': 10,
             'state': 'open',
           },
@@ -736,12 +735,21 @@ void main() {
     expect(LeadBacklogMetaModel.fromJson({'source': 'robot', 'changes': []}), isNull);
   });
 
+  test('a pull_request goal reads its proof kind', () {
+    final t = LeadTaskModel.fromJson(
+      leadTaskJson(
+        't1',
+        goals: [leadGoalJson('g1', proofKind: 'pull_request')],
+      ),
+    )!;
+    expect(t.goals.single.proofKind, LeadProofKind.pullRequest);
+  });
+
   test('the backlog meta of a draft reads where it came from and what it waits on', () {
     final t = LeadTaskModel.fromJson({
       ...leadDraftJson(),
       'afterTaskIds': ['t2', 't3'],
       'research': true,
-      'publishes': 'ln1',
       'wake': leadWakeJson(dueAt: 99, note: 'look again'),
       'backlog': {
         'source': 'agent',
@@ -767,7 +775,6 @@ void main() {
     })!;
     expect(t.afterTaskIds, ['t2', 't3']);
     expect(t.research, isTrue);
-    expect(t.publishes, 'ln1');
     expect(t.wake!.dueAt, 99);
     expect(t.wake!.note, 'look again');
     expect(t.landingId, 'ln1');
@@ -795,7 +802,6 @@ void main() {
         questionWithLead: {'id': 'ny1', 'since': 12},
         research: true,
         landingId: 'ln1',
-        publishes: 'ln2',
         wake: leadWakeJson(dueAt: 5, note: 'n'),
       ),
     )!;
@@ -818,7 +824,6 @@ void main() {
     expect(held.questionWithLead!.goalId, 'g4');
     expect(t.research, isTrue);
     expect(t.landingId, 'ln1');
-    expect(t.publishes, 'ln2');
     expect(t.wake!.dueAt, 5);
     final bare = LeadTaskModel.fromJson(leadTaskJson('t5'))!;
     expect(bare.afterTaskIds, isEmpty);
@@ -966,7 +971,8 @@ void main() {
         },
       ),
     )!.lead;
-    expect(run('ask')!.workerMode, LeadWorkerMode.ask);
+    expect(run('default')!.workerMode, LeadWorkerMode.standard);
+    expect(run('ask')!.workerMode, isNull);
     expect(run('auto')!.workerMode, LeadWorkerMode.auto);
     expect(run('full')!.workerMode, LeadWorkerMode.full);
     expect(run(null)!.workerMode, isNull);

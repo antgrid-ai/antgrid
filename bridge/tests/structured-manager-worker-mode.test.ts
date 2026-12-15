@@ -41,7 +41,7 @@ describe("applyWorkerMode", () => {
       driverFactory: () => fakeDriver(), sendMessage: () => {}, onAgentSession: () => {},
     });
     await mgr.startChat({ sessionId: "s1", tool: "codex" });
-    expect(() => mgr.applyWorkerMode("s1", "ask")).not.toThrow();
-    expect(() => mgr.applyWorkerMode("nope", "ask")).not.toThrow();
+    expect(() => mgr.applyWorkerMode("s1", "default")).not.toThrow();
+    expect(() => mgr.applyWorkerMode("nope", "default")).not.toThrow();
   });
 });

@@ -28,7 +28,7 @@ Future<void> _pump(
   addTearDown(tester.view.reset);
   final state = leadStateFixture();
   final a = LeadApprovalModel.fromJson(
-    Map<String, dynamic>.from(approval ?? leadApprovalJson()),
+    Map<String, dynamic>.from(approval ?? leadApprovalJson(kind: 'lead_request')),
   )!;
   final task = state.tasks.firstWhere((t) => t.id == a.taskId);
   await tester.pumpWidget(
@@ -71,10 +71,14 @@ void main() {
     expect((deny.center.dy - approve.center.dy).abs(), lessThan(4));
   });
 
-  testWidgets('Approve menu offers once and for this task when exact and not hard',
+  testWidgets('Approve menu offers once and for this task on an exact Lead request',
       (tester) async {
     final sent = <Map<String, Object?>>[];
-    await _pump(tester, sent: sent);
+    await _pump(
+      tester,
+      sent: sent,
+      approval: leadApprovalJson(kind: 'lead_request'),
+    );
     await tester.tap(find.text('Approve'));
     await tester.pump(const Duration(milliseconds: 400));
     expect(find.text('Approve once'), findsOneWidget);
@@ -84,14 +88,27 @@ void main() {
     expect(sent.single['decision'], 'approve_task');
   });
 
+  testWidgets('a worker prompt shows a single Approve once', (tester) async {
+    await _pump(tester, approval: leadApprovalJson(kind: 'worker_prompt'));
+    expect(find.text('Approve once'), findsOneWidget);
+    expect(find.text('Approve for this task'), findsNothing);
+    expect(find.text('Approve'), findsNothing);
+  });
+
   testWidgets('hard command shows a single Approve once', (tester) async {
-    await _pump(tester, approval: leadApprovalJson(hard: true));
+    await _pump(
+      tester,
+      approval: leadApprovalJson(kind: 'lead_request', hard: true),
+    );
     expect(find.text('Approve once'), findsOneWidget);
     expect(find.text('Approve'), findsNothing);
   });
 
   testWidgets('inexact command shows a single Approve once', (tester) async {
-    await _pump(tester, approval: leadApprovalJson(commandExact: false));
+    await _pump(
+      tester,
+      approval: leadApprovalJson(kind: 'lead_request', commandExact: false),
+    );
     expect(find.text('Approve once'), findsOneWidget);
     expect(find.text('Approve'), findsNothing);
   });

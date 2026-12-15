@@ -3,16 +3,12 @@
 // anything.
 
 import { randomUUID } from "node:crypto";
-import { logger } from "../../logger";
-import { lineKey } from "../../line-key";
 import { classifyDestructive } from "../../safety/destructive-floor";
 import {
-  COMMAND_MAX,
   LeadRefusal,
   type LeadApproval,
   type LeadNeedsYou,
   type LeadNeedsYouKind,
-  type LeadSafeguard,
   type LeadTask,
   type WorkerPermissionInfo,
 } from "../contracts";
@@ -20,7 +16,7 @@ import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { leadLineDigest } from "../outbound-gate";
 import type { LeadCtx } from "../service";
 import { LEAD_EVENT, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
-import { answerWorkerPrompt, approvalForPrompt, decideWorkerPrompt, hooksPathInsideCheckout, promptRunsGitHooks } from "../worker-approvals";
+import { answerWorkerPrompt, approvalForPrompt } from "../worker-approvals";
 import {
   assignSlots,
   cancelTask,
@@ -46,7 +42,6 @@ import { answerWorkerQuestion, takeQuestion } from "./questions";
 import { clearWorkerFailed, handToFresh, restartLead, restartWorker, retryCleanup, sendThroughGate } from "./workers";
 import { retryBlockedIntegration } from "./proof";
 
-const log = logger.child({ component: "lead" });
 const MAX_OPEN_LEAD_REQUESTS = 3;
 
 // ---------------------------------------------------------------------------
@@ -151,14 +146,19 @@ export async function answerApproval(
     throw new LeadRefusal("APPROVE_ONCE_ONLY", "This can only be approved once: it is not one exact command line, or it is destructive.");
   }
 
-  let option: { optionId: string; addApproved?: string } | undefined;
+  let option: { optionId: string } | undefined;
   if (before.kind === "worker_prompt") {
+    // Approving a worker's command for the whole task would be Antgrid vouching for commands it
+    // does not read; only the proof runner's commands (lead_request cards) carry that standing.
+    if (input.decision === "approve_task") {
+      throw new LeadRefusal("APPROVE_ONCE_ONLY", "An agent's request can only be allowed once or denied.");
+    }
     const options = ctx.promptOptions.get(before.id);
     if (!options || !before.permission) {
       await ctx.mutate((d) => withdrawOne(d, before.id, ctx.now()));
       throw new LeadRefusal("ALREADY_ANSWERED", "The agent no longer waits for this answer.", { state: "withdrawn" });
     }
-    option = answerWorkerPrompt(before, input.decision, options);
+    option = answerWorkerPrompt(input.decision, options);
   }
 
   const decided = await ctx.mutate((d) => {
@@ -174,8 +174,6 @@ export async function answerApproval(
       hist(task, at, "approval_answered", `${a.state.replace("_", " ")}: ${a.command}`.slice(0, 200));
       if (input.decision !== "deny" && a.kind === "lead_request") {
         task.approvedCommands.push({ command: a.command, approvalId: a.id, at, ...(input.decision === "approve_once" ? { once: true } : {}) });
-      } else if (input.decision === "approve_task" && a.kind === "worker_prompt") {
-        task.approvedCommands.push({ command: a.command, approvalId: a.id, at });
       }
     }
     return { taskTitle: task?.title ?? "", kind: a.kind, workerId: a.workerId, taskId: a.taskId, lineText: a.lineText, command: a.command };
@@ -221,81 +219,23 @@ function withdrawOne(d: Parameters<Parameters<LeadCtx["mutate"]>[0]>[0], id: str
 
 /** Synchronous by contract: the driver is waiting on the answer. Persisting is
  *  fire-and-forget because the in-memory decision never depends on the write. */
-export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: WorkerPermissionInfo): "auto_allowed" | "held" {
+export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: WorkerPermissionInfo): "held" {
   const state = ctx.read();
   const worker = state.workers.find((w) => w.sessionId === sessionId);
   const task = worker ? state.tasks.find((t) => t.id === worker.taskId) : undefined;
   if (!worker || !task || isFinished(task)) return "held";
 
-  const base = task.integration?.base ?? "";
-  const landing = task.publishes !== undefined ? state.landings.find((l) => l.id === task.publishes) : undefined;
-  const publish = landing?.publish
-    ? { branch: landing.branch, from: landing.from, remote: landing.publish.remote, tipSha: landing.publish.tipSha }
-    : undefined;
-  const decision = decideWorkerPrompt(
-    {
-      ...(req.command !== undefined ? { command: req.command } : {}),
-      ...(req.commandExact !== undefined ? { commandExact: req.commandExact } : {}),
-      ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
-      ...(req.commandShell !== undefined ? { commandShell: req.commandShell } : {}),
-      checkoutPath: worker.profile.checkoutPath,
-      ...(req.command !== undefined && promptRunsGitHooks(req.command, req.commandShell)
-        ? { hooksInCheckout: hooksPathInsideCheckout(worker.profile.checkoutPath) }
-        : {}),
-    },
-    task,
-    base,
-    publish,
-  );
-  const hasAllowOnce = req.options.some((o) => o.kind === "allow_once");
-  const persist = (fn: Parameters<LeadCtx["mutate"]>[0]) => {
-    void ctx.mutate(fn).catch((err) => ctx.deps.reportError(err, "lead:onWorkerPermissionRequest"));
-  };
-
-  if (decision.answer === "allow" && hasAllowOnce) {
-    const shown = (req.command ?? req.title).slice(0, COMMAND_MAX);
-    const partReasons = decision.parts?.map((p) => p.reason);
-    log.info(
-      { taskId: task.id, workerId: sessionId, reason: decision.reason, ...(partReasons ? { partReasons } : {}), ...lineKey(shown) },
-      "worker_prompt_auto",
-    );
-    const label = (r: string) => r.replaceAll("_", " ");
-    const described = partReasons
-      ? `chain: ${[...new Set(partReasons)].map(label).join(", ")}`
-      : label(decision.reason);
-    persist((d) => {
-      const t = d.tasks.find((x) => x.id === task.id);
-      if (!t) return;
-      const at = ctx.now();
-      hist(t, at, "approval_auto_answered", `Allowed: ${shown}`);
-      const sg: LeadSafeguard = {
-        id: randomUUID(), at, kind: "unallowed_prompt_held", routine: true, command: shown,
-        description: `Allowed (${described})`.slice(0, 200),
-      };
-      t.safeguards.push(sg);
-      if (t.safeguards.length > 50) t.safeguards.splice(0, t.safeguards.length - 50);
-      const consumed = decision.parts
-        ? decision.parts.filter((p) => p.reason === "approved_command").map((p) => p.command)
-        : decision.reason === "approved_command" ? [shown] : [];
-      if (consumed.length > 0) {
-        t.approvedCommands = t.approvedCommands.filter((a) => !(a.once === true && consumed.some((c) => commandsEqual(a.command, c))));
-      }
-    });
-    return "auto_allowed";
-  }
-
-  const approval = approvalForPrompt(task, worker.goalIds[0], sessionId, req, worker.profile.checkoutPath, ctx.now());
+  // The Lead is not woken: it sees open cards in its state block, and the user answers them.
+  const approval = approvalForPrompt(task, worker.goalIds[0], sessionId, req, ctx.now());
   ctx.promptOptions.set(approval.id, req.options);
-  persist((d) => {
-    const at = ctx.now();
-    openApproval(d, approval, at);
-    const t = d.tasks.find((x) => x.id === task.id);
-    if (t) hist(t, at, "approval_opened", `Agent asked to run: ${approval.command}`.slice(0, 200));
-  });
-  // Only a card with no single exact command needs the Lead's plain-language description.
-  if (approval.commandExact !== true) {
-    ctx.event("worker_prompt_held", { t: task.title, command: approval.command, approvalId: approval.id }, [task.id]);
-  }
+  void ctx
+    .mutate((d) => {
+      const at = ctx.now();
+      openApproval(d, approval, at);
+      const t = d.tasks.find((x) => x.id === task.id);
+      if (t) hist(t, at, "approval_opened", `Agent asked to run: ${approval.command}`.slice(0, 200));
+    })
+    .catch((err) => ctx.deps.reportError(err, "lead:onWorkerPermissionRequest"));
   return "held";
 }
 
@@ -545,8 +485,10 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
     if (!t || !g) throw new LeadRefusal("UNKNOWN_GOAL", "That goal is gone.");
     // A second tap must not finish the task, open a re-plan window or settle its branch twice.
     if (!openNeedsYou(d, (n) => n.id === ny.id)) throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: "resolved" });
-    // Only a pull request link finishes a publish; without one the branch would stay publishing for good.
-    if (t.publishes !== undefined) throw new LeadRefusal("PUBLISH_TASK", "This task only opens the pull request.");
+    // Only a pull request link finishes this goal; without one the branch would stay publishing for good.
+    if (g.proof.kind === "pull_request") {
+      throw new LeadRefusal("INVALID_ARGUMENT", "This goal is done when the pull request link is proven.");
+    }
     const at = ctx.now();
     g.state = "done";
     g.doneAt = at;

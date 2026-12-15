@@ -19,7 +19,7 @@ export const PERMISSION_MODES = [
 // The one mapping from a worker mode to its Claude permission mode, shared by
 // spawn, the driver and the registry so they cannot disagree.
 export const CLAUDE_WORKER_CHAT_MODES = {
-  ask: "acceptEdits",
+  default: "default",
   auto: "auto",
   full: "bypassPermissions",
 } as const satisfies Record<WorkerPermissionMode, string>;
@@ -29,5 +29,5 @@ export const CLAUDE_WORKER_CHAT_MODES = {
 export const WORKER_FULL_ACCESS_ROW = {
   id: "bypassPermissions",
   name: "Full access",
-  description: "Runs tools without asking; publishing still asks",
+  description: "Runs tools without asking",
 } as const;

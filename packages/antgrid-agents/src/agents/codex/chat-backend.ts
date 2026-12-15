@@ -24,7 +24,7 @@ import type { WorkerPermissionMode } from "../types";
 import { logger } from "../../host";
 const log = logger.child({ component: "codex-driver" });
 
-// Newer Codex builds may default to an automatic reviewer. The Lead and ask-mode workers pin "user" so the
+// Newer Codex builds may default to an automatic reviewer. The Lead and Default-mode workers pin "user" so the
 // bridge sees every prompt; an auto-mode worker asks Codex's own reviewer, and escalations that reviewer
 // cannot settle still reach the bridge.
 const APPROVALS_REVIEWER = "user" as const;
@@ -139,7 +139,7 @@ export class CodexDriver extends ChatSession {
   private readonly memoryGuidance?: () => Promise<string | undefined>;
   private readonly lead?: CodexDriverOpts["lead"];
   private readonly worker?: CodexDriverOpts["worker"];
-  private workerMode: WorkerPermissionMode = "ask";
+  private workerMode: WorkerPermissionMode = "default";
   private readonly platform: NodeJS.Platform;
   // Set when a config warning names a key that would leave the Lead's shell on,
   // before the thread exists to be torn down.
@@ -293,7 +293,7 @@ export class CodexDriver extends ChatSession {
 
   private workerThreadParams() {
     // Thread-level config is fixed at thread/start, so a full worker carries it too: a later live
-    // switch to ask or auto then runs under the same confinement settings as one that started there.
+    // switch to default or auto then runs under the same confinement settings as one that started there.
     const config = {
       // A user's `[windows] sandbox="elevated"` hangs every shell command under workspace-write.
       ...(this.platform === "win32" ? { "windows.sandbox": "unelevated" } : {}),

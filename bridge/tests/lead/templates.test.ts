@@ -15,7 +15,7 @@ import {
   renderLeadReport,
   renderLeadUser,
   renderProofOutput,
-  renderPublishPreamble,
+  renderPublishRequest,
   renderUserRelay,
   renderUserToldAgent,
   renderWorkerDecisions,
@@ -91,10 +91,10 @@ test("each renderer matches its specified text", () => {
   });
   expect(pre).toContain("Work only in this folder (/w/x) on branch lead/x.");
   expect(pre).toContain("merge development into this branch (git merge development)");
-  expect(pre).toContain("without asking: `bun test`, `git status`.");
+  expect(pre).toContain("by running the commands the user named: `bun test`, `git status`.");
   expect(pre).not.toContain("{");
   expect(renderWorkerPreamble({ checkoutPath: "/w", branch: "b", baseBranch: "d", allowedCommands: [] })).toContain(
-    "without asking: none.",
+    "by running the commands the user named: none.",
   );
   expect(WORKER_PREAMBLE).toContain("{checkoutPath}");
 });
@@ -172,10 +172,7 @@ test("every event renders without an unfilled brace", () => {
   expect(LEAD_EVENT.worker_exited({ t: "x", code: 1 })).toBe(
     'The agent on task "x" stopped unexpectedly (exit 1). Its work is kept. The user was asked.',
   );
-  const held = LEAD_EVENT.worker_prompt_held(args);
-  expect(held).toContain("describe_approval");
-  expect(held).toContain("120 characters");
-  for (const gone of ["approval_auto_answered", "user_answered_directly", "soft_warning_sent"]) expect(names).not.toContain(gone as LeadEventName);
+  for (const gone of ["worker_prompt_held", "approval_auto_answered", "user_answered_directly", "soft_warning_sent"]) expect(names).not.toContain(gone as LeadEventName);
   expect(LEAD_EVENT.message_rebound({ from: "A", t: "" })).toBe('The user moved their message from task "A" to a new task.');
 });
 
@@ -406,18 +403,24 @@ test("an answer prefix carries no control characters, line separators or half a 
   expect(LEAD_USER_PREFIX_RE.exec(out)?.[0]).toBe(head);
 });
 
-test("the publish preamble has no push ban and no unfilled braces", () => {
-  const out = renderPublishPreamble({ checkoutPath: "/w/x", branch: "feat/x", remote: "origin", from: "development" });
-  expect(out).not.toContain("Never push");
+test("the publish request names the branch, the remote, the base and every task on the branch", () => {
+  const out = renderPublishRequest({ branch: "feat/x", remote: "origin", from: "development", titles: ["Fix login", "Dark mode"] });
   expect(out).not.toMatch(/[{}]/);
   expect(out.split("\n")).toEqual([
-    "You are publishing finished work for the user, coordinated by a lead. Rules:",
-    "- You are in your own copy of this project at /w/x. Do not change any file.",
-    "- Send branch feat/x to origin with: git push origin feat/x",
+    'The user asked for a pull request for branch feat/x into development. It holds the work of "Fix login", "Dark mode".',
+    "- Send the branch with: git push origin feat/x",
     "- Then open one pull request with: gh pr create --base development --head feat/x --fill",
-    "- Run each command as its own call, exactly as written; a joined command waits for the user. Never force, never send any other branch, never move a branch, never run anything else or outside this folder.",
+    "- Change no file, never force the push and send no other branch.",
     "- When the pull request is open, end your turn with its full link. If a command fails, end your turn with its error.",
   ]);
+});
+
+test("a publish request with many tasks counts the ones it does not name", () => {
+  const titles = Array.from({ length: 15 }, (_, i) => `Task ${i}`);
+  const first = renderPublishRequest({ branch: "b", remote: "origin", from: "main", titles }).split("\n")[0]!;
+  expect(first).toContain('"Task 11"');
+  expect(first).not.toContain('"Task 12"');
+  expect(first).toContain("and 3 more.");
 });
 
 test("worker preamble, lead trailer and goal replacement keep their text", () => {
@@ -537,8 +540,9 @@ test("goal_added_by_user says whether the agent was told, and task_started wheth
   expect(LEAD_EVENT.task_started({ t: "Fix", goals: "1. a", base: "main" })).not.toContain("next instruction");
 });
 
-test("the worker preamble says why a command runs as its own call", () => {
-  expect(WORKER_PREAMBLE).toContain(
-    "Your shell already starts in this folder. Run each command as its own call, without cd, &&, ; or pipes: a joined command waits for the user if any part of it needs approval.",
-  );
+test("the worker preamble promises no command check and allows the one pull request push", () => {
+  expect(WORKER_PREAMBLE).toContain("Antgrid proves your work by running the commands the user named: {allowedCommandsOrNone}.");
+  expect(WORKER_PREAMBLE).toContain("If your tool asks the user to allow something, wait for the answer.");
+  expect(WORKER_PREAMBLE).toContain("Never push unless Antgrid asks you to open a pull request");
+  expect(WORKER_PREAMBLE).not.toContain("as its own call");
 });

@@ -56,8 +56,8 @@ enum LeadTaskState {
 
 /// How freely the Lead's workers may run commands.
 enum LeadWorkerMode {
-  ask('ask'),
   auto('auto'),
+  standard('default'),
   full('full');
 
   const LeadWorkerMode(this.wire);
@@ -104,6 +104,7 @@ enum LeadProofKind {
   commands('commands'),
   merge('merge'),
   report('report'),
+  pullRequest('pull_request'),
   unknown('unknown');
 
   const LeadProofKind(this.wire);
@@ -2212,7 +2213,6 @@ class LeadTaskDetailModel {
     this.backlog,
     this.research = false,
     this.wake,
-    this.publishes,
     this.hold,
     this.busy = false,
     this.doneSummary,
@@ -2254,8 +2254,6 @@ class LeadTaskDetailModel {
   final bool research;
   final LeadWakeModel? wake;
 
-  /// The landing this task opens a pull request for.
-  final String? publishes;
   final LeadHoldModel? hold;
 
   /// Whether the bridge holds an operation claim on the task. The claim's own
@@ -2347,7 +2345,6 @@ class LeadTaskDetailModel {
           : null,
       research: _bool(json['research']),
       wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
-      publishes: _str(json['publishes']),
       hold: hold is Map<String, dynamic> ? LeadHoldModel.fromJson(hold) : null,
       busy: json['busy'] is Map,
       doneSummary: _str(json['doneSummary']),
@@ -2398,7 +2395,6 @@ class LeadTaskModel {
     this.questionWithLead,
     this.research = false,
     this.landingId,
-    this.publishes,
     this.wake,
     this.needsYouIds = const [],
     this.safeguardCount = 0,
@@ -2446,7 +2442,6 @@ class LeadTaskModel {
   final LeadQuestionWithLead? questionWithLead;
   final bool research;
   final String? landingId;
-  final String? publishes;
   final LeadWakeModel? wake;
   final List<String> needsYouIds;
   final int safeguardCount;
@@ -2520,7 +2515,6 @@ class LeadTaskModel {
         afterTaskIds: draft.afterTaskIds,
         research: draft.research,
         landingId: draft.base?.landingId,
-        publishes: draft.publishes,
         wake: draft.wake,
         needsYouIds: needsYouIds,
         reportOnly:
@@ -2568,7 +2562,6 @@ class LeadTaskModel {
           : null,
       research: _bool(json['research']),
       landingId: _str(json['landingId']),
-      publishes: _str(json['publishes']),
       wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
       needsYouIds: needsYouIds,
       safeguardCount: _int(json['safeguardCount']) ?? 0,
@@ -2589,7 +2582,7 @@ class LeadApprovalModel {
     required this.kind,
     required this.command,
     required this.commandExact,
-    required this.hard,
+    this.hard = false,
     this.risk,
     this.question,
     this.touches,
@@ -2620,7 +2613,10 @@ class LeadApprovalModel {
   /// `app` or `auto`.
   final String? answeredBy;
 
-  bool get offersApproveForTask => commandExact && !hard;
+  /// Only a Lead request authorizes proof commands for the whole task; a
+  /// worker's own prompt is answered one request at a time.
+  bool get offersApproveForTask =>
+      kind == LeadApprovalKind.leadRequest && commandExact && !hard;
 
   static LeadApprovalModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
@@ -2628,7 +2624,6 @@ class LeadApprovalModel {
     final kind = json['kind'];
     final command = json['command'];
     final commandExact = json['commandExact'];
-    final hard = json['hard'];
     final createdAt = _int(json['createdAt']);
     final state = json['state'];
     if (id is! String ||
@@ -2636,7 +2631,6 @@ class LeadApprovalModel {
         kind is! String ||
         command is! String ||
         commandExact is! bool ||
-        hard is! bool ||
         createdAt == null ||
         state is! String) {
       return null;
@@ -2648,7 +2642,7 @@ class LeadApprovalModel {
       kind: LeadApprovalKind.fromWire(kind),
       command: command,
       commandExact: commandExact,
-      hard: hard,
+      hard: json['hard'] == true,
       risk: _str(json['risk']),
       question: _str(json['question']),
       touches: _str(json['touches']),

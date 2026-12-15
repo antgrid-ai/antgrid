@@ -187,11 +187,10 @@ const createInput = (extra: Record<string, unknown> = {}) => ({
   allowedCommands: [], ...extra,
 });
 
-test("create_task refuses a plan key and a publishes key, and takes the new fields", () => {
+test("create_task refuses a plan key, and takes the new fields", () => {
   const spec = toolInput("create_task");
   expect(spec.safeParse(createInput()).success).toBe(true);
   expect(spec.safeParse(createInput({ plan: [] })).success).toBe(false);
-  expect(spec.safeParse(createInput({ publishes: "l1" })).success).toBe(false);
   expect(spec.safeParse(createInput({ dependsOnTaskId: "t" })).success).toBe(false);
   expect(spec.safeParse(createInput({ afterTaskIds: ["t1"], decisionIds: ["d1"], research: true })).success).toBe(true);
   expect(spec.safeParse(createInput({ research: false })).success).toBe(false);
@@ -391,7 +390,7 @@ test("new store fields round-trip through the schemas", () => {
   const task = LeadTaskSchema.parse({
     id: "t1", title: "T", short: "T", slug: "t", areas: [], state: "queued", order: 0, createdAt: 1, firstMessageId: "m1",
     goals: [], allowedCommands: [], approvedCommands: [], stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
-    history: [], safeguards: [], research: true, wake: { dueAt: 10, note: "later", setAt: 1 }, publishes: "l1",
+    history: [], safeguards: [], research: true, wake: { dueAt: 10, note: "later", setAt: 1 },
     now: { text: "working", at: 1, by: "worker" }, base: { branch: "main", by: "default", at: 1, landingId: "l1", from: "main" },
     backlog: { source: "user", changes: [] },
   });

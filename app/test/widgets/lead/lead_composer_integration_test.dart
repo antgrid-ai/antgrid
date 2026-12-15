@@ -182,10 +182,10 @@ void main() {
       expect(find.text(kLeadWorkerModeAuto), findsOneWidget);
       await tester.tap(picker);
       await tester.pumpAndSettle();
-      await tester.tap(find.text(kLeadWorkerModeAsk));
+      await tester.tap(find.text(kLeadWorkerModeDefault));
       await tester.pumpAndSettle();
       expect(modeRequests(rig), [
-        {'kind': 'set_worker_mode', 'mode': 'ask'},
+        {'kind': 'set_worker_mode', 'mode': 'default'},
       ]);
       // The label follows the bridge's echo, not the tap.
       expect(find.text(kLeadWorkerModeAuto), findsOneWidget);

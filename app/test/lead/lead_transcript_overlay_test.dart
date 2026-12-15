@@ -802,29 +802,6 @@ void main() {
       expect(offers, {'t1': null, 't2': 'b1'});
     });
 
-    test('the hand-off lands at readyAt and the publish task gets no Done '
-        'row', () {
-      final publish = {
-        ..._task('t1', 1, state: 'done', finishedAt: leadAt(10, 5)),
-        'publishes': 'l1',
-      };
-      final out = LeadRowMerger().merge(
-        timedRows,
-        _full(
-          [publish],
-          landings: [
-            _landing('l1', readyAt: leadAt(10, 6)),
-            _landing('l2', state: 'open'),
-          ],
-        ),
-        raw: false,
-      );
-      expect(
-        _labels(out),
-        ['u1', 'a1', 'lead.task:t1', 'lead.hand_off:l1', 'u2', 'a2'],
-      );
-    });
-
     test('two user rows with the same Lead message id render once and the '
         'anchor still resolves', () {
       final again = MessageRowData(

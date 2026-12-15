@@ -63,9 +63,9 @@ test("a working task renders exactly", () => {
 });
 
 test("the worker mode renders as one compact project line, and only when known", () => {
-  const s = store({ tasks: [task("task-1")], lead: { workerMode: "ask" } });
+  const s = store({ tasks: [task("task-1")], lead: { workerMode: "default" } });
   const out = render(s, ["task-1"]);
-  expect(out).toContain(`${fenceOpen("STATE")}\nAgent mode: ask\n\nTask task-1 (task task-1)`);
+  expect(out).toContain(`${fenceOpen("STATE")}\nAgent mode: default\n\nTask task-1 (task task-1)`);
   expect(render(store({ tasks: [task("task-1")] }), ["task-1"])).not.toContain("Agent mode");
 });
 
@@ -260,12 +260,11 @@ describe("not merged", () => {
     expect(rendered(doneTask())).toContain("Task task-1 (task task-1) · done · not merged");
   });
 
-  test("a merged, report-only, research, publishing or closed task does not", () => {
+  test("a merged, report-only, research or closed task does not", () => {
     expect(rendered(doneTask({ integration: { base: "development", state: "merged" } }))).not.toContain("not merged");
     expect(rendered(doneTask({ goals: [goal("A", "done", { proof: { kind: "commands" } }), goal("M", "done", { proof: { kind: "merge" } })] }))).not.toContain("not merged");
     expect(rendered(doneTask({ goals: [goal("A", "done", { proof: { kind: "report" } })] }))).not.toContain("not merged");
     expect(rendered(doneTask({ research: true }))).not.toContain("not merged");
-    expect(rendered(doneTask({ publishes: "l1" }))).not.toContain("not merged");
     expect(rendered(doneTask({ closedAt: 5 }))).not.toContain("not merged");
     expect(rendered(task("task-1", { state: "working", integration: { base: "development", state: "pending" } }))).not.toContain("not merged");
   });

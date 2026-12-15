@@ -95,9 +95,9 @@ const MERGE_LINE =
 const WORKER_PREAMBLE_LINES = [
   "You are working on one part of a task for the user, coordinated by a lead. Rules:",
   "- Work only in this folder ({checkoutPath}) on branch {branch}. It is your own copy of the project.",
-  "- Commit your work on this branch with clear messages. Never push, never rebase, never amend, never rewrite history, never delete branches, never run commands outside this folder.",
+  "- Commit your work on this branch with clear messages. Never push unless Antgrid asks you to open a pull request, never rebase, never amend, never rewrite history, never delete branches, never run commands outside this folder.",
   MERGE_LINE,
-  "- The user allowed these commands without asking: {allowedCommandsOrNone}. Anything else may need the user's approval; wait for it. Your shell already starts in this folder. Run each command as its own call, without cd, &&, ; or pipes: a joined command waits for the user if any part of it needs approval.",
+  "- Antgrid proves your work by running the commands the user named: {allowedCommandsOrNone}. Run them yourself before you report a goal finished. Your shell already starts in this folder. If your tool asks the user to allow something, wait for the answer.",
   "- Your end-of-turn summary is how your results reach the lead. Do not message other sessions about this task.",
   "- End every turn with a short summary: what changed, what you ran and its result, what is left. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
 ];
@@ -173,17 +173,23 @@ export function renderGoalReplaced(oldQuote: string, newQuote: string): string {
   return `The user changed a goal. It was: "${oneLine(oldQuote, 300)}". It is now: "${oneLine(newQuote, 300)}". Work to the new goal; drop work that only served the old one.`;
 }
 
-export function renderPublishPreamble(a: { checkoutPath: string; branch: string; remote: string; from: string }): string {
-  const checkoutPath = oneLine(a.checkoutPath, 1024);
+/** The most task titles a publish request names; the rest are counted, so the line stays inside the delivery cap. */
+const PUBLISH_TITLES_MAX = 12;
+
+/** Sent to the agent that finished last on a branch when the user taps Create PR.
+ *  The titles are the tasks whose work is on the branch, so the pull request can say what it holds. */
+export function renderPublishRequest(a: { branch: string; remote: string; from: string; titles: readonly string[] }): string {
   const branch = oneLine(a.branch, 200);
   const remote = oneLine(a.remote, 200);
   const from = oneLine(a.from, 200);
+  const shown = a.titles.slice(0, PUBLISH_TITLES_MAX).map((x) => `"${name(x)}"`);
+  const more = a.titles.length - shown.length;
+  const holds = shown.length === 0 ? "" : ` It holds the work of ${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
   return [
-    "You are publishing finished work for the user, coordinated by a lead. Rules:",
-    `- You are in your own copy of this project at ${checkoutPath}. Do not change any file.`,
-    `- Send branch ${branch} to ${remote} with: git push ${remote} ${branch}`,
+    `The user asked for a pull request for branch ${branch} into ${from}.${holds}`,
+    `- Send the branch with: git push ${remote} ${branch}`,
     `- Then open one pull request with: gh pr create --base ${from} --head ${branch} --fill`,
-    "- Run each command as its own call, exactly as written; a joined command waits for the user. Never force, never send any other branch, never move a branch, never run anything else or outside this folder.",
+    "- Change no file, never force the push and send no other branch.",
     "- When the pull request is open, end your turn with its full link. If a command fails, end your turn with its error.",
   ].join("\n");
 }
@@ -424,7 +430,6 @@ export type LeadEventName =
   | "task_queued"
   | "slot_freed"
   | "approval_answered"
-  | "worker_prompt_held"
   | "hard_line_held"
   | "stall_1"
   | "stall_2"
@@ -480,6 +485,7 @@ export type LeadEventName =
   | "branch_cut"
   | "landing_ready"
   | "pr_requested"
+  | "pr_needs_agent"
   | "pr_opened"
   | "wake_due"
   | "nothing_running"
@@ -530,8 +536,6 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   task_queued: (a) => `Task "${t(a)}" is queued: ${oneLine(a.reason, 200)}.`,
   slot_freed: (a) => `Task "${t(a)}" may start now.`,
   approval_answered: (a) => `The user ${oneLine(a.decision, 40)} "${cmd(a)}" for task "${t(a)}".`,
-  worker_prompt_held: (a) =>
-    `An agent on task "${t(a)}" asked for "${cmd(a)}", which is not one exact command. Antgrid is asking the user (approval ${oneLine(a.approvalId, 64)}). Call describe_approval with one plain sentence of at most 120 characters saying what it would do. Do not write to the user about it.`,
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   stall_1: (a) =>
@@ -633,7 +637,9 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   landing_ready: (a) =>
     `Every task landing on "${oneLine(a.branch, 200)}" is done. The user can open a pull request from the hand-off card; do not start one yourself.`,
   pr_requested: (a) =>
-    `The user pressed Create PR for "${oneLine(a.branch, 200)}". Antgrid made task "${t(a)}" for it. Start one agent on that task now.`,
+    `The user pressed Create PR for "${oneLine(a.branch, 200)}". Antgrid reopened task "${t(a)}" with the goal of opening it and asked that task's agent to push the branch and open the pull request. When the agent reports the link, quote it in mark_goal_done on that goal.`,
+  pr_needs_agent: (a) =>
+    `The user pressed Create PR for "${oneLine(a.branch, 200)}". Antgrid reopened task "${t(a)}" with the goal of opening it, but the task has no agent. Start one agent on that task now; Antgrid adds the publish request to its first message. When it reports the link, quote it in mark_goal_done on that goal.`,
   pr_opened: (a) =>
     `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}. Tell the user in one sentence.`,
   wake_due: (a) =>
@@ -747,8 +753,8 @@ export interface LeadStateView {
   projectDecisions: { text: string; when: string }[];
   projectDecisionsMore: number;
   projectBacklog?: { running: number; upNext: number; suggestions: number; keepGoing: boolean };
-  /** How the user lets agents run shell commands; it decides whether a held prompt is likely. */
-  workerMode?: "ask" | "auto" | "full";
+  /** How freely agents run: auto and full leave the agent's own judgment in charge, default has the agent ask the user. */
+  workerMode?: "auto" | "default" | "full";
   tasks: LeadStateTaskView[];
   omitted: number;
 }

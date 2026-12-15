@@ -298,7 +298,7 @@ describe("codex lead", () => {
 });
 
 describe("codex worker and ordinary sessions", () => {
-  const workerDriver = (over: Record<string, (params: any) => unknown>, mode: "ask" | "auto" | "full" = "ask") => {
+  const workerDriver = (over: Record<string, (params: any) => unknown>, mode: "default" | "auto" | "full" = "default") => {
     const fake = fakeEndpoint(over);
     const sent: any[] = [];
     const driver = new CodexDriver({
@@ -308,7 +308,7 @@ describe("codex worker and ordinary sessions", () => {
     return { driver, sent };
   };
 
-  it("an ask worker whose echo is not the confined profile refuses start", async () => {
+  it("a default-mode worker whose echo is not the confined profile refuses start", async () => {
     const hooks = { ...WORKER_ECHO, sandbox: { ...WORKER_ECHO.sandbox, writableRoots: [join(COMMON, "hooks")] } };
     const common = { ...WORKER_ECHO, sandbox: { ...WORKER_ECHO.sandbox, writableRoots: [COMMON] } };
     const config = { ...WORKER_ECHO, sandbox: { ...WORKER_ECHO.sandbox, writableRoots: [join(COMMON, "config")] } };
@@ -328,10 +328,10 @@ describe("codex worker and ordinary sessions", () => {
 
   it("each worker mode accepts only its own echo", async () => {
     const FULL_ECHO = { thread: { id: "th" }, model: "gpt", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } };
-    const cases: Array<{ mode: "ask" | "auto" | "full"; echo: any; ok: boolean }> = [
-      { mode: "ask", echo: WORKER_ECHO, ok: true },
-      { mode: "ask", echo: { ...WORKER_ECHO, approvalsReviewer: "auto_review" }, ok: false },
-      { mode: "ask", echo: FULL_ECHO, ok: false },
+    const cases: Array<{ mode: "default" | "auto" | "full"; echo: any; ok: boolean }> = [
+      { mode: "default", echo: WORKER_ECHO, ok: true },
+      { mode: "default", echo: { ...WORKER_ECHO, approvalsReviewer: "auto_review" }, ok: false },
+      { mode: "default", echo: FULL_ECHO, ok: false },
       { mode: "auto", echo: { ...WORKER_ECHO, approvalsReviewer: "auto_review" }, ok: true },
       { mode: "auto", echo: WORKER_ECHO, ok: true },
       { mode: "auto", echo: { ...WORKER_ECHO, approvalPolicy: "never" }, ok: false },
@@ -351,7 +351,7 @@ describe("codex worker and ordinary sessions", () => {
     const fake = fakeEndpoint({ "thread/start": () => WORKER_ECHO, "thread/resume": () => ({ ...WORKER_ECHO, thread: { id: "th-r", turns: [] } }) });
     const driver = new CodexDriver({
       sessionId: "s", endpoint: fake.endpoint, sendMessage: () => {}, cwd: "/p",
-      worker: { writableRoots: ["/c/objects"], gitCommonDir: COMMON, mode: "ask" }, platform: "win32",
+      worker: { writableRoots: ["/c/objects"], gitCommonDir: COMMON, mode: "default" }, platform: "win32",
     });
     const expected = {
       sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "user",
@@ -363,7 +363,7 @@ describe("codex worker and ordinary sessions", () => {
     const fake2 = fakeEndpoint({ "thread/resume": () => ({ ...WORKER_ECHO, thread: { id: "th-r", turns: [] } }) });
     const resumed = new CodexDriver({
       sessionId: "s", endpoint: fake2.endpoint, sendMessage: () => {}, cwd: "/p",
-      worker: { writableRoots: ["/c/objects"], gitCommonDir: COMMON, mode: "ask" }, platform: "win32",
+      worker: { writableRoots: ["/c/objects"], gitCommonDir: COMMON, mode: "default" }, platform: "win32",
     });
     await resumed.start("th-r");
     expect(fake2.calls.find((c) => c.method === "thread/resume")!.params).toMatchObject(expected);
@@ -382,7 +382,7 @@ describe("codex worker and ordinary sessions", () => {
       worker: { writableRoots: ["/c/objects"], gitCommonDir: COMMON, mode: "full" }, platform: "win32",
     });
     await driver.start();
-    driver.setWorkerMode("ask");
+    driver.setWorkerMode("default");
     const params = fake.calls.find((c) => c.method === "thread/start")!.params;
     expect(params.sandbox).toBe("danger-full-access");
     expect(params.config).toEqual({ "windows.sandbox": "unelevated", "sandbox_workspace_write.writable_roots": ["/c/objects"] });
@@ -392,7 +392,7 @@ describe("codex worker and ordinary sessions", () => {
     const ROOT = "/c/objects";
     const confined = { type: "workspaceWrite", writableRoots: [ROOT], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
     const expected = {
-      ask: { thread: { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "user" },
+      default: { thread: { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "user" },
         turn: { approvalPolicy: "on-request", approvalsReviewer: "user", sandboxPolicy: confined } },
       auto: { thread: { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: "auto_review" },
         turn: { approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandboxPolicy: confined } },
@@ -400,11 +400,11 @@ describe("codex worker and ordinary sessions", () => {
         turn: { approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: { type: "dangerFullAccess" } } },
     } as const;
     const echoes = {
-      ask: WORKER_ECHO,
+      default: WORKER_ECHO,
       auto: { ...WORKER_ECHO, approvalsReviewer: "auto_review" },
       full: { thread: { id: "th" }, model: "gpt", approvalPolicy: "never", sandbox: { type: "dangerFullAccess" } },
     } as const;
-    for (const mode of ["ask", "auto", "full"] as const) {
+    for (const mode of ["default", "auto", "full"] as const) {
       for (const method of ["thread/start", "thread/resume"] as const) {
         const fake = fakeEndpoint({ [method]: () => ({ ...echoes[mode], thread: { id: "th-r", turns: [] } }) });
         const driver = new CodexDriver({
@@ -424,7 +424,7 @@ describe("codex worker and ordinary sessions", () => {
     const fake = fakeEndpoint({ "thread/start": () => WORKER_ECHO });
     const driver = new CodexDriver({
       sessionId: "s", endpoint: fake.endpoint, sendMessage: () => {}, cwd: "/p",
-      worker: { writableRoots: [ROOT], gitCommonDir: COMMON, mode: "ask" }, platform: "linux",
+      worker: { writableRoots: [ROOT], gitCommonDir: COMMON, mode: "default" }, platform: "linux",
     });
     await driver.start();
     driver.setWorkerMode("full");

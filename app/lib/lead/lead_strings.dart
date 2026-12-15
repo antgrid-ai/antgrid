@@ -76,7 +76,6 @@ String leadErrorText(String? code) => switch (code) {
     'That branch was changed outside Antgrid. Check it before opening a pull request.',
   'LANDING_NOT_READY' => 'Work is still landing on that branch.',
   'LANDING_PUBLISHED' => 'That branch already has a pull request.',
-  'PUBLISH_TASK' => 'This task only opens the pull request.',
   _ => kLeadRequestRefused,
 };
 
@@ -400,6 +399,8 @@ const String kLeadProofCaption = 'what each goal needs to count as done';
 const String kLeadLedgerOpen = 'Open ▸';
 const String kLeadNeedsReport =
     "needs the agent's findings, quoted from its output";
+const String kLeadNeedsPullRequest =
+    "needs the pull request's link, quoted from the agent's report";
 const String kLeadSafeguardsHeading = 'Safeguards';
 const String kLeadSafeguardsCaption = 'only the ones that changed something';
 const String kLeadSafeguardSaved = 'A copy was saved first.';
@@ -885,24 +886,24 @@ const String kLeadWaking = 'Waking the lead…';
 // ---- Worker permission mode ------------------------------------------------
 
 const String kLeadWorkerModeField = 'Workers';
-const String kLeadWorkerModeAsk = 'Ask';
 const String kLeadWorkerModeAuto = 'Auto';
-const String kLeadWorkerModeFull = 'Full access';
-const String kLeadWorkerModeAskHelp = 'Agents ask before each command';
+const String kLeadWorkerModeDefault = 'Default';
+const String kLeadWorkerModeFull = 'Full (YOLO)';
 const String kLeadWorkerModeAutoHelp =
-    'Claude asks before publishing; Codex reviews its own requests';
-const String kLeadWorkerModeFullHelp =
-    'Claude asks before publishing; Codex never asks';
+    'The agent decides what needs asking: Claude\'s auto mode, Codex\'s own reviewer';
+const String kLeadWorkerModeDefaultHelp =
+    'The agent\'s normal behaviour: Claude asks before edits and commands, Codex before leaving its sandbox. Each request appears here for you to answer';
+const String kLeadWorkerModeFullHelp = 'The agent never asks';
 
 String leadWorkerModeLabel(LeadWorkerMode m) => switch (m) {
-  LeadWorkerMode.ask => kLeadWorkerModeAsk,
   LeadWorkerMode.auto => kLeadWorkerModeAuto,
+  LeadWorkerMode.standard => kLeadWorkerModeDefault,
   LeadWorkerMode.full => kLeadWorkerModeFull,
 };
 
 String leadWorkerModeHelp(LeadWorkerMode m) => switch (m) {
-  LeadWorkerMode.ask => kLeadWorkerModeAskHelp,
   LeadWorkerMode.auto => kLeadWorkerModeAutoHelp,
+  LeadWorkerMode.standard => kLeadWorkerModeDefaultHelp,
   LeadWorkerMode.full => kLeadWorkerModeFullHelp,
 };
 

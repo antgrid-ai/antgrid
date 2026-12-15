@@ -1,24 +1,27 @@
 // New branches the Lead's tasks land on, and the pull request a finished one
 // can open. A landing is the bridge's own record of a branch it cut: it is
 // proposed with the first task, cut when that task starts, ready when every
-// member has finished, and published only on the owner's Create PR tap.
+// member has finished, and published only on the owner's Create PR tap, which
+// reopens the member that finished last to push the branch and open the request.
 
 import { randomUUID } from "node:crypto";
 import { resolvePushTarget } from "../../git-branches";
 import {
   LEAD_MAX_LANDINGS,
   LeadRefusal,
-  shortTitle,
+  NOW_TEXT_MAX,
   TITLE_MAX,
+  type LeadGoal,
   type LeadLanding,
   type LeadStoreState,
   type LeadTask,
 } from "../contracts";
-import { taskSlug } from "../branch-names";
 import { isAncestor, revParse } from "../git-integrate";
 import type { LeadCtx } from "../service";
-import { hist, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
+import { renderPublishRequest } from "../templates";
+import { hist, notBusy, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
 import { recordTapForUser } from "./user-text";
+import { restartWorker, sendThroughGate } from "./workers";
 
 const SAFE_NAME = /^[A-Za-z0-9_.][A-Za-z0-9_.\/-]*$/;
 const ABSENT = "0";
@@ -31,9 +34,9 @@ function findLanding(state: Pick<LeadStoreState, "landings">, id: string): LeadL
   return l;
 }
 
-/** Tasks that land on this branch; the pull request task is not one of them. */
+/** Tasks that land on this branch. */
 export function landingMembers(d: Pick<LeadStoreState, "tasks">, id: string): LeadTask[] {
-  return d.tasks.filter((t) => t.base?.landingId === id && t.publishes === undefined);
+  return d.tasks.filter((t) => t.base?.landingId === id);
 }
 
 /** Runs inside the caller's mutate. A name already owned by a proposed, open or
@@ -223,49 +226,101 @@ export function finishPublish(d: LeadStoreState, id: string, prUrl: string, now:
   }
 }
 
-/** The task the pull request tap creates. It is not a slot's worth of work: it
- *  exists so one agent can push and open the request under the usual gates. */
-function createPublishTask(d: LeadStoreState, l: LeadLanding, messageId: string, text: string, at: number): LeadTask {
-  const title = `Open pull request for ${l.branch}`.slice(0, TITLE_MAX);
-  const task: LeadTask = {
+/** Gives a branch back to the Create PR tap after what was opening its pull request ended. */
+export function failPublish(d: LeadStoreState, id: string, at: number): void {
+  const l = d.landings.find((x) => x.id === id);
+  if (!l?.publish || l.state !== "publishing") return;
+  l.publish.failedAt = at;
+  l.state = "ready";
+}
+
+/** The open pull request goal and its branch while the user's tap is being carried out. */
+export function publishingGoal(
+  d: Pick<LeadStoreState, "landings">,
+  task: Pick<LeadTask, "goals">,
+): { goal: LeadGoal; landing: LeadLanding } | undefined {
+  for (const goal of task.goals) {
+    if (goal.proof.kind !== "pull_request" || goal.state === "done" || goal.state === "dropped") continue;
+    const landingId = goal.proof.landingId;
+    const landing = d.landings.find((l) => l.id === landingId);
+    if (landing?.state === "publishing" && landing.publish) return { goal, landing };
+  }
+  return undefined;
+}
+
+/** What an agent is asked to do for the tap: the branch, where it goes, and every task whose work is on it. */
+export function publishRequestFor(d: LeadStoreState, landing: LeadLanding): string {
+  const titles = landingMembers(d, landing.id)
+    .filter((t) => t.state !== "cancelled" && t.state !== "draft")
+    .map((t) => t.title);
+  return renderPublishRequest({ branch: landing.branch, remote: landing.publish!.remote, from: landing.from, titles });
+}
+
+/** The member that finished last, because its agent knows the branch best. A
+ *  closed task has had its copies cleaned up and takes no new goal, so it cannot be picked. */
+function lastFinished(d: LeadStoreState, id: string): LeadTask {
+  const done = landingMembers(d, id)
+    .filter((t) => t.state === "done" && t.closedAt === undefined && !t.research)
+    .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
+  const task = done[0];
+  if (!task) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "No finished task on this branch is open to take the pull request, because each is closed or cancelled. Ask the Lead to start a task for it.");
+  }
+  notBusy(task);
+  return task;
+}
+
+/** Reopens a finished task to carry the tap, the way a done task is reopened to merge. */
+function reopenForPullRequest(d: LeadStoreState, task: LeadTask, l: LeadLanding, messageId: string, text: string, at: number): LeadGoal {
+  const title = `The pull request for ${l.branch} is open`.slice(0, TITLE_MAX);
+  const goal: LeadGoal = {
     id: randomUUID(),
     title,
-    short: shortTitle(title),
-    slug: taskSlug(undefined, title),
-    areas: [],
-    state: "working",
-    order: d.tasks.reduce((m, t) => Math.max(m, t.order), -1) + 1,
-    createdAt: at,
-    startedAt: at,
-    firstMessageId: messageId,
-    goals: [
-      {
-        id: randomUUID(),
-        title: `The pull request for ${l.branch} is open`.slice(0, TITLE_MAX),
-        ref: "G1",
-        quote: text.slice(0, 500),
-        sourceMessageId: messageId,
-        addedAt: at,
-        addedAfterStart: false,
-        dependsOn: [],
-        proof: { kind: "report" },
-        state: "open",
-        evidence: [],
-      },
-    ],
-    allowedCommands: [],
-    approvedCommands: [],
-    afterTaskIds: [],
-    publishes: l.id,
-    base: { branch: l.branch, by: "user", at },
-    stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
-    history: [],
-    safeguards: [],
+    ref: `G${task.goals.length + 1}`,
+    quote: text.slice(0, 500),
+    sourceMessageId: messageId,
+    addedAt: at,
+    addedAfterStart: true,
+    dependsOn: [],
+    proof: { kind: "pull_request", landingId: l.id },
+    state: "open",
+    evidence: [],
   };
-  hist(task, at, "task_created", "Pull request requested.");
-  hist(task, at, "task_started", "Task started.");
-  d.tasks.push(task);
-  return task;
+  task.goals.push(goal);
+  task.state = "working";
+  delete task.finishedAt;
+  delete task.doneWithoutProof;
+  delete task.doneSummary;
+  task.now = { text: `Opening the pull request for ${l.branch}`.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
+  hist(task, at, "task_reopened", `Reopened to open a pull request for ${l.branch}.`);
+  hist(task, at, "goal_added", `Goal added: ${goal.title}`, goal.id);
+  return goal;
+}
+
+/** Tells the task's newest agent, restarting it first if it stopped. Whatever
+ *  goes wrong, the Lead is told so it can start an agent whose first message carries the request. */
+async function askAgentToPublish(ctx: LeadCtx, taskId: string, goalId: string, text: string): Promise<boolean> {
+  const state = ctx.read();
+  const worker = state.workers
+    .filter((w) => w.taskId === taskId && !w.gone)
+    .sort((a, b) => b.startedAt - a.startedAt)[0];
+  if (!worker) return false;
+  try {
+    if (!ctx.deps.sessions.isRunning(worker.sessionId)) await restartWorker(ctx, "lead", { workerId: worker.sessionId });
+    const outcome = await sendThroughGate(ctx, taskId, worker.sessionId, text);
+    if (outcome.status === "refused") return false;
+  } catch {
+    return false;
+  }
+  await ctx.mutate((d) => {
+    const row = d.workers.find((w) => w.sessionId === worker.sessionId);
+    const task = d.tasks.find((t) => t.id === taskId);
+    const goal = task?.goals.find((g) => g.id === goalId);
+    if (!row || !goal || goal.state !== "open") return;
+    if (!row.goalIds.includes(goalId)) row.goalIds.push(goalId);
+    goal.state = "active";
+  });
+  return true;
 }
 
 export async function createPr(ctx: LeadCtx, actor: Actor, input: { landingId: string }): Promise<Result> {
@@ -296,7 +351,7 @@ export async function createPr(ctx: LeadCtx, actor: Actor, input: { landingId: s
       requireLeadOpen(d);
       if (l.state === "published") throw new LeadRefusal("LANDING_PUBLISHED", `${l.branch} already has a pull request.`);
       if (l.state === "publishing" && l.publish) {
-        return { result: { taskId: l.publish.taskId, state: "publishing", branch: l.branch }, title: undefined };
+        return { result: { taskId: l.publish.taskId, state: "publishing", branch: l.branch }, fresh: false as const };
       }
       if (l.state !== "ready") {
         throw new LeadRefusal("LANDING_NOT_READY", `${l.branch} is not finished yet. Every task on it must be done first.`);
@@ -304,21 +359,26 @@ export async function createPr(ctx: LeadCtx, actor: Actor, input: { landingId: s
       if (l.cutSha !== seen.cutSha) {
         throw new LeadRefusal("LANDING_MOVED", `${l.branch} changed since it was cut. Check it before opening a pull request.`);
       }
+      const task = lastFinished(d, l.id);
       const at = ctx.now();
       const text = `Create a pull request for ${l.branch} into ${l.from}.`;
-      const messageId = recordTapForUser(actor, d, at, text, null);
-      const task = createPublishTask(d, l, messageId, text, at);
-      const m = d.userMessages.find((x) => x.id === messageId);
-      if (m) {
-        m.taskId = task.id;
-        m.binding = "explicit";
-      }
+      const messageId = recordTapForUser(actor, d, at, text, task.id);
+      const goal = reopenForPullRequest(d, task, l, messageId, text, at);
+      ctx.idleTold.delete(task.id);
       l.publish = { taskId: task.id, messageId, remote: target.remote, tipSha: tip, requestedAt: at };
       l.state = "publishing";
-      return { result: { taskId: task.id, state: "publishing", branch: l.branch }, title: task.title };
+      return {
+        result: { taskId: task.id, state: "publishing", branch: l.branch },
+        fresh: true as const,
+        title: task.title,
+        goalId: goal.id,
+        request: publishRequestFor(d, l),
+      };
     },
     { durable: true },
   );
-  if (out.title !== undefined) ctx.event("pr_requested", { t: out.title, branch: seen.branch }, [out.result.taskId]);
+  if (!out.fresh) return out.result;
+  const told = await askAgentToPublish(ctx, out.result.taskId, out.goalId, out.request);
+  ctx.event(told ? "pr_requested" : "pr_needs_agent", { t: out.title, branch: seen.branch }, [out.result.taskId]);
   return out.result;
 }

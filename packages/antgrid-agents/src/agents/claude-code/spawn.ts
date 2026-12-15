@@ -4,7 +4,6 @@ import { spawn } from "node:child_process";
 import { stripInheritedCertOverrides } from "../../host";
 import { stripParentClaudeSession } from "./parent-session";
 import type { ApprovalPolicy, DriverLeadProfile, WorkerPermissionMode } from "../types";
-import { isPublishShaped, isPublishShapedToolName } from "../../structured/publish-shape";
 import { CLAUDE_WORKER_CHAT_MODES } from "./permission-modes";
 import { LEAD_MCP_SERVER, LEAD_READ_TOOLS } from "../lead-profile";
 import { LEAD_MCP_ENV_VARS } from "../codex/mcp";
@@ -61,7 +60,7 @@ export interface SpawnClaudeOpts {
   extraEnv?: Record<string, string>;
   approvalPolicy?: ApprovalPolicy;
   allowedTools?: string[];
-  /** A lead-made worker: its permission mode follows the Lead and its publish-shaped calls are forced to canUseTool. */
+  /** A lead-made worker: its permission mode follows the Lead. */
   worker?: { mode: WorkerPermissionMode };
   /** Read-only Lead profile. When set, every other permission input on this object is ignored. */
   lead?: DriverLeadProfile;
@@ -129,34 +128,6 @@ export function createPersistentPromptStream(initial?: SDKUserMessage): {
 // The bridge's own state (host token, run ids) lives here; the Lead never needs it.
 const LEAD_READ_DENY = ["Read(~/.antgrid/**)", "Read(~/.antgrid-dev/**)"] as const;
 
-const ASK_HOOK_OUTPUT = {
-  hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "ask" as const },
-};
-
-// Only these CLI modes may leave a call to the mode itself. Anything else, including a mode this
-// code does not know, asks, so an unavailable or failed mode switch fails toward the bridge.
-const narrowMode = (mode: unknown): boolean => mode === "auto" || mode === "bypassPermissions";
-
-// Settings `permissions.allow` rules and the mode's own classifier skip canUseTool, so an ask is the
-// only route by which a worker's publish reaches the bridge. In acceptEdits, default and plan every
-// shell call asks, which is Ask mode. PowerShell sits beside Bash on Windows and has its own allow rules.
-const WORKER_ASK_HOOKS = [
-  {
-    matcher: "^(Bash|PowerShell)$",
-    hooks: [async (input: any) => {
-      const command = input?.tool_input?.command;
-      return narrowMode(input?.permission_mode) && typeof command === "string" && !isPublishShaped(command)
-        ? {}
-        : ASK_HOOK_OUTPUT;
-    }],
-  },
-  {
-    matcher: "^mcp__",
-    // Every mode: an allow rule in settings skips canUseTool in acceptEdits too, so the mode never covers a remote-writing MCP tool.
-    hooks: [async (input: any) => isPublishShapedToolName(String(input?.tool_name ?? "")) ? ASK_HOOK_OUTPUT : {}],
-  },
-];
-
 function leadOptions(lead: DriverLeadProfile) {
   return {
     tools: [...LEAD_READ_TOOLS],
@@ -197,8 +168,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
         ? {
           permissionMode: CLAUDE_WORKER_CHAT_MODES[opts.worker.mode],
           // A later switch to full needs the flag at launch: the CLI refuses setPermissionMode("bypassPermissions") without it.
-          allowDangerouslySkipPermissions: true,
-          hooks: { PreToolUse: WORKER_ASK_HOOKS },
+          allowDangerouslySkipPermissions: true,
         }
         : {}),
       // Owning the spawn is the only way to drop the SDK's forced default mode

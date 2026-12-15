@@ -836,7 +836,7 @@ export class ClaudeDriver extends ChatSession {
   protected applySelection(pick: ConfigPick, prev: SelectionSnapshot): void {
     // Second wall behind the bridge's refusal: the Lead's mode and ultracode never change.
     if (this.lead && pick.key === "mode") { this.selMode = prev.mode; return; }
-    if (this.worker && pick.key === "mode" && !workerModeIds(this.workerMode ?? "ask").has(pick.id)) { this.selMode = prev.mode; return; }
+    if (this.worker && pick.key === "mode" && !workerModeIds(this.workerMode ?? "default").has(pick.id)) { this.selMode = prev.mode; return; }
     if (this.lead && pick.key === "effort" && pick.id === "ultracode") {
       this.selEffort = prev.effort; this.effortExplicit = prev.effortExplicit; return;
     }

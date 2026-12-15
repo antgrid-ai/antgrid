@@ -150,6 +150,8 @@ class _ProofSection extends ConsumerWidget {
         return b == null ? kLeadBaseRequired : leadNeedsMerge(b);
       case LeadProofKind.report:
         return kLeadNeedsReport;
+      case LeadProofKind.pullRequest:
+        return kLeadNeedsPullRequest;
       case LeadProofKind.unknown:
         return null;
     }

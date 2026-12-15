@@ -24,17 +24,24 @@ test("the user sets any mode, a phone included, and it is stored", async () => {
   await openLeadRow(rig);
   await rig.svc.request({ kind: "set_worker_mode", mode: "full" } as never, REMOTE);
   expect(rig.svc.state().lead!.workerMode).toBe("full");
-  await rig.svc.request({ kind: "set_worker_mode", mode: "ask" } as never, LOCAL);
-  expect(rig.svc.wire().lead!.workerMode).toBe("ask");
+  await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);
+  expect(rig.svc.wire().lead!.workerMode).toBe("default");
+});
+
+test("ask is no longer a mode", async () => {
+  rig = makeRig();
+  await openLeadRow(rig);
+  await expect(rig.svc.request({ kind: "set_worker_mode", mode: "ask" } as never, LOCAL)).rejects.toBeDefined();
+  expect(rig.svc.state().lead!.workerMode).toBe("auto");
 });
 
 test("the mode is kept when the Lead is closed and opened again", async () => {
   rig = makeRig();
   await openLeadRow(rig);
-  await rig.svc.request({ kind: "set_worker_mode", mode: "ask" } as never, LOCAL);
+  await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);
   await rig.svc.request({ kind: "close" } as never, LOCAL);
   await rig.svc.request({ kind: "open", tool: "claude-code", concurrency: 2 } as never, LOCAL);
-  expect(rig.svc.state().lead!.workerMode).toBe("ask");
+  expect(rig.svc.state().lead!.workerMode).toBe("default");
 });
 
 test("it is the user's alone: the Lead's own actor is refused and no tool carries it", async () => {
@@ -60,44 +67,43 @@ test("the stored default is auto", () => {
   expect(lead.parse({ sessionId: "s", tool: "claude-code", concurrency: 1, status: "running", openedAt: 1 }).workerMode).toBe("auto");
 });
 
-const MODES = { ask: "acceptEdits", auto: "auto", full: "bypassPermissions" } as const;
+const MODES = { auto: "auto", default: "default", full: "bypassPermissions" } as const;
 
 describe("workerModeFor", () => {
   const state = (over: Record<string, unknown> = {}) =>
-    ({ lead: { workerMode: "full" }, tasks: [{ id: "t1" }, { id: "t2", publishes: "l1" }], ...over }) as never;
+    ({ lead: { workerMode: "full" }, tasks: [{ id: "t1" }], ...over }) as never;
 
-  test("follows the Lead's setting for an ordinary task", () => {
+  test("follows the Lead's setting for any task", () => {
     expect(workerModeFor(state(), { taskId: "t1" })).toBe("full");
     expect(workerModeFor(state({ lead: { workerMode: "auto" } }), { taskId: "t1" })).toBe("auto");
+    expect(workerModeFor(state({ lead: { workerMode: "default" } }), { taskId: "t1" })).toBe("default");
   });
 
-  test("a publishing task, a missing task and a missing Lead always ask", () => {
-    expect(workerModeFor(state(), { taskId: "t2" })).toBe("ask");
-    expect(workerModeFor(state(), { taskId: "nope" })).toBe("ask");
-    expect(workerModeFor(state({ lead: undefined }), { taskId: "t1" })).toBe("ask");
+  test("a missing task and a missing Lead read as the vendor's default, which asks", () => {
+    expect(workerModeFor(state(), { taskId: "nope" })).toBe("default");
+    expect(workerModeFor(state({ lead: undefined }), { taskId: "t1" })).toBe("default");
   });
 });
 
-test("a worker's launch profile carries the computed mode, a publishing task's stays ask", async () => {
+test("a worker's launch profile carries the computed mode", async () => {
   rig = makeRig();
-  const { workerId, taskId } = await working(rig);
+  const { workerId } = await working(rig);
   expect(rig.svc.workerProfile(workerId)!.mode).toBe("auto");
   await rig.svc.request({ kind: "set_worker_mode", mode: "full" } as never, LOCAL);
   expect(rig.svc.workerProfile(workerId)!.mode).toBe("full");
-  await ctxOf().mutate((d) => { d.tasks.find((t) => t.id === taskId)!.publishes = "land1"; });
-  expect(rig.svc.workerProfile(workerId)!.mode).toBe("ask");
+  await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);
+  expect(rig.svc.workerProfile(workerId)!.mode).toBe("default");
   expect(LeadStoreStateSchema.shape.workers.element.shape.profile.shape).not.toHaveProperty("mode");
 });
 
 test("a change reaches every running worker with the mode computed for it now", async () => {
   const applied: [string, string][] = [];
   rig = makeRig({ applyWorkerMode: (id, mode) => applied.push([id, mode]) });
-  const { workerId, taskId } = await working(rig);
+  const { workerId } = await working(rig);
   await rig.svc.request({ kind: "set_worker_mode", mode: "full" } as never, LOCAL);
   expect(applied).toEqual([[workerId, "full"]]);
-  await ctxOf().mutate((d) => { d.tasks.find((t) => t.id === taskId)!.publishes = "land1"; });
-  await rig.svc.request({ kind: "set_worker_mode", mode: "auto" } as never, LOCAL);
-  expect(applied).toEqual([[workerId, "full"], [workerId, "ask"]]);
+  await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);
+  expect(applied).toEqual([[workerId, "full"], [workerId, "default"]]);
 });
 
 test("overlapping changes leave the running worker in the stored mode", async () => {
@@ -105,9 +111,9 @@ test("overlapping changes leave the running worker in the stored mode", async ()
   rig = makeRig({ applyWorkerMode: (id, mode) => applied.push([id, mode]) });
   const { workerId } = await working(rig);
   // The starting mode is auto: a diff against the mode read before the lock
-  // would skip the second request and strand the worker in ask.
+  // would skip the second request and strand the worker in default.
   await Promise.all([
-    rig.svc.request({ kind: "set_worker_mode", mode: "ask" } as never, LOCAL),
+    rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL),
     rig.svc.request({ kind: "set_worker_mode", mode: "auto" } as never, LOCAL),
   ]);
   expect(rig.svc.state().lead!.workerMode).toBe("auto");
@@ -128,15 +134,18 @@ test("the set-config guard accepts the vendor mode of the worker's current mode 
   const verdict = (value: string) =>
     leadVerbRefusal(row, "agent:set-config", { key: "mode", value }, { local: true }, rig.svc.guardContext())?.code ?? null;
   expect(verdict("auto")).toBeNull();
-  expect(verdict("acceptEdits")).toBe("LEAD_WORKER_GATED");
+  expect(verdict("default")).toBe("LEAD_WORKER_GATED");
+  await rig.svc.request({ kind: "set_worker_mode", mode: "default" } as never, LOCAL);
+  expect(verdict("default")).toBeNull();
+  expect(verdict("auto")).toBe("LEAD_WORKER_GATED");
   await rig.svc.request({ kind: "set_worker_mode", mode: "full" } as never, LOCAL);
   expect(verdict("bypassPermissions")).toBeNull();
   expect(verdict("auto")).toBe("LEAD_WORKER_GATED");
 });
 
 test("the state view tells the Lead the mode", async () => {
-  const s = { lead: { workerMode: "ask" }, tasks: [{ id: "t1", title: "T", state: "working", goals: [], afterTaskIds: [] }], decisions: [], userMessages: [], needsYou: [], workers: [], backlog: { keepGoing: false } } as never;
-  expect(leadStateView(s, ["t1"], Date.now())!.workerMode).toBe("ask");
+  const s = { lead: { workerMode: "default" }, tasks: [{ id: "t1", title: "T", state: "working", goals: [], afterTaskIds: [] }], decisions: [], userMessages: [], needsYou: [], workers: [], backlog: { keepGoing: false } } as never;
+  expect(leadStateView(s, ["t1"], Date.now())!.workerMode).toBe("default");
 });
 
 test("get_state carries the mode", async () => {

@@ -291,8 +291,6 @@ class LeadRowMerger {
     final done = <({int at, LeadTaskModel task})>[];
     for (final task in state.tasks) {
       if (task.state != LeadTaskState.done) continue;
-      // The hand-off row tells a publish task's ending.
-      if (task.publishes != null) continue;
       final at = task.finishedAt ?? task.lastActivityAt;
       if (at == null) continue;
       done.add((at: at, task: task));

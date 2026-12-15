@@ -179,11 +179,11 @@ export interface DriverLeadProfile {
 }
 
 /** ask: the bridge holds every command the user has not allowed. auto: the vendor's own checker decides most commands. full: commands run without asking. Publishing always reaches the bridge. */
-export type WorkerPermissionMode = "ask" | "auto" | "full";
+export type WorkerPermissionMode = "auto" | "default" | "full";
 
 /** Launch facts of a lead-made worker. Each driver renders only what its vendor needs. */
 export interface DriverWorkerProfile {
-  /** How freely the worker runs commands. Absent means "ask", the strictest, so a profile that omits it fails safe. */
+  /** How freely the worker runs commands. Absent means "default", the strictest, so a profile that omits it fails safe. */
   mode?: WorkerPermissionMode;
   allowedCommands: string[];
   routineGitBase: string;

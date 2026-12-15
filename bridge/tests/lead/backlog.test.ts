@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { confirmPlan, keepGoingPicks, namesItem, onTaskFinishedForBacklog, renderOkText } from "../../src/lead/commands/backlog";
 import { LeadStoreStateSchema, REPLAN_WAIT_MS, authorizes, taskBaseBranch, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { draftDigest } from "../../src/lead/draft-digest";
-import { decideWorkerPrompt } from "../../src/lead/worker-approvals";
 import { LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
 
 let rig: Rig;
@@ -143,10 +142,8 @@ describe("propose and confirm", () => {
     expect(state().backlog.plans.find((p) => p.id === planId)).toMatchObject({ status: "confirmed", taskIds: [a.id, b.id] });
     expect(state().backlog.imports.map((x) => x.path)).toEqual([FILE]);
 
-    const facts = (command: string) => ({ command, commandExact: true, checkoutPath: rig.repo, hooksInCheckout: false });
-    expect(decideWorkerPrompt(facts("bun test"), a, "development").answer).toBe("allow");
-    expect(decideWorkerPrompt(facts("bun test"), b, "development").answer).toBe("ask");
-    expect(decideWorkerPrompt(facts("bun run lint"), b, "development").answer).toBe("allow");
+    expect(a.allowedCommands.map((c) => c.command)).toEqual(["bun test"]);
+    expect(b.allowedCommands.map((c) => c.command)).toEqual(["bun run lint"]);
   });
 
   test("a confirm made by the Lead is refused", async () => {

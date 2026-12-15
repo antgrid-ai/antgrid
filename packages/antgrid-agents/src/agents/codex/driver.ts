@@ -88,7 +88,7 @@ export function createDriver(
     memoryGuidance: () => guidance ?? Promise.resolve(undefined),
     lead: ctx.lead ? { instructions: ctx.lead.instructions, onReadOnlyViolation: ctx.lead.onReadOnlyViolation } : undefined,
     worker: ctx.worker
-      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), gitCommonDir: ctx.worker.gitRoots.common, mode: ctx.worker.mode ?? "ask" }
+      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), gitCommonDir: ctx.worker.gitRoots.common, mode: ctx.worker.mode ?? "default" }
       : undefined,
   });
   // Tie the spawned process lifetime to the driver's dispose. dispose

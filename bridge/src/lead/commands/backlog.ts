@@ -1365,7 +1365,6 @@ export async function keepGoingPicks(ctx: LeadCtx): Promise<KeepGoingPick[]> {
 
 /** Runs inside the finishing task's write. The Lead gets a short window to re-plan before keep going moves on. */
 export function onTaskFinishedForBacklog(d: LeadStoreState, task: LeadTask, at: number): boolean {
-  if (task.publishes !== undefined) return false;
   if (!openBacklogItems(d).some((t) => t.backlog?.confirmed !== undefined)) return false;
   d.backlog.replanPending = { taskId: task.id, since: at };
   return true;

@@ -35,12 +35,12 @@ import { ring } from "../store";
 import { taskAuthorization } from "../task-authorization";
 import {
   renderLeadReport,
-  renderPublishPreamble,
   renderUserToldAgent,
   renderWorkerDecisions,
   renderWorkerPreamble,
 } from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
+import { publishingGoal, publishRequestFor } from "./landings";
 import { refreshFreshness } from "./proof";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { syncWorkerDecisions } from "./decisions";
@@ -258,14 +258,12 @@ export async function startWorker(
   if (live.filter((w) => w.taskId === task.id).length >= MAX_WORKERS_PER_TASK || live.length >= MAX_WORKERS_PER_LEAD) {
     throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
-  const landing = task.publishes !== undefined ? state.landings.find((l) => l.id === task.publishes) : undefined;
-  if (task.publishes !== undefined) {
-    if (live.some((w) => w.taskId === task.id)) throw new LeadRefusal("WORKER_LIMIT", "This task takes one agent.");
-    if (!landing || landing.state !== "publishing" || !landing.publish) throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
-  }
+  // A task the user's Create PR tap reopened has an agent started for it carry the tap in its first message.
+  const publishing = publishingGoal(state, task);
+  const instruction = publishing ? `${input.instruction}\n\n${publishRequestFor(state, publishing.landing)}` : input.instruction;
   // A report-only task with no base reads the project's HEAD commit; research
   // never integrates, so a branch the user named for it is only where it reads.
-  const base = landing ? landing.branch : (taskBaseBranch(task) ?? "");
+  const base = taskBaseBranch(task) ?? "";
 
   const branch = await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name);
   const attemptId = randomUUID();
@@ -346,17 +344,13 @@ export async function startWorker(
       }).catch(() => undefined);
       throw err;
     }
-    const preamble = landing
-      ? renderPublishPreamble({ checkoutPath: record.path, branch: landing.branch, remote: landing.publish!.remote, from: landing.from })
-      : renderWorkerPreamble({
-          checkoutPath: record.path,
-          branch,
-          baseBranch: base,
-          allowedCommands: task.allowedCommands.map((a) => a.command),
-        });
-    const first = landing
-      ? { text: `${preamble}\n\n${input.instruction}`, ids: [] as string[], omitted: 0 }
-      : firstMessage(ctx, task.id, preamble, input.instruction);
+    const preamble = renderWorkerPreamble({
+      checkoutPath: record.path,
+      branch,
+      baseBranch: base,
+      allowedCommands: task.allowedCommands.map((a) => a.command),
+    });
+    const first = firstMessage(ctx, task.id, preamble, instruction);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status === "refused") throw gateRefusal(outcome, { workerId: entry.id });
     await noteDecisionsSent(ctx, entry.id, first.ids);

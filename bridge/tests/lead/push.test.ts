@@ -270,10 +270,10 @@ describe("lead push planner", () => {
     expect(r.sent).toHaveLength(4);
   });
 
-  test("a task done onto a ready landing says so, and the publish task says nothing", async () => {
+  test("a task done onto a ready landing says so, and the task reopened for its pull request says nothing", async () => {
     const r = rig();
     r.task("T1", "Dark mode", { landingId: "L1" });
-    r.task("T2", "Open the pull request", { publishes: "L1" });
+    r.task("T2", "Open the pull request", { goals: [{ id: "g1", title: "Open it", ref: "G1", state: "done", proofKind: "pull_request", fresh: true }] });
     r.wire.landings.push({ id: "L1", branch: "feature/dark-mode", state: "ready" });
     r.planner.seed();
     r.wire.tasks[0]!.state = "done";

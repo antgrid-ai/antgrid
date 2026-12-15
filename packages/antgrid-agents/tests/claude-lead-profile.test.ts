@@ -205,10 +205,8 @@ test("lead never offers or applies ultracode", async () => {
   await h.driver.dispose();
 });
 
-const ASK = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask" } };
-
 test("a worker spawn maps each mode to its Claude permission mode and keeps the dangerous-skip flag for workers only", () => {
-  const table = [["ask", "acceptEdits"], ["auto", "auto"], ["full", "bypassPermissions"]] as const;
+  const table = [["default", "default"], ["auto", "auto"], ["full", "bypassPermissions"]] as const;
   for (const [mode, expected] of table) {
     const { options } = captureSpawn({ worker: { mode }, approvalPolicy: "default", extraArgs: { "plugin-dir": "p" } });
     expect(options.permissionMode).toBe(expected);
@@ -218,42 +216,11 @@ test("a worker spawn maps each mode to its Claude permission mode and keeps the 
   }
   const ordinary = captureSpawn({ approvalPolicy: "default" }).options;
   expect(ordinary.hooks).toBeUndefined();
+  expect(captureSpawn({ worker: { mode: "auto" } }).options.hooks).toBeUndefined();
   expect(ordinary.allowDangerouslySkipPermissions).toBeUndefined();
 });
 
-test("the worker hook asks every shell call unless the CLI is in auto or bypassPermissions, and publishing always asks", async () => {
-  const { options } = captureSpawn({ worker: { mode: "auto" } });
-  const [shell, mcp] = options.hooks.PreToolUse;
-  const re = new RegExp(shell.matcher);
-  for (const tool of ["Bash", "PowerShell"]) expect(re.test(tool)).toBe(true);
-  for (const tool of ["Read", "BashOutput", "Edit"]) expect(re.test(tool)).toBe(false);
-  const call = (permission_mode: string | undefined, command: unknown) =>
-    shell.hooks[0]({ tool_name: "Bash", permission_mode, tool_input: { command } });
-  for (const mode of ["acceptEdits", "default", "plan", undefined, "dontAsk", "someFutureMode"]) {
-    expect(await call(mode, "git status")).toEqual(ASK);
-  }
-  for (const mode of ["auto", "bypassPermissions"]) {
-    expect(await call(mode, "bun run check")).toEqual({});
-    expect(await call(mode, "git status")).toEqual({});
-    for (const published of ["git push origin x", "gh pr create --fill", "npm publish", "git status && git push", "git push; echo ok"]) {
-      expect(await call(mode, published)).toEqual(ASK);
-    }
-    expect(await call(mode, undefined)).toEqual(ASK);
-  }
-  const mcpCall = (permission_mode: string, tool_name: string) => mcp.hooks[0]({ tool_name, permission_mode });
-  expect(new RegExp(mcp.matcher).test("mcp__github__create_pull_request")).toBe(true);
-  expect(await mcpCall("auto", "mcp__github__create_pull_request")).toEqual(ASK);
-  expect(await mcpCall("bypassPermissions", "mcp__x__publish_package")).toEqual(ASK);
-  expect(await mcpCall("auto", "mcp__antgrid-memory__memory_search")).toEqual({});
-  // Settings allow rules skip canUseTool in every mode, acceptEdits included, so no mode exempts a publish.
-  for (const mode of ["acceptEdits", "default", "plan", "auto", "bypassPermissions"]) {
-    expect(await mcpCall(mode, "mcp__github__create_pull_request")).toEqual(ASK);
-    expect(await mcpCall(mode, "mcp__github__create_or_update_file")).toEqual(ASK);
-    expect(await mcpCall(mode, "mcp__antgrid-memory__memory_search")).toEqual({});
-  }
-});
-
-function workerHarness(mode: "ask" | "auto" | "full") {
+function workerHarness(mode: "default" | "auto" | "full") {
   const sent: any[] = [];
   const fake = makeFake();
   const driver = new ClaudeDriver({
@@ -268,11 +235,11 @@ const modeIds = (sent: any[]) => sent.filter((m) => m.type === "agent:capabiliti
 
 test("a worker is offered only the modes its worker mode allows", async () => {
   const expected = {
-    ask: ["default", "acceptEdits", "plan"],
+    default: ["default", "plan"],
     auto: ["default", "auto", "plan"],
     full: ["default", "plan", "bypassPermissions"],
   } as const;
-  for (const mode of ["ask", "auto", "full"] as const) {
+  for (const mode of ["default", "auto", "full"] as const) {
     const { sent, fake, driver } = workerHarness(mode);
     await driver.start();
     fake.emit(init({ tools: ["Bash"], mcp_servers: [], permissionMode: "acceptEdits" }));
@@ -283,8 +250,8 @@ test("a worker is offered only the modes its worker mode allows", async () => {
   }
 });
 
-test("an ask-mode worker is refused auto and bypassPermissions but may pick plan", async () => {
-  const { fake, driver } = workerHarness("ask");
+test("a default-mode worker is refused auto and bypassPermissions but may pick plan", async () => {
+  const { fake, driver } = workerHarness("default");
   await driver.start();
   fake.emit(init({ tools: ["Bash"], mcp_servers: [], permissionMode: "acceptEdits" }));
   await tick();
@@ -299,7 +266,7 @@ test("an ask-mode worker is refused auto and bypassPermissions but may pick plan
 });
 
 test("setWorkerMode switches the live query, re-offers modes, and then guards against the old mode", async () => {
-  const { sent, fake, driver } = workerHarness("ask");
+  const { sent, fake, driver } = workerHarness("default");
   await driver.start();
   fake.emit(init({ tools: ["Bash"], mcp_servers: [], permissionMode: "acceptEdits" }));
   await tick();
@@ -321,7 +288,7 @@ test("setWorkerMode switches the live query, re-offers modes, and then guards ag
 });
 
 test("a refused live mode switch restores the worker mode, reports false, and lets the same mode re-apply", async () => {
-  const { sent, fake, driver } = workerHarness("ask");
+  const { sent, fake, driver } = workerHarness("default");
   let refuse = true;
   const real = fake.q.setPermissionMode;
   fake.q.setPermissionMode = async (m: any) => { if (refuse) throw new Error("refused"); return real(m); };
@@ -339,7 +306,7 @@ test("a refused live mode switch restores the worker mode, reports false, and le
 });
 
 test("a rejected live mode switch rolls the selection back", async () => {
-  const { sent, fake, driver } = workerHarness("ask");
+  const { sent, fake, driver } = workerHarness("default");
   fake.q.setPermissionMode = async () => { throw new Error("refused"); };
   await driver.start();
   fake.emit(init({ tools: ["Bash"], mcp_servers: [], permissionMode: "acceptEdits" }));

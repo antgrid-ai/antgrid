@@ -119,7 +119,6 @@ export const LEAD_ERRORS = {
   LANDING_MOVED: 409,
   LANDING_PUBLISHED: 409,
   NO_REMOTE: 409,
-  PUBLISH_TASK: 409,
   PR_LINK_MISSING: 400,
   NOT_PUSHED: 409,
   // agent chat reads
@@ -281,6 +280,8 @@ export const ProofSpecSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("commands"), commands: z.array(Cmd).min(1).max(5) }),
   z.object({ kind: z.literal("merge") }),
   z.object({ kind: z.literal("report") }),
+  /** The bridge's own goal for the Create PR tap; the Lead cannot add one, it only proves it with the link from the agent's report. */
+  z.object({ kind: z.literal("pull_request"), landingId: Id }),
 ]);
 export type ProofSpec = z.infer<typeof ProofSpecSchema>;
 
@@ -603,7 +604,7 @@ export const HistoryEventSchema = z.object({
     "goal_added", "goal_dropped", "goal_done", "goal_reopened", "proof_stale",
     "course_changed", "message_bound", "message_rebound",
     "worker_started", "worker_stopped", "worker_exited", "worker_restarted", "worker_replaced",
-    "approval_opened", "approval_answered", "approval_auto_answered",
+    "approval_opened", "approval_answered",
     "stall", "stuck", "runaway_held", "runaway_released",
     "user_stepped_in", "user_returned",
     "integrated", "integrate_refused", "integrate_interrupted", "final_check", "final_check_blocked",
@@ -772,8 +773,6 @@ export const LeadTaskSchema = z.object({
   /** Reading and reporting only: report goals, no commands, never integrated. */
   research: z.literal(true).optional(),
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX), setAt: Ms }).optional(),
-  /** The landing this task opens a pull request for; only the landings module sets it. */
-  publishes: Id.optional(),
   base: LeadTaskBaseSchema.optional(),
   stall: StallCounterSchema,
   hold: z.object({ kind: z.enum(["runaway", "stuck", "lead_stopped"]), since: Ms }).optional(),
@@ -802,10 +801,10 @@ export function taskBaseBranch(task: Pick<LeadTask, "integration" | "base">): st
 
 /** A task that finished without its work reaching the base: nothing in the
  *  store says it merged, and it has somewhere to merge, work to merge and an
- *  owner (not closed, not a pull-request task). The one fact the Done card's
+ *  owner (not closed). The one fact the Done card's
  *  merge button and the Lead's state block both hang on. */
 export function isUnmergedDone(
-  task: Pick<LeadTask, "state" | "closedAt" | "research" | "publishes" | "goals" | "integration" | "base">,
+  task: Pick<LeadTask, "state" | "closedAt" | "research" | "goals" | "integration" | "base">,
   landings: ReadonlyArray<Pick<LeadLanding, "id" | "state">>,
 ): boolean {
   // A branch that already has a pull request cannot be merged this way, so a
@@ -816,7 +815,6 @@ export function isUnmergedDone(
     task.state === "done" &&
     task.closedAt === undefined &&
     task.research === undefined &&
-    task.publishes === undefined &&
     !isReportOnly(task) &&
     taskBaseBranch(task) !== undefined &&
     task.integration?.state !== "merged" &&
@@ -1018,8 +1016,8 @@ export function emptyLeadBacklog(): LeadBacklogState {
 // Store root
 // ---------------------------------------------------------------------------
 
-/** How much a worker may do without asking the user: ask = every command, auto = the agent's own judgment, full = no prompts. */
-export const LEAD_WORKER_MODES = ["ask", "auto", "full"] as const;
+/** How much a worker may do without asking the user: auto = the agent's own judgment, default = the vendor's own default (it asks before edits and commands), full = no prompts. */
+export const LEAD_WORKER_MODES = ["auto", "default", "full"] as const;
 export const LeadWorkerModeSchema = z.enum(LEAD_WORKER_MODES);
 export type LeadWorkerMode = z.infer<typeof LeadWorkerModeSchema>;
 
@@ -1552,7 +1550,7 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done when its proof is fresh and passing, or when a report goal's citation is found in a worker's report. The merge goal is never marked by the Lead.",
+      "Marks a goal done when its proof is fresh and passing, or when a report goal's citation is found in a worker's report. The goal that opens a pull request takes the pull request's https link in the citation, and the branch must be on the remote. The merge goal is never marked by the Lead.",
     input: S({ goalId: Id, summary: Str(1, 60), citation: Str(1, 2000).optional() }),
   },
   {
@@ -1574,7 +1572,7 @@ export const LEAD_TOOL_SPECS = [
     name: "request_approval",
     area: "approvals",
     description:
-      "Asks the user to approve one exact command for a task. The user sees the command verbatim; the question is only context.",
+      "Asks the user to approve one exact command for a task's proofs, which Antgrid runs itself. The user sees the command verbatim; the question is only context.",
     input: S({
       taskId: Id,
       goalId: Id.optional(),
@@ -1642,7 +1640,7 @@ export const LeadTaskWire = z.object({
         title: z.string().min(1).max(TITLE_MAX),
         ref: z.string().min(1).max(GOAL_REF_MAX),
         state: GoalStateSchema,
-        proofKind: z.enum(["commands", "merge", "report"]),
+        proofKind: z.enum(["commands", "merge", "report", "pull_request"]),
         fresh: z.boolean(),
         replacedBy: Id.optional(),
         replaces: Id.optional(),
@@ -1666,7 +1664,6 @@ export const LeadTaskWire = z.object({
   questionWithLead: z.object({ id: Id, since: Ms, workerId: Id.optional(), goalId: Id.optional() }).nullable().optional(),
   research: z.literal(true).optional(),
   landingId: Id.optional(),
-  publishes: Id.optional(),
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX) }).optional(),
   needsYouIds: z.array(Id).max(MAX_NEEDS_YOU_KEPT),
   safeguardCount: z.number().int().nonnegative(),

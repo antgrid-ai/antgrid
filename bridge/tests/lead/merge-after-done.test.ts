@@ -108,7 +108,7 @@ describe("add_goal merge goal on a done task", () => {
     expect(code(await mergeGoal(t))).toBe("INVALID_ARGUMENT");
   });
 
-  test("refuses research, publish, no base, a deleted base, no commits ahead, a published landing and a busy task", async () => {
+  test("refuses research, no base, a deleted base, no commits ahead, a published landing and a busy task", async () => {
     const t = await doneUnmerged();
     const set = (fn: (task: any, d: any) => void) => ctxOf().mutate((d) => fn(d.tasks[0], d));
     const expectRefusal = async (expected: string, setup: (task: any, d: any) => void, undo: (task: any, d: any) => void) => {
@@ -117,7 +117,6 @@ describe("add_goal merge goal on a done task", () => {
       await set(undo);
     };
     await expectRefusal("RESEARCH_TASK", (x) => (x.research = true), (x) => delete x.research);
-    await expectRefusal("PUBLISH_TASK", (x) => (x.publishes = "l1"), (x) => delete x.publishes);
     await expectRefusal("TASK_BUSY", (x) => (x.busy = { op: "close_task", attemptId: "a", since: 1 }), (x) => delete x.busy);
     const base = t.task().integration;
     await expectRefusal("BASE_REQUIRED", (x) => { delete x.integration; delete x.base; }, (x) => (x.integration = base));
@@ -188,14 +187,12 @@ describe("merge_done_task", () => {
     expect(events()).toContain("merge development in");
   });
 
-  test("is refused for tasks that are not done, closed, research or publishing", async () => {
+  test("is refused for tasks that are not done, closed or research", async () => {
     const t = await doneUnmerged();
     const call = (id = t.taskId) => rig.svc.request({ kind: "merge_done_task", taskId: id } as never, LOCAL).then(() => "ok", (e: { code: string }) => e.code);
     await ctxOf().mutate((d) => (d.tasks[0].research = true));
     expect(await call()).toBe("RESEARCH_TASK");
-    await ctxOf().mutate((d) => { delete d.tasks[0].research; d.tasks[0].publishes = "l1"; });
-    expect(await call()).toBe("PUBLISH_TASK");
-    await ctxOf().mutate((d) => { delete d.tasks[0].publishes; d.tasks[0].closedAt = 9; });
+    await ctxOf().mutate((d) => { delete d.tasks[0].research; d.tasks[0].closedAt = 9; });
     expect(await call()).toBe("UNKNOWN_TASK");
     await ctxOf().mutate((d) => { delete d.tasks[0].closedAt; d.tasks[0].state = "working"; });
     expect(await call()).toBe("TASK_NOT_FINISHED");

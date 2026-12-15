@@ -21,7 +21,6 @@ import {
   hist,
   isFinished,
   messageById,
-  notPublishTask,
   requireLeadOpen,
   requireUser,
   type Actor,
@@ -168,7 +167,6 @@ export async function triageMessage(
     const m = messageById(d, i.userMessageId);
     if (!isOwnerChat(m)) throw new LeadRefusal("INVALID_ARGUMENT", "Only a message the user typed in the chat can be read this way.");
     const tasks = taskIds.map((id) => findTask(d, id));
-    for (const t of tasks) notPublishTask(t);
     if (needsTask) {
       for (const t of tasks) {
         if (isFinished(t)) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");

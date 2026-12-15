@@ -48,8 +48,8 @@ test("an ordinary session is unchanged", async () => {
   expect(c.allowedTools).toEqual(["Bash(git commit:*)", "Bash", "mcp__antgrid-memory__memory_search"]);
 });
 
-test("a worker spawn carries its mode, and a profile without one is ask", async () => {
-  expect((await run({ worker }, aug)).worker).toEqual({ mode: "ask" });
+test("a worker spawn carries its mode, and a profile without one is default", async () => {
+  expect((await run({ worker }, aug)).worker).toEqual({ mode: "default" });
   expect((await run({ worker: { ...worker, mode: "full" } }, aug)).worker).toEqual({ mode: "full" });
   expect((await run({}, aug)).worker).toBeUndefined();
 });

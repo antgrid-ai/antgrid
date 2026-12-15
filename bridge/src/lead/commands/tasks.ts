@@ -56,7 +56,7 @@ import {
   syncWorkerDecisions,
 } from "./decisions";
 import { resolveLeadQuestionsFor } from "./ask-user";
-import { cutLanding, dropEmptyProposedLanding, finishPublish, landingMembers, proposeLanding, settleLanding } from "./landings";
+import { cutLanding, dropEmptyProposedLanding, failPublish, finishPublish, landingMembers, proposeLanding, settleLanding } from "./landings";
 import { checkGoal, integrateForUser, refreshFreshness } from "./proof";
 import { withdrawStoppedWorkerQuestions } from "./questions";
 import { sendToTaskWorker, sendToTaskWorkers, setTriage } from "./triage";
@@ -321,7 +321,7 @@ const BLOCKING_NEEDS_YOU: ReadonlySet<LeadNeedsYou["kind"]> = new Set([
 ]);
 
 function holdsSlot(d: LeadStoreState, t: LeadTask): boolean {
-  if (t.state !== "working" || t.hold || t.publishes !== undefined) return false;
+  if (t.state !== "working" || t.hold) return false;
   return !d.needsYou.some(
     (n) =>
       n.resolvedAt === undefined &&
@@ -523,12 +523,6 @@ type CreateTaskInput = {
 
 const DRAFT_CHANGED_TEXT = "This changed since you looked. Review it again.";
 const ANSWER_SOURCE_TEXT = "An answer to an agent's question can be a decision, not a goal or a task.";
-const PUBLISH_TASK_TEXT = "Antgrid made this task for the user's Create PR tap; it cannot be changed.";
-
-export function notPublishTask(t: Pick<LeadTask, "publishes">): void {
-  if (t.publishes !== undefined) throw new LeadRefusal("PUBLISH_TASK", PUBLISH_TASK_TEXT);
-}
-
 function reachesTask(d: LeadStoreState, from: string, target: string, seen = new Set<string>()): boolean {
   if (from === target) return true;
   if (seen.has(from)) return false;
@@ -628,7 +622,6 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       if (old.backlog?.confirmed !== undefined) {
         throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this backlog item. Change it through update_backlog.");
       }
-      notPublishTask(old);
       draftOrder = old.order;
       draftId = old.id;
       oldBase = old.base;
@@ -882,13 +875,13 @@ export async function addGoalTool(
   },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead adds goals this way.");
+  if (input.proof.kind === "pull_request") throw new LeadRefusal("INVALID_ARGUMENT", "The pull request goal is Antgrid's; the user's Create PR tap adds it.");
   if (input.proof.kind === "merge" && findTask(ctx.read(), input.taskId).state === "done") {
     return mergeAfterDone(ctx, input.taskId, { by: "lead", ...input });
   }
   const added = await ctx.mutate((d) => {
     const task = findTask(d, input.taskId);
     unfinishedForGoal(task);
-    notPublishTask(task);
     const m = quoteSource(d, task, input.userMessageId, input.quote);
     if (task.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
     checkProof(task, input.proof);
@@ -952,7 +945,6 @@ function checkMergeable(d: LeadStoreState, taskId: string): { task: LeadTask; ba
   const task = findTask(d, taskId);
   if (task.state !== "done") throw new LeadRefusal("TASK_NOT_FINISHED", "This task is not done, so there is nothing to reopen for a merge.");
   notBusy(task);
-  notPublishTask(task);
   if (task.research) throw new LeadRefusal("RESEARCH_TASK", "A research task only reports; it has nothing to merge.");
   if (task.goals.some((g) => g.proof.kind === "merge" && g.state !== "dropped")) {
     throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
@@ -1138,10 +1130,10 @@ export async function replaceGoal(
     const old = found.goal;
     notBusy(task);
     unfinished(task);
-    notPublishTask(task);
     if (old.proof.kind === "merge") throw new LeadRefusal("MERGE_GOAL_BRIDGE_OWNED", "The merge goal is the bridge's. Cancel the task or ask the user.");
     if (old.state === "done" || old.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "That goal is already finished.");
-    if (input.proof.kind === "merge") throw new LeadRefusal("INVALID_ARGUMENT", "A replacement goal cannot be a merge goal.");
+    if (old.proof.kind === "pull_request") throw new LeadRefusal("INVALID_ARGUMENT", "The pull request goal is the bridge's. Cancel the task or ask the user.");
+    if (input.proof.kind === "merge" || input.proof.kind === "pull_request") throw new LeadRefusal("INVALID_ARGUMENT", "A replacement goal cannot be a merge or pull request goal.");
     const m = quoteSource(d, task, input.userMessageId, input.quote);
     checkProof(task, input.proof);
     // The replaced goal stays stored beside its replacement, so the cap counts every goal.
@@ -1216,9 +1208,6 @@ export async function changeTask(
     | { taskId: string; op: "rename"; title: string; short?: string }
     | { taskId: string; op: "drop_goal"; goalId: string },
 ): Promise<Result> {
-  if (input.op !== "cancel" && actor === "lead") {
-    notPublishTask(findTask(ctx.read(), input.taskId));
-  }
   switch (input.op) {
     case "move": return moveTask(ctx, actor, input.taskId, input.beforeTaskId);
     case "pause": return pauseTask(ctx, actor, input.taskId);
@@ -1317,6 +1306,8 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     const at = ctx.now();
     goal.state = "dropped";
     hist(task, at, "goal_dropped", `Goal dropped: ${goal.title}`, goal.id);
+    // Without its goal nothing is opening the pull request, so the branch waits for another tap.
+    if (goal.proof.kind === "pull_request") failPublish(d, goal.proof.landingId, at);
     // Dropping the last open goal leaves nothing to wait for, so the task is done.
     let finished: { ready?: string; replan: boolean } | undefined;
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
@@ -1333,7 +1324,7 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
       delete task.finalCheck;
       finished = {
         ready: settleLanding(d, task.base?.landingId, at).ready,
-        replan: task.mergeAfterDone ? false : onTaskFinishedForBacklog(d, task, at),
+        replan: task.mergeAfterDone || goal.proof.kind === "pull_request" ? false : onTaskFinishedForBacklog(d, task, at),
       };
     }
     return { id: task.id, title: task.title, goal: goal.title, finished };
@@ -1431,12 +1422,11 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
     resolveNeedsYou(d, at, (n) => n.taskId === t.id);
     ctx.idleTold.delete(t.id);
     hist(t, at, "task_cancelled", "Task cancelled. Copies and branches are kept.");
-    if (t.publishes !== undefined) {
-      const l = d.landings.find((x) => x.id === t.publishes);
-      if (l?.publish && l.state === "publishing") {
-        l.publish.failedAt = at;
-        l.state = "ready";
-      }
+    // A task that was opening the pull request gives the branch back as ready.
+    // Settling would read its cancelled work as no merged member and demote the branch.
+    const publishing = d.landings.find((l) => l.state === "publishing" && l.publish?.taskId === t.id);
+    if (publishing) {
+      failPublish(d, publishing.id, at);
       return undefined;
     }
     return settleLanding(d, t.base?.landingId, at).ready;
@@ -1535,19 +1525,19 @@ export async function markGoalDone(
   }
 
   const state = ctx.read();
-  const workers = state.workers.filter((w) => w.taskId === task.id && !w.gone && (w.goalIds.includes(goal.id) || proof.kind === "report"));
+  const workers = state.workers.filter((w) => w.taskId === task.id && !w.gone && (w.goalIds.includes(goal.id) || proof.kind === "report" || proof.kind === "pull_request"));
   let citation: string | undefined;
   let proofText: string | undefined;
   let prUrl: string | undefined;
-  if (proof.kind === "report") {
+  if (proof.kind === "report" || proof.kind === "pull_request") {
     if (!input.citation) throw new LeadRefusal("CITATION_NOT_FOUND", "Quote the agent's own report in `citation`.");
-    if (task.publishes !== undefined) prUrl = pullRequestUrl(input.citation);
+    if (proof.kind === "pull_request") prUrl = pullRequestUrl(input.citation);
     const hay = workers.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
     if (!checkCitation(input.citation, hay)) {
       throw new LeadRefusal("CITATION_NOT_FOUND", "The citation is not in any agent's report. Quote it verbatim.");
     }
     citation = input.citation;
-    if (task.publishes !== undefined) await requirePushed(ctx, task.publishes);
+    if (proof.kind === "pull_request") await requirePushed(ctx, proof.landingId);
   } else {
     await refreshFreshness(ctx, task.id);
     const w = workers.find((x) => x.goalIds.includes(goal.id));
@@ -1590,20 +1580,19 @@ export async function markGoalDone(
     found.goal.proofLine = (proofText ?? input.summary).slice(0, 120);
     if (citation !== undefined) found.goal.citation = citation;
     hist(found.task, at, "goal_done", `Goal done: ${found.goal.title}`, goal.id);
+    // The pull request is the whole point of this goal, so the branch is published
+    // as soon as its link is proven, whatever else the task still holds open.
+    const pr = found.goal.proof.kind === "pull_request" && prUrl !== undefined ? found.goal.proof.landingId : undefined;
+    if (pr !== undefined) finishPublish(d, pr, prUrl!, at);
+    const opened = pr !== undefined ? d.landings.find((l) => l.id === pr)?.branch : undefined;
     if (finishIfAllDone(found.task, at, input.summary)) {
       ctx.idleTold.delete(found.task.id);
-      let replan = false;
-      let ready: string | undefined;
-      let opened: string | undefined;
-      if (found.task.publishes !== undefined && prUrl !== undefined) {
-        finishPublish(d, found.task.publishes, prUrl, at);
-        opened = d.landings.find((l) => l.id === found.task.publishes)?.branch;
-      } else {
-        ready = settleLanding(d, found.task.base?.landingId, at).ready;
-        replan = found.task.mergeAfterDone ? false : onTaskFinishedForBacklog(d, found.task, at);
-      }
-      return { finished: found.task.title, id: found.task.id, replan, ready, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
+      // A task reopened for its pull request already had its branch settled and its backlog re-planned once.
+      const settled: { ready?: string } = pr === undefined ? settleLanding(d, found.task.base?.landingId, at) : {};
+      const replan = pr !== undefined || found.task.mergeAfterDone ? false : onTaskFinishedForBacklog(d, found.task, at);
+      return { finished: found.task.title, id: found.task.id, replan, ready: settled.ready, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     }
+    if (opened !== undefined && prUrl !== undefined) return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     return { proofLine: found.goal.proofLine ?? "" };
   });
   ctx.noProofSeen.delete(goal.id);
@@ -1611,9 +1600,9 @@ export async function markGoalDone(
     const doneLine = LEAD_EVENT.task_done({ t: String(done.finished) });
     ctx.eventLine(done.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [done.id!]);
     if (done.ready) ctx.event("landing_ready", { branch: done.ready }, [done.id!]);
-    if (done.opened && done.prUrl) ctx.event("pr_opened", { branch: done.opened, url: done.prUrl }, [done.id!]);
     await assignSlots(ctx);
   }
+  if (done.opened && done.prUrl) ctx.event("pr_opened", { branch: done.opened, url: done.prUrl }, [done.id!]);
   return { done: true, proofLine: done.proofLine };
 }
 
@@ -1712,7 +1701,6 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       decisions: liveDecisionsFor(state, task.id).map(decisionView),
       leadQuestions: leadCards(state, task.id),
       ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
-      ...(task.publishes ? { publishes: task.publishes } : {}),
       ...(task.research ? { research: true } : {}),
       afterTaskIds: task.afterTaskIds,
       workers: facts.map((f) => f.worker),
@@ -2147,7 +2135,6 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     const { task, goal } = findGoal(d, input.goalId);
     notBusy(task);
     if (goal.state === "open" || goal.state === "active") throw new LeadRefusal("INVALID_ARGUMENT", "This goal is already open.");
-    notPublishTask(task);
     const landing = task.base?.landingId ? d.landings.find((l) => l.id === task.base!.landingId) : undefined;
     if (landing && (landing.state === "publishing" || landing.state === "published")) {
       throw new LeadRefusal("LANDING_PUBLISHED", "This task's branch already has a pull request, so its goals cannot be reopened.");

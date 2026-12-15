@@ -362,8 +362,6 @@ async function syncOne(ctx: LeadCtx, workerId: string, render: typeof renderWork
   if (!worker || worker.gone || !worker.wantRunning) return;
   const task = state.tasks.find((t) => t.id === worker.taskId);
   if (!task || task.closedAt !== undefined || task.state === "done" || task.state === "cancelled") return;
-  // A publishing agent only pushes and opens the pull request; how the work is done is settled by then.
-  if (task.publishes !== undefined) return;
 
   const live = liveDecisionsFor(state, task.id);
   const liveIds = new Set(live.map((x) => x.id));

@@ -56,12 +56,21 @@ test("integrate and the task ask for outcomes, not steps", () => {
   expect(text).not.toContain("merge the base branch into its own branch");
 });
 
-test("the text allows one publish, on the user's Create PR tap", () => {
+test("the text sends a pull request through the user's Create PR tap and the last agent", () => {
   const text = buildLeadInstructions(["get_state"]);
-  expect(text).toContain("only the user's Create PR tap on it makes a task whose agent may send that one branch");
-  expect(text).toContain("When Antgrid says the user pressed Create PR, start one agent on that task straight away.");
+  expect(text).toContain("The user's Create PR tap reopens the task that finished last with a goal to open the pull request");
+  expect(text).toContain("When Antgrid says the user pressed Create PR, wait for the agent's report.");
+  expect(text).toContain("If Antgrid says that task has no agent, start one on it");
   expect(text).toContain("pass newBranch with a short name");
-  expect(text).not.toContain("- Neither you nor the agents can push, open pull requests or publish anything;");
+  expect(text).not.toContain("makes a task whose agent may send that one branch");
+});
+
+test("the text names the three agent modes and promises no command check", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("Auto (the agent's own judgment), Default (the agent's own default, which asks the user before edits and commands) or Full");
+  expect(text).toContain("Antgrid does not look at the commands agents run, in any mode.");
+  expect(text).not.toContain("In Ask");
+  expect(text).not.toContain("becomes a card");
 });
 
 test("the text covers questions, turn outcomes and the merge base", () => {

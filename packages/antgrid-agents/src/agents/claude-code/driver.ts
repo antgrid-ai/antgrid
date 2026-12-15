@@ -82,20 +82,19 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
   const mcpConfig = joinedFlagValue(chatAug.args, "--mcp-config");
   const augAllowed = allowedToolsArg(chatAug.args);
   // A worker's mode comes from the Lead's profile, never from approvalPolicy, and
-  // it holds no standing shell allow rule, so a publish-shaped call still reaches
-  // the bridge's own prompt handling.
+  // it holds no standing shell allow rule, so the vendor's own prompt reaches the user.
   const allowedTools = ctx.worker ? withoutShellRules(augAllowed) : augAllowed;
   const approvalPolicy = ctx.worker ? "default" : ctx.approvalPolicy;
   return new ClaudeDriver({
     sessionId: ctx.sessionId,
     sendMessage: ctx.send,
     cwd: ctx.projectPath,
-    ...(ctx.worker ? { worker: { mode: ctx.worker.mode ?? "ask" } } : {}),
+    ...(ctx.worker ? { worker: { mode: ctx.worker.mode ?? "default" } } : {}),
     spawn: ({ canUseTool, onElicitation, abort, resume, onExit, workerMode }) =>
       spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume, onExit,
         approvalPolicy,
         // The driver's live value, so a mode set between construction and spawn is not lost.
-        ...(ctx.worker ? { worker: { mode: workerMode ?? ctx.worker.mode ?? "ask" } } : {}),
+        ...(ctx.worker ? { worker: { mode: workerMode ?? ctx.worker.mode ?? "default" } } : {}),
         ...(allowedTools ? { allowedTools } : {}),
         onStderr: pushStderr, abortController: abort,
         extraArgs: {

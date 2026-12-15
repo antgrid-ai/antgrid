@@ -116,18 +116,6 @@ describe("triage_message", () => {
     expect(msg(m).taskId).toBeNull();
   });
 
-  test("a task made for the Create PR tap cannot be named", async () => {
-    rig = makeRig();
-    const { id, taskId } = await working(rig);
-    await ctxOf().mutate((d) => {
-      d.tasks.find((t: any) => t.id === taskId).publishes = "landing-1";
-    });
-    const m = await say("keep it fast");
-    const r = await rig.call(id, "triage_message", { userMessageId: m, outcome: "follow_up", taskIds: [taskId] });
-    expect(code(r)).toBe("PUBLISH_TASK");
-    expect(msg(m).taskId).toBeNull();
-  });
-
   test("only a message the user typed in the chat can be read", async () => {
     rig = makeRig();
     const { id, taskId } = await working(rig);

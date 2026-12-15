@@ -133,7 +133,6 @@ function startedTaskWire(
     afterTaskIds: task.afterTaskIds,
     ...(task.research ? { research: true as const } : {}),
     ...(task.base?.landingId ? { landingId: task.base.landingId } : {}),
-    ...(task.publishes ? { publishes: task.publishes } : {}),
     ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
     questionWithLead: held
       ? { id: held.id, since: held.since, ...(held.workerId ? { workerId: held.workerId } : {}), ...(held.goalId ? { goalId: held.goalId } : {}) }
@@ -523,7 +522,7 @@ function landingsWire(state: LeadStoreState, frameTaskIds: ReadonlySet<string>):
     .filter((l) => l.state !== "published" || keep.has(l.id))
     .slice(-WIRE_LANDINGS_MAX)
     .map((l) => {
-      const members = state.tasks.filter((t) => t.base?.landingId === l.id && t.publishes === undefined);
+      const members = state.tasks.filter((t) => t.base?.landingId === l.id);
       const p = l.publish;
       return {
         id: l.id,

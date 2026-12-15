@@ -136,7 +136,6 @@ void main() {
     );
     expect(leadErrorText('LANDING_NOT_READY'), 'Work is still landing on that branch.');
     expect(leadErrorText('LANDING_PUBLISHED'), 'That branch already has a pull request.');
-    expect(leadErrorText('PUBLISH_TASK'), 'This task only opens the pull request.');
   });
 
   test('leadStripCollapsed says task once and counts what is up next', () {
@@ -237,10 +236,10 @@ void main() {
     expect(c(3, 1, finished: true), 'Done · 3 tasks · 1 draft');
   });
 
-  test('worker modes read Ask, Auto and Full access with a help line each', () {
+  test('worker modes read Auto, Default and Full (YOLO) with a help line each', () {
     expect(
       [for (final m in LeadWorkerMode.values) leadWorkerModeLabel(m)],
-      ['Ask', 'Auto', 'Full access'],
+      ['Auto', 'Default', 'Full (YOLO)'],
     );
     for (final m in LeadWorkerMode.values) {
       expect(leadWorkerModeHelp(m), isNotEmpty);
@@ -248,12 +247,11 @@ void main() {
     expect(leadMergeInto('development'), 'Merge into development');
   });
 
-  test('worker mode help does not promise publishing asks for every agent', () {
-    for (final m in [LeadWorkerMode.auto, LeadWorkerMode.full]) {
+  test('worker mode help promises no Antgrid check', () {
+    for (final m in LeadWorkerMode.values) {
       final help = leadWorkerModeHelp(m);
-      expect(help, contains('Claude asks before publishing'));
-      expect(help, contains('Codex'));
-      expect(help, isNot(contains('publishing still asks')));
+      expect(help, isNot(contains('Antgrid')));
+      expect(help, isNot(contains('publish')));
     }
   });
 

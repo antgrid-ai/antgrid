@@ -438,26 +438,31 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   `src/memory.ts`). `/session-bus/*` refuses the Lead row and refuses only bus sends from
   lead-made workers. Every route binds the caller by terminal plus live run id. A new loopback
   route that names a caller session must decide the Lead row and workers explicitly.
-- **One authorization feed.** Which commands a worker may run for a task, which lines reach it and
-  which approvals exist all come from the Lead service's store (`taskAuthorization`). Nothing else
-  (bus lines, schedules, MCP) may widen them. The outbound floor (`gateOutbound`) holds HARD lines
+- **One authorization feed.** Which commands the proof runner may run for a task, which lines reach
+  a worker and which approvals exist all come from the Lead service's store (`taskAuthorization`).
+  Nothing else (bus lines, schedules, MCP) may widen them. The outbound floor (`gateOutbound`) holds HARD lines
   for the user even when the Lead sends them. `lead_answer` is the only new authorizing `via`;
   `answer`, `plan_ok` and `create_pr` never authorize.
-- **One auto-answer for worker prompts.** A worker runs in the Lead's worker mode, computed fresh by
-  `workerModeFor` (`src/lead/worker-mode.ts`): the project setting (default Auto), but Ask for a
-  Create PR task. In Ask, `decideWorkerPrompt` (`src/lead/worker-approvals.ts`) allows a worker's
-  shell prompt only for an exact allowed or approved command or a routine git command
-  `isRoutineGit` accepts; everything else asks the user. A chain joined by top-level `&&` or `;`
-  is allowed only when every part would be allowed alone, `cd` only as the first part and only to
-  the root of the worker's own copy; routine git is routine only at that root (git finds a
-  repository from its working directory, and the worker can write one into a subdirectory); publish is never matched inside a chain, and anything that can hide a
-  command (substitution, redirection, a pipe, a comment) asks. In Auto and Full the vendor decides,
-  except publish-shaped commands, which a hook still sends to the bridge (Claude). Codex Auto
-  escalations are judged by Codex's own reviewer and Codex Full never asks; those are documented
-  vendor limits. Workers get no `Bash(...)` rules.
-  Its publish arm is the only push auto-answer: it is keyed to tasks that carry `publishes`, which
-  only the `create_pr` user action creates, and it matches one exact push or pull-request command
-  for that branch at the pinned tip. The bridge itself never pushes.
+- **Antgrid does not look at the commands a worker runs.** A worker runs in the Lead's worker mode,
+  computed fresh by `workerModeFor` (`src/lead/worker-mode.ts`): the project setting (Auto,
+  Default or Full; default Auto), or Default when the store cannot place the task. Auto is the
+  vendor's own judgment, Default the vendor's own default (it asks before edits and commands), Full
+  no prompts. A request the vendor raises in any mode becomes a worker prompt card for the user,
+  shown as the vendor raised it with Allow once or Deny; the bridge neither judges, classifies nor
+  auto-answers it, and it does not wake the Lead (the card shows in the STATE block as waiting for
+  the user). Codex Auto escalations are judged by Codex's own reviewer and Codex Full never asks;
+  those are documented vendor limits, as is a worker publishing on its own where its tool allows
+  it. Workers get no `Bash(...)` rules and no hooks of Antgrid's. What the bridge still holds is
+  the Lead's own text to a worker (`gateOutbound`'s hard line) and the proof runner's commands.
+- **Create PR reopens the last finisher.** The user's tap (`createPr`, `src/lead/commands/landings.ts`)
+  picks the done member that finished last on the landing, reopens it as `mergeAfterDone` reopens
+  a task, with a goal whose proof is `{ kind: "pull_request", landingId }`, and sends that task's
+  newest agent a bridge-authored request through `sendThroughGate` (restarting it if it stopped).
+  A task with no agent raises the Lead to start one, and `startWorker` adds the same request to
+  its first message. The Lead proves the goal with the link from the agent's report, and
+  `requirePushed` checks the branch is on the remote at the pinned tip before the landing is
+  `published`. Cancelling the task or dropping the goal gives the landing back as `ready`. The
+  bridge itself never pushes.
 - **Proof is a command-execution path.** `src/lead/proof-runner.ts` runs only the task's allowed
   commands, matched exactly, in the shell of the worker's vendor (an explicit argv, never
   `shell: true`), in a managed copy, with `ANTGRID_*` and `CLAUDE*` variables removed
