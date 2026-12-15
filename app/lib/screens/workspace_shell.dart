@@ -18,8 +18,9 @@ import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
-import '../lead/lead_open_task.dart' show leadTaskPanelShownProvider;
-import '../lead/lead_ui_api.dart' show leadPanelTaskProvider;
+import '../lead/lead_open_task.dart' show leadWorkspaceCoveredProvider;
+import '../lead/lead_ui_api.dart'
+    show leadBacklogPanelProvider, leadPanelTaskProvider;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
 import '../project/checkout_readiness.dart' show CheckoutReadiness;
@@ -747,9 +748,10 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// selected where nobody can see it would answer them with nothing at all.
   /// Mobile swipes to the workspace page instead.
   void revealView(WorkspaceView view) {
-    // The lead's task panel covers the tabs; a view asked for by name has to
-    // be the one on screen.
+    // The lead's panels cover the tabs; a view asked for by name has to be
+    // the one on screen.
     ref.read(leadPanelTaskProvider.notifier).set(null);
+    ref.read(leadBacklogPanelProvider.notifier).set(null);
     _openContextPanel();
     _selectView(view);
     _goToPage(_MobilePage.workspace);
@@ -928,9 +930,12 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       }
     });
 
-    // The lead's task panel lives in the context pane, so opening a task from
-    // the chat has to bring that pane up first.
+    // The lead's panels live in the context pane, so opening a task or the
+    // backlog from the chat has to bring that pane up first.
     ref.listen(leadPanelTaskProvider, (_, next) {
+      if (next != null) _openContextPanel();
+    });
+    ref.listen(leadBacklogPanelProvider, (_, next) {
       if (next != null) _openContextPanel();
     });
 
@@ -1077,8 +1082,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           (touch
               ? !(_tabletEndDrawerOpen && _tabletContextPanelExpanded)
               : _effectivePanelMode != _PanelMode.contextExpanded);
-      // The lead's task panel covers the tabs, so none of them is on screen.
-      final tabsCovered = ref.watch(leadTaskPanelShownProvider) != null;
+      // The lead's task or backlog panel covers the tabs, so none of them is
+      // on screen.
+      final tabsCovered = ref.watch(leadWorkspaceCoveredProvider);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (ref.read(agentSurfaceVisibleProvider) != agentPanelVisible) {

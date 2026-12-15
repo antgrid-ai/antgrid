@@ -6,16 +6,20 @@ import 'package:flutter/services.dart'
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_open_task.dart' show openLeadBacklog;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../providers/now_ticker.dart';
+import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import 'lead_approval_card.dart';
+import 'lead_decision_list.dart';
 import 'lead_glyph.dart';
+import 'lead_selectable.dart';
 import 'lead_task_ledger.dart';
 
 TextStyle _body(CarbonThemeData t, {Color? color}) =>
@@ -62,6 +66,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   bool _closing = false;
   bool _doneOpen = false;
   bool _closeScheduled = false;
+  final Map<String, GlobalKey> _goalKeys = {};
 
   final FocusNode _panelFocus = FocusNode(
     debugLabel: 'lead task panel',
@@ -111,6 +116,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     _add.dispose();
     _rename.dispose();
     super.dispose();
+  }
+
+  GlobalKey _goalKey(String id) => _goalKeys.putIfAbsent(id, GlobalKey.new);
+
+  void _revealGoal(String id) {
+    final target = _goalKeys[id]?.currentContext;
+    if (target != null) Scrollable.ensureVisible(target);
   }
 
   void _scheduleClose() {
@@ -210,10 +222,20 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     final finished = leadTaskFinished(task);
     final done = task.state == LeadTaskState.done;
 
+    final allGoals = detail?.goals ?? task.goals;
     final liveGoals = [
-      for (final g in detail?.goals ?? task.goals)
+      for (final g in allGoals)
         if (g.state != LeadGoalState.dropped) g,
     ];
+    // A goal the lead swapped for another stays visible, struck through, so
+    // the swap can be followed; any other dropped goal is gone.
+    final listedGoals = [
+      for (final g in allGoals)
+        if (g.state != LeadGoalState.dropped || g.replacedBy != null) g,
+    ];
+    final decisionsLive = state.liveFor(task.id);
+    final decisionsEnded = state.endedFor(task.id);
+    final projectLive = state.projectLive;
     final goalById = {for (final g in liveGoals) g.id: g};
     final hasMerge = liveGoals.any((g) => g.isMerge);
     final approvals = [
@@ -301,6 +323,24 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ],
             );
           }
+          final held = task.questionWithLead;
+          if (held != null) {
+            return Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: CarbonSpacing.spacing04,
+              children: [
+                Text(kLeadStateLeadReadingQuestion, style: secondary),
+                CarbonLink(
+                  label: kLeadAnswerItYourself,
+                  size: CarbonLinkSize.small,
+                  button: true,
+                  onPressed: () => unawaited(
+                    LeadActions.of(context, ref).takeQuestion(held.id),
+                  ),
+                ),
+              ],
+            );
+          }
           final waitingForAnswer = state.needsYou.any(
             (n) =>
                 n.kind == LeadNeedsYouKind.workerQuestion &&
@@ -356,6 +396,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
       }
     }
 
+    final goalByIdAll = {for (final g in allGoals) g.id: g};
+
     Widget goalRow(LeadGoalModel g) {
       final markState = switch (g.state) {
         LeadGoalState.done => LeadTaskState.done,
@@ -363,6 +405,10 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         _ => LeadTaskState.queued,
       };
       final addedAt = g.addedAfterStart ? g.addedAt : null;
+      final replacedBy = g.state == LeadGoalState.dropped
+          ? goalByIdAll[g.replacedBy]
+          : null;
+      final struck = g.state == LeadGoalState.dropped;
       final row = Padding(
         padding: const EdgeInsets.symmetric(
           vertical: CarbonSpacing.spacing03,
@@ -381,7 +427,28 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(g.title, style: _body(t)),
+                  Text(
+                    g.title,
+                    style: struck
+                        ? _body(t, color: c.textSecondary).copyWith(
+                            decoration: TextDecoration.lineThrough,
+                          )
+                        : _body(t),
+                  ),
+                  if (struck && replacedBy != null)
+                    CarbonLink(
+                      label: leadReplacedBy(replacedBy.title),
+                      size: CarbonLinkSize.small,
+                      button: true,
+                      onPressed: () => _revealGoal(replacedBy.id),
+                    ),
+                  if (g.assumed != null && g.assumed!.isNotEmpty)
+                    Text(
+                      leadAssumed(g.assumed!),
+                      style: t.typography.helper.copyWith(
+                        color: c.textHelper,
+                      ),
+                    ),
                   goalTrailing(g),
                   if (addedAt != null)
                     Text(
@@ -399,9 +466,12 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           ],
         ),
       );
-      return phone && g.state == LeadGoalState.active
-          ? ColoredBox(color: c.layerSelected01, child: row)
-          : row;
+      return KeyedSubtree(
+        key: _goalKey(g.id),
+        child: phone && g.state == LeadGoalState.active
+            ? ColoredBox(color: c.layerSelected01, child: row)
+            : row,
+      );
     }
 
     final doneGoals = [
@@ -410,10 +480,10 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     ];
     final shownGoals = phone && !_doneOpen
         ? [
-            for (final g in liveGoals)
+            for (final g in listedGoals)
               if (g.state != LeadGoalState.done) g,
           ]
-        : liveGoals;
+        : listedGoals;
 
     final askedLabel = task.asked == 0
         ? null
@@ -457,6 +527,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             const SizedBox(height: CarbonSpacing.spacing04),
           ],
           Text(statusLine, style: _body(t)),
+          if (task.research)
+            Text(
+              kLeadResearchByLead,
+              style: _body(t, color: c.textSecondary),
+            ),
           if (!done && !finished && task.now != null)
             Text(
               leadNowLine(
@@ -465,6 +540,21 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ),
               style: _body(t, color: c.textSecondary),
             ),
+          if (task.wake != null && task.state == LeadTaskState.working) ...[
+            Text(
+              leadWakeLine(
+                dayAwareTime(leadTime(task.wake!.dueAt), now: now),
+              ),
+              style: _body(t, color: c.textSecondary),
+            ),
+            if (task.wake!.note.isNotEmpty)
+              LeadSelectable(
+                child: Text(
+                  task.wake!.note,
+                  style: _body(t, color: c.textSecondary),
+                ),
+              ),
+          ],
           if (approvals.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
             for (final a in approvals)
@@ -525,6 +615,49 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ],
             ),
           ),
+          if (decisionsLive.isNotEmpty ||
+              decisionsEnded.isNotEmpty ||
+              projectLive.isNotEmpty) ...[
+            const SizedBox(height: CarbonSpacing.spacing04),
+            Semantics(
+              container: true,
+              label: kLeadDecisionsAria,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (decisionsLive.isNotEmpty || decisionsEnded.isNotEmpty) ...[
+                    Text(
+                      leadDecisionsTitle(decisionsLive.length),
+                      style: t.typography.label.copyWith(
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    LeadDecisionList(
+                      live: decisionsLive,
+                      ended: decisionsEnded,
+                      mode: LeadDecisionListMode.task,
+                    ),
+                  ],
+                  if (projectLive.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: CarbonLink(
+                        label: leadDecisionsFromProject(projectLive.length),
+                        size: CarbonLinkSize.small,
+                        button: true,
+                        onPressed: () {
+                          final session = ref.read(activeSessionProvider);
+                          if (session != null) {
+                            openLeadBacklog(context, ref, session.id);
+                          }
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
           if (detailAsync.hasError && detail == null) ...[
             const SizedBox(height: CarbonSpacing.spacing02),
             Text(

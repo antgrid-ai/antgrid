@@ -67,6 +67,21 @@ abstract final class LeadActionKind {
   static const getEvidence = 'get_evidence';
   static const undoSafeguard = 'undo_safeguard';
   static const resetStore = 'reset_store';
+  static const undoDecision = 'undo_decision';
+  static const setDecisionScope = 'set_decision_scope';
+  static const notThis = 'not_this';
+  static const makeTaskFrom = 'make_task_from';
+  static const confirmPlan = 'confirm_plan';
+  static const getPlan = 'get_plan';
+  static const backlogMove = 'backlog_move';
+  static const backlogDrop = 'backlog_drop';
+  static const backlogOk = 'backlog_ok';
+  static const backlogKeep = 'backlog_keep';
+  static const suggestionAdd = 'suggestion_add';
+  static const suggestionDismiss = 'suggestion_dismiss';
+  static const setKeepGoing = 'set_keep_going';
+  static const nextUpNotNow = 'next_up_not_now';
+  static const createPr = 'create_pr';
 
   static const all = <String>{
     open,
@@ -102,6 +117,21 @@ abstract final class LeadActionKind {
     getEvidence,
     undoSafeguard,
     resetStore,
+    undoDecision,
+    setDecisionScope,
+    notThis,
+    makeTaskFrom,
+    confirmPlan,
+    getPlan,
+    backlogMove,
+    backlogDrop,
+    backlogOk,
+    backlogKeep,
+    suggestionAdd,
+    suggestionDismiss,
+    setKeepGoing,
+    nextUpNotNow,
+    createPr,
   };
 }
 

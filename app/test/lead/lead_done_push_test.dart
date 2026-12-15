@@ -87,4 +87,58 @@ void main() {
       isTrue,
     );
   });
+
+  test('a merge into a landing branch names the branch and offers no push', () {
+    final landing = LeadLandingModel.fromJson({
+      'id': 'l1',
+      'branch': 'landing/one',
+      'from': 'development',
+      'state': 'open',
+      'remote': null,
+      'taskIds': ['t1'],
+      'landedCount': 1,
+    })!;
+    final r = leadDonePush(
+      integration: _merged,
+      base: 'development',
+      git: _git(ahead: 2),
+      landingId: 'l1',
+      landings: [landing],
+    );
+    expect(r.kind, LeadDonePushKind.landing);
+    expect(r.landedBranch, 'landing/one');
+    expect(r.busy, isFalse);
+  });
+
+  test('a landing that left the frame is named by the task base', () {
+    final r = leadDonePush(
+      integration: _merged,
+      base: 'landing/one',
+      git: _git(ahead: 2),
+      landingId: 'gone',
+    );
+    expect(r.kind, LeadDonePushKind.landing);
+    expect(r.landedBranch, 'landing/one');
+  });
+
+  test('a landing with no branch name to show falls back to the base rule', () {
+    final r = leadDonePush(
+      integration: _merged,
+      base: '',
+      git: null,
+      landingId: 'gone',
+    );
+    expect(r.kind, LeadDonePushKind.local);
+    expect(r.landedBranch, isNull);
+  });
+
+  test('an unmerged task with a landing offers nothing', () {
+    final r = leadDonePush(
+      integration: const LeadIntegrationModel(state: 'running'),
+      base: 'development',
+      git: _git(),
+      landingId: 'l1',
+    );
+    expect(r.kind, LeadDonePushKind.none);
+  });
 }

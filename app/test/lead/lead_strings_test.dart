@@ -108,4 +108,111 @@ void main() {
     expect(cut.endsWith('…'), isTrue);
     expect(leadCut('short', 200), 'short');
   });
+
+  test('new error codes map to their copy', () {
+    expect(leadErrorText('UNKNOWN_DECISION'), kLeadDecisionGone);
+    expect(leadErrorText('UNKNOWN_LANDING'), kLeadGone);
+    expect(leadErrorText('UNKNOWN_QUESTION'), kLeadGone);
+    expect(leadErrorText('PLAN_NOT_WAITING'), 'That plan changed. Look at the newest one.');
+    expect(leadErrorText('PLAN_QUESTION_OPEN'), 'Answer the question first.');
+    expect(leadErrorText('BACKLOG_FULL'), 'The backlog is full. Drop some items first.');
+    expect(leadErrorText('NEEDS_OK'), 'Review the change first.');
+    expect(
+      leadErrorText('BRANCH_EXISTS'),
+      'A branch with that name already exists. Pick it under Change, or ask for another name.',
+    );
+    expect(
+      leadErrorText('BRANCH_NAME_INVALID'),
+      "Git can't use that branch name. Ask for another.",
+    );
+    expect(leadErrorText('NO_REMOTE'), 'This project has no remote to push to.');
+    expect(
+      leadErrorText('LANDING_MOVED'),
+      'That branch was changed outside Antgrid. Check it before opening a pull request.',
+    );
+    expect(leadErrorText('LANDING_NOT_READY'), 'Work is still landing on that branch.');
+    expect(leadErrorText('LANDING_PUBLISHED'), 'That branch already has a pull request.');
+    expect(leadErrorText('PUBLISH_TASK'), 'This task only opens the pull request.');
+  });
+
+  test('leadStripCollapsed says task once and counts what is up next', () {
+    expect(leadStripCollapsed(1, 0, phone: false), '1 task ▸');
+    expect(leadStripCollapsed(3, 0, phone: false), '3 tasks ▸');
+    expect(leadStripCollapsed(1, 0, phone: true, upNext: 2), '1 task · 2 up next ▾');
+    expect(
+      leadStripCollapsed(3, 1, phone: false, open: true, upNext: 4),
+      '3 tasks · 1 needs you · 4 up next ▾',
+    );
+    expect(leadStripCollapsed(3, 2, phone: true), '3 tasks · 2 need you ▾');
+  });
+
+  test('toggles, counts and summaries read as the canvas does', () {
+    expect(leadUpNextToggle(3, open: true), '3 up next ▾');
+    expect(leadUpNextToggle(3, open: false), '3 up next ▸');
+    expect(leadDroppedToggle(2, open: true), 'Dropped · 2 ▾');
+    expect(leadDecisionsCount(1), '1 decision');
+    expect(leadDecisionsCount(2), '2 decisions');
+    expect(leadPlanConfirmed('10:30', 1), 'You confirmed it at 10:30 · 1 question answered');
+    expect(leadPlanConfirmed('10:30', 2), 'You confirmed it at 10:30 · 2 questions answered');
+    expect(leadHandOffSummary(1, 'main'), '1 task landed on main');
+    expect(leadHandOffSummary(2, 'main'), '2 tasks landed on main');
+    expect(leadUnavailableTitle(null), 'Lead unavailable');
+    expect(leadUnavailableTitle('14:00'), 'Lead unavailable · resets 14:00');
+    expect(leadRecommendedLabel('Yes'), 'Yes (recommended)');
+    expect(kLeadLandsOnPrefix, 'Lands on ');
+    expect(kLeadLandsOnLabel, 'Lands on');
+  });
+
+  test('backlog sub line varies with file and form factor', () {
+    expect(
+      leadBacklogSub(file: 'plan.md', time: 'today', running: 1, upNext: 2),
+      'From plan.md, imported today · 1 running · 2 up next',
+    );
+    expect(
+      leadBacklogSub(file: 'plan.md', time: 'today', running: 1, upNext: 2, phone: true),
+      'From plan.md · 1 running · 2 up next',
+    );
+    expect(leadBacklogSub(running: 0, upNext: 5), '0 running · 5 up next');
+    expect(leadUpNextHeading(2), 'Up next · 2 · drag to reorder');
+    expect(leadUpNextHeading(2, phone: true), 'Up next · 2 · hold ⋮⋮ to reorder');
+  });
+
+  test('plan, dropped and next-up lines handle their optional parts', () {
+    expect(leadPlanHeading(null), 'Backlog');
+    expect(leadPlanHeading('plan.md'), 'Backlog from plan.md');
+    expect(leadPlanQuestions(1, 'A'), 'One question · A');
+    expect(leadPlanQuestions(3, 'A'), '3 questions');
+    expect(leadDroppedRow('T', '10:00'), 'T · dropped by you, 10:00');
+    expect(
+      leadDroppedRow('T', '10:00', leadReason: 'dup'),
+      "T · dropped by you, 10:00 · Lead's suggestion: dup",
+    );
+    expect(
+      leadNextUpReason('A', '10:00'),
+      'Ready now: A was the only thing it waited on. You confirmed it at 10:00.',
+    );
+    expect(leadNextUpReason(null, '10:00'), 'Ready now. You confirmed it at 10:00.');
+  });
+
+  test('a task name ending in s takes a bare apostrophe', () {
+    expect(
+      leadAnsweredItsCall('Export logs'),
+      "Answered Export logs' agent: its call, within your decisions",
+    );
+    expect(
+      leadAnsweredLine('Log export', 'keep it', 'your words 09:40'),
+      "Answered Log export's agent: keep it (your words 09:40)",
+    );
+  });
+
+  test('stuck and first-run copy', () {
+    expect(
+      kLeadStuckBody,
+      'The lead changed course and the task still made no progress, so it stopped and is asking you.',
+    );
+    expect(
+      kLeadFirstRunSub,
+      'The lead decides what gets done and checks it. Its agents plan and make the changes.',
+    );
+  });
 }

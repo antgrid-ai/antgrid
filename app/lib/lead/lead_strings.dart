@@ -47,7 +47,9 @@ String leadErrorText(String? code) => switch (code) {
   'UNKNOWN_GOAL' ||
   'UNKNOWN_WORKER' ||
   'UNKNOWN_APPROVAL' ||
-  'UNKNOWN_MESSAGE' => kLeadGone,
+  'UNKNOWN_MESSAGE' ||
+  'UNKNOWN_QUESTION' ||
+  'UNKNOWN_LANDING' => kLeadGone,
   'TASK_NOT_DRAFT' => kLeadTaskAlreadyStarted,
   'TASK_FINISHED' || 'GOAL_FINISHED' => kLeadAlreadyFinished,
   'TASK_NOT_ACTIVE' => kLeadTaskNotRunning,
@@ -57,6 +59,20 @@ String leadErrorText(String? code) => switch (code) {
   'ANSWER_IS_OPTION_NUMBER' => kLeadQuestionPickOption,
   'BASE_NOT_FOUND' => kLeadBaseGone,
   'BASE_REQUIRED' => kLeadBaseRequired,
+  'UNKNOWN_DECISION' => kLeadDecisionGone,
+  'PLAN_NOT_WAITING' => 'That plan changed. Look at the newest one.',
+  'PLAN_QUESTION_OPEN' => 'Answer the question first.',
+  'BACKLOG_FULL' => 'The backlog is full. Drop some items first.',
+  'NEEDS_OK' => 'Review the change first.',
+  'BRANCH_EXISTS' =>
+    'A branch with that name already exists. Pick it under Change, or ask for another name.',
+  'BRANCH_NAME_INVALID' => "Git can't use that branch name. Ask for another.",
+  'NO_REMOTE' => 'This project has no remote to push to.',
+  'LANDING_MOVED' =>
+    'That branch was changed outside Antgrid. Check it before opening a pull request.',
+  'LANDING_NOT_READY' => 'Work is still landing on that branch.',
+  'LANDING_PUBLISHED' => 'That branch already has a pull request.',
+  'PUBLISH_TASK' => 'This task only opens the pull request.',
   _ => kLeadRequestRefused,
 };
 
@@ -170,11 +186,14 @@ String leadStripCollapsed(
   int needsYou, {
   required bool phone,
   bool open = false,
+  int upNext = 0,
 }) {
   final arrow = phone ? (open ? '▴' : '▾') : (open ? '▾' : '▸');
-  if (needsYou == 0) return '$n tasks $arrow';
+  final tasks = n == 1 ? 'task' : 'tasks';
+  final queued = upNext > 0 ? ' · $upNext up next' : '';
+  if (needsYou == 0) return '$n $tasks$queued $arrow';
   final verb = needsYou == 1 ? 'needs' : 'need';
-  return '$n tasks · $needsYou $verb you $arrow';
+  return '$n $tasks · $needsYou $verb you$queued $arrow';
 }
 
 String leadDoneToggle(int n, {required bool open}) =>
@@ -219,7 +238,7 @@ String leadBlocksTask(String task) => 'Blocks $task.';
 
 const String kLeadStuckTitle = 'Stuck a second time';
 const String kLeadStuckBody =
-    'The new plan made no progress either, so the lead stopped and is asking you.';
+    'The lead changed course and the task still made no progress, so it stopped and is asking you.';
 const String kLeadStuckHintLabel =
     "The lead's suggested hint (edit before sending)";
 const String kLeadStepInButton = 'Step in';
@@ -490,7 +509,7 @@ const String kLeadTabSession = 'Session';
 const String kLeadTabLead = 'Lead';
 const String kLeadFirstRunHeading = 'What should get done?';
 const String kLeadFirstRunSub =
-    'The lead plans and checks the work. Its agents make the changes.';
+    'The lead decides what gets done and checks it. Its agents plan and make the changes.';
 String leadPickerTool(String tool) => 'Lead: $tool';
 String leadPickerConcurrency(int n) => '$n at a time';
 const String kLeadFirstRunPlaceholder =
@@ -572,6 +591,26 @@ String kLeadQuestionMore(int n) => n == 1
 const String kLeadQuestionPickOption =
     'Pick that option instead of typing its number.';
 const String kLeadStateWaitingForYou = 'Waiting for your answer';
+const String kLeadPlainQuestionTitle = 'The agent needs your choice';
+const String kLeadPlainQuestionRowTitle = 'A choice for you';
+String leadRecommendedLabel(String label) => '$label (recommended)';
+const String kLeadSeeAgentsQuestion = "See the agent's question";
+const String kLeadHideAgentsQuestion = "Hide the agent's question";
+const String kLeadStateLeadReadingQuestion =
+    'The agent asked a question · the lead is reading it';
+const String kLeadAnswerItYourself = 'Answer it yourself';
+const String kLeadSeeQuestion = 'See question';
+const String kLeadQuestionWentToYou =
+    "The lead did not answer, so this is the agent's question as asked.";
+String _possessive(String name) =>
+    name.endsWith('s') ? "$name'" : "$name's";
+String leadAnsweredLine(String task, String summary, String basis) =>
+    'Answered ${_possessive(task)} agent: $summary ($basis)';
+String leadAnsweredItsCall(String task) =>
+    'Answered ${_possessive(task)} agent: its call, within your decisions';
+String leadBasisYourWords(String t) => 'your words $t';
+String leadBasisGoal(String g) => 'goal: $g';
+String leadBasisDecision(String t) => 'your decision $t';
 
 // ---- Worker failed ---------------------------------------------------------
 
@@ -587,10 +626,10 @@ const String kLeadAnAgent = 'The agent';
 
 // ---- Base branch -----------------------------------------------------------
 
-const String kLeadMergesIntoPrefix = 'Merges into ';
+const String kLeadLandsOnPrefix = 'Lands on ';
 const String kLeadWorksFromPrefix = 'Works from ';
 const String kLeadChangeBase = 'Change';
-const String kLeadMergesIntoLabel = 'Merges into';
+const String kLeadLandsOnLabel = 'Lands on';
 const String kLeadWorksFromLabel = 'Works from';
 const String kLeadNoBaseReportOnly = 'Works from the checked-out commit';
 const String kLeadBaseRequired = 'Pick the branch this task merges into.';
@@ -610,3 +649,206 @@ const String kLeadPush = 'Push';
 const String kLeadPublishBranch = 'Publish branch';
 const String kLeadPushing = 'Pushing\u2026';
 const String kLeadPublishing = 'Publishing\u2026';
+
+// ---- Decisions -------------------------------------------------------------
+
+String leadDecisionNotedTask(String task, String text) =>
+    'Noted for $task: $text';
+String leadDecisionNotedProject(String t) => 'Noted for every task: $t';
+String leadDecisionNotedUnused(String t) => 'Noted: $t';
+String leadDecisionReplaced(String o, String n) => 'Replaced: $o → $n';
+const String kLeadDecisionUndo = 'Undo';
+const String kLeadDecisionMakeProject = 'For every task';
+const String kLeadDecisionPickTask = 'Only for a task…';
+const String kLeadDecisionMoveToTask = 'Move to a task…';
+const String kLeadDecisionUndoneTag = 'Undone';
+const String kLeadDecisionRemovedTag = 'Removed';
+const String kLeadDecisionReplacedTag = 'Replaced';
+String leadDecisionReplacedBy(String t) => 'Replaced by: $t';
+String leadDecisionWhy(String q) => 'Why: “$q”';
+String leadDecisionsTitle(int n) => 'Decisions · $n';
+const String kLeadDecisionsAria = 'Decisions for this task';
+String leadDecisionsEarlier(int n) => 'Earlier · $n';
+String leadDecisionsFromProject(int n) => 'From the project · $n';
+const String kLeadDecisionsOnDraft = 'Decisions';
+String leadDecisionsCount(int n) => n == 1 ? '1 decision' : '$n decisions';
+String leadProjectDecisionsTitle(int n) => 'Project decisions · $n';
+const String kLeadProjectDecisionsEmpty =
+    'None yet. Tell the lead what should hold for every task.';
+String leadUnusedDecisionsTitle(int n) => 'Not on a task yet · $n';
+const String kLeadDecisionMenuAria = 'Decision options';
+const String kLeadDecisionGone = 'That decision is no longer there.';
+
+// ---- Triage and lead questions ---------------------------------------------
+
+const String kLeadTriageDiscussion = 'Discussion';
+String leadTriageDiscussionOn(String s) => 'Discussion · $s';
+String leadTriageMoreFor(String s) => 'More for $s';
+String leadTriageMoreForSent(String s) => 'More for $s · sent to its agent';
+String leadTriageNewGoalOn(String s) => 'New goal on $s';
+const String kLeadTriageNewTask = 'New task';
+String leadTriageNewTasks(int n) => 'New tasks · $n';
+String leadTriageResearch(String s) => 'Research · $s';
+const String kLeadTriageAsking = 'Asking you';
+const String kLeadNotThis = 'Not this';
+const String kLeadMakeThisATask = 'Make this a task';
+String leadAddThisTo(String s) => 'Add this to $s';
+String leadAssumed(String t) => 'Assumed: $t';
+const String kLeadNotThisDone = 'You said not this · the lead will re-read it';
+const String kLeadAskTitle = 'The lead asks';
+const String kLeadAskRowTitle = 'Question from the lead';
+String leadQuestionOfN(int i, int n) => 'Question $i of $n';
+const String kLeadAskSend = 'Send answers';
+const String kLeadAskNote =
+    'Your answer counts as your own words. Only the work that depends on it waits.';
+String leadAnswerTo(String q) => 'Answer to: $q';
+String leadReplacedBy(String t) => 'Replaced by $t';
+const String kLeadResearchByLead = 'Research · started by the lead';
+const String kLeadResearchShort = 'Research';
+
+// ---- Backlog ---------------------------------------------------------------
+
+String leadUpNextToggle(int n, {required bool open}) =>
+    '$n up next ${open ? '▾' : '▸'}';
+const String kLeadBacklogTitle = 'Backlog';
+
+/// With no [file] the source clause is left off; the phone also drops the
+/// import time.
+String leadBacklogSub({
+  String? file,
+  String? time,
+  required int running,
+  required int upNext,
+  bool phone = false,
+}) {
+  final counts = '$running running · $upNext up next';
+  if (file == null || file.isEmpty) return counts;
+  if (phone || time == null) return 'From $file · $counts';
+  return 'From $file, imported $time · $counts';
+}
+
+const String kLeadCloseBacklogAria = 'Close backlog';
+const String kLeadKeepGoing = 'Keep going';
+const String kLeadKeepGoingHelp =
+    'Start confirmed items in order. Stops when something needs you.';
+const String kLeadKeepGoingHelpPhone = 'Start confirmed items in order';
+const String kLeadKeepGoingWaits = 'Keep going waits for you';
+String leadBacklogRunning(int n) => 'Running · $n';
+String leadRunningPhone(String now) => 'Running · $now';
+const String kLeadOpenArrow = 'Open ▸';
+String leadUpNextHeading(int n, {bool phone = false}) => phone
+    ? 'Up next · $n · hold ⋮⋮ to reorder'
+    : 'Up next · $n · drag to reorder';
+String leadSourceYouFile(String f) => 'You · $f';
+const String kLeadSourceYou = 'You';
+const String kLeadSourceAgentFound = 'Agent found';
+const String kLeadSourceLeadSuggested = 'Lead suggested';
+const String kLeadSourceNeedsOk = 'Needs your OK';
+String leadAfterTask(String t) => 'After $t';
+String leadFoundIn(String t) => 'Found in $t';
+String leadYouAfter(String t) => 'You · after $t';
+String leadNeedsOkReason(String r) => 'Needs your OK · $r';
+const String kLeadAgentFoundReady = 'Agent found · ready';
+const String kLeadOk = 'OK';
+const String kLeadKeepAsIs = 'Keep as it was';
+String leadMoreFor(String t) => 'More for $t';
+const String kLeadMoveToTop = 'Move to top';
+const String kLeadMoveDown = 'Move down';
+const String kLeadDrop = 'Drop';
+String leadSuggestsHeading(int n) => 'Lead suggests · $n of 3';
+String leadSuggestsCollapsed(int n) => 'Lead suggests · $n ▸';
+const String kLeadAdd = 'Add';
+const String kLeadDismiss = 'Dismiss';
+String leadDroppedToggle(int n, {required bool open}) =>
+    'Dropped · $n ${open ? '▾' : '▸'}';
+String leadDroppedRow(String title, String time, {String? leadReason}) {
+  final base = '$title · dropped by you, $time';
+  return leadReason == null || leadReason.isEmpty
+      ? base
+      : "$base · Lead's suggestion: $leadReason";
+}
+
+String leadLeftOutAtImport(String text, String why) =>
+    '$text · left out at import, $why';
+const String kLeadBacklogFooter =
+    'To split, rewrite or add items, ask the Lead in the chat.';
+
+// ---- Plan card -------------------------------------------------------------
+
+String leadPlanHeading(String? file) =>
+    file == null || file.isEmpty ? 'Backlog' : 'Backlog from $file';
+String leadPlanGoal(String q) => 'Goal: “$q”';
+const String kLeadMayRun = 'May run ';
+String leadLeftOut(int n) => 'Left out · $n';
+String leadLeftOutRow(String t, String w) => '“$t” · $w';
+String leadPlanQuestions(int n, String task) =>
+    n == 1 ? 'One question · $task' : '$n questions';
+const String kLeadPlanOkNote =
+    "Your OK covers these items, goals, order and commands exactly as shown, and starts #1. If I later change a goal or need a new command, I'll ask again.";
+String leadPlanOkButton(String first) => 'OK, start $first';
+const String kLeadPlanChangeHint = 'To change something, reply in the chat.';
+String leadPlanConfirmedHeading(String? file, int n) =>
+    file == null || file.isEmpty
+    ? 'Backlog · $n items'
+    : 'Backlog from $file · $n items';
+String leadPlanConfirmed(String time, int q) =>
+    'You confirmed it at $time · $q ${q == 1 ? 'question' : 'questions'} answered';
+const String kLeadOpenBacklog = 'Open backlog ▸';
+String leadPlanNewBranchNote(String list, String name, String from) =>
+    'Items $list land on a new branch, $name, made from $from when you press OK. When the last one is done you can open one pull request for it.';
+
+// ---- Backlog changes card --------------------------------------------------
+
+String leadBacklogChanges(int n) => 'Backlog changes · $n';
+String leadBacklogChangesSub(String task) =>
+    'What finishing $task changed, and why.';
+const String kLeadChangeReady = 'Ready';
+const String kLeadChangeMovedUp = 'Moved up';
+const String kLeadChangeLeadSuggests = 'Lead suggests';
+const String kLeadChangeStarted = 'Started';
+String leadMovedRow(String t, int n) => '$t · now #$n';
+const String kLeadNextUp = 'Next up';
+String leadNextUpReason(String? dep, String time) => dep == null
+    ? 'Ready now. You confirmed it at $time.'
+    : 'Ready now: $dep was the only thing it waited on. You confirmed it at $time.';
+String leadStartItem(String t) => 'Start $t';
+String leadStartedItem(String t) => 'Started $t';
+const String kLeadNotNow = 'Not now';
+const String kLeadDontAsk = "Don't ask each time?";
+const String kLeadTurnOnKeepGoing = 'Turn on keep going ▸';
+
+// ---- Landings --------------------------------------------------------------
+
+const String kLeadLandsOnNewPrefix = 'Lands on new branch ';
+const String kLeadFromSep = ' · from ';
+const String kLeadHandOffTitle = 'Ready to hand off';
+String leadHandOffSummary(int n, String b) =>
+    n == 1 ? '1 task landed on $b' : '$n tasks landed on $b';
+String leadHandOffFrom(String f) => 'From $f · not pushed';
+String leadHandOffHelper(String b, String r, String f) =>
+    'An agent sends $b to $r and opens one pull request into $f. Nothing else is pushed.';
+const String kLeadCreatePr = 'Create PR';
+String leadHandOffNoRemote(String b) =>
+    'This project has no remote to send $b to.';
+const String kLeadOpeningPr = 'Opening pull request…';
+const String kLeadPrOpened = 'Pull request opened';
+const String kLeadOpenPr = 'Open pull request';
+const String kLeadHandOffRetry =
+    "The last try didn't finish. Press Create PR to try again.";
+String leadDoneLanded(String b) => 'Landed on $b · not pushed';
+
+// ---- Lead unavailable ------------------------------------------------------
+
+String leadWakeLine(String at) => 'Lead checks back at $at';
+String leadUnavailableTitle(String? resetsAt) =>
+    resetsAt == null || resetsAt.isEmpty
+    ? 'Lead unavailable'
+    : 'Lead unavailable · resets $resetsAt';
+const String kLeadCantSignInTitle = "The lead can't sign in";
+const String kLeadKeepsFailingTitle = 'The lead keeps failing';
+const String kLeadUnavailableBody =
+    "Your tasks keep their place. Antgrid holds the lead's messages until you wake it.";
+String leadSignInBody(String tool) =>
+    'Sign in to $tool on this computer, then wake the lead.';
+const String kLeadWakeLead = 'Wake the lead';
+const String kLeadWaking = 'Waking the lead…';

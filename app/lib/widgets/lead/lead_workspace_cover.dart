@@ -3,9 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_ui_api.dart';
+import 'lead_backlog_panel.dart';
 import 'lead_task_panel.dart';
 
-/// Puts the lead's task panel over the workspace tabs while one is open.
+/// Puts the lead's task or backlog panel over the workspace tabs while one is
+/// open.
 ///
 /// The tabs stay in the tree, offstage and with tickers off, so a terminal or
 /// the preview webview is not torn down just because a task was opened.
@@ -16,8 +18,8 @@ class LeadWorkspaceCover extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final target = ref.watch(leadTaskPanelShownProvider);
-    final covered = target != null;
+    final slot = ref.watch(leadPanelSlotProvider);
+    final covered = slot != null;
     // One stable shape either way: a different tree for the covered state would
     // re-parent the tabs and drop their state.
     return Stack(
@@ -32,16 +34,24 @@ class LeadWorkspaceCover extends ConsumerWidget {
             child: TickerMode(enabled: !covered, child: child),
           ),
         ),
-        if (target != null)
+        if (slot != null)
           Positioned.fill(
-            child: LeadTaskPanel(
-              taskId: target.taskId,
-              sheet: false,
-              onClose: () =>
-                  ref.read(leadPanelTaskProvider.notifier).set(null),
-              onAnswer: (id) =>
-                  ref.read(leadRevealApprovalProvider.notifier).set(id),
-            ),
+            child: switch (slot) {
+              LeadSlotTask(:final target) => LeadTaskPanel(
+                taskId: target.taskId,
+                sheet: false,
+                onClose: () =>
+                    ref.read(leadPanelTaskProvider.notifier).set(null),
+                onAnswer: (id) =>
+                    ref.read(leadRevealApprovalProvider.notifier).set(id),
+              ),
+              LeadSlotBacklog(:final sessionId) => LeadBacklogPanel(
+                sessionId: sessionId,
+                sheet: false,
+                onClose: () =>
+                    ref.read(leadBacklogPanelProvider.notifier).set(null),
+              ),
+            },
           ),
       ],
     );

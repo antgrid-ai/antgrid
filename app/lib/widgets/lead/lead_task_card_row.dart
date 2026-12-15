@@ -82,7 +82,11 @@ String _needsYouTitle(LeadNeedsYouModel n, LeadTaskModel task) {
     ),
     LeadNeedsYouKind.approval ||
     LeadNeedsYouKind.unknown => kLeadApprovalDefaultQuestion,
-    LeadNeedsYouKind.workerQuestion => kLeadQuestionRowTitle,
+    LeadNeedsYouKind.workerQuestion =>
+      n.plain != null ? kLeadPlainQuestionRowTitle : kLeadQuestionRowTitle,
+    LeadNeedsYouKind.leadQuestion => kLeadAskRowTitle,
+    // A lead outage has no task, so no task row ever shows it.
+    LeadNeedsYouKind.leadUnavailable => leadUnavailableTitle(null),
     LeadNeedsYouKind.workerFailed => leadWorkerFailedTitle(
       switch (n.detail['agent']) {
         final String a when a.isNotEmpty => a,
@@ -124,8 +128,10 @@ String _statusLine(
 ) => switch (task.state) {
   LeadTaskState.needsYou => _needsYouLine(task, state),
   LeadTaskState.queued => () {
-    final dep = state.tasks
-        .where((t) => t.id == task.dependsOnTaskId)
+    final dep = task.afterTaskIds
+        .map(state.taskById)
+        .nonNulls
+        .where((t) => t.state != LeadTaskState.done)
         .map((t) => t.title)
         .firstOrNull;
     return dep == null ? kLeadQueuedSlot : leadQueuedStarts(dep);
@@ -133,10 +139,18 @@ String _statusLine(
   LeadTaskState.paused => kLeadStatePaused,
   LeadTaskState.inControl => kLeadStateInControl,
   _ =>
-    task.now == null
+    task.questionWithLead != null
+        ? kLeadStateLeadReadingQuestion
+        : task.now == null
         ? kLeadStateWorking
         : leadNowLine(task.now!.text, leadAgo(leadTime(task.now!.at), now)),
 };
+
+String? _wakeLine(LeadTaskModel task, DateTime now) {
+  final wake = task.wake;
+  if (wake == null || task.state != LeadTaskState.working) return null;
+  return leadWakeLine(dayAwareTime(leadTime(wake.dueAt), now: now));
+}
 
 /// The newest chat message bound to the task that is not the one that created
 /// it, or null: later words get a one-line note on the card.
@@ -170,6 +184,8 @@ class _CardTile extends ConsumerWidget {
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
     final note = _laterMessage(task, state);
     final status = _statusLine(task, state, now);
+    final subtitle = task.research ? '$kLeadResearchShort · $status' : status;
+    final wake = _wakeLine(task, now);
 
     return CarbonInteraction(
       onPressed: () => onOpenTask(task.id),
@@ -262,11 +278,20 @@ class _CardTile extends ConsumerWidget {
             ],
             const SizedBox(height: CarbonSpacing.spacing02),
             Text(
-              status,
+              subtitle,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: _body(t, color: c.textSecondary),
             ),
+            if (wake != null) ...[
+              const SizedBox(height: CarbonSpacing.spacing02),
+              Text(
+                wake,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _body(t, color: c.textSecondary),
+              ),
+            ],
             if (note != null) ...[
               const SizedBox(height: CarbonSpacing.spacing02),
               Text(
@@ -392,6 +417,8 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
       integration: task.integration,
       base: base,
       git: git,
+      landingId: task.landingId,
+      landings: widget.state.landings,
     );
     final pushCallback = ref.watch(focusedProjectPushProvider);
     final canPush =
@@ -525,9 +552,13 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                 if (push.kind != LeadDonePushKind.none) ...[
                   const SizedBox(height: CarbonSpacing.spacing02),
                   Text(
-                    push.kind == LeadDonePushKind.pushed
-                        ? leadDonePushed(base)
-                        : leadDoneLocalMerge(base),
+                    switch (push.kind) {
+                      LeadDonePushKind.landing => leadDoneLanded(
+                        push.landedBranch ?? base,
+                      ),
+                      LeadDonePushKind.pushed => leadDonePushed(base),
+                      _ => leadDoneLocalMerge(base),
+                    },
                     style: _body(t, color: c.textSecondary),
                   ),
                 ],

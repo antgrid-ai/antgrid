@@ -2,6 +2,8 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -29,6 +31,8 @@ Future<void> _pump(
   List<Map<String, Object?>>? needsYou,
   List<Map<String, Object?>>? tasks,
   Map<String, Object?>? detailPatch,
+  List<Map<String, Object?>>? decisions,
+  List<Override> extraOverrides = const [],
 }) async {
   tester.view.physicalSize = phone
       ? const Size(390, 900)
@@ -38,6 +42,7 @@ Future<void> _pump(
   final state = leadStateFixture(
     tasks: tasks,
     needsYou: needsYou,
+    decisions: decisions,
     workers: workers ??
         [
           leadWorkerJson(goalIds: const ['t1-g2']),
@@ -50,6 +55,7 @@ Future<void> _pump(
       sentLog: sent,
       reply: reply,
     ),
+    ...extraOverrides,
     if (detailError)
       focusedLeadTaskDetailProvider.overrideWith(
         (ref, id) => AsyncError<LeadTaskDetailModel?>(
@@ -311,5 +317,262 @@ void main() {
       ),
     );
     expect(close.height, greaterThanOrEqualTo(44));
+  });
+
+  List<Map<String, Object?>> t1With(Map<String, Object?> patch) {
+    final all = leadStoryTasks();
+    return [
+      {...all.first, ...patch},
+      ...all.skip(1),
+    ];
+  }
+
+  Finder decisionsSection() => find.byWidgetPredicate(
+    (w) =>
+        w is Semantics &&
+        w.properties.label == 'Decisions for this task' &&
+        w.container,
+  );
+
+  Finder link(String label) =>
+      find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
+
+  const heldLine = 'The agent asked a question \u00b7 the lead is reading it';
+
+  for (final phone in [false, true]) {
+    final where = phone ? 'phone' : 'desktop';
+
+    testWidgets('$where: a held question shows the line and Answer it yourself', (
+      tester,
+    ) async {
+      final sent = <Map<String, Object?>>[];
+      await _pump(
+        tester,
+        phone: phone,
+        sent: sent,
+        tasks: t1With({
+          'state': 'working',
+          'questionWithLead': {'id': 'q1', 'since': leadAt(11, 0)},
+        }),
+      );
+      expect(find.text(heldLine), findsOneWidget);
+      expect(find.text('Step in on your computer.'), findsNothing);
+      final take = link('Answer it yourself');
+      expect(take, findsOneWidget);
+      if (phone) {
+        expect(tester.getSize(take).height, greaterThanOrEqualTo(44));
+      }
+      await tester.ensureVisible(take);
+      await tester.tap(take);
+      await tester.pump();
+      expect(sent.single, {
+        'kind': 'answer_needs_you',
+        'needsYouId': 'q1',
+        'choice': 'take',
+      });
+    });
+  }
+
+  testWidgets('without a held question the goal says Working', (tester) async {
+    await _pump(tester);
+    expect(find.text(heldLine), findsNothing);
+    expect(link('Answer it yourself'), findsNothing);
+  });
+
+  testWidgets('a held question is not offered while the owner holds the agent', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      tasks: t1With({
+        'questionWithLead': {'id': 'q1', 'since': leadAt(11, 0)},
+      }),
+      workers: [
+        leadWorkerJson(goalIds: const ['t1-g2'], inControl: true),
+      ],
+    );
+    expect(find.text(heldLine), findsNothing);
+    expect(link('Answer it yourself'), findsNothing);
+  });
+
+  testWidgets('decisions sit between the goals and the add input', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      decisions: [
+        leadDecisionJson('d1', taskId: 't1'),
+        leadDecisionJson('d2', taskId: 't1', text: 'No new packages'),
+      ],
+    );
+    expect(find.text('Decisions \u00b7 2'), findsOneWidget);
+    expect(decisionsSection(), findsOneWidget);
+    double y(Finder f) => tester.getTopLeft(f.first).dy;
+    expect(
+      y(find.text('Update the relay README')),
+      lessThan(y(find.text('Decisions \u00b7 2'))),
+    );
+    expect(
+      y(find.text('Decisions \u00b7 2')),
+      lessThan(y(find.text('Add to this task\u2026'))),
+    );
+    expect(find.text('Use the existing token set'), findsOneWidget);
+    expect(find.text('No new packages'), findsOneWidget);
+  });
+
+  testWidgets('no decisions leaves no Decisions section', (tester) async {
+    await _pump(tester);
+    expect(find.textContaining('Decisions'), findsNothing);
+    expect(decisionsSection(), findsNothing);
+  });
+
+  testWidgets('another task decision does not show here', (tester) async {
+    await _pump(
+      tester,
+      decisions: [leadDecisionJson('d1', taskId: 't2')],
+    );
+    expect(find.textContaining('Decisions'), findsNothing);
+  });
+
+  testWidgets('ended decisions fold under Earlier', (tester) async {
+    await _pump(
+      tester,
+      decisions: [
+        leadDecisionJson('d1', taskId: 't1'),
+        leadDecisionJson('d2', taskId: 't1', text: 'Use tabs', state: 'undone'),
+      ],
+    );
+    expect(find.text('Use tabs'), findsNothing);
+    expect(link('Earlier \u00b7 1'), findsOneWidget);
+  });
+
+  testWidgets('project decisions add a link that opens the backlog', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      decisions: [
+        leadDecisionJson('d1', taskId: 't1'),
+        leadDecisionJson('p1', scope: 'project', taskId: null),
+        leadDecisionJson('p2', scope: 'project', taskId: null, text: 'Two'),
+      ],
+      extraOverrides: [
+        activeSessionProvider.overrideWithValue(
+          const SessionEntry(
+            id: 's-lead',
+            name: 's-lead',
+            createdAt: 0,
+            lastUsedAt: 0,
+            archived: false,
+            running: false,
+            role: 'lead',
+          ),
+        ),
+      ],
+    );
+    expect(link('From the project \u00b7 2'), findsOneWidget);
+    await tester.tap(link('From the project \u00b7 2'));
+    await tester.pump();
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(LeadTaskPanel)),
+    );
+    expect(container.read(leadBacklogPanelProvider), 's-lead');
+  });
+
+  testWidgets('only project decisions show just the link', (tester) async {
+    await _pump(
+      tester,
+      decisions: [leadDecisionJson('p1', scope: 'project', taskId: null)],
+    );
+    expect(find.textContaining('Decisions \u00b7'), findsNothing);
+    expect(link('From the project \u00b7 1'), findsOneWidget);
+  });
+
+  testWidgets('a replaced goal is struck through and links to its successor', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      detailLoaded: false,
+      tasks: t1With({
+        'goals': [
+          {
+            ...leadGoalJson('t1-g1', title: 'Old wording', state: 'dropped'),
+            'replacedBy': 't1-g2',
+          },
+          leadGoalJson('t1-g2', title: 'New wording', state: 'active'),
+          leadGoalJson('t1-g3', title: 'Gone for good', state: 'dropped'),
+        ],
+      }),
+    );
+    final old = tester.widget<Text>(find.text('Old wording'));
+    expect(old.style?.decoration, TextDecoration.lineThrough);
+    expect(find.text('Gone for good'), findsNothing);
+    expect(link('Replaced by New wording'), findsOneWidget);
+  });
+
+  testWidgets('an assumed goal shows how it was read', (tester) async {
+    await _pump(
+      tester,
+      detailLoaded: false,
+      tasks: t1With({
+        'goals': [
+          {
+            ...leadGoalJson('t1-g1', title: 'Make it faster', state: 'active'),
+            'assumed': 'startup time',
+          },
+        ],
+      }),
+    );
+    expect(find.text('Assumed: startup time'), findsOneWidget);
+  });
+
+  testWidgets('a research task says it was started by the lead', (
+    tester,
+  ) async {
+    await _pump(tester, tasks: t1With({'research': true}));
+    expect(find.text('Research \u00b7 started by the lead'), findsOneWidget);
+  });
+
+  testWidgets('a task that is not research has no such label', (tester) async {
+    await _pump(tester);
+    expect(find.textContaining('started by the lead'), findsNothing);
+  });
+
+  for (final phone in [false, true]) {
+    testWidgets('${phone ? 'phone' : 'desktop'}: a wake shows its line and note '
+        'under Now', (tester) async {
+      await _pump(
+        tester,
+        phone: phone,
+        tasks: t1With({
+          'state': 'working',
+          'now': {'text': 'waiting on CI', 'at': leadAt(11, 1), 'by': 'worker'},
+          'wake': leadWakeJson(dueAt: leadAt(14, 0), note: 'check the deploy'),
+        }),
+      );
+      final wake = find.textContaining('Lead checks back at ');
+      expect(wake, findsOneWidget);
+      final note = find.text('check the deploy');
+      expect(note, findsOneWidget);
+      final now = find.textContaining('Now: waiting on CI');
+      expect(
+        tester.getTopLeft(wake).dy,
+        greaterThan(tester.getTopLeft(now).dy),
+      );
+      expect(
+        tester.getTopLeft(note).dy,
+        greaterThan(tester.getTopLeft(wake).dy),
+      );
+    });
+  }
+
+  testWidgets('a paused task shows no wake', (tester) async {
+    await _pump(
+      tester,
+      tasks: t1With({'state': 'paused', 'wake': leadWakeJson()}),
+    );
+    expect(find.textContaining('Lead checks back'), findsNothing);
+    expect(find.text('check the deploy'), findsNothing);
   });
 }

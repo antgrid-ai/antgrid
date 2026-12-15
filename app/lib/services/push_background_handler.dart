@@ -91,6 +91,7 @@ const kLeadAlwaysRingEvents = {
   'runaway',
   'worker_exited',
   'lead_stopped',
+  'lead_unavailable',
 };
 
 /// Lead events that follow the ordinary burst rule.

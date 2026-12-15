@@ -469,4 +469,265 @@ void main() {
       expect(find.byType(Icon), findsNothing);
     });
   });
+
+  group('plain worker question', () {
+    Map<String, Object?> plainQuestion({String? handed}) =>
+        leadNeedsYouJson(
+            id: 'q1',
+            kind: 'worker_question',
+            goalId: 't1-g2',
+            handedReason: handed,
+            plain: {
+              'prompt': 'Keep the old data?',
+              'recommended': 1,
+              'options': [
+                {
+                  'label': 'Throw it away',
+                  'answer': {'optionIds': ['a']},
+                },
+                {
+                  'label': 'Keep it',
+                  'detail': 'Safer',
+                  'answer': {'optionIds': ['b']},
+                },
+              ],
+            },
+          )
+          ..['workerId'] = 'w1'
+          ..['question'] = {
+            'questionId': 'qq1',
+            'kind': 'single_select',
+            'prompt': 'Run migration 0042 destructively?',
+            'options': [
+              {'id': 'a', 'label': 'Drop'},
+              {'id': 'b', 'label': 'Preserve'},
+            ],
+          };
+
+    for (final phone in [false, true]) {
+      final size = phone ? const Size(390, 844) : const Size(1000, 800);
+      final at = phone ? 'phone' : 'desktop';
+
+      testWidgets('shows the prompt, one recommended option, sends the index ($at)', (tester) async {
+        final sent = <Map<String, Object?>>[];
+        await _card(tester, plainQuestion(), sent: sent, size: size);
+        expect(find.text('The agent needs your choice'), findsOneWidget);
+        expect(find.text('Keep the old data?'), findsOneWidget);
+        expect(find.text('Throw it away'), findsOneWidget);
+        expect(find.text('Keep it (recommended)'), findsOneWidget);
+        expect(find.textContaining('(recommended)'), findsOneWidget);
+        expect(find.text('Safer'), findsOneWidget);
+        expect(find.text('Run migration 0042 destructively?'), findsNothing);
+        await tester.tap(find.text('Throw it away'));
+        await tester.pump();
+        await tester.tap(find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Send'));
+        await tester.pump();
+        expect(sent.single['choice'], 'answer');
+        expect(sent.single['plainOptionIndex'], 0);
+        expect(sent.single.containsKey('optionIds'), isFalse);
+        if (phone) {
+          for (final t in tester.widgetList<CarbonClickableTile>(find.byType(CarbonClickableTile))) {
+            expect(tester.getSize(find.byWidget(t)).height, greaterThanOrEqualTo(44));
+          }
+          final send = find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Send');
+          expect(tester.getSize(send).height, greaterThanOrEqualTo(44));
+        }
+      });
+    }
+
+    testWidgets('typed words are sent as text', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _card(tester, plainQuestion(), sent: sent);
+      await tester.enterText(find.byType(EditableText), 'Archive it first');
+      await tester.pump();
+      await tester.tap(find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Send'));
+      await tester.pump();
+      expect(sent.single['text'], 'Archive it first');
+      expect(sent.single.containsKey('plainOptionIndex'), isFalse);
+    });
+
+    testWidgets("See the agent's question reveals the original and picking sends optionIds", (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _card(tester, plainQuestion(), sent: sent);
+      await tester.tap(find.text("See the agent's question"));
+      await tester.pump();
+      expect(find.text("Hide the agent's question"), findsOneWidget);
+      final prompt = tester.widget<Text>(find.text('Run migration 0042 destructively?'));
+      final ty = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography;
+      expect(prompt.style?.fontFamily, ty.code.fontFamily);
+      await tester.tap(find.text('Preserve'));
+      await tester.pump();
+      expect(sent.single['optionIds'], ['b']);
+      expect(sent.single.containsKey('plainOptionIndex'), isFalse);
+    });
+
+    testWidgets('a lead that passed shows the went-to-you line', (tester) async {
+      await _card(tester, plainQuestion(handed: 'lead_passed'));
+      expect(
+        find.text("The lead did not answer, so this is the agent's question as asked."),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('no line when the owner opened it', (tester) async {
+      await _card(tester, plainQuestion(handed: 'user_opened'));
+      expect(find.textContaining('The lead did not answer'), findsNothing);
+    });
+
+    testWidgets('a row without plain renders the agent question', (tester) async {
+      final item = plainQuestion()..remove('plain');
+      await _card(tester, item);
+      expect(find.text('The agent asks'), findsOneWidget);
+      expect(find.text('Run migration 0042 destructively?'), findsOneWidget);
+      expect(find.text("See the agent's question"), findsNothing);
+    });
+  });
+
+  group('lead question', () {
+    Map<String, Object?> ask(int n, {String? taskId = 't1'}) => leadNeedsYouJson(
+      id: 'lq1',
+      kind: 'lead_question',
+      taskId: taskId,
+      ask: {
+        'questions': [
+          for (var i = 1; i <= n; i++)
+            {
+              'id': 'q$i',
+              'text': 'Question text $i',
+              'options': [
+                {'id': 'a', 'label': 'Yes $i', 'recommended': i == 1},
+                {'id': 'b', 'label': 'No $i'},
+              ],
+            },
+        ],
+      },
+    );
+
+    Finder btn(String l) => find.byWidgetPredicate((w) => w is CarbonButton && w.label == l);
+
+    testWidgets('one question is preselected and sends the option', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _card(tester, ask(1), sent: sent);
+      expect(find.text('The lead asks'), findsOneWidget);
+      expect(find.text('Yes 1 (recommended)'), findsOneWidget);
+      expect(find.textContaining('Your answer counts as your own words.'), findsOneWidget);
+      expect(tester.widget<CarbonButton>(btn('Send')).onPressed, isNotNull);
+      await tester.tap(btn('Send'));
+      await tester.pump();
+      expect(sent.single['choice'], 'answer');
+      expect(sent.single['answers'], [
+        {'questionId': 'q1', 'optionId': 'a'},
+      ]);
+    });
+
+    testWidgets('typing sends the words', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _card(tester, ask(1), sent: sent);
+      await tester.enterText(find.byType(EditableText), 'Something else');
+      await tester.pump();
+      await tester.tap(btn('Send'));
+      await tester.pump();
+      expect(sent.single['answers'], [
+        {'questionId': 'q1', 'text': 'Something else'},
+      ]);
+    });
+
+    testWidgets('three questions stay disabled until complete', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _card(tester, ask(3), sent: sent);
+      expect(find.text('Question 2 of 3'), findsOneWidget);
+      expect(tester.widget<CarbonButton>(btn('Send answers')).onPressed, isNull);
+      await tester.tap(find.text('No 2'));
+      await tester.pump();
+      await tester.tap(find.text('Yes 3'));
+      await tester.pump();
+      expect(tester.widget<CarbonButton>(btn('Send answers')).onPressed, isNotNull);
+      await tester.tap(btn('Send answers'));
+      await tester.pump();
+      expect((sent.single['answers'] as List).length, 3);
+    });
+
+    testWidgets('the header names the lead without a task', (tester) async {
+      await _card(tester, ask(1, taskId: null));
+      expect(find.text('Needs you · the lead'), findsOneWidget);
+    });
+
+    testWidgets('the header names the task when there is one', (tester) async {
+      await _card(tester, ask(1));
+      final title = tester
+          .widget<LeadNeedsYouCard>(find.byType(LeadNeedsYouCard))
+          .state
+          .tasks
+          .firstWhere((t) => t.id == 't1')
+          .title;
+      expect(find.text('Needs you · $title'), findsOneWidget);
+      expect(find.text('Needs you · the lead'), findsNothing);
+    });
+  });
+
+  group('lead unavailable', () {
+    Map<String, Object?> unavailable(Map<String, Object?> detail) =>
+        leadNeedsYouJson(id: 'lu1', kind: 'lead_unavailable', taskId: null, detail: detail);
+
+    testWidgets('usage limit with a reset time', (tester) async {
+      final at = DateTime(2026, 12, 12, 14, 5).millisecondsSinceEpoch;
+      await _card(tester, unavailable({'reason': 'usage_limit', 'resetsAt': at}));
+      expect(find.textContaining('Lead unavailable · resets '), findsOneWidget);
+      expect(find.textContaining('14:05'), findsWidgets);
+      expect(
+        find.text("Your tasks keep their place. Antgrid holds the lead's messages until you wake it."),
+        findsOneWidget,
+      );
+      expect(_buttons(tester), ["See what's running", 'Wake the lead']);
+    });
+
+    testWidgets('usage limit without a reset time', (tester) async {
+      await _card(tester, unavailable({'reason': 'usage_limit'}));
+      expect(find.text('Lead unavailable'), findsOneWidget);
+    });
+
+    testWidgets('sign in names the tool', (tester) async {
+      await _card(tester, unavailable({'reason': 'sign_in', 'tool': 'claude'}));
+      expect(find.text("The lead can't sign in"), findsOneWidget);
+      expect(find.text('Sign in to claude on this computer, then wake the lead.'), findsOneWidget);
+    });
+
+    testWidgets('an error shows its excerpt in the code style', (tester) async {
+      final sent = <Map<String, Object?>>[];
+      await _card(tester, unavailable({'reason': 'error', 'message': 'spawn failed'}), sent: sent);
+      expect(find.text('The lead keeps failing'), findsOneWidget);
+      final text = tester.widget<Text>(find.text('spawn failed'));
+      final ty = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography;
+      expect(text.style?.fontFamily, ty.code.fontFamily);
+      await tester.tap(find.text('Wake the lead'));
+      await tester.pump();
+      expect(sent.single['choice'], 'wake_lead');
+    });
+
+    testWidgets('while waking the primary is disabled', (tester) async {
+      await _card(tester, unavailable({'reason': 'error', 'wokenAt': 5000}));
+      expect(find.text('Wake the lead'), findsNothing);
+      final wake = tester.widget<CarbonButton>(
+        find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Waking the lead…'),
+      );
+      expect(wake.onPressed, isNull);
+    });
+
+    testWidgets('phone buttons are at least 44pt and full width', (tester) async {
+      await _card(tester, unavailable({'reason': 'usage_limit'}), size: const Size(390, 844));
+      for (final b in tester.widgetList<CarbonButton>(find.byType(CarbonButton))) {
+        final size = tester.getSize(find.byWidget(b));
+        expect(size.height, greaterThanOrEqualTo(44));
+        expect(size.width, greaterThan(300));
+      }
+    });
+  });
+
+  testWidgets('the stuck card carries the new body copy', (tester) async {
+    await _card(tester, _ny('stuck', detail: {'hint': 'h'}));
+    expect(
+      find.text('The lead changed course and the task still made no progress, so it stopped and is asking you.'),
+      findsOneWidget,
+    );
+  });
 }

@@ -62,6 +62,100 @@ LeadStateModel _state(
   approvals: const [],
 );
 
+Map<String, Object?> _msg(
+  int n, {
+  String? taskId,
+  String? binding,
+  String via = 'chat',
+  Map<String, Object?>? triage,
+  Map<String, Object?>? answerTo,
+}) => {
+  'id': _id(n),
+  'at': leadAt(10, n),
+  'taskId': taskId,
+  'binding': binding,
+  'via': via,
+  'preview': 'ask $n',
+  'triage': ?triage,
+  'answerTo': ?answerTo,
+};
+
+/// A full frame, so the new blocks parse through the same path the wire uses.
+LeadStateModel _full(
+  List<Map<String, Object?>> tasks, {
+  List<Map<String, Object?>> userMessages = const [],
+  List<Map<String, Object?>> leadAnswers = const [],
+  List<Map<String, Object?>> decisions = const [],
+  List<Map<String, Object?>> items = const [],
+  List<Map<String, Object?>> plans = const [],
+  List<Map<String, Object?>> changeSets = const [],
+  List<Map<String, Object?>> landings = const [],
+  String? nextReadyId,
+}) => LeadStateModel.fromJson({
+  'projectId': 'p',
+  'at': leadAt(11, 30),
+  'lead': {
+    'sessionId': 's-lead',
+    'tool': 'claude',
+    'status': 'running',
+    'concurrency': 3,
+  },
+  'tasks': tasks,
+  'approvals': const [],
+  'needsYou': const [],
+  'workers': const [],
+  'userMessages': userMessages,
+  'quiet': false,
+  'leadAnswers': leadAnswers,
+  'decisions': decisions,
+  'backlog': {
+    'keepGoing': false,
+    'items': items,
+    'plans': plans,
+    'leftOut': const [],
+    'changeSets': changeSets,
+    'dropped': const [],
+    'droppedCount': 0,
+    'nextReadyId': ?nextReadyId,
+  },
+  'landings': landings,
+})!;
+
+Map<String, Object?> _decision(String id, int minute) => {
+  'id': id,
+  'text': 'Use the new API',
+  'quote': 'use the new API',
+  'quoteClipped': false,
+  'scope': 'project',
+  'taskId': null,
+  'scopeBy': 'lead',
+  'state': 'live',
+  'at': leadAt(10, minute),
+};
+
+Map<String, Object?> _plan(String id, {String? askedBy, int minute = 5}) => {
+  'id': id,
+  'at': leadAt(10, minute),
+  'status': 'waiting',
+  'sourceLabel': 'from a chat',
+  'itemCount': 1,
+  'itemTitles': const ['One'],
+  'questionIds': const <String>[],
+  'askedBy': ?askedBy,
+  'answered': 0,
+};
+
+Map<String, Object?> _landing(String id, {int? readyAt, String state = 'ready'}) => {
+  'id': id,
+  'branch': 'antgrid/land',
+  'from': 'main',
+  'state': state,
+  'readyAt': ?readyAt,
+  'remote': null,
+  'taskIds': const <String>[],
+  'landedCount': 1,
+};
+
 Map<String, Object?> _task(
   String id,
   int n, {
@@ -269,7 +363,7 @@ void main() {
     );
   });
 
-  test('wrong task link follows the first Lead reply to a lead-bound '
+  test('triage row follows the first Lead reply to a lead-bound '
       'message', () {
     final out = LeadRowMerger().merge(
       base,
@@ -290,13 +384,13 @@ void main() {
         'lead.task:t1',
         'u2',
         'a2',
-        'lead.wrong_task:${_id(2)}',
+        'lead.triage:${_id(2)}',
         'working',
       ],
     );
   });
 
-  test("wrong task link hidden for a started task's message", () {
+  test("triage row hidden for a started task's message", () {
     final out = LeadRowMerger().merge(
       base,
       _state(
@@ -307,10 +401,10 @@ void main() {
       ),
       raw: false,
     );
-    expect(_labels(out).any((l) => l.startsWith('lead.wrong_task')), isFalse);
+    expect(_labels(out).any((l) => l.startsWith('lead.triage')), isFalse);
   });
 
-  test('wrong task link shows for a later lead-bound message to a started '
+  test('triage row shows for a later lead-bound message to a started '
       'task', () {
     final out = LeadRowMerger().merge(
       base,
@@ -323,7 +417,7 @@ void main() {
       ),
       raw: false,
     );
-    expect(_labels(out), contains('lead.wrong_task:${_id(2)}'));
+    expect(_labels(out), contains('lead.triage:${_id(2)}'));
   });
 
   test('draft confirm is full only when it is the only task', () {
@@ -364,5 +458,408 @@ void main() {
       identical(merger.filterOnly(base, raw: false), merger.filterOnly(base, raw: false)),
       isTrue,
     );
+  });
+
+  group('rows from the newer state blocks', () {
+    final timedRows = <TranscriptRow>[
+      _user(1, minute: 1),
+      _reply(1, minute: 2),
+      _user(2, minute: 10),
+      _reply(2, minute: 11),
+    ];
+
+    test('a decision row lands at its time, one older than the transcript at '
+        'the top', () {
+      final out = LeadRowMerger().merge(
+        timedRows,
+        _full(
+          const [],
+          decisions: [_decision('d1', 5), _decision('d0', 0)],
+        ),
+        raw: false,
+      );
+      expect(
+        _labels(out),
+        ['lead.decision:d0', 'u1', 'a1', 'lead.decision:d1', 'u2', 'a2'],
+      );
+    });
+
+    test('a lead answer row is time-placed', () {
+      final out = LeadRowMerger().merge(
+        timedRows,
+        _full(
+          [_task('t1', 1)],
+          leadAnswers: [
+            {
+              'id': 'la1',
+              'taskId': 't1',
+              'at': leadAt(10, 5),
+              'summary': 'Use A',
+              'reason': 'it fits',
+              'basis': {'kind': 'your_call'},
+              'agentQuestion': 'A or B?',
+            },
+          ],
+        ),
+        raw: false,
+      );
+      expect(
+        _labels(out),
+        ['u1', 'a1', 'lead.task:t1', 'lead.answered:la1', 'u2', 'a2'],
+      );
+    });
+
+    test('a REPORT delivery holding an answer makes no bubble', () {
+      final rows = <TranscriptRow>[
+        _user(1),
+        _reply(1),
+        _user(
+          3,
+          text:
+              '${kLeadReportPrefix}Rate limit", goal(s) none.\nThe user answered: A.\n\n[STATE]\nx',
+        ),
+      ];
+      final out = LeadRowMerger().merge(rows, _full(const []), raw: false);
+      expect(_labels(out), ['u1', 'a1']);
+    });
+
+    test('report-plus-STATE and event-plus-STATE rows are hidden in chat and '
+        'shown in raw', () {
+      final rows = <TranscriptRow>[
+        _user(1),
+        _reply(1),
+        _user(3, text: '${kLeadReportPrefix}Rate limit", done.\n\nSTATE\nx'),
+        _user(4, text: '$kLeadEventPrefix (newest last).\n\nSTATE\ny'),
+      ];
+      final chat = LeadRowMerger().merge(rows, _full(const []), raw: false);
+      expect(_labels(chat), ['u1', 'a1']);
+      final raw = LeadRowMerger().merge(rows, _full(const []), raw: true);
+      expect(_labels(raw), ['u1', 'a1', 'u3', 'u4']);
+    });
+
+    test('the triage row follows the first reply', () {
+      final out = LeadRowMerger().merge(
+        base,
+        _full(
+          const [],
+          userMessages: [
+            _msg(
+              2,
+              triage: {
+                'outcome': 'new_goal',
+                'taskIds': const <String>[],
+                'at': leadAt(10, 2),
+              },
+            ),
+          ],
+        ),
+        raw: false,
+      );
+      expect(
+        _labels(out),
+        ['u1', 'a1', 'u2', 'a2', 'lead.triage:${_id(2)}', 'working'],
+      );
+      final payload =
+          out.whereType<ExtensionRowData>().single.payload
+              as ({
+                String userMessageId,
+                String? currentTaskId,
+                bool isNewTaskDraft,
+                bool wrongTaskMenu,
+                LeadStateModel state,
+              });
+      expect(payload.wrongTaskMenu, isFalse);
+    });
+
+    test('an unbound replied chat message gets a Discussion row without the '
+        'menu', () {
+      final out = LeadRowMerger().merge(
+        base,
+        _full(const [], userMessages: [_msg(1)]),
+        raw: false,
+      );
+      expect(
+        _labels(out),
+        ['u1', 'a1', 'lead.triage:${_id(1)}', 'u2', 'a2', 'working'],
+      );
+      final payload =
+          out.whereType<ExtensionRowData>().single.payload
+              as ({
+                String userMessageId,
+                String? currentTaskId,
+                bool isNewTaskDraft,
+                bool wrongTaskMenu,
+                LeadStateModel state,
+              });
+      expect(payload.wrongTaskMenu, isFalse);
+    });
+
+    test('an unanswered message gets no triage row', () {
+      final out = LeadRowMerger().merge(
+        [_user(1), _working],
+        _full(const [], userMessages: [_msg(1)]),
+        raw: false,
+      );
+      expect(_labels(out), ['u1', 'working']);
+    });
+
+    test('a lead-bound message keeps the menu on its triage row', () {
+      final out = LeadRowMerger().merge(
+        base,
+        _full(
+          [_task('t1', 1)],
+          userMessages: [_msg(2, binding: 'lead')],
+        ),
+        raw: false,
+      );
+      final row = out.whereType<ExtensionRowData>().firstWhere(
+        (e) => e.kind == kLeadRowTriage,
+      );
+      expect(
+        (row.payload as ({
+          String userMessageId,
+          String? currentTaskId,
+          bool isNewTaskDraft,
+          bool wrongTaskMenu,
+          LeadStateModel state,
+        })).wrongTaskMenu,
+        isTrue,
+      );
+    });
+
+    test('the answer caption sits above the answer bubble', () {
+      final out = LeadRowMerger().merge(
+        base,
+        _full(
+          const [],
+          userMessages: [
+            _msg(
+              2,
+              via: 'lead_answer',
+              answerTo: {'needsYouId': 'n1', 'question': 'A or B?'},
+            ),
+          ],
+        ),
+        raw: false,
+      );
+      expect(
+        _labels(out),
+        ['u1', 'a1', 'lead.answer_to:${_id(2)}', 'u2', 'a2', 'working'],
+      );
+    });
+
+    test('compact items make no confirm row', () {
+      final state = _full(
+        [leadDraftJson()],
+        items: [
+          {
+            'id': 'b1',
+            'title': 'Compact',
+            'short': 'Compact',
+            'position': 0,
+            'source': 'user',
+            'afterTaskIds': const <String>[],
+            'confirmedAt': leadAt(10, 1),
+            'suggested': false,
+            'handPlaced': false,
+            'ready': true,
+            'firstMessageId': _id(1),
+          },
+        ],
+      );
+      expect(state.backlog.items.single.id, 'b1');
+      final out = LeadRowMerger().merge(base, state, raw: false);
+      expect(
+        _labels(out).where((l) => l.startsWith('lead.confirm')),
+        ['lead.confirm:d1'],
+      );
+    });
+
+    test('the plan anchors at the turn end of the message that asked', () {
+      final out = LeadRowMerger().merge(
+        base,
+        _full(
+          const [],
+          userMessages: [_msg(1, binding: 'lead')],
+          plans: [_plan('p1', askedBy: _id(1), minute: 59)],
+        ),
+        raw: false,
+      );
+      expect(
+        _labels(out),
+        [
+          'u1',
+          'a1',
+          'lead.triage:${_id(1)}',
+          'lead.plan:p1',
+          'u2',
+          'a2',
+          'working',
+        ],
+      );
+    });
+
+    test('a plan whose asking message is not loaded is time-placed', () {
+      final out = LeadRowMerger().merge(
+        timedRows,
+        _full(const [], plans: [_plan('p1', askedBy: _id(99), minute: 5)]),
+        raw: false,
+      );
+      expect(_labels(out), ['u1', 'a1', 'lead.plan:p1', 'u2', 'a2']);
+    });
+
+    test('a change set is time-placed', () {
+      final out = LeadRowMerger().merge(
+        timedRows,
+        _full(
+          const [],
+          changeSets: [
+            {
+              'id': 'c1',
+              'at': leadAt(10, 5),
+              'nextUp': 'none',
+              'changes': const <Object>[],
+            },
+          ],
+        ),
+        raw: false,
+      );
+      expect(_labels(out), ['u1', 'a1', 'lead.backlog_changes:c1', 'u2', 'a2']);
+    });
+
+    test('the Done row carries nextReadyId unless a change set finished the '
+        'task', () {
+      final done = _task(
+        't1',
+        1,
+        state: 'done',
+        finishedAt: leadAt(10, 5),
+      );
+      ({String? nextReadyId}) next(LeadStateModel state) {
+        final out = LeadRowMerger().merge(timedRows, state, raw: false);
+        final row = out.whereType<ExtensionRowData>().firstWhere(
+          (e) => e.kind == kLeadRowDone,
+        );
+        return (
+          nextReadyId:
+              (row.payload as ({
+                LeadTaskModel task,
+                LeadStateModel state,
+                String? nextReadyId,
+              })).nextReadyId,
+        );
+      }
+
+      expect(next(_full([done], nextReadyId: 'b1')).nextReadyId, 'b1');
+      expect(
+        next(
+          _full(
+            [done],
+            nextReadyId: 'b1',
+            changeSets: [
+              {
+                'id': 'c1',
+                'at': leadAt(10, 6),
+                'finishedTaskId': 't1',
+                'nextUp': 'offered',
+                'changes': const <Object>[],
+              },
+            ],
+          ),
+        ).nextReadyId,
+        isNull,
+      );
+    });
+
+    test('only the newest Done row carries nextReadyId', () {
+      final out = LeadRowMerger().merge(
+        timedRows,
+        _full(
+          [
+            _task('t1', 1, state: 'done', finishedAt: leadAt(10, 5)),
+            _task(
+              't2',
+              2,
+              order: 2,
+              state: 'done',
+              finishedAt: leadAt(10, 12),
+            ),
+          ],
+          nextReadyId: 'b1',
+        ),
+        raw: false,
+      );
+      final offers = {
+        for (final e in out.whereType<ExtensionRowData>())
+          if (e.kind == kLeadRowDone)
+            e.key:
+                (e.payload as ({
+                  LeadTaskModel task,
+                  LeadStateModel state,
+                  String? nextReadyId,
+                })).nextReadyId,
+      };
+      expect(offers, {'t1': null, 't2': 'b1'});
+    });
+
+    test('the hand-off lands at readyAt and the publish task gets no Done '
+        'row', () {
+      final publish = {
+        ..._task('t1', 1, state: 'done', finishedAt: leadAt(10, 5)),
+        'publishes': 'l1',
+      };
+      final out = LeadRowMerger().merge(
+        timedRows,
+        _full(
+          [publish],
+          landings: [
+            _landing('l1', readyAt: leadAt(10, 6)),
+            _landing('l2', state: 'open'),
+          ],
+        ),
+        raw: false,
+      );
+      expect(
+        _labels(out),
+        ['u1', 'a1', 'lead.task:t1', 'lead.hand_off:l1', 'u2', 'a2'],
+      );
+    });
+
+    test('two user rows with the same Lead message id render once and the '
+        'anchor still resolves', () {
+      final again = MessageRowData(
+        _user(1).item.copyWith(itemId: 'u1again'),
+        turnId: 't1again',
+        isUser: true,
+      );
+      final rows = <TranscriptRow>[
+        _user(1),
+        _reply(1),
+        again,
+        _reply(3),
+        _user(2),
+        _reply(2),
+      ];
+      final out = LeadRowMerger().merge(
+        rows,
+        _full([_task('t1', 1)]),
+        raw: false,
+      );
+      expect(_labels(out), ['u1', 'a1', 'a3', 'lead.task:t1', 'u2', 'a2']);
+      final raw = LeadRowMerger().merge(
+        rows,
+        _full([_task('t1', 1)]),
+        raw: true,
+      );
+      expect(_labels(raw), [
+        'u1',
+        'a1',
+        'lead.task:t1',
+        'u1again',
+        'a3',
+        'u2',
+        'a2',
+      ]);
+    });
   });
 }

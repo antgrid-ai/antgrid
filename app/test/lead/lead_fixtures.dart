@@ -66,7 +66,6 @@ Map<String, dynamic> leadDraftDetail(String id) => {
   'goals': [leadFullGoal('1')],
   'allowedCommands': <Map<String, dynamic>>[],
   'approvedCommands': <Map<String, dynamic>>[],
-  'plan': {'steps': <Map<String, dynamic>>[]},
   'safeguards': <Map<String, dynamic>>[],
   'firstWords': 'draft words',
   'needsYouIds': <String>[],
@@ -87,6 +86,10 @@ Map<String, dynamic> leadStateFrame(List<Map<String, dynamic>> tasks) => {
   'workers': <Map<String, dynamic>>[],
   'userMessages': <Map<String, dynamic>>[],
   'quiet': false,
+  'leadAnswers': <Map<String, dynamic>>[],
+  'decisions': <Map<String, dynamic>>[],
+  'backlog': leadBacklogJson(),
+  'landings': <Map<String, dynamic>>[],
 };
 
 
@@ -127,7 +130,12 @@ Map<String, Object?> leadTaskJson(
   int? lastActivityAt,
   int? finishedAt,
   String? doneSummary,
-  String? dependsOnTaskId,
+  List<String> afterTaskIds = const [],
+  Map<String, Object?>? questionWithLead,
+  bool research = false,
+  String? landingId,
+  String? publishes,
+  Map<String, Object?>? wake,
   List<String> needsYouIds = const [],
   int asked = 0,
   String? firstMessageId,
@@ -152,7 +160,12 @@ Map<String, Object?> leadTaskJson(
   'lastActivityAt': ?lastActivityAt,
   'finishedAt': ?finishedAt,
   'doneSummary': ?doneSummary,
-  'dependsOnTaskId': ?dependsOnTaskId,
+  'afterTaskIds': afterTaskIds,
+  'questionWithLead': ?questionWithLead,
+  if (research) 'research': true,
+  'landingId': ?landingId,
+  'publishes': ?publishes,
+  'wake': ?wake,
   'busy': false,
   'integration': ?integration,
   'needsYouIds': needsYouIds,
@@ -198,6 +211,14 @@ Map<String, Object?> leadNeedsYouJson({
   String? approvalId,
   Map<String, Object?> detail = const {},
   int? since,
+  Map<String, Object?>? question,
+  String? waitsOn,
+  int? leadSeenAt,
+  Map<String, Object?>? plain,
+  String? answeredBy,
+  Map<String, Object?>? leadAnswer,
+  String? handedReason,
+  Map<String, Object?>? ask,
 }) => {
   'id': id,
   'taskId': ?taskId,
@@ -206,6 +227,14 @@ Map<String, Object?> leadNeedsYouJson({
   'approvalId': ?approvalId,
   'since': since ?? leadAt(11, 20),
   'detail': detail,
+  'question': ?question,
+  'waitsOn': ?waitsOn,
+  'leadSeenAt': ?leadSeenAt,
+  'plain': ?plain,
+  'answeredBy': ?answeredBy,
+  'leadAnswer': ?leadAnswer,
+  'handedReason': ?handedReason,
+  'ask': ?ask,
 };
 
 Map<String, Object?> leadWorkerJson({
@@ -237,6 +266,9 @@ Map<String, Object?> leadUserMessageJson(
   String via = 'chat',
   String preview = 'do the thing',
   int? at,
+  Map<String, Object?>? triage,
+  List<String>? alsoTaskIds,
+  Map<String, Object?>? answerTo,
 }) => {
   'id': id,
   'at': at ?? leadAt(10, 2),
@@ -244,6 +276,9 @@ Map<String, Object?> leadUserMessageJson(
   'binding': binding,
   'via': via,
   'preview': preview,
+  'triage': ?triage,
+  'alsoTaskIds': ?alsoTaskIds,
+  'answerTo': ?answerTo,
 };
 
 /// The default story: a task that needs you, two working, one queued behind
@@ -299,7 +334,7 @@ List<Map<String, Object?>> leadStoryTasks() => [
       leadGoalJson('t2-g2', state: 'active'),
       leadGoalJson('t2-g3'),
     ],
-    now: {'text': 'replacing colours…', 'at': leadAt(11, 1), 'by': 'lead'},
+    now: {'text': 'replacing colours…', 'at': leadAt(11, 1), 'by': 'worker'},
   ),
   leadTaskJson(
     't3',
@@ -309,7 +344,7 @@ List<Map<String, Object?>> leadStoryTasks() => [
     n: 0,
     m: 2,
     goals: [leadGoalJson('t3-g1', state: 'active'), leadGoalJson('t3-g2')],
-    now: {'text': 'reading the test', 'at': leadAt(11, 0), 'by': 'lead'},
+    now: {'text': 'reading the test', 'at': leadAt(11, 0), 'by': 'worker'},
   ),
   leadTaskJson(
     't4',
@@ -318,7 +353,7 @@ List<Map<String, Object?>> leadStoryTasks() => [
     state: 'queued',
     order: 4,
     m: 1,
-    dependsOnTaskId: 't2',
+    afterTaskIds: const ['t2'],
   ),
   leadTaskJson(
     't5',
@@ -345,6 +380,10 @@ LeadStateModel leadStateFixture({
   List<Map<String, Object?>>? workers,
   List<Map<String, Object?>>? userMessages,
   Map<String, Object?>? lead,
+  List<Map<String, Object?>>? decisions,
+  List<Map<String, Object?>>? leadAnswers,
+  Map<String, Object?>? backlog,
+  List<Map<String, Object?>>? landings,
   bool hasLead = true,
   bool storeUnreadable = false,
   bool storeWriteFailing = false,
@@ -387,6 +426,10 @@ LeadStateModel leadStateFixture({
               ),
         ],
     'quiet': false,
+    'leadAnswers': leadAnswers ?? const <Map<String, Object?>>[],
+    'decisions': decisions ?? const <Map<String, Object?>>[],
+    'backlog': backlog ?? leadBacklogJson(),
+    'landings': landings ?? const <Map<String, Object?>>[],
   };
   return LeadStateModel.fromJson(json)!;
 }
@@ -498,7 +541,6 @@ Map<String, Object?> leadDetailJson({
     {'command': 'bun test', 'sourceMessageId': 'm-t1', 'at': leadAt(10, 2)},
   ],
   'approvedCommands': const <Map<String, Object?>>[],
-  'plan': {'steps': const <Map<String, Object?>>[]},
   'needsYouIds': const ['ny1'],
   if (withFinalCheck)
     'finalCheck': [
@@ -589,7 +631,6 @@ Map<String, Object?> leadDraftJson({
     {'command': 'bun test', 'sourceMessageId': 'm-$id', 'at': leadAt(11, 40)},
   ],
   'approvedCommands': const <Map<String, Object?>>[],
-  'plan': {'steps': const <Map<String, Object?>>[]},
   'safeguards': const <Map<String, Object?>>[],
   'needsYouIds': const <String>[],
   if (withBase)
@@ -620,3 +661,295 @@ List<Override> leadTestOverrides({
     return reply?.call(action) ?? const LeadOk({});
   }),
 ];
+
+/// A decision as a `lead:state` frame carries it.
+Map<String, Object?> leadDecisionJson(
+  String id, {
+  String text = 'Use the existing token set',
+  String quote = 'keep the existing tokens',
+  String scope = 'task',
+  String? taskId = 't1',
+  String state = 'live',
+  String scopeBy = 'lead',
+  String? why,
+  String? replaces,
+  String? replacedBy,
+  int? at,
+  int? endedAt,
+  String? endedBy,
+}) => {
+  'id': id,
+  'text': text,
+  'quote': quote,
+  'quoteClipped': false,
+  'why': ?why,
+  'scope': scope,
+  'taskId': taskId,
+  'scopeBy': scopeBy,
+  'state': state,
+  'replaces': ?replaces,
+  'replacedBy': ?replacedBy,
+  'at': at ?? leadAt(10, 30),
+  'endedAt': ?endedAt,
+  'endedBy': ?endedBy,
+};
+
+Map<String, Object?> leadTriageJson({
+  String outcome = 'discussion',
+  List<String> taskIds = const [],
+  int? at,
+  String? assumed,
+  int? forwardedAt,
+  int? notThisAt,
+}) => {
+  'outcome': outcome,
+  'taskIds': taskIds,
+  'at': at ?? leadAt(10, 3),
+  'assumed': ?assumed,
+  'forwardedAt': ?forwardedAt,
+  'notThisAt': ?notThisAt,
+};
+
+/// The Lead's own question to the owner (`needsYou.ask`).
+Map<String, Object?> leadAskJson({
+  List<Map<String, Object?>>? questions,
+  List<String> aboutMessageIds = const ['m-t1'],
+  List<String>? answerMessageIds,
+  String? withdrawnBy,
+  int? itemIndex,
+}) => {
+  'questions':
+      questions ??
+      [
+        {
+          'id': 'q1',
+          'text': 'Which branch should this land on?',
+          'options': [
+            {'id': 'a', 'label': 'development', 'recommended': true},
+            {'id': 'b', 'label': 'main'},
+          ],
+        },
+      ],
+  'aboutMessageIds': aboutMessageIds,
+  'answerMessageIds': ?answerMessageIds,
+  'withdrawnBy': ?withdrawnBy,
+  'itemIndex': ?itemIndex,
+};
+
+Map<String, Object?> leadPlainQuestionJson() => {
+  'prompt': 'Should the toggle be on by default?',
+  'options': [
+    {
+      'label': 'Yes, on by default',
+      'detail': 'Most people want it',
+      'answer': {
+        'optionIds': ['on'],
+      },
+    },
+    {
+      'label': 'No, off by default',
+      'answer': {'text': 'off by default'},
+    },
+  ],
+  'recommended': 0,
+};
+
+Map<String, Object?> leadAnswerJson({
+  String id = 'la1',
+  String taskId = 't1',
+  String summary = 'Chose off by default',
+  String reason = 'You said keep it opt-in',
+  Map<String, Object?>? basis,
+  String agentQuestion = 'Should the toggle be on by default?',
+  int? at,
+}) => {
+  'id': id,
+  'taskId': taskId,
+  'at': at ?? leadAt(11, 10),
+  'summary': summary,
+  'reason': reason,
+  'basis': basis ?? {'kind': 'user_words', 'at': leadAt(10, 2)},
+  'agentQuestion': agentQuestion,
+};
+
+Map<String, Object?> leadBacklogItemJson(
+  String id, {
+  String? title,
+  String? short,
+  int position = 1,
+  String source = 'user',
+  List<String> afterTaskIds = const [],
+  String? waitsOn,
+  bool suggested = false,
+  bool handPlaced = false,
+  bool ready = true,
+  String? why,
+  String? needsOkReason,
+  int? confirmedAt,
+  String? orderNote,
+}) => {
+  'id': id,
+  'title': title ?? 'Item $id',
+  'short': short ?? 'I$id',
+  'position': suggested ? 0 : position,
+  'source': source,
+  'why': ?why,
+  'afterTaskIds': afterTaskIds,
+  'waitsOn': ?waitsOn,
+  'confirmedAt': ?confirmedAt,
+  if (needsOkReason != null) 'needsOk': {'reason': needsOkReason},
+  'suggested': suggested,
+  'handPlaced': handPlaced,
+  'ready': ready,
+  'orderNote': ?orderNote,
+};
+
+Map<String, Object?> leadPlanHeaderJson(
+  String id, {
+  String status = 'waiting',
+  List<String> itemTitles = const ['First item', 'Second item'],
+  String sourceLabel = 'your messages',
+  List<String> questionIds = const [],
+  int answered = 0,
+  int? at,
+}) => {
+  'id': id,
+  'at': at ?? leadAt(10, 20),
+  'status': status,
+  'sourceLabel': sourceLabel,
+  'itemCount': itemTitles.length,
+  'itemTitles': itemTitles,
+  'questionIds': questionIds,
+  'answered': answered,
+};
+
+Map<String, Object?> leadChangeSetJson(
+  String id, {
+  String? finishedTaskId,
+  String? nextUpTaskId,
+  String nextUp = 'none',
+  List<Map<String, Object?>> changes = const [],
+  int? at,
+}) => {
+  'id': id,
+  'at': at ?? leadAt(11, 12),
+  'finishedTaskId': ?finishedTaskId,
+  'nextUpTaskId': ?nextUpTaskId,
+  'nextUp': nextUp,
+  'changes': changes,
+};
+
+/// The backlog block of a `lead:state` frame; empty by default.
+Map<String, Object?> leadBacklogJson({
+  bool keepGoing = false,
+  bool keepGoingWaits = false,
+  List<Map<String, Object?>> items = const [],
+  List<Map<String, Object?>> plans = const [],
+  List<Map<String, Object?>> leftOut = const [],
+  List<Map<String, Object?>> changeSets = const [],
+  List<Map<String, Object?>> dropped = const [],
+  int? droppedCount,
+  String? nextReadyId,
+}) => {
+  'keepGoing': keepGoing,
+  'keepGoingWaits': keepGoingWaits,
+  'items': items,
+  'plans': plans,
+  'leftOut': leftOut,
+  'changeSets': changeSets,
+  'dropped': dropped,
+  'droppedCount': droppedCount ?? dropped.length,
+  'nextReadyId': ?nextReadyId,
+};
+
+Map<String, Object?> leadLandingJson(
+  String id, {
+  String branch = 'feat/settings',
+  String from = 'development',
+  String state = 'open',
+  String? remote = 'origin',
+  List<String> taskIds = const [],
+  int landedCount = 0,
+  int? readyAt,
+  Map<String, Object?>? publish,
+}) => {
+  'id': id,
+  'branch': branch,
+  'from': from,
+  'state': state,
+  'remote': remote,
+  'taskIds': taskIds,
+  'landedCount': landedCount,
+  'readyAt': ?readyAt,
+  'publish': ?publish,
+};
+
+Map<String, Object?> leadWakeJson({int? dueAt, String note = 'check the deploy'}) => {
+  'dueAt': dueAt ?? leadAt(14, 0),
+  'note': note,
+};
+
+/// A `get_plan` result: two items, the second waiting on the first.
+Map<String, Object?> leadPlanJson({
+  String id = 'p1',
+  String status = 'waiting',
+}) => {
+  'id': id,
+  'at': leadAt(10, 20),
+  'status': status,
+  'source': {
+    'kind': 'chat',
+    'userMessageIds': ['m-t1'],
+  },
+  'intro': 'Two steps, in this order.',
+  'items': [
+    {
+      'title': 'First item',
+      'short': 'First',
+      'why': 'You asked for it first',
+      'orderNote': '',
+      'after': <int>[],
+      'goals': [
+        {
+          'title': 'Do the first thing',
+          'quote': 'do the first thing',
+          'userMessageId': 'm-t1',
+          'proof': {
+            'kind': 'commands',
+            'commands': ['bun test'],
+          },
+        },
+      ],
+      'commands': ['bun test'],
+      'landsOn': {
+        'base': {
+          'branch': 'development',
+          'quote': 'into development',
+          'userMessageId': 'm-t1',
+        },
+      },
+      'decisionIds': ['d1'],
+    },
+    {
+      'title': 'Second item',
+      'short': 'Second',
+      'orderNote': 'after the first',
+      'after': [1],
+      'goals': [
+        {
+          'title': 'Do the second thing',
+          'quote': 'then the second',
+          'proof': {'kind': 'report'},
+        },
+      ],
+      'commands': <String>[],
+      'landsOn': {
+        'newBranch': {'name': 'feat/second', 'from': 'development'},
+      },
+    },
+  ],
+  'leftOut': [
+    {'text': 'Rewrite the docs', 'why': 'not asked for'},
+  ],
+  'questionIds': <String>[],
+};

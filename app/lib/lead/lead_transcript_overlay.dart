@@ -8,7 +8,13 @@ import 'lead_user_prefix.dart';
 const kLeadRowTask = 'lead.task';
 const kLeadRowConfirm = 'lead.confirm';
 const kLeadRowDone = 'lead.done';
-const kLeadRowWrongTask = 'lead.wrong_task';
+const kLeadRowTriage = 'lead.triage';
+const kLeadRowLeadAnswered = 'lead.answered';
+const kLeadRowDecision = 'lead.decision';
+const kLeadRowAnswerTo = 'lead.answer_to';
+const kLeadRowPlan = 'lead.plan';
+const kLeadRowBacklogChanges = 'lead.backlog_changes';
+const kLeadRowHandOff = 'lead.hand_off';
 const kLeadRowCancelConfirm = 'lead.cancel_confirm';
 const kLeadRowStoreUnreadable = 'lead.store_unreadable';
 
@@ -19,10 +25,13 @@ const kLeadEventPrefix = 'Antgrid events for this project';
 const kLeadQuestionPrefix = 'Antgrid question from task "';
 
 // Within one insertion point: a link right after the reply it belongs to, then
-// task rows, then the time-placed rows, so a later row never jumps a card.
-const int _rankWrongTask = 0;
+// task rows, then the time-placed rows, so a later row never jumps a card. The
+// caption of an answer sorts last because it sits above the bubble that follows
+// the earlier turn's rows.
+const int _rankTriage = 0;
 const int _rankTask = 1;
 const int _rankTimed = 2;
+const int _rankAnswerTo = 3;
 
 // Sorts unanchored tasks (by when they were asked) after the anchored ones that
 // share the tail position, which sort by their order.
@@ -74,13 +83,16 @@ class LeadRowMerger {
     Map<String, int>? ids,
   ) {
     final out = <TranscriptRow>[];
+    final seen = <String>{};
     for (final row in base) {
       if (!raw && !_isConversation(row)) continue;
       if (row is MessageRowData && row.isUser) {
         final text = row.item.text ?? '';
         final id = leadUserMessageIdOf(text);
         if (!raw && _isDelivery(text)) continue;
-        if (id != null) ids?[id] = out.length;
+        // A requeued line is injected again under the same prefix.
+        if (!raw && id != null && !seen.add(id)) continue;
+        if (id != null) ids?.putIfAbsent(id, () => out.length);
         if (!raw && id != null) {
           final item = row.item;
           final stripped = _stripped[item] ??= item.copyWith(
@@ -197,27 +209,46 @@ class LeadRowMerger {
       }
     }
 
-    // Wrong-task links.
+    // Triage rows, after the Lead's first reply to the owner's message.
     ids.forEach((messageId, userIndex) {
       final m = messageById[messageId];
       if (m == null) return;
       final bound = m.taskId == null ? null : taskById[m.taskId];
       final draft = bound != null && bound.state == LeadTaskState.draft;
-      if (m.binding != 'lead' && !draft) return;
       // The bridge refuses to move the message that started a task.
-      if (bound != null && !draft && bound.firstMessageId == messageId) return;
+      final startedIt =
+          bound != null && !draft && bound.firstMessageId == messageId;
+      final wrongTaskMenu = (m.binding == 'lead' || draft) && !startedIt;
+      final discussion =
+          m.triage == null &&
+          m.viaKind == LeadMessageVia.chat &&
+          m.binding == null &&
+          m.taskId == null;
+      final answerTo = m.answerTo;
+      if (answerTo != null) {
+        add(
+          userIndex,
+          _rankAnswerTo,
+          0,
+          TranscriptRow.extension(kLeadRowAnswerTo, (
+            question: answerTo.question,
+          ), key: messageId),
+        );
+      }
+      if (m.triage == null && !wrongTaskMenu && !discussion) return;
       final end = turnEnd(userIndex);
       for (var i = userIndex + 1; i < end; i++) {
         final r = out[i];
         if (r is MessageRowData && !r.isUser) {
           add(
             i + 1,
-            _rankWrongTask,
+            _rankTriage,
             0,
-            TranscriptRow.extension(kLeadRowWrongTask, (
+            TranscriptRow.extension(kLeadRowTriage, (
               userMessageId: messageId,
               currentTaskId: m.taskId,
               isNewTaskDraft: draft,
+              wrongTaskMenu: wrongTaskMenu,
               state: state,
             ), key: messageId),
           );
@@ -226,18 +257,108 @@ class LeadRowMerger {
       }
     });
 
+    // Plan cards hang from the message that asked for the plan.
+    final timedPlans = <LeadPlanHeaderModel>[];
+    for (final plan in state.backlog.plans) {
+      final askedBy = plan.askedBy;
+      final anchorIndex = askedBy == null ? null : ids[askedBy];
+      if (anchorIndex == null) {
+        timedPlans.add(plan);
+        continue;
+      }
+      add(
+        turnEnd(anchorIndex),
+        _rankTask,
+        plan.at,
+        TranscriptRow.extension(kLeadRowPlan, (
+          plan: plan,
+          state: state,
+        ), key: plan.id),
+      );
+    }
+
     // Rows that belong to a moment rather than to a message.
     final timed = <({int at, TranscriptRow row})>[];
+    for (final plan in timedPlans) {
+      timed.add((
+        at: plan.at,
+        row: TranscriptRow.extension(kLeadRowPlan, (
+          plan: plan,
+          state: state,
+        ), key: plan.id),
+      ));
+    }
+    final done = <({int at, LeadTaskModel task})>[];
     for (final task in state.tasks) {
       if (task.state != LeadTaskState.done) continue;
+      // The hand-off row tells a publish task's ending.
+      if (task.publishes != null) continue;
       final at = task.finishedAt ?? task.lastActivityAt;
       if (at == null) continue;
+      done.add((at: at, task: task));
+    }
+    // The fallback offer rides only the newest Done row: older rows would all
+    // repeat the same item, and a change set that names the task already
+    // made its offer.
+    ({int at, LeadTaskModel task})? newest;
+    for (final d in done) {
+      if (newest == null || d.at >= newest.at) newest = d;
+    }
+    final newestId = newest?.task.id;
+    final fallbackFor =
+        state.backlog.changeSets.any((c) => c.finishedTaskId == newestId)
+        ? null
+        : newestId;
+    for (final d in done) {
       timed.add((
-        at: at,
+        at: d.at,
         row: TranscriptRow.extension(kLeadRowDone, (
-          task: task,
+          task: d.task,
           state: state,
-        ), key: task.id),
+          nextReadyId: d.task.id == fallbackFor
+              ? state.backlog.nextReadyId
+              : null,
+        ), key: d.task.id),
+      ));
+    }
+    for (final answer in state.leadAnswers) {
+      final task = taskById[answer.taskId];
+      if (task == null) continue;
+      timed.add((
+        at: answer.at,
+        row: TranscriptRow.extension(kLeadRowLeadAnswered, (
+          answer: answer,
+          task: task,
+        ), key: answer.id),
+      ));
+    }
+    for (final decision in state.decisions) {
+      timed.add((
+        at: decision.at,
+        row: TranscriptRow.extension(kLeadRowDecision, (
+          decision: decision,
+          state: state,
+        ), key: decision.id),
+      ));
+    }
+    for (final changeSet in state.backlog.changeSets) {
+      timed.add((
+        at: changeSet.at,
+        row: TranscriptRow.extension(kLeadRowBacklogChanges, (
+          changeSet: changeSet,
+          state: state,
+        ), key: changeSet.id),
+      ));
+    }
+    for (final landing in state.landings) {
+      final readyAt = landing.readyAt;
+      if (readyAt == null || landing.state == LeadLandingState.open) continue;
+      timed.add((
+        at: readyAt,
+        row: TranscriptRow.extension(kLeadRowHandOff, (
+          landing: landing,
+          state: state,
+        ), key: landing.id),
       ));
     }
     for (final n in state.needsYou) {
@@ -252,7 +373,11 @@ class LeadRowMerger {
         ), key: n.id),
       ));
     }
-    timed.sort((a, b) => a.at.compareTo(b.at));
+    final order = {for (var i = 0; i < timed.length; i++) timed[i].row: i};
+    timed.sort((a, b) {
+      final byAt = a.at.compareTo(b.at);
+      return byAt != 0 ? byAt : order[a.row]!.compareTo(order[b.row]!);
+    });
     for (final t in timed) {
       add(_timePosition(out, t.at, tail), _rankTimed, 0, t.row);
     }

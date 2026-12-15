@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,10 +21,14 @@ import '../../providers/pending_lead_task.dart';
 import '../../services/app_settings_service.dart';
 import '../agent_transcript_view.dart';
 import '../transcript/composer_override.dart';
+import 'lead_backlog_changes_card.dart';
 import 'lead_chat_rows.dart';
 import 'lead_composer_hook.dart';
 import 'lead_confirm_card.dart';
+import 'lead_decision_row.dart';
+import 'lead_hand_off_card.dart';
 import 'lead_needs_you_card.dart';
+import 'lead_plan_card.dart';
 import 'lead_task_card_row.dart';
 import 'lead_task_ledger.dart' show showLeadHowItsDone;
 import 'lead_step_in_bar.dart';
@@ -40,7 +46,13 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowTask, _taskRow);
   registerTranscriptRowBuilder(kLeadRowConfirm, _confirmRow);
   registerTranscriptRowBuilder(kLeadRowDone, _doneRow);
-  registerTranscriptRowBuilder(kLeadRowWrongTask, _wrongTaskRow);
+  registerTranscriptRowBuilder(kLeadRowTriage, _triageRow);
+  registerTranscriptRowBuilder(kLeadRowLeadAnswered, _leadAnsweredRow);
+  registerTranscriptRowBuilder(kLeadRowAnswerTo, _answerToRow);
+  registerTranscriptRowBuilder(kLeadRowDecision, _decisionRow);
+  registerTranscriptRowBuilder(kLeadRowPlan, _planRow);
+  registerTranscriptRowBuilder(kLeadRowBacklogChanges, _backlogChangesRow);
+  registerTranscriptRowBuilder(kLeadRowHandOff, _handOffRow);
   registerTranscriptRowBuilder(kLeadRowCancelConfirm, _cancelConfirmRow);
   registerTranscriptRowBuilder(kLeadRowStoreUnreadable, _storeUnreadableRow);
   registerTranscriptExtras(_extras);
@@ -124,39 +136,124 @@ Widget _confirmRow(BuildContext context, String sessionId, Object payload) {
 }
 
 Widget _doneRow(BuildContext context, String sessionId, Object payload) {
-  final p = payload as ({LeadTaskModel task, LeadStateModel state});
+  final p =
+      payload as ({LeadTaskModel task, LeadStateModel state, String? nextReadyId});
   return Consumer(
     builder: (context, ref, _) => _band(
-      LeadDoneCard(
-        task: p.task,
-        state: p.state,
-        onOpenTask: (id) =>
-            openLeadTask(context, ref, sessionId: sessionId, taskId: id),
-        onClose: (id) async {
-          await LeadActions.of(context, ref).closeTask(id);
-        },
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LeadDoneCard(
+            task: p.task,
+            state: p.state,
+            onOpenTask: (id) =>
+                openLeadTask(context, ref, sessionId: sessionId, taskId: id),
+            onClose: (id) async {
+              await LeadActions.of(context, ref).closeTask(id);
+            },
+          ),
+          if (p.nextReadyId != null)
+            _NextUpLine(state: p.state, itemId: p.nextReadyId!),
+        ],
       ),
     ),
   );
 }
 
-Widget _wrongTaskRow(BuildContext context, String sessionId, Object payload) {
+/// The offer under a finished task when no backlog change set made one.
+class _NextUpLine extends ConsumerWidget {
+  const _NextUpLine({required this.state, required this.itemId});
+
+  final LeadStateModel state;
+  final String itemId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    LeadBacklogItemModel? item;
+    for (final i in state.backlog.items) {
+      if (i.id == itemId) item = i;
+    }
+    if (item == null) return const SizedBox.shrink();
+    final t = CarbonTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
+      child: Wrap(
+        spacing: CarbonSpacing.spacing04,
+        runSpacing: CarbonSpacing.spacing02,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            kLeadNextUp,
+            style: t.typography.body.copyWith(color: t.colors.textSecondary),
+          ),
+          CarbonLink(
+            size: CarbonLinkSize.small,
+            label: leadStartItem(item.title),
+            button: true,
+            onPressed: () => unawaited(
+              LeadActions.of(context, ref).startTask(itemId),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _triageRow(BuildContext context, String sessionId, Object payload) {
   final p =
       payload
           as ({
             String userMessageId,
             String? currentTaskId,
             bool isNewTaskDraft,
+            bool wrongTaskMenu,
             LeadStateModel state,
           });
   return _band(
-    LeadWrongTaskLink(
+    LeadTriageLine(
       userMessageId: p.userMessageId,
       currentTaskId: p.currentTaskId,
       isNewTaskDraft: p.isNewTaskDraft,
+      wrongTaskMenu: p.wrongTaskMenu,
       state: p.state,
     ),
   );
+}
+
+Widget _leadAnsweredRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({LeadAnswerSummary answer, LeadTaskModel task});
+  return _band(LeadAnsweredLine(answer: p.answer, task: p.task));
+}
+
+Widget _answerToRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({String question});
+  return _band(LeadAnswerCaption(question: p.question));
+}
+
+Widget _decisionRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({LeadDecisionModel decision, LeadStateModel state});
+  return _band(LeadDecisionChatRow(decision: p.decision, state: p.state));
+}
+
+Widget _planRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({LeadPlanHeaderModel plan, LeadStateModel state});
+  return _band(LeadPlanCard(plan: p.plan, state: p.state));
+}
+
+Widget _backlogChangesRow(
+  BuildContext context,
+  String sessionId,
+  Object payload,
+) {
+  final p = payload as ({LeadChangeSetModel changeSet, LeadStateModel state});
+  return _band(LeadBacklogChangesCard(changeSet: p.changeSet, state: p.state));
+}
+
+Widget _handOffRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({LeadLandingModel landing, LeadStateModel state});
+  return _band(LeadHandOffCard(landing: p.landing, state: p.state));
 }
 
 Widget _cancelConfirmRow(
@@ -232,10 +329,13 @@ TranscriptSessionExtras? _extras(
       approvalKeys: _ApprovalKeys.of(context),
     ),
   );
+  final slot = ref.watch(leadPanelSlotProvider);
   final strip = LeadTaskStrip(
     state: state,
     phone: phone,
     onOpenTask: openTask,
+    onOpenBacklog: () => openLeadBacklog(context, ref, sessionId),
+    backlogOpen: slot is LeadSlotBacklog && slot.sessionId == sessionId,
   );
   return TranscriptSessionExtras(
     rows: (base) => merger.merge(base, state, raw: raw),

@@ -21,11 +21,19 @@ class LeadTaskStrip extends ConsumerStatefulWidget {
     required this.state,
     required this.phone,
     required this.onOpenTask,
+    required this.onOpenBacklog,
+    this.backlogOpen = false,
   });
 
   final LeadStateModel state;
   final bool phone;
   final void Function(String taskId) onOpenTask;
+
+  /// Opens the backlog: the desktop panel or the phone's sheet.
+  final VoidCallback onOpenBacklog;
+
+  /// The desktop backlog panel is showing, so its pill reads as pressed.
+  final bool backlogOpen;
 
   @override
   ConsumerState<LeadTaskStrip> createState() => _LeadTaskStripState();
@@ -62,7 +70,15 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
   Widget build(BuildContext context) {
     final active = _active();
     final finished = _finished();
-    if (active.isEmpty && finished.isEmpty) return const SizedBox.shrink();
+    final backlog = widget.state.backlog;
+    final upNext = backlog.upNext.length;
+    final hasBacklog =
+        upNext > 0 ||
+        backlog.suggestions.isNotEmpty ||
+        backlog.waitingPlan != null;
+    if (active.isEmpty && finished.isEmpty && !hasBacklog) {
+      return const SizedBox.shrink();
+    }
 
     final needsYou = active
         .where((t) => t.state == LeadTaskState.needsYou)
@@ -73,7 +89,15 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       container: true,
       label: kLeadTasksAria,
       child: widget.phone
-          ? _phone(context, active, finished, total, needsYou)
+          ? _phone(
+              context,
+              active,
+              finished,
+              total,
+              needsYou,
+              upNext,
+              hasBacklog,
+            )
           : LayoutBuilder(
               builder: (context, box) => _desktop(
                 context,
@@ -82,6 +106,8 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
                 finished,
                 total,
                 needsYou,
+                upNext,
+                hasBacklog,
               ),
             ),
     );
@@ -93,20 +119,32 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     List<LeadTaskModel> finished,
     int total,
     int needsYou,
+    int upNext,
+    bool hasBacklog,
   ) {
     final t = CarbonTheme.of(context);
+    // With no tasks the list would hold only the backlog row, so the header is
+    // that row.
+    if (total == 0) return _backlogRow(context, upNext);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _header(
           t,
-          leadStripCollapsed(total, needsYou, phone: true, open: _listOpen),
+          leadStripCollapsed(
+            total,
+            needsYou,
+            phone: true,
+            open: _listOpen,
+            upNext: upNext,
+          ),
         ),
         if (_listOpen)
           _capped(context, [
             for (final task in [...active, ...finished])
               _listRow(context, task),
+            if (hasBacklog) _backlogRow(context, upNext),
           ]),
       ],
     );
@@ -119,11 +157,20 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     List<LeadTaskModel> finished,
     int total,
     int needsYou,
+    int upNext,
+    bool hasBacklog,
   ) {
     final t = CarbonTheme.of(context);
     final collapse =
         active.length >= kLeadStripCollapseAt ||
-        _chipsWidth(context, active, finished) > width;
+        _chipsWidth(
+          context,
+          active,
+          finished,
+          upNext: upNext,
+          hasBacklog: hasBacklog,
+        ) >
+        width;
 
     if (collapse) {
       final label = leadStripCollapsed(
@@ -131,6 +178,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         needsYou,
         phone: false,
         open: _listOpen,
+        upNext: upNext,
       );
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -141,6 +189,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
             _capped(context, [
               for (final task in [...active, ...finished])
                 _listRow(context, task),
+              if (hasBacklog) _backlogRow(context, upNext),
             ]),
         ],
       );
@@ -158,6 +207,13 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
                 _chip(context, task),
                 const SizedBox(width: _gap),
               ],
+              if (hasBacklog)
+                _pill(
+                  context,
+                  leadUpNextToggle(upNext, open: widget.backlogOpen),
+                  pressed: widget.backlogOpen,
+                  onPressed: _toggleBacklog,
+                ),
               if (finished.isNotEmpty)
                 _pill(
                   context,
@@ -173,6 +229,14 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
           ]),
       ],
     );
+  }
+
+  void _toggleBacklog() {
+    if (widget.backlogOpen) {
+      ref.read(leadBacklogPanelProvider.notifier).set(null);
+    } else {
+      widget.onOpenBacklog();
+    }
   }
 
   /// A long task list scrolls inside a share of the space that is really
@@ -230,8 +294,10 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
   double _chipsWidth(
     BuildContext context,
     List<LeadTaskModel> active,
-    List<LeadTaskModel> finished,
-  ) {
+    List<LeadTaskModel> finished, {
+    required int upNext,
+    required bool hasBacklog,
+  }) {
     final t = CarbonTheme.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     double textWidth(InlineSpan span) {
@@ -250,6 +316,17 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     var sum = 0.0;
     for (final task in active) {
       sum += _padX * 2 + glyph + _gap + textWidth(_chipSpan(t, task)) + _gap;
+    }
+    if (hasBacklog) {
+      sum +=
+          _padX * 2 +
+          textWidth(
+            TextSpan(
+              text: leadUpNextToggle(upNext, open: true),
+              style: _chipStyle(t),
+            ),
+          ) +
+          _gap;
     }
     if (finished.isNotEmpty) {
       sum +=
@@ -292,26 +369,41 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     BuildContext context,
     String label, {
     required VoidCallback onPressed,
+    bool pressed = false,
   }) {
     final t = CarbonTheme.of(context);
-    return CarbonInteraction(
-      label: label,
-      onPressed: onPressed,
-      builder: (context, s, _) => _surface(
-        t,
-        s,
-        Text(label, maxLines: 1, style: _chipStyle(t)),
+    return Semantics(
+      toggled: pressed,
+      child: CarbonInteraction(
+        label: label,
+        onPressed: onPressed,
+        builder: (context, s, _) => _surface(
+          t,
+          s,
+          Text(label, maxLines: 1, style: _chipStyle(t)),
+          selected: pressed,
+        ),
       ),
     );
   }
 
-  Widget _surface(CarbonThemeData t, CarbonInteractionState s, Widget child) =>
-      CarbonFocusRing(
+  Widget _surface(
+    CarbonThemeData t,
+    CarbonInteractionState s,
+    Widget child, {
+    bool selected = false,
+  }) => CarbonFocusRing(
         visible: s.focusVisible,
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: t.controlHeight),
           child: DecoratedBox(
-            decoration: BoxDecoration(color: _fill(t, s, t.colors.layer01)),
+            decoration: BoxDecoration(
+              color: _fill(
+                t,
+                s,
+                selected ? t.colors.layerSelected01 : t.colors.layer01,
+              ),
+            ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: _padX),
               child: Center(widthFactor: 1, child: child),
@@ -335,6 +427,33 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       ),
     ),
   );
+
+  /// The backlog is reached from the task list where the desktop pill and the
+  /// phone header have no room for a second target.
+  Widget _backlogRow(BuildContext context, int upNext) {
+    final t = CarbonTheme.of(context);
+    final label = leadUpNextToggle(upNext, open: false);
+    return CarbonInteraction(
+      label: label,
+      onPressed: widget.onOpenBacklog,
+      builder: (context, s, _) => CarbonFocusRing(
+        visible: s.focusVisible,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: t.controlHeight),
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: _fill(t, s, null)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: _padX),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(label, maxLines: 1, style: _chipStyle(t)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _listRow(BuildContext context, LeadTaskModel task) {
     final t = CarbonTheme.of(context);

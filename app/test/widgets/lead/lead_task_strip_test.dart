@@ -1,6 +1,7 @@
 // The task strip: what it shows is read off the laid-out tree (text found,
 // rects measured), not off constructor arguments.
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/lead_ui_api.dart' show leadBacklogPanelProvider;
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/widgets/lead/lead_task_strip.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -11,16 +12,20 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../lead/lead_fixtures.dart';
 
 void main() {
+  var backlogTaps = 0;
+
   Future<List<String>> pump(
     WidgetTester tester,
     LeadStateModel state, {
     bool phone = false,
     double width = 1800,
+    bool backlogOpen = false,
   }) async {
     tester.view.physicalSize = Size(width, 600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final opened = <String>[];
+    backlogTaps = 0;
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -33,6 +38,8 @@ void main() {
                   state: state,
                   phone: phone,
                   onOpenTask: opened.add,
+                  onOpenBacklog: () => backlogTaps++,
+                  backlogOpen: backlogOpen,
                 ),
               ),
             ),
@@ -138,5 +145,124 @@ void main() {
     final doneY = tester.getTopLeft(find.text('Review PR #371')).dy;
     final lastActiveY = tester.getTopLeft(find.text('Search debounce')).dy;
     expect(doneY, greaterThan(lastActiveY), reason: 'finished tasks last');
+  });
+
+  LeadStateModel withUpNext(int n, {bool keepGoing = false}) => leadStateFixture(
+    backlog: leadBacklogJson(
+      keepGoing: keepGoing,
+      items: [
+        for (var i = 1; i <= n; i++)
+          leadBacklogItemJson('b$i', title: 'Item $i', position: i),
+      ],
+    ),
+  );
+
+  testWidgets('the up next pill opens the backlog and shows its state', (
+    tester,
+  ) async {
+    await pump(tester, withUpNext(6));
+
+    expect(find.text('6 up next ▸'), findsOneWidget);
+    await tester.tap(find.text('6 up next ▸'));
+    expect(backlogTaps, 1);
+
+    await pump(tester, withUpNext(6), backlogOpen: true);
+    expect(find.text('6 up next ▾'), findsOneWidget);
+    expect(find.text('6 up next ▸'), findsNothing);
+  });
+
+  testWidgets('the pill is hidden when nothing is queued', (tester) async {
+    await pump(tester, fourActive());
+
+    expect(find.textContaining('up next'), findsNothing);
+  });
+
+  testWidgets('the phone counts the queue in its header and lists a row for '
+      'it', (tester) async {
+    final tasks = [leadTaskJson('t1', title: 'Only one', short: 'Only', order: 1)];
+    final state = leadStateFixture(
+      tasks: tasks,
+      backlog: leadBacklogJson(
+        items: [
+          for (var i = 1; i <= 6; i++)
+            leadBacklogItemJson('b$i', title: 'Item $i', position: i),
+        ],
+      ),
+    );
+    await pump(tester, state, phone: true, width: 390);
+
+    expect(find.text('1 task · 6 up next ▾'), findsOneWidget);
+    await tester.tap(find.text('1 task · 6 up next ▾'));
+    await tester.pump();
+
+    await tester.tap(find.text('6 up next ▸'));
+    expect(backlogTaps, 1);
+  });
+
+  testWidgets('pressing the pill while the backlog shows closes it', (
+    tester,
+  ) async {
+    await pump(tester, withUpNext(6), backlogOpen: true);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(LeadTaskStrip)),
+    );
+    container.read(leadBacklogPanelProvider.notifier).set('s-lead');
+
+    await tester.tap(find.text('6 up next ▾'));
+    await tester.pump();
+
+    expect(container.read(leadBacklogPanelProvider), isNull);
+    expect(backlogTaps, 0);
+  });
+
+  testWidgets('a backlog with no tasks yet still offers the way in', (
+    tester,
+  ) async {
+    final state = leadStateFixture(
+      tasks: const [],
+      backlog: leadBacklogJson(
+        items: [leadBacklogItemJson('b1', title: 'Item 1', position: 1)],
+      ),
+    );
+
+    await pump(tester, state);
+    await tester.tap(find.text('1 up next ▸'));
+    expect(backlogTaps, 1);
+
+    await pump(tester, state, phone: true, width: 390);
+    expect(find.textContaining('task'), findsNothing);
+    await tester.tap(find.text('1 up next ▸'));
+    expect(backlogTaps, 1);
+    expect(
+      tester.getSize(find.ancestor(
+        of: find.text('1 up next ▸'),
+        matching: find.byType(CarbonInteraction),
+      )).height,
+      greaterThanOrEqualTo(44),
+    );
+  });
+
+  testWidgets('the phone list reaches the backlog when only a suggestion waits', (
+    tester,
+  ) async {
+    final state = leadStateFixture(
+      tasks: [leadTaskJson('t1', title: 'Only one', short: 'Only', order: 1)],
+      backlog: leadBacklogJson(
+        items: [
+          leadBacklogItemJson(
+            's1',
+            title: 'A test',
+            suggested: true,
+            source: 'lead',
+          ),
+        ],
+      ),
+    );
+    await pump(tester, state, phone: true, width: 390);
+
+    await tester.tap(find.text('1 task ▾'));
+    await tester.pump();
+    await tester.tap(find.text('0 up next ▸'));
+    expect(backlogTaps, 1);
   });
 }

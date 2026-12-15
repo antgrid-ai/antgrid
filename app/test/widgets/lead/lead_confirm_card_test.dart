@@ -2,6 +2,7 @@ import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/widgets/lead/lead_confirm_card.dart';
+import 'package:antgrid/widgets/lead/lead_decision_list.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +20,9 @@ Future<LeadTaskModel> _pump(
   List<Map<String, Object?>>? sent,
   LeadOutcome Function(Map<String, Object?>)? reply,
   bool phone = false,
+  List<Map<String, Object?>>? decisions,
+  List<Map<String, Object?>>? landings,
+  Map<String, Object?>? base,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = phone
@@ -35,10 +39,16 @@ Future<LeadTaskModel> _pump(
     ];
     json['allowedCommands'] = const <Object?>[];
   }
-  final task = leadStateFixture(tasks: [json]).tasks.single;
+  if (base != null) json['base'] = base;
+  final state = leadStateFixture(
+    tasks: [json],
+    decisions: decisions,
+    landings: landings,
+  );
+  final task = state.tasks.single;
   await tester.pumpWidget(
     ProviderScope(
-      overrides: leadTestOverrides(sentLog: sent, reply: reply),
+      overrides: leadTestOverrides(state: state, sentLog: sent, reply: reply),
       child: MaterialApp(
         builder: appToastHostBuilder,
         home: AbCarbonScope(
@@ -222,7 +232,7 @@ void main() {
   ) async {
     final sent = <Map<String, Object?>>[];
     await _pump(tester, sent: sent);
-    expect(find.textContaining('Merges into ', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Lands on ', findRichText: true), findsOneWidget);
     expect(mono(tester, 'development'), findsOneWidget);
     expect(_link('Edit'), findsOneWidget);
     expect(sent, isEmpty);
@@ -230,7 +240,7 @@ void main() {
 
   testWidgets('compact card shows the same base line', (tester) async {
     await _pump(tester, full: false);
-    expect(find.textContaining('Merges into ', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Lands on ', findRichText: true), findsOneWidget);
     expect(mono(tester, 'development'), findsOneWidget);
     expect(_link('Change'), findsNothing);
   });
@@ -445,6 +455,121 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text("Couldn't read the branches."), findsOneWidget);
     expect(find.byType(CarbonToast), findsNothing);
+  });
+
+  testWidgets('full card lists this draft decisions read-only', (tester) async {
+    await _pump(
+      tester,
+      decisions: [
+        leadDecisionJson('d-1', taskId: 'd1'),
+        leadDecisionJson('d-2', taskId: 'd1', text: 'No new packages'),
+        leadDecisionJson('d-x', taskId: 't9', text: 'Other task'),
+      ],
+    );
+    expect(find.text('Decisions'), findsOneWidget);
+    expect(find.text('Use the existing token set'), findsOneWidget);
+    expect(find.text('No new packages'), findsOneWidget);
+    expect(find.text('Other task'), findsNothing);
+    expect(find.bySemanticsLabel('Decision options'), findsNothing);
+    expect(find.byType(LeadDecisionList), findsOneWidget);
+    expect(find.textContaining('Start approves'), findsNothing);
+  });
+
+  testWidgets('full card with no decisions has no Decisions heading', (
+    tester,
+  ) async {
+    await _pump(tester);
+    expect(find.text('Decisions'), findsNothing);
+  });
+
+  testWidgets('compact card counts the decisions', (tester) async {
+    await _pump(
+      tester,
+      full: false,
+      decisions: [
+        leadDecisionJson('d-1', taskId: 'd1'),
+        leadDecisionJson('d-2', taskId: 'd1', text: 'No new packages'),
+      ],
+    );
+    expect(find.textContaining('2 decisions'), findsOneWidget);
+  });
+
+  testWidgets('compact card says 1 decision for one', (tester) async {
+    await _pump(
+      tester,
+      full: false,
+      decisions: [leadDecisionJson('d-1', taskId: 'd1')],
+    );
+    expect(find.textContaining('1 decision'), findsOneWidget);
+    expect(find.textContaining('1 decisions'), findsNothing);
+  });
+
+  testWidgets('compact card without decisions adds no count', (tester) async {
+    await _pump(tester, full: false);
+    expect(find.textContaining('decision'), findsNothing);
+  });
+
+  testWidgets('a proposed landing reads Lands on new branch and its source', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      base: {
+        'branch': 'feat/settings',
+        'by': 'user',
+        'at': leadAt(11, 40),
+        'landingId': 'l-new',
+        'from': 'development',
+      },
+    );
+    expect(
+      find.textContaining('Lands on new branch ', findRichText: true),
+      findsOneWidget,
+    );
+    expect(mono(tester, 'feat/settings'), findsOneWidget);
+    expect(find.textContaining(' · from development', findRichText: true), findsOneWidget);
+    expect(mono(tester, 'development'), findsOneWidget);
+  });
+
+  testWidgets('a landing already on the wire reads plain Lands on', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      landings: [leadLandingJson('l-new', branch: 'feat/settings')],
+      base: {
+        'branch': 'feat/settings',
+        'by': 'user',
+        'at': leadAt(11, 40),
+        'landingId': 'l-new',
+        'from': 'development',
+      },
+    );
+    expect(
+      find.textContaining('Lands on new branch', findRichText: true),
+      findsNothing,
+    );
+    expect(
+      find.textContaining('Lands on ', findRichText: true),
+      findsOneWidget,
+    );
+    expect(mono(tester, 'feat/settings'), findsOneWidget);
+    expect(find.textContaining(' · from development', findRichText: true), findsNothing);
+  });
+
+  testWidgets('a refused Start on an existing branch name toasts its copy', (
+    tester,
+  ) async {
+    await _pump(tester, reply: (_) => const LeadRefused('BRANCH_EXISTS'));
+    await tester.tap(_button('Start'));
+    await tester.pump();
+    await tester.pump();
+    expect(
+      find.text(
+        'A branch with that name already exists. Pick it under Change, or ask for another name.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('an unreachable bridge reads the same, also without a toast', (

@@ -18,6 +18,7 @@ final _sources = [
 ];
 
 String _stripComments(String s) => s
+    .replaceAll('\r\n', '\n')
     .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
     .split('\n')
     .map((l) => l.replaceFirst(RegExp(r'(^|\s)//.*$'), ''))
@@ -94,7 +95,7 @@ Set<String> _tsKeys(String name) {
 Set<String> _evaluate(String s, int start, String name) {
   var i = start;
   Set<String> keys;
-  final z = RegExp(r'z\.object\(').matchAsPrefix(s, i);
+  final z = RegExp(r'(?:z\.object|S)\(').matchAsPrefix(s, i);
   if (z != null) {
     final paren = z.end - 1;
     final brace = s.indexOf('{', paren);
@@ -167,7 +168,9 @@ String _setLiteral(String source, String name) {
 /// bridge sources.
 Set<String> _enumAfter(String anchor) {
   for (final file in _sources) {
-    final source = _stripComments(file.readAsStringSync());
+    final source = _stripComments(
+      file.readAsStringSync(),
+    ).replaceAll(RegExp(r'z\s*\.enum\('), 'z.enum(');
     final at = source.indexOf(anchor);
     if (at < 0) continue;
     final start = source.indexOf('z.enum([', at);
@@ -202,16 +205,33 @@ void main() {
     _expectRead(_tsKeys('LeadUserMessageWire'), 'LeadUserMessageModel');
   });
 
+  test('the Lead conversation shapes are read in full', () {
+    _expectRead(_tsKeys('LeadNowSchema'), 'LeadNowModel');
+    _expectRead(_tsKeys('LeadPlainQuestionSchema'), 'LeadPlainQuestionModel');
+    _expectRead(_tsKeys('LeadDecisionWireSchema'), 'LeadDecisionModel');
+    _expectRead(_tsKeys('LeadLeadQuestionSchema'), 'LeadLeadQuestionModel');
+    _expectRead(_tsKeys('LeadMessageTriageSchema'), 'LeadMessageTriageModel');
+    _expectRead(_tsKeys('LeadAnswerWire'), 'LeadAnswerSummary');
+    _expectRead(_tsKeys('LeadAnswerBasisWire'), 'LeadAnswerBasis');
+  });
+
+  test('the backlog, plan and landing shapes are read in full', () {
+    _expectRead(_tsKeys('LeadBacklogWire'), 'LeadBacklogModel');
+    _expectRead(_tsKeys('LeadBacklogMetaSchema'), 'LeadBacklogMetaModel');
+    _expectRead(_tsKeys('LeadBacklogItemWire'), 'LeadBacklogItemModel');
+    _expectRead(_tsKeys('LeadPlanHeaderWire'), 'LeadPlanHeaderModel');
+    _expectRead(_tsKeys('LeadChangeSetWire'), 'LeadChangeSetModel');
+    _expectRead(_tsKeys('LeadDroppedWire'), 'LeadDroppedModel');
+    _expectRead(_tsKeys('BacklogPlanSchema'), 'LeadPlanModel');
+    _expectRead(_tsKeys('LeadLandingWire'), 'LeadLandingModel');
+  });
+
   test('LeadSafeguardSchema keys are all read by LeadSafeguardModel', () {
     _expectRead(_tsKeys('LeadSafeguardSchema'), 'LeadSafeguardModel');
   });
 
   test('AllowedCommandSchema keys are all read by LeadAllowedCommand', () {
     _expectRead(_tsKeys('AllowedCommandSchema'), 'LeadAllowedCommand');
-  });
-
-  test('PlanStepSchema keys are all read by LeadPlanStep', () {
-    _expectRead(_tsKeys('PlanStepSchema'), 'LeadPlanStep');
   });
 
   test('IntegrationRecordSchema keys are read by LeadIntegrationModel', () {
@@ -259,6 +279,83 @@ void main() {
       LeadProofKind.values.map((e) => e.wire),
       'proof kind',
     );
+  });
+
+  test('the decision, question and backlog enums are mirrored', () {
+    _expectEnum(
+      _enumAfter('const LeadDecisionStateSchema'),
+      LeadDecisionState.values.map((e) => e.wire),
+      'decision state',
+    );
+    _expectEnum(
+      _enumAfter('const LeadDecisionScopeSchema'),
+      LeadDecisionScope.values.map((e) => e.wire),
+      'decision scope',
+    );
+    _expectEnum(
+      _enumAfter('waitsOn: z.enum('),
+      LeadWaitsOn.values.map((e) => e.wire),
+      'waitsOn',
+    );
+    _expectEnum(
+      _enumAfter('answeredBy: z.enum(["user"'),
+      LeadAnsweredBy.values.map((e) => e.wire),
+      'answeredBy',
+    );
+    _expectEnum(
+      _enumAfter('handedReason:'),
+      LeadHandedReason.values.map((e) => e.wire),
+      'handedReason',
+    );
+    _expectEnum(
+      _enumAfter('const LeadAnswerBasisWire'),
+      LeadAnswerBasisKind.values.map((e) => e.wire),
+      'answer basis kind',
+    );
+    _expectEnum(
+      _enumAfter('const LeadMessageTriageSchema'),
+      LeadTriageOutcome.values.map((e) => e.wire),
+      'triage outcome',
+    );
+    _expectEnum(
+      _enumAfter('const LeadBacklogMetaSchema'),
+      LeadBacklogSource.values.map((e) => e.wire),
+      'backlog source',
+    );
+    _expectEnum(
+      _enumAfter('const BacklogChangeKindSchema'),
+      LeadChangeKind.values.map((e) => e.wire),
+      'backlog change kind',
+    );
+    _expectEnum(
+      _enumAfter('const BacklogPlanSchema'),
+      LeadPlanStatus.values.map((e) => e.wire),
+      'plan status',
+    );
+    _expectEnum(
+      _enumAfter('const BacklogChangeSetSchema'),
+      LeadNextUp.values.map((e) => e.wire),
+      'next up',
+    );
+    _expectEnum(
+      _enumAfter('const LeadLandingWire'),
+      LeadLandingState.values.map((e) => e.wire),
+      'landing state',
+    );
+  });
+
+  test('every wire via value of a user message is mirrored', () {
+    final source = _stripComments(
+      File('../bridge/src/lead/contracts.ts').readAsStringSync(),
+    );
+    final at = source.indexOf('const USER_MESSAGE_WIRE_VIA');
+    final open = source.indexOf('[', at);
+    final wire = {
+      for (final m in RegExp(
+        r'"([^"]+)"',
+      ).allMatches(source.substring(open, _matching(source, open)))) m.group(1)!,
+    };
+    _expectEnum(wire, LeadMessageVia.values.map((e) => e.wire), 'via');
   });
 
   test('the session role and agent leadUnavailable enums are mirrored', () {
@@ -319,6 +416,10 @@ void main() {
 
   test('the scraper sees the keys it must (not vacuous)', () {
     expect(_tsKeys('LeadStateMessage'), containsAll(['projectId', 'quiet']));
+    expect(
+      _tsKeys('LeadStateMessage'),
+      containsAll(['decisions', 'backlog', 'landings', 'leadAnswers']),
+    );
     expect(_tsKeys('LeadDraftWire'), isNot(contains('history')));
     expect(_tsKeys('LeadDraftWire'), contains('needsYouIds'));
     expect(_tsKeys('LeadApprovalWire'), isNot(contains('permission')));

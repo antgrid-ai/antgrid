@@ -320,17 +320,41 @@ class LeadActions {
 
   /// Answers a worker's question with the picked [optionIds], the owner's own
   /// [text], or both. An empty list or text is left off: the bridge refuses
-  /// either one empty.
+  /// either one empty. [plainOptionIndex] picks one of the Lead's plain-terms
+  /// options and is sent alone, since the bridge refuses it beside the others.
   Future<LeadOutcome> answerQuestion(
     String needsYouId, {
     List<String>? optionIds,
     String? text,
+    int? plainOptionIndex,
   }) => send({
     'kind': LeadActionKind.answerNeedsYou,
     'needsYouId': needsYouId,
     'choice': 'answer',
-    if (optionIds != null && optionIds.isNotEmpty) 'optionIds': optionIds,
-    if (text != null && text.isNotEmpty) 'text': text,
+    if (plainOptionIndex != null)
+      'plainOptionIndex': plainOptionIndex
+    else ...{
+      if (optionIds != null && optionIds.isNotEmpty) 'optionIds': optionIds,
+      if (text != null && text.isNotEmpty) 'text': text,
+    },
+  });
+
+  Future<LeadOutcome> takeQuestion(String needsYouId) =>
+      answerNeedsYou(needsYouId, 'take');
+
+  Future<LeadOutcome> wakeLead(String needsYouId) =>
+      answerNeedsYou(needsYouId, 'wake_lead');
+
+  /// Answers the Lead's own question card: each answer is exactly one of an
+  /// option id or the owner's words.
+  Future<LeadOutcome> answerLeadQuestion(
+    String needsYouId,
+    List<({String questionId, String? optionId, String? text})> answers,
+  ) => send({
+    'kind': LeadActionKind.answerNeedsYou,
+    'needsYouId': needsYouId,
+    'choice': 'answer',
+    'answers': _answersWire(answers),
   });
 
   /// [choice] is the wire choice for the item's kind; a `send_hint` carries its
@@ -362,7 +386,90 @@ class LeadActions {
     'kind': LeadActionKind.undoSafeguard,
     'safeguardId': safeguardId,
   });
+
+  Future<LeadOutcome> undoDecision(String decisionId) =>
+      send({'kind': LeadActionKind.undoDecision, 'decisionId': decisionId});
+
+  Future<LeadOutcome> setDecisionScope(
+    String decisionId,
+    String scope, {
+    String? taskId,
+  }) => send({
+    'kind': LeadActionKind.setDecisionScope,
+    'decisionId': decisionId,
+    'scope': scope,
+    'taskId': ?taskId,
+  });
+
+  Future<LeadOutcome> notThis(String userMessageId) => send({
+    'kind': LeadActionKind.notThis,
+    'userMessageId': userMessageId,
+  });
+
+  Future<LeadOutcome> makeTaskFrom(String userMessageId) => send({
+    'kind': LeadActionKind.makeTaskFrom,
+    'userMessageId': userMessageId,
+  });
+
+  /// An empty [answers] is left off: the bridge refuses an empty list.
+  Future<LeadOutcome> confirmPlan(
+    String planId,
+    List<({String questionId, String? optionId, String? text})>? answers,
+  ) => send({
+    'kind': LeadActionKind.confirmPlan,
+    'planId': planId,
+    if (answers != null && answers.isNotEmpty)
+      'answers': _answersWire(answers),
+  });
+
+  /// A background read: the plan card shows its own failure.
+  Future<LeadOutcome> getPlan(String planId) => send({
+    'kind': LeadActionKind.getPlan,
+    'planId': planId,
+  }, toastOnFailure: false);
+
+  Future<LeadOutcome> backlogMove(String taskId, int toPosition) => send({
+    'kind': LeadActionKind.backlogMove,
+    'taskId': taskId,
+    'toPosition': toPosition,
+  });
+
+  Future<LeadOutcome> backlogDrop(String taskId) =>
+      send({'kind': LeadActionKind.backlogDrop, 'taskId': taskId});
+
+  Future<LeadOutcome> backlogOk(String taskId) =>
+      send({'kind': LeadActionKind.backlogOk, 'taskId': taskId});
+
+  Future<LeadOutcome> backlogKeep(String taskId) =>
+      send({'kind': LeadActionKind.backlogKeep, 'taskId': taskId});
+
+  Future<LeadOutcome> suggestionAdd(String taskId) =>
+      send({'kind': LeadActionKind.suggestionAdd, 'taskId': taskId});
+
+  Future<LeadOutcome> suggestionDismiss(String taskId) =>
+      send({'kind': LeadActionKind.suggestionDismiss, 'taskId': taskId});
+
+  Future<LeadOutcome> setKeepGoing(bool on) =>
+      send({'kind': LeadActionKind.setKeepGoing, 'on': on});
+
+  Future<LeadOutcome> nextUpNotNow(String changeSetId) => send({
+    'kind': LeadActionKind.nextUpNotNow,
+    'changeSetId': changeSetId,
+  });
+
+  Future<LeadOutcome> createPr(String landingId) =>
+      send({'kind': LeadActionKind.createPr, 'landingId': landingId});
 }
+
+List<Map<String, Object?>> _answersWire(
+  List<({String questionId, String? optionId, String? text})> answers,
+) => [
+  for (final a in answers)
+    {
+      'questionId': a.questionId,
+      if (a.optionId != null) 'optionId': a.optionId else 'text': a.text,
+    },
+];
 
 // ---- Reads -----------------------------------------------------------------
 
@@ -470,10 +577,56 @@ Future<LeadOutcome> _quietly(
 typedef LeadPanelTarget = ({String sessionId, String taskId});
 
 /// Which task the desktop panel shows, for which Lead chat.
-final leadPanelTaskProvider =
+final NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>
+leadPanelTaskProvider =
     NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>(
-      () => ValueController(null),
+      () => _ExclusivePanel<LeadPanelTarget>(
+        (ref) => ref.read(leadBacklogPanelProvider.notifier),
+      ),
     );
+
+/// A panel selection that closes the other desktop panel when it opens, since
+/// the two share one slot.
+class _ExclusivePanel<T> extends ValueController<T?> {
+  _ExclusivePanel(this._other) : super(null);
+  final ValueController<Object?> Function(Ref ref) _other;
+
+  @override
+  void set(T? value) {
+    super.set(value);
+    if (value != null) _other(ref).set(null);
+  }
+}
+
+/// The Lead chat whose backlog panel is open on the desktop. Showing it and a
+/// task panel are exclusive.
+final NotifierProvider<ValueController<String?>, String?>
+leadBacklogPanelProvider =
+    NotifierProvider<ValueController<String?>, String?>(
+      () => _ExclusivePanel<String>(
+        (ref) => ref.read(leadPanelTaskProvider.notifier),
+      ),
+    );
+
+/// A plan card's items (`get_plan`, which answers `{plan}`). Plans never change
+/// once written, so a plan that loaded is kept; a failed read is not, so the
+/// card asks again the next time it shows.
+final leadPlanProvider = FutureProvider.autoDispose
+    .family<LeadPlanModel?, String>((ref, planId) async {
+      final request = ref.watch(leadRequestFnProvider);
+      if (request == null) return null;
+      final keep = ref.keepAlive();
+      final outcome = await _quietly(request, {
+        'kind': LeadActionKind.getPlan,
+        'planId': planId,
+      });
+      final json = outcome is LeadOk ? outcome.result['plan'] : null;
+      final plan = json is Map
+          ? LeadPlanModel.fromJson(Map<String, dynamic>.from(json))
+          : null;
+      if (plan == null) keep.close();
+      return plan;
+    });
 
 /// Set by "Answer it"; the Lead chat scrolls the pinned card into view, then
 /// clears it.

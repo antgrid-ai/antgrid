@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import 'lead_decision_list.dart';
 import 'lead_task_card_row.dart' show leadByline;
 
 /// The draft task as the lead read it: what it will do, with every goal the
@@ -139,6 +140,15 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         style: t.typography.helper.copyWith(color: c.textHelper),
       );
     }
+    final base = draft.base;
+    final landingId = base?.landingId;
+    // A landing the bridge has not created yet is still a proposal: the
+    // branch is new and is cut from the base's `from`.
+    final proposed =
+        !widget.task.reportOnly &&
+        landingId != null &&
+        ref.watch(focusedLeadStateProvider)?.landingById(landingId) == null;
+    final mono = t.typography.code.copyWith(color: c.textPrimary);
     return Text.rich(
       TextSpan(
         style: t.typography.body.copyWith(color: c.textSecondary),
@@ -146,12 +156,15 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           TextSpan(
             text: widget.task.reportOnly
                 ? kLeadWorksFromPrefix
-                : kLeadMergesIntoPrefix,
+                : proposed
+                ? kLeadLandsOnNewPrefix
+                : kLeadLandsOnPrefix,
           ),
-          TextSpan(
-            text: branch,
-            style: t.typography.code.copyWith(color: c.textPrimary),
-          ),
+          TextSpan(text: branch, style: mono),
+          if (proposed && base?.from != null) ...[
+            const TextSpan(text: kLeadFromSep),
+            TextSpan(text: base!.from, style: mono),
+          ],
         ],
       ),
     );
@@ -169,7 +182,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         child: CarbonDropdown<String>(
           semanticLabel: widget.task.reportOnly
               ? kLeadWorksFromLabel
-              : kLeadMergesIntoLabel,
+              : kLeadLandsOnLabel,
           value: current,
           options: [
             if (current != null && !branches.contains(current))
@@ -297,6 +310,9 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     final first = goals.isEmpty
         ? ''
         : (goals.first.isMerge ? kLeadMerge : goals.first.title);
+    final decisions =
+        ref.watch(focusedLeadStateProvider)?.liveFor(widget.task.id) ??
+        const <LeadDecisionModel>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -310,7 +326,10 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         ),
         const SizedBox(height: CarbonSpacing.spacing02),
         Text(
-          leadCompactGoals(goals.length, first),
+          decisions.isEmpty
+              ? leadCompactGoals(goals.length, first)
+              : '${leadCompactGoals(goals.length, first)} · '
+                    '${leadDecisionsCount(decisions.length)}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: t.typography.body.copyWith(color: c.textSecondary),
@@ -362,6 +381,9 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final indexOf = {for (var i = 0; i < goals.length; i++) goals[i].id: i + 1};
+    final decisions =
+        ref.watch(focusedLeadStateProvider)?.liveFor(widget.task.id) ??
+        const <LeadDecisionModel>[];
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -404,6 +426,18 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
                     }),
             ),
           ),
+        if (decisions.isNotEmpty) ...[
+          const SizedBox(height: CarbonSpacing.spacing04),
+          Text(
+            kLeadDecisionsOnDraft,
+            style: t.typography.label.copyWith(color: c.textSecondary),
+          ),
+          const SizedBox(height: CarbonSpacing.spacing02),
+          LeadDecisionList(
+            live: decisions,
+            mode: LeadDecisionListMode.readOnly,
+          ),
+        ],
         const SizedBox(height: CarbonSpacing.spacing04),
         _baseRow(context, draft),
         if (draft.allowedCommands.isNotEmpty) ...[

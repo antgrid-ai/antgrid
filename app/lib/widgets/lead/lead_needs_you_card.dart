@@ -11,6 +11,7 @@ import '../../models/lead_state.dart';
 import '../../services/app_settings_service.dart';
 import '../../util/relative_time.dart';
 import 'lead_approval_card.dart';
+import 'lead_question_choices.dart';
 import 'lead_selectable.dart';
 
 // The wire choices `answer_needs_you` accepts.
@@ -23,6 +24,7 @@ const String _kMarkDoneAnyway = 'mark_done_anyway';
 const String _kAskForProof = 'ask_for_proof';
 const String _kRetry = 'retry';
 const String _kRestartLead = 'restart_lead';
+const String _kWakeLead = 'wake_lead';
 
 const String _kMoreActions = 'More actions';
 
@@ -112,12 +114,35 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     }
   }
 
-  Future<void> _answer({List<String>? optionIds, String? text}) async {
+  Future<void> _answer({
+    List<String>? optionIds,
+    String? text,
+    int? plainOptionIndex,
+  }) async {
     if (_busy) return;
     final actions = LeadActions.of(context, ref);
     setState(() => _busy = true);
     try {
-      await actions.answerQuestion(_item.id, optionIds: optionIds, text: text);
+      await actions.answerQuestion(
+        _item.id,
+        optionIds: optionIds,
+        text: text,
+        plainOptionIndex: plainOptionIndex,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _answerLead(List<LeadChoiceAnswer> answers) async {
+    if (_busy) return;
+    final actions = LeadActions.of(context, ref);
+    setState(() => _busy = true);
+    try {
+      await actions.answerLeadQuestion(_item.id, [
+        for (final a in answers)
+          (questionId: a.questionId, optionId: a.optionId, text: a.text),
+      ]);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -337,24 +362,40 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
       case LeadNeedsYouKind.workerQuestion:
         final question = _item.question;
         if (question == null) return const SizedBox.shrink();
-        title = kLeadQuestionTitle;
+        final plain = _item.plain;
+        title = plain != null ? kLeadPlainQuestionTitle : kLeadQuestionTitle;
         primaryLast = false;
-        body.add(
-          LeadSelectable(
-            child: Text(
-              question.prompt,
-              style: ty.body.copyWith(color: c.textPrimary),
+        if (_item.handedReason == LeadHandedReason.leadPassed) {
+          body.add(line(kLeadQuestionWentToYou));
+        }
+        if (plain != null) {
+          body.add(
+            _PlainQuestionBody(
+              key: ValueKey(question.questionId),
+              plain: plain,
+              question: question,
+              busy: _busy,
+              onAnswer: _answer,
             ),
-          ),
-        );
-        body.add(
-          _WorkerQuestionBody(
-            key: ValueKey(question.questionId),
-            question: question,
-            busy: _busy,
-            onAnswer: _answer,
-          ),
-        );
+          );
+        } else {
+          body.add(
+            LeadSelectable(
+              child: Text(
+                question.prompt,
+                style: ty.body.copyWith(color: c.textPrimary),
+              ),
+            ),
+          );
+          body.add(
+            _WorkerQuestionBody(
+              key: ValueKey(question.questionId),
+              question: question,
+              busy: _busy,
+              onAnswer: _answer,
+            ),
+          );
+        }
         buttons = [
           if (_item.workerId != null)
             _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
@@ -380,6 +421,71 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
           _Btn(kLeadStopTask, _act(_kStopTask), danger: true),
           _Btn(kLeadRetry, _act(_kRetry)),
+        ];
+      case LeadNeedsYouKind.leadQuestion:
+        final ask = _item.ask;
+        if (ask == null) return const SizedBox.shrink();
+        title = kLeadAskTitle;
+        primaryLast = false;
+        body.add(
+          LeadQuestionChoices(
+            key: ValueKey(_item.id),
+            questions: [
+              for (final q in ask.questions)
+                LeadChoiceQuestion(
+                  id: q.id,
+                  text: q.text,
+                  options: [
+                    for (final o in q.options)
+                      LeadChoiceOption(
+                        id: o.id,
+                        label: o.label,
+                        recommended: o.recommended,
+                      ),
+                  ],
+                ),
+            ],
+            sendLabel: ask.questions.length == 1
+                ? kLeadQuestionSend
+                : kLeadAskSend,
+            note: kLeadAskNote,
+            busy: _busy,
+            onSend: (answers) => unawaited(_answerLead(answers)),
+          ),
+        );
+      case LeadNeedsYouKind.leadUnavailable:
+        final reason = _detailString('reason');
+        final resetsAt = _item.detail['resetsAt'];
+        title = switch (reason) {
+          'sign_in' => kLeadCantSignInTitle,
+          'error' => kLeadKeepsFailingTitle,
+          _ => leadUnavailableTitle(
+            resetsAt is num
+                ? dayAwareTime(leadTime(resetsAt))
+                : null,
+          ),
+        };
+        body.add(
+          line(
+            reason == 'sign_in' ? leadSignInBody(tool) : kLeadUnavailableBody,
+          ),
+        );
+        final message = _detailString('message');
+        if (reason == 'error' && message != null) {
+          body.add(
+            Text(
+              leadCut(message, _kReasonMax),
+              style: ty.code.copyWith(color: c.textPrimary),
+            ),
+          );
+        }
+        final waking = _item.detail['wokenAt'] != null;
+        buttons = [
+          _Btn(kLeadSeeWhatsRunning, widget.onSeeWhatsRunning),
+          _Btn(
+            waking ? kLeadWaking : kLeadWakeLead,
+            waking ? null : _act(_kWakeLead),
+          ),
         ];
       case LeadNeedsYouKind.approval ||
           LeadNeedsYouKind.cancelConfirm ||
@@ -503,6 +609,104 @@ bool _isOptionNumber(String text, int count) {
   }
   if (n == null || !n.isFinite || n != n.truncate()) return false;
   return n >= 0 && n < count;
+}
+
+/// The Lead's rewrite of an agent's question; the agent's own words stay one
+/// tap away.
+class _PlainQuestionBody extends StatefulWidget {
+  const _PlainQuestionBody({
+    super.key,
+    required this.plain,
+    required this.question,
+    required this.busy,
+    required this.onAnswer,
+  });
+
+  final LeadPlainQuestionModel plain;
+  final LeadWorkerQuestionModel question;
+  final bool busy;
+  final Future<void> Function({
+    List<String>? optionIds,
+    String? text,
+    int? plainOptionIndex,
+  })
+  onAnswer;
+
+  @override
+  State<_PlainQuestionBody> createState() => _PlainQuestionBodyState();
+}
+
+class _PlainQuestionBodyState extends State<_PlainQuestionBody> {
+  bool _showOriginal = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    final ty = theme.typography;
+    final c = theme.colors;
+    final plain = widget.plain;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        LeadQuestionChoices(
+          questions: [
+            LeadChoiceQuestion(
+              id: widget.question.questionId,
+              text: plain.prompt,
+              options: [
+                for (var i = 0; i < plain.options.length; i++)
+                  LeadChoiceOption(
+                    id: '$i',
+                    label: plain.options[i].label,
+                    detail: plain.options[i].detail,
+                    recommended: i == plain.recommended,
+                  ),
+              ],
+            ),
+          ],
+          sendLabel: kLeadQuestionSend,
+          busy: widget.busy,
+          onSend: (answers) {
+            final a = answers.single;
+            final id = a.optionId;
+            unawaited(
+              id != null
+                  ? widget.onAnswer(plainOptionIndex: int.parse(id))
+                  : widget.onAnswer(text: a.text),
+            );
+          },
+        ),
+        const SizedBox(height: CarbonSpacing.spacing03),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: CarbonLink(
+            button: true,
+            label: _showOriginal
+                ? kLeadHideAgentsQuestion
+                : kLeadSeeAgentsQuestion,
+            onPressed: () => setState(() => _showOriginal = !_showOriginal),
+          ),
+        ),
+        if (_showOriginal) ...[
+          const SizedBox(height: CarbonSpacing.spacing03),
+          LeadSelectable(
+            child: Text(
+              widget.question.prompt,
+              style: ty.code.copyWith(color: c.textPrimary),
+            ),
+          ),
+          const SizedBox(height: CarbonSpacing.spacing03),
+          _WorkerQuestionBody(
+            question: widget.question,
+            busy: widget.busy,
+            onAnswer: ({optionIds, text}) =>
+                widget.onAnswer(optionIds: optionIds, text: text),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 class _WorkerQuestionBody extends StatefulWidget {

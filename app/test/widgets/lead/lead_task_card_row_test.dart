@@ -544,4 +544,213 @@ void main() {
     );
     expect(find.textContaining("Claude Code can't sign in"), findsOneWidget);
   });
+
+  LeadStateModel needsYouState(Map<String, Object?> item) => leadStateFixture(
+    tasks: [
+      leadTaskJson('tq', state: 'needs_you', needsYouIds: [item['id']! as String]),
+    ],
+    approvals: const [],
+    needsYou: [item],
+  );
+
+  testWidgets('a plain-terms question titles its row A choice for you', (
+    tester,
+  ) async {
+    final s = needsYouState(
+      leadNeedsYouJson(
+        id: 'q1',
+        taskId: 'tq',
+        kind: 'worker_question',
+        plain: leadPlainQuestionJson(),
+      ),
+    );
+    await _pump(
+      tester,
+      _row(s, _task(s, 'tq'), LeadTaskRowKind.card),
+      state: s,
+    );
+    expect(find.text('Needs you: A choice for you'), findsOneWidget);
+  });
+
+  testWidgets("a question from the lead titles its row", (tester) async {
+    final s = needsYouState(
+      leadNeedsYouJson(
+        id: 'q1',
+        taskId: 'tq',
+        kind: 'lead_question',
+        ask: leadAskJson(),
+      ),
+    );
+    await _pump(
+      tester,
+      _row(s, _task(s, 'tq'), LeadTaskRowKind.card),
+      state: s,
+    );
+    expect(find.text('Needs you: Question from the lead'), findsOneWidget);
+  });
+
+  testWidgets('a research task says so in its subtitle', (tester) async {
+    final s = leadStateFixture(
+      tasks: [leadTaskJson('tr', research: true)],
+    );
+    await _pump(
+      tester,
+      _row(s, _task(s, 'tr'), LeadTaskRowKind.card),
+      state: s,
+    );
+    expect(find.text('Research · Working'), findsOneWidget);
+  });
+
+  testWidgets('a task with no research flag has no Research label', (
+    tester,
+  ) async {
+    final s = leadStateFixture();
+    await _pump(
+      tester,
+      _row(s, _task(s, 't2'), LeadTaskRowKind.card),
+      state: s,
+    );
+    expect(find.textContaining('Research'), findsNothing);
+  });
+
+  testWidgets('a working task with a wake shows the wake line under Now', (
+    tester,
+  ) async {
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson(
+          'tw',
+          now: {'text': 'waiting on CI', 'at': leadAt(11, 1), 'by': 'worker'},
+          wake: leadWakeJson(dueAt: leadAt(14, 0)),
+        ),
+      ],
+    );
+    await _pump(
+      tester,
+      _row(s, _task(s, 'tw'), LeadTaskRowKind.card),
+      state: s,
+    );
+    final now = find.text('Now: waiting on CI · 1 min ago');
+    final wake = find.text('Lead checks back at 14:00');
+    expect(wake, findsOneWidget);
+    expect(
+      tester.getTopLeft(wake).dy,
+      greaterThan(tester.getTopLeft(now).dy),
+    );
+  });
+
+  testWidgets('a wake on another day keeps its day', (tester) async {
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson(
+          'tw',
+          wake: leadWakeJson(
+            dueAt: DateTime(2026, 12, 13, 9, 30).millisecondsSinceEpoch,
+          ),
+        ),
+      ],
+    );
+    await _pump(
+      tester,
+      _row(s, _task(s, 'tw'), LeadTaskRowKind.card),
+      state: s,
+    );
+    expect(find.text('Lead checks back at Dec 13 09:30'), findsOneWidget);
+  });
+
+  testWidgets('a paused task shows no wake line', (tester) async {
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson('tw', state: 'paused', wake: leadWakeJson()),
+      ],
+    );
+    await _pump(
+      tester,
+      _row(s, _task(s, 'tw'), LeadTaskRowKind.card),
+      state: s,
+    );
+    expect(find.textContaining('Lead checks back'), findsNothing);
+  });
+
+  for (final phone in [false, true]) {
+    testWidgets(
+      '${phone ? 'phone' : 'desktop'}: a held question shows who reads it',
+      (tester) async {
+        final s = leadStateFixture(
+          tasks: [
+            leadTaskJson(
+              'th',
+              questionWithLead: {'id': 'q1', 'since': leadAt(11, 0)},
+              now: {'text': 'x', 'at': leadAt(11, 1), 'by': 'worker'},
+            ),
+          ],
+        );
+        await _pump(
+          tester,
+          _row(s, _task(s, 'th'), LeadTaskRowKind.card),
+          state: s,
+          phone: phone,
+        );
+        expect(
+          find.text('The agent asked a question · the lead is reading it'),
+          findsOneWidget,
+        );
+        expect(find.text('Working'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('a task with no held question keeps its Now line', (tester) async {
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson(
+          'tn',
+          now: {'text': 'reading', 'at': leadAt(11, 1), 'by': 'worker'},
+        ),
+      ],
+    );
+    await _pump(
+      tester,
+      _row(s, _task(s, 'tn'), LeadTaskRowKind.card),
+      state: s,
+    );
+    expect(find.text('Now: reading · 1 min ago'), findsOneWidget);
+  });
+
+  testWidgets('a merge into a landing says Landed and offers no Push', (
+    tester,
+  ) async {
+    final s = leadStateFixture(
+      tasks: [
+        leadTaskJson(
+          'tx',
+          title: 'Settings toggle',
+          state: 'done',
+          goals: [
+            leadGoalJson('g1', state: 'done'),
+            leadGoalJson('g2', state: 'done', proofKind: 'merge'),
+          ],
+          finishedAt: leadAt(11, 2),
+          landingId: 'l1',
+          integration: const {
+            'state': 'merged',
+            'mergedSha': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            'base': 'feat/settings',
+          },
+        ),
+      ],
+      landings: [leadLandingJson('l1', landedCount: 1)],
+    );
+    await _pump(
+      tester,
+      _done(s),
+      state: s,
+      baseGit: _git(branch: 'feat/settings', ahead: 2),
+      push: () {},
+    );
+    expect(find.text('Landed on feat/settings · not pushed'), findsOneWidget);
+    expect(_btn('Push'), findsNothing);
+    expect(_btn('Publish branch'), findsNothing);
+    expect(find.textContaining('Merged locally'), findsNothing);
+  });
 }

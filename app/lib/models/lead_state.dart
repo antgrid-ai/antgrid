@@ -147,6 +147,8 @@ enum LeadNeedsYouKind {
   finalCheckBlocked('final_check_blocked'),
   workerQuestion('worker_question'),
   workerFailed('worker_failed'),
+  leadQuestion('lead_question'),
+  leadUnavailable('lead_unavailable'),
   unknown('unknown');
 
   const LeadNeedsYouKind(this.wire);
@@ -168,6 +170,229 @@ enum LeadQuestionKind {
   final String wire;
 
   static LeadQuestionKind fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadWaitsOn {
+  lead('lead'),
+  user('user');
+
+  const LeadWaitsOn(this.wire);
+  final String wire;
+
+  /// An absent or unreadable value means the user, so a card is never hidden by
+  /// a value this app cannot read.
+  static LeadWaitsOn fromWire(String? s) =>
+      values.firstWhere((v) => v.wire == s, orElse: () => user);
+}
+
+enum LeadAnsweredBy {
+  user('user'),
+  lead('lead'),
+  session('session'),
+  unknown('unknown');
+
+  const LeadAnsweredBy(this.wire);
+  final String wire;
+
+  static LeadAnsweredBy fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadHandedReason {
+  leadPassed('lead_passed'),
+  userOpened('user_opened'),
+  forwarded('forwarded'),
+  leadUnavailable('lead_unavailable'),
+  secret('secret'),
+  sensitive('sensitive'),
+  flagged('flagged'),
+  taskHeld('task_held'),
+  userInControl('user_in_control'),
+  unknown('unknown');
+
+  const LeadHandedReason(this.wire);
+  final String wire;
+
+  static LeadHandedReason fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadAnswerBasisKind {
+  userWords('user_words'),
+  goal('goal'),
+  decision('decision'),
+  yourCall('your_call'),
+  unknown('unknown');
+
+  const LeadAnswerBasisKind(this.wire);
+  final String wire;
+
+  static LeadAnswerBasisKind fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadTriageOutcome {
+  discussion('discussion'),
+  followUp('follow_up'),
+  newGoal('new_goal'),
+  newAsk('new_ask'),
+  unclear('unclear'),
+  unknown('unknown');
+
+  const LeadTriageOutcome(this.wire);
+  final String wire;
+
+  static LeadTriageOutcome fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadDecisionState {
+  live('live'),
+  replaced('replaced'),
+  undone('undone'),
+  dropped('dropped'),
+  unknown('unknown');
+
+  const LeadDecisionState(this.wire);
+  final String wire;
+
+  static LeadDecisionState fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadDecisionScope {
+  task('task'),
+  project('project'),
+  unknown('unknown');
+
+  const LeadDecisionScope(this.wire);
+  final String wire;
+
+  static LeadDecisionScope fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadLandingState {
+  open('open'),
+  ready('ready'),
+  publishing('publishing'),
+  published('published'),
+  unknown('unknown');
+
+  const LeadLandingState(this.wire);
+  final String wire;
+
+  static LeadLandingState fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadBacklogSource {
+  user('user'),
+  agent('agent'),
+  lead('lead'),
+  unknown('unknown');
+
+  const LeadBacklogSource(this.wire);
+  final String wire;
+
+  static LeadBacklogSource fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadChangeKind {
+  added('added'),
+  confirmed('confirmed'),
+  moved('moved'),
+  depAdded('dep_added'),
+  depRemoved('dep_removed'),
+  reworded('reworded'),
+  scopeProposed('scope_proposed'),
+  splitProposed('split_proposed'),
+  mergeProposed('merge_proposed'),
+  dropProposed('drop_proposed'),
+  suggested('suggested'),
+  suggestionAdded('suggestion_added'),
+  suggestionDismissed('suggestion_dismissed'),
+  dropped('dropped'),
+  ok('ok'),
+  started('started'),
+  ready('ready'),
+  depGone('dep_gone'),
+  unknown('unknown');
+
+  const LeadChangeKind(this.wire);
+  final String wire;
+
+  static LeadChangeKind fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadPlanStatus {
+  waiting('waiting'),
+  confirmed('confirmed'),
+  replaced('replaced'),
+  unknown('unknown');
+
+  const LeadPlanStatus(this.wire);
+  final String wire;
+
+  static LeadPlanStatus fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadNextUp {
+  offered('offered'),
+  started('started'),
+  declined('declined'),
+  none('none'),
+  unknown('unknown');
+
+  const LeadNextUp(this.wire);
+  final String wire;
+
+  static LeadNextUp fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+enum LeadMessageVia {
+  chat('chat'),
+  addToTask('add_to_task'),
+  hint('hint'),
+  addGoal('add_goal'),
+  answer('answer'),
+  leadAnswer('lead_answer'),
+  createPr('create_pr'),
+  unknown('unknown');
+
+  const LeadMessageVia(this.wire);
+  final String wire;
+
+  static LeadMessageVia fromWire(String? s) => values.firstWhere(
     (v) => v.wire == s && v != unknown,
     orElse: () => unknown,
   );
@@ -211,6 +436,8 @@ class LeadRunModel {
   }
 }
 
+/// What a task is doing right now. [by] is `worker` (the agent's own words) or
+/// `bridge`.
 @immutable
 class LeadNowModel {
   const LeadNowModel({required this.text, required this.at, required this.by});
@@ -268,6 +495,9 @@ class LeadGoalModel {
     this.waived = false,
     this.reopenedAt,
     this.proofRunning = false,
+    this.replacedBy,
+    this.replaces,
+    this.assumed,
   });
 
   final String id;
@@ -289,6 +519,11 @@ class LeadGoalModel {
   final bool waived;
   final int? reopenedAt;
   final bool proofRunning;
+  final String? replacedBy;
+  final String? replaces;
+
+  /// How the Lead read an unclear ask; display only.
+  final String? assumed;
 
   bool get isMerge => proofKind == LeadProofKind.merge;
 
@@ -325,6 +560,9 @@ class LeadGoalModel {
       waived: _bool(json['waived']),
       reopenedAt: _int(json['reopenedAt']),
       proofRunning: json['proofRun'] is Map,
+      replacedBy: _str(json['replacedBy']),
+      replaces: _str(json['replaces']),
+      assumed: _str(json['assumed']),
     );
   }
 }
@@ -390,6 +628,8 @@ class LeadTaskBaseModel {
     required this.at,
     this.quote,
     this.sourceMessageId,
+    this.landingId,
+    this.from,
   });
 
   final String branch;
@@ -400,6 +640,12 @@ class LeadTaskBaseModel {
   final String? quote;
   final String? sourceMessageId;
 
+  /// The landing the task lands on, when it has one.
+  final String? landingId;
+
+  /// The branch the landing is cut from.
+  final String? from;
+
   static LeadTaskBaseModel? fromJson(Map<String, dynamic> json) {
     final branch = json['branch'];
     if (branch is! String) return null;
@@ -409,6 +655,8 @@ class LeadTaskBaseModel {
       at: _int(json['at']) ?? 0,
       quote: _str(json['quote']),
       sourceMessageId: _str(json['sourceMessageId']),
+      landingId: _str(json['landingId']),
+      from: _str(json['from']),
     );
   }
 }
@@ -553,37 +801,1293 @@ class LeadApprovedCommand {
   }
 }
 
+/// How a pending agent question is answered: option ids the agent offered, or
+/// free text.
 @immutable
-class LeadPlanStep {
-  const LeadPlanStep({
-    required this.goalId,
-    required this.text,
-    required this.state,
-  });
+class LeadQuestionAnswerModel {
+  const LeadQuestionAnswerModel({this.optionIds, this.text});
 
-  final String goalId;
-  final String text;
+  final List<String>? optionIds;
+  final String? text;
 
-  /// `next`, `now` or `done`.
-  final String state;
-
-  static LeadPlanStep? fromJson(Map<String, dynamic> json) {
-    final goalId = json['goalId'];
-    final text = json['text'];
-    final state = json['state'];
-    if (goalId is! String || text is! String || state is! String) return null;
-    return LeadPlanStep(goalId: goalId, text: text, state: state);
+  static LeadQuestionAnswerModel? fromJson(Map<String, dynamic> json) {
+    final ids = _strings(json['optionIds']);
+    if (ids.isNotEmpty) return LeadQuestionAnswerModel(optionIds: ids);
+    final text = _str(json['text']);
+    if (text != null && text.isNotEmpty) {
+      return LeadQuestionAnswerModel(text: text);
+    }
+    return null;
   }
 }
 
 @immutable
+class LeadPlainOption {
+  const LeadPlainOption({
+    required this.label,
+    this.detail,
+    required this.answer,
+  });
+
+  final String label;
+  final String? detail;
+  final LeadQuestionAnswerModel answer;
+
+  static LeadPlainOption? fromJson(Map<String, dynamic> json) {
+    final label = json['label'];
+    final answer = json['answer'];
+    if (label is! String || answer is! Map<String, dynamic>) return null;
+    final parsed = LeadQuestionAnswerModel.fromJson(answer);
+    if (parsed == null) return null;
+    return LeadPlainOption(
+      label: label,
+      detail: _str(json['detail']),
+      answer: parsed,
+    );
+  }
+}
+
+/// The Lead's plain-terms rewrite of an agent's question.
+@immutable
+class LeadPlainQuestionModel {
+  const LeadPlainQuestionModel({
+    required this.prompt,
+    required this.options,
+    required this.recommended,
+  });
+
+  final String prompt;
+  final List<LeadPlainOption> options;
+
+  /// Index into [options].
+  final int recommended;
+
+  /// All or nothing: dropping one option would shift [recommended] onto a
+  /// different choice, so an unreadable rewrite falls back to the agent's own
+  /// question instead.
+  static LeadPlainQuestionModel? fromJson(Map<String, dynamic> json) {
+    final prompt = json['prompt'];
+    final raw = json['options'];
+    final recommended = _int(json['recommended']);
+    if (prompt is! String || raw is! List || recommended == null) return null;
+    final options = _list(raw, LeadPlainOption.fromJson);
+    if (options.length < 2 ||
+        options.length != raw.length ||
+        recommended < 0 ||
+        recommended >= options.length) {
+      return null;
+    }
+    return LeadPlainQuestionModel(
+      prompt: prompt,
+      options: options,
+      recommended: recommended,
+    );
+  }
+}
+
+@immutable
+class LeadAnswerBasis {
+  const LeadAnswerBasis({required this.kind, this.at, this.goalTitle});
+
+  final LeadAnswerBasisKind kind;
+  final int? at;
+  final String? goalTitle;
+
+  static LeadAnswerBasis? fromJson(Map<String, dynamic> json) {
+    return LeadAnswerBasis(
+      kind: LeadAnswerBasisKind.fromWire(_str(json['kind'])),
+      at: _int(json['at']),
+      goalTitle: _str(json['goalTitle']),
+    );
+  }
+}
+
+/// An answer the Lead gave to an agent's question for the owner. The copy a
+/// needs-you row carries holds only [summary], [reason] and [basis].
+@immutable
+class LeadAnswerSummary {
+  const LeadAnswerSummary({
+    this.id = '',
+    this.taskId = '',
+    this.at = 0,
+    required this.summary,
+    required this.reason,
+    required this.basis,
+    this.agentQuestion = '',
+  });
+
+  final String id;
+  final String taskId;
+  final int at;
+  final String summary;
+  final String reason;
+  final LeadAnswerBasis basis;
+  final String agentQuestion;
+
+  static LeadAnswerSummary? fromJson(Map<String, dynamic> json) {
+    final summary = json['summary'];
+    final reason = json['reason'];
+    final basis = json['basis'];
+    if (summary is! String ||
+        reason is! String ||
+        basis is! Map<String, dynamic>) {
+      return null;
+    }
+    final parsed = LeadAnswerBasis.fromJson(basis);
+    if (parsed == null) return null;
+    return LeadAnswerSummary(
+      id: _str(json['id']) ?? '',
+      taskId: _str(json['taskId']) ?? '',
+      at: _int(json['at']) ?? 0,
+      summary: summary,
+      reason: reason,
+      basis: parsed,
+      agentQuestion: _str(json['agentQuestion']) ?? '',
+    );
+  }
+
+  static LeadAnswerSummary? fromStateJson(Map<String, dynamic> json) {
+    final parsed = fromJson(json);
+    return parsed == null || parsed.id.isEmpty || parsed.taskId.isEmpty
+        ? null
+        : parsed;
+  }
+}
+
+/// The newest held agent question of a task: with the Lead, not yet the user.
+@immutable
+class LeadQuestionWithLead {
+  const LeadQuestionWithLead({required this.id, required this.since});
+
+  final String id;
+  final int since;
+
+  static LeadQuestionWithLead? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final since = _int(json['since']);
+    if (id is! String || since == null) return null;
+    return LeadQuestionWithLead(id: id, since: since);
+  }
+}
+
+@immutable
+class LeadMessageTriageModel {
+  const LeadMessageTriageModel({
+    required this.outcome,
+    this.taskIds = const [],
+    required this.at,
+    this.assumed,
+    this.forwardedAt,
+    this.notThisAt,
+  });
+
+  final LeadTriageOutcome outcome;
+  final List<String> taskIds;
+  final int at;
+  final String? assumed;
+  final int? forwardedAt;
+  final int? notThisAt;
+
+  static LeadMessageTriageModel? fromJson(Map<String, dynamic> json) {
+    final at = _int(json['at']);
+    if (at == null) return null;
+    return LeadMessageTriageModel(
+      outcome: LeadTriageOutcome.fromWire(_str(json['outcome'])),
+      taskIds: _strings(json['taskIds']),
+      at: at,
+      assumed: _str(json['assumed']),
+      forwardedAt: _int(json['forwardedAt']),
+      notThisAt: _int(json['notThisAt']),
+    );
+  }
+}
+
+/// The question an answer row replies to.
+@immutable
+class LeadAnswerTo {
+  const LeadAnswerTo({required this.needsYouId, required this.question});
+
+  final String needsYouId;
+  final String question;
+
+  static LeadAnswerTo? fromJson(Map<String, dynamic> json) {
+    final needsYouId = json['needsYouId'];
+    final question = json['question'];
+    if (needsYouId is! String || question is! String) return null;
+    return LeadAnswerTo(needsYouId: needsYouId, question: question);
+  }
+}
+
+@immutable
+class LeadLeadQuestionOption {
+  const LeadLeadQuestionOption({
+    required this.id,
+    required this.label,
+    this.recommended = false,
+  });
+
+  final String id;
+  final String label;
+  final bool recommended;
+
+  static LeadLeadQuestionOption? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final label = json['label'];
+    if (id is! String || label is! String) return null;
+    return LeadLeadQuestionOption(
+      id: id,
+      label: label,
+      recommended: _bool(json['recommended']),
+    );
+  }
+}
+
+@immutable
+class LeadLeadQuestionItem {
+  const LeadLeadQuestionItem({
+    required this.id,
+    required this.text,
+    required this.options,
+  });
+
+  final String id;
+  final String text;
+  final List<LeadLeadQuestionOption> options;
+
+  static LeadLeadQuestionItem? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final text = json['text'];
+    if (id is! String || text is! String) return null;
+    final options = _list(json['options'], LeadLeadQuestionOption.fromJson);
+    if (options.length < 2) return null;
+    return LeadLeadQuestionItem(id: id, text: text, options: options);
+  }
+}
+
+/// A question the Lead asks the owner about a plan or a message.
+@immutable
+class LeadLeadQuestionModel {
+  const LeadLeadQuestionModel({
+    required this.questions,
+    this.aboutMessageIds = const [],
+    this.answerMessageIds = const [],
+    this.withdrawnBy,
+    this.itemIndex,
+  });
+
+  final List<LeadLeadQuestionItem> questions;
+  final List<String> aboutMessageIds;
+  final List<String> answerMessageIds;
+  final String? withdrawnBy;
+
+  /// 0-based plan item the question is about; null when it is about the whole
+  /// plan.
+  final int? itemIndex;
+
+  static LeadLeadQuestionModel? fromJson(Map<String, dynamic> json) {
+    final questions = _list(json['questions'], LeadLeadQuestionItem.fromJson);
+    if (questions.isEmpty) return null;
+    return LeadLeadQuestionModel(
+      questions: questions,
+      aboutMessageIds: _strings(json['aboutMessageIds']),
+      answerMessageIds: _strings(json['answerMessageIds']),
+      withdrawnBy: _str(json['withdrawnBy']),
+      itemIndex: _int(json['itemIndex']),
+    );
+  }
+}
+
+/// A choice the owner settled that agents must keep honouring.
+@immutable
+class LeadDecisionModel {
+  const LeadDecisionModel({
+    required this.id,
+    required this.text,
+    this.quote = '',
+    this.quoteClipped = false,
+    this.why,
+    required this.scope,
+    this.taskId,
+    this.scopeBy = 'lead',
+    required this.state,
+    this.replaces,
+    this.replacedBy,
+    required this.at,
+    this.endedAt,
+    this.endedBy,
+  });
+
+  final String id;
+  final String text;
+  final String quote;
+  final bool quoteClipped;
+  final String? why;
+  final LeadDecisionScope scope;
+
+  /// Null for project scope, and for a task decision not on a task yet.
+  final String? taskId;
+
+  /// `lead` or `user`.
+  final String scopeBy;
+  final LeadDecisionState state;
+  final String? replaces;
+  final String? replacedBy;
+  final int at;
+  final int? endedAt;
+
+  /// `lead` or `user`.
+  final String? endedBy;
+
+  bool get isLive => state == LeadDecisionState.live;
+
+  static LeadDecisionModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final text = json['text'];
+    final at = _int(json['at']);
+    if (id is! String || text is! String || at == null) return null;
+    return LeadDecisionModel(
+      id: id,
+      text: text,
+      quote: _str(json['quote']) ?? '',
+      quoteClipped: _bool(json['quoteClipped']),
+      why: _str(json['why']),
+      scope: LeadDecisionScope.fromWire(_str(json['scope'])),
+      taskId: _str(json['taskId']),
+      scopeBy: _str(json['scopeBy']) ?? 'lead',
+      state: LeadDecisionState.fromWire(_str(json['state'])),
+      replaces: _str(json['replaces']),
+      replacedBy: _str(json['replacedBy']),
+      at: at,
+      endedAt: _int(json['endedAt']),
+      endedBy: _str(json['endedBy']),
+    );
+  }
+}
+
+@immutable
+class LeadWakeModel {
+  const LeadWakeModel({required this.dueAt, required this.note});
+
+  final int dueAt;
+  final String note;
+
+  static LeadWakeModel? fromJson(Map<String, dynamic> json) {
+    final dueAt = _int(json['dueAt']);
+    final note = json['note'];
+    if (dueAt == null || note is! String) return null;
+    return LeadWakeModel(dueAt: dueAt, note: note);
+  }
+}
+
+@immutable
+class LeadBacklogConfirmed {
+  const LeadBacklogConfirmed({
+    required this.at,
+    required this.by,
+    this.planId,
+    required this.okMessageId,
+  });
+
+  final int at;
+
+  /// `plan`, `card`, `panel` or `suggestion`.
+  final String by;
+  final String? planId;
+  final String okMessageId;
+
+  static LeadBacklogConfirmed? fromJson(Map<String, dynamic> json) {
+    final at = _int(json['at']);
+    final by = json['by'];
+    final okMessageId = json['okMessageId'];
+    if (at == null || by is! String || okMessageId is! String) return null;
+    return LeadBacklogConfirmed(
+      at: at,
+      by: by,
+      planId: _str(json['planId']),
+      okMessageId: okMessageId,
+    );
+  }
+}
+
+@immutable
+class LeadBacklogNeedsOk {
+  const LeadBacklogNeedsOk({
+    required this.at,
+    required this.reason,
+    required this.changeId,
+  });
+
+  final int at;
+  final String reason;
+  final String changeId;
+
+  static LeadBacklogNeedsOk? fromJson(Map<String, dynamic> json) {
+    final at = _int(json['at']);
+    final reason = json['reason'];
+    final changeId = json['changeId'];
+    if (at == null || reason is! String || changeId is! String) return null;
+    return LeadBacklogNeedsOk(at: at, reason: reason, changeId: changeId);
+  }
+}
+
+@immutable
+class LeadBacklogPendingGoal {
+  const LeadBacklogPendingGoal({
+    required this.title,
+    this.ref,
+    required this.text,
+    required this.proofKind,
+    this.proofCommands = const [],
+  });
+
+  final String title;
+  final String? ref;
+  final String text;
+  final LeadProofKind proofKind;
+  final List<String> proofCommands;
+
+  static LeadBacklogPendingGoal? fromJson(Map<String, dynamic> json) {
+    final title = json['title'];
+    final text = json['text'];
+    final proof = json['proof'];
+    if (title is! String || text is! String || proof is! Map) return null;
+    return LeadBacklogPendingGoal(
+      title: title,
+      ref: _str(json['ref']),
+      text: text,
+      proofKind: LeadProofKind.fromWire(_str(proof['kind'])),
+      proofCommands: _strings(proof['commands']),
+    );
+  }
+}
+
+/// A Lead proposal the owner has not OK'd; it never touches live goals.
+@immutable
+class LeadBacklogPending {
+  const LeadBacklogPending({
+    this.title,
+    this.short,
+    this.goals,
+    this.commands,
+    this.dropWhy,
+  });
+
+  final String? title;
+  final String? short;
+
+  /// Null when the proposal leaves the goals as they are; empty clears them.
+  final List<LeadBacklogPendingGoal>? goals;
+
+  /// Null when the proposal leaves the commands as they are; empty clears them.
+  final List<String>? commands;
+
+  /// Set when the proposal is to drop the item.
+  final String? dropWhy;
+
+  static LeadBacklogPending? fromJson(Map<String, dynamic> json) {
+    final drop = json['drop'];
+    return LeadBacklogPending(
+      title: _str(json['title']),
+      short: _str(json['short']),
+      goals: json['goals'] is List
+          ? _list(json['goals'], LeadBacklogPendingGoal.fromJson)
+          : null,
+      commands: json['commands'] is List ? _strings(json['commands']) : null,
+      dropWhy: drop is Map ? _str(drop['why']) : null,
+    );
+  }
+}
+
+@immutable
+class LeadBacklogDropped {
+  const LeadBacklogDropped({
+    required this.at,
+    required this.by,
+    this.userMessageId,
+    this.reason,
+    this.leadSuggested,
+  });
+
+  final int at;
+
+  /// `user` or `bridge`.
+  final String by;
+  final String? userMessageId;
+  final String? reason;
+  final String? leadSuggested;
+
+  static LeadBacklogDropped? fromJson(Map<String, dynamic> json) {
+    final at = _int(json['at']);
+    final by = json['by'];
+    if (at == null || by is! String) return null;
+    return LeadBacklogDropped(
+      at: at,
+      by: by,
+      userMessageId: _str(json['userMessageId']),
+      reason: _str(json['reason']),
+      leadSuggested: _str(json['leadSuggested']),
+    );
+  }
+}
+
+@immutable
+class LeadBacklogStartedBy {
+  const LeadBacklogStartedBy({
+    required this.kind,
+    this.userMessageId,
+    required this.at,
+  });
+
+  /// `user`, `keep_going` or `message`.
+  final String kind;
+  final String? userMessageId;
+  final int at;
+
+  static LeadBacklogStartedBy? fromJson(Map<String, dynamic> json) {
+    final kind = json['kind'];
+    final at = _int(json['at']);
+    if (kind is! String || at == null) return null;
+    return LeadBacklogStartedBy(
+      kind: kind,
+      userMessageId: _str(json['userMessageId']),
+      at: at,
+    );
+  }
+}
+
+@immutable
+class LeadBacklogChange {
+  const LeadBacklogChange({
+    required this.id,
+    required this.at,
+    required this.actor,
+    this.userMessageId,
+    required this.kind,
+    required this.detail,
+    this.reason,
+  });
+
+  final String id;
+  final int at;
+
+  /// `user_panel`, `user_chat`, `lead` or `bridge`.
+  final String actor;
+  final String? userMessageId;
+  final LeadChangeKind kind;
+  final String detail;
+  final String? reason;
+
+  static LeadBacklogChange? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final at = _int(json['at']);
+    final actor = json['actor'];
+    final detail = json['detail'];
+    final kind = LeadChangeKind.fromWire(_str(json['kind']));
+    if (id is! String ||
+        at == null ||
+        actor is! String ||
+        detail is! String ||
+        kind == LeadChangeKind.unknown) {
+      return null;
+    }
+    return LeadBacklogChange(
+      id: id,
+      at: at,
+      actor: actor,
+      userMessageId: _str(json['userMessageId']),
+      kind: kind,
+      detail: detail,
+      reason: _str(json['reason']),
+    );
+  }
+}
+
+/// What the backlog records about a task: where it came from, what it waits on
+/// and what the owner has OK'd. A draft carries it without [changes] and
+/// [pending].
+@immutable
+class LeadBacklogMetaModel {
+  const LeadBacklogMetaModel({
+    required this.source,
+    this.fromFile,
+    this.foundInTaskId,
+    this.why,
+    this.whyQuoted = false,
+    this.whyMessageId,
+    this.confirmed,
+    this.suggestedAt,
+    this.needsOk,
+    this.pending,
+    this.handPlaced = false,
+    this.orderNote,
+    this.dropped,
+    this.startedBy,
+    this.changes = const [],
+  });
+
+  final LeadBacklogSource source;
+  final String? fromFile;
+  final String? foundInTaskId;
+  final String? why;
+  final bool whyQuoted;
+  final String? whyMessageId;
+  final LeadBacklogConfirmed? confirmed;
+
+  /// Set while the item is a suggestion nobody added yet.
+  final int? suggestedAt;
+  final LeadBacklogNeedsOk? needsOk;
+  final LeadBacklogPending? pending;
+  final bool handPlaced;
+  final String? orderNote;
+  final LeadBacklogDropped? dropped;
+  final LeadBacklogStartedBy? startedBy;
+  final List<LeadBacklogChange> changes;
+
+  static LeadBacklogMetaModel? fromJson(Map<String, dynamic> json) {
+    final source = LeadBacklogSource.fromWire(_str(json['source']));
+    if (source == LeadBacklogSource.unknown) return null;
+    final confirmed = json['confirmed'];
+    final suggested = json['suggested'];
+    final needsOk = json['needsOk'];
+    final pending = json['pending'];
+    final dropped = json['dropped'];
+    final startedBy = json['startedBy'];
+    return LeadBacklogMetaModel(
+      source: source,
+      fromFile: _str(json['fromFile']),
+      foundInTaskId: _str(json['foundInTaskId']),
+      why: _str(json['why']),
+      whyQuoted: _bool(json['whyQuoted']),
+      whyMessageId: _str(json['whyMessageId']),
+      confirmed: confirmed is Map<String, dynamic>
+          ? LeadBacklogConfirmed.fromJson(confirmed)
+          : null,
+      suggestedAt: suggested is Map ? _int(suggested['at']) : null,
+      needsOk: needsOk is Map<String, dynamic>
+          ? LeadBacklogNeedsOk.fromJson(needsOk)
+          : null,
+      pending: pending is Map<String, dynamic>
+          ? LeadBacklogPending.fromJson(pending)
+          : null,
+      handPlaced: _bool(json['handPlaced']),
+      orderNote: _str(json['orderNote']),
+      dropped: dropped is Map<String, dynamic>
+          ? LeadBacklogDropped.fromJson(dropped)
+          : null,
+      startedBy: startedBy is Map<String, dynamic>
+          ? LeadBacklogStartedBy.fromJson(startedBy)
+          : null,
+      changes: _list(json['changes'], LeadBacklogChange.fromJson),
+    );
+  }
+}
+
+/// A compact backlog row of a `lead:state` frame.
+@immutable
+class LeadBacklogItemModel {
+  const LeadBacklogItemModel({
+    required this.id,
+    required this.title,
+    required this.short,
+    required this.position,
+    required this.source,
+    this.fromFile,
+    this.foundInTitle,
+    this.why,
+    this.afterTaskIds = const [],
+    this.waitsOn,
+    this.confirmedAt,
+    this.needsOkReason,
+    this.suggested = false,
+    this.handPlaced = false,
+    this.ready = false,
+    this.orderNote,
+    this.firstMessageId,
+  });
+
+  final String id;
+  final String title;
+  final String short;
+
+  /// Rank among the open items that are not suggestions; 0 for a suggestion.
+  final int position;
+  final LeadBacklogSource source;
+  final String? fromFile;
+  final String? foundInTitle;
+  final String? why;
+  final List<String> afterTaskIds;
+
+  /// Title of the first dependency that is not done.
+  final String? waitsOn;
+  final int? confirmedAt;
+  final String? needsOkReason;
+  final bool suggested;
+  final bool handPlaced;
+  final bool ready;
+  final String? orderNote;
+  final String? firstMessageId;
+
+  static LeadBacklogItemModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final title = json['title'];
+    final short = json['short'];
+    final position = _int(json['position']);
+    final source = LeadBacklogSource.fromWire(_str(json['source']));
+    if (id is! String ||
+        title is! String ||
+        short is! String ||
+        position == null ||
+        source == LeadBacklogSource.unknown) {
+      return null;
+    }
+    final needsOk = json['needsOk'];
+    return LeadBacklogItemModel(
+      id: id,
+      title: title,
+      short: short,
+      position: position,
+      source: source,
+      fromFile: _str(json['fromFile']),
+      foundInTitle: _str(json['foundInTitle']),
+      why: _str(json['why']),
+      afterTaskIds: _strings(json['afterTaskIds']),
+      waitsOn: _str(json['waitsOn']),
+      confirmedAt: _int(json['confirmedAt']),
+      needsOkReason: needsOk is Map ? _str(needsOk['reason']) : null,
+      suggested: _bool(json['suggested']),
+      handPlaced: _bool(json['handPlaced']),
+      ready: _bool(json['ready']),
+      orderNote: _str(json['orderNote']),
+      firstMessageId: _str(json['firstMessageId']),
+    );
+  }
+}
+
+/// A plan's header. The goals and commands arrive with a `get_plan` result.
+@immutable
+class LeadPlanHeaderModel {
+  const LeadPlanHeaderModel({
+    required this.id,
+    required this.at,
+    required this.status,
+    this.sourceLabel = '',
+    this.itemCount = 0,
+    this.itemTitles = const [],
+    this.questionIds = const [],
+    this.askedBy,
+    this.confirmedAt,
+    this.answered = 0,
+  });
+
+  final String id;
+  final int at;
+  final LeadPlanStatus status;
+  final String sourceLabel;
+  final int itemCount;
+  final List<String> itemTitles;
+  final List<String> questionIds;
+  final String? askedBy;
+  final int? confirmedAt;
+
+  /// Questions of the plan the owner has answered.
+  final int answered;
+
+  static LeadPlanHeaderModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final at = _int(json['at']);
+    if (id is! String || at == null) return null;
+    return LeadPlanHeaderModel(
+      id: id,
+      at: at,
+      status: LeadPlanStatus.fromWire(_str(json['status'])),
+      sourceLabel: _str(json['sourceLabel']) ?? '',
+      itemCount: _int(json['itemCount']) ?? 0,
+      itemTitles: _strings(json['itemTitles']),
+      questionIds: _strings(json['questionIds']),
+      askedBy: _str(json['askedBy']),
+      confirmedAt: _int(json['confirmedAt']),
+      answered: _int(json['answered']) ?? 0,
+    );
+  }
+}
+
+/// One line of a change set: what changed in the backlog and why.
+@immutable
+class LeadChangeLine {
+  const LeadChangeLine({
+    required this.kind,
+    this.title = '',
+    this.why,
+    this.actor = '',
+    required this.taskId,
+  });
+
+  final LeadChangeKind kind;
+  final String title;
+  final String? why;
+
+  /// `user_panel`, `user_chat`, `lead` or `bridge`.
+  final String actor;
+  final String taskId;
+
+  static LeadChangeLine? fromJson(Map<String, dynamic> json) {
+    final kind = LeadChangeKind.fromWire(_str(json['kind']));
+    final taskId = json['taskId'];
+    if (kind == LeadChangeKind.unknown || taskId is! String) return null;
+    return LeadChangeLine(
+      kind: kind,
+      title: _str(json['title']) ?? '',
+      why: _str(json['why']),
+      actor: _str(json['actor']) ?? '',
+      taskId: taskId,
+    );
+  }
+}
+
+/// The backlog changes made around one finished task, for the card that says
+/// what moved.
+@immutable
+class LeadChangeSetModel {
+  const LeadChangeSetModel({
+    required this.id,
+    required this.at,
+    this.finishedTaskId,
+    this.nextUpTaskId,
+    required this.nextUp,
+    this.changes = const [],
+  });
+
+  final String id;
+  final int at;
+  final String? finishedTaskId;
+  final String? nextUpTaskId;
+  final LeadNextUp nextUp;
+  final List<LeadChangeLine> changes;
+
+  static LeadChangeSetModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final at = _int(json['at']);
+    if (id is! String || at == null) return null;
+    return LeadChangeSetModel(
+      id: id,
+      at: at,
+      finishedTaskId: _str(json['finishedTaskId']),
+      nextUpTaskId: _str(json['nextUpTaskId']),
+      nextUp: LeadNextUp.fromWire(_str(json['nextUp'])),
+      changes: _list(json['changes'], LeadChangeLine.fromJson),
+    );
+  }
+}
+
+@immutable
+class LeadDroppedModel {
+  const LeadDroppedModel({
+    required this.id,
+    this.title = '',
+    required this.at,
+    required this.by,
+    this.reason,
+    this.leadSuggested,
+  });
+
+  final String id;
+  final String title;
+  final int at;
+
+  /// `user` or `bridge`.
+  final String by;
+  final String? reason;
+  final String? leadSuggested;
+
+  static LeadDroppedModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final at = _int(json['at']);
+    final by = json['by'];
+    if (id is! String || at == null || by is! String) return null;
+    return LeadDroppedModel(
+      id: id,
+      title: _str(json['title']) ?? '',
+      at: at,
+      by: by,
+      reason: _str(json['reason']),
+      leadSuggested: _str(json['leadSuggested']),
+    );
+  }
+}
+
+/// Something a plan left out, and why.
+@immutable
+class LeadLeftOutModel {
+  const LeadLeftOutModel({
+    this.id,
+    required this.text,
+    required this.why,
+    this.at,
+  });
+
+  final String? id;
+  final String text;
+  final String why;
+  final int? at;
+
+  static LeadLeftOutModel? fromJson(Map<String, dynamic> json) {
+    final text = json['text'];
+    final why = json['why'];
+    if (text is! String || why is! String) return null;
+    return LeadLeftOutModel(
+      id: _str(json['id']),
+      text: text,
+      why: why,
+      at: _int(json['at']),
+    );
+  }
+}
+
+/// The backlog block of a `lead:state` frame.
+@immutable
+class LeadBacklogModel {
+  const LeadBacklogModel({
+    this.keepGoing = false,
+    this.keepGoingWaits = false,
+    this.items = const [],
+    this.plans = const [],
+    this.leftOut = const [],
+    this.changeSets = const [],
+    this.dropped = const [],
+    this.droppedCount = 0,
+    this.nextReadyId,
+  });
+
+  final bool keepGoing;
+
+  /// Keep going is on but waits on work that depends on an open card.
+  final bool keepGoingWaits;
+  final List<LeadBacklogItemModel> items;
+  final List<LeadPlanHeaderModel> plans;
+  final List<LeadLeftOutModel> leftOut;
+  final List<LeadChangeSetModel> changeSets;
+  final List<LeadDroppedModel> dropped;
+  final int droppedCount;
+  final String? nextReadyId;
+
+  /// Confirmed items in the order the owner will see them run.
+  List<LeadBacklogItemModel> get upNext => [
+    for (final i in items)
+      if (!i.suggested) i,
+  ]..sort((a, b) => a.position.compareTo(b.position));
+
+  List<LeadBacklogItemModel> get suggestions => [
+    for (final i in items)
+      if (i.suggested) i,
+  ];
+
+  /// The newest plan still waiting for the owner's OK.
+  LeadPlanHeaderModel? get waitingPlan {
+    LeadPlanHeaderModel? newest;
+    for (final p in plans) {
+      if (p.status != LeadPlanStatus.waiting) continue;
+      if (newest == null || p.at >= newest.at) newest = p;
+    }
+    return newest;
+  }
+
+  static LeadBacklogModel? fromJson(Map<String, dynamic> json) {
+    return LeadBacklogModel(
+      keepGoing: _bool(json['keepGoing']),
+      keepGoingWaits: _bool(json['keepGoingWaits']),
+      items: _list(json['items'], LeadBacklogItemModel.fromJson),
+      plans: _list(json['plans'], LeadPlanHeaderModel.fromJson),
+      leftOut: _list(json['leftOut'], LeadLeftOutModel.fromJson),
+      changeSets: _list(json['changeSets'], LeadChangeSetModel.fromJson),
+      dropped: _list(json['dropped'], LeadDroppedModel.fromJson),
+      droppedCount: _int(json['droppedCount']) ?? 0,
+      nextReadyId: _str(json['nextReadyId']),
+    );
+  }
+}
+
+@immutable
+class LeadLandingPublish {
+  const LeadLandingPublish({
+    required this.taskId,
+    required this.requestedAt,
+    this.failedAt,
+    this.prUrl,
+  });
+
+  final String taskId;
+  final int requestedAt;
+  final int? failedAt;
+  final String? prUrl;
+
+  static LeadLandingPublish? fromJson(Map<String, dynamic> json) {
+    final taskId = json['taskId'];
+    final requestedAt = _int(json['requestedAt']);
+    if (taskId is! String || requestedAt == null) return null;
+    return LeadLandingPublish(
+      taskId: taskId,
+      requestedAt: requestedAt,
+      failedAt: _int(json['failedAt']),
+      prUrl: _str(json['prUrl']),
+    );
+  }
+}
+
+/// A branch several tasks land on before one pull request.
+@immutable
+class LeadLandingModel {
+  const LeadLandingModel({
+    required this.id,
+    required this.branch,
+    required this.from,
+    required this.state,
+    this.readyAt,
+    this.remote,
+    this.taskIds = const [],
+    this.landedCount = 0,
+    this.publish,
+  });
+
+  final String id;
+  final String branch;
+  final String from;
+  final LeadLandingState state;
+  final int? readyAt;
+
+  /// Null when the project has no remote.
+  final String? remote;
+
+  /// Only tasks that are in the frame.
+  final List<String> taskIds;
+  final int landedCount;
+  final LeadLandingPublish? publish;
+
+  static LeadLandingModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final branch = json['branch'];
+    final from = json['from'];
+    if (id is! String || branch is! String || from is! String) return null;
+    final publish = json['publish'];
+    return LeadLandingModel(
+      id: id,
+      branch: branch,
+      from: from,
+      state: LeadLandingState.fromWire(_str(json['state'])),
+      readyAt: _int(json['readyAt']),
+      remote: _str(json['remote']),
+      taskIds: _strings(json['taskIds']),
+      landedCount: _int(json['landedCount']) ?? 0,
+      publish: publish is Map<String, dynamic>
+          ? LeadLandingPublish.fromJson(publish)
+          : null,
+    );
+  }
+}
+
+/// Where a plan item's work lands: a branch the owner named, or a new one.
+@immutable
+class LeadLandsOn {
+  const LeadLandsOn({
+    required this.branch,
+    required this.isNewBranch,
+    this.from,
+    this.quote,
+    this.userMessageId,
+  });
+
+  final String branch;
+  final bool isNewBranch;
+
+  /// The branch a new branch is cut from.
+  final String? from;
+  final String? quote;
+  final String? userMessageId;
+
+  static LeadLandsOn? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final base = raw['base'];
+    if (base is Map) {
+      final branch = base['branch'];
+      if (branch is! String) return null;
+      return LeadLandsOn(
+        branch: branch,
+        isNewBranch: false,
+        quote: _str(base['quote']),
+        userMessageId: _str(base['userMessageId']),
+      );
+    }
+    final created = raw['newBranch'];
+    if (created is Map) {
+      final name = created['name'];
+      if (name is! String) return null;
+      return LeadLandsOn(
+        branch: name,
+        isNewBranch: true,
+        from: _str(created['from']),
+        quote: _str(created['fromQuote']),
+        userMessageId: _str(created['userMessageId']),
+      );
+    }
+    return null;
+  }
+}
+
+@immutable
+class LeadPlanGoal {
+  const LeadPlanGoal({
+    required this.title,
+    required this.quote,
+    this.userMessageId,
+    required this.proofKind,
+    this.proofCommands = const [],
+  });
+
+  final String title;
+  final String quote;
+  final String? userMessageId;
+  final LeadProofKind proofKind;
+  final List<String> proofCommands;
+
+  static LeadPlanGoal? fromJson(Map<String, dynamic> json) {
+    final title = json['title'];
+    final quote = json['quote'];
+    final proof = json['proof'];
+    if (title is! String || quote is! String || proof is! Map) return null;
+    return LeadPlanGoal(
+      title: title,
+      quote: quote,
+      userMessageId: _str(json['userMessageId']),
+      proofKind: LeadProofKind.fromWire(_str(proof['kind'])),
+      proofCommands: _strings(proof['commands']),
+    );
+  }
+}
+
+@immutable
+class LeadPlanItem {
+  const LeadPlanItem({
+    required this.title,
+    required this.short,
+    this.why,
+    this.orderNote = '',
+    this.after = const [],
+    this.goals = const [],
+    this.commands = const [],
+    this.landsOn,
+    this.decisionIds = const [],
+  });
+
+  final String title;
+  final String short;
+  final String? why;
+  final String orderNote;
+
+  /// 1-based positions of the plan items this one waits for.
+  final List<int> after;
+  final List<LeadPlanGoal> goals;
+  final List<String> commands;
+  final LeadLandsOn? landsOn;
+
+  /// Decisions the item's task takes on when the owner confirms the plan.
+  final List<String> decisionIds;
+
+  static LeadPlanItem? fromJson(Map<String, dynamic> json) {
+    final title = json['title'];
+    final short = json['short'];
+    if (title is! String || short is! String) return null;
+    final after = json['after'];
+    return LeadPlanItem(
+      title: title,
+      short: short,
+      why: _str(json['why']),
+      orderNote: _str(json['orderNote']) ?? '',
+      after: [
+        if (after is List)
+          for (final n in after)
+            if (n is num) n.toInt(),
+      ],
+      goals: _list(json['goals'], LeadPlanGoal.fromJson),
+      commands: _strings(json['commands']),
+      landsOn: LeadLandsOn.parse(json['landsOn']),
+      decisionIds: _strings(json['decisionIds']),
+    );
+  }
+}
+
+/// Where a plan came from: a file of the project, or messages in the chat.
+@immutable
+class LeadPlanSource {
+  const LeadPlanSource({
+    required this.isFile,
+    this.path,
+    this.userMessageIds = const [],
+  });
+
+  final bool isFile;
+  final String? path;
+  final List<String> userMessageIds;
+
+  static LeadPlanSource? parse(Object? raw) {
+    if (raw is! Map) return null;
+    return switch (raw['kind']) {
+      'file' => LeadPlanSource(isFile: true, path: _str(raw['path'])),
+      'chat' => LeadPlanSource(
+        isFile: false,
+        userMessageIds: _strings(raw['userMessageIds']),
+      ),
+      _ => null,
+    };
+  }
+}
+
+/// A whole plan, the `get_plan` result.
+@immutable
 class LeadPlanModel {
-  const LeadPlanModel({this.steps = const []});
+  const LeadPlanModel({
+    required this.id,
+    required this.at,
+    required this.status,
+    this.source,
+    this.askedBy,
+    this.intro = '',
+    this.items = const [],
+    this.leftOut = const [],
+    this.questionIds = const [],
+    this.confirmedAt,
+    this.taskIds = const [],
+  });
 
-  final List<LeadPlanStep> steps;
+  final String id;
+  final int at;
+  final LeadPlanStatus status;
+  final LeadPlanSource? source;
+  final String? askedBy;
+  final String intro;
+  final List<LeadPlanItem> items;
+  final List<LeadLeftOutModel> leftOut;
+  final List<String> questionIds;
+  final int? confirmedAt;
+  final List<String> taskIds;
 
-  static LeadPlanModel? fromJson(Map<String, dynamic> json) =>
-      LeadPlanModel(steps: _list(json['steps'], LeadPlanStep.fromJson));
+  static LeadPlanModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final at = _int(json['at']);
+    final items = _list(json['items'], LeadPlanItem.fromJson);
+    if (id is! String || at == null || items.isEmpty) return null;
+    return LeadPlanModel(
+      id: id,
+      at: at,
+      status: LeadPlanStatus.fromWire(_str(json['status'])),
+      source: LeadPlanSource.parse(json['source']),
+      askedBy: _str(json['askedBy']),
+      intro: _str(json['intro']) ?? '',
+      items: items,
+      leftOut: _list(json['leftOut'], LeadLeftOutModel.fromJson),
+      questionIds: _strings(json['questionIds']),
+      confirmedAt: _int(json['confirmedAt']),
+      taskIds: _strings(json['taskIds']),
+    );
+  }
 }
 
 @immutable
@@ -662,10 +2166,13 @@ class LeadTaskDetailModel {
     this.goals = const [],
     this.allowedCommands = const [],
     this.approvedCommands = const [],
-    this.plan = const LeadPlanModel(),
     this.now,
     this.lastActivityAt,
-    this.dependsOnTaskId,
+    this.afterTaskIds = const [],
+    this.backlog,
+    this.research = false,
+    this.wake,
+    this.publishes,
     this.hold,
     this.busy = false,
     this.doneSummary,
@@ -695,10 +2202,19 @@ class LeadTaskDetailModel {
   final List<LeadGoalModel> goals;
   final List<LeadAllowedCommand> allowedCommands;
   final List<LeadApprovedCommand> approvedCommands;
-  final LeadPlanModel plan;
   final LeadNowModel? now;
   final int? lastActivityAt;
-  final String? dependsOnTaskId;
+
+  /// Tasks that must be done before this one starts.
+  final List<String> afterTaskIds;
+  final LeadBacklogMetaModel? backlog;
+
+  /// A label only: a research task is not enforced to be report-only.
+  final bool research;
+  final LeadWakeModel? wake;
+
+  /// The landing this task opens a pull request for.
+  final String? publishes;
   final LeadHoldModel? hold;
 
   /// Whether the bridge holds an operation claim on the task. The claim's own
@@ -755,7 +2271,8 @@ class LeadTaskDetailModel {
     final hold = json['hold'];
     final integration = json['integration'];
     final base = json['base'];
-    final plan = json['plan'];
+    final backlog = json['backlog'];
+    final wake = json['wake'];
     return LeadTaskDetailModel(
       id: id,
       title: title,
@@ -778,12 +2295,15 @@ class LeadTaskDetailModel {
         json['approvedCommands'],
         LeadApprovedCommand.fromJson,
       ),
-      plan: plan is Map<String, dynamic>
-          ? (LeadPlanModel.fromJson(plan) ?? const LeadPlanModel())
-          : const LeadPlanModel(),
       now: now is Map<String, dynamic> ? LeadNowModel.fromJson(now) : null,
       lastActivityAt: _int(json['lastActivityAt']),
-      dependsOnTaskId: _str(json['dependsOnTaskId']),
+      afterTaskIds: _strings(json['afterTaskIds']),
+      backlog: backlog is Map<String, dynamic>
+          ? LeadBacklogMetaModel.fromJson(backlog)
+          : null,
+      research: _bool(json['research']),
+      wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
+      publishes: _str(json['publishes']),
       hold: hold is Map<String, dynamic> ? LeadHoldModel.fromJson(hold) : null,
       busy: json['busy'] is Map,
       doneSummary: _str(json['doneSummary']),
@@ -829,7 +2349,12 @@ class LeadTaskModel {
     this.doneSummary,
     this.doneWithoutProof = false,
     this.integration,
-    this.dependsOnTaskId,
+    this.afterTaskIds = const [],
+    this.questionWithLead,
+    this.research = false,
+    this.landingId,
+    this.publishes,
+    this.wake,
     this.needsYouIds = const [],
     this.safeguardCount = 0,
     this.routineCount = 0,
@@ -866,7 +2391,16 @@ class LeadTaskModel {
   final String? doneSummary;
   final bool doneWithoutProof;
   final LeadIntegrationModel? integration;
-  final String? dependsOnTaskId;
+
+  /// Tasks that must be done before this one starts.
+  final List<String> afterTaskIds;
+
+  /// The newest held agent question, which the Lead sees before the owner.
+  final LeadQuestionWithLead? questionWithLead;
+  final bool research;
+  final String? landingId;
+  final String? publishes;
+  final LeadWakeModel? wake;
   final List<String> needsYouIds;
   final int safeguardCount;
   final int routineCount;
@@ -929,7 +2463,11 @@ class LeadTaskModel {
         lastActivityAt: draft.lastActivityAt,
         doneSummary: draft.doneSummary,
         doneWithoutProof: draft.doneWithoutProof,
-        dependsOnTaskId: draft.dependsOnTaskId,
+        afterTaskIds: draft.afterTaskIds,
+        research: draft.research,
+        landingId: draft.base?.landingId,
+        publishes: draft.publishes,
+        wake: draft.wake,
         needsYouIds: needsYouIds,
         reportOnly:
             live.isNotEmpty &&
@@ -944,6 +2482,8 @@ class LeadTaskModel {
     final now = json['now'];
     final hold = json['hold'];
     final integration = json['integration'];
+    final questionWithLead = json['questionWithLead'];
+    final wake = json['wake'];
     return LeadTaskModel(
       id: id,
       title: title,
@@ -967,7 +2507,14 @@ class LeadTaskModel {
       integration: integration is Map<String, dynamic>
           ? LeadIntegrationModel.fromJson(integration)
           : null,
-      dependsOnTaskId: _str(json['dependsOnTaskId']),
+      afterTaskIds: _strings(json['afterTaskIds']),
+      questionWithLead: questionWithLead is Map<String, dynamic>
+          ? LeadQuestionWithLead.fromJson(questionWithLead)
+          : null,
+      research: _bool(json['research']),
+      landingId: _str(json['landingId']),
+      publishes: _str(json['publishes']),
+      wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
       needsYouIds: needsYouIds,
       safeguardCount: _int(json['safeguardCount']) ?? 0,
       routineCount: _int(json['routineCount']) ?? 0,
@@ -1141,6 +2688,13 @@ class LeadNeedsYouModel {
     this.detail = const {},
     this.question,
     this.resolvedAt,
+    this.waitsOn = LeadWaitsOn.user,
+    this.leadSeenAt,
+    this.plain,
+    this.answeredBy,
+    this.leadAnswer,
+    this.handedReason,
+    this.ask,
   });
 
   final String id;
@@ -1160,6 +2714,21 @@ class LeadNeedsYouModel {
   final LeadWorkerQuestionModel? question;
   final int? resolvedAt;
 
+  /// A row held for the Lead is never a card for the owner.
+  final LeadWaitsOn waitsOn;
+
+  /// When the report carrying this question reached the Lead.
+  final int? leadSeenAt;
+
+  /// The Lead's plain-terms rewrite of [question].
+  final LeadPlainQuestionModel? plain;
+  final LeadAnsweredBy? answeredBy;
+  final LeadAnswerSummary? leadAnswer;
+  final LeadHandedReason? handedReason;
+
+  /// Set for a [LeadNeedsYouKind.leadQuestion].
+  final LeadLeadQuestionModel? ask;
+
   static LeadNeedsYouModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final kind = json['kind'];
@@ -1167,6 +2736,9 @@ class LeadNeedsYouModel {
     if (id is! String || kind is! String || since == null) return null;
     final rawDetail = json['detail'];
     final question = json['question'];
+    final plain = json['plain'];
+    final leadAnswer = json['leadAnswer'];
+    final ask = json['ask'];
     return LeadNeedsYouModel(
       id: id,
       taskId: _str(json['taskId']),
@@ -1186,6 +2758,21 @@ class LeadNeedsYouModel {
           ? LeadWorkerQuestionModel.fromJson(question)
           : null,
       resolvedAt: _int(json['resolvedAt']),
+      waitsOn: LeadWaitsOn.fromWire(_str(json['waitsOn'])),
+      leadSeenAt: _int(json['leadSeenAt']),
+      plain: plain is Map<String, dynamic>
+          ? LeadPlainQuestionModel.fromJson(plain)
+          : null,
+      answeredBy: json['answeredBy'] is String
+          ? LeadAnsweredBy.fromWire(json['answeredBy'] as String)
+          : null,
+      leadAnswer: leadAnswer is Map<String, dynamic>
+          ? LeadAnswerSummary.fromJson(leadAnswer)
+          : null,
+      handedReason: json['handedReason'] is String
+          ? LeadHandedReason.fromWire(json['handedReason'] as String)
+          : null,
+      ask: ask is Map<String, dynamic> ? LeadLeadQuestionModel.fromJson(ask) : null,
     );
   }
 }
@@ -1279,6 +2866,9 @@ class LeadUserMessageModel {
     this.binding,
     required this.via,
     required this.preview,
+    this.triage,
+    this.alsoTaskIds = const [],
+    this.answerTo,
   });
 
   final String id;
@@ -1290,6 +2880,17 @@ class LeadUserMessageModel {
   final String via;
   final String preview;
 
+  /// How the Lead read the message; null until it did.
+  final LeadMessageTriageModel? triage;
+
+  /// Further tasks that cite this message; the primary stays in [taskId].
+  final List<String> alsoTaskIds;
+
+  /// Set on an answer row: the question it replies to.
+  final LeadAnswerTo? answerTo;
+
+  LeadMessageVia get viaKind => LeadMessageVia.fromWire(via);
+
   static LeadUserMessageModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final at = _int(json['at']);
@@ -1298,6 +2899,8 @@ class LeadUserMessageModel {
     if (id is! String || at == null || via is! String || preview is! String) {
       return null;
     }
+    final triage = json['triage'];
+    final answerTo = json['answerTo'];
     return LeadUserMessageModel(
       id: id,
       at: at,
@@ -1305,6 +2908,13 @@ class LeadUserMessageModel {
       binding: _str(json['binding']),
       via: via,
       preview: preview,
+      triage: triage is Map<String, dynamic>
+          ? LeadMessageTriageModel.fromJson(triage)
+          : null,
+      alsoTaskIds: _strings(json['alsoTaskIds']),
+      answerTo: answerTo is Map<String, dynamic>
+          ? LeadAnswerTo.fromJson(answerTo)
+          : null,
     );
   }
 }
@@ -1324,6 +2934,10 @@ class LeadStateModel {
     this.workers = const [],
     this.userMessages = const [],
     required this.quiet,
+    this.leadAnswers = const [],
+    this.decisions = const [],
+    this.backlog = const LeadBacklogModel(),
+    this.landings = const [],
   });
 
   final String projectId;
@@ -1338,6 +2952,12 @@ class LeadStateModel {
   final List<LeadUserMessageModel> userMessages;
   final bool quiet;
 
+  /// Answers the Lead gave to agent questions, newest window only.
+  final List<LeadAnswerSummary> leadAnswers;
+  final List<LeadDecisionModel> decisions;
+  final LeadBacklogModel backlog;
+  final List<LeadLandingModel> landings;
+
   bool get isOpen => lead != null && lead!.status != LeadRunStatus.closed;
 
   LeadTaskModel? taskById(String id) {
@@ -1346,6 +2966,40 @@ class LeadStateModel {
     }
     return null;
   }
+
+  LeadDecisionModel? decisionById(String id) =>
+      decisions.firstWhereOrNull((d) => d.id == id);
+
+  /// Live decisions a task carries.
+  List<LeadDecisionModel> liveFor(String taskId) => [
+    for (final d in decisions)
+      if (d.scope == LeadDecisionScope.task && d.taskId == taskId && d.isLive) d,
+  ];
+
+  /// Decisions of a task that were replaced, undone or dropped.
+  List<LeadDecisionModel> endedFor(String taskId) => [
+    for (final d in decisions)
+      if (d.scope == LeadDecisionScope.task && d.taskId == taskId && !d.isLive) d,
+  ];
+
+  List<LeadDecisionModel> get projectLive => [
+    for (final d in decisions)
+      if (d.scope == LeadDecisionScope.project && d.isLive) d,
+  ];
+
+  List<LeadDecisionModel> get projectEnded => [
+    for (final d in decisions)
+      if (d.scope == LeadDecisionScope.project && !d.isLive) d,
+  ];
+
+  /// Live task decisions no task has taken on yet.
+  List<LeadDecisionModel> get unused => [
+    for (final d in decisions)
+      if (d.scope == LeadDecisionScope.task && d.taskId == null && d.isLive) d,
+  ];
+
+  LeadLandingModel? landingById(String id) =>
+      landings.firstWhereOrNull((l) => l.id == id);
 
   LeadWorkerModel? workerBySession(String sessionId) {
     for (final w in workers) {
@@ -1363,6 +3017,7 @@ class LeadStateModel {
       return null;
     }
     final lead = json['lead'];
+    final backlog = json['backlog'];
     return LeadStateModel(
       projectId: projectId,
       at: at,
@@ -1375,6 +3030,12 @@ class LeadStateModel {
       workers: _list(json['workers'], LeadWorkerModel.fromJson),
       userMessages: _list(json['userMessages'], LeadUserMessageModel.fromJson),
       quiet: quiet,
+      leadAnswers: _list(json['leadAnswers'], LeadAnswerSummary.fromStateJson),
+      decisions: _list(json['decisions'], LeadDecisionModel.fromJson),
+      backlog: backlog is Map<String, dynamic>
+          ? (LeadBacklogModel.fromJson(backlog) ?? const LeadBacklogModel())
+          : const LeadBacklogModel(),
+      landings: _list(json['landings'], LeadLandingModel.fromJson),
     );
   }
 }
