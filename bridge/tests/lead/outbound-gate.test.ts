@@ -53,12 +53,13 @@ function harness(over: { present?: boolean; full?: boolean; snapshots?: Snapshot
 const run = (
   h: ReturnType<typeof harness>,
   text: string,
-  extra: { auth?: ReturnType<typeof createAuthorization>; approved?: Set<string>; lineIdPrefix?: "decisions"; from?: "lead" | "user" } = {},
+  extra: { auth?: ReturnType<typeof createAuthorization>; approved?: Set<string>; lineIdPrefix?: "decisions"; from?: "lead" | "user"; evidenceDir?: string } = {},
 ) =>
   gateOutbound(h.deps, {
     task: TASK, workerId: WORKER, text, auth: extra.auth ?? createAuthorization(), approvedLines: extra.approved ?? new Set(),
     ...(extra.lineIdPrefix ? { lineIdPrefix: extra.lineIdPrefix } : {}),
     ...(extra.from ? { from: extra.from } : {}),
+    ...(extra.evidenceDir ? { evidenceDir: extra.evidenceDir } : {}),
   });
 
 describe("gateOutbound", () => {
@@ -95,6 +96,18 @@ describe("gateOutbound", () => {
     expect(out.safeguards.map((s) => s.kind).sort()).toEqual(["snapshot", "soft_warning"]);
     expect(out.safeguards.find((s) => s.kind === "snapshot")).toMatchObject({ snapshotId: "snap-1", undoUntil: "next_commit" });
     expect(out.savedCopyFor).toBe("git reset --hard");
+  });
+
+  test("the task's evidence folder is no outside-project path, but a path climbing out of it or a sibling still is", async () => {
+    const inbox = "/tmp/antgrid-evidence/p-task-1";
+    const routine = await run(harness({ snapshots: [] }), `save it in ${inbox} (the one place) and name ${inbox}/shot.png`, { evidenceDir: inbox });
+    expect(routine).toMatchObject({ status: "queued", safeguards: [] });
+    for (const outside of [`${inbox}/../../etc/passwd`, `${inbox}0/x`]) {
+      const h = harness({ snapshots: [] });
+      const out = await run(h, `read ${outside}`, { evidenceDir: inbox });
+      if (out.status !== "queued") throw new Error("unreachable");
+      expect(out.safeguards.map((s) => s.description)).toContain(`absolute path outside project: ${outside}`);
+    }
   });
 
   test("from user wraps with the user relay and still runs the floor", async () => {

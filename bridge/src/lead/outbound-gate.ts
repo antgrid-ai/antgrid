@@ -48,6 +48,17 @@ export function normalizeOutboundText(text: string): string {
   return text.replace(/\r\n?/g, "\n").replace(/\s+$/u, "");
 }
 
+/** The text the outside-project path rule reads: `allowed` and anything under it
+ *  drop out. Every other tier still reads the whole line. */
+export function pathTextWithout(text: string, allowed: string | undefined): string {
+  if (!allowed) return text;
+  const escaped = allowed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // A `..` step can climb out of the folder, so such a path stays for the rule to judge.
+  return text.replace(new RegExp(`${escaped}(?![^\\\\/\\s'"])[^\\s'"]*`, process.platform === "win32" ? "gi" : "g"), (m) =>
+    /(^|[\\/])\.\.([\\/]|$)/.test(m.slice(allowed.length)) ? m : " ",
+  );
+}
+
 export async function gateOutbound(
   deps: OutboundGateDeps,
   input: {
@@ -62,6 +73,9 @@ export async function gateOutbound(
     from?: "lead" | "user";
     /** The worker runs in the user's own folder, so the wrapper must not speak of a copy. */
     inProjectFolder?: boolean;
+    /** The task's evidence inbox: the one folder outside its checkout the agent is
+     *  told it may write, so naming it is no outside-project path. */
+    evidenceDir?: string;
   },
 ): Promise<GateOutcome> {
   const { task, workerId, auth } = input;
@@ -79,6 +93,7 @@ export async function gateOutbound(
     {
       sessionId: workerId,
       probe: text,
+      pathText: pathTextWithout(text, input.evidenceDir),
       written: text,
       projectPath: deps.projectPath,
       auth,

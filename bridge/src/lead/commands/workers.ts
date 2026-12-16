@@ -20,7 +20,7 @@ import {
   type WorkerTurnEndInfo,
 } from "../contracts";
 import { nextLeadBranch } from "../branch-names";
-import { ensureEvidenceInbox } from "../evidence";
+import { ensureEvidenceInbox, evidenceInboxDir } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome } from "../outbound-gate";
 import { liveDecisionsFor } from "../decisions";
 import { waitingArg } from "../lead-advert";
@@ -120,7 +120,16 @@ export async function sendThroughGate(
       enqueue: (line) => ctx.outbox.queue(line) as { ok: true } | { ok: false; code: "QUEUE_FULL" },
       now: ctx.now,
     },
-    { task, workerId, text, auth, approvedLines: ctx.approvedLines, inProjectFolder: worker.checkoutKind === "project", ...opts },
+    {
+      task,
+      workerId,
+      text,
+      auth,
+      approvedLines: ctx.approvedLines,
+      inProjectFolder: worker.checkoutKind === "project",
+      evidenceDir: evidenceInboxDir(ctx.projectId, taskId),
+      ...opts,
+    },
   );
 
   if (outcome.status === "queued") {
