@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { answerLeadQuestion } from "../../src/lead/commands/ask-user";
 import { confirmPlan, keepGoingPicks, namesItem, onTaskFinishedForTodos, renderOkText } from "../../src/lead/commands/todos";
 import { LeadStoreStateSchema, authorizes, taskBaseBranch, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { draftDigest } from "../../src/lead/draft-digest";
@@ -587,6 +588,22 @@ describe("start_items", () => {
     expect(await start(id, t.id, plan.id, "Item 2")).toMatchObject({ ok: false, error: { code: "MESSAGE_NOT_ASKING" } });
     const said = await chat("start Item 2 please");
     expect(await start(id, t.id, said, "something it never said")).toMatchObject({ ok: false, error: { code: "MESSAGE_NOT_ASKING" } });
+  });
+
+  test("the owner's pick on the Lead's question card starts the item it names", async () => {
+    const id = await ready();
+    const t = task("Item 2");
+    const about = await chat("start the other ones too");
+    const asked = await rig.call(id, "ask_user", {
+      aboutMessageIds: [about],
+      questions: [{ text: "Which items should start now?", options: [{ label: "Start Item 2 now", recommended: true }, { label: "Wait" }] }],
+    });
+    expect(asked.ok).toBe(true);
+    const row = state().needsYou.find((n) => n.kind === "lead_question" && n.resolvedAt === undefined)!;
+    type Ctx = Parameters<typeof answerLeadQuestion>[0];
+    await answerLeadQuestion((rig.svc as unknown as { ctx: Ctx }).ctx, "user", { needsYouId: row.id, answers: [{ questionId: "q1", optionId: "a" }] });
+    const answer = state().userMessages.find((m) => m.via === "lead_answer")!;
+    expect((await start(id, t.id, answer.id, "Start Item 2 now")).ok).toBe(true);
   });
 
   test("a message older than the owner's OK does not ask", async () => {

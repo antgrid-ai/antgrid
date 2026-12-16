@@ -815,8 +815,8 @@ function resolveCitation(d: LeadStoreState, i: ToolInput<"update_todos">): Citat
   if (i.userMessageId === undefined) return undefined;
   if (i.quote === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Pass the quote of the words that asked, with userMessageId.");
   const m = messageById(d, i.userMessageId);
-  if (m.trimmed || (m.via !== "chat" && m.via !== "add_to_task")) {
-    throw new LeadRefusal("MESSAGE_NOT_ASKING", "Only a chat message the user typed can ask for a to-do change.");
+  if (!authorizes(m)) {
+    throw new LeadRefusal("MESSAGE_NOT_ASKING", "Only the user's own message, typed in the chat or given as an answer to your question, can ask for a to-do change.");
   }
   if (!quoteIn(i.quote, m.text)) throw new LeadRefusal("QUOTE_NOT_FOUND", "The quote is not a verbatim part of that message.");
   return { message: m, quote: i.quote };
@@ -1280,8 +1280,8 @@ export async function startItems(ctx: LeadCtx, actor: Actor, i: ToolInput<"start
   const s = ctx.read();
   requireLeadOpen(s);
   const m = messageById(s, i.userMessageId);
-  if (m.trimmed || (m.via !== "chat" && m.via !== "add_to_task") || !quoteIn(i.quote, m.text)) {
-    throw new LeadRefusal("MESSAGE_NOT_ASKING", "Start items only when a chat message the user typed asks for it, and quote their words.");
+  if (!authorizes(m) || !quoteIn(i.quote, m.text)) {
+    throw new LeadRefusal("MESSAGE_NOT_ASKING", "Start items only when the user's own message asks for it, typed in the chat or given as an answer to your question, and quote their words.");
   }
   for (const id of new Set(i.taskIds)) {
     const t = findTask(s, id);

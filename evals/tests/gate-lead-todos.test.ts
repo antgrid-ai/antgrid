@@ -215,7 +215,7 @@ describe("lead: to-do list", () => {
     const started = await leadTool(r, "start_items", { taskIds: [changelogId], userMessageId: goalMessage.id, quote: "start the Changelog" });
     expect(started.ok).toBe(false);
     expect(started.error.code).toBe("MESSAGE_NOT_ASKING");
-    expect(started.error.message).toContain("chat message the user typed");
+    expect(started.error.message).toContain("typed in the chat or given as an answer to your question");
     const after = await waitLeadState(r.env.app, () => true);
     expect(itemByTitle(after, "Changelog")?.id).toBe(changelogId);
     expect(byTitle(after, "Changelog")).toBeUndefined();
