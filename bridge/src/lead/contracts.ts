@@ -198,7 +198,7 @@ export const LEAD_ANSWER_REASON_MAX = 120;
 export const WIRE_LEAD_ANSWERS_MAX = 10;
 export const LEAD_ANSWERS_WIRE_WINDOW_MS = 86_400_000;
 
-export const DECISION_TEXT_MAX = 120;
+export const DECISION_TEXT_MAX = 200;
 export const MAX_DECISIONS_STORED = 300;
 export const MAX_LIVE_DECISIONS_PER_SCOPE = 12;
 export const DECISION_WIRE_ENDED_MAX = 40;
@@ -445,7 +445,7 @@ export type LeadNeedsYouKind = z.infer<typeof LeadNeedsYouKindSchema>;
 
 export const QUESTION_PROMPT_MAX = 1000;
 export const QUESTION_OPTION_ID_MAX = 200;
-export const QUESTION_LABEL_MAX = 120;
+export const QUESTION_LABEL_MAX = 200;
 export const QUESTION_DESCRIPTION_MAX = 200;
 export const QUESTION_OPTIONS_MAX = 10;
 
@@ -1317,7 +1317,7 @@ export const LEAD_TOOL_SPECS = [
           S({
             text: Str(1, 200),
             options: z
-              .array(S({ label: Str(1, 120), recommended: z.literal(true).optional() }))
+              .array(S({ label: Str(1, QUESTION_LABEL_MAX), recommended: z.literal(true).optional() }))
               .min(2)
               .max(4),
           }),

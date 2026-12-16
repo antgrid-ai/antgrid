@@ -148,6 +148,11 @@ class LeadSidebarRow {
   final LeadAdvertSummary summary;
 }
 
+/// A Lead runs in one folder, while a group merges every copy of the same
+/// remote; naming the row after the group hid which copy the Lead runs in.
+String leadProjectName(ProjectView view, ProjectMember member) =>
+    member.name.isEmpty ? view.group.name : member.name;
+
 /// Warm Leads in scope, one row per machine and project. Rows that need the
 /// user come first, then unfinished before finished (a finished Lead stays,
 /// muted), then by name.
@@ -171,7 +176,7 @@ final leadRowsProvider = Provider<List<LeadSidebarRow>>((ref) {
         LeadSidebarRow(
           entryId: h.member.entryId,
           view: view,
-          projectName: view.group.name,
+          projectName: leadProjectName(view, h.member),
           summary: h.summary,
           machineLabel: hits.length > 1
               ? (machineNames[h.member.machineId] ?? h.member.machineId)
@@ -233,7 +238,7 @@ final leadNeedsYouProvider = Provider<List<LeadNeedsYouRow>>((ref) {
         out.add(
           LeadNeedsYouRow(
             entryId: m.entryId,
-            projectName: view.group.name,
+            projectName: leadProjectName(view, m),
             taskId: i.taskId,
             title: i.title,
             question: i.question,

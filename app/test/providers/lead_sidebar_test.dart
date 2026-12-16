@@ -193,6 +193,21 @@ void main() {
     expect(rows.map((r) => r.machineLabel).toSet(), {'This PC', 'Mac'});
   });
 
+  test('a lead in one copy of a merged project is named after its own folder', () {
+    final copy = _member(kLocalMachineKey, 'p2', 'antgrid-copy');
+    final c = make(rows: const [], views: [_view([local, copy])]);
+    c.read(leadSummaryProvider.notifier).setLocal({
+      'p2': _summary(
+        needsYou: 1,
+        items: const [
+          LeadAdvertNeedsYouItem(taskId: null, title: '', question: 'Q?', since: 1),
+        ],
+      ),
+    });
+    expect(c.read(leadRowsProvider).single.projectName, 'antgrid-copy');
+    expect(c.read(leadNeedsYouProvider).single.projectName, 'antgrid-copy');
+  });
+
   test('a finished lead stays listed and sorts after unfinished ones', () {
     final other = _member(kLocalMachineKey, 'p2', 'zeta');
     final c = make(

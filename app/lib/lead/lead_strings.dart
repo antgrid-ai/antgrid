@@ -940,6 +940,9 @@ String leadOpenCardHolds(LeadOpenCard c) {
   return switch (c.holds) {
     LeadHolds.goal => 'Holds up the goal “${c.goalTitle}”',
     LeadHolds.task => 'Holds up this task',
-    LeadHolds.lead => 'Holds up the lead',
+    // An open question never stops the Lead; its own permission request or a stop does.
+    LeadHolds.lead => c.needsYouKind == LeadNeedsYouKind.leadQuestion
+        ? 'Only the work that depends on it waits'
+        : 'Holds up the lead',
   };
 }

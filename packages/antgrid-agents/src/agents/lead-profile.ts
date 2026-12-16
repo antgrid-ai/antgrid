@@ -9,13 +9,15 @@ export const LEAD_MCP_SERVER = "antgrid_lead";
 /** Claude in Chrome's MCP server; a browser session reaches signed-in sites, so the Lead never gets it. */
 export const CLAUDE_IN_CHROME_SERVER = "claude-in-chrome";
 
-/** The built-in tools a Claude Lead holds. It looks and discusses; workers change code. */
+/** The built-in tools a Claude Lead holds. It looks and discusses; workers change code.
+ *  ToolSearch is what lets Claude defer MCP tools: without it every tool of every server the user
+ *  connected goes into each request in full, and a few large connectors fill the context on turn one. */
 export function leadBuiltinTools(platform: NodeJS.Platform = process.platform): string[] {
-  return ["Read", "Grep", "Glob", "Bash", ...(platform === "win32" ? ["PowerShell"] : []), "WebSearch", "WebFetch"];
+  return ["Read", "Grep", "Glob", "Bash", ...(platform === "win32" ? ["PowerShell"] : []), "WebSearch", "WebFetch", "ToolSearch"];
 }
 
 /** Never asked about: read-only lookups. Every other call goes to the vendor's judgment, then to the user as a card. */
-export const LEAD_NEVER_ASK_TOOLS = ["Read", "Grep", "Glob", "WebSearch"] as const;
+export const LEAD_NEVER_ASK_TOOLS = ["Read", "Grep", "Glob", "WebSearch", "ToolSearch"] as const;
 
 /** Built-ins that change files or start other agents. The `tools` list leaves them out; the deny rule and
  *  the init check are the second and third walls. */

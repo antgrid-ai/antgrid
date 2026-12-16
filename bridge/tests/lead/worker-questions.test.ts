@@ -3,7 +3,7 @@ import { answerNeedsYou } from "../../src/lead/commands/approvals";
 import { answerWorkerQuestion, takeQuestion } from "../../src/lead/commands/questions";
 import { buildLeadStateWire } from "../../src/lead/wire";
 import type { LeadCtx } from "../../src/lead/service";
-import type { LeadNeedsYou, WorkerQuestionInfo } from "../../src/lead/contracts";
+import { QUESTION_LABEL_MAX, type LeadNeedsYou, type WorkerQuestionInfo } from "../../src/lead/contracts";
 import { LeadService } from "../../src/lead/service";
 import { LeadPushPlanner } from "../../src/lead/push";
 import type { ComposedPush } from "../../src/push/compose";
@@ -291,7 +291,7 @@ test("oversized questions store without making the next load unreadable", async 
   ];
   const ny = await ask(workerId, { prompt: "p".repeat(5000), kind: "single_select", options });
   expect(ny.question!.options).toHaveLength(10);
-  expect(ny.question!.options!.every((o) => o.id.length <= 200 && o.label.length <= 120)).toBe(true);
+  expect(ny.question!.options!.every((o) => o.id.length <= 200 && o.label.length <= QUESTION_LABEL_MAX)).toBe(true);
   // 16 offered, 1 dropped for its id and 5 beyond the cap.
   expect(ny.question!.more).toBe(6);
   rig.svc.dispose();

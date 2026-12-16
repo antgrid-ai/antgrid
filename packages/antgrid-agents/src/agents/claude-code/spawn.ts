@@ -154,6 +154,8 @@ export function leadOptions(lead: DriverLeadProfile, platform: NodeJS.Platform =
         command: lead.mcp.command.binary,
         args: [...lead.mcp.command.preargs],
         env: placeholders(LEAD_MCP_ENV_VARS),
+        // The Lead's own tools are its core loop, so they skip tool search; the user's servers stay deferred.
+        alwaysLoad: true,
       },
       ...(memory
         ? {

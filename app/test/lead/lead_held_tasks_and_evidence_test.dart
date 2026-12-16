@@ -282,6 +282,16 @@ void main() {
       expect(leadOpenGroupTitle(t1), 'Task t1');
     });
 
+    test('a question about no task says only dependent work waits', () {
+      const question = LeadOpenCard(
+        kind: LeadOpenCardKind.leadQuestion,
+        needsYouKind: LeadNeedsYouKind.leadQuestion,
+        since: 1,
+        holds: LeadHolds.lead,
+      );
+      expect(leadOpenCardHolds(question), 'Only the work that depends on it waits');
+    });
+
     test('an approval its needs-you row mirrors is one card with the approval key', () {
       final state = LeadStateModel.fromJson(
         _frame(

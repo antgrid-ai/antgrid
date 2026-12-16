@@ -23,16 +23,18 @@ function captureSpawn(opts: Partial<SpawnClaudeOpts> & { lead?: DriverLeadProfil
 
 test("lead spawn options carry the tool list, allow and deny rules, its stdio server, auto mode and the append", () => {
   const { options } = captureSpawn({ lead: leadProfile(), approvalPolicy: "bypass", allowedTools: ["X"], extraArgs: { "mcp-config": "f" } });
-  expect(leadOptions(leadProfile(), "linux").tools).toEqual(["Read", "Grep", "Glob", "Bash", "WebSearch", "WebFetch"]);
-  expect(leadOptions(leadProfile(), "win32").tools).toEqual(["Read", "Grep", "Glob", "Bash", "PowerShell", "WebSearch", "WebFetch"]);
-  expect(options.allowedTools).toEqual(["Read", "Grep", "Glob", "WebSearch", "mcp__antgrid_lead__get_state"]);
+  // ToolSearch pinned: without it Claude loads every MCP tool eagerly, and a user's large connectors
+  // (measured live: 288 tools, ~325k tokens) left the Lead thrashing autocompact on its first turn.
+  expect(leadOptions(leadProfile(), "linux").tools).toEqual(["Read", "Grep", "Glob", "Bash", "WebSearch", "WebFetch", "ToolSearch"]);
+  expect(leadOptions(leadProfile(), "win32").tools).toEqual(["Read", "Grep", "Glob", "Bash", "PowerShell", "WebSearch", "WebFetch", "ToolSearch"]);
+  expect(options.allowedTools).toEqual(["Read", "Grep", "Glob", "WebSearch", "ToolSearch", "mcp__antgrid_lead__get_state"]);
   expect(options.disallowedTools).toEqual([
     "Read(~/.antgrid/**)", "Read(~/.antgrid-dev/**)", "mcp__antgrid", "mcp__claude-in-chrome",
     "Edit", "Write", "MultiEdit", "NotebookEdit", "Agent", "Task",
   ]);
   expect(options.mcpServers).toEqual({
     antgrid_lead: {
-      type: "stdio", command: "B", args: ["mcp"],
+      type: "stdio", command: "B", args: ["mcp"], alwaysLoad: true,
       env: {
         ANTGRID_API_PORT: "${ANTGRID_API_PORT}", ANTGRID_TERMINAL_ID: "${ANTGRID_TERMINAL_ID}",
         ANTGRID_LEAD_SECRET: "${ANTGRID_LEAD_SECRET}", ANTGRID_MCP_PROFILE: "${ANTGRID_MCP_PROFILE}",
