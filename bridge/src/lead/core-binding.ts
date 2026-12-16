@@ -60,6 +60,8 @@ export function createLeadStateEmitter(
   };
 }
 
+const UNCACHED_KINDS: ReadonlySet<string> = new Set(["get_evidence"]);
+
 interface ReplayEntry {
   at: number;
   promise: Promise<LeadResultBody>;
@@ -82,7 +84,10 @@ export class LeadRequestReplay {
     this.now = opts.now ?? Date.now;
   }
 
-  run(clientKey: string, requestId: string, fn: () => Promise<LeadResultBody>): Promise<LeadResultBody> {
+  run(clientKey: string, requestId: string, fn: () => Promise<LeadResultBody>, kind?: string): Promise<LeadResultBody> {
+    // A read answers with up to a chunk of file bytes, and running it twice changes nothing,
+    // so holding the result would only keep that data in memory for the replay window.
+    if (kind !== undefined && UNCACHED_KINDS.has(kind)) return fn();
     const key = `${clientKey}\u0000${requestId}`;
     const at = this.now();
     this.expire(at);

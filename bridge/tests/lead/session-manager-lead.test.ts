@@ -161,3 +161,11 @@ test("prepareForSession with a branch skips nextBranch and validates the name", 
   const bad = manager.prepareForSession({ projectId: "proj", repoPath: repo, sessionId: "s3", branch: "bad..name" });
   await expect(bad).rejects.toMatchObject({ code: "WORKTREE_CONFLICT" });
 }, 30000);
+
+test("a lead worker with no branch runs shared in the project folder, and a branch still needs its own worktree", () => {
+  const f = fixture();
+  const w = f.manager.create("Reader", { tool: "claude-code", mode: "chat", isolation: "shared", leadWorker: { taskId: "t1" } });
+  expect(f.manager.get(w.id)).toMatchObject({ leadTaskId: "t1", checkoutId: "main" });
+  expect(() => f.manager.create("Bad", { tool: "claude-code", mode: "chat", isolation: "shared", leadWorker: { taskId: "t1", branch: "lead/a/b" } }))
+    .toThrow("needs its own worktree");
+});

@@ -21,6 +21,7 @@ import {
   type WorkerTurnEndInfo,
 } from "../contracts";
 import { nextLeadBranch } from "../branch-names";
+import { ensureEvidenceInbox } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome } from "../outbound-gate";
 import { liveDecisionsFor } from "../decisions";
 import { nowFromPlan, nowFromReport, workerNowText } from "../now-line";
@@ -115,7 +116,7 @@ export async function sendThroughGate(
       enqueue: (line) => ctx.outbox.queue(line) as { ok: true } | { ok: false; code: "QUEUE_FULL" },
       now: ctx.now,
     },
-    { task, workerId, text, auth, approvedLines: ctx.approvedLines, ...opts },
+    { task, workerId, text, auth, approvedLines: ctx.approvedLines, inProjectFolder: worker.checkoutKind === "project", ...opts },
   );
 
   if (outcome.status === "queued") {
@@ -167,7 +168,9 @@ export function gateLeadAnswer(ctx: LeadCtx, row: { taskId: string | null; worke
 // Worker profile
 // ---------------------------------------------------------------------------
 
-export async function profileFor(ctx: LeadCtx, checkoutPath: string, branch: string, checkoutId: string) {
+/** A null branch is a worker in the project folder: no git paths of its own to open up. */
+export async function profileFor(ctx: LeadCtx, checkoutPath: string, branch: string | null, checkoutId: string) {
+  if (branch === null) return { checkoutPath };
   const commonRaw = await gitOut(ctx, ctx.projectPath, ["rev-parse", "--git-common-dir"]);
   const common = commonRaw ? resolve(ctx.projectPath, commonRaw) : join(ctx.projectPath, ".git");
   const gitDir = await gitOut(ctx, checkoutPath, ["rev-parse", "--git-dir"]);
@@ -191,6 +194,14 @@ function liveWorker(ctx: LeadCtx, workerId: string): LeadWorker {
 // ---------------------------------------------------------------------------
 // Lead tools
 // ---------------------------------------------------------------------------
+
+/** The goals an agent is told, with where their words came from and which ask for a file. */
+function goalsText(task: LeadTask, goals: readonly LeadTask["goals"][number][]): string {
+  return renderWorkerGoals(
+    goals.map((g) => ({ ref: g.ref, title: g.title, quote: g.quote, expects: g.expects, needsEvidence: g.needsEvidence, fromIssue: g.fromIssue })),
+    { fromFile: task.todos?.fromFile, link: task.todos?.link },
+  );
+}
 
 /** What a fresh agent is told first: the rules, then the decisions in force, then the work.
  *  Without decisions it is exactly the rules and the work. */
@@ -240,19 +251,21 @@ export async function startWorker(
   if (live.length >= MAX_WORKERS_PER_LEAD) {
     throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
-  const base = task.base?.branch ?? "";
+  // A task with no branch runs in the user's own folder: nothing to cut, nothing to check.
+  const inFolder = task.noBranch === true;
+  const base = inFolder ? "" : task.base?.branch ?? "";
   // A base another task's agent will create must exist by now; otherwise the new copy has nothing to start from.
   if (base && claimedNewBranches(state, task.id).includes(base) && (await gitOut(ctx, ctx.projectPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${base}`])) === null) {
     throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${base} does not exist yet; its own task has to create it first.`);
   }
   // The user's own branch is never reused or reset: a name that already exists here is theirs to resolve.
-  if (task.newBranch && (await gitOut(ctx, ctx.projectPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${task.newBranch.name}`])) !== null) {
+  if (!inFolder && task.newBranch && (await gitOut(ctx, ctx.projectPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${task.newBranch.name}`])) !== null) {
     throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
   }
   const liveGoals = task.goals.filter((g) => g.state === "open" || g.state === "active");
-  const instruction = `${input.instruction}\n\n${renderWorkerGoals(liveGoals.map((g) => ({ ref: g.ref, title: g.title, quote: g.quote, expects: g.expects })))}`;
+  const instruction = `${input.instruction}\n\n${goalsText(task, liveGoals)}`;
 
-  const branch = task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
+  const branch = inFolder ? null : task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
   const attemptId = randomUUID();
   await ctx.mutate(
     (d) => {
@@ -269,19 +282,33 @@ export async function startWorker(
   // until then a failure has to put the created row away itself.
   let settled = false;
   try {
-    const entry = await ctx.deps.sessions.create(input.name, {
-      tool: input.tool,
-      mode: "chat",
-      isolation: "worktree",
-      approvalPolicy: "default",
-      ...(task.base?.branch ? { baseBranch: task.base.branch } : {}),
-      leadWorker: { taskId: task.id, branch },
-    });
+    // Before the session exists, so a folder that cannot be made leaves nothing to put away.
+    const evidenceDir = await ensureEvidenceInbox(ctx.projectId, task.id);
+    const entry = await ctx.deps.sessions.create(
+      input.name,
+      branch === null
+        ? { tool: input.tool, mode: "chat", isolation: "shared", approvalPolicy: "default", leadWorker: { taskId: task.id } }
+        : {
+          tool: input.tool,
+          mode: "chat",
+          isolation: "worktree",
+          approvalPolicy: "default",
+          ...(task.base?.branch ? { baseBranch: task.base.branch } : {}),
+          leadWorker: { taskId: task.id, branch },
+        },
+    );
     sessionId = entry.id;
-    const checkoutId = ctx.deps.sessions.get(entry.id)?.checkoutId ?? entry.checkoutId;
-    const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
-    if (!record) throw new Error("The agent's copy was not registered.");
-    const profile = await profileFor(ctx, record.path, branch, checkoutId!);
+    let checkoutPath = ctx.projectPath;
+    let profile;
+    if (branch === null) {
+      profile = await profileFor(ctx, checkoutPath, null, "main");
+    } else {
+      const checkoutId = ctx.deps.sessions.get(entry.id)?.checkoutId ?? entry.checkoutId;
+      const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
+      if (!record) throw new Error("The agent's copy was not registered.");
+      checkoutPath = record.path;
+      profile = await profileFor(ctx, checkoutPath, branch, checkoutId!);
+    }
 
     const committed = await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
@@ -297,7 +324,7 @@ export async function startWorker(
         tool: input.tool,
         name: input.name,
         branch,
-        checkoutKind: "managed-worktree",
+        checkoutKind: branch === null ? "project" : "managed-worktree",
         startedAt: at,
         wantRunning: true,
         profile,
@@ -331,9 +358,9 @@ export async function startWorker(
       throw err;
     }
     const preamble = renderWorkerPreamble({
-      checkoutPath: record.path,
-      branch,
-      baseBranch: base,
+      checkoutPath,
+      ...(branch !== null ? { branch, baseBranch: base } : { inProjectFolder: true }),
+      evidenceDir,
     });
     const first = firstMessage(ctx, task.id, preamble, instruction);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
@@ -342,7 +369,7 @@ export async function startWorker(
     if (first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
     return {
       workerId: entry.id,
-      branch,
+      ...(branch !== null ? { branch } : {}),
       ...(outcome.status === "queued" && outcome.savedCopyFor !== undefined ? { savedCopyFor: outcome.savedCopyFor } : {}),
       ...(outcome.status === "held_for_approval" ? { status: "held_for_approval", approvalId: outcome.approval.id } : {}),
     };
@@ -353,7 +380,7 @@ export async function startWorker(
     }).catch(() => undefined);
     if (sessionId !== undefined && !settled) await putAway(ctx, sessionId);
     // A branch made between the check above and the copy being cut is the same refusal.
-    if (task.newBranch && err instanceof WorktreeError && err.code === "WORKTREE_CONFLICT" && sessionId === undefined) {
+    if (!inFolder && task.newBranch && err instanceof WorktreeError && err.code === "WORKTREE_CONFLICT" && sessionId === undefined) {
       throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
     }
     throw err;
@@ -486,8 +513,10 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
   if (ctx.read().workers.filter((w) => !w.gone && w.wantRunning && w.sessionId !== old.sessionId).length >= MAX_WORKERS_PER_LEAD) {
     throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
+  const inFolder = old.checkoutKind === "project";
   const checkoutId = ctx.deps.sessions.get(old.sessionId)?.checkoutId;
-  if (!checkoutId || !old.branch) throw new LeadRefusal("WORKER_GONE", "That agent's copy is gone.");
+  // A worker in the project folder has no copy that could be gone; the folder is the project.
+  if (!inFolder && (!checkoutId || !old.branch)) throw new LeadRefusal("WORKER_GONE", "That agent's copy is gone.");
   const attemptId = randomUUID();
   await ctx.mutate(
     (d) => {
@@ -503,13 +532,19 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
     { durable: true },
   );
   try {
-    const entry = await ctx.deps.sessions.create(old.name, {
-      tool: old.tool,
-      mode: "chat",
-      isolation: "worktree",
-      approvalPolicy: "default",
-      leadWorker: { taskId: task.id, branch: old.branch, checkoutId },
-    });
+    const evidenceDir = await ensureEvidenceInbox(ctx.projectId, task.id);
+    const entry = await ctx.deps.sessions.create(
+      old.name,
+      inFolder
+        ? { tool: old.tool, mode: "chat", isolation: "shared", approvalPolicy: "default", leadWorker: { taskId: task.id } }
+        : {
+          tool: old.tool,
+          mode: "chat",
+          isolation: "worktree",
+          approvalPolicy: "default",
+          leadWorker: { taskId: task.id, branch: old.branch!, checkoutId: checkoutId! },
+        },
+    );
     await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
       if (t?.busy?.attemptId === attemptId) delete t.busy;
@@ -523,11 +558,11 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
     await ctx.deps.sessions.start(entry.id);
     const preamble = renderWorkerPreamble({
       checkoutPath: old.profile.checkoutPath,
-      branch: old.branch,
-      baseBranch: task.base?.branch ?? "",
+      ...(inFolder ? { inProjectFolder: true } : { branch: old.branch ?? "", baseBranch: task.base?.branch ?? "" }),
+      evidenceDir,
     });
     const goals = task.goals.filter((g) => g.state === "open" || g.state === "active");
-    const first = firstMessage(ctx, task.id, preamble, renderWorkerGoals(goals.map((g) => ({ ref: g.ref, title: g.title, quote: g.quote, expects: g.expects }))));
+    const first = firstMessage(ctx, task.id, preamble, goalsText(task, goals));
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status !== "refused") await noteDecisionsSent(ctx, entry.id, first.ids);
     if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
@@ -602,7 +637,7 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionI
       hist(t, ctx.now(), "user_returned", "The user gave the agent back.");
     }
   });
-  ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter }, [task.id]);
+  ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter, ...(w.checkoutKind === "project" ? { folder: 1 } : {}) }, [task.id]);
   ctx.outbox.drain(w.sessionId);
   return {};
 }
@@ -724,12 +759,16 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   }
 
   const cwd = worker.profile.checkoutPath;
-  const base = task.base?.branch ?? "";
-  const [tip, counts, status] = await Promise.all([
-    gitOut(ctx, cwd, ["rev-parse", "HEAD"]),
-    base ? gitOut(ctx, cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
-    gitOut(ctx, cwd, ["status", "--porcelain=v1", "-uall"]),
-  ]);
+  // In the user's own folder the tip, the branch counts and the dirty files are the user's, not the agent's.
+  const inFolder = worker.checkoutKind === "project";
+  const base = inFolder ? "" : task.base?.branch ?? "";
+  const [tip, counts, status] = inFolder
+    ? [null, null, null]
+    : await Promise.all([
+      gitOut(ctx, cwd, ["rev-parse", "HEAD"]),
+      base ? gitOut(ctx, cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
+      gitOut(ctx, cwd, ["status", "--porcelain=v1", "-uall"]),
+    ]);
   const [behindRaw, aheadRaw] = (counts ?? "0 0").split(/\s+/);
   const dirtyCount = status ? status.split("\n").filter((l) => l.length > 0).length : 0;
 
@@ -737,7 +776,12 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   const goalsDone = task.goals.filter((g) => g.state === "done").length;
   const countStalls = !worker.inControl && !isFinished(task);
   const key = countStalls && !outcome.failed
-    ? await progressKey(ctx.git, live.map((w) => ({ sessionId: w.sessionId, checkoutPath: w.profile.checkoutPath, base })), goalsDone)
+    ? await progressKey(ctx.git, live.map((w) => ({
+      sessionId: w.sessionId,
+      checkoutPath: w.profile.checkoutPath,
+      base,
+      ...(w.checkoutKind === "project" ? { projectReport: w.sessionId === sessionId ? tail : "" } : {}),
+    })), goalsDone)
     : "";
 
   const excerpt = outcome.excerpt;
@@ -803,7 +847,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       "lead_worker_turn_failed",
     );
   }
-  if (result.step === "no_progress") ctx.event("no_progress", { t: task.title }, [task.id]);
+  if (result.step === "no_progress") ctx.event("no_progress", { t: task.title, ...(inFolder ? { folder: 1 } : {}) }, [task.id]);
   if (result.raised) {
     ctx.event("worker_failed", { t: task.title, w: worker.name, reason: outcome.kind === "sign_in" ? "sign-in" : "an error" }, [task.id]);
   }
@@ -822,6 +866,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       behind: Number.parseInt(behindRaw ?? "0", 10) || 0,
       baseBranch: base,
       dirtyCount,
+      ...(inFolder ? { inProjectFolder: true } : {}),
       outcome: turnOutcomeLabel(outcome, info.at),
       reportTail: outcome.failed ? "" : tail,
       ...(outcome.failed ? { failure: { ...(excerpt ? { excerpt } : {}) } } : {}),

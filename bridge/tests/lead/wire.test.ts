@@ -466,7 +466,7 @@ describe("the lead's wire additions", () => {
     expect(c).toMatchObject({ suggested: true, position: 0, foundInTitle: "Alpha", source: "agent" });
     expect(w.todos.nextReadyId).toBe("a");
     expect(w.todos.plans).toEqual([{
-      id: "pl1", at: 1, status: "waiting", sourceLabel: "TODO.md", itemCount: 1, itemTitles: ["Alpha"], questionIds: [], answered: 0,
+      id: "pl1", at: 1, status: "waiting", sourceLabel: "TODO.md", sourceKind: "file", itemCount: 1, itemTitles: ["Alpha"], questionIds: [], answered: 0,
     }]);
     expect(w.todos.leftOut).toEqual([{ id: "lo", text: "skip", why: "later", at: 1 }]);
     const text = JSON.stringify(w);
@@ -554,5 +554,91 @@ describe("the lead's wire additions", () => {
     expect(off.todos.keepGoingWaits ?? false).toBe(false);
     const down = wire(store({ tasks: [first], todos: base }), { running: () => false });
     expect(down.todos.keepGoingWaits).toBe(true);
+  });
+});
+
+describe("no-branch, evidence and tracker link fields", () => {
+  const link = { url: "https://github.com/o/r/issues/7", label: "o/r#7" };
+  const evidence = { id: "abcdef01", name: "run.log", cited: "out/run.log", bytes: 10, mediaType: "text/plain", at: 3 };
+
+  test("a started task carries noBranch, its link, needsEvidence and an evidence count only above zero", () => {
+    const t = task({
+      id: "t1", noBranch: true, todos: meta({ confirmed, link }),
+      goals: [
+        goal({ id: "g1", needsEvidence: true, state: "done", doneAt: 4, evidence: [evidence, { ...evidence, id: "abcdef02" }] }),
+        goal({ id: "g2", needsEvidence: true }),
+        goal({ id: "g3" }),
+      ],
+    });
+    const tw = wire(store({ tasks: [t] })).tasks[0] as any;
+    expect(tw.noBranch).toBe(true);
+    expect(tw.link).toEqual(link);
+    expect(tw.goals[0]).toMatchObject({ needsEvidence: true, evidenceCount: 2 });
+    expect(tw.goals[1].needsEvidence).toBe(true);
+    expect("evidenceCount" in tw.goals[1]).toBe(false);
+    expect("needsEvidence" in tw.goals[2]).toBe(false);
+    expect(JSON.stringify(tw)).not.toContain("run.log");
+  });
+
+  test("an ordinary task carries none of them", () => {
+    const tw = wire(store({ tasks: [task({ id: "t1", goals: [goal()] })] })).tasks[0] as any;
+    expect("noBranch" in tw).toBe(false);
+    expect("link" in tw).toBe(false);
+  });
+
+  test("get_task returns the evidence entries of a goal", () => {
+    const t = task({ id: "t1", goals: [goal({ id: "g1", state: "done", evidence: [evidence] })] });
+    const d = buildLeadTaskDetail(store({ tasks: [t] }), "t1");
+    expect(LeadTaskDetailSchema.parse(d).goals[0]!.evidence).toEqual([evidence]);
+  });
+
+  test("a to-do item carries its link and a plan header says where it came from", () => {
+    const item = task({ id: "a", title: "Alpha", order: 1, state: "draft", todos: meta({ confirmed, link }) });
+    const plan = (id: string, source: unknown) => ({
+      id, at: 1, status: "waiting", source, intro: "x", questionIds: [],
+      items: [{ title: "Alpha", short: "Alpha", after: [], link, goals: [{ title: "g", quote: "q", proof: { kind: "report" }, expects: "e" }] }],
+      leftOut: [],
+    });
+    const w = wire(store({
+      tasks: [item],
+      todos: {
+        keepGoing: false, imports: [{ url: link.url, at: 1, planId: "t" }],
+        plans: [
+          plan("t", { kind: "tracker", name: "GitHub Issues" }),
+          plan("c", { kind: "chat", userMessageIds: ["m1"] }),
+          plan("f", { kind: "file", path: "TODO.md" }),
+        ],
+        leftOut: [], changeSets: [],
+      },
+    }));
+    expect(w.todos.items[0]!.link).toEqual(link);
+    const headers = Object.fromEntries(w.todos.plans.map((p) => [p.id, [p.sourceKind, p.sourceLabel]]));
+    expect(headers).toEqual({ t: ["tracker", "GitHub Issues"], c: ["chat", "Chat"], f: ["file", "TODO.md"] });
+    expect(JSON.stringify(w.todos.plans)).not.toContain("github.com");
+    expect(frame(w).success).toBe(true);
+  });
+
+  test("a draft's noBranch and goal needsEvidence reach the card", () => {
+    const card = draft({ id: "d", noBranch: true, todos: meta({ link }), goals: [goal({ needsEvidence: true })] });
+    const dw = wire(store({ tasks: [card] })).tasks[0] as any;
+    expect(dw).toMatchObject({ noBranch: true, todos: { link }, goals: [{ needsEvidence: true }] });
+  });
+});
+
+describe("draftDigest", () => {
+  const base = () => task({ id: "d", state: "draft", goals: [goal({ id: "g" })], todos: meta() });
+
+  test("noBranch, needsEvidence and the link each change what Start authorizes", () => {
+    const d = draftDigest(base());
+    const noBranch = { ...base(), noBranch: true } as LeadTask;
+    const evidence = { ...base(), goals: [goal({ id: "g", needsEvidence: true })] } as LeadTask;
+    const linked = { ...base(), todos: meta({ link: { url: "https://a.test/1" } }) } as LeadTask;
+    const other = { ...base(), todos: meta({ link: { url: "https://a.test/2" } }) } as LeadTask;
+    const digests = [d, draftDigest(noBranch), draftDigest(evidence), draftDigest(linked), draftDigest(other)];
+    expect(new Set(digests).size).toBe(digests.length);
+  });
+
+  test("the same card digests the same", () => {
+    expect(draftDigest(base())).toBe(draftDigest(base()));
   });
 });

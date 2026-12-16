@@ -54,7 +54,8 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
     closed: task.closedAt !== undefined,
     ...(task.hold ? { hold: HOLD_WORD[task.hold.kind] } : {}),
     userInControl: state.workers.some((w) => w.taskId === task.id && !w.gone && w.inControl !== undefined),
-    ...(base !== undefined ? { base } : {}),
+    ...(task.noBranch ? { noBranch: true } : {}),
+    ...(base !== undefined && !task.noBranch ? { base } : {}),
     ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
     ...(dep ? { waitsFor: dep.title } : {}),
     waitsForUser: state.needsYou.some(

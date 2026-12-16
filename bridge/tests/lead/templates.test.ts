@@ -525,3 +525,67 @@ test("event and preamble texts say what the Lead and worker can actually do", ()
   expect(LEAD_EVENT.no_progress({ t: "Fix" })).toContain("restart_worker with fresh: true");
   expect(LEAD_EVENT.auto_closed({ t: "Fix" })).toContain("Unmerged work is kept");
 });
+
+test("a project-folder preamble says the folder is the user's, changes nothing and has no merge line", () => {
+  const pre = renderWorkerPreamble({ checkoutPath: "/proj", inProjectFolder: true, evidenceDir: "/tmp/ev" });
+  expect(pre.startsWith("You are working on one part of a task for the user")).toBe(true);
+  expect(pre).toContain("the user's own project folder (/proj), not a copy");
+  expect(pre).toContain("Change no files, commit nothing, switch no branches, stash nothing");
+  expect(pre).toContain("say so in your report and do not fix it");
+  expect(pre).not.toContain("bring ");
+  expect(pre).not.toContain("Commit your work");
+  expect(pre).not.toContain("{");
+  expect(pre.split("\n").at(-1)).toContain("Now:");
+});
+
+test("every preamble names the evidence folder before the closing lines", () => {
+  const pre = renderWorkerPreamble({ checkoutPath: "/w/x", branch: "lead/x", baseBranch: "development", evidenceDir: "/tmp/ev" });
+  expect(pre).toContain("save it in /tmp/ev or keep it in your folder, and name its full path in your end-of-turn report");
+  expect(pre.split("\n").at(-1)).toContain("Now:");
+  expect(renderWorkerPreamble({ checkoutPath: "/w/x", branch: "b", baseBranch: "d" })).not.toContain("evidence");
+});
+
+test("goals marked as needing a file say so, and the quote is labelled by where it came from", () => {
+  const goal = { ref: "G1", title: "Prove it", quote: "show the log", expects: "the log", needsEvidence: true as const };
+  const chat = renderWorkerGoals([goal]);
+  expect(chat).toContain("The user's words: \"show the log\"");
+  expect(chat).toContain("Name the file(s) that show it by full path in your report.");
+  expect(renderWorkerGoals([{ ...goal, needsEvidence: undefined }])).not.toContain("Name the file(s)");
+  expect(renderWorkerGoals([goal], { fromFile: "docs/todo.md" })).toContain('From docs/todo.md: "show the log"');
+  const linked = renderWorkerGoals(
+    [{ ...goal, fromIssue: true }, { ...goal, ref: "G2", quote: "also log the order id" }],
+    { link: { url: "https://github.com/a/b/issues/3" } },
+  );
+  expect(linked.split("\n")[0]).toBe("Issue: https://github.com/a/b/issues/3. Do not change the issue or the tracker unless a goal asks.");
+  expect(linked).toContain('From the issue: "show the log"');
+  // The user's own words on a linked item are not the issue's.
+  expect(linked).toContain('The user\'s words: "also log the order id"');
+  expect(renderGoalAdded({ quote: "q", expects: "e", needsEvidence: true })).toContain("Name the file(s)");
+  expect(renderGoalAdded({ quote: "q", expects: "e" })).not.toContain("Name the file(s)");
+});
+
+test("relays and the turn report use folder wording for a project worker", () => {
+  expect(renderLeadInstruction({ taskTitle: "T", text: "x" })).toContain("in your own copy only");
+  expect(renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder: true })).toContain("in the project folder, changing nothing");
+  expect(renderUserRelay("T", "x")).toContain("in your own copy only");
+  expect(renderUserRelay("T", "x", true)).toContain("in the project folder, changing nothing");
+  const base = { taskTitle: "T", goalTitles: ["G"], workerName: "W", tool: "codex", branch: "", shortSha: "abc", ahead: 0, behind: 0, baseBranch: "", dirtyCount: 7, reportTail: "ok", outcome: "finished" };
+  const report = renderLeadReport({ ...base, inProjectFolder: true });
+  expect(report).toContain("It works in the project folder");
+  expect(report).not.toContain("Branch ");
+  expect(report).not.toContain("uncommitted files");
+  expect(renderLeadReport({ ...base, branch: "lead/x" })).toContain("uncommitted files: 7");
+});
+
+test("folder-aware event wording", () => {
+  const started = LEAD_EVENT.task_started({ t: "T", goals: "1. G", folder: 1 });
+  expect(started).toContain("works in the project folder, without a branch, and changes nothing.");
+  expect(started).not.toContain("branch of its own");
+  expect(LEAD_EVENT.task_started({ t: "T", goals: "1. G" })).toContain("works on a branch of its own.");
+  const done = LEAD_EVENT.task_done({ t: "T", noBranch: 1, id: "tid" });
+  expect(done).toContain("update_todos suggest (foundInTaskId tid)");
+  expect(done).not.toContain("ask_user");
+  expect(LEAD_EVENT.no_progress({ t: "T", folder: 1 })).toContain("same folder");
+  expect(LEAD_EVENT.user_returned({ t: "T", folder: 1, headBefore: "a", headAfter: "b" })).not.toContain("branch moved");
+  expect(LEAD_EVENT.user_returned({ t: "T", headBefore: "a", headAfter: "b" })).toContain("Its branch moved from a to b");
+});

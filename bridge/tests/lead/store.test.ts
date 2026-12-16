@@ -661,3 +661,33 @@ test("a plan_ok message of an open task is never trimmed and is evicted last", (
   expect(s.userMessages.some((m) => m.id === "ok")).toBe(true);
   expect(s.userMessages.length).toBe(MAX_USER_MESSAGES);
 });
+
+test("a store with a no-branch task, evidence, a tracker link and a url import survives a save and a load", () => {
+  const store = new LeadStore(dir, PID);
+  const evidence = { id: "abcdef01", name: "run.log", cited: "out/run.log", bytes: 4, mediaType: "text/plain", at: 2 };
+  const goal = {
+    id: "g1", title: "Repro", ref: "g1", quote: "q", sourceMessageId: "m1", addedAt: 1, addedAfterStart: false,
+    dependsOn: [], proof: { kind: "report" }, state: "done", expects: "e", needsEvidence: true, evidence: [evidence],
+  };
+  store.mutate((s) => {
+    s.tasks.push(task({
+      id: "t1", noBranch: true, goals: [goal],
+      todos: { source: "user", handPlaced: false, changes: [], link: { url: "https://a.test/issues/1" } },
+    } as unknown as Partial<LeadTask>));
+    s.todos.imports.push({ url: "https://a.test/issues/1", at: 1, planId: "p1" });
+    s.workers.push({
+      sessionId: "w1", taskId: "t1", tool: "claude-code", name: "w", branch: null, checkoutKind: "project", startedAt: 1,
+      wantRunning: true, profile: { checkoutPath: "C:/project" },
+    });
+  }, { durable: true });
+  store.dispose();
+  const load = loadLeadStore(dir, PID);
+  expect(load.kind).toBe("ok");
+  if (load.kind !== "ok") return;
+  const t = load.state.tasks[0]!;
+  expect(t.noBranch).toBe(true);
+  expect(t.goals[0]!.evidence).toEqual([evidence]);
+  expect(t.todos?.link).toEqual({ url: "https://a.test/issues/1" });
+  expect(load.state.todos.imports).toEqual([{ url: "https://a.test/issues/1", at: 1, planId: "p1" }]);
+  expect(load.state.workers[0]!.profile.gitRoots).toBeUndefined();
+});

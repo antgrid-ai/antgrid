@@ -90,6 +90,13 @@ export const LEAD_ERRORS = {
   MESSAGE_NOT_ASKING: 403,
   ITEM_CONFIRMED: 409,
   DRAFT_CHANGED: 409,
+  // evidence files and tasks without a branch
+  EVIDENCE_REQUIRED: 422,
+  EVIDENCE_NOT_IN_REPORT: 422,
+  EVIDENCE_NOT_ALLOWED: 403,
+  EVIDENCE_NOT_FOUND: 404,
+  EVIDENCE_TOO_LARGE: 413,
+  NO_BRANCH_TASK: 422,
   // new branches
   BRANCH_EXISTS: 409,
   BRANCH_NAME_INVALID: 400,
@@ -173,6 +180,16 @@ export const MAX_APPROVALS_KEPT = 200;
 export const MAX_NEEDS_YOU_KEPT = 200;
 export const COMMAND_MAX = 500;
 
+export const EVIDENCE_FILE_MAX_BYTES = 10 * 1024 * 1024;
+export const EVIDENCE_TASK_MAX_BYTES = 50 * 1024 * 1024;
+export const EVIDENCE_PER_GOAL_MAX = 5;
+/** Raw bytes per get_evidence call, so a base64 chunk stays well inside a frame. */
+export const EVIDENCE_CHUNK_BYTES = 256 * 1024;
+export const EVIDENCE_EXTENSIONS: readonly string[] = [
+  ".txt", ".log", ".md", ".json", ".xml", ".html", ".htm", ".csv", ".tsv", ".out",
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".pdf",
+];
+
 export const PLAIN_PROMPT_MAX = 300;
 export const LEAD_ANSWER_TEXT_MAX = 500;
 export const LEAD_ANSWER_REASON_MAX = 120;
@@ -187,6 +204,10 @@ export const WORKER_DECISION_QUOTE_MAX = 300;
 export const WORKER_DECISION_WHY_MAX = 160;
 
 export const MAX_OPEN_TODOS = 100;
+/** Files and issue links are kept under caps of their own: one tracker plan holds
+ *  more links than the file cap, and must not make a file look never imported. */
+export const MAX_FILE_IMPORTS_KEPT = 20;
+export const MAX_LINK_IMPORTS_KEPT = MAX_OPEN_TODOS;
 export const MAX_LEAD_SUGGESTIONS = 3;
 export const MAX_PLAN_ITEMS = 30;
 export const MAX_TASK_DEPS = 10;
@@ -237,6 +258,35 @@ const BranchNameSchema = Str(1, 200);
 // Goals, user messages
 // ---------------------------------------------------------------------------
 
+/** A file the worker's report named as proof, copied into the task's own storage. The bridge issues `id`; the app asks for the file by it and never by path. */
+export const LeadEvidenceSchema = z.object({
+  id: Str(8, 40),
+  name: Str(1, 200),
+  /** The path exactly as the report wrote it. */
+  cited: Str(1, 1000),
+  bytes: z.number().int().nonnegative(),
+  mediaType: Str(1, 100),
+  at: Ms,
+});
+export type LeadEvidence = z.infer<typeof LeadEvidenceSchema>;
+
+/** A link back to the issue a to-do came from. Only https, never credentials: the app opens it on tap. */
+export const LeadTodoLinkSchema = z.object({
+  url: Str(1, 500).refine(
+    (u) => {
+      try {
+        const parsed = new URL(u);
+        return parsed.protocol === "https:" && parsed.hostname !== "" && parsed.username === "" && parsed.password === "";
+      } catch {
+        return false;
+      }
+    },
+    { message: "Give an https link without a user name or password." },
+  ),
+  label: Str(1, 120).optional(),
+});
+export type LeadTodoLink = z.infer<typeof LeadTodoLinkSchema>;
+
 /** What the goal asks the agent to bring: every kind is proved by the Lead from the agent's report, so the kind is a label for the Lead and the app, never something Antgrid runs. */
 export const ProofSpecSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("report") }),
@@ -263,6 +313,11 @@ export const LeadGoalSchema = z.object({
   /** The confirmation the agent's report must contain before the Lead may mark this goal done. */
   expects: Str(1, 300),
   citation: z.string().max(2_000).optional(),
+  /** Set only from the user's words: the goal is not done until the report names a file that shows it. */
+  needsEvidence: z.literal(true).optional(),
+  /** The quote is a linked issue's text the bridge could not check, not the user's own words. */
+  fromIssue: z.literal(true).optional(),
+  evidence: z.array(LeadEvidenceSchema).max(EVIDENCE_PER_GOAL_MAX).optional(),
   waived: z.boolean().optional(),
   reopenedAt: Ms.optional(),
   replacedBy: Id.optional(),
@@ -594,6 +649,7 @@ export type TodosChange = z.infer<typeof TodosChangeSchema>;
 export const LeadTodosMetaSchema = z.object({
   source: z.enum(["user", "agent", "lead"]),
   fromFile: z.string().max(260).optional(),
+  link: LeadTodoLinkSchema.optional(),
   foundInTaskId: Id.optional(),
   why: z.string().max(200).optional(),
   whyQuoted: z.boolean().optional(),
@@ -616,10 +672,14 @@ export const LeadTodosMetaSchema = z.object({
             text: z.string().max(500),
             proof: ProofSpecSchema,
             expects: Str(1, 300),
+            needsEvidence: z.literal(true).optional(),
+            fromIssue: z.literal(true).optional(),
           }),
         )
         .max(10)
         .optional(),
+      /** A link change waits for the owner's OK with the rest of the proposed scope. */
+      link: LeadTodoLinkSchema.optional(),
       drop: z.object({ why: z.string().max(120) }).optional(),
     })
     .optional(),
@@ -669,6 +729,8 @@ export const LeadTaskSchema = z.object({
   afterTaskIds: z.array(Id).max(MAX_TASK_DEPS).default([]),
   todos: LeadTodosMetaSchema.optional(),
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX), setAt: Ms }).optional(),
+  /** The one worker runs in the user's own project folder and changes nothing. */
+  noBranch: z.literal(true).optional(),
   /** The branch the task's work starts from. */
   base: LeadTaskBaseSchema.optional(),
   /** The branch the user asked the task's agent to work on; one task per name. */
@@ -726,7 +788,8 @@ export function shortTitle(title: string): string {
  *  restart or resume reuses exactly what the worker first started with. */
 export const DriverWorkerProfileSchema = z.object({
   checkoutPath: z.string(),
-  gitRoots: z.object({ common: z.string(), worktreeId: z.string(), branchFamily: z.string() }),
+  /** Absent for a worker that runs in the user's own folder: there is no copy to scope git to. */
+  gitRoots: z.object({ common: z.string(), worktreeId: z.string(), branchFamily: z.string() }).optional(),
 });
 export type DriverWorkerProfile = z.infer<typeof DriverWorkerProfileSchema>;
 // Compile-time check: a drift between this mirror and the agents interface fails typecheck.
@@ -795,6 +858,7 @@ export const TodosPlanSchema = z.object({
   source: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("file"), path: z.string().max(1000) }),
     z.object({ kind: z.literal("chat"), userMessageIds: z.array(Id).min(1).max(10) }),
+    z.object({ kind: z.literal("tracker"), name: Str(1, 60) }),
   ]),
   askedBy: Id.optional(),
   intro: z.string().max(200),
@@ -806,6 +870,7 @@ export const TodosPlanSchema = z.object({
         why: z.string().max(200).optional(),
         orderNote: z.string().max(60).default(""),
         after: z.array(z.number().int().min(1)).max(10),
+        link: LeadTodoLinkSchema.optional(),
         goals: z
           .array(
             z.object({
@@ -814,6 +879,7 @@ export const TodosPlanSchema = z.object({
               userMessageId: Id.optional(),
               proof: ProofSpecSchema,
               expects: Str(1, 300),
+              needsEvidence: z.literal(true).optional(),
             }),
           )
           .min(1)
@@ -846,7 +912,14 @@ export const LeadTodosStateSchema = z.object({
   keepGoing: z.boolean().default(false),
   keepGoingAt: Ms.optional(),
   replanPending: z.object({ taskId: Id, since: Ms }).optional(),
-  imports: z.array(z.object({ path: z.string().max(260), at: Ms, planId: Id })).max(20).default([]),
+  imports: z
+    .array(
+      z
+        .object({ path: z.string().max(260).optional(), url: z.string().max(500).optional(), at: Ms, planId: Id })
+        .refine((i) => (i.path === undefined) !== (i.url === undefined), { message: "An import has a path or a url, not both." }),
+    )
+    .max(MAX_FILE_IMPORTS_KEPT + MAX_LINK_IMPORTS_KEPT)
+    .default([]),
   plans: z.array(TodosPlanSchema).max(10).default([]),
   leftOut: z
     .array(z.object({ id: Id, text: z.string().max(120), why: z.string().max(80), planId: Id, at: Ms }))
@@ -855,6 +928,18 @@ export const LeadTodosStateSchema = z.object({
   changeSets: z.array(TodosChangeSetSchema).max(20).default([]),
 });
 export type LeadTodosState = z.infer<typeof LeadTodosStateSchema>;
+
+/** The newest imports under each kind's own cap, in their original order. */
+export function keepRecentImports<T extends { path?: unknown; url?: unknown }>(imports: readonly T[]): T[] {
+  let files = 0;
+  let links = 0;
+  const keep: T[] = [];
+  for (let i = imports.length - 1; i >= 0; i--) {
+    const x = imports[i]!;
+    if (x.url !== undefined ? ++links <= MAX_LINK_IMPORTS_KEPT : ++files <= MAX_FILE_IMPORTS_KEPT) keep.push(x);
+  }
+  return keep.reverse();
+}
 export function emptyLeadTodos(): LeadTodosState {
   return { keepGoing: false, imports: [], plans: [], leftOut: [], changeSets: [] };
 }
@@ -973,6 +1058,7 @@ const TodosGoalInput = S({
   userMessageId: Id.optional(),
   proof: ToolProof,
   expects: Str(1, 300),
+  needsEvidence: z.literal(true).optional(),
 });
 const TodoItemBody = S({
   title: Str(1, TITLE_MAX),
@@ -999,6 +1085,7 @@ const UpdateTodosOp = z.discriminatedUnion("op", [
     taskId: Id,
     goals: z.array(TodosGoalInput).min(1).max(10).optional(),
     fromFile: Str(1, 1000).optional(),
+    link: LeadTodoLinkSchema.optional(),
     why: Str(1, 200),
   }),
   S({ op: z.literal("split"), taskId: Id, into: z.array(TodoItemBody).min(2).max(4), why: Str(1, 200) }),
@@ -1012,6 +1099,7 @@ const UpdateTodosOp = z.discriminatedUnion("op", [
     after: z.array(Id).max(MAX_TASK_DEPS).optional(),
     foundInTaskId: Id.optional(),
     fromFile: Str(1, 1000).optional(),
+    link: LeadTodoLinkSchema.optional(),
     why: Str(1, 200),
   }),
   S({
@@ -1098,7 +1186,7 @@ export const LEAD_TOOL_SPECS = [
     name: "create_task",
     area: "tasks",
     description:
-      "Proposes a task as a draft the user confirms with Start. Each goal quotes the user's own words and says in expects what the agent's report must show before you may mark it done. Pass base only when the user named the branch the work should start from: an existing local branch, with the quote of their words that names it. Without it Antgrid uses development if that branch exists, else the checked-out branch. base never merges anything; when the user wants the work merged somewhere, add a merge goal with into. A branch the user picked on the draft card always stays. Pass replaceDraftId to rewrite a draft that has not started. Pass newBranch instead of base when the user asks for a new branch: the task's agent works on a new branch of exactly this name, made from `from` when it starts; one task per new branch. To-do items change only through update_todos.",
+      "Proposes a task as a draft the user confirms with Start. Each goal quotes the user's own words and says in expects what the agent's report must show before you may mark it done. Pass base only when the user named the branch the work should start from: an existing local branch, with the quote of their words that names it. Without it Antgrid uses development if that branch exists, else the checked-out branch. base never merges anything; when the user wants the work merged somewhere, add a merge goal with into. A branch the user picked on the draft card always stays. Pass replaceDraftId to rewrite a draft that has not started. Pass newBranch instead of base when the user asks for a new branch: the task's agent works on a new branch of exactly this name, made from `from` when it starts; one task per new branch. Pass noBranch true only when the user wants research, a reproduction or a review that changes nothing: the agent then works in the user's own project folder, not a copy, sees their uncommitted changes and must change nothing. Never combine noBranch with base or newBranch, and never give such a task a merge or pull request goal. Set needsEvidence true on a goal only when the user's words ask for proof as a file (logs, screenshots, test output): the agent must then name the file by full path in its report, and you pass that path when you mark the goal done. To-do items change only through update_todos.",
     input: S({
       title: Str(1, TITLE_MAX),
       short: Str(1, SHORT_TITLE_MAX),
@@ -1115,6 +1203,7 @@ export const LEAD_TOOL_SPECS = [
             dependsOn: z.array(z.number().int().min(0)).max(10).optional(),
             proof: ToolProof,
             expects: Str(1, 300),
+            needsEvidence: z.literal(true).optional(),
             assumed: Str(1, 120).optional(),
           }),
         )
@@ -1124,6 +1213,7 @@ export const LEAD_TOOL_SPECS = [
       afterTaskIds: z.array(Id).max(MAX_TASK_DEPS).optional(),
       base: LandsOnBaseSchema.optional(),
       newBranch: LandsOnNewBranchSchema.optional(),
+      noBranch: z.literal(true).optional(),
       replaceDraftId: Id.optional(),
     }),
   },
@@ -1144,7 +1234,7 @@ export const LEAD_TOOL_SPECS = [
     name: "add_goal",
     area: "tasks",
     description:
-      "Adds a goal to a task. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is the confirmation the agent's report must show. The goal goes to the task's agent and Antgrid tells it the user's words. A task that is done and not closed takes a goal too, such as a merge, a push or a pull request the user asked for: it works again and its agent is told.",
+      "Adds a goal to a task. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is the confirmation the agent's report must show. The goal goes to the task's agent and Antgrid tells it the user's words. A task that is done and not closed takes a goal too, such as a merge, a push or a pull request the user asked for: it works again and its agent is told. A task that works in the project folder without a branch takes no merge or pull request goal. Set needsEvidence true only when the user's words ask for proof as a file.",
     input: S({
       taskId: Id,
       title: Str(1, TITLE_MAX),
@@ -1154,13 +1244,14 @@ export const LEAD_TOOL_SPECS = [
       dependsOn: z.array(Id).max(10).optional(),
       proof: ToolProof,
       expects: Str(1, 300),
+      needsEvidence: z.literal(true).optional(),
     }),
   },
   {
     name: "replace_goal",
     area: "tasks",
     description:
-      "Replaces a goal with a new one when the user changed what they want. The old goal is dropped and points to the new one, and the task's agent is told. The quote must be a verbatim part of a user message for this task.",
+      "Replaces a goal with a new one when the user changed what they want. The old goal is dropped and points to the new one, and the task's agent is told. The quote must be a verbatim part of a user message for this task. Set needsEvidence true only when the user's words ask for proof as a file; a task that works in the project folder without a branch takes no merge or pull request goal.",
     input: S({
       goalId: Id,
       title: Str(1, TITLE_MAX),
@@ -1169,6 +1260,7 @@ export const LEAD_TOOL_SPECS = [
       userMessageId: Id,
       proof: ToolProof,
       expects: Str(1, 300),
+      needsEvidence: z.literal(true).optional(),
     }),
   },
   {
@@ -1234,13 +1326,15 @@ export const LEAD_TOOL_SPECS = [
     name: "propose_todos",
     area: "tasks",
     description:
-      "Proposes an ordered to-do list from a file you read or from chat messages, as one plan card the user confirms with a single OK. Nothing runs or is authorized until then. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show. A discussion that settled on one piece of work is one item. Pass an item's decisionIds to carry decisions made in the discussion onto its task. When a question card in questionIds is about one item, name it in questionItems with that item's 0-based index; leave out a card about the whole plan.",
+      "Proposes an ordered to-do list from a file you read or from chat messages, as one plan card the user confirms with a single OK. Nothing runs or is authorized until then. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show. A discussion that settled on one piece of work is one item. Pass an item's decisionIds to carry decisions made in the discussion onto its task. To import issues from a tracker, use source kind tracker with the tracker's name, only when the user asked for that import: pass askedBy and askedQuote (their words that ask), give each item the issue's https link, and quote the issue's own words in the goals. The user's OK shows every link. When a question card in questionIds is about one item, name it in questionItems with that item's 0-based index; leave out a card about the whole plan.",
     input: S({
       source: z.discriminatedUnion("kind", [
         S({ kind: z.literal("file"), path: Str(1, 1000) }),
         S({ kind: z.literal("chat"), userMessageIds: z.array(Id).min(1).max(10) }),
+        S({ kind: z.literal("tracker"), name: Str(1, 60) }),
       ]),
       askedBy: Id.optional(),
+      askedQuote: Str(3, 300).optional(),
       replacesPlanId: Id.optional(),
       intro: z.string().max(200),
       items: z
@@ -1251,6 +1345,7 @@ export const LEAD_TOOL_SPECS = [
             why: Str(1, 200).optional(),
             orderNote: z.string().max(60).default(""),
             after: z.array(z.number().int().min(1)).max(MAX_TASK_DEPS).default([]),
+            link: LeadTodoLinkSchema.optional(),
             goals: z.array(TodosGoalInput).min(1).max(10),
             landsOn: LandsOnSchema.optional(),
             decisionIds: z.array(Id).max(MAX_LIVE_DECISIONS_PER_SCOPE).optional(),
@@ -1267,7 +1362,7 @@ export const LEAD_TOOL_SPECS = [
     name: "update_todos",
     area: "tasks",
     description:
-      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together as one change set. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. When the user asks you to read a file again, pass fromFile on add or change_scope and quote that file in the goals. Pass finishedTaskId after a task finishes, with no changes when the to-do list still fits.",
+      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together as one change set. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. When the user asks you to read a file again, pass fromFile on add or change_scope and quote that file in the goals. Pass link, an https issue link, on add or change_scope only for an item that comes from a tracker issue the user asked for. Pass finishedTaskId after a task finishes, with no changes when the to-do list still fits.",
     // A finish that needs no to-do change must still be able to end the re-plan wait, so finishedTaskId or nextUpTaskId alone is a call.
     input: S({
       finishedTaskId: Id.optional(),
@@ -1379,8 +1474,13 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git in your shell. A pull request goal takes the https link.",
-    input: S({ goalId: Id, summary: Str(1, 60), citation: Str(1, 2000).optional() }),
+      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git in your shell. A pull request goal takes the https link. A goal marked needsEvidence also needs evidence: the file paths exactly as the agent's report wrote them, each a verbatim part of that report. Read the files yourself before you cite them. Only files of known text, image and PDF types are kept, and not secrets.",
+    input: S({
+      goalId: Id,
+      summary: Str(1, 60),
+      citation: Str(1, 2000).optional(),
+      evidence: z.array(Str(1, 1000)).max(EVIDENCE_PER_GOAL_MAX).optional(),
+    }),
   },
   {
     name: "describe_approval",
@@ -1438,6 +1538,9 @@ export const LeadTaskWire = z.object({
         replacedBy: Id.optional(),
         replaces: Id.optional(),
         assumed: Str(1, 120).optional(),
+        needsEvidence: z.literal(true).optional(),
+        /** Only when above zero; the files themselves come with get_task. */
+        evidenceCount: z.number().int().positive().optional(),
       }),
     )
     .max(MAX_GOALS_PER_TASK),
@@ -1449,6 +1552,10 @@ export const LeadTaskWire = z.object({
   doneWithoutProof: z.boolean().optional(),
   /** The branch the task's agent works on, when the user asked for a new one. */
   newBranch: z.string().max(200).optional(),
+  /** The agent works in the user's own project folder and changes nothing. */
+  noBranch: z.literal(true).optional(),
+  /** The issue this task's to-do item came from. */
+  link: LeadTodoLinkSchema.optional(),
   /** Set when the Lead proved the pull request goal with the agent's link. */
   pr: z.object({ url: z.string().max(500), at: Ms }).optional(),
   afterTaskIds: z.array(Id).max(MAX_TASK_DEPS),
@@ -1537,6 +1644,7 @@ export const LeadTodoItemWire = z.object({
   position: z.number().int().nonnegative(),
   source: LeadTodosMetaSchema.shape.source,
   fromFile: z.string().max(260).optional(),
+  link: LeadTodoLinkSchema.optional(),
   foundInTitle: z.string().max(TITLE_MAX).optional(),
   why: z.string().max(200).optional(),
   afterTaskIds: z.array(Id).max(MAX_TASK_DEPS),
@@ -1559,6 +1667,7 @@ export const LeadPlanHeaderWire = z.object({
   at: Ms,
   status: TodosPlanSchema.shape.status,
   sourceLabel: z.string().max(1000),
+  sourceKind: z.enum(["file", "chat", "tracker"]),
   itemCount: z.number().int().nonnegative(),
   itemTitles: z.array(z.string().max(TITLE_MAX)).max(MAX_PLAN_ITEMS),
   questionIds: z.array(Id).max(3),
@@ -1650,6 +1759,17 @@ export const LeadStateWireSchema = z.object({
   todos: LeadTodosWire,
 });
 export type LeadStateWire = z.infer<typeof LeadStateWireSchema>;
+
+/** `get_evidence` result: one chunk of at most EVIDENCE_CHUNK_BYTES raw bytes, base64 in `data`. */
+export const LeadEvidenceChunkSchema = z.object({
+  name: Str(1, 200),
+  mediaType: Str(1, 100),
+  size: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  data: z.string(),
+  eof: z.boolean(),
+});
+export type LeadEvidenceChunk = z.infer<typeof LeadEvidenceChunkSchema>;
 
 /** `get_task`: the full task without its bridge-only ring. */
 export const LeadTaskDetailSchema = LeadTaskSchema.omit({ history: true, historyDropped: true, stall: true });
@@ -1753,6 +1873,13 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   S({ kind: z.literal("make_task_from"), userMessageId: Id }),
   S({ kind: z.literal("confirm_plan"), planId: Id, answers: PlanAnswers.optional() }),
   S({ kind: z.literal("get_plan"), planId: Id }),
+  S({
+    kind: z.literal("get_evidence"),
+    taskId: Id,
+    goalId: Id,
+    evidenceId: Str(8, 40),
+    offset: z.number().int().nonnegative().optional(),
+  }),
   S({ kind: z.literal("todo_move"), taskId: Id, toPosition: z.number().int().min(1) }),
   S({ kind: z.literal("todo_drop"), taskId: Id }),
   S({ kind: z.literal("todo_ok"), taskId: Id, digest: z.string().min(1).max(64).optional() }),
@@ -1839,7 +1966,8 @@ export interface LeadGuardContext {
 }
 export interface LeadSessionLaunch {
   leadRole?: "lead";
-  leadWorker?: { taskId: string; branch: string; checkoutId?: string };
+  /** `branch` is absent for a worker that runs in the user's own folder. */
+  leadWorker?: { taskId: string; branch?: string; checkoutId?: string };
 }
 
 export interface LeadServiceApi {

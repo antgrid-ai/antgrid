@@ -49,6 +49,7 @@ import {
   authorizes,
   citesTask,
   emptyLeadTodos,
+  keepRecentImports,
   type TodosChangeSet,
   type TodosPlan,
   type HistoryEvent,
@@ -195,7 +196,6 @@ const TOP_LEVEL_CAPS: [string, number][] = [
 const MAX_PLANS_KEPT = 10;
 const MAX_LEFT_OUT_KEPT = 50;
 const MAX_CHANGE_SETS_KEPT = 20;
-const MAX_IMPORTS_KEPT = 20;
 const MAX_CHANGES_PER_ITEM = 30;
 
 /** Oldest first, so an over-long array keeps its tail. Runs before the root
@@ -251,7 +251,14 @@ function trimOverlong(raw: unknown): { field: string; dropped: number }[] {
     }
     trimArray(b, "leftOut", MAX_LEFT_OUT_KEPT, "todos.leftOut");
     trimArray(b, "changeSets", MAX_CHANGE_SETS_KEPT, "todos.changeSets");
-    trimArray(b, "imports", MAX_IMPORTS_KEPT, "todos.imports");
+    // A row that is not an object is left for the schema to refuse.
+    if (Array.isArray(b.imports) && b.imports.every((x) => x !== null && typeof x === "object")) {
+      const kept = keepRecentImports(b.imports as { path?: unknown; url?: unknown }[]);
+      if (kept.length < b.imports.length) {
+        trimmed.push({ field: "todos.imports", dropped: b.imports.length - kept.length });
+        b.imports = kept;
+      }
+    }
   }
   return trimmed;
 }

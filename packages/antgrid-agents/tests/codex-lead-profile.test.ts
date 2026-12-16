@@ -497,6 +497,19 @@ describe("codex worker and ordinary sessions", () => {
     expect(roots).not.toContain(common);
   });
 
+  it("a worker in the project folder has no extra writable roots and never throws for it", () => {
+    expect(codexWorkerWritableRoots(undefined)).toEqual([]);
+  });
+
+  it("a project-folder worker without a git common dir starts on the confined echo", async () => {
+    const fake = fakeEndpoint({ "thread/start": () => WORKER_ECHO });
+    const driver = new CodexDriver({
+      sessionId: "s", endpoint: fake.endpoint, sendMessage: () => undefined, cwd: "/p",
+      worker: { writableRoots: [], mode: "default" }, platform: "linux",
+    });
+    await expect(driver.start()).resolves.toBeUndefined();
+  });
+
   it("unsafe git roots throw", () => {
     const common = join("/", "r", ".git");
     expect(() => codexWorkerWritableRoots({ common: "r/.git", worktreeId: "w", branchFamily: "a" })).toThrow("worker git roots must be absolute");

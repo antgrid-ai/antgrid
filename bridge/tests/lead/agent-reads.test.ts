@@ -245,3 +245,17 @@ test("a live chat is read first, and an unreadable saved one is refused, never g
   expect(errorCode((await read(broken.id, broken.workerId)) as never)).toBe("HISTORY_UNAVAILABLE");
   expect(errorCode((await read(broken.id, "nobody")) as never)).toBe("UNKNOWN_WORKER");
 });
+
+test("a project worker's folder is shown as the project folder, not as a copy", async () => {
+  const folder = "C:\\work\\project";
+  withTranscript([added("t1", "b", msg("assistant", `read ${folder}\\src\\a.ts`))]);
+  const { id, workerId } = await working(rig);
+  await ctxOf(rig).mutate((d) => {
+    d.workers[0]!.profile.checkoutPath = folder;
+    d.workers[0]!.checkoutKind = "project";
+  });
+  const text = textOf(await read(id, workerId));
+  expect(text).toContain("<the project folder>");
+  expect(text).not.toContain("<its copy>");
+  expect(text).not.toContain("C:\\work\\project");
+});

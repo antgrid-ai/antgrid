@@ -1,15 +1,22 @@
 import { createHash } from "node:crypto";
 import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type LeadGit, type StallCounter } from "./contracts";
 
-/** One digest of everything that would change if the task's workers did real work. */
+/** One digest of everything that would change if the task's workers did real work.
+ *  A part with `projectReport` runs in the user's own folder, where edits by the
+ *  user or other agents would otherwise read as its progress and a stuck agent
+ *  would never be noticed: it is keyed on its own report text alone. */
 export async function progressKey(
   git: LeadGit,
-  parts: { sessionId: string; checkoutPath: string; base: string }[],
+  parts: { sessionId: string; checkoutPath: string; base: string; projectReport?: string }[],
   goalsDone: number,
 ): Promise<string> {
   const out: string[] = [];
   // A fixed order keeps the key independent of the order workers were started in.
   for (const part of [...parts].sort((a, b) => (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0))) {
+    if (part.projectReport !== undefined) {
+      out.push(createHash("sha1").update(part.projectReport.replace(/\s+/g, " ").trim()).digest("hex"));
+      continue;
+    }
     const run = async (args: string[]): Promise<string> => {
       const r = await git(part.checkoutPath, args);
       // A failed git call must not read as "nothing changed": a constant "?"

@@ -60,6 +60,8 @@ export async function gateOutbound(
     lineIdPrefix?: "decisions";
     /** Whose words the line carries. Every guard runs on the raw text either way. */
     from?: "lead" | "user";
+    /** The worker runs in the user's own folder, so the wrapper must not speak of a copy. */
+    inProjectFolder?: boolean;
   },
 ): Promise<GateOutcome> {
   const { task, workerId, auth } = input;
@@ -123,8 +125,8 @@ export async function gateOutbound(
     kind: "lead-instruction",
     text:
       input.from === "user"
-        ? renderUserRelay(task.title, text)
-        : renderLeadInstruction({ taskTitle: task.title, text }),
+        ? renderUserRelay(task.title, text, input.inProjectFolder === true)
+        : renderLeadInstruction({ taskTitle: task.title, text, inProjectFolder: input.inProjectFolder === true }),
   });
   if (!queued.ok) {
     deps.ledger.releaseOutcomes(snapshots);

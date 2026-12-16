@@ -1937,7 +1937,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
               log.error({ component: "lead", errorName: errorName(err) }, "lead_request_failed");
               return { ok: false, error: { code: "INTERNAL", message: "The lead request failed." } };
             }
-          })
+          }, action.kind)
           .then(reply);
         break;
       }

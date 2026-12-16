@@ -50,6 +50,7 @@ import {
   isReadOnlyLeadTool,
 } from "./contracts";
 import { sweepHandlerData } from "./handler-sweep";
+import { sweepEvidence } from "./evidence";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
 import { positionOf } from "./todo-order";
 import { workersToSync } from "./decisions";
@@ -104,6 +105,7 @@ import {
   discardDraft,
   dropGoal,
   editDraft,
+  getEvidenceAction,
   getTaskAction,
   hist,
   listBranches,
@@ -687,9 +689,9 @@ export class LeadService implements LeadServiceHost {
       case "pause_task": return pauseTask(c, u, a.taskId);
       case "resume_task": return resumeTask(c, u, a.taskId);
       case "cancel_task": return cancelTask(c, u, a);
-      case "close_task": return closeTask(c, u, a);
+      case "close_task": return this.thenSweepEvidence(await closeTask(c, u, a));
       case "close_preview": return { ...(await closePreview(c, a.taskId)) };
-      case "reopen_goal": return reopenGoal(c, u, a);
+      case "reopen_goal": return this.thenSweepEvidence(await reopenGoal(c, u, a));
       case "answer_approval": return answerApproval(c, u, a);
       case "answer_needs_you": return answerNeedsYou(c, u, a);
       case "drop_goal": return dropGoal(c, u, a.goalId);
@@ -698,6 +700,7 @@ export class LeadService implements LeadServiceHost {
       case "list_branches": return listBranches(c);
       case "view": return this.view(a.visible, client);
       case "get_task": return getTaskAction(c, a);
+      case "get_evidence": return getEvidenceAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
       case "undo_decision": return undoDecision(c, u, a);
@@ -1120,6 +1123,28 @@ export class LeadService implements LeadServiceHost {
     // Off the `ready` chain: the sweep removes a machine-wide trash tree and spawns git per ref,
     // and no tool call or request should wait on that.
     this.sweeping = this.sweepHandlerLeftovers().catch((err) => this.deps.reportError(err, "lead:sweepHandlerData"));
+    void this.runEvidenceSweep();
+  }
+
+  /** Returns `result` so a command's reply is not held up by the file walk that follows it. */
+  private thenSweepEvidence<T>(result: T): T {
+    void this.runEvidenceSweep();
+    return result;
+  }
+
+  /** Off the store lock: it walks the evidence folder, and a file nothing references is deleted only against a store state read just before. Sweeps are serialized so two never race over one folder. */
+  private evidenceSweeping: Promise<void> = Promise.resolve();
+  private runEvidenceSweep(): Promise<void> {
+    const next = this.evidenceSweeping.then(async () => {
+      if (this.disposed || this.store.unreadable) return;
+      const live = new Map<string, Set<string>>();
+      for (const t of this.store.state().tasks) {
+        live.set(t.id, new Set(t.goals.flatMap((g) => (g.evidence ?? []).map((e) => e.id))));
+      }
+      await sweepEvidence(this.deps.abDir, this.projectId, live);
+    });
+    this.evidenceSweeping = next.catch((err) => this.deps.reportError(err, "lead:sweepEvidence"));
+    return this.evidenceSweeping;
   }
 
   /** An overdue wake fires at once; a later one waits on a single timer. The delay is clamped because setTimeout wraps past 2^31 ms. */
@@ -1264,17 +1289,22 @@ export class LeadService implements LeadServiceHost {
   private async recover(): Promise<void> {
     const rows = this.deps.sessions.list().filter((r) => typeof r.leadTaskId === "string" && r.leadTaskId !== "unreadable");
     const known = new Set(this.store.state().workers.map((w) => w.sessionId));
-    const orphans: { row: LeadSessionRow; branch: string | null; profile: DriverWorkerProfile }[] = [];
+    const orphans: { row: LeadSessionRow; branch: string | null; profile: DriverWorkerProfile; kind: "managed-worktree" | "project" }[] = [];
     for (const row of rows) {
       if (known.has(row.id)) continue;
       const task = this.store.state().tasks.find((t) => t.id === row.leadTaskId);
       if (!task || !row.checkoutId) continue;
+      // A worker in the user's own folder has no worktree record to look up and no git paths of its own to open.
+      if (row.checkoutId === "main") {
+        orphans.push({ row, branch: null, profile: { checkoutPath: this.deps.projectPath }, kind: "project" });
+        continue;
+      }
       // One row that cannot be inspected is skipped, never the whole recovery.
       try {
         const rec = await this.deps.worktrees.recordFor(this.projectId, row.checkoutId);
         if (!rec) continue;
         const profile = await profileFor(this.ctx, rec.path, rec.branch ?? "", row.checkoutId);
-        orphans.push({ row, branch: rec.branch, profile });
+        orphans.push({ row, branch: rec.branch, profile, kind: "managed-worktree" });
       } catch (err) {
         this.deps.reportError(err, "lead:adoptWorker");
       }
@@ -1289,7 +1319,7 @@ export class LeadService implements LeadServiceHost {
             if (!t || d.workers.some((w) => w.sessionId === o.row.id)) continue;
             ring.worker(d, {
               sessionId: o.row.id, taskId: t.id, tool: o.row.tool ?? "unknown", name: (o.row.name ?? "Agent").slice(0, 60),
-              branch: o.branch, checkoutKind: "managed-worktree", startedAt: at, stoppedAt: at, wantRunning: false,
+              branch: o.branch, checkoutKind: o.kind, startedAt: at, stoppedAt: at, wantRunning: false,
               profile: o.profile,
             });
             hist(t, at, "worker_adopted", "An agent from before the restart was found and kept stopped.");

@@ -66,8 +66,9 @@ test("an adopted worker is recorded stopped with a usable profile", async () => 
   const adopted = again.svc.state().workers.find((w) => w.sessionId === "orph")!;
   expect(adopted.wantRunning).toBe(false);
   expect(adopted.profile.checkoutPath).toBe(path);
-  expect(adopted.profile.gitRoots.common).not.toBe("");
-  expect(adopted.profile.gitRoots.worktreeId).not.toBe("");
+  expect(adopted.profile.gitRoots?.common).not.toBe("");
+  expect(adopted.profile.gitRoots?.worktreeId).not.toBe("");
+  expect(adopted.profile.gitRoots).toBeDefined();
   expect(again.started).not.toContain("orph");
 });
 

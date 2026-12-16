@@ -63,9 +63,13 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
       n += 1;
       const id = `s${n}`;
       const row: Rig["rows"] extends Map<string, infer V> ? V : never = { id, name, tool: spec.tool } as never;
-      const lw = (spec as { leadWorker?: { taskId: string; branch: string; checkoutId?: string } }).leadWorker;
+      const lw = (spec as { leadWorker?: { taskId: string; branch?: string; checkoutId?: string } }).leadWorker;
       if ((spec as { leadRole?: string }).leadRole === "lead") row.role = "lead";
-      if (lw) {
+      if (lw && lw.branch === undefined) {
+        // A worker with no branch runs shared, in the project folder itself.
+        row.leadTaskId = lw.taskId;
+        row.checkoutId = "main";
+      } else if (lw?.branch !== undefined) {
         row.leadTaskId = lw.taskId;
         const checkoutId = lw.checkoutId ?? `c${n}`;
         row.checkoutId = checkoutId;

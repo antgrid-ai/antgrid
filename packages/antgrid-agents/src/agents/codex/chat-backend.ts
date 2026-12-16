@@ -77,8 +77,8 @@ export interface CodexDriverOpts {
   // when the driver starts, after this object is constructed.
   memoryGuidance?: () => Promise<string | undefined>;
   lead?: { instructions: string; onReadOnlyViolation(detail: string): void };
-  /** `gitCommonDir` is what the sandbox must never be able to write, hooks and config included. */
-  worker?: { writableRoots: readonly string[]; gitCommonDir: string; mode: WorkerPermissionMode };
+  /** `gitCommonDir` is what the sandbox must never be able to write, hooks and config included. Absent for a worker in the project folder, which is given no extra roots to check. */
+  worker?: { writableRoots: readonly string[]; gitCommonDir?: string; mode: WorkerPermissionMode };
   /** Test seam; production reads process.platform. */
   platform?: NodeJS.Platform;
 }
@@ -234,7 +234,7 @@ export class CodexDriver extends ChatSession {
     if (!this.worker) return;
     const sandbox = res?.sandbox;
     const common = this.worker.gitCommonDir;
-    const forbidden = new Set([common, join(common, "hooks"), join(common, "config")].map((d) => this.pathKey(d)));
+    const forbidden = new Set(common === undefined ? [] : [common, join(common, "hooks"), join(common, "config")].map((d) => this.pathKey(d)));
     const roots: unknown[] = Array.isArray(sandbox?.writableRoots) ? sandbox.writableRoots : [];
     const reviewerOk = this.workerMode === "auto"
       // A user echo is the safe direction: an account without the automatic reviewer asks the bridge.

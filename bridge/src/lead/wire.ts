@@ -109,7 +109,11 @@ function startedTaskWire(
       ...(g.replacedBy ? { replacedBy: g.replacedBy } : {}),
       ...(g.replaces ? { replaces: g.replaces } : {}),
       ...(g.assumed ? { assumed: g.assumed } : {}),
+      ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
+      ...(g.evidence && g.evidence.length > 0 ? { evidenceCount: g.evidence.length } : {}),
     })),
+    ...(task.noBranch ? { noBranch: true as const } : {}),
+    ...(task.todos?.link ? { link: task.todos.link } : {}),
     ...(task.now ? { now: task.now } : {}),
     ...(task.hold ? { hold: task.hold } : {}),
     busy: task.busy !== undefined,
@@ -147,6 +151,12 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
   // What a goal expects is the longest text a goal row carries and the card shows it only on demand.
   task = { ...task, goals: task.goals.map((g) => ({ ...g, expects: clip(g.expects, SHED_EXPECTS_MAX) })) };
   if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
+  // The link is reachable from the to-do item and get_task, so it goes before any goal row does.
+  if (task.link) {
+    const { link: _l, ...rest } = task;
+    task = rest;
+    if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
+  }
   const base = task;
   let goals = base.goals.filter((g) => g.state === "open" || g.state === "active");
   const withGoals = (): LeadTaskWire => ({ ...base, goals });
@@ -199,6 +209,15 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
   while (over(f) && f.todos.dropped.length > 0) f = todos({ dropped: f.todos.dropped.slice(0, -1) });
   while (over(f) && f.todos.leftOut.length > 0) f = todos({ leftOut: f.todos.leftOut.slice(0, -1) });
   while (over(f) && f.todos.changeSets.length > 1) f = todos({ changeSets: f.todos.changeSets.slice(1) });
+  if (over(f)) {
+    const items = [...f.todos.items];
+    for (let i = items.length - 1; i >= 0 && over(f); i--) {
+      if (items[i]!.link === undefined) continue;
+      const { link: _k, ...rest } = items[i]!;
+      items[i] = rest;
+      f = todos({ items });
+    }
+  }
   if (over(f)) {
     const items = [...f.todos.items];
     for (let i = items.length - 1; i >= 0 && over(f); i--) {
@@ -401,6 +420,7 @@ function itemWire(t: LeadTask, state: LeadStoreState, titles: ReadonlyMap<string
     position: suggested ? 0 : positionOf(state, t.id),
     source: b.source,
     ...(b.fromFile ? { fromFile: b.fromFile } : {}),
+    ...(b.link ? { link: b.link } : {}),
     ...(foundIn ? { foundInTitle: foundIn } : {}),
     ...(b.why ? { why: b.why } : {}),
     afterTaskIds: t.afterTaskIds,
@@ -449,7 +469,8 @@ function todosWire(state: LeadStoreState, leadUp: boolean): TodosWire {
       id: p.id,
       at: p.at,
       status: p.status,
-      sourceLabel: p.source.kind === "file" ? p.source.path : "Chat",
+      sourceLabel: p.source.kind === "file" ? p.source.path : p.source.kind === "tracker" ? p.source.name : "Chat",
+      sourceKind: p.source.kind,
       itemCount: p.items.length,
       itemTitles: p.items.slice(0, WIRE_PLAN_TITLES_MAX).map((i) => i.title),
       questionIds: p.questionIds,

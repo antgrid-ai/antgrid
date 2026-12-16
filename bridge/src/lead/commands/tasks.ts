@@ -7,6 +7,7 @@ import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import {
   DONE_AUTO_CLOSE_MS,
+  EVIDENCE_TASK_MAX_BYTES,
   LeadRefusal,
   MAX_GOALS_PER_TASK,
   MAX_TASK_DEPS,
@@ -19,6 +20,7 @@ import {
   type ClosePreview,
   type HistoryEvent,
   type LeadApproval,
+  type LeadEvidence,
   type LeadGoal,
   type LeadNeedsYou,
   REPLAN_WAIT_MS,
@@ -31,6 +33,16 @@ import {
   type UserMessage,
 } from "../contracts";
 import { draftDigest } from "../draft-digest";
+import {
+  copyCitedEvidence,
+  evidenceInboxRoot,
+  evidenceStoreDir,
+  liveEvidenceIds,
+  readEvidenceChunk,
+  removeEvidenceFiles,
+  removeEvidenceInbox,
+  sweepEvidence,
+} from "../evidence";
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingCandidates, keepGoingWaits, openTodoItems, positionOf } from "../todo-order";
 import { liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
 import { leadBranchStem, taskSlug } from "../branch-names";
@@ -260,6 +272,18 @@ async function defaultBase(ctx: LeadCtx): Promise<string | null> {
 
 export const AGENT_BRANCH_TEXT = "That branch belongs to an agent. Pick the branch the work should land on.";
 
+const NO_BRANCH_TEXT =
+  "This task works in the user's own project folder and changes nothing, so it has no branch to merge or open a pull request from. Propose a new task for any fix.";
+
+/** A worker in the user's own folder has no branch, so no goal may end in one. */
+export function refuseNoBranchEnding(task: Pick<LeadTask, "noBranch">, goals: readonly { proof: ProofSpec }[]): void {
+  if (task.noBranch !== true) return;
+  if (goals.some((g) => g.proof.kind !== "report")) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
+}
+
+/** Workers that run in the user's folder have no copy of their own to inspect or remove. */
+const inProjectFolder = (w: Pick<LeadWorker, "checkoutKind">): boolean => w.checkoutKind === "project";
+
 function goalList(task: LeadTask): string {
   return task.goals
     .filter((g) => g.state !== "dropped")
@@ -367,6 +391,11 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     for (const id of picked) {
       const t = ctx.read().tasks.find((x) => x.id === id);
       if (!t) continue;
+      // "" is "nothing to check": a task in the user's folder has no base.
+      if (t.noBranch) {
+        pickBases.set(id, "");
+        continue;
+      }
       const b = t.base?.branch ?? fallback;
       pickBases.set(id, b && (await localBranchExists(ctx, b)) ? b : null);
     }
@@ -377,7 +406,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     const concurrency = d.lead?.concurrency ?? 1;
     const open = d.lead !== null && d.lead.status !== "closed";
     const used = () => d.tasks.filter((t) => holdsSlot(d, t)).length;
-    const started: { id: string; title: string; goals: string; base: string; newBranch: string; agents: number }[] = [];
+    const started: { id: string; title: string; goals: string; base: string; newBranch: string; noBranch: boolean; agents: number }[] = [];
     const promoted: { id: string; title: string }[] = [];
     const orphaned: { id: string; title: string; dep: string }[] = [];
 
@@ -410,6 +439,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
           goals: goalList(t),
           base: t.base?.branch ?? "",
           newBranch: t.newBranch?.name ?? "",
+          noBranch: t.noBranch === true,
           // A reopened task still has its agent and its copy.
           agents: d.workers.filter((w) => w.taskId === t.id && !w.gone).length,
         });
@@ -443,7 +473,14 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
   for (const t of out.started) {
     ctx.event(
       "task_started",
-      { t: t.title, goals: t.goals, base: t.base, ...(t.newBranch ? { newBranch: t.newBranch } : {}), ...(t.agents > 0 ? { agents: t.agents } : {}) },
+      {
+        t: t.title,
+        goals: t.goals,
+        base: t.base,
+        ...(t.newBranch ? { newBranch: t.newBranch } : {}),
+        ...(t.noBranch ? { folder: 1 } : {}),
+        ...(t.agents > 0 ? { agents: t.agents } : {}),
+      },
       [t.id],
     );
   }
@@ -468,7 +505,9 @@ type CreateTaskInput = {
     proof: ProofSpec;
     expects: string;
     assumed?: string;
+    needsEvidence?: true;
   }[];
+  noBranch?: true;
   decisionIds?: string[];
   afterTaskIds?: string[];
   replaceDraftId?: string;
@@ -530,6 +569,10 @@ async function checkNewBranch(
 export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskInput): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead proposes tasks.");
   if (input.base && input.newBranch) throw new LeadRefusal("INVALID_ARGUMENT", "Pass base or newBranch, not both.");
+  if (input.noBranch) {
+    if (input.base || input.newBranch) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
+    refuseNoBranchEnding({ noBranch: true }, input.goals);
+  }
   // Git reads stay outside the store lock.
   if (input.base) {
     const planned = claimedNewBranches(ctx.read(), input.replaceDraftId).includes(input.base.branch);
@@ -543,7 +586,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
   }
   const nb = input.newBranch ? await checkNewBranch(ctx, input.newBranch, input.replaceDraftId) : undefined;
   // Best effort: a failing git must not stop the proposal.
-  const fallback = await defaultBase(ctx).catch(() => null);
+  const fallback = input.noBranch ? null : await defaultBase(ctx).catch(() => null);
 
   const made = await ctx.mutate((d) => {
     const at = ctx.now();
@@ -637,7 +680,15 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       }
       if (dropped.length > 0) releaseTaskDecisions(d, draftId, dropped);
     }
-    if (nb) {
+    if (input.noBranch) {
+      // The user's pick on the card outranks the Lead, so only they can trade it for their folder.
+      if (oldBase?.by === "user") {
+        throw new LeadRefusal(
+          "NO_BRANCH_TASK",
+          `The user picked ${oldBase.branch} on the draft card. Ask them before making this a task that works in their own folder.`,
+        );
+      }
+    } else if (nb) {
       const spec = input.newBranch!;
       base = nb.fromDefault
         ? { branch: nb.from, by: "default", at }
@@ -678,9 +729,11 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         state: "open",
         expects: g.expects,
         ...(g.assumed !== undefined ? { assumed: g.assumed } : {}),
+        ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
       })),
       afterTaskIds,
       todos: { source: "user", handPlaced: false, changes: [] },
+      ...(input.noBranch ? { noBranch: true as const } : {}),
       ...(base ? { base } : {}),
       ...(nb ? { newBranch: { name: nb.name, at } } : {}),
       stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
@@ -797,6 +850,7 @@ export async function addGoalTool(
     proof: ProofSpec;
     expects: string;
     assumed?: string;
+    needsEvidence?: true;
   },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead adds goals this way.");
@@ -804,6 +858,7 @@ export async function addGoalTool(
     const task = findTask(d, input.taskId);
     unfinishedForGoal(task);
     notBusy(task);
+    refuseNoBranchEnding(task, [input]);
     const m = quoteSource(d, task, input.userMessageId, input.quote);
     if (task.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
     if (input.proof.kind === "merge" && task.goals.some((g) => g.proof.kind === "merge" && g.state !== "dropped")) {
@@ -828,6 +883,7 @@ export async function addGoalTool(
       state: "open",
       expects: input.expects,
       ...(input.assumed !== undefined ? { assumed: input.assumed } : {}),
+      ...(input.needsEvidence ? { needsEvidence: true as const } : {}),
     };
     task.goals.push(goal);
     const reopened = task.state === "done";
@@ -855,7 +911,7 @@ export async function addGoalTool(
       return { ...result, attachedTo: added.workerId, told: { status: "refused", code: err.code } };
     }
   }
-  const told = await sendToTaskWorker(ctx, added.taskId, added.workerId, renderGoalAdded({ quote: input.quote, expects: input.expects }));
+  const told = await sendToTaskWorker(ctx, added.taskId, added.workerId, renderGoalAdded({ quote: input.quote, expects: input.expects, needsEvidence: input.needsEvidence }));
   return {
     ...result,
     attachedTo: added.workerId,
@@ -890,7 +946,7 @@ export async function setWorkerMode(ctx: LeadCtx, actor: Actor, input: { mode: L
 export async function replaceGoal(
   ctx: LeadCtx,
   actor: Actor,
-  input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec; expects: string },
+  input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec; expects: string; needsEvidence?: true },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead replaces goals.");
   const swapped = await ctx.mutate((d) => {
@@ -899,6 +955,7 @@ export async function replaceGoal(
     const old = found.goal;
     notBusy(task);
     unfinished(task);
+    refuseNoBranchEnding(task, [input]);
     if (old.state === "done" || old.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "That goal is already finished.");
     const m = quoteSource(d, task, input.userMessageId, input.quote);
     if (input.proof.kind === "merge" && task.goals.some((g) => g.id !== old.id && g.proof.kind === "merge" && g.state !== "dropped")) {
@@ -924,6 +981,7 @@ export async function replaceGoal(
       state: "open",
       expects: input.expects,
       replaces: old.id,
+      ...(input.needsEvidence ? { needsEvidence: true as const } : {}),
     };
     old.state = "dropped";
     clearPrFor(task, old.id);
@@ -936,7 +994,7 @@ export async function replaceGoal(
     return { goalId: goal.id, taskId: task.id, working: task.state === "working", oldQuote: old.quote };
   });
   const told = swapped.working
-    ? (await sendToTaskWorkers(ctx, swapped.taskId, renderGoalReplaced(swapped.oldQuote, input.quote))).map(
+    ? (await sendToTaskWorkers(ctx, swapped.taskId, renderGoalReplaced(swapped.oldQuote, input.quote, input.needsEvidence))).map(
         ({ workerId, status, code }) => ({ workerId, status, ...(code !== undefined ? { code } : {}) }),
       )
     : [];
@@ -1060,11 +1118,11 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
       finished = { replan: task.reopenedAfterDone ? false : onTaskFinishedForTodos(d, task, at) };
     }
-    return { id: task.id, title: task.title, goal: goal.title, finished };
+    return { id: task.id, title: task.title, noBranch: task.noBranch === true, goal: goal.title, finished };
   });
   if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "dropped a goal from" }, [r.id]);
   if (r.finished) {
-    const doneLine = LEAD_EVENT.task_done({ t: r.title });
+    const doneLine = LEAD_EVENT.task_done({ t: r.title, ...(r.noBranch ? { noBranch: 1, id: r.id } : {}) });
     ctx.eventLine(r.finished.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [r.id]);
     await assignSlots(ctx);
   }
@@ -1082,7 +1140,8 @@ export async function unmergedWork(ctx: LeadCtx, task: LeadTask): Promise<{ comm
   const branches: string[] = [];
   let commits = 0;
   let dirty = 0;
-  for (const w of ctx.read().workers.filter((x) => x.taskId === task.id)) {
+  // A worker in the user's folder has no copy: the folder's changes are the user's own.
+  for (const w of ctx.read().workers.filter((x) => x.taskId === task.id && !inProjectFolder(x))) {
     if (w.branch) {
       const n = await gitOut(ctx, ctx.projectPath, ["rev-list", "--count", `${ref}..${w.branch}`]);
       const count = n === null ? 0 : Number.parseInt(n, 10) || 0;
@@ -1215,7 +1274,7 @@ function finishIfAllDone(task: LeadTask, at: number, summary: string): boolean {
 export async function markGoalDone(
   ctx: LeadCtx,
   actor: Actor,
-  input: { goalId: string; summary: string; citation?: string },
+  input: { goalId: string; summary: string; citation?: string; evidence?: string[] },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead marks goals done.");
   const { task, goal } = findGoal(ctx.read(), input.goalId);
@@ -1232,7 +1291,7 @@ export async function markGoalDone(
     const last = [...rows].sort((a, b) => (b.lastReportAt ?? 0) - (a.lastReportAt ?? 0))[0];
     return last ? `${last.sessionId}:${last.lastReportAt ?? 0}` : "";
   })();
-  const missing = async (message: string): Promise<never> => {
+  const missing = async (message: string, code: "CITATION_NOT_FOUND" | "EVIDENCE_REQUIRED" | "EVIDENCE_NOT_IN_REPORT" = "CITATION_NOT_FOUND"): Promise<never> => {
     const repeat = ctx.noProofSeen.get(goal.id) === reportKey;
     ctx.noProofSeen.set(goal.id, reportKey);
     // The second miss with nothing new from the agent means the Lead cannot settle this alone.
@@ -1243,7 +1302,7 @@ export async function markGoalDone(
         }
       });
     }
-    throw new LeadRefusal("CITATION_NOT_FOUND", message);
+    throw new LeadRefusal(code, message);
   };
   if (!input.citation) return missing("Quote the agent's own report in `citation`.");
   const prUrl = proof.kind === "pull_request" ? pullRequestUrl(input.citation) : undefined;
@@ -1253,14 +1312,59 @@ export async function markGoalDone(
   }
   const citation = input.citation;
 
+  const cited = [...new Set(input.evidence ?? [])];
+  if (goal.needsEvidence && cited.length === 0) {
+    return missing(
+      "This goal needs a file as proof. Pass `evidence`: the full path of each file, exactly as the agent's report wrote it. Ask the agent to save the file and name its path if the report has none.",
+      "EVIDENCE_REQUIRED",
+    );
+  }
+  for (const path of cited) {
+    // Raw substring, no normalising: a path that differs by case or a slash is a different file.
+    if (!hay.some((h) => h.includes(path))) {
+      return missing("That path is not in any agent's report on this task. Pass it exactly as the report wrote it.", "EVIDENCE_NOT_IN_REPORT");
+    }
+  }
+  // Copies are made off the store lock; the commit below re-reads the goal and
+  // the copies are deleted again if it refuses.
+  const storeDir = evidenceStoreDir(ctx.deps.abDir, ctx.projectId, task.id);
+  const copied: LeadEvidence[] = [];
+  if (cited.length > 0) {
+    const inbox = await evidenceInboxRoot(ctx.projectId, task.id);
+    const roots = [...new Set([...rows.map((w) => w.profile.checkoutPath), ...(inbox ? [inbox] : [])])];
+    let bytesSoFar = task.goals.reduce((n, g) => n + (g.evidence ?? []).reduce((m, e) => m + e.bytes, 0), 0);
+    try {
+      for (const path of cited) {
+        const ev = await copyCitedEvidence({ cited: path, roots, storeDir, taskBytesSoFar: bytesSoFar, at: ctx.now() });
+        copied.push(ev);
+        bytesSoFar += ev.bytes;
+      }
+    } catch (err) {
+      await removeEvidenceFiles(storeDir, copied);
+      throw err;
+    }
+  }
+
   const done = await ctx.mutate((d) => {
     const found = findGoal(d, goal.id);
     unfinished(found.task);
+    if (copied.length > 0 && found.goal.state !== "open" && found.goal.state !== "active") {
+      throw new LeadRefusal("GOAL_FINISHED", "This goal was finished while its files were being kept.");
+    }
+    if (copied.length > 0) {
+      // The cap was checked against a read taken before the copies; another goal of
+      // this task may have kept its own files since.
+      const kept = found.task.goals.filter((g) => g.id !== goal.id).reduce((n, g) => n + (g.evidence ?? []).reduce((m, e) => m + e.bytes, 0), 0);
+      if (kept + copied.reduce((n, e) => n + e.bytes, 0) > EVIDENCE_TASK_MAX_BYTES) {
+        throw new LeadRefusal("EVIDENCE_TOO_LARGE", "This task already keeps as much evidence as it can. Ask the agent for a smaller file.");
+      }
+    }
     const at = ctx.now();
     found.goal.state = "done";
     found.goal.doneAt = at;
     found.goal.proofLine = input.summary.slice(0, 120);
     found.goal.citation = citation;
+    if (copied.length > 0) found.goal.evidence = copied;
     hist(found.task, at, "goal_done", `Goal done: ${found.goal.title}`, goal.id);
     if (prUrl !== undefined) found.task.pr = { url: prUrl, at, goalId: goal.id };
     const opened = prUrl !== undefined ? (found.task.newBranch?.name ?? d.workers.find((w) => w.taskId === found.task.id && !w.gone)?.branch ?? "") : undefined;
@@ -1268,13 +1372,16 @@ export async function markGoalDone(
       ctx.idleTold.delete(found.task.id);
       // A task reopened for its ending already had its to-do list re-planned once.
       const replan = found.task.reopenedAfterDone ? false : onTaskFinishedForTodos(d, found.task, at);
-      return { finished: found.task.title, id: found.task.id, replan, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
+      return { finished: found.task.title, id: found.task.id, noBranch: found.task.noBranch === true, replan, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     }
     return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
+  }).catch(async (err: unknown) => {
+    await removeEvidenceFiles(storeDir, copied);
+    throw err;
   });
   ctx.noProofSeen.delete(goal.id);
   if (done.finished) {
-    const doneLine = LEAD_EVENT.task_done({ t: String(done.finished) });
+    const doneLine = LEAD_EVENT.task_done({ t: String(done.finished), ...(done.noBranch ? { noBranch: 1, id: done.id } : {}) });
     ctx.eventLine(done.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [done.id!]);
     await assignSlots(ctx);
   }
@@ -1291,6 +1398,25 @@ const DIRTY_FILES_MAX = 50;
 async function workerFacts(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, w: LeadStoreState["workers"][number]) {
   const base = task.base?.branch;
   const cwd = w.profile.checkoutPath;
+  if (inProjectFolder(w)) {
+    // The folder is the user's: its commits and changes are not this worker's, so they say nothing about it.
+    const report = ctx.reports.get(w.sessionId);
+    return {
+      gitFailed: false,
+      worker: {
+        workerId: w.sessionId,
+        tool: w.tool,
+        branch: null,
+        folder: "works in the project folder, no branch",
+        ...(report && report.length > 0 && w.lastReportAt !== undefined
+          ? { lastReport: { at: w.lastReportAt, text: report[report.length - 1]! } }
+          : {}),
+        running: ctx.deps.sessions.isRunning(w.sessionId),
+        wantRunning: w.wantRunning,
+        inControl: w.inControl !== undefined,
+      },
+    };
+  }
   const [head, counts, status] = await Promise.all([
     ctx.git(cwd, ["rev-parse", "HEAD"]),
     base ? ctx.git(cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(undefined),
@@ -1349,7 +1475,11 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
         proof: g.proof,
         expects: g.expects,
         dependsOn: g.dependsOn,
+        ...(g.needsEvidence ? { needsEvidence: true } : {}),
+        ...(g.evidence && g.evidence.length > 0 ? { evidence: g.evidence.map((e) => ({ name: e.name, bytes: e.bytes })) } : {}),
       })),
+      ...(task.noBranch ? { noBranch: true, folder: "works in the user's project folder, no branch, changes nothing" } : {}),
+      ...(task.todos?.link ? { link: task.todos.link } : {}),
       ...(task.hold ? { hold: task.hold } : {}),
       stall: { noProgressTurnEnds: task.stall.noProgressTurnEnds },
       now: task.now ? { text: task.now.text, by: task.now.by, at: task.now.at } : null,
@@ -1385,6 +1515,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       ready: itemReady(state, t),
       ...(dep ? { blockedBy: dep.title } : {}),
       ...(b.confirmed ? { confirmedAt: b.confirmed.at } : {}),
+      ...(b.link ? { link: b.link } : {}),
       goals: t.goals.filter((g) => g.state !== "dropped").map((g) => ({ title: g.title })),
     };
   });
@@ -1413,7 +1544,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       keepGoingWaits: keepGoingWaits(state, ctx.leadAvailable()),
       ...(bl.replanPending ? { replanPendingFor: bl.replanPending.taskId } : {}),
       ...(bl.plans.find((p) => p.status === "waiting") ? { waitingPlanId: bl.plans.find((p) => p.status === "waiting")!.id } : {}),
-      imports: bl.imports.map((i) => ({ path: i.path, at: i.at })),
+      imports: bl.imports.map((i) => ({ ...(i.path !== undefined ? { path: i.path } : {}), ...(i.url !== undefined ? { url: i.url } : {}), at: i.at })),
       suggestionsWaiting: items.filter((i) => i.state === "suggested").length,
       recentlyDismissed: state.tasks
         .filter((t) => t.todos?.dropped !== undefined)
@@ -1575,7 +1706,7 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
   }
 
   // Git stays outside the store lock. A base another task will create is checked when its agent starts.
-  const pick = draft.base?.branch ?? (await defaultBase(ctx));
+  const pick = draft.noBranch ? null : (draft.base?.branch ?? (await defaultBase(ctx)));
   const planned = pick !== null && claimedNewBranches(ctx.read(), taskId).includes(pick);
   if (pick && !planned && !(await localBranchExists(ctx, pick))) {
     throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${pick} no longer exists. The user can pick another branch on the draft card.`);
@@ -1649,6 +1780,7 @@ export async function editDraft(
   requireUser(actor, "edit a draft");
   let stem = "";
   if (input.base !== undefined) {
+    if (ctx.read().tasks.find((t) => t.id === input.taskId)?.noBranch) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
     const planned = claimedNewBranches(ctx.read(), input.taskId).includes(input.base);
     if (!branchNameOk(input.base) || !(planned || (await localBranchExists(ctx, input.base)))) {
       throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${input.base}.`);
@@ -1764,6 +1896,8 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     delete goal.proofLine;
     delete goal.citation;
     delete goal.waived;
+    const droppedEvidence = goal.evidence ?? [];
+    delete goal.evidence;
     clearPrFor(task, goal.id);
     hist(task, at, "goal_reopened", `Goal reopened: ${goal.title}`, goal.id);
     if (task.state === "done") {
@@ -1774,8 +1908,11 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
       hist(task, at, "task_reopened", "Task reopened.");
     }
     ctx.idleTold.delete(task.id);
-    return { t: task.title, g: goal.title, id: task.id };
+    return { t: task.title, g: goal.title, id: task.id, droppedEvidence };
   });
+  // The files go now rather than at the next sweep, whose grace period spares young files.
+  await removeEvidenceFiles(evidenceStoreDir(ctx.deps.abDir, ctx.projectId, out.id), out.droppedEvidence);
+  await sweepEvidenceNow(ctx);
   await assignSlots(ctx);
   ctx.event("goal_added_by_user", { g: out.g, t: out.t }, [out.id]);
   return {};
@@ -1784,6 +1921,19 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
 // ---------------------------------------------------------------------------
 // Read actions
 // ---------------------------------------------------------------------------
+
+/** One chunk of a stored evidence file, found by ids the bridge issued; the app never names a path. */
+export async function getEvidenceAction(
+  ctx: LeadCtx,
+  input: { taskId: string; goalId: string; evidenceId: string; offset?: number },
+): Promise<Result> {
+  const task = ctx.read().tasks.find((t) => t.id === input.taskId);
+  const ev = task?.goals.find((g) => g.id === input.goalId)?.evidence?.find((e) => e.id === input.evidenceId);
+  if (!task || !ev) throw new LeadRefusal("EVIDENCE_NOT_FOUND", "There is no such evidence file.");
+  const offset = input.offset ?? 0;
+  const chunk = await readEvidenceChunk(evidenceStoreDir(ctx.deps.abDir, ctx.projectId, task.id), ev, offset);
+  return { name: ev.name, mediaType: ev.mediaType, size: chunk.size, offset, data: chunk.data, eof: chunk.eof };
+}
 
 export function getTaskAction(ctx: LeadCtx, input: { taskId: string }): Result {
   const detail = buildLeadTaskDetail(ctx.read(), input.taskId);
@@ -1826,7 +1976,7 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
   // A merge goal can name a branch other than the base; work that landed there counts as merged too.
   const goalTargets = task.goals.flatMap((g) => (g.proof.kind === "merge" && g.state === "done" ? [g.proof.into] : []));
   const out: Copy[] = [];
-  for (const worker of workers) {
+  for (const worker of workers.filter((w) => !inProjectFolder(w))) {
     // Work that is only on its own branch, or on another agent's, has not landed anywhere.
     const targets = [ref, ...goalTargets.filter((t) => t !== worker.branch && !isAgentBranchName(ctx.read(), t))];
     const cwd = worker.profile.checkoutPath;
@@ -1871,6 +2021,17 @@ export async function cleanupCopies(
   const kept: { branch: string; reason: "unmerged" | "uncommitted" | "held" }[] = [];
   const held: { branch: string; reason: string }[] = [];
   const goneIds: string[] = [];
+  // Deleting the session row never touches the folder, which is the user's.
+  for (const w of workers.filter(inProjectFolder)) {
+    ctx.ledger.retire(w.sessionId);
+    try {
+      await ctx.deps.sessions.delete(w.sessionId);
+    } catch (err) {
+      ctx.deps.reportError(err, "lead:cleanupProjectWorker");
+      try { ctx.deps.sessions.archive(w.sessionId); } catch { /* the row may already be gone */ }
+    }
+    goneIds.push(w.sessionId);
+  }
   for (const c of copies) {
     const id = c.worker.sessionId;
     const branch = c.worker.branch ?? "";
@@ -1901,6 +2062,11 @@ export async function cleanupCopies(
     });
   }
   return { removed, kept, held };
+}
+
+/** Off the store lock: the committed state names what is still referenced. */
+async function sweepEvidenceNow(ctx: LeadCtx): Promise<void> {
+  await sweepEvidence(ctx.deps.abDir, ctx.projectId, liveEvidenceIds(ctx.read().tasks));
 }
 
 export async function closeTask(
@@ -1939,6 +2105,9 @@ export async function closeTask(
       ctx.idleTold.delete(t.id);
       for (const h of result.held) raiseNeedsYou(d, at, { taskId: t.id, kind: "cleanup_held", detail: { branch: h.branch.slice(0, 200), reason: h.reason.slice(0, 100) } });
     });
+    // The inbox only holds what a worker saved for a citation that either was copied already or never will be.
+    await removeEvidenceInbox(ctx.projectId, input.taskId);
+    await sweepEvidenceNow(ctx);
     if (cause === "auto") ctx.event("auto_closed", { t: claim.task.title }, [input.taskId]);
     return { removed: result.removed, kept: result.kept };
   } catch (err) {

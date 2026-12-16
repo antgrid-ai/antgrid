@@ -11,9 +11,13 @@ import type { LeadTask } from "./contracts";
 export function draftDigest(t: LeadTask): string {
   const seen = {
     title: t.title,
-    goals: t.goals.filter((g) => g.state !== "dropped").map((g) => [g.title, g.quote, g.proof, g.expects]),
+    goals: t.goals
+      .filter((g) => g.state !== "dropped")
+      .map((g) => [g.title, g.quote, g.proof, g.expects, g.needsEvidence === true]),
     base: t.base ?? null,
     newBranch: t.newBranch ?? null,
+    noBranch: t.noBranch === true,
+    link: t.todos?.link?.url ?? null,
     after: t.afterTaskIds ?? [],
     pending: t.todos?.pending ?? null,
   };

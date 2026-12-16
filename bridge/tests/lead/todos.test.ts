@@ -139,6 +139,22 @@ describe("propose and confirm", () => {
     expect(state().todos.imports.map((x) => x.path)).toEqual([FILE]);
   });
 
+  test("a goal that needs a file keeps that mark when the plan is confirmed", async () => {
+    const id = await setup();
+    const goal = { title: "Do 1", quote: "do thing 1", needsEvidence: true, proof: { kind: "report" }, expects: "the report names the log file" };
+    await confirm(await propose(id, [item(1, { goals: [goal] }), item(2)]));
+    expect(task("Item 1").goals[0]!.needsEvidence).toBe(true);
+    expect(task("Item 2").goals[0]!.needsEvidence).toBeUndefined();
+  });
+
+  test("a file import is recorded by path, and a plan without links records no url", async () => {
+    const id = await setup();
+    await confirm(await propose(id, [item(1)]));
+    expect(state().todos.imports).toHaveLength(1);
+    expect(state().todos.imports[0]).toMatchObject({ path: FILE });
+    expect(state().todos.imports[0]!.url).toBeUndefined();
+  });
+
   test("a confirm made by the Lead is refused", async () => {
     await expect(confirmPlan({} as never, "lead", { planId: "x" })).rejects.toMatchObject({ code: "NOT_THE_LEAD" });
   });

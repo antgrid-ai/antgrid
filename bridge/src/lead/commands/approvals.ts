@@ -378,6 +378,7 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
     const at = ctx.now();
     g.state = "done";
     g.doneAt = at;
+    // The user's waiver also stands in for a file the goal asked for; no evidence is recorded.
     g.waived = true;
     g.proofLine = "Marked done by the user without proof";
     t.doneWithoutProof = true;
@@ -390,10 +391,10 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
       hist(t, at, "task_done", "Task done.");
       replan = t.reopenedAfterDone ? false : onTaskFinishedForTodos(d, t, at);
     }
-    return { g: g.title, title: t.title, taskId: t.id, finished: t.state === "done" };
+    return { g: g.title, title: t.title, taskId: t.id, noBranch: t.noBranch === true, finished: t.state === "done" };
   });
   ctx.event("done_anyway", { g: out.g }, [out.taskId]);
-  if (replan) ctx.eventLine(`${LEAD_EVENT.task_done({ t: out.title })}${TASK_DONE_REPLAN_TAIL}`, [out.taskId]);
+  if (replan) ctx.eventLine(`${LEAD_EVENT.task_done({ t: out.title, ...(out.noBranch ? { noBranch: 1, id: out.taskId } : {}) })}${TASK_DONE_REPLAN_TAIL}`, [out.taskId]);
   if (out.finished) await assignSlots(ctx);
   return {};
 }

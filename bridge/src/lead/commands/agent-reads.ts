@@ -22,6 +22,8 @@ const log = logger.child({ component: "lead" });
 const RULES_MARK = "[Antgrid's rules for agents]";
 const RULES_STARTS = ["You are working on one part of a task for the user"];
 const COPY_MARK = "<its copy>";
+// A worker in the project folder has no copy to hide the path of; the label says where it really was.
+const FOLDER_MARK = "<the project folder>";
 
 interface Item {
   kind: string;
@@ -106,11 +108,11 @@ function capTurn(text: string): { text: string; cut: boolean } {
   return { text: `${text.slice(0, half)}\n[... ${left} characters left out ...]\n${text.slice(text.length - half)}`, cut: true };
 }
 
-function withoutCheckoutPath(text: string, checkoutPath: string): string {
+function withoutCheckoutPath(text: string, checkoutPath: string, mark: string): string {
   if (checkoutPath.length === 0) return text;
   const variants = new Set([checkoutPath, checkoutPath.replaceAll("\\", "/"), checkoutPath.replaceAll("/", "\\")]);
   let out = text;
-  for (const v of variants) out = out.split(v).join(COPY_MARK);
+  for (const v of variants) out = out.split(v).join(mark);
   return out;
 }
 
@@ -190,7 +192,7 @@ export async function readAgentHistory(
   let truncated = false;
   for (let n = candidates.length - 1; n >= 0; n--) {
     const capped = capTurn(candidates[n]!.lines.join("\n"));
-    const text = withoutCheckoutPath(capped.text, worker.profile.checkoutPath);
+    const text = withoutCheckoutPath(capped.text, worker.profile.checkoutPath, worker.checkoutKind === "project" ? FOLDER_MARK : COPY_MARK);
     if (picked.length > 0 && used + text.length > AGENT_HISTORY_TOTAL_CHARS) {
       truncated = true;
       hasEarlier = true;

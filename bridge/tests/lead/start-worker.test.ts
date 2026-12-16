@@ -259,3 +259,12 @@ test("a new branch whose name exists or belongs to another task is BRANCH_EXISTS
   const existing = await make("development");
   expect(!existing.ok && existing.error.code).toBe("BRANCH_EXISTS");
 });
+
+test("a branch task's first message names the evidence folder and keeps the copy rules", async () => {
+  const { start } = await startedTask();
+  expect((await start()).ok).toBe(true);
+  const text = instructionTexts().at(-1)!;
+  expect(text).toContain("If a goal asks for a file as evidence, save it in ");
+  expect(text).toContain("It is your own copy of the project.");
+  expect(text).not.toContain("Name the file(s)");
+});

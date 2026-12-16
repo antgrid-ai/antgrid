@@ -189,7 +189,8 @@ export interface DriverWorkerProfile {
   /** How freely the worker runs commands. Absent means "default", the strictest, so a profile that omits it fails safe. */
   mode?: WorkerPermissionMode;
   checkoutPath: string;
-  gitRoots: { common: string; worktreeId: string; branchFamily: string };
+  /** Absent for a worker running in the user's own project folder, which has no worktree git paths of its own to open up. */
+  gitRoots?: { common: string; worktreeId: string; branchFamily: string };
 }
 
 export interface DriverExit {

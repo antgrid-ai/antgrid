@@ -15,6 +15,7 @@ import {
   USER_TEXT_MAX,
   authorizes,
   citesTask,
+  keepRecentImports,
   uncite,
   type TodosChange,
   type TodosChangeSet,
@@ -60,7 +61,16 @@ import { recordPlanOk } from "./user-text";
 
 type ToolInput<N extends LeadToolName> = z.infer<Extract<LeadToolSpec, { name: N }>["input"]>;
 type TodosOp = ToolInput<"update_todos">["changes"][number];
-type GoalIn = { title: string; quote: string; userMessageId?: string | undefined; proof: ProofSpec; expects: string };
+type GoalIn = {
+  title: string;
+  quote: string;
+  userMessageId?: string | undefined;
+  proof: ProofSpec;
+  expects: string;
+  needsEvidence?: true | undefined;
+  fromIssue?: true | undefined;
+};
+type TodoLink = NonNullable<LeadTodosMeta["link"]>;
 type ItemBody = { title: string; short: string; goals: readonly GoalIn[] };
 
 const FILE_PAGES_MAX = 20;
@@ -129,6 +139,46 @@ function importKey(path: string): string {
   return process.platform === "win32" ? p.toLowerCase() : p;
 }
 
+/** One issue is one key however the Lead spells its address: host case, a trailing slash and a fragment do not make a new issue. */
+export function linkKey(url: string): string {
+  const u = new URL(url);
+  return `${u.origin}${u.pathname.replace(/\/+$/, "")}${u.search}`;
+}
+
+/** The issues the user already has: on an open item, or imported before. A link that no longer parses never matches. */
+function linksTaken(d: LeadStoreState, except?: string): Set<string> {
+  const keys = new Set<string>();
+  const add = (url: string | undefined): void => {
+    if (url === undefined) return;
+    try {
+      keys.add(linkKey(url));
+    } catch {
+      // Stored links were validated on the way in.
+    }
+  };
+  for (const t of openTodoItems(d)) if (t.id !== except) add(t.todos?.link?.url);
+  for (const x of d.todos.imports) add(x.url);
+  return keys;
+}
+
+/** `forUser` words the refusal for the owner's OK, which can find the issue taken since the Lead proposed it. */
+function refuseTakenLinks(d: LeadStoreState, links: readonly (TodoLink | undefined)[], except?: string, forUser = false): void {
+  const taken = linksTaken(d, except);
+  for (const l of links) {
+    if (!l) continue;
+    const key = linkKey(l.url);
+    if (taken.has(key)) {
+      throw new LeadRefusal(
+        "ALREADY_IMPORTED",
+        forUser
+          ? `${l.url} is already on the to-do list or was imported before. Ask the Lead to propose this again without it.`
+          : `${l.url} is already on the to-do list or was imported before. Import it again only when the user asks.`,
+      );
+    }
+    taken.add(key);
+  }
+}
+
 function note(
   t: LeadTask,
   at: number,
@@ -157,6 +207,14 @@ function todosDraft(d: LeadStoreState, taskId: string): LeadTask {
   const t = findTask(d, taskId);
   if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has started. To-do changes only apply to items that have not.");
   if (!t.todos) throw new LeadRefusal("INVALID_ARGUMENT", "That task is not a to-do item.");
+  // A task in the user's own folder is never a to-do item: a scope change could hand
+  // it a merge goal, and an OK would put it where keep going starts it unasked.
+  if (t.noBranch) {
+    throw new LeadRefusal(
+      "NO_BRANCH_TASK",
+      "This task works in the user's own project folder and is not a to-do item. Rewrite it with create_task and replaceDraftId.",
+    );
+  }
   return t;
 }
 
@@ -220,6 +278,8 @@ function makeGoals(at: number, goals: readonly GoalIn[], sourceMessageId: string
     proof: g.proof,
     state: "open" as const,
     expects: g.expects,
+    ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
+    ...(g.fromIssue ? { fromIssue: true as const } : {}),
   }));
 }
 
@@ -363,7 +423,7 @@ export async function proposeTodos(
   let file: { path: string; text: string } | undefined;
   if (i.source.kind === "file") {
     file = await readWhole(roots, i.source.path);
-    if (ctx.read().todos.imports.some((x) => importKey(x.path) === importKey(file!.path))) {
+    if (ctx.read().todos.imports.some((x) => x.path !== undefined && importKey(x.path) === importKey(file!.path))) {
       throw new LeadRefusal(
         "ALREADY_IMPORTED",
         `${file.path} was already imported. When the user asks for it to be read again, use update_todos with fromFile.`,
@@ -386,6 +446,26 @@ export async function proposeTodos(
       throw new LeadRefusal("INVALID_ARGUMENT", "A plan is already waiting for the user. Pass replacesPlanId to replace it.");
     }
     if (i.askedBy !== undefined) messageById(d, i.askedBy);
+    const tracker = i.source.kind === "tracker";
+    if (tracker) {
+      // The bridge never sees the issue text, so the one thing it can hold the Lead to is
+      // that the user's own typed words asked for an import at all.
+      const asked = i.askedBy === undefined ? undefined : messageById(d, i.askedBy);
+      if (
+        !asked ||
+        i.askedQuote === undefined ||
+        asked.trimmed ||
+        (asked.via !== "chat" && asked.via !== "add_to_task") ||
+        !authorizes(asked) ||
+        !quoteIn(i.askedQuote, asked.text)
+      ) {
+        throw new LeadRefusal("NOT_ASKED", "Import from a tracker only when the user asks, and pass askedBy and askedQuote naming the message and the words that asked.");
+      }
+      if (i.items.some((it) => it.link === undefined)) {
+        throw new LeadRefusal("INVALID_ARGUMENT", "Every item imported from a tracker carries the link of its issue.");
+      }
+    }
+    refuseTakenLinks(d, i.items.map((it) => it.link));
 
     const sources = new Map<string, UserMessage>();
     if (i.source.kind === "chat") {
@@ -393,7 +473,7 @@ export async function proposeTodos(
     }
     // Stored on the plan so the confirm binds the message and carries its decisions.
     const goalSource = (g: { userMessageId?: string | undefined }): string | undefined =>
-      file ? undefined : (g.userMessageId ?? (sources.size === 1 ? [...sources.keys()][0] : undefined));
+      file || tracker ? undefined : (g.userMessageId ?? (sources.size === 1 ? [...sources.keys()][0] : undefined));
 
     i.items.forEach((item, idx) => {
       for (const n of item.after) {
@@ -404,6 +484,8 @@ export async function proposeTodos(
         throw new LeadRefusal("INVALID_ARGUMENT", `"${item.title}" is too long for one card. Split it into smaller items.`);
       }
       for (const g of item.goals) {
+        // An issue's words live in a connector's reply the bridge cannot read: the user's OK of the plan, which shows each link, is the gate.
+        if (tracker) continue;
         if (file) {
           if (!quoteIn(g.quote, file.text)) {
             throw new LeadRefusal("QUOTE_NOT_IN_FILE", `The quote for "${g.title}" is not in ${file.path}. Quote the file's own words.`);
@@ -473,7 +555,12 @@ export async function proposeTodos(
       id: randomUUID(),
       at,
       status: "waiting",
-      source: i.source.kind === "file" ? { kind: "file", path: file!.path } : { kind: "chat", userMessageIds: i.source.userMessageIds },
+      source:
+        i.source.kind === "file"
+          ? { kind: "file", path: file!.path }
+          : i.source.kind === "tracker"
+            ? { kind: "tracker", name: i.source.name }
+            : { kind: "chat", userMessageIds: i.source.userMessageIds },
       ...(i.askedBy ? { askedBy: i.askedBy } : {}),
       intro: i.intro,
       items: i.items.map((it) => ({
@@ -484,8 +571,16 @@ export async function proposeTodos(
         after: [...new Set(it.after)],
         goals: it.goals.map((g) => {
           const from = goalSource(g);
-          return { title: g.title, quote: g.quote, ...(from ? { userMessageId: from } : {}), proof: g.proof, expects: g.expects };
+          return {
+            title: g.title,
+            quote: g.quote,
+            ...(from ? { userMessageId: from } : {}),
+            proof: g.proof,
+            expects: g.expects,
+            ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
+          };
         }),
+        ...(it.link ? { link: it.link } : {}),
         ...(it.landsOn ? { landsOn: it.landsOn as LandsOn } : {}),
         ...(it.decisionIds ? { decisionIds: [...it.decisionIds] } : {}),
       })),
@@ -525,6 +620,8 @@ export async function confirmPlan(
   if (openTodoItems(before).length + waiting.items.length > MAX_OPEN_TODOS || before.tasks.length + waiting.items.length > MAX_TASKS_STORED) {
     throw new LeadRefusal("TODOS_FULL", "The to-do list is full. Drop or finish items first.");
   }
+  // Before the plan's questions are answered, so a plan that cannot land records nothing.
+  refuseTakenLinks(before, waiting.items.map((it) => it.link), undefined, true);
 
   const rows = waiting.questionIds
     .map((id) => before.needsYou.find((n) => n.id === id))
@@ -585,6 +682,8 @@ export async function confirmPlan(
       requireLeadOpen(d);
       const plan = d.todos.plans.find((p) => p.id === input.planId);
       if (!plan || plan.status !== "waiting") throw new LeadRefusal("PLAN_NOT_WAITING", "That plan is no longer waiting.");
+      // An issue can land on the list between the proposal and this OK.
+      refuseTakenLinks(d, plan.items.map((it) => it.link), undefined, true);
       const at = ctx.now();
       const ids: string[] = [];
       const fromFile = plan.source.kind === "file" ? plan.source.path : undefined;
@@ -613,12 +712,13 @@ export async function confirmPlan(
           title: item.title,
           short: item.short,
           firstMessageId: okId,
-          goals: makeGoals(at, item.goals, okId),
+          goals: makeGoals(at, plan.source.kind === "tracker" ? item.goals.map((g) => ({ ...g, fromIssue: true as const })) : item.goals, okId),
           afterTaskIds: item.after.map((n) => ids[n - 1]).filter((x): x is string => x !== undefined),
           base,
           todos: {
             source: "user",
             ...(fromFile ? { fromFile } : {}),
+            ...(item.link ? { link: item.link } : {}),
             ...(item.why ? { why: item.why } : {}),
             ...(whyMessageId ? { whyQuoted: true, whyMessageId } : {}),
             confirmed: { at, by: "plan", planId: plan.id, okMessageId: okId },
@@ -666,8 +766,9 @@ export async function confirmPlan(
       plan.taskIds = ids;
       if (plan.source.kind === "file") {
         d.todos.imports.push({ path: plan.source.path, at, planId: plan.id });
-        if (d.todos.imports.length > 20) d.todos.imports.splice(0, d.todos.imports.length - 20);
       }
+      for (const item of plan.items) if (item.link) d.todos.imports.push({ url: item.link.url, at, planId: plan.id });
+      d.todos.imports = keepRecentImports(d.todos.imports);
       for (const l of plan.leftOut) d.todos.leftOut.push({ id: randomUUID(), text: l.text, why: l.why, planId: plan.id, at });
       if (d.todos.leftOut.length > 50) d.todos.leftOut.splice(0, d.todos.leftOut.length - 50);
       return { ids, firstTitle: plan.items[0]!.title };
@@ -722,9 +823,19 @@ const guarded = (t: LeadTask): boolean => t.todos?.confirmed !== undefined || t.
 interface ScopeResult {
   title?: string;
   short?: string;
-  goals?: { title: string; ref?: string; text: string; proof: ProofSpec; expects: string }[];
+  goals?: { title: string; ref?: string; text: string; proof: ProofSpec; expects: string; needsEvidence?: true | undefined; fromIssue?: true | undefined }[];
+  link?: TodoLink;
   drop?: { why: string };
 }
+
+const goalInOf = (g: { title: string; text: string; proof: ProofSpec; expects: string; needsEvidence?: true | undefined; fromIssue?: true | undefined }): GoalIn => ({
+  title: g.title,
+  quote: g.text,
+  proof: g.proof,
+  expects: g.expects,
+  needsEvidence: g.needsEvidence,
+  fromIssue: g.fromIssue,
+});
 
 /** Any newer chat line would otherwise do: the owner's words must name the item, or be bound to it. */
 function askedAbout(d: LeadStoreState, c: Citation, t: LeadTask): boolean {
@@ -739,13 +850,8 @@ function ownerVerbatim(cite: Citation | undefined, goals: readonly GoalIn[]): bo
 function applyScope(t: LeadTask, at: number, scope: ScopeResult, sourceMessageId: string): void {
   if (scope.title) t.title = scope.title;
   if (scope.short) t.short = scope.short;
-  if (scope.goals) {
-    t.goals = makeGoals(
-      at,
-      scope.goals.map((g) => ({ title: g.title, quote: g.text, proof: g.proof, expects: g.expects })),
-      sourceMessageId,
-    );
-  }
+  if (scope.goals) t.goals = makeGoals(at, scope.goals.map(goalInOf), sourceMessageId);
+  if (scope.link && t.todos) t.todos.link = scope.link;
 }
 
 function propose(t: LeadTask, at: number, scope: ScopeResult, kind: TodosChange["kind"], why: string): string {
@@ -792,6 +898,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
         goals: readonly GoalIn[] | undefined,
         fileText: { path: string; text: string } | undefined,
         c: Citation | undefined,
+        linked: boolean,
       ): { scope: ScopeResult; verbatim: boolean } => {
         const body: ItemBody = {
           title: "",
@@ -811,8 +918,21 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             }
           }
         }
+        // On a linked item, a quote found in neither the file nor the user's words is taken to be the issue's.
+        const checked = (g: GoalIn): boolean => fileText !== undefined || g.userMessageId !== undefined || (c !== undefined && quoteIn(g.quote, c.message.text));
         const scope: ScopeResult = {
-          ...(goals ? { goals: goals.map((g) => ({ title: g.title, text: g.quote, proof: g.proof, expects: g.expects })) } : {}),
+          ...(goals
+            ? {
+                goals: goals.map((g) => ({
+                  title: g.title,
+                  text: g.quote,
+                  proof: g.proof,
+                  expects: g.expects,
+                  ...(g.needsEvidence ? { needsEvidence: true as const } : {}),
+                  ...(linked && !checked(g) ? { fromIssue: true as const } : {}),
+                })),
+              }
+            : {}),
         };
         return { scope, verbatim: !fileText && ownerVerbatim(c, goals ?? []) };
       };
@@ -859,7 +979,11 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             if (op.goals === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Pass goals.");
             const c = citeFor(cite, t);
             const fileText = fileFor(op.fromFile);
-            const { scope, verbatim } = scopeFor(t, op.goals, fileText, c);
+            const { scope, verbatim } = scopeFor(t, op.goals, fileText, c, (op.link ?? t.todos!.link) !== undefined);
+            if (op.link) {
+              refuseTakenLinks(d, [op.link], t.id);
+              scope.link = op.link;
+            }
             if (fileText) t.todos!.fromFile = fileText.path;
             const asked = c !== undefined && askedAbout(d, c, t) ? c : undefined;
             if (!guarded(t) || (asked && verbatim)) {
@@ -897,7 +1021,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             const t = todosDraft(d, op.taskId);
             const c = citeFor(cite, t);
             for (const b of op.into) checkBody(d, b);
-            const parts = op.into.map((b) => scopeFor(undefined, b.goals, undefined, c));
+            const parts = op.into.map((b) => scopeFor(undefined, b.goals, undefined, c, t.todos!.link !== undefined));
             const asked = c !== undefined && askedAbout(d, c, t) ? c : undefined;
             if (!guarded(t) || (asked && parts.every((p) => p.verbatim))) {
               const at0 = placedItems(d).findIndex((x) => x.id === t.id);
@@ -909,7 +1033,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
                   title: b.title,
                   short: b.short,
                   firstMessageId: t.firstMessageId,
-                  goals: makeGoals(at, b.goals, from),
+                  goals: makeGoals(at, parts[k + 1]!.scope.goals!.map(goalInOf), from),
                   afterTaskIds: t.afterTaskIds,
                   // A part keeps the source of its whole: a part of an item the owner has not OK'd
                   // still needs their OK, and is placed in the to-do list beside it.
@@ -917,6 +1041,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
                     source: t.todos!.source,
                     ...(t.todos!.foundInTaskId ? { foundInTaskId: t.todos!.foundInTaskId } : {}),
                     ...(t.todos!.fromFile ? { fromFile: t.todos!.fromFile } : {}),
+                    ...(t.todos!.link ? { link: t.todos!.link } : {}),
                     ...(t.todos!.confirmed ? { confirmed: { ...t.todos!.confirmed } } : {}),
                     handPlaced: false,
                     changes: [],
@@ -957,7 +1082,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             const c = cite;
             if (c) for (const t of tasks) citeFor(c, t);
             checkBody(d, op.into);
-            const part = scopeFor(undefined, op.into.goals, undefined, c);
+            const part = scopeFor(undefined, op.into.goals, undefined, c, lead.todos!.link !== undefined);
             const askedOf = (t: LeadTask): boolean => c !== undefined && askedAbout(d, c, t);
             const asked = tasks.some(askedOf) ? c : undefined;
             if (!tasks.some(guarded) || (asked && part.verbatim && tasks.every((t) => !guarded(t) || askedOf(t)))) {
@@ -1007,6 +1132,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
             if (op.foundInTaskId !== undefined && !d.tasks.some((x) => x.id === op.foundInTaskId)) {
               throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${op.foundInTaskId}.`);
             }
+            refuseTakenLinks(d, [op.link]);
             const n = newDraft(d, at, {
               title: op.title,
               short: op.short,
@@ -1016,6 +1142,7 @@ export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"upda
               todos: {
                 source: op.foundInTaskId ? "agent" : "lead",
                 ...(fileText ? { fromFile: fileText.path } : {}),
+                ...(op.link ? { link: op.link } : {}),
                 ...(op.foundInTaskId ? { foundInTaskId: op.foundInTaskId } : {}),
                 why: op.why,
                 handPlaced: false,
@@ -1210,9 +1337,11 @@ export async function todoOk(ctx: LeadCtx, actor: Actor, i: { taskId: string; di
     if (b.confirmed !== undefined && !b.needsOk) throw new LeadRefusal("INVALID_ARGUMENT", "There is nothing waiting for an OK on this item.");
     if (b.pending) {
       const p = b.pending;
+      if (p.link) refuseTakenLinks(d, [p.link], t.id, true);
       if (p.title) t.title = p.title;
       if (p.short) t.short = p.short;
-      if (p.goals) t.goals = makeGoals(at, p.goals.map((g) => ({ title: g.title, quote: g.text, proof: g.proof, expects: g.expects })), t.firstMessageId);
+      if (p.goals) t.goals = makeGoals(at, p.goals.map(goalInOf), t.firstMessageId);
+      if (p.link) b.link = p.link;
     }
     const ok = recordPlanOk(d, at, renderOkText(t), t.id);
     for (const g of t.goals) g.sourceMessageId = ok;

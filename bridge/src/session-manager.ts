@@ -87,8 +87,10 @@ export interface SessionLaunchSpec {
   leadRole?: "lead";
   /** Host-internal: this row is a worker the lead started for a task. Never
    *  accepted by the session message schema. `checkoutId` reuses the task's
-   *  existing copy instead of cutting a new one. */
-  leadWorker?: { taskId: string; branch: string; checkoutId?: string };
+   *  existing copy instead of cutting a new one. With no `branch` the worker
+   *  runs in the project folder itself (shared isolation); a branch always
+   *  needs its own worktree. */
+  leadWorker?: { taskId: string; branch?: string; checkoutId?: string };
 }
 
 export interface ScheduledSessionSpec {
@@ -1080,7 +1082,7 @@ export class SessionManager {
     }
     if (spec?.leadWorker?.checkoutId) return this.createInLeadCheckout(name, spec);
     if (spec?.isolation === "worktree") return this.createWorktree(name, spec);
-    if (spec?.leadWorker) throw new Error("A lead worker needs its own worktree.");
+    if (spec?.leadWorker?.branch !== undefined) throw new Error("A lead worker on a branch needs its own worktree.");
     const entry = this.buildEntry(name, spec);
     this.entries.set(entry.id, entry);
     this.changed();

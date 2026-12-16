@@ -23,7 +23,11 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
         state: g % 2 ? "done" : "active",
         quote: "Q".repeat(500), citation: "C".repeat(2000), expects: "E".repeat(300),
+        needsEvidence: true,
+        evidence: Array.from({ length: 5 }, (_, e) => ({ id: `abcdef0${e}`, name: "n".repeat(200), cited: "c".repeat(1000), bytes: 1, mediaType: "m".repeat(100), at: 1 })),
       })),
+      noBranch: true,
+      todos: { source: "user", handPlaced: false, changes: [], link: { url: `https://example.test/${"l".repeat(450)}`, label: "L".repeat(120) } },
       now: { text: "N".repeat(NOW_TEXT_MAX), at: 1, by: "worker" },
       doneSummary: "D".repeat(120),
       lastActivityAt: 1_700_000_000_000,
@@ -311,4 +315,20 @@ test("a plain wording sheds its option details before the agent's own options", 
   expect(oldest.plain!.options.every((o) => o.detail === undefined)).toBe(true);
   expect(oldest.question!.options).toHaveLength(QUESTION_OPTIONS_MAX);
   expect(w.needsYou.find((n) => n.since === 3)!.plain!.options.every((o) => o.detail !== undefined)).toBe(true);
+});
+
+test("a hundred to-do items with the longest links still fit the frame", () => {
+  const items = Array.from({ length: 100 }, (_, i) => task({
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, order: i + 1, state: "draft",
+    title: "T".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
+    todos: {
+      source: "user", handPlaced: false, changes: [], confirmed: { at: 1, by: "card", okMessageId: "ok" }, why: "W".repeat(200),
+      link: { url: `https://example.test/${"l".repeat(450)}`, label: "L".repeat(120) },
+    },
+  }));
+  const w = buildLeadStateWire({
+    state: store({ tasks: items }), projectId: "p1", now: 1, storeUnreadable: false, storeWriteFailing: false, quiet: false, running: () => false,
+  });
+  expect(Buffer.byteLength(JSON.stringify(w))).toBeLessThanOrEqual(LEAD_STATE_MAX_BYTES);
+  expect(w.todos.items).toHaveLength(100);
 });

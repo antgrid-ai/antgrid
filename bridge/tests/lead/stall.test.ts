@@ -117,3 +117,15 @@ test("a turn that asked the user does not count, and a new key still resets", ()
   expect(fresher.step).toBe("progress");
   expect(fresher.next.noProgressTurnEnds).toBe(0);
 });
+
+test("a project worker's progress key ignores the shared folder and follows its own report", async () => {
+  let calls = 0;
+  const git: LeadGit = async () => { calls += 1; return { exitCode: 0, stdout: `edit-${calls}`, stderr: "" } as never; };
+  const part = (projectReport: string) => [{ sessionId: "s", checkoutPath: "/proj", base: "", projectReport }];
+  const a = await progressKey(git, part("Fixed it.\nNow: done"), 0);
+  const b = await progressKey(git, part("Fixed   it.\nNow: done"), 0);
+  const c = await progressKey(git, part("Something new"), 0);
+  expect(calls).toBe(0);
+  expect(a).toBe(b);
+  expect(a).not.toBe(c);
+});

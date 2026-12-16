@@ -33,6 +33,8 @@ export function codexUnifiedExecArgs(): string[] {
 /** The narrow git paths a linked-worktree commit writes. Never the common dir itself:
  *  its hooks and config run code the next time anyone runs git in the project. */
 export function codexWorkerWritableRoots(roots: DriverWorkerProfile["gitRoots"]): string[] {
+  // A worker in the project folder commits nothing, so it gets only the sandbox's own workspace root.
+  if (roots === undefined) return [];
   // A relative or escaping root would widen the sandbox.
   if (!isAbsolute(roots.common)) throw new Error("worker git roots must be absolute");
   const family = roots.branchFamily.split("/");
@@ -88,7 +90,7 @@ export function createDriver(
     memoryGuidance: () => guidance ?? Promise.resolve(undefined),
     lead: ctx.lead ? { instructions: ctx.lead.instructions, onReadOnlyViolation: ctx.lead.onReadOnlyViolation } : undefined,
     worker: ctx.worker
-      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), gitCommonDir: ctx.worker.gitRoots.common, mode: ctx.worker.mode ?? "default" }
+      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), ...(ctx.worker.gitRoots ? { gitCommonDir: ctx.worker.gitRoots.common } : {}), mode: ctx.worker.mode ?? "default" }
       : undefined,
   });
   // Tie the spawned process lifetime to the driver's dispose. dispose
