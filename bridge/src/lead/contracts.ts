@@ -508,7 +508,7 @@ export const LeadLeadQuestionSchema = z.object({
         id: Str(1, 8),
         text: Str(1, 200),
         options: z
-          .array(z.object({ id: Str(1, 8), label: Str(1, 120), recommended: z.literal(true).optional() }))
+          .array(z.object({ id: Str(1, 8), label: Str(1, QUESTION_LABEL_MAX), recommended: z.literal(true).optional() }))
           .min(2)
           .max(4),
       }),

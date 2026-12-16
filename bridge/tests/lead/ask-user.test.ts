@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { answerLeadQuestion, resolveLeadQuestionsFor } from "../../src/lead/commands/ask-user";
 import { draftTask, LOCAL, makeRig, openLeadRow, until, working, type Rig } from "./support";
+import { QUESTION_LABEL_MAX } from "../../src/lead/contracts";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -46,6 +47,19 @@ describe("ask_user", () => {
     const row = rows()[0]!;
     expect(row.ask!.questions[0]!.options.map((o) => o.id)).toEqual(["a", "b"]);
     expect(rig.svc.state().userMessages.find((x) => x.id === m)!.triage?.outcome).toBe("unclear");
+  });
+
+  test("a card at the tool's longest label and question stores and round-trips", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const m = await say("fix the login");
+    const long = question({
+      text: "Q".repeat(200),
+      options: [{ label: "A".repeat(QUESTION_LABEL_MAX), recommended: true }, { label: "B".repeat(QUESTION_LABEL_MAX) }],
+    });
+    const r = await rig.call(id, "ask_user", { aboutMessageIds: [m], questions: [long] });
+    expect(code(r)).toBe("ok");
+    expect(rows()[0]!.ask!.questions[0]!.options[0]!.label).toHaveLength(QUESTION_LABEL_MAX);
   });
 
   test("a second ask about the same message says to wait while it is open, and is allowed once it is answered", async () => {
