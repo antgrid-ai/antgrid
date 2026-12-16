@@ -82,7 +82,7 @@ import { lineForEvent } from "./session-bus/deliver-event";
 import { isRefusal } from "./session-bus/errors";
 import { neutralizeFenced } from "./session-bus/delivery";
 import type { BusInjectOutcome, QueuedLine } from "./session-bus/delivery-queue";
-import { agentNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, LeadRequestWire, PREVIEW_CHANNEL_MESSAGE_TYPES, readRpcDeadlineMs, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
+import { agentNotification, bridgeNotification, CHECKOUT_VARIABLE_MESSAGE_TYPES, createMessage, LeadRequestWire, PREVIEW_CHANNEL_MESSAGE_TYPES, readRpcDeadlineMs, type AbMessage, type RpcRequest, type SessionEntry, type WorkStatus } from "./protocol";
 import { startApiServer, type ApiServerHandle } from "./api-server";
 import { resolveSchedulerCaller, type SchedulerCallerDeps } from "./scheduler-caller";
 import { SchedulerRefusal, type SchedulerForAgent } from "./scheduler/agent";
@@ -276,6 +276,26 @@ export function shouldArmInterruptConfirm(
 // How long an agent has to ping /hook-alive after a prompt is submitted into it.
 // Measured at 3s on a cold codex TUI; firing early is a false "hooks are dead".
 const HOOK_ALIVE_PROBE_MS = 20_000;
+
+/** The push for a settled setup run. Setup can finish while an agent started
+ *  beside it is mid-turn, so it must carry the bridge's origin: an unmarked
+ *  `task_complete` is read as that agent's turn end. */
+export function setupSettledPush(
+  sessionId: string,
+  progress: CheckoutSetupProgress,
+  projectId: string,
+  sessionTitle?: string,
+): AbMessage {
+  return bridgeNotification({
+    notificationType: progress.state === "done" ? "task_complete" : "error",
+    message: progress.state === "done"
+      ? "Workspace is ready."
+      : progress.message ?? "Workspace setup failed.",
+    sessionId,
+    ...(sessionTitle ? { sessionTitle } : {}),
+    projectId,
+  });
+}
 
 export function buildAgentHello(cfg: AbConfig, version: string): AbMessage {
   return createMessage("agent:hello", {
@@ -3390,16 +3410,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     if (progress.state !== "done" && progress.state !== "failed") return;
     if (elapsedMs < SETUP_PUSH_MIN_MS) return;
     if (isSessionOnScreen(sessionId)) return;
-    const name = sessions?.get(sessionId)?.name;
-    sendNotifying(createMessage("notification:push", {
-      notificationType: progress.state === "done" ? "task_complete" : "error",
-      message: progress.state === "done"
-        ? "Workspace is ready."
-        : progress.message ?? "Workspace setup failed.",
-      sessionId,
-      ...(name ? { sessionTitle: name } : {}),
-      projectId: project.id,
-    }));
+    sendNotifying(setupSettledPush(sessionId, progress, project.id, sessions?.get(sessionId)?.name));
   }
 
   function isSessionOnScreen(sessionId: string): boolean {

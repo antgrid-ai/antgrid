@@ -992,9 +992,13 @@ const NotificationPushMessage = BaseMessage.extend({
   projectId: z.string().optional(),
   // WHO reported this: the agent itself, not the bridge speaking about it — the
   // two are one shape. Absent must mean "keep it", so this marks the
-  // suppressible half. Stamped by {@link agentNotification}, not by
-  // hand. Not mirrored in the app — nothing on the far side reads it.
-  origin: z.literal("agent").optional(),
+  // suppressible half. Stamped by {@link agentNotification} or
+  // {@link bridgeNotification}, not by hand. Not mirrored in the app — nothing
+  // on the far side reads it.
+  // "bridge" marks a push the bridge itself raised about a session (setup
+  // settled). It reaches the phone like any other but says nothing about the
+  // agent's turn, so the work-status fold must not read it as a turn end.
+  origin: z.enum(["agent", "bridge"]).optional(),
 });
 
 /** The app encodes its persistent X25519 push key as standard base64 of the raw
@@ -2498,6 +2502,14 @@ export function agentNotification(
   payload: Omit<MessagePayload<"notification:push">, "origin">,
 ): Extract<AbMessage, { type: "notification:push" }> {
   return createMessage("notification:push", { ...payload, origin: "agent" });
+}
+
+/** A `notification:push` the bridge raised about a session without the agent
+ *  having said anything (see `origin` on NotificationPushMessage). */
+export function bridgeNotification(
+  payload: Omit<MessagePayload<"notification:push">, "origin">,
+): Extract<AbMessage, { type: "notification:push" }> {
+  return createMessage("notification:push", { ...payload, origin: "bridge" });
 }
 
 /**

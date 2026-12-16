@@ -1071,6 +1071,9 @@ function foldNotification(
   prev: WorkStatusState,
   msg: Extract<AbMessage, { type: "notification:push" }>,
 ): WorkStatusState {
+  // The bridge's own word about a session (setup settled) is not the agent's: a
+  // session that started beside the setup run may be mid-turn.
+  if (msg.origin === "bridge") return prev;
   const raw = msg.sessionId ?? UNATTRIBUTED_TURN;
   // Turn bookkeeping keys on the id as sent; the DISPLAY entry falls back to the
   // project-wide key when that id is not a running session. `ANTGRID_TERMINAL_ID`

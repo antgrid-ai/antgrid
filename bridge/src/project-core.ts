@@ -333,7 +333,10 @@ export class ProjectCore {
     // while recording no notification worth pushing to the phone. A sibling
     // session raising the same type IS new information — it lands on a different
     // key, so the map is replaced and the push goes out.
+    // A bridge-origin push is never folded, so an unchanged map would read as a
+    // repeat and drop a push the phone has not seen.
     this._lastNotificationRedundant = msg.type === "notification:push"
+      && msg.origin !== "bridge"
       && next.notifications === this._work.notifications;
     this.commitWork(next);
     // A reduction that returned the same state object skips commitWork's own
@@ -349,7 +352,8 @@ export class ProjectCore {
     if (typeof sessionId !== "string") return;
     let raw: unknown;
     switch (msg.type) {
-      case "notification:push": raw = msg.message; break;
+      // A bridge-origin push is not the agent's reason for blocking.
+      case "notification:push": if (msg.origin === "bridge") return; raw = msg.message; break;
       case "agent:permission-request":
         raw = [msg.title, msg.reason, msg.detail].filter((s) => s).join(": ");
         break;
