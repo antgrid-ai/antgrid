@@ -1,5 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/lead/lead_approval_card.dart';
@@ -18,6 +19,7 @@ Future<void> _pump(
   Map<String, Object?>? approval,
   bool first = false,
   bool phone = false,
+  bool inPanel = false,
   List<Map<String, Object?>>? sent,
 }) async {
   useInMemoryPrefs();
@@ -28,7 +30,7 @@ Future<void> _pump(
   addTearDown(tester.view.reset);
   final state = leadStateFixture();
   final a = LeadApprovalModel.fromJson(
-    Map<String, dynamic>.from(approval ?? leadApprovalJson(kind: 'lead_request')),
+    Map<String, dynamic>.from(approval ?? leadApprovalJson()),
   )!;
   final task = state.tasks.firstWhere((t) => t.id == a.taskId);
   await tester.pumpWidget(
@@ -50,6 +52,7 @@ Future<void> _pump(
                     approval: a,
                     task: task,
                     showFirstApprovalLine: first,
+                    inPanel: inPanel,
                   ),
                 );
               },
@@ -63,54 +66,37 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets('a worker request with no goal is never headed Merge in the panel', (
+    tester,
+  ) async {
+    await _pump(tester, approval: leadApprovalJson(goalId: null), inPanel: true);
+    expect(find.textContaining('Merge'), findsNothing);
+  });
+
   testWidgets('Deny is left of Approve and both share a row', (tester) async {
     await _pump(tester);
     final deny = tester.getRect(find.text('Deny'));
-    final approve = tester.getRect(find.text('Approve'));
+    final approve = tester.getRect(find.text('Approve once'));
     expect(deny.right, lessThan(approve.left));
     expect((deny.center.dy - approve.center.dy).abs(), lessThan(4));
   });
 
-  testWidgets('Approve menu offers once and for this task on an exact Lead request',
-      (tester) async {
+  testWidgets('Approve once sends the one-time decision', (tester) async {
     final sent = <Map<String, Object?>>[];
-    await _pump(
-      tester,
-      sent: sent,
-      approval: leadApprovalJson(kind: 'lead_request'),
-    );
-    await tester.tap(find.text('Approve'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Approve once'), findsOneWidget);
-    expect(find.text('Approve for this task'), findsOneWidget);
-    await tester.tap(find.text('Approve for this task'));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(sent.single['decision'], 'approve_task');
-  });
-
-  testWidgets('a worker prompt shows a single Approve once', (tester) async {
-    await _pump(tester, approval: leadApprovalJson(kind: 'worker_prompt'));
+    await _pump(tester, sent: sent);
     expect(find.text('Approve once'), findsOneWidget);
     expect(find.text('Approve for this task'), findsNothing);
-    expect(find.text('Approve'), findsNothing);
+    await tester.tap(find.text('Approve once'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(sent.single['decision'], 'approve_once');
   });
 
-  testWidgets('hard command shows a single Approve once', (tester) async {
+  testWidgets('a hard line shows a single Approve once', (tester) async {
     await _pump(
       tester,
-      approval: leadApprovalJson(kind: 'lead_request', hard: true),
+      approval: leadApprovalJson(kind: 'hard_line', hard: true),
     );
     expect(find.text('Approve once'), findsOneWidget);
-    expect(find.text('Approve'), findsNothing);
-  });
-
-  testWidgets('inexact command shows a single Approve once', (tester) async {
-    await _pump(
-      tester,
-      approval: leadApprovalJson(kind: 'lead_request', commandExact: false),
-    );
-    expect(find.text('Approve once'), findsOneWidget);
-    expect(find.text('Approve'), findsNothing);
   });
 
   testWidgets('first-approval line sits between question and command',
@@ -118,7 +104,7 @@ void main() {
     await _pump(tester, first: true);
     final q = tester.getTopLeft(find.text('Run a database migration?')).dy;
     final l = tester
-        .getTopLeft(find.text("It wants to run a command you haven't allowed."))
+        .getTopLeft(find.text(kLeadFirstApprovalLine))
         .dy;
     final c = tester
         .getTopLeft(find.text('bun run --filter antgrid-relay migrate'))
@@ -163,7 +149,7 @@ void main() {
 
   testWidgets('phone buttons are at least 44 tall', (tester) async {
     await _pump(tester, phone: true);
-    for (final label in ['Deny', 'Approve']) {
+    for (final label in ['Deny', 'Approve once']) {
       final box = find.ancestor(
         of: find.text(label),
         matching: find.byWidgetPredicate(

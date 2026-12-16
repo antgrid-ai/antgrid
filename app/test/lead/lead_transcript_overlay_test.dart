@@ -89,7 +89,6 @@ LeadStateModel _full(
   List<Map<String, Object?>> items = const [],
   List<Map<String, Object?>> plans = const [],
   List<Map<String, Object?>> changeSets = const [],
-  List<Map<String, Object?>> landings = const [],
   String? nextReadyId,
 }) => LeadStateModel.fromJson({
   'projectId': 'p',
@@ -118,7 +117,6 @@ LeadStateModel _full(
     'droppedCount': 0,
     'nextReadyId': ?nextReadyId,
   },
-  'landings': landings,
 })!;
 
 Map<String, Object?> _decision(String id, int minute) => {
@@ -143,17 +141,6 @@ Map<String, Object?> _plan(String id, {String? askedBy, int minute = 5}) => {
   'questionIds': const <String>[],
   'askedBy': ?askedBy,
   'answered': 0,
-};
-
-Map<String, Object?> _landing(String id, {int? readyAt, String state = 'ready'}) => {
-  'id': id,
-  'branch': 'antgrid/land',
-  'from': 'main',
-  'state': state,
-  'readyAt': ?readyAt,
-  'remote': null,
-  'taskIds': const <String>[],
-  'landedCount': 1,
 };
 
 Map<String, Object?> _task(

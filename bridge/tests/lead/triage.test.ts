@@ -96,7 +96,7 @@ describe("triage_message", () => {
     rig = makeRig();
     const { id, taskId, workerId } = await working(rig);
     await ctxOf().mutate((d) => {
-      d.tasks.find((t: any) => t.id === taskId).hold = { kind: "runaway", since: 1 };
+      d.tasks.find((t: any) => t.id === taskId).hold = { kind: "lead_stopped", since: 1 };
     });
     const m = await say("keep the login page fast");
     const r = await rig.call(id, "triage_message", { userMessageId: m, outcome: "follow_up", taskIds: [taskId], forward: true });
@@ -126,17 +126,16 @@ describe("triage_message", () => {
     expect(code(await rig.call(id, "triage_message", { userMessageId: "nope", outcome: "discussion" }))).toBe("UNKNOWN_MESSAGE");
   });
 
-  test("an over-long message shows its refusal per worker and never fails the call", async () => {
+  test("a long message is forwarded as written, with no shape check", async () => {
     rig = makeRig();
     const { id, taskId } = await working(rig);
     const m = await say(`keep it fast ${"x".repeat(5000)}`);
     const r = await rig.call(id, "triage_message", { userMessageId: m, outcome: "follow_up", taskIds: [taskId], forward: true });
     expect(r.ok).toBe(true);
     if (r.ok) {
-      const f = (r.result as { forwarded: { taskId: string; status: string; code?: string }[] }).forwarded;
-      expect(f).toEqual([expect.objectContaining({ taskId, status: "refused", code: "REPLY_SHAPE" })]);
+      const f = (r.result as { forwarded: { taskId: string; status: string }[] }).forwarded;
+      expect(f).toEqual([expect.objectContaining({ taskId, status: "queued" })]);
     }
-    expect(msg(m).triage?.forwardedAt).toBeUndefined();
   });
 });
 
@@ -246,7 +245,7 @@ describe("whose words an agent is told it reads", () => {
     const first = rig.svc.state().tasks[0]!.goals[0]!;
     const fix = await say("fix the signup bug instead");
     expect((await rig.call(id, "replace_goal", {
-      goalId: first.id, title: "Signup", quote: "fix the signup bug", userMessageId: fix, proof: { kind: "report" },
+      goalId: first.id, title: "Signup", quote: "fix the signup bug", userMessageId: fix, proof: { kind: "report" }, expects: "the signup fix",
     })).ok).toBe(true);
     const relay = () => rig.injected.find((l) => l.sessionId === workerId && l.text.includes("The user changed a goal"));
     await until(() => relay() !== undefined, "the relay");

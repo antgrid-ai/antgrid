@@ -103,7 +103,7 @@ void main() {
     expect(_ok(tester, 'OK, start First item').onPressed, isNotNull);
   });
 
-  testWidgets('shows the intro, order notes, why, commands and where it lands', (
+  testWidgets('shows the intro, order notes, why and where it lands', (
     tester,
   ) async {
     final rig = await _pump(tester);
@@ -113,11 +113,10 @@ void main() {
     expect(find.text('You asked for it first'), findsOneWidget);
     expect(find.textContaining('after the first'), findsOneWidget);
     expect(find.text('Goal: “then the second”'), findsOneWidget);
-    expect(find.textContaining('May run bun test', findRichText: true), findsOneWidget);
     expect(find.textContaining('Lands on development', findRichText: true), findsOneWidget);
     expect(
       find.textContaining(
-        'Items #2 land on a new branch, feat/second, made from development',
+        'Item #2 is worked on a new branch, feat/second, made from development',
         findRichText: true,
       ),
       findsOneWidget,
@@ -127,29 +126,6 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('To change something, reply in the chat.'), findsOneWidget);
-  });
-
-  testWidgets('a long command is shown in full, wrapped', (tester) async {
-    final command = 'bun test ${'src/long/path.test.ts ' * 30}'.trim();
-    expect(command.length, greaterThan(500));
-    final items = [
-      ...(leadPlanJson()['items']! as List).cast<Map<String, Object?>>(),
-    ];
-    items[0] = {...items[0], 'commands': [command]};
-    final rig = await _pump(tester);
-    await _load(tester, rig, _plan(patch: {'items': items}));
-
-    final shown = find.textContaining(command, findRichText: true);
-    expect(shown, findsOneWidget);
-    expect(tester.getSize(shown).height, greaterThan(60));
-    final rich = tester.widget<RichText>(shown);
-    expect(rich.maxLines, isNull);
-    expect(rich.overflow, TextOverflow.clip);
-    expect(
-      tester.getSize(shown).width,
-      lessThanOrEqualTo(700),
-      reason: 'wrapped inside the card',
-    );
   });
 
   testWidgets('left-out rows and the decisions an item carries', (tester) async {

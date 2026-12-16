@@ -18,8 +18,8 @@ const String _chatSourceLabel = 'Chat';
 
 /// A backlog the lead proposes, in full, with the one OK that confirms it.
 ///
-/// The header in the state frame carries only titles; the goals and commands
-/// the OK covers are read with `get_plan`, so the button stays off until the
+/// The header in the state frame carries only titles; the goals the OK
+/// covers are read with `get_plan`, so the button stays off until the
 /// owner can see everything it approves.
 class LeadPlanCard extends ConsumerStatefulWidget {
   const LeadPlanCard({super.key, required this.plan, required this.state});
@@ -355,21 +355,6 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
                 Text(item.why!, style: body),
               for (final g in item.goals)
                 Text(leadPlanGoal(g.quote), style: body),
-              for (final cmd in item.commands)
-                Text.rich(
-                  TextSpan(
-                    style: body,
-                    children: [
-                      const TextSpan(text: kLeadMayRun),
-                      TextSpan(
-                        text: cmd,
-                        style: t.typography.code.copyWith(
-                          color: c.textPrimary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               if (item.landsOn != null && !item.landsOn!.isNewBranch)
                 Text.rich(
                   TextSpan(
@@ -405,29 +390,22 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
     return out;
   }
 
-  /// One note per new branch, naming the items that share it.
+  /// One note per item worked on a new branch.
   Iterable<Widget> _newBranchNotes(CarbonThemeData t, LeadPlanModel model) {
-    final byBranch = <String, ({String from, List<int> items})>{};
-    for (var i = 0; i < model.items.length; i++) {
-      final lands = model.items[i].landsOn;
-      if (lands == null || !lands.isNewBranch) continue;
-      final entry = byBranch.putIfAbsent(
-        lands.branch,
-        () => (from: lands.from ?? '', items: <int>[]),
-      );
-      entry.items.add(i + 1);
-    }
     return [
-      for (final e in byBranch.entries)
-        Padding(
-          padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
-          child: Text.rich(
-            TextSpan(
-              style: t.typography.body.copyWith(color: t.colors.textSecondary),
-              children: _noteSpans(t, e.key, e.value.from, e.value.items),
+      for (var i = 0; i < model.items.length; i++)
+        if (model.items[i].landsOn case final lands? when lands.isNewBranch)
+          Padding(
+            padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
+            child: Text.rich(
+              TextSpan(
+                style: t.typography.body.copyWith(
+                  color: t.colors.textSecondary,
+                ),
+                children: _noteSpans(t, lands.branch, lands.from ?? '', i + 1),
+              ),
             ),
           ),
-        ),
     ];
   }
 
@@ -436,10 +414,9 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
     CarbonThemeData t,
     String name,
     String from,
-    List<int> items,
+    int item,
   ) {
-    final list = items.map((n) => '#$n').join(', ');
-    final note = leadPlanNewBranchNote(list, name, from);
+    final note = leadPlanNewBranchNote(item, name, from);
     final mono = t.typography.code.copyWith(color: t.colors.textPrimary);
     final spans = <InlineSpan>[];
     var rest = note;

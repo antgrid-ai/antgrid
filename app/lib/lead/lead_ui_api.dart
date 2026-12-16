@@ -4,8 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
 import '../design/app_toast.dart';
-import '../models/file_tree_models.dart' show GitPaneState;
-import '../models/git_sync_state.dart' show GitSyncOp, GitSyncState;
 import '../models/lead_state.dart';
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/session_target.dart';
@@ -17,7 +15,6 @@ import '../providers/agent_transport.dart';
 import '../providers/lead.dart';
 import '../providers/open_target_session.dart';
 import '../providers/providers.dart';
-import '../providers/seeded_stream.dart';
 import '../providers/sessions.dart';
 import '../providers/ui_attention_providers.dart';
 import '../providers/value_controller.dart';
@@ -199,8 +196,7 @@ final leadChatModeProvider = Provider.family<LeadChatMode, String>((
 
 enum LeadApprovalDecision {
   deny('deny'),
-  approveOnce('approve_once'),
-  approveTask('approve_task');
+  approveOnce('approve_once');
 
   const LeadApprovalDecision(this.wire);
   final String wire;
@@ -284,7 +280,6 @@ class LeadActions {
     String? title,
     List<({String goalId, String title})>? goalEdits,
     List<String>? removeGoalIds,
-    List<String>? removeAllowedCommands,
     String? base,
   }) => send({
     'kind': LeadActionKind.editDraft,
@@ -295,7 +290,6 @@ class LeadActions {
         for (final e in goalEdits) {'goalId': e.goalId, 'title': e.title},
       ],
     'removeGoalIds': ?removeGoalIds,
-    'removeAllowedCommands': ?removeAllowedCommands,
     'base': ?base,
   });
 
@@ -391,17 +385,11 @@ class LeadActions {
     'answers': _answersWire(answers),
   });
 
-  /// [choice] is the wire choice for the item's kind; a `send_hint` carries its
-  /// words as the top-level `text`.
-  Future<LeadOutcome> answerNeedsYou(
-    String needsYouId,
-    String choice, {
-    String? hintText,
-  }) => send({
+  /// [choice] is the wire choice for the item's kind.
+  Future<LeadOutcome> answerNeedsYou(String needsYouId, String choice) => send({
     'kind': LeadActionKind.answerNeedsYou,
     'needsYouId': needsYouId,
     'choice': choice,
-    'text': ?hintText,
   });
 
   Future<LeadOutcome> dropGoal(String goalId) =>
@@ -508,12 +496,6 @@ class LeadActions {
 
   Future<LeadOutcome> setWorkerMode(LeadWorkerMode mode) =>
       send({'kind': LeadActionKind.setWorkerMode, 'mode': mode.wire});
-
-  Future<LeadOutcome> mergeDoneTask(String taskId) =>
-      send({'kind': LeadActionKind.mergeDoneTask, 'taskId': taskId});
-
-  Future<LeadOutcome> createPr(String landingId) =>
-      send({'kind': LeadActionKind.createPr, 'landingId': landingId});
 }
 
 List<Map<String, Object?>> _answersWire(
@@ -527,46 +509,6 @@ List<Map<String, Object?>> _answersWire(
 ];
 
 // ---- Reads -----------------------------------------------------------------
-
-/// The slice of the main checkout's git state the Done card reads.
-typedef LeadBaseGit = ({
-  GitSyncState sync,
-  GitSyncOp? syncing,
-  bool committing,
-});
-
-/// Reads the MAIN checkout's FileService, because that is where a merge made
-/// in the project folder lands.
-final focusedProjectGitProvider = StreamProvider.autoDispose<LeadBaseGit?>((
-  ref,
-) {
-  final fs = focusedSessionOrNull(ref)?.fileService;
-  if (fs == null) return Stream.value(null);
-  return seededStream(() => fs.currentState, fs.stateStream)
-      .map<LeadBaseGit?>((s) {
-        final GitPaneState git = s.git;
-        return (sync: git.sync, syncing: git.syncing, committing: git.committing);
-      })
-      .distinct();
-});
-
-final focusedProjectPushProvider = Provider<VoidCallback?>(
-  (ref) => focusedSessionOrNull(ref)?.fileService.push,
-);
-
-/// `get_evidence`: the full row including its output tail. Never toasts; a
-/// failure yields null.
-final leadEvidenceProvider = FutureProvider.autoDispose
-    .family<LeadEvidenceModel?, String>((ref, evidenceId) async {
-      final request = ref.watch(leadRequestFnProvider);
-      if (request == null) return null;
-      final outcome = await _quietly(
-        request,
-        {'kind': LeadActionKind.getEvidence, 'evidenceId': evidenceId},
-      );
-      if (outcome is! LeadOk) return null;
-      return LeadEvidenceModel.fromJson(Map<String, dynamic>.from(outcome.result));
-    });
 
 class LeadClosePreviewView {
   const LeadClosePreviewView({required this.removable, required this.kept});

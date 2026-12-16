@@ -16,7 +16,6 @@ function setup(over: Partial<OutboundPipelineDeps> = {}) {
   const released: SnapshotOutcome[][] = [];
   const outcomes: SnapshotOutcome[] = [{ status: "nothing", action: "reset_hard", trigger: "t", detail: "d" }];
   const deps: OutboundPipelineDeps = {
-    checkRunaway: () => { order.push("runaway"); return null; },
     prepareSnapshots: async (...a) => { order.push("prepare"); prepared.push(a); return outcomes; },
     releaseOutcomes: (o) => { order.push("release"); released.push(o); },
     stillCurrent: () => { order.push("stillCurrent"); return true; },
@@ -30,7 +29,7 @@ const line = (probe: string, over: Partial<OutboundLine> = {}): OutboundLine => 
 });
 
 describe("runOutboundPipeline", () => {
-  it("a HARD hit stops before partition, runaway and snapshot", async () => {
+  it("a HARD hit stops before partition and snapshot", async () => {
     const t = setup();
     const v = await runOutboundPipeline(t.deps, line(HARD));
     expect(v.kind).toBe("hard");
@@ -42,13 +41,6 @@ describe("runOutboundPipeline", () => {
     const v = await runOutboundPipeline(t.deps, line(HARD_ALONE, { hardApproved: true }));
     expect(v.kind).toBe("pass");
     expect(t.order).not.toContain("prepare");
-  });
-
-  it("a runaway refusal happens before any snapshot", async () => {
-    const t = setup({ checkRunaway: () => "cap" });
-    const v = await runOutboundPipeline(t.deps, line(SOFT));
-    expect(v).toEqual({ kind: "runaway", reason: "cap" });
-    expect(t.order).toEqual([]);
   });
 
   it("soft warnings snapshot the written text against the session checkout", async () => {
@@ -102,9 +94,9 @@ describe("runOutboundPipeline", () => {
     expect(seen.kind === "pass" && seen.warn.length).toBe(1);
   });
 
-  it("order: floor, runaway, snapshot, presence", async () => {
+  it("order: floor, snapshot, presence", async () => {
     const t = setup();
     await runOutboundPipeline(t.deps, line(SOFT));
-    expect(t.order).toEqual(["runaway", "prepare", "stillCurrent"]);
+    expect(t.order).toEqual(["prepare", "stillCurrent"]);
   });
 });

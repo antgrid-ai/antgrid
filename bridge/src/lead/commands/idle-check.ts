@@ -22,8 +22,6 @@ function isCovered(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, queuedFo
   return (
     task.wake !== undefined ||
     task.busy !== undefined ||
-    task.goals.some((g) => g.proofRun !== undefined) ||
-    task.integration?.state === "running" ||
     state.needsYou.some((n) => n.taskId === task.id && n.resolvedAt === undefined) ||
     state.approvals.some((a) => a.taskId === task.id && a.state === "open") ||
     coveredByWorker(ctx, state, task, queuedFor)

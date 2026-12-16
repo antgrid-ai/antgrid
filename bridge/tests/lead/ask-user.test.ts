@@ -62,18 +62,37 @@ describe("ask_user", () => {
     expect(!after.ok && after.error.message).toContain("Take the recommended reading");
   });
 
-  test("one open card per task and three open chat cards", async () => {
+  test("a task may have several open cards, a done task included, but only three open chat cards", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const d = await draftTask(rig, id);
     const m1 = await say("one");
     const m2 = await say("two");
     expect((await rig.call(id, "ask_user", ask([m1], { taskId: d.taskId }))).ok).toBe(true);
-    expect(code(await rig.call(id, "ask_user", ask([m2], { taskId: d.taskId })))).toBe("ALREADY_ASKED");
+    expect((await rig.call(id, "ask_user", ask([m2], { taskId: d.taskId }))).ok).toBe(true);
     for (const t of ["three", "four", "five"]) {
       expect((await rig.call(id, "ask_user", ask([await say(t)]))).ok).toBe(true);
     }
     expect(code(await rig.call(id, "ask_user", ask([await say("six")])))).toBe("ALREADY_ASKED");
+  });
+
+  test("a done task that is not closed can still be asked about, and its answer binds", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const d = await draftTask(rig, id);
+    await rig.svc.request({ kind: "start_task", taskId: d.taskId } as never, LOCAL);
+    await (ctxOf().mutate as (fn: (s: any) => void) => Promise<void>)((s) => {
+      const t = s.tasks.find((x: { id: string }) => x.id === d.taskId);
+      t.state = "done";
+      t.finishedAt = Date.now();
+    });
+    const m = await say("how should it end", d.taskId);
+    const r = await rig.call(id, "ask_user", ask([m], { taskId: d.taskId }));
+    expect(r.ok).toBe(true);
+    const row = rows()[0]!;
+    await answerLeadQuestion(ctxOf(), "user", { needsYouId: row.id, answers: [{ questionId: "q1", optionId: "a" }] });
+    const answerId = rig.svc.state().needsYou.find((n) => n.id === row.id)!.ask!.answerMessageIds![0]!;
+    expect(rig.svc.state().userMessages.find((x) => x.id === answerId)).toMatchObject({ via: "lead_answer", taskId: d.taskId });
   });
 });
 
@@ -153,30 +172,6 @@ describe("answering a lead question", () => {
     await expect(go([{ questionId: "q1", optionId: "a", text: "x" }])).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     await expect(go([{ questionId: "q1", optionId: "z" }])).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     await expect(answerLeadQuestion(ctxOf(), "lead", { needsYouId: row.id, answers: [{ questionId: "q1", optionId: "a" }] })).rejects.toMatchObject({ code: "NOT_THE_LEAD" });
-  });
-
-  test("a command only in a picked label authorizes create_task, one only in the question text does not", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    const m = await say("make the build faster");
-    await rig.call(id, "ask_user", {
-      aboutMessageIds: [m],
-      questions: [question({
-        text: "Should I run bun run lint?",
-        options: [{ label: "Yes, run bun test first", recommended: true }, { label: "No" }],
-      })],
-    });
-    const row = rows()[0]!;
-    await answerLeadQuestion(ctxOf(), "user", { needsYouId: row.id, answers: [{ questionId: "q1", optionId: "a" }] });
-    const answerId = rig.svc.state().needsYou.find((n) => n.id === row.id)!.ask!.answerMessageIds![0]!;
-    const base = {
-      title: "Faster build", short: "Build", areas: ["build"], userMessageIds: [m, answerId],
-      goals: [{ title: "Speed", quote: "make the build faster", userMessageId: m, proof: { kind: "report" } }],
-    };
-    const fromQuestion = await rig.call(id, "create_task", { ...base, allowedCommands: [{ command: "bun run lint", userMessageId: answerId }] });
-    expect(code(fromQuestion)).toBe("QUOTE_NOT_FOUND");
-    const fromLabel = await rig.call(id, "create_task", { ...base, allowedCommands: [{ command: "bun test", userMessageId: answerId }] });
-    expect(fromLabel.ok).toBe(true);
   });
 });
 

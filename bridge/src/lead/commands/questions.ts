@@ -241,7 +241,6 @@ export function onWorkerQuestion(ctx: LeadCtx, sessionId: string, info: WorkerQu
                 : undefined;
       const row = raiseNeedsYou(d, at, {
         taskId: t.id,
-        ...(w.goalIds[0] ? { goalId: w.goalIds[0] } : {}),
         kind: "worker_question",
         workerId: sessionId,
         question,
@@ -510,7 +509,7 @@ export async function answerAgentQuestionTool(
     }
     gateLeadAnswer(ctx, row, agentText);
   } catch (err) {
-    if (err instanceof LeadRefusal && (err.code === "ANSWER_NEEDS_USER" || err.code === "RUNAWAY")) {
+    if (err instanceof LeadRefusal && err.code === "ANSWER_NEEDS_USER") {
       await handOver(ctx, row.id, "flagged");
     }
     throw err;
@@ -544,7 +543,6 @@ export async function answerAgentQuestionTool(
   if (!done) throw new LeadRefusal("WORKER_GONE", "The agent no longer waits for this answer.");
 
   ctx.deps.answerQuestion(workerId, q.questionId, value);
-  if (row.taskId) ctx.runaway.recordAutoReply(row.taskId, workerId, agentText);
   return { answered: true };
 }
 

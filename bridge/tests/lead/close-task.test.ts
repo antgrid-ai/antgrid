@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { LOCAL, commitIn, fakeProofRun, git, makeRig, openLeadRow, proofSeams, provenTask, until, type Rig } from "./support";
+import { LOCAL, git, makeRig, openLeadRow, provenTask, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -10,8 +10,7 @@ test("closing a task that is still running is refused", async () => {
   const said = await rig.svc.request({ kind: "say", text: "fix the login bug" } as never, LOCAL);
   await rig.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [String(said.messageId)],
-    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: String(said.messageId), proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: String(said.messageId), proof: { kind: "report" }, expects: "the commit that fixes it" }],
   });
   const taskId = rig.svc.state().tasks[0]!.id;
   await expect(rig.svc.request({ kind: "close_task", taskId } as never, LOCAL)).rejects.toMatchObject({ code: "TASK_NOT_FINISHED" });
@@ -24,13 +23,11 @@ test("a cancelled task's clean merged copy is removed and an unmerged one is kep
   const msgId = String(said.messageId);
   await rig.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
-    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" }, expects: "the commit that fixes it" }],
   });
   const taskId = rig.svc.state().tasks[0]!.id;
   await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-  const goalId = rig.svc.state().tasks[0]!.goals[0]!.id;
-  await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
   const w = rig.svc.state().workers[0]!;
   // Unmerged commit in the copy.
   const { writeFileSync } = await import("node:fs");
@@ -78,13 +75,11 @@ async function cancelledWithWorker(over: { commit?: boolean } = {}) {
   const msgId = String(said.messageId);
   await rig.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
-    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" }, expects: "the commit that fixes it" }],
   });
   const taskId = rig.svc.state().tasks[0]!.id;
   await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-  const goalId = rig.svc.state().tasks[0]!.goals[0]!.id;
-  await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
   const w = rig.svc.state().workers[0]!;
   if (over.commit) {
     writeFileSync(join(w.profile.checkoutPath, "b.txt"), "b\n");
@@ -99,7 +94,7 @@ const mutateOf = (r: Rig) => (r.svc as unknown as { ctx: { mutate(fn: (d: any) =
 
 test("close_task is TASK_BUSY under another claim", async () => {
   const { taskId } = await cancelledWithWorker();
-  await mutateOf(rig)((d) => { d.tasks.find((t: any) => t.id === taskId).busy = { op: "integrate", attemptId: "x", since: 1 }; });
+  await mutateOf(rig)((d) => { d.tasks.find((t: any) => t.id === taskId).busy = { op: "close_task", attemptId: "x", since: 1 }; });
   await expect(rig.svc.request({ kind: "close_task", taskId } as never, LOCAL)).rejects.toMatchObject({ code: "TASK_BUSY" });
   expect(rig.removed).toHaveLength(0);
 });
@@ -171,7 +166,7 @@ test("the interval check closes a due task and skips a busy one", async () => {
   });
   try {
     await again.start();
-    await mutateOf({ svc: again } as never)((d) => { d.tasks.find((t: any) => t.id === taskId).busy = { op: "integrate", attemptId: "x", since: 1 }; });
+    await mutateOf({ svc: again } as never)((d) => { d.tasks.find((t: any) => t.id === taskId).busy = { op: "close_task", attemptId: "x", since: 1 }; });
     clock.t += DONE_AUTO_CLOSE_MS + 1;
     await new Promise((r) => setTimeout(r, 80));
     expect(again.state().tasks.find((t) => t.id === taskId)!.closedAt).toBeUndefined();
@@ -199,19 +194,51 @@ test("dispose clears the auto-close interval", async () => {
   expect((again as unknown as { timer: unknown }).timer).toBeNull();
 });
 
-test("a task closed after a successful integrate removes its merged copy and keeps nothing", async () => {
-  rig = makeRig(proofSeams(fakeProofRun()));
-  const t = await provenTask(rig);
-  commitIn(t.copy, "work.txt");
-  await rig.call(t.id, "run_proof", { goalId: t.goalId });
-  await until(() => t.task().busy === undefined && rig.svc.state().evidence.length === 1, "the proof");
-  expect((await rig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "done" })).ok).toBe(true);
-  expect((await rig.call(t.id, "integrate", { taskId: t.taskId, workerId: t.workerId })).ok).toBe(true);
-  await until(() => t.task().state === "done", "the final check");
-
-  const preview = await rig.svc.closePreview(t.taskId);
-  expect(preview.kept).toEqual([]);
+test("a copy whose tip is already in the base is removed with its branch", async () => {
+  const removals: { checkoutId: string; deleteBranch?: boolean }[] = [];
+  rig = makeRig({
+    worktrees: {
+      recordFor: async (_p, id) => rig.records.get(id),
+      remove: async (a: { checkoutId: string; deleteBranch?: boolean }) => {
+        removals.push(a);
+        rig.removed.push(a.checkoutId);
+      },
+    },
+  });
+  const t = await provenTask(rig, { merge: false });
+  await rig.svc.request({ kind: "cancel_task", taskId: t.taskId, confirmed: true } as never, LOCAL);
   await rig.svc.request({ kind: "close_task", taskId: t.taskId } as never, LOCAL);
-  expect(rig.removed).toHaveLength(1);
-  expect(rig.svc.state().tasks.find((x) => x.id === t.taskId)?.closedAt).toBeDefined();
+  expect(removals).toHaveLength(1);
+  expect(removals[0]!.deleteBranch).toBe(true);
+});
+
+test("a branch the user named is never deleted with its copy", async () => {
+  const removals: { checkoutId: string; deleteBranch?: boolean }[] = [];
+  rig = makeRig({
+    worktrees: {
+      recordFor: async (_p, id) => rig.records.get(id),
+      remove: async (a: { checkoutId: string; deleteBranch?: boolean }) => {
+        removals.push(a);
+        rig.removed.push(a.checkoutId);
+      },
+    },
+  });
+  const id = await openLeadRow(rig);
+  const said = await rig.svc.request({ kind: "say", text: "fix the login bug on a branch called fix/login" } as never, LOCAL);
+  const msgId = String(said.messageId);
+  const made = await rig.call(id, "create_task", {
+    title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
+    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" }, expects: "the commit" }],
+    newBranch: { name: "fix/login", userMessageId: msgId },
+  });
+  expect(made.ok).toBe(true);
+  const taskId = rig.svc.state().tasks[0]!.id;
+  await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+  await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  expect(rig.svc.state().workers[0]!.branch).toBe("fix/login");
+  await rig.svc.request({ kind: "cancel_task", taskId, confirmed: true } as never, LOCAL);
+  await rig.svc.request({ kind: "close_task", taskId } as never, LOCAL);
+  expect(removals).toHaveLength(1);
+  expect(removals[0]!.deleteBranch).toBe(false);
+  expect(git(rig.repo, "branch", "--list", "fix/login")).toContain("fix/login");
 });

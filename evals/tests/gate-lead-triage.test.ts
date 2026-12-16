@@ -24,21 +24,19 @@ const taskFor = (title: string, quote: string, extra: Record<string, unknown> = 
     short: title,
     areas: [title.toLowerCase()],
     userMessageIds: ["${mid}"],
-    goals: [{ title: `${title} done`, quote, userMessageId: "${mid}", proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: `${title} done`, quote, userMessageId: "${mid}", expects: "The report says it is done.", proof: { kind: "report" } }],
     ...extra,
   },
 });
 
 const startWorker = {
-  on: "started\\. Its goals",
+  on: "Task \"[^\"]*\" started",
   calls: [
     { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id" } },
     {
       tool: "start_worker",
       args: {
         taskId: "${taskId}",
-        goalIds: ["${goalId}"],
         tool: "claude-code",
         name: "hello-worker",
         instruction: "run the checks and write the note",
@@ -226,7 +224,7 @@ describe("lead: triage", () => {
               title: "Goodbye note added",
               quote: "write a goodbye note",
               userMessageId: "${mid2}",
-              proof: { kind: "report" },
+              expects: "The report says it is done.", proof: { kind: "report" },
             },
           },
         ],

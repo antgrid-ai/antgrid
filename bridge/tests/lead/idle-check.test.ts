@@ -39,7 +39,7 @@ describe("the idle check", () => {
 
   test("stays quiet while the task is held or has an open approval or question", async () => {
     await idleRig();
-    await ctxOf(rig).mutate((d) => { d.tasks[0].hold = { kind: "stuck", since: 1 }; });
+    await ctxOf(rig).mutate((d) => { d.tasks[0].hold = { kind: "lead_stopped", since: 1 }; });
     runIdleCheck(ctxOf(rig));
     await new Promise((r) => setTimeout(r, 30));
     expect(told(rig)).toBe(0);

@@ -14,7 +14,6 @@ const kLeadRowDecision = 'lead.decision';
 const kLeadRowAnswerTo = 'lead.answer_to';
 const kLeadRowPlan = 'lead.plan';
 const kLeadRowBacklogChanges = 'lead.backlog_changes';
-const kLeadRowHandOff = 'lead.hand_off';
 const kLeadRowCancelConfirm = 'lead.cancel_confirm';
 const kLeadRowStoreUnreadable = 'lead.store_unreadable';
 
@@ -346,17 +345,6 @@ class LeadRowMerger {
           changeSet: changeSet,
           state: state,
         ), key: changeSet.id),
-      ));
-    }
-    for (final landing in state.landings) {
-      final readyAt = landing.readyAt;
-      if (readyAt == null || landing.state == LeadLandingState.open) continue;
-      timed.add((
-        at: readyAt,
-        row: TranscriptRow.extension(kLeadRowHandOff, (
-          landing: landing,
-          state: state,
-        ), key: landing.id),
       ));
     }
     for (final n in state.needsYou) {

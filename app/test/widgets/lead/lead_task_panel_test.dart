@@ -45,7 +45,7 @@ Future<void> _pump(
     decisions: decisions,
     workers: workers ??
         [
-          leadWorkerJson(goalIds: const ['t1-g2']),
+          leadWorkerJson(),
         ],
   );
   final overrides = <Override>[
@@ -65,8 +65,8 @@ Future<void> _pump(
       ),
   ];
   if (detailError) {
-    // The error override replaces the helper's detail override (its fifth).
-    overrides.removeAt(4);
+    // The error override replaces the helper's detail override (its third).
+    overrides.removeAt(2);
   }
   await tester.pumpWidget(
     ProviderScope(
@@ -209,7 +209,7 @@ void main() {
       tester,
       stepIn: false,
       sent: sent,
-      workers: [leadWorkerJson(goalIds: const ['t1-g2'], inControl: true)],
+      workers: [leadWorkerJson(inControl: true)],
     );
     expect(find.text('You\'re in control'), findsOneWidget);
     final link = find.widgetWithText(CarbonLink, 'Return to lead');
@@ -226,7 +226,7 @@ void main() {
     await _pump(
       tester,
       phone: true,
-      workers: [leadWorkerJson(goalIds: const ['t1-g2'], inControl: true)],
+      workers: [leadWorkerJson(inControl: true)],
     );
     final link = find.widgetWithText(CarbonLink, 'Return to lead');
     expect(link, findsOneWidget);
@@ -266,24 +266,26 @@ void main() {
     );
   }
 
-  testWidgets('the final check names the base the task merged into', (
+  testWidgets('a finished task names its branch and links its pull request', (
     tester,
   ) async {
     await _pump(
       tester,
       tasks: [
         for (final t in leadStoryTasks())
-          t['id'] == 't1' ? {...t, 'state': 'done'} : t,
+          t['id'] == 't1'
+              ? {
+                  ...t,
+                  'state': 'done',
+                  'newBranch': 'feat/rate',
+                  'pr': {'url': 'https://github.com/o/r/pull/7', 'at': 1},
+                }
+              : t,
       ],
-      detailPatch: {
-        'state': 'done',
-        'integration': {'state': 'merged', 'base': 'release'},
-      },
+      detailPatch: {'state': 'done'},
     );
-    expect(
-      find.textContaining('Tests pass on release after the merge'),
-      findsOneWidget,
-    );
+    expect(find.text('The work is on feat/rate'), findsOneWidget);
+    expect(find.text('Open pull request'), findsOneWidget);
   });
 
   testWidgets('no Step in without a handler', (tester) async {
@@ -401,8 +403,8 @@ void main() {
         },
       }),
       workers: [
-        leadWorkerJson(goalIds: const ['t1-g2']),
-        leadWorkerJson(sessionId: 'w2', goalIds: const ['t1-g4']),
+        leadWorkerJson(),
+        leadWorkerJson(sessionId: 'w2'),
       ],
     );
     expect(find.text(heldLine), findsOneWidget);
@@ -429,7 +431,7 @@ void main() {
           },
       }),
       workers: [
-        leadWorkerJson(goalIds: const ['t1-g2'], inControl: true),
+        leadWorkerJson(inControl: true),
       ],
     );
     expect(find.text(heldLine), findsNothing);
@@ -566,18 +568,6 @@ void main() {
       }),
     );
     expect(find.text('Assumed: startup time'), findsOneWidget);
-  });
-
-  testWidgets('a research task says it was started by the lead', (
-    tester,
-  ) async {
-    await _pump(tester, tasks: t1With({'research': true}));
-    expect(find.text('Research \u00b7 started by the lead'), findsOneWidget);
-  });
-
-  testWidgets('a task that is not research has no such label', (tester) async {
-    await _pump(tester);
-    expect(find.textContaining('started by the lead'), findsNothing);
   });
 
   for (final phone in [false, true]) {

@@ -64,7 +64,6 @@ abstract final class LeadActionKind {
   static const returnToLead = 'return_to_lead';
   static const view = 'view';
   static const getTask = 'get_task';
-  static const getEvidence = 'get_evidence';
   static const undoSafeguard = 'undo_safeguard';
   static const resetStore = 'reset_store';
   static const undoDecision = 'undo_decision';
@@ -81,9 +80,7 @@ abstract final class LeadActionKind {
   static const suggestionDismiss = 'suggestion_dismiss';
   static const setKeepGoing = 'set_keep_going';
   static const nextUpNotNow = 'next_up_not_now';
-  static const createPr = 'create_pr';
   static const setWorkerMode = 'set_worker_mode';
-  static const mergeDoneTask = 'merge_done_task';
 
   static const all = <String>{
     open,
@@ -116,7 +113,6 @@ abstract final class LeadActionKind {
     returnToLead,
     view,
     getTask,
-    getEvidence,
     undoSafeguard,
     resetStore,
     undoDecision,
@@ -133,9 +129,7 @@ abstract final class LeadActionKind {
     suggestionDismiss,
     setKeepGoing,
     nextUpNotNow,
-    createPr,
     setWorkerMode,
-    mergeDoneTask,
   };
 }
 

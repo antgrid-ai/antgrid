@@ -4,11 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createKeyedLock } from "../../src/keyed-lock";
 import {
-  LEAD_MAX_LANDINGS,
   LeadRefusal,
   MAX_APPROVALS_KEPT,
   MAX_DECISIONS_STORED,
-  MAX_EVIDENCE_KEPT,
   MAX_FINISHED_TASKS_KEPT,
   MAX_HISTORY_PER_TASK,
   MAX_NEEDS_YOU_KEPT,
@@ -19,8 +17,6 @@ import {
   type BacklogPlan,
   type LeadApproval,
   type LeadDecision,
-  type LeadEvidence,
-  type LeadLanding,
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
@@ -72,9 +68,7 @@ function task(over: Partial<LeadTask> = {}): LeadTask {
     createdAt: 1,
     firstMessageId: "m1",
     goals: [],
-    allowedCommands: [],
-    approvedCommands: [],
-    stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
+    stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
     history: [],
     safeguards: [],
     ...over,
@@ -87,20 +81,13 @@ function userMsg(over: Partial<UserMessage> = {}): UserMessage {
 
 function approval(state: LeadApproval["state"]): LeadApproval {
   return {
-    id: uid(), taskId: "t", kind: "worker_prompt", command: "bun test", commandExact: true,
+    id: uid(), taskId: "t", kind: "worker_prompt", command: "bun test",
     hard: false, createdAt: 1, state,
   };
 }
 
 function needs(resolved: boolean): LeadNeedsYou {
-  return { id: uid(), taskId: null, kind: "stuck", since: 1, ...(resolved ? { resolvedAt: 2 } : {}) };
-}
-
-function evidence(): LeadEvidence {
-  return {
-    id: uid(), taskId: "t", kind: "proof", sha: "a".repeat(40), cleanTree: true, command: "bun test",
-    exitCode: 0, outputTail: "", shell: "bash", startedAt: 1, finishedAt: 2,
-  };
+  return { id: uid(), taskId: null, kind: "worker_failed", since: 1, ...(resolved ? { resolvedAt: 2 } : {}) };
 }
 
 test.skipIf(process.platform === "win32")("missing file loads empty and the first save creates it with mode 0600", () => {
@@ -164,11 +151,10 @@ test("1,000 appends of each kind, then a reload, gives ok", () => {
   for (let i = 0; i < 1000; i++) {
     store.mutate((s) => {
       const row = s.tasks[0]!;
-      ring.history(row, { id: uid(), at: i, kind: "course_changed", text: `e${i}` });
+      ring.history(row, { id: uid(), at: i, kind: "stall", text: `e${i}` });
       ring.pastLead(s, `lead-${i}`);
       ring.approval(s, approval(i % 2 ? "open" : "denied"));
       ring.needsYou(s, needs(i % 2 === 0));
-      ring.evidence(s, evidence());
       ring.userMessage(s, userMsg({ text: `m${i}`, taskId: t.id, binding: "explicit" }));
     });
   }
@@ -178,7 +164,6 @@ test("1,000 appends of each kind, then a reload, gives ok", () => {
   expect(s.pastLeadSessionIds.length).toBe(MAX_PAST_LEAD_SESSIONS);
   expect(s.approvals.length).toBeLessThanOrEqual(MAX_APPROVALS_KEPT);
   expect(s.needsYou.length).toBeLessThanOrEqual(MAX_NEEDS_YOU_KEPT);
-  expect(s.evidence.length).toBeLessThanOrEqual(MAX_EVIDENCE_KEPT);
   expect(s.userMessages.length).toBeLessThanOrEqual(MAX_USER_MESSAGES);
   store.dispose();
   seed(last);
@@ -236,7 +221,7 @@ test("a claim write fsyncs", () => {
     writeFileDurable: () => { calls.push("durable"); },
   });
   store.mutate((s) => { s.tasks.push(task()); });
-  store.mutate((s) => { s.tasks[0]!.busy = { op: "integrate", attemptId: "a1", since: 1 }; }, { durable: true });
+  store.mutate((s) => { s.tasks[0]!.busy = { op: "close_task", attemptId: "a1", since: 1 }; }, { durable: true });
   expect(calls).toEqual(["plain", "durable"]);
   store.dispose();
 });
@@ -306,7 +291,7 @@ type Svc = { store: LeadStore; withLock: ReturnType<typeof createKeyedLock> };
 function svc(): Svc {
   return { store: new LeadStore(dir, PID, { writeFile: () => {}, writeFileDurable: () => {} }), withLock: createKeyedLock() };
 }
-async function claim(s: Svc, taskId: string, op: "integrate" | "start_worker", attemptId: string): Promise<void> {
+async function claim(s: Svc, taskId: string, op: "close_task" | "start_worker", attemptId: string): Promise<void> {
   await s.withLock(PID, async () => {
     s.store.mutate((d) => {
       const t = d.tasks.find((x) => x.id === taskId)!;
@@ -320,29 +305,29 @@ test("a conflicting action on a busy task gets TASK_BUSY", async () => {
   const s = svc();
   const t = task();
   s.store.mutate((d) => { d.tasks.push(t); });
-  await claim(s, t.id, "integrate", "a1");
+  await claim(s, t.id, "close_task", "a1");
   let code: string | undefined;
   try { await claim(s, t.id, "start_worker", "a2"); } catch (e) { code = (e as LeadRefusal).code; }
   expect(code).toBe("TASK_BUSY");
   expect(s.store.state().tasks[0]!.busy?.attemptId).toBe("a1");
 });
 
-test("the commit step re-reads the task: a task cancelled during work is not marked merged", async () => {
+test("the commit step re-reads the task: a task cancelled during work is not closed", async () => {
   const s = svc();
   const t = task();
   s.store.mutate((d) => { d.tasks.push(t); });
-  await claim(s, t.id, "integrate", "a1");
+  await claim(s, t.id, "close_task", "a1");
   await s.withLock(PID, async () => { s.store.mutate((d) => { d.tasks[0]!.state = "cancelled"; delete d.tasks[0]!.busy; }); });
   const committed = await s.withLock(PID, async () =>
     s.store.mutate((d) => {
       const row = d.tasks.find((x) => x.id === t.id)!;
       if (row.busy?.attemptId !== "a1" || row.state === "cancelled") return false;
-      row.integration = { base: "main", state: "merged" };
+      row.closedAt = 9;
       return true;
     }),
   );
   expect(committed).toBe(false);
-  expect(s.store.state().tasks[0]!.integration).toBeUndefined();
+  expect(s.store.state().tasks[0]!.closedAt).toBeUndefined();
 });
 
 test("the lock is not held across git", async () => {
@@ -352,7 +337,7 @@ test("the lock is not held across git", async () => {
   s.store.mutate((d) => { d.tasks.push(a, b); });
   let releaseGit!: () => void;
   const git = new Promise<void>((r) => { releaseGit = r; });
-  await claim(s, a.id, "integrate", "a1");
+  await claim(s, a.id, "close_task", "a1");
   const first = (async () => {
     await git; // work outside the lock
     await s.withLock(PID, async () => s.store.mutate((d) => { delete d.tasks[0]!.busy; }));
@@ -382,9 +367,9 @@ test("ring: a bound message past the budget keeps an authorizing open-task messa
 
 function worker(over: Partial<LeadStoreState["workers"][number]> = {}): LeadStoreState["workers"][number] {
   return {
-    sessionId: uid(), taskId: "t-open", goalIds: [], tool: "claude-code", name: "W", branch: null,
+    sessionId: uid(), taskId: "t-open", tool: "claude-code", name: "W", branch: null,
     checkoutKind: "managed-worktree", startedAt: 1, wantRunning: false,
-    profile: { allowedCommands: [], routineGitBase: "main", checkoutPath: "/w", gitRoots: { common: "/c", worktreeId: "w", branchFamily: "f" } },
+    profile: { checkoutPath: "/w", gitRoots: { common: "/c", worktreeId: "w", branchFamily: "f" } },
     ...over,
   } as LeadStoreState["workers"][number];
 }
@@ -487,15 +472,11 @@ function decision(over: Partial<LeadDecision> = {}): LeadDecision {
   };
 }
 
-function landing(over: Partial<LeadLanding> = {}): LeadLanding {
-  return { id: uid(), branch: "feat/x", from: "main", state: "open", proposedAt: 1, ...over };
-}
-
 function plan(status: BacklogPlan["status"]): BacklogPlan {
   return {
     id: uid(), at: 1, status, source: { kind: "chat", userMessageIds: ["m1"] }, intro: "", items: [{
-      title: "T", short: "T", orderNote: "", after: [], commands: [],
-      goals: [{ title: "G", quote: "q", proof: { kind: "report" } }],
+      title: "T", short: "T", orderNote: "", after: [],
+      goals: [{ title: "G", quote: "q", proof: { kind: "report" }, expects: "the commit" }],
     }], leftOut: [], questionIds: [],
   };
 }
@@ -510,9 +491,9 @@ test("decisions and a worker's sent and seen decision ids persist across a load"
     ring.decision(s, decision({ id: "d1", taskId: "t1" }));
     ring.decision(s, decision({ id: "d2", scope: "project", scopeQuote: "everywhere", scopeBy: "user" }));
     s.workers.push({
-      sessionId: "w1", taskId: "t1", goalIds: [], tool: "codex", name: "w", branch: null, checkoutKind: "project",
+      sessionId: "w1", taskId: "t1", tool: "codex", name: "w", branch: null, checkoutKind: "project",
       startedAt: 1, wantRunning: true, decisionIdsSent: ["d1"], decisionIdsSeen: ["d1", "d2"],
-      profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+      profile: { checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
     });
   });
   store.dispose();
@@ -602,11 +583,11 @@ test("an over-long decisions array on disk is trimmed on load, oldest first", ()
 test("a worker's over-long decision id lists on disk are trimmed on load, not refused", () => {
   const state = emptyLeadState(PID);
   state.workers.push({
-    sessionId: "w1", taskId: "t1", goalIds: [], tool: "codex", name: "w", branch: null, checkoutKind: "project",
+    sessionId: "w1", taskId: "t1", tool: "codex", name: "w", branch: null, checkoutKind: "project",
     startedAt: 1, wantRunning: true,
     decisionIdsSent: Array.from({ length: 30 }, (_, i) => `s${i}`),
     decisionIdsSeen: Array.from({ length: MAX_DECISIONS_STORED + 2 }, (_, i) => `d${i}`),
-    profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+    profile: { checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
   });
   seed(JSON.stringify(state));
   const load = loadLeadStore(dir, PID);
@@ -679,22 +660,4 @@ test("a plan_ok message of an open task is never trimmed and is evicted last", (
   ring.userMessage(s, userMsg({ id: "latest", taskId: "to", binding: "explicit" }));
   expect(s.userMessages.some((m) => m.id === "ok")).toBe(true);
   expect(s.userMessages.length).toBe(MAX_USER_MESSAGES);
-});
-
-test("landings round-trip, and a full ring drops published ones oldest first", () => {
-  const store = new LeadStore(dir, PID);
-  store.mutate((s) => {
-    ring.landing(s, landing({ id: "l1", state: "cutting", remote: null }));
-    ring.landing(s, landing({ id: "l2", state: "publishing", publish: { taskId: "t", messageId: "m", remote: "origin", tipSha: "a".repeat(40), requestedAt: 1 } }));
-  });
-  store.dispose();
-  const load = loadLeadStore(dir, PID);
-  expect(load.kind === "ok" && load.state.landings.map((l) => l.id)).toEqual(["l1", "l2"]);
-
-  const s = emptyLeadState(PID);
-  for (let i = 0; i < LEAD_MAX_LANDINGS; i++) s.landings.push(landing({ id: `l${i}`, state: i === 4 || i === 9 ? "published" : "open" }));
-  ring.landing(s, landing({ id: "fresh" }));
-  expect(s.landings.length).toBe(LEAD_MAX_LANDINGS);
-  expect(s.landings.some((l) => l.id === "l4")).toBe(false);
-  expect(s.landings.some((l) => l.id === "l9")).toBe(true);
 });

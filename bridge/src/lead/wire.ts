@@ -6,7 +6,6 @@ import {
   LEAD_STATE_MAX_BYTES,
   LeadRefusal,
   isReportOnly,
-  isUnmergedDone,
   SHORT_TITLE_MAX,
   TASK_WIRE_TARGET_BYTES,
   USER_MESSAGE_PREVIEW_MAX,
@@ -29,7 +28,6 @@ import {
 type BacklogWire = LeadStateWire["backlog"];
 type ItemWire = BacklogWire["items"][number];
 type DecisionWire = LeadStateWire["decisions"][number];
-type LandingWire = LeadStateWire["landings"][number];
 
 const WIRE_APPROVALS_MAX = 50;
 const WIRE_NEEDS_YOU_MAX = 50;
@@ -41,12 +39,11 @@ const FULL_QUESTIONS = 3;
 const OLD_QUESTION_PROMPT_MAX = 200;
 const WIRE_QUOTE_MAX = 200;
 const SHED_QUOTE_MAX = 80;
+const SHED_EXPECTS_MAX = 40;
 const WIRE_ITEMS_MAX = 100;
 const WIRE_LEFT_OUT_MAX = 20;
 const WIRE_CHANGE_SETS_MAX = 5;
 const WIRE_DROPPED_MAX = 20;
-const WIRE_PUBLISHED_LANDINGS = 5;
-const WIRE_LANDINGS_MAX = 20;
 const WIRE_PLAN_TITLES_MAX = 30;
 
 /** The first words of a message, for the task card's anchor line. The app adds the ellipsis. */
@@ -107,9 +104,8 @@ function startedTaskWire(
     ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
     n: live.filter((g) => g.state === "done").length,
     m: live.length,
-    // A done goal is fresh by construction: freshness loss sets the goal back to open.
     goals: task.goals.map((g) => ({
-      id: g.id, title: g.title, ref: g.ref, state: g.state, proofKind: g.proof.kind, fresh: g.state === "done",
+      id: g.id, title: g.title, ref: g.ref, state: g.state, proofKind: g.proof.kind, expects: g.expects,
       ...(g.replacedBy ? { replacedBy: g.replacedBy } : {}),
       ...(g.replaces ? { replaces: g.replaces } : {}),
       ...(g.assumed ? { assumed: g.assumed } : {}),
@@ -120,19 +116,9 @@ function startedTaskWire(
     ...(task.lastActivityAt !== undefined ? { lastActivityAt: task.lastActivityAt } : {}),
     ...(task.doneSummary !== undefined ? { doneSummary: task.doneSummary } : {}),
     ...(task.doneWithoutProof !== undefined ? { doneWithoutProof: task.doneWithoutProof } : {}),
-    ...(task.integration
-      ? {
-          integration: {
-            state: task.integration.state,
-            ...(task.integration.mergedSha ? { mergedSha: task.integration.mergedSha } : {}),
-            ...(task.integration.base ? { base: task.integration.base } : {}),
-          },
-        }
-      : {}),
-    ...(isUnmergedDone(task, state.landings) ? { unmerged: true as const } : {}),
+    ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
+    ...(task.pr ? { pr: { url: task.pr.url, at: task.pr.at } } : {}),
     afterTaskIds: task.afterTaskIds,
-    ...(task.research ? { research: true as const } : {}),
-    ...(task.base?.landingId ? { landingId: task.base.landingId } : {}),
     ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
     questionWithLead: held
       ? { id: held.id, since: held.since, ...(held.workerId ? { workerId: held.workerId } : {}), ...(held.goalId ? { goalId: held.goalId } : {}) }
@@ -157,6 +143,9 @@ function fitTaskWire(task: LeadTaskWire): LeadTaskWire {
   if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   // The note is the cheapest thing to lose: the due time still shows.
   if (task.wake) task = { ...task, wake: { dueAt: task.wake.dueAt, note: "" } };
+  if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
+  // What a goal expects is the longest text a goal row carries and the card shows it only on demand.
+  task = { ...task, goals: task.goals.map((g) => ({ ...g, expects: clip(g.expects, SHED_EXPECTS_MAX) })) };
   if (byteSize(task) <= TASK_WIRE_TARGET_BYTES) return task;
   const base = task;
   let goals = base.goals.filter((g) => g.state === "open" || g.state === "active");
@@ -220,12 +209,6 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
     }
   }
 
-  while (over(f)) {
-    const idx = f.landings.findIndex((l) => l.state === "published");
-    if (idx < 0) break;
-    f = { ...f, landings: f.landings.filter((_, i) => i !== idx) };
-  }
-
   if (!over(f)) return f;
   let size = byteSize(f);
   const tasks = [...f.tasks];
@@ -282,7 +265,7 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
 }
 
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
-  const { history: _h, historyDropped: _d, stall: _s, integration: _i, backlog, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, backlog, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
   const meta = backlog ? (({ changes: _c, pending: _p, ...kept }) => kept)(backlog) : undefined;
   return { ...rest, ...(meta ? { backlog: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
@@ -330,7 +313,6 @@ function workerWire(w: LeadWorker, running: boolean, exited: LeadNeedsYou | unde
   return {
     sessionId: w.sessionId,
     taskId: w.taskId,
-    goalIds: w.goalIds,
     tool: w.tool,
     branch: w.branch,
     checkoutKind: w.checkoutKind,
@@ -511,42 +493,6 @@ function backlogWire(state: LeadStoreState, leadUp: boolean): BacklogWire {
   };
 }
 
-function landingsWire(state: LeadStoreState, frameTaskIds: ReadonlySet<string>): LandingWire[] {
-  const shown = state.landings.filter((l) => l.state !== "proposed" && l.state !== "cutting");
-  const published = shown
-    .filter((l) => l.state === "published")
-    .sort((a, b) => (b.publish?.pushedAt ?? b.readyAt ?? b.proposedAt) - (a.publish?.pushedAt ?? a.readyAt ?? a.proposedAt))
-    .slice(0, WIRE_PUBLISHED_LANDINGS);
-  const keep = new Set(published.map((l) => l.id));
-  return shown
-    .filter((l) => l.state !== "published" || keep.has(l.id))
-    .slice(-WIRE_LANDINGS_MAX)
-    .map((l) => {
-      const members = state.tasks.filter((t) => t.base?.landingId === l.id);
-      const p = l.publish;
-      return {
-        id: l.id,
-        branch: l.branch,
-        from: l.from,
-        state: l.state as LandingWire["state"],
-        ...(l.readyAt !== undefined ? { readyAt: l.readyAt } : {}),
-        remote: l.remote ?? null,
-        taskIds: members.filter((t) => frameTaskIds.has(t.id)).map((t) => t.id),
-        landedCount: members.filter((t) => t.state === "done" && t.integration?.mergedSha).length,
-        ...(p
-          ? {
-              publish: {
-                taskId: p.taskId,
-                requestedAt: p.requestedAt,
-                ...(p.failedAt !== undefined ? { failedAt: p.failedAt } : {}),
-                ...(p.prUrl ? { prUrl: p.prUrl } : {}),
-              },
-            }
-          : {}),
-      };
-    });
-}
-
 export function buildLeadStateWire(input: {
   state: LeadStoreState;
   projectId: string;
@@ -561,7 +507,7 @@ export function buildLeadStateWire(input: {
     return {
       projectId, at: now, storeUnreadable: true, lead: null,
       tasks: [], approvals: [], needsYou: [], workers: [], userMessages: [], quiet,
-      leadAnswers: [], decisions: [], landings: [],
+      leadAnswers: [], decisions: [],
       backlog: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
     };
   }
@@ -614,8 +560,6 @@ export function buildLeadStateWire(input: {
     input.running(lead.sessionId) &&
     !(lead.unavailable && lead.unavailable.wokenAt === undefined);
 
-  const frameTaskIds = new Set(visible.map((t) => t.id));
-
   return fitFrame({
     projectId,
     at: now,
@@ -641,17 +585,13 @@ export function buildLeadStateWire(input: {
     leadAnswers: leadAnswersWire(state, visibleIds, now),
     decisions: decisionsWire(state, visibleIds),
     backlog: backlogWire(state, leadUp),
-    landings: landingsWire(state, frameTaskIds),
   });
 }
 
-/** `get_task`: everything the light frame leaves out, minus the bridge-only ring and evidence output. */
+/** `get_task`: everything the light frame leaves out, minus the bridge-only ring. */
 export function buildLeadTaskDetail(state: LeadStoreState, taskId: string): LeadTaskDetail {
   const task = state.tasks.find((t) => t.id === taskId);
   if (!task) throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${taskId}. Call get_state to see the current ids.`);
   const { history: _h, historyDropped: _d, stall: _s, ...rest } = task;
-  return {
-    ...rest,
-    evidence: state.evidence.filter((e) => e.taskId === taskId).map(({ outputTail: _o, ...e }) => e),
-  };
+  return rest;
 }

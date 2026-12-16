@@ -28,23 +28,21 @@ const createHello = (extra: Record<string, unknown> = {}) => ({
       title: "Hello note added",
       quote: "Add a hello note to the project",
       userMessageId: "${mid}",
-      proof: { kind: "report" },
+      expects: "The report says it is done.", proof: { kind: "report" },
     }],
-    allowedCommands: [],
     ...extra,
   },
   save: { taskId: "taskId" },
 });
 
 const startWorker = {
-  on: "started\\. Its goals",
+  on: "Task \"[^\"]*\" started",
   calls: [
     { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id" } },
     {
       tool: "start_worker",
       args: {
         taskId: "${taskId}",
-        goalIds: ["${goalId}"],
         tool: "claude-code",
         name: "hello-worker",
         instruction: "run the checks and write the note",

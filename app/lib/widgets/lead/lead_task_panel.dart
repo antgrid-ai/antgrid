@@ -13,6 +13,7 @@ import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../providers/now_ticker.dart';
 import '../../providers/sessions.dart' show activeSessionProvider;
+import '../../util/external_url.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
@@ -295,7 +296,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         case LeadGoalState.active:
           LeadWorkerModel? worker;
           for (final w in workers) {
-            if (w.running && w.goalIds.contains(g.id)) {
+            if (w.running) {
               worker = w;
               break;
             }
@@ -527,11 +528,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             const SizedBox(height: CarbonSpacing.spacing04),
           ],
           Text(statusLine, style: _body(t)),
-          if (task.research)
-            Text(
-              kLeadResearchByLead,
-              style: _body(t, color: c.textSecondary),
-            ),
           if (!done && !finished && task.now != null)
             Text(
               leadNowLine(
@@ -667,7 +663,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           ],
           if (done) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
-            _FinalCheck(detail: detail),
+            _DoneBranch(task: task, state: state),
             if (task.areas.isNotEmpty)
               Text(
                 leadChanged(task.areas),
@@ -681,14 +677,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                   size: CarbonLinkSize.small,
                   onPressed: () => openLeadTaskDiff(ref, state, task.id),
                 ),
-                if (detail != null && detail.finalCheck.isNotEmpty)
-                  CarbonLink(
-                    label: kLeadCheckItYourself,
-                    size: CarbonLinkSize.small,
-                    onPressed: () => unawaited(
-                      showLeadEvidenceSheet(context, detail.finalCheck.first),
-                    ),
-                  ),
               ],
             ),
           ],
@@ -778,64 +766,60 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     _ => const [],
   };
 
-  static String _approvalGoal(
+  /// Null for a worker's own request, which belongs to no goal.
+  static String? _approvalGoal(
     LeadApprovalModel a,
     Map<String, LeadGoalModel> goals,
   ) {
     final g = a.goalId == null ? null : goals[a.goalId];
-    return g == null || g.isMerge ? kLeadMerge : g.title;
+    if (g == null) return null;
+    return g.isMerge ? kLeadMerge : g.title;
   }
 }
 
-class _FinalCheck extends StatelessWidget {
-  const _FinalCheck({required this.detail});
+/// Where a finished task's work is: its branch and, when one was opened, the
+/// pull request.
+class _DoneBranch extends StatelessWidget {
+  const _DoneBranch({required this.task, required this.state});
 
-  final LeadTaskDetailModel? detail;
+  final LeadTaskModel task;
+  final LeadStateModel state;
+
+  String? _branch() {
+    final own = task.newBranch;
+    if (own != null && own.isNotEmpty) return own;
+    for (final w in state.workers) {
+      if (w.taskId == task.id && w.branch != null && w.branch!.isNotEmpty) {
+        return w.branch;
+      }
+    }
+    return null;
+  }
 
   @override
   Widget build(BuildContext context) {
-    final d = detail;
-    final checks = d?.finalCheckEvidence ?? const <LeadEvidenceModel>[];
-    if (d == null || checks.isEmpty) return const SizedBox.shrink();
+    final branch = _branch();
+    final prUrl = task.pr?.url;
+    final uri = prUrl == null ? null : Uri.tryParse(prUrl);
+    final openable = uri != null && uri.scheme == 'https';
+    if (branch == null && !openable) return const SizedBox.shrink();
     final t = CarbonTheme.of(context);
-    final c = t.colors;
-    final at = d.integration?.at ?? checks.last.finishedAt;
     return Padding(
       padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            leadDoneFinalCheckTitle(
-              d.baseBranch ?? '',
-              clockTime(leadTime(at)),
+          if (branch != null)
+            Text(
+              leadDoneOnBranch(branch),
+              style: _body(t, color: t.colors.textSecondary),
             ),
-            style: _body(t, color: c.textSecondary),
-          ),
-          for (final e in checks)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    leadDoneCommandLine(
-                      e.command,
-                      (e.summary == null || e.summary!.isEmpty)
-                          ? 'passed'
-                          : e.summary!,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: _mono(t),
-                  ),
-                ),
-                const SizedBox(width: CarbonSpacing.spacing03),
-                Text(
-                  leadAtSha(e.sha7),
-                  maxLines: 1,
-                  style: _mono(t, color: c.textHelper),
-                ),
-              ],
+          if (openable)
+            CarbonLink(
+              label: kLeadOpenPr,
+              size: CarbonLinkSize.small,
+              onPressed: () => unawaited(openExternalUrl(context, prUrl!)),
             ),
         ],
       ),

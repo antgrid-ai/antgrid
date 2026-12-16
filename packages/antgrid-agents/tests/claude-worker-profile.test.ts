@@ -22,7 +22,7 @@ async function run(extra: Partial<DriverCtx>, args: string[]) {
   return captured;
 }
 
-const worker = { allowedCommands: [], routineGitBase: "main", checkoutPath: ".", gitRoots: { common: ".", worktreeId: "w", branchFamily: "b" } };
+const worker = { checkoutPath: ".", gitRoots: { common: ".", worktreeId: "w", branchFamily: "b" } };
 const aug = ["--plugin-dir", "plug", "--mcp-config=cfg", "--allowedTools=Bash(git commit:*),Bash,mcp__antgrid-memory__memory_search"];
 
 test("a worker never bypasses", async () => {

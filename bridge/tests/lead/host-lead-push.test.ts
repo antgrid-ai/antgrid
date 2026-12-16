@@ -57,9 +57,9 @@ test("a warmed project pushes a needs-you without anyone opening it", async () =
     projectId,
     tasks: [task({ id: "t1", goals: [goal()] })],
     workers: [{
-      sessionId: "w-gone", taskId: "t1", goalIds: [], tool: "claude-code", name: "W", branch: null,
+      sessionId: "w-gone", taskId: "t1", tool: "claude-code", name: "W", branch: null,
       checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true,
-      profile: { allowedCommands: [], routineGitBase: "main", checkoutPath: "/w", gitRoots: { common: "/c", worktreeId: "w", branchFamily: "f" } },
+      profile: { checkoutPath: "/w", gitRoots: { common: "/c", worktreeId: "w", branchFamily: "f" } },
     }],
   })));
 

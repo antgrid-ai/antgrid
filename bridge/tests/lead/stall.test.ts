@@ -2,10 +2,8 @@ import { expect, test } from "bun:test";
 import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type LeadGit, type StallCounter } from "../../src/lead/contracts";
 import { progressKey, StallTracker } from "../../src/lead/stall";
 
-const fresh = (): StallCounter => ({ noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] });
-const ctx = (over: Partial<{ failed: boolean; asked: boolean; goalDoneSinceStall: boolean }> = {}) => ({
-  failed: false, goalDoneSinceStall: false, now: 1000, ...over,
-});
+const fresh = (): StallCounter => ({ noProgressTurnEnds: 0, recentProgressKeys: [] });
+const ctx = (over: Partial<{ failed: boolean; asked: boolean }> = {}) => ({ failed: false, now: 1000, ...over });
 
 /** Feeds keys one turn-end at a time and returns the last step. */
 function feed(tracker: StallTracker, start: StallCounter, keys: string[], over = {}) {
@@ -19,45 +17,39 @@ function feed(tracker: StallTracker, start: StallCounter, keys: string[], over =
   return { stall, step };
 }
 
-test("three turn-ends without progress demand a change of course", () => {
+test("three turn-ends without progress tell the Lead once and gate nothing", () => {
   const t = new StallTracker();
   const first = feed(t, fresh(), ["A"]);
   expect(first.step).toBe("progress");
   const r = feed(t, first.stall, ["A", "A", "A"]);
-  expect(r.step).toBe("change_course");
-  expect(r.stall.stalls).toBe(1);
+  expect(r.step).toBe("no_progress");
   expect(r.stall.noProgressTurnEnds).toBe(0);
-  expect(r.stall.changeDemandedAt).toBe(1000);
-  expect(t.sendGateClosed(r.stall)).toBe(true);
+  expect(r.stall.toldAt).toBe(1000);
+  expect(STALL_TURN_ENDS).toBe(3);
 });
 
-test("a changed course lifts the send gate, records the lever, and the next three idle turn-ends raise stuck", () => {
+test("the notice repeats only after another full run of idle turn-ends", () => {
   const t = new StallTracker();
-  let s = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
-  expect(s.stalls).toBe(1);
-  s = t.onCourseChanged(s, "narrow", 2000);
-  expect(t.sendGateClosed(s)).toBe(false);
-  expect(s.changeDemandedAt).toBeUndefined();
-  expect(s.course).toEqual({ lever: "narrow", at: 2000 });
-  expect(s.stalls).toBe(1);
-  const mid = feed(t, s, ["A", "A"]);
+  const told = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
+  const mid = feed(t, told, ["A", "A"]);
   expect(mid.step).toBe("none");
-  const last = feed(t, mid.stall, ["A"]);
-  expect(last.step).toBe("stuck");
-  expect(last.stall.stalls).toBe(2);
+  expect(feed(t, mid.stall, ["A"]).step).toBe("no_progress");
 });
 
-test("a changed course does not reset noProgressTurnEnds", () => {
+test("progress clears the notice and restarts the count", () => {
   const t = new StallTracker();
-  const s = feed(t, fresh(), ["A", "A", "A", "A", "A"]).stall;
-  expect(s.noProgressTurnEnds).toBe(1);
-  expect(t.onCourseChanged(s, "fresh_agent", 1).noProgressTurnEnds).toBe(1);
+  const told = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
+  expect(told.toldAt).toBe(1000);
+  const r = t.onTurnEnd(told, "B", ctx());
+  expect(r.step).toBe("progress");
+  expect(r.next.toldAt).toBeUndefined();
+  expect(r.next.noProgressTurnEnds).toBe(0);
 });
 
 test("a key flip-flop A,B,A,B counts as no progress", () => {
   const t = new StallTracker();
   const r = feed(t, fresh(), ["A", "B", "A", "B", "A"]);
-  expect(r.step).toBe("change_course");
+  expect(r.step).toBe("no_progress");
 });
 
 test("limit_hit neither counts nor resets", () => {
@@ -71,47 +63,11 @@ test("limit_hit neither counts nor resets", () => {
   expect(newKey.next).toEqual(before);
 });
 
-test("a goal done after stall 1 clears it", () => {
-  const t = new StallTracker();
-  const stalled = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
-  expect(stalled.stalls).toBe(1);
-  const r = t.onTurnEnd(stalled, "B", ctx({ goalDoneSinceStall: true }));
-  expect(r.step).toBe("progress");
-  expect(r.next.stalls).toBe(0);
-  expect(r.next.changeDemandedAt).toBeUndefined();
-  expect(r.next.course).toBeUndefined();
-});
-
-test("a goal done clears the demand and the course together", () => {
-  const t = new StallTracker();
-  const demanded = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
-  expect(demanded.changeDemandedAt).toBe(1000);
-  const r = t.onTurnEnd({ ...demanded, course: { lever: "give_missing", at: 5 } }, "B", ctx({ goalDoneSinceStall: true }));
-  expect(r.next.stalls).toBe(0);
-  expect(r.next.changeDemandedAt).toBeUndefined();
-  expect(r.next.course).toBeUndefined();
-});
-
-test("progress without a finished goal keeps the stall", () => {
-  const t = new StallTracker();
-  const stalled = feed(t, fresh(), ["A", "A", "A", "A"]).stall;
-  const r = t.onTurnEnd(stalled, "B", ctx());
-  expect(r.next.stalls).toBe(1);
-  expect(r.next.noProgressTurnEnds).toBe(0);
-});
-
 test("only the newest keys are remembered", () => {
   const t = new StallTracker();
   const keys = Array.from({ length: PROGRESS_KEY_MEMORY + 3 }, (_, i) => `k${i}`);
   const r = feed(t, fresh(), keys);
   expect(r.stall.recentProgressKeys).toEqual(keys.slice(-PROGRESS_KEY_MEMORY));
-});
-
-test("afterHint returns to stall 1 with a fresh count and keeps the keys", () => {
-  const t = new StallTracker();
-  const s: StallCounter = { noProgressTurnEnds: 2, stalls: 2, recentProgressKeys: ["A", "B"] };
-  expect(t.afterHint(s)).toEqual({ noProgressTurnEnds: 0, stalls: 1, recentProgressKeys: ["A", "B"] });
-  expect(STALL_TURN_ENDS).toBe(3);
 });
 
 function fakeGit(script: Record<string, string>, calls: string[] = []): LeadGit {

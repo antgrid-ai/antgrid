@@ -215,7 +215,7 @@ void main() {
     _expectRead(_tsKeys('LeadAnswerBasisWire'), 'LeadAnswerBasis');
   });
 
-  test('the backlog, plan and landing shapes are read in full', () {
+  test('the backlog and plan shapes are read in full', () {
     _expectRead(_tsKeys('LeadBacklogWire'), 'LeadBacklogModel');
     _expectRead(_tsKeys('LeadBacklogMetaSchema'), 'LeadBacklogMetaModel');
     _expectRead(_tsKeys('LeadBacklogItemWire'), 'LeadBacklogItemModel');
@@ -223,24 +223,10 @@ void main() {
     _expectRead(_tsKeys('LeadChangeSetWire'), 'LeadChangeSetModel');
     _expectRead(_tsKeys('LeadDroppedWire'), 'LeadDroppedModel');
     _expectRead(_tsKeys('BacklogPlanSchema'), 'LeadPlanModel');
-    _expectRead(_tsKeys('LeadLandingWire'), 'LeadLandingModel');
   });
 
   test('LeadSafeguardSchema keys are all read by LeadSafeguardModel', () {
     _expectRead(_tsKeys('LeadSafeguardSchema'), 'LeadSafeguardModel');
-  });
-
-  test('AllowedCommandSchema keys are all read by LeadAllowedCommand', () {
-    _expectRead(_tsKeys('AllowedCommandSchema'), 'LeadAllowedCommand');
-  });
-
-  test('IntegrationRecordSchema keys are read by LeadIntegrationModel', () {
-    // Bridge bookkeeping the app has no use for.
-    _expectRead(
-      _tsKeys('IntegrationRecordSchema'),
-      'LeadIntegrationModel',
-      except: {'attemptId', 'expectedBaseSha', 'branchSha', 'startedAt'},
-    );
   });
 
   test('the Dart enums carry exactly the bridge enum values', () {
@@ -337,11 +323,6 @@ void main() {
       LeadNextUp.values.map((e) => e.wire),
       'next up',
     );
-    _expectEnum(
-      _enumAfter('const LeadLandingWire'),
-      LeadLandingState.values.map((e) => e.wire),
-      'landing state',
-    );
   });
 
   test('every wire via value of a user message is mirrored', () {
@@ -400,17 +381,13 @@ void main() {
     'LeadTaskDetailModel.fromJson',
     () {
       final keys = _tsKeys('LeadTaskDetailSchema');
-      expect(keys, contains('evidence'));
+      expect(keys, contains('newBranch'));
       _expectRead(keys, 'LeadTaskDetailModel');
     },
   );
 
   test('LeadGoalSchema keys are all read by LeadGoalModel.fromJson', () {
     _expectRead(_tsKeys('LeadGoalSchema'), 'LeadGoalModel');
-  });
-
-  test('LeadEvidenceSchema keys are all read by LeadEvidenceModel.fromJson', () {
-    _expectRead(_tsKeys('LeadEvidenceSchema'), 'LeadEvidenceModel');
   });
 
   test('LeadApprovalWire keys are all read by LeadApprovalModel.fromJson', () {
@@ -425,7 +402,7 @@ void main() {
     expect(_tsKeys('LeadStateMessage'), containsAll(['projectId', 'quiet']));
     expect(
       _tsKeys('LeadStateMessage'),
-      containsAll(['decisions', 'backlog', 'landings', 'leadAnswers']),
+      containsAll(['decisions', 'backlog', 'leadAnswers']),
     );
     expect(_tsKeys('LeadDraftWire'), isNot(contains('history')));
     expect(_tsKeys('LeadDraftWire'), contains('needsYouIds'));

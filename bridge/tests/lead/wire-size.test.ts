@@ -22,12 +22,13 @@ test("twenty tasks at the stored goal cap serialize to 64 KB or less", () => {
         id: `22222222-2222-4222-8222-${String(i * 100 + g).padStart(12, "0")}`,
         title: "G".repeat(TITLE_MAX), ref: "R".repeat(GOAL_REF_MAX),
         state: g % 2 ? "done" : "active",
-        quote: "Q".repeat(500), citation: "C".repeat(2000),
+        quote: "Q".repeat(500), citation: "C".repeat(2000), expects: "E".repeat(300),
       })),
       now: { text: "N".repeat(NOW_TEXT_MAX), at: 1, by: "worker" },
       doneSummary: "D".repeat(120),
       lastActivityAt: 1_700_000_000_000,
-      integration: { base: "development", state: "merged", mergedSha: "a".repeat(40) },
+      newBranch: { name: "N".repeat(200), at: 1 },
+      pr: { url: `https://example.test/${"u".repeat(400)}`, at: 2, goalId: "22222222-2222-4222-8222-000000000000" },
       afterTaskIds: ["33333333-3333-4333-8333-333333333333"],
       safeguards: [{ id: "s", at: 1, kind: "soft_warning", routine: false, command: "x".repeat(500), description: "y".repeat(200) }],
       history: Array.from({ length: 200 }, (_, h) => ({ id: `h${h}`, at: 1, kind: "stall", text: "h".repeat(200) })),
@@ -201,8 +202,8 @@ test("a full backlog with closed items, a waiting plan and twenty change sets fi
   const plan = {
     id: "pl", at: 1, status: "waiting", source: { kind: "file", path: "p".repeat(260) }, intro: "i", questionIds: [], leftOut: [],
     items: Array.from({ length: 30 }, () => ({
-      title: "P".repeat(TITLE_MAX), short: "S", after: [], commands: [],
-      goals: [{ title: "g", quote: "q", proof: { kind: "merge" } }],
+      title: "P".repeat(TITLE_MAX), short: "S", after: [],
+      goals: [{ title: "g", quote: "q", proof: { kind: "merge", into: "main" }, expects: "E".repeat(300) }],
     })),
   };
   const w = build(store({
@@ -216,17 +217,13 @@ test("a full backlog with closed items, a waiting plan and twenty change sets fi
   expect(w.backlog.droppedCount).toBe(100);
 });
 
-test("worst-case landings and decisions fit beside twenty full tasks", () => {
-  const tasks = fullTasks().map((t, i) => ({ ...t, base: { branch: "b", by: "lead" as const, at: 1, landingId: uuid("66666666", i) } }));
-  const landings = Array.from({ length: 20 }, (_, i) => ({
-    id: uuid("66666666", i), branch: "B".repeat(200), from: "F".repeat(200), state: i % 2 ? "ready" : "open", proposedAt: 1, readyAt: 2,
-    remote: "origin", publish: { taskId: tasks[i]!.id, messageId: "m", remote: "origin", tipSha: "a".repeat(40), requestedAt: 3, prUrl: `https://example.test/${"u".repeat(400)}` },
-  }));
+test("worst-case decisions fit beside twenty full tasks", () => {
+  const tasks = fullTasks();
   const decisions = Array.from({ length: 40 }, (_, i) => decisionRow(i, i % 3 === 0 ? { taskId: tasks[i % 20]!.id, scope: "task" } : {}));
-  const w = build(store({ tasks, landings, decisions }));
+  const w = build(store({ tasks, decisions }));
   expect(bytes(w)).toBeLessThanOrEqual(MAX);
   expect(w.tasks).toHaveLength(20);
-  expect(w.landings.length).toBeGreaterThan(0);
+  expect(w.decisions.length).toBeGreaterThan(0);
 });
 
 test("when the frame overflows the lead's answers go first, oldest first, before any decision", () => {

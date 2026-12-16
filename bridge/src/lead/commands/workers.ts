@@ -13,21 +13,20 @@ import {
   LEAD_WORKER_TOOLS,
   LeadRefusal,
   MAX_WORKERS_PER_LEAD,
-  MAX_WORKERS_PER_TASK,
   REPORT_TAIL_CHARS,
   type LeadClientInfo,
   type LeadStoreState,
   type LeadTask,
   type LeadWorker,
   type WorkerTurnEndInfo,
-  taskBaseBranch,
 } from "../contracts";
 import { nextLeadBranch } from "../branch-names";
-import { gateOutbound, type GateOutcome } from "../outbound-gate";
+import { gateOutbound, normalizeOutboundText, type GateOutcome } from "../outbound-gate";
 import { liveDecisionsFor } from "../decisions";
 import { nowFromPlan, nowFromReport, workerNowText } from "../now-line";
+import { WorktreeError } from "../../worktrees/worktree-manager";
 import { classifyDestructive } from "../../safety/destructive-floor";
-import { MAX_LINE_CHARS, checkLineShape } from "../../safety/reply-shape";
+import { MAX_LINE_CHARS } from "../../safety/reply-shape";
 import type { LeadCtx } from "../service";
 import { progressKey } from "../stall";
 import { escalatesToUser, turnOutcome, turnOutcomeLabel } from "../turn-outcome";
@@ -37,16 +36,16 @@ import {
   renderLeadReport,
   renderUserToldAgent,
   renderWorkerDecisions,
+  renderWorkerGoals,
   renderWorkerPreamble,
 } from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
-import { publishingGoal, publishRequestFor } from "./landings";
-import { refreshFreshness } from "./proof";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { syncWorkerDecisions } from "./decisions";
 import { handHeldQuestionsToUser, withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
 import {
   assignSlots,
+  claimedNewBranches,
   cleanupCopies,
   findTask,
   gitOut,
@@ -107,7 +106,6 @@ export async function sendThroughGate(
   const outcome = await gateOutbound(
     {
       projectPath: worker.profile.checkoutPath,
-      runaway: ctx.runaway,
       ledger: ctx.ledger,
       workerPresent: (id) => {
         const w = ctx.read().workers.find((x) => x.sessionId === id);
@@ -140,19 +138,6 @@ export async function sendThroughGate(
       matched: outcome.safeguards[0]?.command ?? "",
       approvalId: outcome.approval.id,
     }, [taskId]);
-  } else if (outcome.code === "RUNAWAY") {
-    const count = ctx.runaway.countInWindow(taskId);
-    await ctx.mutate((d) => {
-      const t = d.tasks.find((x) => x.id === taskId);
-      if (!t || t.hold) return;
-      const at = ctx.now();
-      t.hold = { kind: "runaway", since: at };
-      hist(t, at, "runaway_held", "Messages to the agents looked like a loop, so Antgrid held the task.");
-      if (!openNeedsYou(d, (n) => n.kind === "runaway" && n.taskId === t.id)) {
-        raiseNeedsYou(d, at, { taskId: t.id, kind: "runaway", workerId, detail: { count, workerId } });
-      }
-    });
-    ctx.event("runaway_held", { t: task.title, count }, [taskId]);
   }
   return outcome;
 }
@@ -166,19 +151,14 @@ function gateRefusal(outcome: Extract<GateOutcome, { status: "refused" }>, extra
   return new LeadRefusal(outcome.code, outcome.message, extra);
 }
 
-/** The checks an answer the Lead gives for the user takes before it reaches the
- *  agent: the same shape, floor and loop guard a message to it takes. A hit
- *  means the user decides, so the caller hands the question over. */
+/** The floor an answer the Lead gives for the user takes before it reaches the
+ *  agent, the same one a message to it takes. A hit means the user decides, so
+ *  the caller hands the question over. */
 export function gateLeadAnswer(ctx: LeadCtx, row: { taskId: string | null; workerId?: string }, text: string): void {
-  const shape = checkLineShape(text);
-  if (!shape.ok) throw new LeadRefusal("REPLY_SHAPE", `The answer was not sent: it is ${shape.reason.replace("_", " ")}.`);
   const checkout = ctx.read().workers.find((w) => w.sessionId === row.workerId)?.profile.checkoutPath ?? ctx.projectPath;
-  const floor = classifyDestructive(shape.text, checkout);
+  const floor = classifyDestructive(normalizeOutboundText(text), checkout);
   if (floor.hard.length > 0 || floor.warnings.length > 0) {
     throw new LeadRefusal("ANSWER_NEEDS_USER", "That answer touches something the user must decide.");
-  }
-  if (row.taskId && row.workerId && ctx.runaway.check(row.taskId, row.workerId, shape.text) !== null) {
-    throw new LeadRefusal("RUNAWAY", "That answer looks like a loop with this agent.");
   }
 }
 
@@ -186,13 +166,13 @@ export function gateLeadAnswer(ctx: LeadCtx, row: { taskId: string | null; worke
 // Worker profile
 // ---------------------------------------------------------------------------
 
-export async function profileFor(ctx: LeadCtx, task: LeadTask, base: string, checkoutPath: string, branch: string, checkoutId: string) {
+export async function profileFor(ctx: LeadCtx, checkoutPath: string, branch: string, checkoutId: string) {
   const commonRaw = await gitOut(ctx, ctx.projectPath, ["rev-parse", "--git-common-dir"]);
   const common = commonRaw ? resolve(ctx.projectPath, commonRaw) : join(ctx.projectPath, ".git");
   const gitDir = await gitOut(ctx, checkoutPath, ["rev-parse", "--git-dir"]);
   const worktreeId = gitDir ? basename(gitDir) : checkoutId;
   const family = branch.split("/").slice(0, -1).join("/") || branch;
-  return leadWorkerProfile(task, base, { checkoutPath, common, worktreeId, branchFamily: family });
+  return leadWorkerProfile({ checkoutPath, common, worktreeId, branchFamily: family });
 }
 
 function workerOf(ctx: LeadCtx, workerId: string): LeadWorker {
@@ -240,7 +220,7 @@ async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly s
 export async function startWorker(
   ctx: LeadCtx,
   actor: Actor,
-  input: { taskId: string; goalIds: string[]; tool: string; name: string; instruction: string },
+  input: { taskId: string; tool: string; name: string; instruction: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts agents.");
   if (!LEAD_WORKER_TOOLS.includes(input.tool) || ctx.deps.workerToolAvailable?.(input.tool) === false) {
@@ -249,23 +229,29 @@ export async function startWorker(
   const state = ctx.read();
   const task = findTask(state, input.taskId);
   assertCanSend(ctx, task, "start");
-  for (const gid of input.goalIds) {
-    const g = task.goals.find((x) => x.id === gid);
-    if (!g) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${gid} on this task.`);
-    if (g.state === "done" || g.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "That goal is already finished.");
-  }
   const live = state.workers.filter((w) => !w.gone && w.wantRunning);
-  if (live.filter((w) => w.taskId === task.id).length >= MAX_WORKERS_PER_TASK || live.length >= MAX_WORKERS_PER_LEAD) {
+  if (state.workers.some((w) => w.taskId === task.id && !w.gone)) {
+    throw new LeadRefusal(
+      "WORKER_LIMIT",
+      "This task already has an agent; send it the work. To start over with an empty conversation, stop it with stop_worker and call restart_worker with fresh: true.",
+    );
+  }
+  if (live.length >= MAX_WORKERS_PER_LEAD) {
     throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
-  // A task the user's Create PR tap reopened has an agent started for it carry the tap in its first message.
-  const publishing = publishingGoal(state, task);
-  const instruction = publishing ? `${input.instruction}\n\n${publishRequestFor(state, publishing.landing)}` : input.instruction;
-  // A report-only task with no base reads the project's HEAD commit; research
-  // never integrates, so a branch the user named for it is only where it reads.
-  const base = taskBaseBranch(task) ?? "";
+  const base = task.base?.branch ?? "";
+  // A base another task's agent will create must exist by now; otherwise the new copy has nothing to start from.
+  if (base && claimedNewBranches(state, task.id).includes(base) && (await gitOut(ctx, ctx.projectPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${base}`])) === null) {
+    throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${base} does not exist yet; its own task has to create it first.`);
+  }
+  // The user's own branch is never reused or reset: a name that already exists here is theirs to resolve.
+  if (task.newBranch && (await gitOut(ctx, ctx.projectPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${task.newBranch.name}`])) !== null) {
+    throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
+  }
+  const liveGoals = task.goals.filter((g) => g.state === "open" || g.state === "active");
+  const instruction = `${input.instruction}\n\n${renderWorkerGoals(liveGoals.map((g) => ({ ref: g.ref, title: g.title, quote: g.quote, expects: g.expects })))}`;
 
-  const branch = await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name);
+  const branch = task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
   const attemptId = randomUUID();
   await ctx.mutate(
     (d) => {
@@ -287,14 +273,14 @@ export async function startWorker(
       mode: "chat",
       isolation: "worktree",
       approvalPolicy: "default",
-      ...(base ? { baseBranch: base } : {}),
+      ...(task.base?.branch ? { baseBranch: task.base.branch } : {}),
       leadWorker: { taskId: task.id, branch },
     });
     sessionId = entry.id;
     const checkoutId = ctx.deps.sessions.get(entry.id)?.checkoutId ?? entry.checkoutId;
     const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
     if (!record) throw new Error("The agent's copy was not registered.");
-    const profile = await profileFor(ctx, task, base, record.path, branch, checkoutId!);
+    const profile = await profileFor(ctx, record.path, branch, checkoutId!);
 
     const committed = await ctx.mutate((d) => {
       const t = d.tasks.find((x) => x.id === task.id);
@@ -307,7 +293,6 @@ export async function startWorker(
       ring.worker(d, {
         sessionId: entry.id,
         taskId: t.id,
-        goalIds: input.goalIds,
         tool: input.tool,
         name: input.name,
         branch,
@@ -316,7 +301,7 @@ export async function startWorker(
         wantRunning: true,
         profile,
       });
-      for (const g of t.goals) if (input.goalIds.includes(g.id) && g.state === "open") g.state = "active";
+      for (const g of t.goals) if (g.state === "open") g.state = "active";
       hist(t, at, "worker_started", `Agent started: ${input.name}`);
       return true;
     });
@@ -348,7 +333,6 @@ export async function startWorker(
       checkoutPath: record.path,
       branch,
       baseBranch: base,
-      allowedCommands: task.allowedCommands.map((a) => a.command),
     });
     const first = firstMessage(ctx, task.id, preamble, instruction);
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
@@ -367,9 +351,16 @@ export async function startWorker(
       if (t?.busy?.attemptId === attemptId) delete t.busy;
     }).catch(() => undefined);
     if (sessionId !== undefined && !settled) await putAway(ctx, sessionId);
+    // A branch made between the check above and the copy being cut is the same refusal.
+    if (task.newBranch && err instanceof WorktreeError && err.code === "WORKTREE_CONFLICT" && sessionId === undefined) {
+      throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
+    }
     throw err;
   }
 }
+
+const branchTakenText = (name: string): string =>
+  `The branch ${name} already exists, so the agent cannot start on it. Ask the user whether to use another name or to start from that branch.`;
 
 /** A row created for a worker that was never recorded: stopped and archived so
  *  it cannot linger as an agent the store knows nothing about. */
@@ -389,45 +380,14 @@ function assertNotFailed(ctx: LeadCtx, workerId: string): void {
 function assertCanSend(ctx: LeadCtx, task: LeadTask, what: "start" | "send"): void {
   notBusy(task);
   if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
-  if (task.hold) throw new LeadRefusal("TASK_HELD", "The task is on hold until the user answers.");
-  if (ctx.stall.sendGateClosed(task.stall)) throw new LeadRefusal("TASK_HELD", "The task made no progress. Call change_course first.");
+  if (task.hold) throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is on hold until the user answers.");
   void what;
-}
-
-const MAX_GOALS_PER_WORKER = 10;
-
-/** Gives the goals to the agent so run_proof runs them in its copy. It grants
- *  nothing: commands still come only from the task's allowed commands. */
-async function attachGoals(ctx: LeadCtx, w: LeadWorker, goalIds: readonly string[]): Promise<void> {
-  const ids = [...new Set(goalIds)];
-  const check = (d: LeadStoreState): LeadWorker => {
-    const row = d.workers.find((x) => x.sessionId === w.sessionId);
-    if (!row || row.gone) throw new LeadRefusal("WORKER_GONE", "That agent is gone.");
-    const task = findTask(d, row.taskId);
-    for (const id of ids) {
-      const goal = task.goals.find((g) => g.id === id);
-      if (!goal) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${id} on this agent's task.`);
-      if (goal.state === "done" || goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", `Goal "${goal.title}" is already finished.`);
-      if (goal.proof.kind === "merge") throw new LeadRefusal("INVALID_ARGUMENT", "The merge goal is Antgrid's; it is not given to an agent.");
-    }
-    if (new Set([...row.goalIds, ...ids]).size > MAX_GOALS_PER_WORKER) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "An agent holds at most 10 goals. Start another agent for the rest.");
-    }
-    return row;
-  };
-  check(ctx.read());
-  await ctx.mutate((d) => {
-    const row = check(d);
-    const task = findTask(d, row.taskId);
-    for (const id of ids) if (!row.goalIds.includes(id)) row.goalIds.push(id);
-    for (const g of task.goals) if (ids.includes(g.id) && g.state === "open") g.state = "active";
-  });
 }
 
 export async function sendToWorker(
   ctx: LeadCtx,
   actor: Actor,
-  input: { workerId: string; text: string; goalIds?: string[] },
+  input: { workerId: string; text: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead sends messages to agents.");
   const w = liveWorker(ctx, input.workerId);
@@ -435,8 +395,6 @@ export async function sendToWorker(
   const task = findTask(ctx.read(), w.taskId);
   assertNotFailed(ctx, w.sessionId);
   assertCanSend(ctx, task, "send");
-  // Kept even if the gate refuses the text below: it grants nothing and the Lead may resend.
-  if (input.goalIds !== undefined) await attachGoals(ctx, w, input.goalIds);
   const outcome = await sendThroughGate(ctx, task.id, w.sessionId, input.text);
   if (outcome.status === "refused") throw gateRefusal(outcome);
   if (outcome.status === "held_for_approval") return { status: "held_for_approval", approvalId: outcome.approval.id };
@@ -460,9 +418,20 @@ export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: 
   return { stopped: true };
 }
 
-export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string }): Promise<Result> {
+export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string; fresh?: boolean | undefined }): Promise<Result> {
   const w = liveWorker(ctx, input.workerId);
-  if (ctx.deps.sessions.isRunning(w.sessionId)) throw new LeadRefusal("WORKER_RUNNING", "That agent is still running.");
+  if (ctx.deps.sessions.isRunning(w.sessionId)) throw new LeadRefusal("WORKER_RUNNING", "That agent is still running. Stop it with stop_worker first.");
+  if (input.fresh === true) {
+    if (actor === "lead" && w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly.");
+    if (actor === "lead") {
+      assertNotFailed(ctx, w.sessionId);
+      if (findTask(ctx.read(), w.taskId).state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
+    }
+    return handToFresh(ctx, w.sessionId);
+  }
+  if (actor === "lead" && ctx.read().workers.filter((x) => !x.gone && x.wantRunning && x.sessionId !== w.sessionId).length >= MAX_WORKERS_PER_LEAD) {
+    throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
+  }
   if (actor === "lead" && w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly.");
   if (actor === "lead") assertNotFailed(ctx, w.sessionId);
   const task = findTask(ctx.read(), w.taskId);
@@ -513,6 +482,9 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
   const task = findTask(ctx.read(), old.taskId);
   unfinished(task);
   notBusy(task);
+  if (ctx.read().workers.filter((w) => !w.gone && w.wantRunning && w.sessionId !== old.sessionId).length >= MAX_WORKERS_PER_LEAD) {
+    throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
+  }
   const checkoutId = ctx.deps.sessions.get(old.sessionId)?.checkoutId;
   if (!checkoutId || !old.branch) throw new LeadRefusal("WORKER_GONE", "That agent's copy is gone.");
   const attemptId = randomUUID();
@@ -542,7 +514,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
       if (t?.busy?.attemptId === attemptId) delete t.busy;
       const at = ctx.now();
       ring.worker(d, {
-        sessionId: entry.id, taskId: task.id, goalIds: old.goalIds, tool: old.tool, name: old.name, branch: old.branch,
+        sessionId: entry.id, taskId: task.id, tool: old.tool, name: old.name, branch: old.branch,
         checkoutKind: old.checkoutKind, startedAt: at, wantRunning: true, profile: old.profile,
       });
       if (t) hist(t, at, "worker_replaced", `Handed to a fresh agent: ${old.name}`.slice(0, 200));
@@ -551,10 +523,10 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
     const preamble = renderWorkerPreamble({
       checkoutPath: old.profile.checkoutPath,
       branch: old.branch,
-      baseBranch: taskBaseBranch(task) ?? "",
-      allowedCommands: task.allowedCommands.map((a) => a.command),
+      baseBranch: task.base?.branch ?? "",
     });
-    const first = firstMessage(ctx, task.id, preamble);
+    const goals = task.goals.filter((g) => g.state === "open" || g.state === "active");
+    const first = firstMessage(ctx, task.id, preamble, renderWorkerGoals(goals.map((g) => ({ ref: g.ref, title: g.title, quote: g.quote, expects: g.expects }))));
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status !== "refused") await noteDecisionsSent(ctx, entry.id, first.ids);
     if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
@@ -631,7 +603,6 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionI
   });
   ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter }, [task.id]);
   ctx.outbox.drain(w.sessionId);
-  void refreshFreshness(ctx, task.id).catch((err) => ctx.deps.reportError(err, "lead:refreshFreshness"));
   return {};
 }
 
@@ -752,7 +723,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   }
 
   const cwd = worker.profile.checkoutPath;
-  const base = taskBaseBranch(task) ?? "";
+  const base = task.base?.branch ?? "";
   const [tip, counts, status] = await Promise.all([
     gitOut(ctx, cwd, ["rev-parse", "HEAD"]),
     base ? gitOut(ctx, cwd, ["rev-list", "--left-right", "--count", `${base}...HEAD`]) : Promise.resolve(null),
@@ -776,7 +747,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   const result = await ctx.mutate((d) => {
     const t = d.tasks.find((x) => x.id === task.id);
     const w = d.workers.find((x) => x.sessionId === sessionId);
-    if (!t || !w) return { step: "none" as const, progressed: false, raised: false };
+    if (!t || !w) return { step: "none" as const, raised: false };
     // Read before lastReportAt moves: a question raised since the previous report belongs to this turn.
     const asked = d.needsYou.some(
       (n) => n.kind === "worker_question" && n.workerId === sessionId && n.since >= (w.lastReportAt ?? w.startedAt),
@@ -812,19 +783,11 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       }
     }
     if (nowText !== undefined && !isFinished(t)) t.now = { text: nowText, at, by: "worker" };
-    if (!countStalls || t.state !== "working") return { step: "none" as const, progressed: false, raised };
-    const sinceStall = goalsDone > (ctx.stallGoalCount.get(t.id) ?? goalsDone);
-    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn, goalDoneSinceStall: sinceStall, now: ctx.now() });
+    if (!countStalls || t.state !== "working") return { step: "none" as const, raised };
+    const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn, now: ctx.now() });
     t.stall = r.next;
-    if (r.step === "change_course") {
-      ctx.stallGoalCount.set(t.id, goalsDone);
-      hist(t, at, "stall", "No progress over several turns; the lead was asked to change course.");
-    } else if (r.step === "stuck") {
-      t.hold = { kind: "stuck", since: at };
-      hist(t, at, "stuck", "Stuck a second time; the user was asked.");
-      raiseNeedsYou(d, at, { taskId: t.id, kind: "stuck", workerId: sessionId });
-    }
-    return { step: r.step, progressed: r.step === "progress", raised };
+    if (r.step === "no_progress") hist(t, at, "stall", "No progress over several turns; the lead was told.");
+    return { step: r.step, raised };
   });
   if (outcome.failed) {
     // Category and count only: the message text can carry anything the tool printed.
@@ -839,9 +802,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
       "lead_worker_turn_failed",
     );
   }
-  if (result.progressed) ctx.runaway.recordProgress(sessionId);
-  if (result.step === "change_course") ctx.event("stall_1", { t: task.title }, [task.id]);
-  if (result.step === "stuck") ctx.event("stall_2", { t: task.title }, [task.id]);
+  if (result.step === "no_progress") ctx.event("no_progress", { t: task.title }, [task.id]);
   if (result.raised) {
     ctx.event("worker_failed", { t: task.title, w: worker.name, reason: outcome.kind === "sign_in" ? "sign-in" : "an error" }, [task.id]);
   }
@@ -851,7 +812,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     "lead-report",
     renderLeadReport({
       taskTitle: task.title,
-      goalTitles: task.goals.filter((g) => worker.goalIds.includes(g.id)).map((g) => g.title),
+      goalTitles: task.goals.filter((g) => g.state !== "dropped").map((g) => g.title),
       workerName: worker.name,
       tool: worker.tool,
       branch: worker.branch ?? "",
@@ -866,8 +827,6 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     }),
     [task.id],
   );
-  // The commits this turn made may have outdated a goal that was already done.
-  void refreshFreshness(ctx, task.id).catch((err) => ctx.deps.reportError(err, "lead:refreshFreshness"));
 }
 
 export function onWorkerExited(ctx: LeadCtx, sessionId: string, info: { exitCode: number | null; during?: string }): void {

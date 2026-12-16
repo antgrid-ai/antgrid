@@ -33,7 +33,7 @@ test("an approval and its mirror needs-you count once", () => {
   const s = store({
     tasks: [t],
     approvals: [ap],
-    needsYou: [needsYou({ taskId: t.id, kind: "approval", approvalId: ap.id }), needsYou({ taskId: t.id, kind: "stuck" })],
+    needsYou: [needsYou({ taskId: t.id, kind: "approval", approvalId: ap.id }), needsYou({ taskId: t.id, kind: "worker_failed" })],
   });
   expect(leadAdvertSummary(s)!.needsYou).toBe(2);
 });
@@ -80,15 +80,13 @@ test("needsYouQuestion uses the card titles", () => {
     needsYouQuestion({ kind, taskId: t.id, ...extra } as never, s);
   expect(q("approval", { approvalId: ap.id })).toBe("Run it?");
   expect(q("approval")).toBe("An agent wants to run a command.");
-  expect(q("stuck")).toBe("Stuck a second time");
-  expect(q("runaway")).toBe("The lead was paused");
   expect(q("worker_exited", { goalId: g.id })).toBe("Wire the thing stopped unexpectedly");
   expect(q("worker_exited")).toBe("Dark mode stopped unexpectedly");
   expect(needsYouQuestion({ kind: "worker_exited", taskId: null }, s)).toBe("An agent stopped unexpectedly");
   expect(q("no_proof")).toBe("Marked done without proof");
   expect(q("lead_stopped")).toBe("The lead stopped");
-  expect(q("base_blocked")).toBe("Can't merge Dark mode yet");
-  expect(q("final_check_blocked")).toBe("Couldn't run the final check for Dark mode");
+  expect(q("worker_failed", { detail: { agent: "Codex", reason: "sign_in" } })).toBe("Codex can't sign in");
+  expect(q("worker_failed")).toBe("An agent keeps failing");
   expect(q("cleanup_held")).toBe("Couldn't clean up Dark mode");
   expect(q("cancel_confirm")).toBe("Cancel Dark mode?");
   expect(needsYouQuestion({ kind: "cancel_confirm", taskId: null }, s)).toBe("Cancel this task?");

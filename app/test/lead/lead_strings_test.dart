@@ -38,7 +38,6 @@ void main() {
       'GOAL_FINISHED': "That's already finished.",
       'TASK_NOT_ACTIVE': "That task isn't running.",
       'LEAD_NOT_OPEN': "The lead isn't running.",
-      'APPROVE_ONCE_ONLY': 'This one can only be approved once.',
       'LEAD_STORE_UNREADABLE': "The lead's data couldn't be read.",
       'ANSWER_IS_OPTION_NUMBER': 'Pick that option instead of typing its number.',
       'BASE_NOT_FOUND': 'That branch no longer exists. Pick another one.',
@@ -66,41 +65,6 @@ void main() {
     expect(leadGoalRefCap('the toggle'), 'The toggle');
   });
 
-  test('base_blocked bodies cover every reason', () {
-    String body(String r) =>
-        leadBaseBlockedBody(r, base: 'development', path: 'C:/other');
-    expect(
-      body('BASE_DIRTY'),
-      'Your project folder has uncommitted changes. Commit or stash them, then retry.',
-    );
-    expect(
-      body('BASE_MOVED'),
-      'development changed while merging. Retry to merge again.',
-    );
-    expect(
-      body('BASE_CHECKED_OUT_ELSEWHERE'),
-      'development is checked out in another folder (C:/other). Switch it there, then retry.',
-    );
-    expect(
-      body('NOT_FAST_FORWARD'),
-      'development has new commits. The lead will bring them in first.',
-    );
-    expect(
-      body('INTEGRATE_FAILED'),
-      "Git couldn't merge it. Retry, or check the project folder.",
-    );
-    expect(body('INTERRUPTED'), 'Antgrid closed while merging. Retry to finish.');
-    expect(body('busy'), 'Git is busy in your project folder. Retry in a moment.');
-    expect(
-      body('git_settings_changed'),
-      "A test run changed this copy's Git settings or hooks. Check them, then retry.",
-    );
-    expect(
-      body('final_check_failed'),
-      'Tests failed on development after the merge. The lead will fix it forward.',
-    );
-  });
-
   test('leadCut keeps 200 characters', () {
     final long = 'x' * 250;
     final cut = leadCut(long, 200);
@@ -111,7 +75,6 @@ void main() {
 
   test('new error codes map to their copy', () {
     expect(leadErrorText('UNKNOWN_DECISION'), kLeadDecisionGone);
-    expect(leadErrorText('UNKNOWN_LANDING'), kLeadGone);
     expect(leadErrorText('UNKNOWN_QUESTION'), kLeadGone);
     expect(leadErrorText('PLAN_NOT_WAITING'), 'That plan changed. Look at the newest one.');
     expect(leadErrorText('PLAN_QUESTION_OPEN'), 'Answer the question first.');
@@ -129,13 +92,6 @@ void main() {
       leadErrorText('BRANCH_NAME_INVALID'),
       "Git can't use that branch name. Ask for another.",
     );
-    expect(leadErrorText('NO_REMOTE'), 'This project has no remote to push to.');
-    expect(
-      leadErrorText('LANDING_MOVED'),
-      'That branch was changed outside Antgrid. Check it before opening a pull request.',
-    );
-    expect(leadErrorText('LANDING_NOT_READY'), 'Work is still landing on that branch.');
-    expect(leadErrorText('LANDING_PUBLISHED'), 'That branch already has a pull request.');
   });
 
   test('leadStripCollapsed says task once and counts what is up next', () {
@@ -157,8 +113,6 @@ void main() {
     expect(leadDecisionsCount(2), '2 decisions');
     expect(leadPlanConfirmed('10:30', 1), 'You confirmed it at 10:30 · 1 question answered');
     expect(leadPlanConfirmed('10:30', 2), 'You confirmed it at 10:30 · 2 questions answered');
-    expect(leadHandOffSummary(1, 'main'), '1 task landed on main');
-    expect(leadHandOffSummary(2, 'main'), '2 tasks landed on main');
     expect(leadUnavailableTitle(null), 'Lead unavailable');
     expect(leadUnavailableTitle('14:00'), 'Lead unavailable · resets 14:00');
     expect(leadRecommendedLabel('Yes'), 'Yes (recommended)');
@@ -213,11 +167,7 @@ void main() {
     );
   });
 
-  test('stuck and first-run copy', () {
-    expect(
-      kLeadStuckBody,
-      'The lead changed course and the task still made no progress, so it stopped and is asking you.',
-    );
+  test('first-run copy', () {
     expect(
       kLeadFirstRunSub,
       'The lead decides what gets done and checks it. Its agents plan and make the changes.',
@@ -244,7 +194,6 @@ void main() {
     for (final m in LeadWorkerMode.values) {
       expect(leadWorkerModeHelp(m), isNotEmpty);
     }
-    expect(leadMergeInto('development'), 'Merge into development');
   });
 
   test('worker mode help promises no Antgrid check', () {
@@ -255,8 +204,25 @@ void main() {
     }
   });
 
-  test('merge refusals read as plain sentences', () {
-    expect(leadErrorText('NOTHING_TO_MERGE'), 'This work is already on the base branch.');
+  test('refusals read as plain sentences', () {
     expect(leadErrorText('LEAD_NOT_OPEN'), kLeadNotRunning);
+    expect(leadErrorText('NOTHING_TO_MERGE'), kLeadRequestRefused);
+  });
+
+  test('the done card names the branch and the pull request link', () {
+    expect(leadDoneHeader('Rate limit'), 'Rate limit is done.');
+    expect(leadDoneOnBranch('feat/x'), 'The work is on feat/x');
+    expect(kLeadOpenPr, 'Open pull request');
+  });
+
+  test('a panel approval line has no goal label when the request has no goal', () {
+    expect(leadPanelApprovalLine(null, 'Run it?'), 'Run it?');
+    expect(leadPanelApprovalLine('Merge', 'Run it?'), 'Merge · Run it?');
+  });
+
+  test('the new-branch note says the branch is made when the agent starts', () {
+    final note = leadPlanNewBranchNote(2, 'feat/x', 'main');
+    expect(note, contains('when its agent starts'));
+    expect(note, isNot(contains('press OK')));
   });
 }

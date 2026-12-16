@@ -6,7 +6,7 @@ import { createMessage, type AbMessage } from "../protocol";
 import { runGit } from "../git-spawn";
 import { postLeadTool } from "../mcp/lead-profile";
 import { pathBelow } from "../worktrees/path-guard";
-import { isSingleLineCommand } from "./command-match";
+import { isSingleLineCommandText } from "antgrid-agents/structured/permission-command";
 
 /**
  * These drivers stand in for real agents so the gate eval can exercise every
@@ -160,13 +160,7 @@ async function resolveTitles(env: Record<string, string>, tool: string, args: un
   const tasks = state.ok ? ((state.result as { tasks?: StateTask[] }).tasks ?? []) : [];
   const task = tasks.find((t) => t.title === taskTitle);
   if (!task) return { ...rest, taskId: `no task titled ${taskTitle}` };
-  if (tool === "start_worker") {
-    return {
-      taskId: task.id,
-      goalIds: task.goals.filter((g) => g.state !== "done" && g.state !== "dropped").map((g) => g.id),
-      ...rest,
-    };
-  }
+  if (tool === "start_worker") return { taskId: task.id, ...rest };
   const goal = task.goals.find((g) => g.title === goalTitle);
   const report = task.workers.map((w) => w.lastReport?.text).filter((t): t is string => t !== undefined).at(-1);
   return {
@@ -400,7 +394,7 @@ export class ScriptedWorkerDriver extends ScriptedBase {
       permissionId,
       title: `Run ${ask.command}`,
       command: ask.command,
-      commandExact: ask.exact ?? isSingleLineCommand(ask.command),
+      commandExact: ask.exact ?? isSingleLineCommandText(ask.command),
       ...(ask.shell !== undefined ? { commandShell: ask.shell } : {}),
       options,
     }));

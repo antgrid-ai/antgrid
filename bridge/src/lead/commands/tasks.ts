@@ -3,26 +3,20 @@
 // call sites authorization-feed.test.ts scans.
 
 import { randomUUID } from "node:crypto";
-import { LS_REMOTE_TIMEOUT_MS, runGitRemote } from "../../git-branches";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import {
-  COURSE_LEVER_TEXT,
   DONE_AUTO_CLOSE_MS,
   LeadRefusal,
   MAX_GOALS_PER_TASK,
   MAX_TASK_DEPS,
   NOW_TEXT_MAX,
-  isReportOnly,
-  isUnmergedDone,
   TITLE_MAX,
   authorizes,
   citesTask,
   shortTitle,
-  taskBaseBranch,
   uncite,
   type ClosePreview,
-  type CourseLever,
   type HistoryEvent,
   type LeadApproval,
   type LeadGoal,
@@ -37,14 +31,11 @@ import {
   type UserMessage,
 } from "../contracts";
 import { draftDigest } from "../draft-digest";
-import { isAncestor } from "../git-integrate";
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingCandidates, keepGoingWaits, openBacklogItems, positionOf } from "../backlog-order";
 import { liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
 import { leadBranchStem, taskSlug } from "../branch-names";
-import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { ring } from "../store";
 import { workerModeFor } from "../worker-mode";
-import { proofLine as joinProofLine } from "../proof-runner";
 import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
@@ -56,11 +47,12 @@ import {
   syncWorkerDecisions,
 } from "./decisions";
 import { resolveLeadQuestionsFor } from "./ask-user";
-import { cutLanding, dropEmptyProposedLanding, failPublish, finishPublish, landingMembers, proposeLanding, settleLanding } from "./landings";
-import { checkGoal, integrateForUser, refreshFreshness } from "./proof";
 import { withdrawStoppedWorkerQuestions } from "./questions";
+import { restartWorker } from "./workers";
 import { sendToTaskWorker, sendToTaskWorkers, setTriage } from "./triage";
 import { recordPlanOk, recordUserText } from "./user-text";
+
+export const GOAL_EXPECTS_DEFAULT = "The agent's report says what it did for this goal and how to check it.";
 
 export type Actor = "lead" | "user";
 export type Result = Record<string, unknown>;
@@ -110,38 +102,18 @@ export function unfinished(task: LeadTask): void {
   if (isFinished(task)) throw new LeadRefusal("TASK_FINISHED", "This task is finished.");
 }
 
-/** The refusal for a goal added to a finished task; a done one still takes a merge goal, so the text says so. */
+/** A done task still takes a goal (how the work ends is decided after it is done); only a cancelled one is final. */
 function unfinishedForGoal(task: LeadTask): void {
-  if (task.state === "done") {
-    throw new LeadRefusal(
-      "TASK_FINISHED",
-      `Task "${task.title}" is done. Only a merge goal can be added to it, while its work is not merged; anything else is a new task.`,
-    );
-  }
-  if (task.state === "cancelled") throw new LeadRefusal("TASK_FINISHED", "This task was cancelled.");
+  if (task.state === "cancelled" || task.closedAt !== undefined) throw new LeadRefusal("TASK_FINISHED", "This task is finished and closed.");
 }
 
-/** The task's one agent that is running with its own copy, or undefined when
- *  there is none or several: the bridge never guesses which of two takes a goal. */
-function soleLiveWorker(d: LeadStoreState, taskId: string): LeadWorker | undefined {
-  const live = d.workers.filter(
-    (w) => w.taskId === taskId && !w.gone && w.wantRunning && w.branch !== null && w.checkoutKind === "managed-worktree",
-  );
-  return live.length === 1 ? live[0] : undefined;
-}
-
-const MAX_GOALS_PER_WORKER = 10;
-
-/** Gives a goal added after Start to the task's one agent, so run_proof can run
- *  it in that agent's copy. Grants nothing: proof commands still come only from
- *  the task's allowed commands. */
-function attachToSoleWorker(d: LeadStoreState, task: LeadTask, goal: LeadGoal): string | null {
-  if (task.state !== "working") return null;
-  const w = soleLiveWorker(d, task.id);
-  if (!w || w.goalIds.length >= MAX_GOALS_PER_WORKER) return null;
-  w.goalIds.push(goal.id);
-  goal.state = "active";
-  return w.sessionId;
+/** The task's one agent: the newest row that is not gone, running or stopped. A
+ *  replacement continues in the predecessor's copy, so the older rows only
+ *  matter for what they reported. */
+export function currentWorker(d: Pick<LeadStoreState, "workers">, taskId: string): LeadWorker | undefined {
+  return d.workers
+    .filter((w) => w.taskId === taskId && !w.gone)
+    .sort((a, b) => Number(b.wantRunning) - Number(a.wantRunning) || b.startedAt - a.startedAt)[0];
 }
 
 export function hist(task: LeadTask, at: number, kind: HistoryEvent["kind"], text: string, goalId?: string): void {
@@ -221,10 +193,41 @@ async function localBranchExists(ctx: LeadCtx, name: string): Promise<boolean> {
 const BRANCH_NAME_OK = /^[^-\s][^\s]{0,199}$/;
 const branchNameOk = (name: string): boolean => BRANCH_NAME_OK.test(name) && !name.includes("..") && name !== "HEAD";
 
-async function isLeadBranch(ctx: LeadCtx, state: LeadStoreState, name: string, stem?: string): Promise<boolean> {
-  if (state.workers.some((w) => w.branch === name)) return true;
+/** A branch the user named for a task's work is that task's agent's branch too, but it is theirs, not Antgrid's. */
+function isNamedNewBranch(state: Pick<LeadStoreState, "tasks">, name: string): boolean {
+  return state.tasks.some((t) => t.newBranch?.name === name);
+}
+
+/** Names that other live tasks have claimed for their own branch, whether or not their agent has made it yet. */
+export function claimedNewBranches(state: Pick<LeadStoreState, "tasks">, exceptTaskId?: string): string[] {
+  return state.tasks
+    .filter((t) => t.id !== exceptTaskId && t.newBranch !== undefined && t.closedAt === undefined && t.state !== "cancelled")
+    .map((t) => t.newBranch!.name);
+}
+
+export async function isLeadBranch(ctx: LeadCtx, state: LeadStoreState, name: string, stem?: string): Promise<boolean> {
+  if (state.workers.some((w) => w.branch === name) && !isNamedNewBranch(state, name)) return true;
   const s = stem ?? (await leadBranchStem(ctx.git, ctx.projectPath));
   return name.startsWith(`${s}/`);
+}
+
+/** A merge or pull-request target is a bare git argument, and never an agent's branch: landing work there would make the worker's own copy look merged. */
+export function checkGoalTargets(d: Pick<LeadStoreState, "tasks" | "workers">, goals: readonly { proof: ProofSpec }[]): void {
+  for (const g of goals) {
+    const into = g.proof.kind === "report" ? undefined : g.proof.into;
+    if (into === undefined) continue;
+    if (!branchNameOk(into)) {
+      throw new LeadRefusal("BRANCH_NAME_INVALID", `Git can't use "${into.slice(0, 60)}" as a branch name. Pick the branch the user named.`);
+    }
+    if (isAgentBranchName(d, into)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+  }
+}
+
+/** The names Antgrid's agents use, plus any branch a worker row records that the user did not name. */
+function isAgentBranchName(d: Pick<LeadStoreState, "tasks" | "workers">, name: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower === "lead" || lower === "antgrid-lead" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-lead/") || lower.startsWith("lead/")) return true;
+  return d.workers.some((w) => w.branch === name) && !isNamedNewBranch(d, name);
 }
 
 const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}]/u.test(c);
@@ -255,42 +258,13 @@ async function defaultBase(ctx: LeadCtx): Promise<string | null> {
   return head !== null && branchNameOk(head) ? head : null;
 }
 
-const BASE_REQUIRED_TEXT = "This task merges, so it needs a branch to merge into. The user can pick one on the draft card.";
-const AGENT_BRANCH_TEXT = "That branch belongs to an agent. Pick the branch the work should land on.";
-
-/** The text of a hint is recorded through here so `commands/approvals.ts` never holds the writer itself. */
-export function recordHintForUser(
-  actor: Actor,
-  draft: LeadStoreState,
-  at: number,
-  text: string,
-  taskId: string,
-): UserMessage {
-  requireUser(actor, "send a hint");
-  const id = recordUserText(draft, at, text, "hint", taskId, "explicit");
-  return draft.userMessages.find((x) => x.id === id) ?? { id, at, text, via: "hint", taskId, binding: "explicit" };
-}
+export const AGENT_BRANCH_TEXT = "That branch belongs to an agent. Pick the branch the work should land on.";
 
 function goalList(task: LeadTask): string {
   return task.goals
     .filter((g) => g.state !== "dropped")
     .map((g, i) => `${i + 1}. ${g.title}`)
     .join("; ");
-}
-
-function checkProof(task: Pick<LeadTask, "allowedCommands">, proof: ProofSpec): void {
-  if (proof.kind !== "commands") return;
-  for (const c of proof.commands) {
-    if (!task.allowedCommands.some((a) => commandsEqual(a.command, c))) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "Every proof command must be one of the task's allowed commands.");
-    }
-  }
-}
-
-function singleLine(command: string): void {
-  if (!isSingleLineCommand(command)) {
-    throw new LeadRefusal("COMMAND_NOT_SINGLE_LINE", "A command must be one single line with no line breaks.");
-  }
 }
 
 export function messageById(state: LeadStoreState, id: string): UserMessage {
@@ -313,10 +287,6 @@ const BLOCKING_NEEDS_YOU: ReadonlySet<LeadNeedsYou["kind"]> = new Set([
   "approval",
   "worker_question",
   "worker_failed",
-  "stuck",
-  "runaway",
-  "base_blocked",
-  "final_check_blocked",
   "worker_exited",
 ]);
 
@@ -355,15 +325,12 @@ function beginTask(
   t: LeadTask,
   at: number,
   by: { kind: "user" | "keep_going" | "message"; userMessageId?: string },
-  base: string | undefined,
 ): void {
   t.state = "queued";
-  if (base) t.integration = { base, state: "pending" };
   if (t.backlog) {
     t.backlog.startedBy = { kind: by.kind, ...(by.userMessageId ? { userMessageId: by.userMessageId } : {}), at };
     appendChange(t, at, by.kind === "keep_going" ? "bridge" : "user_chat", "started", by.kind === "keep_going" ? "Started by keep going" : "Started", by.userMessageId ? { userMessageId: by.userMessageId } : {});
   }
-  settleLanding(d, t.base?.landingId, at);
 }
 
 function pickId(p: unknown): string | undefined {
@@ -386,8 +353,7 @@ function keepGoingStillAllows(ctx: LeadCtx, d: LeadStoreState, t: LeadTask, at: 
  *  waits for one, so more tasks can briefly run than the limit. */
 export async function assignSlots(ctx: LeadCtx): Promise<void> {
   // Git and the keep-going choice stay outside the store lock. Only as many
-  // picks as there are free slots are prepared, so keep going never cuts a
-  // branch for an item that will not start now.
+  // picks as there are free slots are prepared.
   const free = (() => {
     const s = ctx.read();
     return (s.lead?.concurrency ?? 1) - s.tasks.filter((t) => holdsSlot(s, t)).length - s.tasks.filter((t) => t.state === "queued" && !depBlocked(s, t)).length;
@@ -401,15 +367,6 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     for (const id of picked) {
       const t = ctx.read().tasks.find((x) => x.id === id);
       if (!t) continue;
-      const landing = t.base?.landingId ? ctx.read().landings.find((l) => l.id === t.base!.landingId) : undefined;
-      if (landing && (landing.state === "proposed" || landing.state === "cutting")) {
-        try {
-          await cutLanding(ctx, landing.id);
-        } catch (err) {
-          log.warn({ taskId: id, code: (err as { code?: string }).code }, "lead_keep_going_cut_failed");
-          continue;
-        }
-      }
       const b = t.base?.branch ?? fallback;
       pickBases.set(id, b && (await localBranchExists(ctx, b)) ? b : null);
     }
@@ -431,10 +388,10 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         const t = d.tasks.find((x) => x.id === id);
         const base = pickBases.get(id);
         if (!t || t.state !== "draft" || base === undefined) continue;
-        if (base === null && !isReportOnly(t)) continue;
+        if (base === null) continue;
         // The picks were made before git was awaited; the user or the Lead may have changed what keep going may start since.
         if (!keepGoingStillAllows(ctx, d, t, at)) continue;
-        beginTask(d, t, at, { kind: "keep_going" }, base ?? undefined);
+        beginTask(d, t, at, { kind: "keep_going" });
         promoted.push({ id: t.id, title: t.title });
       }
     }
@@ -447,13 +404,12 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         delete t.now;
         ctx.idleTold.delete(t.id);
         hist(t, at, "task_started", "Task started.");
-        const landing = t.base?.landingId ? d.landings.find((l) => l.id === t.base!.landingId) : undefined;
         started.push({
           id: t.id,
           title: t.title,
           goals: goalList(t),
-          base: taskBaseBranch(t) ?? "",
-          newBranch: landing && t.base?.from !== undefined ? landing.branch : "",
+          base: t.base?.branch ?? "",
+          newBranch: t.newBranch?.name ?? "",
           // A reopened task still has its agent and its copy.
           agents: d.workers.filter((w) => w.taskId === t.id && !w.gone).length,
         });
@@ -510,12 +466,11 @@ type CreateTaskInput = {
     userMessageId: string;
     dependsOn?: number[];
     proof: ProofSpec;
+    expects: string;
     assumed?: string;
   }[];
-  allowedCommands: { command: string; userMessageId: string }[];
   decisionIds?: string[];
   afterTaskIds?: string[];
-  research?: true;
   replaceDraftId?: string;
   base?: { branch: string; quote: string; userMessageId: string };
   newBranch?: { name: string; from?: string; fromQuote?: string; userMessageId?: string };
@@ -541,6 +496,7 @@ function heldByOwnerElsewhere(d: LeadStoreState, m: UserMessage, taskId: string 
 async function checkNewBranch(
   ctx: LeadCtx,
   nb: NonNullable<CreateTaskInput["newBranch"]>,
+  exceptTaskId?: string,
 ): Promise<{ name: string; from: string; fromDefault: boolean }> {
   const name = nb.name;
   const bad = (why: string) => new LeadRefusal("BRANCH_NAME_INVALID", `Git can't use "${name.slice(0, 60)}" as a branch name: ${why}. Pick another name.`);
@@ -549,19 +505,16 @@ async function checkNewBranch(
   if (lower === "lead" || lower === "antgrid-lead" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-lead/") || lower.startsWith("lead/")) {
     throw bad("the name belongs to Antgrid's agents");
   }
+  if (claimedNewBranches(ctx.read(), exceptTaskId).some((n) => n.toLowerCase() === lower)) {
+    throw new LeadRefusal("BRANCH_EXISTS", "Another task already works on that new branch. Pick another name.");
+  }
   if (await isLeadBranch(ctx, ctx.read(), name)) throw bad("the name belongs to an agent");
   if ((await ctx.git(ctx.projectPath, ["check-ref-format", `refs/heads/${name}`])).exitCode !== 0) throw bad("git refuses it");
 
-  const owner = ctx.read().landings.find((l) => l.branch === name);
-  if (owner && (owner.state === "publishing" || owner.state === "published")) {
-    throw new LeadRefusal("LANDING_PUBLISHED", "That branch already has a pull request. Pick another name.");
-  }
-  if (!owner) {
-    for (const b of (await localBranches(ctx)) ?? []) {
-      const l = b.toLowerCase();
-      if (l === lower || lower.startsWith(`${l}/`) || l.startsWith(`${lower}/`)) {
-        throw new LeadRefusal("BRANCH_EXISTS", "That branch already exists; pass it as base instead.");
-      }
+  for (const b of (await localBranches(ctx)) ?? []) {
+    const l = b.toLowerCase();
+    if (l === lower || lower.startsWith(`${l}/`) || l.startsWith(`${lower}/`)) {
+      throw new LeadRefusal("BRANCH_EXISTS", "That branch already exists. Pick another name, or pass it as base if the work should start from it.");
     }
   }
   const dflt = await defaultBase(ctx).catch(() => null);
@@ -577,22 +530,10 @@ async function checkNewBranch(
 export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskInput): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead proposes tasks.");
   if (input.base && input.newBranch) throw new LeadRefusal("INVALID_ARGUMENT", "Pass base or newBranch, not both.");
-  if (input.research && input.replaceDraftId !== undefined) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "A research task starts at once, so it cannot replace a draft.");
-  }
-  if (input.research && input.newBranch) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "A research task does not land anywhere, so it takes no newBranch.");
-  }
-  // A research task starts without the owner's Start, so it may only read and report: nothing it does can land on a branch.
-  if (input.research && (input.goals.length === 0 || input.goals.some((g) => g.proof.kind !== "report") || input.allowedCommands.length > 0)) {
-    throw new LeadRefusal(
-      "INVALID_ARGUMENT",
-      "Research is for reading and reporting only: every goal must be proved by a report and no commands are allowed. Propose a draft for work that changes code.",
-    );
-  }
   // Git reads stay outside the store lock.
   if (input.base) {
-    if (!branchNameOk(input.base.branch) || !(await localBranchExists(ctx, input.base.branch))) {
+    const planned = claimedNewBranches(ctx.read(), input.replaceDraftId).includes(input.base.branch);
+    if (!branchNameOk(input.base.branch) || !(planned || (await localBranchExists(ctx, input.base.branch)))) {
       throw new LeadRefusal(
         "BASE_NOT_FOUND",
         `There is no local branch ${input.base.branch}. Ask the user which existing branch to merge into, or leave base out.`,
@@ -600,13 +541,12 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     }
     if (await isLeadBranch(ctx, ctx.read(), input.base.branch)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
   }
-  const nb = input.newBranch ? await checkNewBranch(ctx, input.newBranch) : undefined;
+  const nb = input.newBranch ? await checkNewBranch(ctx, input.newBranch, input.replaceDraftId) : undefined;
   // Best effort: a failing git must not stop the proposal.
   const fallback = await defaultBase(ctx).catch(() => null);
 
   const made = await ctx.mutate((d) => {
     const at = ctx.now();
-    if (input.research) requireLeadOpen(d);
     let draftOrder: number | undefined;
     let draftId: string | undefined;
     let oldBase: LeadTaskBase | undefined;
@@ -616,7 +556,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       if (old.state !== "draft") {
         throw new LeadRefusal(
           "TASK_NOT_DRAFT",
-          "The task has started. Use add_goal for new goals and request_approval for new commands.",
+          "The task has started. Use add_goal for new goals.",
         );
       }
       if (old.backlog?.confirmed !== undefined) {
@@ -656,22 +596,14 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         throw new LeadRefusal("QUOTE_NOT_FOUND", "The quote is not a verbatim part of the user's message. Quote the user's own words.");
       }
     }
-    for (const a of input.allowedCommands) {
-      singleLine(a.command);
-      const m = ids.has(a.userMessageId) ? messageById(d, a.userMessageId) : undefined;
-      if (!m || !authorizes(m) || !quoteIn(a.command, m.text)) {
-        throw new LeadRefusal(
-          "QUOTE_NOT_FOUND",
-          "An allowed command must appear in a message the user typed themselves. Ask with request_approval instead.",
-        );
-      }
-    }
     if (input.base) {
       const m = ids.has(input.base.userMessageId) ? messageById(d, input.base.userMessageId) : undefined;
       if (!m || !authorizes(m) || !quoteIn(input.base.quote, m.text) || !namesBranch(input.base.quote, input.base.branch)) {
         throw new LeadRefusal("QUOTE_NOT_FOUND", "base must quote the user's own words that name the branch.");
       }
-      if (d.workers.some((w) => w.branch === input.base!.branch)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+      if (d.workers.some((w) => !w.gone && w.branch === input.base!.branch) && !isNamedNewBranch(d, input.base.branch)) {
+        throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+      }
     }
     if (nb && !nb.fromDefault) {
       const spec = input.newBranch!;
@@ -683,8 +615,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     if (input.goals.filter((g) => g.proof.kind === "merge").length > 1) {
       throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
     }
-    const probe = { allowedCommands: input.allowedCommands.map((a) => ({ command: a.command, sourceMessageId: a.userMessageId, at })) };
-    for (const g of input.goals) checkProof(probe, g.proof);
+    checkGoalTargets(d, input.goals);
     input.goals.forEach((g, i) => {
       for (const dep of g.dependsOn ?? []) {
         if (dep >= i) throw new LeadRefusal("INVALID_ARGUMENT", "A goal can only depend on an earlier goal.");
@@ -693,10 +624,8 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
 
     let base: LeadTaskBase | undefined;
     let baseKept: string | undefined;
-    let replacedLanding: string | undefined;
     if (draftId) {
       d.tasks = d.tasks.filter((t) => t.id !== draftId);
-      replacedLanding = oldBase?.landingId;
       // The replacement keeps the draft's id, so messages the user put on this
       // task stay with it; only the ones the lead bound itself and no longer
       // cites are let go.
@@ -709,9 +638,10 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       if (dropped.length > 0) releaseTaskDecisions(d, draftId, dropped);
     }
     if (nb) {
-      const owner = d.landings.find((l) => l.branch === nb.name && l.state !== "publishing" && l.state !== "published");
-      const landingId = owner?.id ?? proposeLanding(d, { name: nb.name, from: nb.from, at });
-      base = { branch: nb.name, by: "lead", at, landingId, from: nb.from };
+      const spec = input.newBranch!;
+      base = nb.fromDefault
+        ? { branch: nb.from, by: "default", at }
+        : { branch: nb.from, by: "lead", at, ...(spec.fromQuote ? { quote: spec.fromQuote.slice(0, 500) } : {}), ...(spec.userMessageId ? { sourceMessageId: spec.userMessageId } : {}) };
     } else if (oldBase?.by === "user") {
       base = oldBase;
       if (input.base && input.base.branch !== oldBase.branch) baseKept = oldBase.branch;
@@ -722,11 +652,6 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     } else if (fallback !== null) {
       base = { branch: fallback, by: "default", at };
     }
-    if (base && base.landingId === undefined) {
-      const owner = d.landings.find((l) => l.branch === base!.branch && (l.state === "open" || l.state === "ready"));
-      if (owner) base = { ...base, landingId: owner.id };
-    }
-    if (replacedLanding !== undefined && replacedLanding !== base?.landingId) dropEmptyProposedLanding(d, replacedLanding);
 
     const id = draftId ?? randomUUID();
     const goalIds = input.goals.map(() => randomUUID());
@@ -751,15 +676,14 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         dependsOn: (g.dependsOn ?? []).map((n) => goalIds[n]!),
         proof: g.proof,
         state: "open",
-        evidence: [],
+        expects: g.expects,
         ...(g.assumed !== undefined ? { assumed: g.assumed } : {}),
       })),
-      allowedCommands: input.allowedCommands.map((a) => ({ command: a.command, sourceMessageId: a.userMessageId, at })),
-      approvedCommands: [],
       afterTaskIds,
       backlog: { source: "user", handPlaced: false, changes: [] },
       ...(base ? { base } : {}),
-      stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
+      ...(nb ? { newBranch: { name: nb.name, at } } : {}),
+      stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
       history: [],
       safeguards: [],
     };
@@ -778,20 +702,14 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
     }
     const adoptedDecisionIds = adoptDecisions(d, id, input.userMessageIds, input.decisionIds);
 
-    if (input.research) {
-      task.research = true;
-      task.state = "queued";
-    }
     return {
       taskId: id,
-      title: task.title,
-      researching: input.research === true,
       result: {
         taskId: id,
         state: task.state,
         base: task.base?.branch ?? null,
         baseBy: task.base?.by ?? null,
-        ...(task.base?.landingId ? { landingId: task.base.landingId } : {}),
+        ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
         adoptedDecisionIds,
         ...(baseKept !== undefined
           ? { baseKept, note: `The user picked ${baseKept} on the draft card, so it stays. Ask the user to change it there.` }
@@ -799,12 +717,6 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       } as Result,
     };
   });
-  if (made.researching) {
-    await assignSlots(ctx);
-    const after = ctx.read().tasks.find((t) => t.id === made.taskId);
-    if (after?.state === "queued") ctx.event("task_queued", { t: made.title, reason: after.now?.text ?? "waiting for a slot" }, [made.taskId]);
-    return { ...made.result, state: after?.state ?? "queued" };
-  }
   return made.result;
 }
 
@@ -831,7 +743,7 @@ export async function listBranches(ctx: LeadCtx): Promise<Result> {
 function quoteSource(d: LeadStoreState, task: LeadTask, id: string, quote: string): UserMessage {
   const m = messageById(d, id);
   if (m.via === "answer") throw new LeadRefusal("INVALID_ARGUMENT", ANSWER_SOURCE_TEXT);
-  if (m.trimmed || m.via === "hint" || m.via === "add_goal" || m.via === "plan_ok" || m.via === "create_pr") {
+  if (m.trimmed || m.via === "hint" || m.via === "add_goal" || m.via === "plan_ok") {
     throw new LeadRefusal("MESSAGE_NOT_BOUND", "Quote a message the user typed in the chat.");
   }
   if (!citesTask(m, task.id)) {
@@ -860,6 +772,18 @@ function citeQuoted(m: UserMessage, task: LeadTask): void {
   m.alsoTaskIds = [...(m.alsoTaskIds ?? []), task.id];
 }
 
+/** Puts a finished task back to work to take a goal that ends it (a merge, a push, a pull request). It goes
+ *  straight to working rather than waiting for a slot: its agent and copy already exist. */
+function reopenForEnding(task: LeadTask, goal: LeadGoal, messageId: string, at: number): void {
+  task.state = "working";
+  delete task.finishedAt;
+  delete task.doneSummary;
+  delete task.doneWithoutProof;
+  task.reopenedAfterDone = { at, goalId: goal.id, userMessageId: messageId };
+  task.now = { text: `Working on: ${goal.title}`.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
+  hist(task, at, "task_reopened", `Reopened: ${goal.title}`.slice(0, 200), goal.id);
+}
+
 export async function addGoalTool(
   ctx: LeadCtx,
   actor: Actor,
@@ -871,29 +795,21 @@ export async function addGoalTool(
     userMessageId: string;
     dependsOn?: string[];
     proof: ProofSpec;
+    expects: string;
     assumed?: string;
   },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead adds goals this way.");
-  if (input.proof.kind === "pull_request") throw new LeadRefusal("INVALID_ARGUMENT", "The pull request goal is Antgrid's; the user's Create PR tap adds it.");
-  if (input.proof.kind === "merge" && findTask(ctx.read(), input.taskId).state === "done") {
-    return mergeAfterDone(ctx, input.taskId, { by: "lead", ...input });
-  }
   const added = await ctx.mutate((d) => {
     const task = findTask(d, input.taskId);
     unfinishedForGoal(task);
+    notBusy(task);
     const m = quoteSource(d, task, input.userMessageId, input.quote);
     if (task.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
-    checkProof(task, input.proof);
-    if (input.proof.kind === "merge" && task.state !== "draft" && !task.integration?.base) {
-      throw new LeadRefusal(
-        "BASE_REQUIRED",
-        "This task started without a branch to merge into, so it cannot get a merge goal. Propose a new task for work that merges.",
-      );
-    }
     if (input.proof.kind === "merge" && task.goals.some((g) => g.proof.kind === "merge" && g.state !== "dropped")) {
       throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
     }
+    checkGoalTargets(d, [input]);
     for (const dep of input.dependsOn ?? []) {
       if (!task.goals.some((g) => g.id === dep)) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${dep} on this task.`);
     }
@@ -910,188 +826,41 @@ export async function addGoalTool(
       dependsOn: input.dependsOn ?? [],
       proof: input.proof,
       state: "open",
-      evidence: [],
+      expects: input.expects,
       ...(input.assumed !== undefined ? { assumed: input.assumed } : {}),
     };
     task.goals.push(goal);
-    const attachedTo = input.proof.kind === "merge" ? null : attachToSoleWorker(d, task, goal);
-    const several = task.state === "working" && attachedTo === null && input.proof.kind !== "merge"
-      ? d.workers.filter((w) => w.taskId === task.id && !w.gone && w.wantRunning).map((w) => w.sessionId)
-      : [];
+    const reopened = task.state === "done";
+    if (reopened) reopenForEnding(task, goal, m.id, at);
+    const worker = currentWorker(d, task.id);
     setTriage(d, m, "new_goal", [task.id], undefined, at);
     ctx.idleTold.delete(task.id);
     hist(task, at, "goal_added", `Goal added: ${goal.title}`, goal.id);
-    return { goalId: goal.id, taskId: task.id, attachedTo, workers: several.length > 1 ? several : undefined };
-  });
-  if (added.attachedTo === null) {
-    return { goalId: added.goalId, attachedTo: null, ...(added.workers ? { workers: added.workers } : {}) };
-  }
-  const told = await sendToTaskWorker(ctx, added.taskId, added.attachedTo, renderGoalAdded({ quote: input.quote, proof: input.proof }));
-  return {
-    goalId: added.goalId,
-    attachedTo: added.attachedTo,
-    told: { status: told.status, ...(told.code !== undefined ? { code: told.code } : {}) },
-  };
-}
-
-type MergeSource =
-  | { by: "lead"; title: string; ref?: string; quote: string; userMessageId: string; assumed?: string }
-  | { by: "user"; /** Runs once the branches are known and before anything is written. */ gate?: (branches: MergeBranch[]) => void };
-
-type MergeBranch = { workerId: string; branch: string; ahead: number; containsBase: boolean; running: boolean };
-
-/** The checks that need no git: what a done task must be to take a merge goal. */
-function checkMergeable(d: LeadStoreState, taskId: string): { task: LeadTask; base: string } {
-  const task = findTask(d, taskId);
-  if (task.state !== "done") throw new LeadRefusal("TASK_NOT_FINISHED", "This task is not done, so there is nothing to reopen for a merge.");
-  notBusy(task);
-  if (task.research) throw new LeadRefusal("RESEARCH_TASK", "A research task only reports; it has nothing to merge.");
-  if (task.goals.some((g) => g.proof.kind === "merge" && g.state !== "dropped")) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
-  }
-  const base = taskBaseBranch(task);
-  if (base === undefined || isReportOnly(task)) {
-    throw new LeadRefusal("BASE_REQUIRED", "This task has no branch to merge into, so it cannot be merged.");
-  }
-  if (task.integration?.state === "merged") {
-    throw new LeadRefusal("NOTHING_TO_MERGE", `Task "${task.title}"'s work is already in ${base}.`);
-  }
-  if (task.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
-  const landing = task.base?.landingId ? d.landings.find((l) => l.id === task.base!.landingId) : undefined;
-  if (landing && (landing.state === "publishing" || landing.state === "published")) {
-    throw new LeadRefusal("LANDING_PUBLISHED", "This task's branch already has a pull request, so it cannot be merged this way.");
-  }
-  return { task, base };
-}
-
-/** Reopens a task that finished without a merge, to take exactly one merge goal.
- *
- *  The only Lead-reachable way from done back to working, and it is the user's
- *  own words (or their tap on the Done card) that opens it. It goes straight to
- *  working, as a resumed task does, rather than waiting for a slot: it starts
- *  no agent, and integrate needs only the worker row and its branch. The stall
- *  counter is left alone so the guard is not weakened. */
-async function mergeAfterDone(ctx: LeadCtx, taskId: string, src: MergeSource): Promise<Result & { goalId: string; base: string; branches: MergeBranch[] }> {
-  const first = checkMergeable(ctx.read(), taskId);
-  const { base } = first;
-  if (!branchNameOk(base) || !(await localBranchExists(ctx, base))) {
-    throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${base} no longer exists. Ask the user which branch to merge into.`);
-  }
-  const branches: MergeBranch[] = [];
-  for (const w of ctx.read().workers) {
-    if (w.taskId !== taskId || w.gone || !w.branch) continue;
-    const ref = `refs/heads/${w.branch}`;
-    const count = await gitOut(ctx, ctx.projectPath, ["rev-list", "--count", `refs/heads/${base}..${ref}`]);
-    if (count === null) continue;
-    branches.push({
-      workerId: w.sessionId,
-      branch: w.branch,
-      ahead: Number.parseInt(count, 10) || 0,
-      containsBase: await isAncestor(ctx.git, ctx.projectPath, `refs/heads/${base}`, ref),
-      running: w.wantRunning,
-    });
-  }
-  if (!branches.some((b) => b.ahead > 0)) {
-    // Recorded before refusing so the Done card's Merge button and the Lead's
-    // not-merged flag stop offering a merge that can never do anything.
-    await ctx.mutate((d) => {
-      const t = findTask(d, taskId);
-      if (t.state === "done" && t.integration?.state !== "merged") t.integration = { base, state: "merged" };
-    });
-    throw new LeadRefusal("NOTHING_TO_MERGE", `Task "${first.task.title}"'s work is already in ${base}.`);
-  }
-
-  if (src.by === "user") src.gate?.(branches);
-
-  const goalId = await ctx.mutate((d) => {
-    let task: LeadTask;
-    try {
-      task = checkMergeable(d, taskId).task;
-    } catch (err) {
-      if (err instanceof LeadRefusal && (err.code === "TASK_NOT_FINISHED" || err.code === "TASK_BUSY" || err.code === "INVALID_ARGUMENT")) {
-        throw new LeadRefusal("TASK_BUSY", "The task changed. Check it and try again.");
-      }
-      throw err;
-    }
-    const at = ctx.now();
-    let title: string;
-    let quote: string;
-    let messageId: string;
-    if (src.by === "lead") {
-      const m = quoteSource(d, task, src.userMessageId, src.quote);
-      citeQuoted(m, task);
-      setTriage(d, m, "new_goal", [task.id], undefined, at);
-      title = src.title;
-      quote = src.quote;
-      messageId = m.id;
-    } else {
-      // The tap is recorded as a goal the user added, which never authorizes a command: the merge goal needs none.
-      title = `Merge into ${base}`.slice(0, TITLE_MAX);
-      quote = title;
-      messageId = recordUserText(d, at, title, "add_goal", task.id, "explicit");
-    }
-    const goal: LeadGoal = {
-      id: randomUUID(),
-      title,
-      ref: src.by === "lead" && src.ref ? src.ref : `G${task.goals.length + 1}`,
-      quote,
-      sourceMessageId: messageId,
-      addedAt: at,
-      addedAfterStart: true,
-      dependsOn: [],
-      proof: { kind: "merge" },
-      state: "open",
-      evidence: [],
-      ...(src.by === "lead" && src.assumed !== undefined ? { assumed: src.assumed } : {}),
+    return {
+      goalId: goal.id,
+      taskId: task.id,
+      reopened,
+      workerId: worker?.sessionId,
+      stopped: worker !== undefined && (worker.stoppedAt !== undefined || !worker.wantRunning),
     };
-    task.goals.push(goal);
-    task.state = "working";
-    delete task.finishedAt;
-    delete task.doneWithoutProof;
-    delete task.finalCheck;
-    task.integration = { base, state: "pending" };
-    task.mergeAfterDone = { at, goalId: goal.id, userMessageId: messageId };
-    task.now = { text: `Merging into ${base}`.slice(0, NOW_TEXT_MAX), at, by: "bridge" };
-    hist(task, at, "task_reopened", `Reopened to merge into ${base}.`);
-    hist(task, at, "goal_added", `Goal added: ${goal.title}`, goal.id);
-    ctx.idleTold.delete(task.id);
-    settleLanding(d, task.base?.landingId, at);
-    return goal.id;
   });
-  return { goalId, reopened: true, base, branches };
-}
-
-/** The Done card's merge button. One branch that holds the work and already
- *  contains the base merges at once as the user, with no Lead turn and no
- *  agent; anything else is handed to the Lead as a request. */
-export async function mergeDoneTask(ctx: LeadCtx, actor: Actor, input: { taskId: string }): Promise<Result> {
-  requireUser(actor, "merge a task");
-  // Anything but the direct merge below is a request to the Lead, which a
-  // closed Lead cannot take; refuse before the task is reopened for it.
-  const gate = (branches: MergeBranch[]): void => {
-    const held = branches.filter((b) => b.ahead > 0);
-    if (held.length === 1 && held[0]!.containsBase) return;
-    requireLeadOpen(ctx.read());
-  };
-  const r = await mergeAfterDone(ctx, input.taskId, { by: "user", gate });
-  const ahead = r.branches.filter((b) => b.ahead > 0);
-  const only = ahead.length === 1 ? ahead[0]! : undefined;
-  const task = findTask(ctx.read(), input.taskId);
-  if (only?.containsBase) {
+  if (added.reopened) await assignSlots(ctx);
+  const result: Result = { goalId: added.goalId, ...(added.reopened ? { reopened: true } : {}) };
+  if (added.workerId === undefined) return { ...result, attachedTo: null };
+  if (added.stopped) {
     try {
-      const out = await integrateForUser(ctx, input.taskId, only.workerId);
-      if (out.status === "started") return { merging: true };
+      await restartWorker(ctx, "lead", { workerId: added.workerId });
     } catch (err) {
       if (!(err instanceof LeadRefusal)) throw err;
+      return { ...result, attachedTo: added.workerId, told: { status: "refused", code: err.code } };
     }
   }
-  const next = ahead.length > 1
-    ? "More than one agent branch holds work: have one agent bring the others and the base into its branch, run its proofs, then call integrate."
-    : only && !only.containsBase
-      ? `Branch ${only.branch} does not contain the latest ${r.base}: ask its agent to merge ${r.base} in (routine git), run the proofs again, then call integrate.`
-      : "Run the proofs again if they are stale, then call integrate.";
-  ctx.event("merge_requested", { t: task.title, g: task.goals.find((g) => g.id === r.goalId)?.title ?? "", base: r.base, next }, [task.id]);
-  return { merging: false };
+  const told = await sendToTaskWorker(ctx, added.taskId, added.workerId, renderGoalAdded({ quote: input.quote, expects: input.expects }));
+  return {
+    ...result,
+    attachedTo: added.workerId,
+    told: { status: told.status, ...(told.code !== undefined ? { code: told.code } : {}) },
+  };
 }
 
 /** Records the user's choice of how much workers may do without asking and moves the running agents to it at once. It wakes nobody. */
@@ -1121,7 +890,7 @@ export async function setWorkerMode(ctx: LeadCtx, actor: Actor, input: { mode: L
 export async function replaceGoal(
   ctx: LeadCtx,
   actor: Actor,
-  input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec },
+  input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec; expects: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead replaces goals.");
   const swapped = await ctx.mutate((d) => {
@@ -1130,12 +899,12 @@ export async function replaceGoal(
     const old = found.goal;
     notBusy(task);
     unfinished(task);
-    if (old.proof.kind === "merge") throw new LeadRefusal("MERGE_GOAL_BRIDGE_OWNED", "The merge goal is the bridge's. Cancel the task or ask the user.");
     if (old.state === "done" || old.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "That goal is already finished.");
-    if (old.proof.kind === "pull_request") throw new LeadRefusal("INVALID_ARGUMENT", "The pull request goal is the bridge's. Cancel the task or ask the user.");
-    if (input.proof.kind === "merge" || input.proof.kind === "pull_request") throw new LeadRefusal("INVALID_ARGUMENT", "A replacement goal cannot be a merge or pull request goal.");
     const m = quoteSource(d, task, input.userMessageId, input.quote);
-    checkProof(task, input.proof);
+    if (input.proof.kind === "merge" && task.goals.some((g) => g.id !== old.id && g.proof.kind === "merge" && g.state !== "dropped")) {
+      throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
+    }
+    checkGoalTargets(d, [input]);
     // The replaced goal stays stored beside its replacement, so the cap counts every goal.
     if (task.goals.length >= MAX_GOALS_PER_TASK) {
       throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
@@ -1153,18 +922,14 @@ export async function replaceGoal(
       dependsOn: old.dependsOn,
       proof: input.proof,
       state: "open",
-      evidence: [],
+      expects: input.expects,
       replaces: old.id,
     };
     old.state = "dropped";
+    clearPrFor(task, old.id);
     old.replacedBy = goal.id;
     task.goals.push(goal);
     for (const g of task.goals) g.dependsOn = g.dependsOn.map((x) => (x === old.id ? goal.id : x));
-    for (const w of d.workers) {
-      if (w.taskId === task.id) w.goalIds = w.goalIds.map((x) => (x === old.id ? goal.id : x));
-    }
-    // A replaced goal nobody held still needs an agent whose copy can prove it.
-    if (!d.workers.some((w) => w.taskId === task.id && !w.gone && w.goalIds.includes(goal.id))) attachToSoleWorker(d, task, goal);
     setTriage(d, m, "new_goal", [task.id], undefined, at);
     ctx.idleTold.delete(task.id);
     hist(task, at, "goal_replaced", `Goal replaced: ${old.title}`, goal.id);
@@ -1176,27 +941,6 @@ export async function replaceGoal(
       )
     : [];
   return { newGoalId: swapped.goalId, told };
-}
-
-export async function changeCourse(
-  ctx: LeadCtx,
-  actor: Actor,
-  input: { taskId: string; lever: CourseLever; why: string },
-): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead changes course.");  if (/[\u0000-\u001f\u007f]/.test(input.why)) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "why is one line without control characters.");
-  }
-  return ctx.mutate((d) => {
-    const task = findTask(d, input.taskId);
-    if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
-    if (!ctx.stall.sendGateClosed(task.stall)) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "The task has not stalled, so there is no course to change.");
-    }
-    const at = ctx.now();
-    task.stall = ctx.stall.onCourseChanged(task.stall, input.lever, at);
-    hist(task, at, "course_changed", `Changed course: ${COURSE_LEVER_TEXT[input.lever]}. ${input.why}`);
-    return { changedAt: at, lever: input.lever };
-  });
 }
 
 export async function changeTask(
@@ -1293,6 +1037,11 @@ export async function renameTask(ctx: LeadCtx, actor: Actor, taskId: string, tit
   return {};
 }
 
+/** The link was proven by one goal, so it goes when that goal is no longer done. */
+function clearPrFor(task: LeadTask, goalId: string): void {
+  if (task.pr?.goalId === goalId) delete task.pr;
+}
+
 export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskId?: string): Promise<Result> {
   const r = await ctx.mutate((d) => {
     const { task, goal } = findGoal(d, goalId);
@@ -1302,30 +1051,14 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
       throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this backlog item. Change it through update_backlog.");
     }
     if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "A goal that is done cannot be dropped.");
-    if (goal.proof.kind === "merge") notBusy(task);
     const at = ctx.now();
     goal.state = "dropped";
+    clearPrFor(task, goal.id);
     hist(task, at, "goal_dropped", `Goal dropped: ${goal.title}`, goal.id);
-    // Without its goal nothing is opening the pull request, so the branch waits for another tap.
-    if (goal.proof.kind === "pull_request") failPublish(d, goal.proof.landingId, at);
     // Dropping the last open goal leaves nothing to wait for, so the task is done.
-    let finished: { ready?: string; replan: boolean } | undefined;
+    let finished: { replan: boolean } | undefined;
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
-      // Cards and a failed merge attempt belonged to goals that are no longer
-      // wanted; the git-settings card is about the repository, not a goal.
-      resolveNeedsYou(
-        d,
-        at,
-        (n) =>
-          n.taskId === task.id &&
-          ((n.kind === "base_blocked" && n.detail?.reason !== "git_settings_changed") || n.kind === "final_check_blocked"),
-      );
-      if (task.integration && task.integration.state !== "merged") task.integration = { base: task.integration.base, state: "pending" };
-      delete task.finalCheck;
-      finished = {
-        ready: settleLanding(d, task.base?.landingId, at).ready,
-        replan: task.mergeAfterDone || goal.proof.kind === "pull_request" ? false : onTaskFinishedForBacklog(d, task, at),
-      };
+      finished = { replan: task.reopenedAfterDone ? false : onTaskFinishedForBacklog(d, task, at) };
     }
     return { id: task.id, title: task.title, goal: goal.title, finished };
   });
@@ -1333,7 +1066,6 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
   if (r.finished) {
     const doneLine = LEAD_EVENT.task_done({ t: r.title });
     ctx.eventLine(r.finished.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [r.id]);
-    if (r.finished.ready) ctx.event("landing_ready", { branch: r.finished.ready }, [r.id]);
     await assignSlots(ctx);
   }
   return {};
@@ -1346,7 +1078,7 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
 /** Commits on a worker branch that are not on the base, and copies with uncommitted work. */
 export async function unmergedWork(ctx: LeadCtx, task: LeadTask): Promise<{ commits: number; branches: string[]; dirty: number }> {
   // With no base the copy is compared against the commit the project folder is on.
-  const ref = task.integration?.base ?? "HEAD";
+  const ref = task.base?.branch ?? "HEAD";
   const branches: string[] = [];
   let commits = 0;
   let dirty = 0;
@@ -1379,7 +1111,7 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
           detail: {
             commits: u.commits,
             branches: u.branches.join(", ").slice(0, 500),
-            ...(before.integration?.base ? { base: before.integration.base } : {}),
+            ...(before.base ? { base: before.base.branch } : {}),
           },
         });
       }
@@ -1387,13 +1119,13 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
     throw new LeadRefusal("NEEDS_CONFIRM", "Cancelling needs the user's confirmation. The user was asked.", {
       commits: u.commits,
       branches: u.branches,
-      ...(before.integration?.base ? { base: before.integration.base } : {}),
+      ...(before.base ? { base: before.base.branch } : {}),
     });
   }
 
   if (!input.confirmed) {
     const u = await unmergedWork(ctx, before);
-    if (u.commits > 0 || u.dirty > 0) return { needsConfirm: true, commits: u.commits, branches: u.branches, ...(before.integration?.base ? { base: before.integration.base } : {}) };
+    if (u.commits > 0 || u.dirty > 0) return { needsConfirm: true, commits: u.commits, branches: u.branches, ...(before.base ? { base: before.base.branch } : {}) };
   }
 
   const attemptId = randomUUID();
@@ -1410,9 +1142,9 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
     { durable: true },
   );
   await stopWorkerSessions(ctx, claim);
-  const ready = await ctx.mutate((d): string | undefined => {
+  await ctx.mutate((d) => {
     const t = d.tasks.find((x) => x.id === input.taskId);
-    if (!t || t.busy?.attemptId !== attemptId) return undefined;
+    if (!t || t.busy?.attemptId !== attemptId) return;
     const at = ctx.now();
     delete t.busy;
     t.state = "cancelled";
@@ -1422,17 +1154,8 @@ export async function cancelTask(ctx: LeadCtx, actor: Actor, input: { taskId: st
     resolveNeedsYou(d, at, (n) => n.taskId === t.id);
     ctx.idleTold.delete(t.id);
     hist(t, at, "task_cancelled", "Task cancelled. Copies and branches are kept.");
-    // A task that was opening the pull request gives the branch back as ready.
-    // Settling would read its cancelled work as no merged member and demote the branch.
-    const publishing = d.landings.find((l) => l.state === "publishing" && l.publish?.taskId === t.id);
-    if (publishing) {
-      failPublish(d, publishing.id, at);
-      return undefined;
-    }
-    return settleLanding(d, t.base?.landingId, at).ready;
   });
   ctx.event("user_changed_task", { t: before.title, verb: "cancelled" }, [before.id]);
-  if (ready) ctx.event("landing_ready", { branch: ready }, [before.id]);
   await assignSlots(ctx);
   return { cancelled: true };
 }
@@ -1478,26 +1201,7 @@ function pullRequestUrl(citation: string): string {
   throw new LeadRefusal("PR_LINK_MISSING", PR_LINK_TEXT);
 }
 
-/** Done only counts once the branch is on the remote at the finished work. */
-async function requirePushed(ctx: LeadCtx, landingId: string): Promise<void> {
-  const l = ctx.read().landings.find((x) => x.id === landingId);
-  const pub = l?.publish;
-  if (!l || !pub) throw new LeadRefusal("NOT_PUSHED", "Antgrid has no record of the user's Create PR tap for this task.");
-  const notPushed = new LeadRefusal(
-    "NOT_PUSHED",
-    `${l.branch} is not on ${pub.remote} at the finished work yet. Ask the agent to send it, then try again.`,
-  );
-  let r: { exitCode: number; stdout: string };
-  try {
-    r = await runGitRemote(ctx.projectPath, ["ls-remote", "--heads", "--", pub.remote, `refs/heads/${l.branch}`], LS_REMOTE_TIMEOUT_MS);
-  } catch {
-    throw notPushed;
-  }
-  const sha = r.exitCode === 0 ? r.stdout.trim().split(/\s+/)[0] : undefined;
-  if (!sha || sha !== pub.tipSha) throw notPushed;
-}
-
-/** Marks the task done when every live goal is. The caller settles the landing and the backlog. */
+/** Marks the task done when every live goal is. The caller settles the backlog. */
 function finishIfAllDone(task: LeadTask, at: number, summary: string): boolean {
   const live = task.goals.filter((g) => g.state !== "dropped");
   if (live.length === 0 || !live.every((g) => g.state === "done")) return false;
@@ -1520,56 +1224,34 @@ export async function markGoalDone(
   if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "This goal is already done.");
   if (goal.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "This goal was dropped.");
   const proof = goal.proof;
-  if (proof.kind === "merge") {
-    throw new LeadRefusal("MERGE_GOAL_BRIDGE_OWNED", "The merge goal is completed by Antgrid when you call integrate.");
-  }
 
-  const state = ctx.read();
-  const workers = state.workers.filter((w) => w.taskId === task.id && !w.gone && (w.goalIds.includes(goal.id) || proof.kind === "report" || proof.kind === "pull_request"));
-  let citation: string | undefined;
-  let proofText: string | undefined;
-  let prUrl: string | undefined;
-  if (proof.kind === "report" || proof.kind === "pull_request") {
-    if (!input.citation) throw new LeadRefusal("CITATION_NOT_FOUND", "Quote the agent's own report in `citation`.");
-    if (proof.kind === "pull_request") prUrl = pullRequestUrl(input.citation);
-    const hay = workers.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
-    if (!checkCitation(input.citation, hay)) {
-      throw new LeadRefusal("CITATION_NOT_FOUND", "The citation is not in any agent's report. Quote it verbatim.");
+  // Every row the task ever had counts: a replacement agent continues in its
+  // predecessor's copy, so the report that proves a goal may be the older one.
+  const rows = ctx.read().workers.filter((w) => w.taskId === task.id);
+  const reportKey = (() => {
+    const last = [...rows].sort((a, b) => (b.lastReportAt ?? 0) - (a.lastReportAt ?? 0))[0];
+    return last ? `${last.sessionId}:${last.lastReportAt ?? 0}` : "";
+  })();
+  const missing = async (message: string): Promise<never> => {
+    const repeat = ctx.noProofSeen.get(goal.id) === reportKey;
+    ctx.noProofSeen.set(goal.id, reportKey);
+    // The second miss with nothing new from the agent means the Lead cannot settle this alone.
+    if (repeat) {
+      await ctx.mutate((d) => {
+        if (!openNeedsYou(d, (n) => n.kind === "no_proof" && n.goalId === goal.id)) {
+          raiseNeedsYou(d, ctx.now(), { taskId: task.id, goalId: goal.id, kind: "no_proof" });
+        }
+      });
     }
-    citation = input.citation;
-    if (proof.kind === "pull_request") await requirePushed(ctx, proof.landingId);
-  } else {
-    await refreshFreshness(ctx, task.id);
-    const w = workers.find((x) => x.goalIds.includes(goal.id));
-    const tip = w ? await gitOut(ctx, w.profile.checkoutPath, ["rev-parse", "HEAD"]) : null;
-    const noEvidence = async (message: string): Promise<never> => {
-      const key = `${goal.id}`;
-      const repeat = tip !== null && ctx.noProofSeen.get(key) === tip;
-      if (tip !== null) ctx.noProofSeen.set(key, tip);
-      if (repeat) {
-        await ctx.mutate((d) => {
-          if (!openNeedsYou(d, (n) => n.kind === "no_proof" && n.goalId === goal.id)) {
-            raiseNeedsYou(d, ctx.now(), { taskId: task.id, goalId: goal.id, kind: "no_proof" });
-          }
-        });
-      }
-      throw new LeadRefusal("PROOF_MISSING", message);
-    };
-    const current = findGoal(ctx.read(), goal.id).goal;
-    const check = await checkGoal(ctx, current);
-    const command = check.culprit?.command ?? "";
-    if (check.verdict === "missing") {
-      return noEvidence(`Goal "${goal.title}" has no passing, clean proof for "${command}". Call run_proof first.`);
-    }
-    if (check.verdict === "stale") {
-      const row = check.culprit?.row;
-      throw new LeadRefusal(
-        "PROOF_STALE",
-        `The proof for "${command}" is from ${(row?.sha ?? "").slice(0, 7)}, but branch ${row?.branch ?? "its branch"} has moved. Call run_proof again.`,
-      );
-    }
-    proofText = joinProofLine(check.rows);
+    throw new LeadRefusal("CITATION_NOT_FOUND", message);
+  };
+  if (!input.citation) return missing("Quote the agent's own report in `citation`.");
+  const prUrl = proof.kind === "pull_request" ? pullRequestUrl(input.citation) : undefined;
+  const hay = rows.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
+  if (!checkCitation(input.citation, hay)) {
+    return missing("The citation is not in any agent's report on this task. Quote it verbatim.");
   }
+  const citation = input.citation;
 
   const done = await ctx.mutate((d) => {
     const found = findGoal(d, goal.id);
@@ -1577,32 +1259,26 @@ export async function markGoalDone(
     const at = ctx.now();
     found.goal.state = "done";
     found.goal.doneAt = at;
-    found.goal.proofLine = (proofText ?? input.summary).slice(0, 120);
-    if (citation !== undefined) found.goal.citation = citation;
+    found.goal.proofLine = input.summary.slice(0, 120);
+    found.goal.citation = citation;
     hist(found.task, at, "goal_done", `Goal done: ${found.goal.title}`, goal.id);
-    // The pull request is the whole point of this goal, so the branch is published
-    // as soon as its link is proven, whatever else the task still holds open.
-    const pr = found.goal.proof.kind === "pull_request" && prUrl !== undefined ? found.goal.proof.landingId : undefined;
-    if (pr !== undefined) finishPublish(d, pr, prUrl!, at);
-    const opened = pr !== undefined ? d.landings.find((l) => l.id === pr)?.branch : undefined;
+    if (prUrl !== undefined) found.task.pr = { url: prUrl, at, goalId: goal.id };
+    const opened = prUrl !== undefined ? (found.task.newBranch?.name ?? d.workers.find((w) => w.taskId === found.task.id && !w.gone)?.branch ?? "") : undefined;
     if (finishIfAllDone(found.task, at, input.summary)) {
       ctx.idleTold.delete(found.task.id);
-      // A task reopened for its pull request already had its branch settled and its backlog re-planned once.
-      const settled: { ready?: string } = pr === undefined ? settleLanding(d, found.task.base?.landingId, at) : {};
-      const replan = pr !== undefined || found.task.mergeAfterDone ? false : onTaskFinishedForBacklog(d, found.task, at);
-      return { finished: found.task.title, id: found.task.id, replan, ready: settled.ready, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
+      // A task reopened for its ending already had its backlog re-planned once.
+      const replan = found.task.reopenedAfterDone ? false : onTaskFinishedForBacklog(d, found.task, at);
+      return { finished: found.task.title, id: found.task.id, replan, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     }
-    if (opened !== undefined && prUrl !== undefined) return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
-    return { proofLine: found.goal.proofLine ?? "" };
+    return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
   });
   ctx.noProofSeen.delete(goal.id);
   if (done.finished) {
     const doneLine = LEAD_EVENT.task_done({ t: String(done.finished) });
     ctx.eventLine(done.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [done.id!]);
-    if (done.ready) ctx.event("landing_ready", { branch: done.ready }, [done.id!]);
     await assignSlots(ctx);
   }
-  if (done.opened && done.prUrl) ctx.event("pr_opened", { branch: done.opened, url: done.prUrl }, [done.id!]);
+  if (done.prUrl) ctx.event("pr_opened", { branch: done.opened ?? "", url: done.prUrl }, [done.id!]);
   return { done: true, proofLine: done.proofLine };
 }
 
@@ -1613,7 +1289,7 @@ export async function markGoalDone(
 const DIRTY_FILES_MAX = 50;
 
 async function workerFacts(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, w: LeadStoreState["workers"][number]) {
-  const base = task.integration?.base;
+  const base = task.base?.branch;
   const cwd = w.profile.checkoutPath;
   const [head, counts, status] = await Promise.all([
     ctx.git(cwd, ["rev-parse", "HEAD"]),
@@ -1636,7 +1312,6 @@ async function workerFacts(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, 
     gitFailed,
     worker: {
       workerId: w.sessionId,
-      goalIds: w.goalIds,
       tool: w.tool,
       branch: w.branch,
       headSha: head.exitCode === 0 ? head.stdout.trim() : null,
@@ -1660,56 +1335,35 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
     const facts = await Promise.all(
       state.workers.filter((w) => w.taskId === task.id && !w.gone).map((w) => workerFacts(ctx, state, task, w)),
     );
-    const anyFailed = facts.some((f) => f.gitFailed);
-    // Read live and never written: reopening a goal is done at a turn end, at
-    // return_to_lead, and by mark_goal_done and integrate. Once a merge is
-    // running or landed the proof is of the commit that merged.
-    const merging = task.integration?.state === "running" || task.integration?.state === "merged";
-    const fresh = new Map<string, boolean>();
-    for (const g of task.goals) {
-      if (g.state !== "done") continue;
-      const live = g.proof.kind === "commands" && !g.waived && !merging;
-      fresh.set(g.id, !anyFailed && (!live || (await checkGoal(ctx, g)).verdict === "fresh"));
-    }
     tasks.push({
       id: task.id,
       title: task.title,
       state: task.state,
       order: task.order,
       ...(task.busy ? { busy: task.busy.op } : {}),
-      ...(task.integration ? { integration: task.integration.state } : {}),
-      ...(task.mergeAfterDone ? { mergeAfterDone: true } : {}),
-      ...(isUnmergedDone(task, state.landings) ? { notMerged: true } : {}),
+      ...(task.reopenedAfterDone ? { reopenedAfterDone: true } : {}),
       goals: task.goals.map((g) => ({
         id: g.id,
         title: g.title,
         state: g.state,
         proof: g.proof,
+        expects: g.expects,
         dependsOn: g.dependsOn,
-        evidenceFresh: fresh.get(g.id) ?? false,
       })),
-      allowedCommands: task.allowedCommands.map((a) => a.command),
-      approvedCommands: task.approvedCommands.map((a) => a.command),
       ...(task.hold ? { hold: task.hold } : {}),
-      stall: {
-        noProgressTurnEnds: task.stall.noProgressTurnEnds,
-        stalls: task.stall.stalls,
-        waitingForChangeOfCourse: ctx.stall.sendGateClosed(task.stall),
-        ...(task.stall.course ? { lastCourse: task.stall.course.lever } : {}),
-      },
+      stall: { noProgressTurnEnds: task.stall.noProgressTurnEnds },
       now: task.now ? { text: task.now.text, by: task.now.by, at: task.now.at } : null,
       decisions: liveDecisionsFor(state, task.id).map(decisionView),
       leadQuestions: leadCards(state, task.id),
       ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
-      ...(task.research ? { research: true } : {}),
       afterTaskIds: task.afterTaskIds,
       workers: facts.map((f) => f.worker),
       openApprovals: state.approvals
         .filter((a) => a.taskId === task.id && a.state === "open")
         .map((a) => ({ id: a.id, command: a.command, state: a.state })),
-      base: taskBaseBranch(task)
-        ? { branch: taskBaseBranch(task)!, by: task.base?.by ?? "default", ...(task.base?.landingId ? { landingId: task.base.landingId } : {}) }
-        : null,
+      base: task.base ? { branch: task.base.branch, by: task.base.by } : null,
+      ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
+      ...(task.pr ? { pr: { url: task.pr.url, at: task.pr.at } } : {}),
       // Ids only: the question text reaches the Lead inside a fenced report.
       openQuestions: state.needsYou
         .filter((n) => !n.resolvedAt && n.kind === "worker_question" && n.taskId === task.id)
@@ -1732,7 +1386,6 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       ...(dep ? { blockedBy: dep.title } : {}),
       ...(b.confirmed ? { confirmedAt: b.confirmed.at } : {}),
       goals: t.goals.filter((g) => g.state !== "dropped").map((g) => ({ title: g.title })),
-      commands: t.allowedCommands.map((c) => c.command),
     };
   });
   const bl = state.backlog;
@@ -1755,15 +1408,6 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       .filter((m) => (m.via === "chat" || m.via === "add_to_task") && (m.triage === undefined || m.triage.notThisAt !== undefined))
       .slice(-30)
       .map((m) => ({ id: m.id, at: m.at, taskId: m.taskId, text: m.text })),
-    landings: state.landings.map((l) => ({
-      id: l.id,
-      branch: l.branch,
-      from: l.from,
-      state: l.state,
-      taskIds: landingMembers(state, l.id).map((t) => t.id),
-      remote: l.remote ?? null,
-      ...(l.publish?.prUrl ? { prUrl: l.publish.prUrl } : {}),
-    })),
     backlog: {
       keepGoing: bl.keepGoing,
       keepGoingWaits: keepGoingWaits(state, ctx.leadAvailable()),
@@ -1827,7 +1471,7 @@ export async function say(
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
     const task = target !== undefined ? findTask(d, target) : undefined;
-    if (task) unfinished(task);
+    if (task) unfinishedForGoal(task);
     const at = ctx.now();
     const id = recordUserText(d, at, input.text, "chat", task?.id ?? null, task ? "explicit" : null);
     // A message the owner types is the one thing that brings an unavailable Lead back.
@@ -1886,7 +1530,6 @@ export async function rebindMessage(
       }
       releaseTaskDecisions(d, t.id);
       resolveLeadQuestionsFor(d, at, t.id);
-      dropEmptyProposedLanding(d, t.base?.landingId);
     }
     for (const id of touched) ctx.idleTold.delete(id);
     if (to) hist(to, at, "message_rebound", "A message was moved to this task.");
@@ -1923,7 +1566,7 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
   else if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts a task this way.");
   const draft = findTask(ctx.read(), taskId);
   if (draft.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
-  // Checked before git so a changed card never costs a cut branch; the lock check below is the one that decides.
+  // Checked before git; the lock check below is the one that decides.
   if (digest !== undefined && digest !== draftDigest(draft)) throw new LeadRefusal("DRAFT_CHANGED", DRAFT_CHANGED_TEXT);
   notWaitingOnOk(draft, by);
   if (by.kind === "message") {
@@ -1931,18 +1574,12 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
     if (!m || !authorizes(m)) throw new LeadRefusal("INVALID_ARGUMENT", "Start only on a message the user typed.");
   }
 
-  // Git stays outside the store lock; the new branch is cut before the base check so a name that now exists leaves a draft.
-  const landing = draft.base?.landingId ? ctx.read().landings.find((l) => l.id === draft.base!.landingId) : undefined;
-  let cut: { branch: string; from: string; created: boolean } | undefined;
-  if (landing && (landing.state === "proposed" || landing.state === "cutting")) {
-    requireLeadOpen(ctx.read());
-    cut = await cutLanding(ctx, landing.id);
-  }
+  // Git stays outside the store lock. A base another task will create is checked when its agent starts.
   const pick = draft.base?.branch ?? (await defaultBase(ctx));
-  if (pick && !(await localBranchExists(ctx, pick))) {
+  const planned = pick !== null && claimedNewBranches(ctx.read(), taskId).includes(pick);
+  if (pick && !planned && !(await localBranchExists(ctx, pick))) {
     throw new LeadRefusal("BASE_NOT_FOUND", `Branch ${pick} no longer exists. The user can pick another branch on the draft card.`);
   }
-  if (!pick && !isReportOnly(draft)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
   const title = await ctx.mutate((d) => {
     requireLeadOpen(d);
     const t = findTask(d, taskId);
@@ -1950,23 +1587,20 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
     if (digest !== undefined && digest !== draftDigest(t)) throw new LeadRefusal("DRAFT_CHANGED", DRAFT_CHANGED_TEXT);
     notWaitingOnOk(t, by);
     if ((t.base?.branch ?? null) !== (draft.base?.branch ?? null)) throw new LeadRefusal("TASK_BUSY", "The task changed while it was starting. Try again.");
-    if (!pick && !isReportOnly(t)) throw new LeadRefusal("BASE_REQUIRED", BASE_REQUIRED_TEXT);
     const at = ctx.now();
     let startedBy: StartedBy = by;
     if (by.kind === "user" && t.backlog && t.backlog.confirmed === undefined) {
-      // The tap OKs the card's text, commands included, so that OK is what authorizes the goals and commands.
+      // The tap OKs the card's text, so that OK is what authorizes the goals.
       const okId = recordPlanOk(d, at, renderOkText(t), t.id);
       for (const g of t.goals) g.sourceMessageId = okId;
-      t.allowedCommands = t.allowedCommands.map((a) => ({ ...a, sourceMessageId: okId }));
       t.backlog.confirmed = { at, by: "card", okMessageId: okId };
       delete t.backlog.suggested;
       startedBy = { kind: "user", userMessageId: okId };
     }
-    beginTask(d, t, at, startedBy, pick ?? undefined);
+    beginTask(d, t, at, startedBy);
     ctx.idleTold.delete(t.id);
     return t.title;
   });
-  if (cut?.created) ctx.event("branch_cut", { branch: cut.branch, from: cut.from, t: title }, [taskId]);
   await assignSlots(ctx);
   const after = findTask(ctx.read(), taskId);
   if (after.state === "queued") ctx.event("task_queued", { t: title, reason: after.now?.text ?? "waiting for a slot" }, [taskId]);
@@ -1992,7 +1626,6 @@ export async function discardDraft(ctx: LeadCtx, actor: Actor, input: { taskId: 
     releaseTaskDecisions(d, t.id);
     resolveLeadQuestionsFor(d, at, t.id);
     resolveNeedsYou(d, at, (n) => n.taskId === t.id);
-    dropEmptyProposedLanding(d, t.base?.landingId);
     ctx.idleTold.delete(t.id);
     return { id: t.id, title: t.title, backlog: t.backlog !== undefined };
   });
@@ -2010,14 +1643,14 @@ export async function editDraft(
     short?: string;
     goalEdits?: { goalId: string; title: string }[];
     removeGoalIds?: string[];
-    removeAllowedCommands?: string[];
     base?: string;
   },
 ): Promise<Result> {
   requireUser(actor, "edit a draft");
   let stem = "";
   if (input.base !== undefined) {
-    if (!branchNameOk(input.base) || !(await localBranchExists(ctx, input.base))) {
+    const planned = claimedNewBranches(ctx.read(), input.taskId).includes(input.base);
+    if (!branchNameOk(input.base) || !(planned || (await localBranchExists(ctx, input.base)))) {
       throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${input.base}.`);
     }
     stem = await leadBranchStem(ctx.git, ctx.projectPath);
@@ -2027,14 +1660,11 @@ export async function editDraft(
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
     const at = ctx.now();
     if (input.base !== undefined) {
-      if (d.workers.some((w) => w.branch === input.base) || input.base.startsWith(`${stem}/`)) {
+      if ((d.workers.some((w) => !w.gone && w.branch === input.base) && !isNamedNewBranch(d, input.base)) || input.base.startsWith(`${stem}/`)) {
         throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
       }
       // The owner's own act, so it needs no quote.
-      const old = t.base?.landingId;
-      const landing = d.landings.find((l) => l.branch === input.base && (l.state === "open" || l.state === "ready"));
-      t.base = { branch: input.base, by: "user", at, ...(landing ? { landingId: landing.id } : {}) };
-      if (old !== undefined && old !== landing?.id) dropEmptyProposedLanding(d, old);
+      t.base = { branch: input.base, by: "user", at };
     }
     if (input.title !== undefined) {
       t.title = input.title;
@@ -2057,14 +1687,6 @@ export async function editDraft(
       for (const g of t.goals) g.dependsOn = g.dependsOn.filter((x) => !remove.has(x));
     }
     if (t.goals.length === 0) throw new LeadRefusal("INVALID_ARGUMENT", "A task needs at least one goal.");
-    for (const cmd of input.removeAllowedCommands ?? []) {
-      t.allowedCommands = t.allowedCommands.filter((a) => !commandsEqual(a.command, cmd));
-      for (const g of t.goals) {
-        if (g.proof.kind !== "commands") continue;
-        const left = g.proof.commands.filter((c) => !commandsEqual(c, cmd));
-        g.proof = left.length > 0 ? { kind: "commands", commands: left } : { kind: "report" };
-      }
-    }
   });
   return {};
 }
@@ -2088,17 +1710,17 @@ export async function addGoalAction(ctx: LeadCtx, actor: Actor, input: { taskId:
       dependsOn: [],
       proof: { kind: "report" },
       state: "open",
-      evidence: [],
+      expects: GOAL_EXPECTS_DEFAULT,
     };
     t.goals.push(goal);
-    const attachedTo = attachToSoleWorker(d, t, goal);
+    const attachedTo = currentWorker(d, t.id)?.sessionId ?? null;
     hist(t, at, "goal_added", `Goal added by the user: ${goal.title}`, goal.id);
     ctx.idleTold.delete(t.id);
     return { goalId: goal.id, title: goal.title, quote: goal.quote, t: t.title, id: t.id, started: t.startedAt !== undefined, attachedTo };
   });
   let notTold: string | undefined;
   if (out.attachedTo !== null) {
-    const told = await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ quote: out.quote, proof: { kind: "report" } }));
+    const told = await sendToTaskWorker(ctx, out.id, out.attachedTo, renderGoalAdded({ quote: out.quote, expects: GOAL_EXPECTS_DEFAULT }));
     if (told.status !== "queued") notTold = told.code ?? told.status;
   }
   // The Lead is told the agent has the goal only when the line was queued for it.
@@ -2135,10 +1757,6 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     const { task, goal } = findGoal(d, input.goalId);
     notBusy(task);
     if (goal.state === "open" || goal.state === "active") throw new LeadRefusal("INVALID_ARGUMENT", "This goal is already open.");
-    const landing = task.base?.landingId ? d.landings.find((l) => l.id === task.base!.landingId) : undefined;
-    if (landing && (landing.state === "publishing" || landing.state === "published")) {
-      throw new LeadRefusal("LANDING_PUBLISHED", "This task's branch already has a pull request, so its goals cannot be reopened.");
-    }
     const at = ctx.now();
     goal.state = "open";
     goal.reopenedAt = at;
@@ -2146,20 +1764,8 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
     delete goal.proofLine;
     delete goal.citation;
     delete goal.waived;
-    delete goal.proofRun;
+    clearPrFor(task, goal.id);
     hist(task, at, "goal_reopened", `Goal reopened: ${goal.title}`, goal.id);
-    // The merge and its checks belonged to the goals as they were.
-    if (task.integration) task.integration = { base: task.integration.base, state: "pending" };
-    delete task.finalCheck;
-    for (const g of task.goals) {
-      if (g.proof.kind === "merge" && g.state === "done") {
-        g.state = "open";
-        g.reopenedAt = at;
-        delete g.doneAt;
-        delete g.proofLine;
-      }
-    }
-    resolveNeedsYou(d, at, (n) => n.taskId === task.id && (n.kind === "base_blocked" || n.kind === "final_check_blocked" || n.kind === "cleanup_held"));
     if (task.state === "done") {
       task.state = "queued";
       delete task.finishedAt;
@@ -2167,7 +1773,6 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
       delete task.doneWithoutProof;
       hist(task, at, "task_reopened", "Task reopened.");
     }
-    settleLanding(d, task.base?.landingId, at);
     ctx.idleTold.delete(task.id);
     return { t: task.title, g: goal.title, id: task.id };
   });
@@ -2183,12 +1788,6 @@ export async function reopenGoal(ctx: LeadCtx, actor: Actor, input: { goalId: st
 export function getTaskAction(ctx: LeadCtx, input: { taskId: string }): Result {
   const detail = buildLeadTaskDetail(ctx.read(), input.taskId);
   return detail as unknown as Result;
-}
-
-export function getEvidenceAction(ctx: LeadCtx, input: { evidenceId: string }): Result {
-  const e = ctx.read().evidence.find((x) => x.id === input.evidenceId);
-  if (!e) throw new LeadRefusal("INVALID_ARGUMENT", `There is no evidence ${input.evidenceId}.`);
-  return e as unknown as Result;
 }
 
 export async function undoSafeguard(ctx: LeadCtx, actor: Actor, input: { safeguardId: string }): Promise<Result> {
@@ -2223,9 +1822,13 @@ interface Copy {
 }
 
 async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly LeadWorker[]): Promise<Copy[]> {
-  const ref = task.integration?.base ?? "HEAD";
+  const ref = task.base?.branch ?? "HEAD";
+  // A merge goal can name a branch other than the base; work that landed there counts as merged too.
+  const goalTargets = task.goals.flatMap((g) => (g.proof.kind === "merge" && g.state === "done" ? [g.proof.into] : []));
   const out: Copy[] = [];
   for (const worker of workers) {
+    // Work that is only on its own branch, or on another agent's, has not landed anywhere.
+    const targets = [ref, ...goalTargets.filter((t) => t !== worker.branch && !isAgentBranchName(ctx.read(), t))];
     const cwd = worker.profile.checkoutPath;
     const status = await ctx.git(cwd, ["status", "--porcelain=v1", "-uall"]);
     if (status.exitCode !== 0 || status.stdout.trim().length > 0) {
@@ -2233,7 +1836,13 @@ async function inspectCopies(ctx: LeadCtx, task: LeadTask, workers: readonly Lea
       continue;
     }
     const tip = worker.branch ? await gitOut(ctx, ctx.projectPath, ["rev-parse", worker.branch]) : null;
-    const merged = tip ? (await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip, ref])).exitCode === 0 : false;
+    let merged = false;
+    for (const target of tip ? targets : []) {
+      if ((await ctx.git(ctx.projectPath, ["merge-base", "--is-ancestor", tip!, target])).exitCode === 0) {
+        merged = true;
+        break;
+      }
+    }
     const checkoutId = ctx.deps.sessions.get(worker.sessionId)?.checkoutId;
     const record = checkoutId ? await ctx.deps.worktrees.recordFor(ctx.projectId, checkoutId) : undefined;
     const owned = record?.leadOwnerTaskId === task.id;
@@ -2269,7 +1878,8 @@ export async function cleanupCopies(
     const checkoutId = ctx.deps.sessions.get(id)?.checkoutId;
     if (c.removable && checkoutId) {
       try {
-        await ctx.deps.worktrees.remove({ checkoutId, force: true, deleteBranch: true });
+        // A branch the user named is theirs, so only its copy goes.
+        await ctx.deps.worktrees.remove({ checkoutId, force: true, deleteBranch: task.newBranch === undefined });
         await ctx.deps.sessions.delete(id);
         removed += 1;
         goneIds.push(id);

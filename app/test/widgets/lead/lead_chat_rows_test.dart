@@ -256,12 +256,6 @@ void main() {
       );
       await tag(
         tester,
-        leadTriageJson(outcome: 'new_ask', taskIds: ['r1']),
-        leadTriageResearch('Look'),
-        tasks: [leadTaskJson('r1', short: 'Look', research: true)],
-      );
-      await tag(
-        tester,
         leadTriageJson(outcome: 'unclear'),
         kLeadTriageAsking,
       );

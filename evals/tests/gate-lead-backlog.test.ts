@@ -38,18 +38,15 @@ const proposeFromFile = (chained = true) => ({
         items: [
           {
             title: "Export logs", short: "Export logs",
-            goals: [{ title: "Export logs done", quote: "Export logs to a file", proof: { kind: "report" } }],
-            commands: ["bun run export"],
+            goals: [{ title: "Export logs done", quote: "Export logs to a file", expects: "The report says it is done.", proof: { kind: "report" } }],
           },
           {
             title: "Dark theme", short: "Dark theme", after: chained ? [1] : [],
-            goals: [{ title: "Dark theme done", quote: "Add a dark theme", proof: { kind: "report" } }],
-            commands: ["bun run theme"],
+            goals: [{ title: "Dark theme done", quote: "Add a dark theme", expects: "The report says it is done.", proof: { kind: "report" } }],
           },
           {
             title: "Changelog", short: "Changelog", after: chained ? [2] : [],
-            goals: [{ title: "Changelog done", quote: "Write the changelog", proof: { kind: "report" } }],
-            commands: [],
+            goals: [{ title: "Changelog done", quote: "Write the changelog", expects: "The report says it is done.", proof: { kind: "report" } }],
           },
         ],
       },
@@ -122,7 +119,7 @@ async function leadTool(r: Rig, name: string, args: unknown) {
 }
 
 describe("lead: backlog", () => {
-  test("a plan read from a file starts item 1 on one OK, and a command listed on item 1 is allowed for its agent only", async () => {
+  test("a plan read from a file starts item 1 on one OK, and each agent's command request is held as a card for its own task", async () => {
     const ask = { ask: { command: "bun run export", offerAlways: false } };
     const r = await boot(
       [proposeFromFile(false), startFor("Export logs", "export"), startFor("Dark theme", "theme")],
@@ -139,26 +136,27 @@ describe("lead: backlog", () => {
     const plan = await leadRequest(r.env.app, r.projectId, { kind: "get_plan", planId });
     expect(plan.ok).toBe(true);
     expect(plan.result!.plan.items.map((i: any) => i.title)).toEqual(["Export logs", "Dark theme", "Changelog"]);
-    expect(plan.result!.plan.items[0].commands).toEqual(["bun run export"]);
 
     await confirm(r, planId);
     const started = await waitLeadState(r.env.app, (s) => s.workers.length === 1, 40_000);
     const exportTask = byTitle(started, "Export logs");
     expect(started.workers[0].taskId).toBe(exportTask.id);
-    const exportWorker = started.workers[0].sessionId as string;
-    const first = await waitSink<any[]>(r.sink, `worker-${exportWorker}-permissions.jsonl`, (l) => l.some((x) => x.optionKind === "allow_once"), 40_000);
-    expect(first.at(-1)).toEqual({ command: "bun run export", optionKind: "allow_once" });
+    const asked = await waitLeadState(
+      r.env.app,
+      (s) => s.approvals.some((a: any) => a.state === "open" && a.command === "bun run export" && a.taskId === exportTask.id),
+      40_000,
+    );
+    expect(asked.approvals.find((a: any) => a.state === "open").kind).toBe("worker_prompt");
 
     const themeId = itemByTitle(started, "Dark theme").id as string;
     expect((await leadRequest(r.env.app, r.projectId, { kind: "start_task", taskId: themeId })).ok).toBe(true);
     const both = await waitLeadState(r.env.app, (s) => s.workers.length === 2, 40_000);
     const themeWorker = both.workers.find((w: any) => w.taskId === themeId).sessionId as string;
-    const held = await waitLeadState(
+    await waitLeadState(
       r.env.app,
-      (s) => s.approvals.some((a: any) => a.state === "open" && a.command === "bun run export"),
+      (s) => s.approvals.some((a: any) => a.state === "open" && a.command === "bun run export" && a.taskId === themeId),
       40_000,
     );
-    expect(held.approvals.find((a: any) => a.state === "open").taskId).toBe(themeId);
     const themeLines = readSink(r.sink, `worker-${themeWorker}-permissions.jsonl`) as Array<{ optionKind: string }>;
     expect(themeLines.map((l) => l.optionKind).filter((k) => k !== "pending")).toEqual([]);
   }, 180_000);
@@ -196,7 +194,7 @@ describe("lead: backlog", () => {
       changes: [{
         op: "change_scope",
         taskId: darkId,
-        commands: ["bun run theme --all"],
+        goals: [{ title: "Dark theme done everywhere", quote: "Add a dark theme", expects: "The report says it is done.", proof: { kind: "report" } }],
         why: "The theme also needs the full run",
       }],
     });

@@ -10,7 +10,6 @@ import {
   isReportOnly,
   LeadActionSchema,
   LeadDecisionSchema,
-  LeadLandingSchema,
   LeadNeedsYouSchema,
   LeadUserMessageWire,
   LeadPlainQuestionSchema,
@@ -112,19 +111,18 @@ test("LEAD_TOOL_SPECS names are unique and match LeadToolName", () => {
   const names: string[] = LEAD_TOOL_SPECS.map((s) => s.name);
   expect(new Set(names).size).toBe(names.length);
   expect(names).toEqual([
-    "get_state", "read_file", "list_files", "search", "read_agent_history", "create_task", "triage_message",
-    "add_goal", "replace_goal", "change_task", "change_course", "record_decision", "drop_decision", "ask_user",
+    "get_state", "read_file", "list_files", "search", "read_agent_history", "read_git", "create_task",
+    "triage_message", "add_goal", "replace_goal", "change_task", "record_decision", "drop_decision", "ask_user",
     "withdraw_question", "propose_backlog", "update_backlog", "start_items", "wake_me", "start_worker",
     "send_to_worker", "stop_worker", "restart_worker", "answer_agent_question", "forward_agent_question",
-    "run_proof", "mark_goal_done", "read_proof_output", "integrate", "request_approval", "describe_approval",
-    "suggest_hint",
+    "mark_goal_done", "describe_approval",
   ]);
   const areas = (from: number, to: number) => LEAD_TOOL_SPECS.slice(from, to).map((s) => s.area);
-  expect(new Set(areas(0, 5))).toEqual(new Set(["read"]));
-  expect(new Set(areas(5, 19))).toEqual(new Set(["tasks"]));
+  expect(new Set(areas(0, 6))).toEqual(new Set(["read"]));
+  expect(new Set(areas(6, 19))).toEqual(new Set(["tasks"]));
   expect(new Set(areas(19, 25))).toEqual(new Set(["workers"]));
-  expect(new Set(areas(25, 29))).toEqual(new Set(["proof"]));
-  expect(new Set(areas(29, 32))).toEqual(new Set(["approvals"]));
+  expect(new Set(areas(25, 26))).toEqual(new Set(["proof"]));
+  expect(new Set(areas(26, 27))).toEqual(new Set(["approvals"]));
   for (const s of LEAD_TOOL_SPECS) expect(s.description.length).toBeGreaterThan(20);
 });
 
@@ -142,8 +140,8 @@ const toolInput = (name: string) => LEAD_TOOL_SPECS.find((t) => t.name === name)
 test("create_task accepts a base and rejects an unknown key inside it", () => {
   const input = (base: unknown) => ({
     title: "T", short: "T", areas: [], userMessageIds: ["m1"],
-    goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" } }],
-    allowedCommands: [], base,
+    goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" }, expects: "the commit" }],
+    base,
   });
   const good = { branch: "release", quote: "merge into release", userMessageId: "m1" };
   expect(toolInput("create_task").safeParse(input(good)).success).toBe(true);
@@ -151,8 +149,9 @@ test("create_task accepts a base and rejects an unknown key inside it", () => {
 });
 
 test("start_worker no longer takes a base branch", () => {
-  const ok = { taskId: "t", goalIds: ["g"], tool: "codex", name: "w", instruction: "go" };
+  const ok = { taskId: "t", tool: "codex", name: "w", instruction: "go" };
   expect(toolInput("start_worker").safeParse(ok).success).toBe(true);
+  expect(toolInput("start_worker").safeParse({ ...ok, goalIds: ["g"] }).success).toBe(false);
   expect(toolInput("start_worker").safeParse({ ...ok, baseBranch: "main" }).success).toBe(false);
 });
 
@@ -167,15 +166,15 @@ test("isReportOnly ignores dropped goals and is false with no live goals", () =>
   const g = (kind: string, state = "open") => ({ state, proof: { kind } }) as any;
   expect(isReportOnly({ goals: [] })).toBe(false);
   expect(isReportOnly({ goals: [g("report", "dropped")] })).toBe(false);
-  expect(isReportOnly({ goals: [g("report"), g("commands", "dropped")] })).toBe(true);
+  expect(isReportOnly({ goals: [g("report"), g("merge", "dropped")] })).toBe(true);
   expect(isReportOnly({ goals: [g("report"), g("merge")] })).toBe(false);
 });
 
 test("a worker in control must say how the user took over", () => {
   const worker = {
-    sessionId: "s", taskId: "t", goalIds: [], tool: "codex", name: "w", branch: null, checkoutKind: "project",
+    sessionId: "s", taskId: "t", tool: "codex", name: "w", branch: null, checkoutKind: "project",
     startedAt: 1, wantRunning: true,
-    profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+    profile: { checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
   };
   expect(LeadWorkerSchema.safeParse({ ...worker, inControl: { since: 2 } }).success).toBe(false);
   expect(LeadWorkerSchema.safeParse({ ...worker, inControl: { since: 2, via: "typed" } }).success).toBe(true);
@@ -183,24 +182,25 @@ test("a worker in control must say how the user took over", () => {
 
 const createInput = (extra: Record<string, unknown> = {}) => ({
   title: "T", short: "T", areas: [], userMessageIds: ["m1"],
-  goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" } }],
-  allowedCommands: [], ...extra,
+  goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" }, expects: "the commit" }],
+  ...extra,
 });
 
-test("create_task refuses a plan key, and takes the new fields", () => {
+test("create_task refuses a plan key, a research flag and a goal without expects", () => {
   const spec = toolInput("create_task");
   expect(spec.safeParse(createInput()).success).toBe(true);
   expect(spec.safeParse(createInput({ plan: [] })).success).toBe(false);
   expect(spec.safeParse(createInput({ dependsOnTaskId: "t" })).success).toBe(false);
-  expect(spec.safeParse(createInput({ afterTaskIds: ["t1"], decisionIds: ["d1"], research: true })).success).toBe(true);
-  expect(spec.safeParse(createInput({ research: false })).success).toBe(false);
+  expect(spec.safeParse(createInput({ afterTaskIds: ["t1"], decisionIds: ["d1"] })).success).toBe(true);
+  expect(spec.safeParse(createInput({ research: true })).success).toBe(false);
+  expect(spec.safeParse(createInput({ allowedCommands: [] })).success).toBe(false);
+  expect(spec.safeParse(createInput({ goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" } }] })).success).toBe(false);
   expect(spec.safeParse(createInput({ newBranch: { name: "feat/x", from: "main" } })).success).toBe(true);
   expect(spec.safeParse(createInput({ newBranch: { name: "feat/x", extra: 1 } })).success).toBe(false);
 });
 
-test("create_task keeps the new-branch and research guidance in its description", () => {
+test("create_task keeps the new-branch guidance in its description", () => {
   const d = LEAD_TOOL_SPECS.find((s) => s.name === "create_task")!.description;
-  expect(d).toContain("Pass research true");
   expect(d).toContain("Pass newBranch instead of base");
   expect(d).toContain("Backlog items change only through update_backlog.");
 });
@@ -237,17 +237,21 @@ test("history tools parse their bounds and reject unknown keys", () => {
   expect(history.safeParse({ workerId: "w", turns: 11 }).success).toBe(false);
   expect(history.safeParse({ workerId: "w", turns: 0 }).success).toBe(false);
   expect(history.safeParse({ workerId: "w", extra: 1 }).success).toBe(false);
-  const proof = toolInput("read_proof_output");
-  expect(proof.safeParse({}).success).toBe(true);
-  expect(proof.safeParse({ evidenceId: "e", lines: 200 }).success).toBe(true);
-  expect(proof.safeParse({ goalId: "g", lines: 201 }).success).toBe(false);
-  expect(proof.safeParse({ goalId: "g", extra: 1 }).success).toBe(false);
+});
+
+test("read_git takes a bounded argument list and an optional worker", () => {
+  const spec = toolInput("read_git");
+  expect(spec.safeParse({ args: ["log", "-5"] }).success).toBe(true);
+  expect(spec.safeParse({ args: ["status"], workerId: "w" }).success).toBe(true);
+  expect(spec.safeParse({ args: [] }).success).toBe(false);
+  expect(spec.safeParse({ args: Array.from({ length: 41 }, () => "x") }).success).toBe(false);
+  expect(spec.safeParse({ args: ["log"], extra: 1 }).success).toBe(false);
 });
 
 test("a plan item carries up to twelve decisions, and a re-read file goes on add or change_scope", () => {
   const propose = toolInput("propose_backlog");
   const item = (decisionIds?: string[]) => ({
-    title: "T", short: "T", goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" } }],
+    title: "T", short: "T", goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" }, expects: "the commit" }],
     ...(decisionIds ? { decisionIds } : {}),
   });
   const plan = (decisionIds?: string[]) => ({ source: { kind: "chat", userMessageIds: ["m1"] }, intro: "", items: [item(decisionIds)] });
@@ -256,8 +260,8 @@ test("a plan item carries up to twelve decisions, and a re-read file goes on add
   expect(propose.safeParse(plan(Array.from({ length: 13 }, (_, i) => `d${i}`))).success).toBe(false);
 
   const update = toolInput("update_backlog");
-  const goals = [{ title: "G", quote: "from the file", proof: { kind: "report" } }];
-  const add = { op: "add", title: "T", short: "T", goals, commands: [], why: "asked", fromFile: "TODO.md" };
+  const goals = [{ title: "G", quote: "from the file", proof: { kind: "report" }, expects: "the commit" }];
+  const add = { op: "add", title: "T", short: "T", goals, why: "asked", fromFile: "TODO.md" };
   expect(update.safeParse({ userMessageId: "m1", quote: "read it again", changes: [add] }).success).toBe(true);
   expect(update.safeParse({ changes: [{ op: "change_scope", taskId: "t", goals, fromFile: "TODO.md", why: "w" }] }).success).toBe(true);
   expect(update.safeParse({ changes: [{ op: "move", taskId: "t", toPosition: 1, why: "w", fromFile: "TODO.md" }] }).success).toBe(false);
@@ -293,9 +297,10 @@ test("answer_agent_question takes option numbers, text or your call, and nothing
   expect(spec.safeParse({ ...base, answer: { text: "x" }, basis: { kind: "decision", decisionId: "d", extra: 1 } }).success).toBe(false);
 });
 
-test("user actions: create_pr is strict and every new kind parses", () => {
-  expect(LeadActionSchema.safeParse({ kind: "create_pr", landingId: "l1" }).success).toBe(true);
-  expect(LeadActionSchema.safeParse({ kind: "create_pr", landingId: "l1", extra: 1 }).success).toBe(false);
+test("user actions: every kind parses and the retired buttons do not", () => {
+  expect(LeadActionSchema.safeParse({ kind: "create_pr", landingId: "l1" }).success).toBe(false);
+  expect(LeadActionSchema.safeParse({ kind: "merge_done_task", taskId: "t" }).success).toBe(false);
+  expect(LeadActionSchema.safeParse({ kind: "get_evidence", evidenceId: "e" }).success).toBe(false);
   for (const a of [
     { kind: "undo_decision", decisionId: "d" },
     { kind: "set_decision_scope", decisionId: "d", scope: "project" },
@@ -324,7 +329,7 @@ test("user actions: create_pr is strict and every new kind parses", () => {
 
 test("only an owner-typed or owner-picked message authorizes; an answer is a decision source, not a grant", () => {
   expect([...AUTHORIZING_VIA]).toEqual(["chat", "add_to_task", "lead_answer"]);
-  for (const via of ["answer", "plan_ok", "create_pr", "hint", "add_goal"] as const) {
+  for (const via of ["answer", "plan_ok", "hint", "add_goal"] as const) {
     expect(authorizes({ via })).toBe(false);
   }
   expect(authorizes({ via: "lead_answer" })).toBe(true);
@@ -332,7 +337,7 @@ test("only an owner-typed or owner-picked message authorizes; an answer is a dec
   expect([...DECISION_SOURCE_VIA]).toEqual(["chat", "add_to_task", "answer", "lead_answer"]);
   expect(decisionSource({ via: "answer" })).toBe(true);
   expect(decisionSource({ via: "answer", trimmed: true })).toBe(false);
-  for (const via of ["plan_ok", "create_pr", "hint", "add_goal"] as const) expect(decisionSource({ via })).toBe(false);
+  for (const via of ["plan_ok", "hint", "add_goal"] as const) expect(decisionSource({ via })).toBe(false);
 });
 
 const message = (over: Partial<UserMessage> = {}): UserMessage => ({
@@ -382,31 +387,24 @@ test("new store fields round-trip through the schemas", () => {
     scopeBy: "lead", state: "live", at: 3,
   });
   expect(decision.state).toBe("live");
-  const landing = LeadLandingSchema.parse({
-    id: "l1", branch: "feat/x", from: "main", state: "cutting", proposedAt: 1, remote: null,
-  });
-  expect(landing.remote).toBeNull();
 
   const task = LeadTaskSchema.parse({
     id: "t1", title: "T", short: "T", slug: "t", areas: [], state: "queued", order: 0, createdAt: 1, firstMessageId: "m1",
-    goals: [], allowedCommands: [], approvedCommands: [], stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
-    history: [], safeguards: [], research: true, wake: { dueAt: 10, note: "later", setAt: 1 },
-    now: { text: "working", at: 1, by: "worker" }, base: { branch: "main", by: "default", at: 1, landingId: "l1", from: "main" },
+    goals: [], stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
+    history: [], safeguards: [], wake: { dueAt: 10, note: "later", setAt: 1 },
+    now: { text: "working", at: 1, by: "worker" }, base: { branch: "main", by: "default", at: 1 },
     backlog: { source: "user", changes: [] },
   });
   expect(task.afterTaskIds).toEqual([]);
   expect(task.backlog?.handPlaced).toBe(false);
-  expect(task.research).toBe(true);
   expect(taskBaseBranch(task)).toBe("main");
-  expect(taskBaseBranch({ ...task, integration: { base: "release", state: "merged" } })).toBe("release");
   expect(LeadTaskSchema.safeParse({ ...task, now: { text: "x", at: 1, by: "lead" } }).success).toBe(false);
 
   const state = LeadStoreStateSchema.parse({
     version: 1, projectId: "p", lead: null, pastLeadSessionIds: [], tasks: [], userMessages: [], approvals: [],
-    needsYou: [], workers: [], evidence: [], decisions: [decision], landings: [landing],
+    needsYou: [], workers: [], decisions: [decision],
   });
   expect(state.backlog).toEqual(emptyLeadBacklog());
-  expect(LeadStoreStateSchema.safeParse({ ...state, landings: undefined }).success).toBe(false);
 });
 
 test("a needs-you row carries the question state and a held row reports when the Lead read it", () => {
@@ -420,18 +418,14 @@ test("a needs-you row carries the question state and a held row reports when the
   expect(LeadNeedsYouSchema.safeParse({ id: "n", taskId: null, kind: "lead_question", since: 1, handedReason: "timeout" }).success).toBe(false);
 });
 
-test("send_to_worker takes one to ten goalIds and no empty list", () => {
+test("send_to_worker takes text for one agent and no goal list", () => {
   const spec = LEAD_TOOL_SPECS.find((s) => s.name === "send_to_worker")!;
   const base = { workerId: "w", text: "hi" };
   expect(spec.input.safeParse(base).success).toBe(true);
-  expect(spec.input.safeParse({ ...base, goalIds: ["g"] }).success).toBe(true);
-  expect(spec.input.safeParse({ ...base, goalIds: [] }).success).toBe(false);
-  expect(spec.input.safeParse({ ...base, goalIds: Array.from({ length: 11 }, (_, i) => `g${i}`) }).success).toBe(false);
-  expect(LEAD_ERRORS.NOTHING_TO_MERGE).toBe(409);
+  expect(spec.input.safeParse({ ...base, goalIds: ["g"] }).success).toBe(false);
 });
 
-test("the user's merge and worker-mode actions parse, and a mode outside the three does not", () => {
-  expect(LeadActionSchema.safeParse({ kind: "merge_done_task", taskId: "t" }).success).toBe(true);
+test("the worker-mode action parses, and a mode outside the three does not", () => {
   expect(LeadActionSchema.safeParse({ kind: "set_worker_mode", mode: "full" }).success).toBe(true);
   expect(LeadActionSchema.safeParse({ kind: "set_worker_mode", mode: "yolo" }).success).toBe(false);
 });
@@ -441,14 +435,14 @@ test("start_worker's schema carries the worker tool ids as an enum and its descr
   expect(schema.properties.tool.enum).toEqual([...leadWorkerTools()]);
   const spec = LEAD_TOOL_SPECS.find((t) => t.name === "start_worker")!;
   for (const id of LEAD_WORKER_TOOLS) expect(spec.description).toContain(id);
-  const base = { taskId: "t1", goalIds: ["g1"], name: "Fixer", instruction: "Fix it." };
+  const base = { taskId: "t1", name: "Fixer", instruction: "Fix it." };
   expect(toolInput("start_worker").safeParse({ ...base, tool: "claude" }).success).toBe(false);
   expect(toolInput("start_worker").safeParse({ ...base, tool: LEAD_WORKER_TOOLS[0] }).success).toBe(true);
 });
 
-test("isReadOnlyLeadTool is true for exactly the six read tools", () => {
+test("isReadOnlyLeadTool is true for exactly the read tools", () => {
   const readOnly = LEAD_TOOL_SPECS.filter((s) => isReadOnlyLeadTool(s.name)).map((s) => s.name);
-  expect(readOnly).toEqual(["get_state", "read_file", "list_files", "search", "read_agent_history", "read_proof_output"]);
+  expect(readOnly).toEqual(["get_state", "read_file", "list_files", "search", "read_agent_history", "read_git"]);
   expect(isReadOnlyLeadTool("nope")).toBe(false);
 });
 

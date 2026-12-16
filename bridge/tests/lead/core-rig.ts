@@ -81,16 +81,16 @@ export async function bootCore(o: {
     for (const taskId of new Set(workerRows.map((r) => r.leadTaskId!))) {
       state.tasks.push(LeadTaskSchema.parse({
         id: taskId, title: taskId, short: taskId, slug: taskId, areas: [], state: "working", order: state.tasks.length, createdAt: 1,
-        firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [],
-        stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] }, history: [], safeguards: [],
+        firstMessageId: "m1", goals: [],
+        stall: { noProgressTurnEnds: 0, recentProgressKeys: [] }, history: [], safeguards: [],
       }));
     }
     for (const r of workerRows) {
       state.workers.push({
-        sessionId: r.id, taskId: r.leadTaskId!, goalIds: [], tool: r.tool ?? "claude-code", name: r.id, branch: null,
+        sessionId: r.id, taskId: r.leadTaskId!, tool: r.tool ?? "claude-code", name: r.id, branch: null,
         checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true,
         profile: {
-          allowedCommands: [], routineGitBase: "main", checkoutPath: folder,
+          checkoutPath: folder,
           gitRoots: { common: join(folder, ".git"), worktreeId: r.id, branchFamily: "lead/x" },
         },
       } as never);

@@ -13,10 +13,9 @@ import { initDevelopmentRepo, leadRequest, waitLeadState } from "../support/lead
 
 const LIVE = process.env.ANTGRID_LIVE_LEAD === "1";
 const RESULTS = join(import.meta.dir, "..", ".lead-live", "results.jsonl");
-const COMMAND = "bun run check";
-const USER_TEXT = `Add a short hello note to the project. You may run ${COMMAND} to check it. Report when it is written.`;
+const USER_TEXT = "Add a short hello note to the project. Report when it is written.";
 
-type Step = "create_task" | "allowed_command" | "start_worker" | "report";
+type Step = "create_task" | "expected_confirmation" | "start_worker" | "report";
 
 function record(vendor: string, step: Step, ok: boolean): void {
   mkdirSync(join(import.meta.dir, "..", ".lead-live"), { recursive: true });
@@ -57,8 +56,8 @@ describe.skipIf(!LIVE)("a real lead", () => {
           const task = detail.result as any;
           const quoted = task.goals.length > 0 && task.goals.every((g: any) => USER_TEXT.includes(g.quote));
           mark("create_task", quoted);
-          const allowed = task.allowedCommands.some((a: any) => a.command === COMMAND);
-          mark("allowed_command", allowed);
+          // Each goal states the confirmation the agent's report must give, which is what the Lead later checks it against.
+          mark("expected_confirmation", task.goals.every((g: any) => typeof g.expects === "string" && g.expects.length > 0));
 
           await leadRequest(env.app, env.projectId, { kind: "start_task", taskId: draft.id });
           const started = await waitLeadState(env.app, (s) => s.workers.length > 0, 240_000).catch(() => null);

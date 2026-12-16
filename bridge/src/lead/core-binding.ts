@@ -118,9 +118,7 @@ export function permissionInfoFrom(msg: AgentPermissionRequestMessage): WorkerPe
     // A long command travels as the detail; it is what the user needs to see.
     title: msg.detail ?? msg.title,
     ...(msg.command !== undefined ? { command: msg.command } : {}),
-    ...(msg.commandExact !== undefined ? { commandExact: msg.commandExact } : {}),
     ...(msg.cwd !== undefined ? { cwd: msg.cwd } : {}),
-    ...(msg.commandShell !== undefined ? { commandShell: msg.commandShell } : {}),
     options: msg.options,
   };
 }

@@ -9,11 +9,10 @@ import { connectLoopbackOwner, initDevelopmentRepo, leadRequest, readSink, waitL
 
 /**
  * What the Lead can read back about its agents: the chat of an agent the
- * user wrote to or handed back, and the stored output of a failed proof.
+ * user wrote to or handed back.
  */
 
-const PROOF_COMMAND = "git ls-files --error-unmatch missing.txt";
-const SAY = `Check the repo. You may run ${PROOF_COMMAND} to check it.`;
+const SAY = "Check the repo.";
 const USER_LINE = "Please also check the logs";
 
 const cleanups: Array<() => void | Promise<void>> = [];
@@ -37,16 +36,6 @@ function script(sinkDir: string): Record<string, unknown> {
         reply: "Read what happened.",
       },
       {
-        on: "exited 1 \\(evidence (\\S+)\\)",
-        capture: { eid: 1 },
-        calls: [
-          { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
-          { tool: "read_proof_output", args: { evidenceId: "${eid}" } },
-          { tool: "read_proof_output", args: { goalId: "${goalId}" } },
-        ],
-        reply: "Read the proof output.",
-      },
-      {
         on: "\\[Antgrid · message ([0-9a-f-]{36})",
         capture: { mid: 1 },
         calls: [{
@@ -56,8 +45,7 @@ function script(sinkDir: string): Record<string, unknown> {
             short: "Check",
             areas: ["repo"],
             userMessageIds: ["${mid}"],
-            goals: [{ title: "Repo checked", quote: "Check the repo", userMessageId: "${mid}", proof: { kind: "commands", commands: [PROOF_COMMAND] } }],
-            allowedCommands: [{ command: PROOF_COMMAND, userMessageId: "${mid}" }],
+            goals: [{ title: "Repo checked", quote: "Check the repo", userMessageId: "${mid}", expects: "The report says the repo was inspected.", proof: { kind: "report" } }],
           },
         }],
         reply: "Proposed a task.",
@@ -70,14 +58,6 @@ function script(sinkDir: string): Record<string, unknown> {
         }],
         reply: "Started an agent.",
       },
-      {
-        on: "Antgrid report for task \"Check the repo\", goal",
-        calls: [
-          { tool: "get_state", args: {}, save: { goalId: "tasks.0.goals.0.id" } },
-          { tool: "run_proof", args: { goalId: "${goalId}" } },
-        ],
-        reply: "Ran the proof.",
-      },
     ],
     worker: {
       sinkDir,
@@ -89,8 +69,8 @@ function script(sinkDir: string): Record<string, unknown> {
   };
 }
 
-describe("gate: lead reads agent history and proof output", () => {
-  test("a direct prompt reports once, a return points at the history, and a failed proof's output is readable", async () => {
+describe("gate: lead reads agent history", () => {
+  test("a direct prompt reports once, a return points at the history", async () => {
     const sink = mkdtempSync(join(tmpdir(), "antgrid-lead-history-"));
     const scriptPath = join(sink, "script.json");
     writeFileSync(scriptPath, JSON.stringify(script(sink)));
@@ -122,15 +102,6 @@ describe("gate: lead reads agent history and proof output", () => {
     expect((await leadRequest(app, projectId, { kind: "start_task", taskId })).ok).toBe(true);
     const started = await waitLeadState(app, (s) => s.workers.some((w: any) => w.running === true), 60_000);
     const sessionId = started.workers.find((w: any) => w.running === true).sessionId as string;
-
-    // The proof fails on purpose: its output is what the Lead reads back.
-    await waitSink<any[]>(sink, "lead-calls.jsonl", (l) => l.filter((c) => c.tool === "read_proof_output").length === 2, 90_000)
-      .catch((err) => { throw new Error(`${err.message}; ${context()}`); });
-    const [byEvidence, byGoal] = named("read_proof_output");
-    expect(byEvidence!.result.ok).toBe(true);
-    expect(byEvidence!.result.result.exitCode).toBe(1);
-    expect(byEvidence!.result.result.text).toContain("did not match any file");
-    expect(byGoal!.result.result.evidenceId).toBe(byEvidence!.result.result.evidenceId);
 
     const worktrees = await Bun.spawn(["git", "worktree", "list", "--porcelain"], { cwd: env.projectDir, stdout: "pipe" });
     const listing = await new Response(worktrees.stdout).text();

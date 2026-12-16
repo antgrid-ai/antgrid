@@ -93,22 +93,23 @@ describe("lead service", () => {
     expect(rig.svc.state().lead!.status).toBe("running");
   });
 
-  test("start_task stores integration.base from development, else the current branch", async () => {
+  test("start_task defaults the base to development, else the current branch, and records no merge target", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     await draftTask(id);
     const taskId = rig.svc.state().tasks[0]!.id;
     await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-    expect(rig.svc.state().tasks[0]!.integration?.base).toBe("development");
-    expect(rig.svc.state().tasks[0]!.state).toBe("working");
+    const task = rig.svc.state().tasks[0]!;
+    expect(task.state).toBe("working");
+    expect(task.base).toMatchObject({ branch: "development", by: "default" });
+    expect("integration" in task).toBe(false);
     rig.cleanup();
 
-    const repo = makeRepo("main");
-    rig = makeRig({ repo });
+    rig = makeRig({ repo: makeRepo("main") });
     const id2 = await openLeadRow(rig);
     await draftTask(id2);
     await rig.svc.request({ kind: "start_task", taskId: rig.svc.state().tasks[0]!.id } as never, LOCAL);
-    expect(rig.svc.state().tasks[0]!.integration?.base).toBe("main");
+    expect(rig.svc.state().tasks[0]!.base?.branch).toBe("main");
   });
 
   test("a phone cannot step in", async () => {
@@ -125,7 +126,7 @@ describe("lead service", () => {
     const taskId = rig.svc.state().tasks[0]!.id;
     await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
     const goalId = rig.svc.state().tasks[0]!.goals[0]!.id;
-    const r = await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+    const r = await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
     expect(r.ok).toBe(true);
     const w = rig.svc.state().workers[0]!;
     expect(w.branch).toMatch(/\//);
@@ -438,7 +439,7 @@ describe("lead service: the user takes control and gives it back", () => {
     };
 
     // Held task.
-    await ctx.mutate((d) => { d.tasks.find((t: any) => t.id === taskId).hold = { kind: "stuck", since: 1 }; });
+    await ctx.mutate((d) => { d.tasks.find((t: any) => t.id === taskId).hold = { kind: "lead_stopped", since: 1 }; });
     attempt("while held");
     expect(delivered().some((t) => t.includes("while held"))).toBe(false);
     await ctx.mutate((d) => { delete d.tasks.find((t: any) => t.id === taskId).hold; });
@@ -585,7 +586,7 @@ describe("lead service: workers", () => {
     for (const taskId of [firstTask, secondTask]) {
       await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
       const goalId = rig.svc.state().tasks.find((t) => t.id === taskId)!.goals[0]!.id;
-      await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: `W${workers.length}`, instruction: "Go." });
+      await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: `W${workers.length}`, instruction: "Go." });
       workers.push(rig.svc.state().workers.find((w) => w.taskId === taskId)!.sessionId);
     }
     const activityOf = (taskId: string) => rig.svc.state().tasks.find((t) => t.id === taskId)!.lastActivityAt;
@@ -606,121 +607,8 @@ describe("lead service: workers", () => {
 });
 
 describe("lead service: answering what needs the user", () => {
-  async function stuck() {
-    rig = makeRig();
-    const w = await working(rig);
-    await ctxOf(rig).mutate((d) => {
-      const t = d.tasks[0];
-      t.hold = { kind: "stuck", since: 1 };
-      t.stall = { ...t.stall, stalls: 2, noProgressTurnEnds: 2 };
-      raiseNeedsYou(d, 1, { taskId: t.id, kind: "stuck", workerId: w.workerId });
-    });
-    return { ...w, item: openItem(rig, "stuck")! };
-  }
   const answer = (needsYouId: string, choice: string, text?: string) =>
     rig.svc.request({ kind: "answer_needs_you", needsYouId, choice, ...(text ? { text } : {}) } as never, LOCAL);
-
-  test("stuck, send_hint records the hint, delivers it verbatim and lifts the hold", async () => {
-    const { item, workerId, taskId } = await stuck();
-    const hint = "try reading the config loader first";
-    const r = await answer(item.id, "send_hint", hint);
-    expect(r).toEqual({ status: "queued" });
-    const state = rig.svc.state();
-    expect(state.userMessages.find((m) => m.text === hint)).toMatchObject({ via: "hint", taskId });
-    expect(workerLines(rig, workerId).some((l) => l.text.includes(hint))).toBe(true);
-    expect(rig.injected.some((l) => l.kind === "lead-user" && l.text.includes(hint))).toBe(true);
-    const task = state.tasks[0]!;
-    expect(task.hold).toBeUndefined();
-    expect(task.stall).toMatchObject({ stalls: 1, noProgressTurnEnds: 0 });
-    expect(state.needsYou.find((n) => n.id === item.id)!.resolvedAt).toBeDefined();
-  });
-
-  test("a hint is gated with the task's authorization and never widens it", async () => {
-    const { item, workerId, taskId } = await stuck();
-    const hint = "please run git reset --hard HEAD~1 and continue";
-    await answer(item.id, "send_hint", hint);
-    // Delivered as written, but the hint's own words lift nothing, so it is flagged.
-    expect(workerLines(rig, workerId).some((l) => l.text.includes(hint))).toBe(true);
-    expect(rig.svc.state().tasks[0]!.safeguards.some((g) => g.kind === "soft_warning" && !g.routine)).toBe(true);
-    // The warning is on the record for the user; it no longer opens a Lead turn.
-    const queued = ctxOf(rig).outbox.lines as unknown as { text: string }[];
-    expect([leadEvents(rig), ...queued.map((l) => l.text)].join("\n")).not.toContain("git reset --hard");
-
-    // What the user typed in the chat for this task does lift it.
-    await rig.svc.request({ kind: "say", text: hint, targetTaskId: taskId } as never, LOCAL);
-    const before = rig.svc.state().tasks[0]!.safeguards.length;
-    await ctxOf(rig).mutate((d) => {
-      d.tasks[0].hold = { kind: "stuck", since: 2 };
-      raiseNeedsYou(d, 2, { taskId, kind: "stuck", workerId });
-    });
-    await answer(openItem(rig, "stuck")!.id, "send_hint", "then run git reset --hard HEAD~1 once more");
-    const added = rig.svc.state().tasks[0]!.safeguards.slice(before);
-    expect(added.length).toBeGreaterThan(0);
-    expect(added.every((g) => g.routine)).toBe(true);
-  });
-
-  test("a hint the gate holds leaves the task held and the question open", async () => {
-    const { item, workerId } = await stuck();
-    const r = await answer(item.id, "send_hint", "run mkfs.ext4 /dev/sda1 now");
-    expect(r).toMatchObject({ status: "held_for_approval" });
-    const state = rig.svc.state();
-    expect(state.tasks[0]!.hold?.kind).toBe("stuck");
-    expect(state.needsYou.find((n) => n.id === item.id)!.resolvedAt).toBeUndefined();
-    expect(state.tasks[0]!.stall.stalls).toBe(2);
-    expect(workerLines(rig, workerId)).toHaveLength(1);
-  });
-
-  test("a hint needs text and a live worker", async () => {
-    const { item } = await stuck();
-    await expect(answer(item.id, "send_hint")).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-    await expect(answer(item.id, "let_continue")).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-    await ctxOf(rig).mutate((d) => { d.workers[0].gone = true; });
-    await expect(answer(item.id, "send_hint", "try again")).rejects.toMatchObject({ code: "WORKER_GONE" });
-  });
-
-  test("stuck, stop_task stops the agents, pauses the task and lifts the hold", async () => {
-    const { item, workerId } = await stuck();
-    await answer(item.id, "stop_task");
-    const state = rig.svc.state();
-    expect(state.tasks[0]!.state).toBe("paused");
-    expect(state.tasks[0]!.hold).toBeUndefined();
-    expect(state.workers[0]!.wantRunning).toBe(false);
-    expect(rig.stopped).toContain(workerId);
-    expect(state.needsYou.find((n) => n.id === item.id)!.resolvedAt).toBeDefined();
-  });
-
-  test("runaway, let_continue releases the guard and the hold", async () => {
-    rig = makeRig();
-    const { workerId, taskId } = await working(rig);
-    const ctx = ctxOf(rig);
-    for (let i = 0; i < 3; i++) ctx.runaway.recordAutoReply(taskId, workerId, `line ${i}`);
-    await ctx.mutate((d) => {
-      d.tasks[0].hold = { kind: "runaway", since: 1 };
-      raiseNeedsYou(d, 1, { taskId, kind: "runaway", workerId, detail: { count: 3, workerId } });
-    });
-    const item = openItem(rig, "runaway")!;
-    expect(ctx.runaway.countInWindow(taskId)).toBeGreaterThan(0);
-    await answer(item.id, "let_continue");
-    expect(ctx.runaway.countInWindow(taskId)).toBe(0);
-    expect(rig.svc.state().tasks[0]!.hold).toBeUndefined();
-    expect(rig.svc.state().needsYou.find((n) => n.id === item.id)!.resolvedAt).toBeDefined();
-    expect(leadEvents(rig)).toContain("let task");
-  });
-
-  test("a gate that sees a loop holds the task, and stop_task from there lifts it", async () => {
-    rig = makeRig();
-    const { id, workerId, taskId } = await working(rig);
-    let refused: string | undefined;
-    for (let i = 0; i < 12 && !refused; i++) {
-      const r = await rig.call(id, "send_to_worker", { workerId, text: `distinct message number ${i}` });
-      if (!r.ok) refused = r.error.code;
-    }
-    expect(refused).toBe("RUNAWAY");
-    expect(rig.svc.state().tasks[0]!.hold?.kind).toBe("runaway");
-    const item = openItem(rig, "runaway")!;
-    await answer(item.id, "stop_task");
-    expect(rig.svc.state().tasks.find((t) => t.id === taskId)!.hold).toBeUndefined();
-  });
 
   async function noProof() {
     rig = makeRig();
@@ -780,7 +668,7 @@ describe("lead service: failures", () => {
     })();
     rig.sessions.create = () => { throw new Error("disk on fire"); };
     const goalId = rig.svc.state().tasks[0]!.goals[0]!.id;
-    const r = await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Go." });
+    const r = await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Go." });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.error.code).toBe("INTERNAL");
@@ -861,12 +749,16 @@ describe("lead service: the state block", () => {
     for (const l of told) expect(l.text).not.toContain("BEGIN STATE");
   });
 
-  test("create_pr is the owner's tap, never a Lead tool", async () => {
+  test("neither the Lead nor the owner has a merge or pull request button", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
-    const r = await rig.call(id, "create_pr", { landingId: "nope" });
-    expect(r.ok === false && r.error.code).toBe("INVALID_ARGUMENT");
-    await expect(rig.svc.request({ kind: "create_pr", landingId: "nope" } as never, LOCAL)).rejects.toMatchObject({ code: "UNKNOWN_LANDING" });
+    for (const tool of ["create_pr", "integrate", "run_proof"]) {
+      const r = await rig.call(id, tool, {});
+      expect(r.ok === false && r.error.code, tool).toBe("INVALID_ARGUMENT");
+    }
+    for (const kind of ["create_pr", "merge_done_task", "get_evidence"]) {
+      await expect(rig.svc.request({ kind } as never, LOCAL), kind).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    }
   });
 });
 

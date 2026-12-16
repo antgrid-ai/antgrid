@@ -87,8 +87,6 @@ const kPushAlertGap = Duration(seconds: 30);
 /// Mirrors LeadPushEvent in the bridge's push/compose.ts; a gate test fails on drift.
 const kLeadAlwaysRingEvents = {
   'needs_you',
-  'stuck',
-  'runaway',
   'worker_exited',
   'lead_stopped',
   'lead_unavailable',

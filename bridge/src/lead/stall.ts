@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type CourseLever, type LeadGit, type StallCounter } from "./contracts";
+import { PROGRESS_KEY_MEMORY, STALL_TURN_ENDS, type LeadGit, type StallCounter } from "./contracts";
 
 /** One digest of everything that would change if the task's workers did real work. */
 export async function progressKey(
@@ -27,13 +27,16 @@ export async function progressKey(
   return createHash("sha1").update(out.join("\n")).digest("hex");
 }
 
-export type StallStep = "none" | "progress" | "change_course" | "stuck";
+export type StallStep = "none" | "progress" | "no_progress";
 
+/** Counts turn ends that changed nothing. It never gates anything: when the count
+ *  reaches the limit the Lead is told and decides what to do about it. The count restarts after each
+ *  notice, so it repeats after every further run of turns without progress. */
 export class StallTracker {
   onTurnEnd(
     stall: StallCounter,
     key: string,
-    ctx: { failed: boolean; asked?: boolean; goalDoneSinceStall: boolean; now: number },
+    ctx: { failed: boolean; asked?: boolean; now: number },
   ): { next: StallCounter; step: StallStep } {
     // A failed turn says nothing about progress, so it neither counts nor resets.
     if (ctx.failed) return { next: stall, step: "none" };
@@ -44,11 +47,7 @@ export class StallTracker {
         noProgressTurnEnds: 0,
         recentProgressKeys: [...stall.recentProgressKeys, key].slice(-PROGRESS_KEY_MEMORY),
       };
-      if (stall.stalls === 1 && ctx.goalDoneSinceStall) {
-        next.stalls = 0;
-        delete next.changeDemandedAt;
-        delete next.course;
-      }
+      delete next.toldAt;
       return { next, step: "progress" };
     }
 
@@ -58,28 +57,7 @@ export class StallTracker {
     // A key seen within the memory is not progress: a file toggled back and
     // forth would otherwise reset the count on every turn.
     const count = stall.noProgressTurnEnds + 1;
-    if (count < STALL_TURN_ENDS || stall.stalls >= 2) {
-      return { next: { ...stall, noProgressTurnEnds: count }, step: "none" };
-    }
-    if (stall.stalls === 0) {
-      return { next: { ...stall, noProgressTurnEnds: 0, stalls: 1, changeDemandedAt: ctx.now }, step: "change_course" };
-    }
-    return { next: { ...stall, noProgressTurnEnds: 0, stalls: 2 }, step: "stuck" };
-  }
-
-  /** Lifts only the send gate; the counter keeps running so a course that changes nothing still reaches stall 2. */
-  onCourseChanged(stall: StallCounter, lever: CourseLever, at: number): StallCounter {
-    const next = { ...stall, course: { lever, at } };
-    delete next.changeDemandedAt;
-    return next;
-  }
-
-  /** Closed until the Lead picks a coordinator lever, so it cannot send the same worker the same push again. */
-  sendGateClosed(stall: StallCounter): boolean {
-    return stall.changeDemandedAt !== undefined;
-  }
-
-  afterHint(stall: StallCounter): StallCounter {
-    return { ...stall, stalls: 1, noProgressTurnEnds: 0 };
+    if (count < STALL_TURN_ENDS) return { next: { ...stall, noProgressTurnEnds: count }, step: "none" };
+    return { next: { ...stall, noProgressTurnEnds: 0, toldAt: ctx.now }, step: "no_progress" };
   }
 }

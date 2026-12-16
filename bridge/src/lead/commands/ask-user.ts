@@ -1,7 +1,7 @@
 // The Lead's own questions to the owner. A card lists one to three questions
-// with options; the owner's pick is recorded as an owner message so a command
-// that appears only in a picked label still passes create_task's quote check,
-// while the question text, which the Lead wrote, never does.
+// with options; the owner's pick is recorded as an owner message so a goal can
+// quote a picked label; the question text, which the Lead wrote, is never a
+// quotable source.
 
 import {
   LeadRefusal,
@@ -12,7 +12,7 @@ import {
 import type { LeadCtx } from "../service";
 import { renderLeadUser } from "../templates";
 import { setTriage } from "./triage";
-import { findTask, hist, isFinished, messageById, raiseNeedsYou, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
+import { findTask, hist, messageById, raiseNeedsYou, requireLeadOpen, requireUser, type Actor, type Result } from "./tasks";
 import { recordLeadAnswer } from "./user-text";
 
 const MAX_OPEN_CHAT_CARDS = 3;
@@ -38,6 +38,9 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
     }
   });
   const taskId = i.taskId ?? null;
+  if (taskId === null && i.aboutMessageIds.length === 0) {
+    throw new LeadRefusal("INVALID_ARGUMENT", "Name the message the question is about, or the task.");
+  }
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
     const about = [...new Set(i.aboutMessageIds)].map((id) => messageById(d, id));
@@ -46,7 +49,11 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
         throw new LeadRefusal("INVALID_ARGUMENT", "A question can only be about a message the user typed in the chat.");
       }
     }
-    if (taskId !== null && isFinished(findTask(d, taskId))) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
+    if (taskId !== null) {
+      // A done task may be asked how it ends; a cancelled or closed one has nothing left to decide.
+      const task = findTask(d, taskId);
+      if (task.state === "cancelled" || task.closedAt !== undefined) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
+    }
 
     for (const n of d.needsYou) {
       if (!isLeadCard(n)) continue;
@@ -60,9 +67,6 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
       );
     }
     const open = d.needsYou.filter((n) => n.resolvedAt === undefined && isLeadCard(n));
-    if (taskId !== null && open.some((n) => n.taskId === taskId)) {
-      throw new LeadRefusal("ALREADY_ASKED", "This task already has an open question for the user; wait for the answer.");
-    }
     if (taskId === null && open.filter((n) => n.taskId === null).length >= MAX_OPEN_CHAT_CARDS) {
       throw new LeadRefusal("ALREADY_ASKED", "Three questions are already waiting on the user. Wait for an answer.");
     }
@@ -124,7 +128,8 @@ export async function answerLeadQuestion(
       throw new LeadRefusal("INVALID_ARGUMENT", "Answer every question exactly once.");
     }
     const at = ctx.now();
-    const taskId = row.taskId !== null && d.tasks.some((t) => t.id === row.taskId && !isFinished(t)) ? row.taskId : null;
+    // The answer binds to a done task too: it is how the user says how that task ends.
+    const taskId = row.taskId !== null && d.tasks.some((t) => t.id === row.taskId && t.state !== "cancelled" && t.closedAt === undefined) ? row.taskId : null;
     const sent: { id: string; text: string; no: number; question: string }[] = [];
     const messageIds: string[] = [];
     for (const [no, q] of ask.questions.entries()) {

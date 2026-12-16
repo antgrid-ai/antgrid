@@ -49,17 +49,6 @@ export function recordLeadAnswer(
   });
 }
 
-export function recordTapForUser(
-  actor: "lead" | "user",
-  draft: LeadStoreState,
-  at: number,
-  text: string,
-  taskId: string | null,
-): string {
-  onlyUser(actor, "create a pull request");
-  return recordUserText(draft, at, text, "create_pr", taskId, taskId === null ? null : "explicit");
-}
-
 /** The card text the owner OK'd for one backlog item; the item's goals and commands point at it. */
 export function recordPlanOk(draft: LeadStoreState, at: number, text: string, taskId: string | null): string {
   return recordUserText(draft, at, text, "plan_ok", taskId, taskId === null ? null : "explicit");

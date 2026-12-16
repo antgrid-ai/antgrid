@@ -21,7 +21,7 @@ Future<LeadTaskModel> _pump(
   LeadOutcome Function(Map<String, Object?>)? reply,
   bool phone = false,
   List<Map<String, Object?>>? decisions,
-  List<Map<String, Object?>>? landings,
+  String? newBranch,
   Map<String, Object?>? base,
   String? digest,
 }) async {
@@ -38,13 +38,14 @@ Future<LeadTaskModel> _pump(
         'proof': {'kind': 'report'},
       },
     ];
-    json['allowedCommands'] = const <Object?>[];
   }
   if (base != null) json['base'] = base;
+  if (newBranch != null) {
+    json['newBranch'] = {'name': newBranch, 'at': leadAt(11, 40)};
+  }
   final state = leadStateFixture(
     tasks: [json],
     decisions: decisions,
-    landings: landings,
   );
   final task = state.tasks.single;
   await tester.pumpWidget(
@@ -182,25 +183,6 @@ void main() {
       'kind': 'add_goal',
       'taskId': 'd1',
       'text': 'Write docs',
-    });
-  });
-
-  testWidgets('removing an allowed command sends edit_draft removeAllowedCommands', (
-    tester,
-  ) async {
-    final sent = <Map<String, Object?>>[];
-    await _pump(tester, sent: sent);
-    expect(find.text('bun test'), findsOneWidget);
-    await tester.tap(
-      find.byWidgetPredicate(
-        (w) => w is CarbonButton && w.semanticLabel == 'Remove',
-      ),
-    );
-    await tester.pump();
-    expect(sent.single, {
-      'kind': 'edit_draft',
-      'taskId': 'd1',
-      'removeAllowedCommands': ['bun test'],
     });
   });
 
@@ -524,52 +506,20 @@ void main() {
     expect(find.textContaining('decision'), findsNothing);
   });
 
-  testWidgets('a proposed landing reads Lands on new branch and its source', (
+  testWidgets('a new branch reads Works on new branch and where it is cut from', (
     tester,
   ) async {
-    await _pump(
-      tester,
-      base: {
-        'branch': 'feat/settings',
-        'by': 'user',
-        'at': leadAt(11, 40),
-        'landingId': 'l-new',
-        'from': 'development',
-      },
-    );
+    await _pump(tester, newBranch: 'feat/settings');
     expect(
-      find.textContaining('Lands on new branch ', findRichText: true),
+      find.textContaining('Works on new branch ', findRichText: true),
       findsOneWidget,
     );
     expect(mono(tester, 'feat/settings'), findsOneWidget);
-    expect(find.textContaining(' · from development', findRichText: true), findsOneWidget);
+    expect(
+      find.textContaining(' · from ', findRichText: true),
+      findsOneWidget,
+    );
     expect(mono(tester, 'development'), findsOneWidget);
-  });
-
-  testWidgets('a landing already on the wire reads plain Lands on', (
-    tester,
-  ) async {
-    await _pump(
-      tester,
-      landings: [leadLandingJson('l-new', branch: 'feat/settings')],
-      base: {
-        'branch': 'feat/settings',
-        'by': 'user',
-        'at': leadAt(11, 40),
-        'landingId': 'l-new',
-        'from': 'development',
-      },
-    );
-    expect(
-      find.textContaining('Lands on new branch', findRichText: true),
-      findsNothing,
-    );
-    expect(
-      find.textContaining('Lands on ', findRichText: true),
-      findsOneWidget,
-    );
-    expect(mono(tester, 'feat/settings'), findsOneWidget);
-    expect(find.textContaining(' · from development', findRichText: true), findsNothing);
   });
 
   testWidgets('a refused Start on an existing branch name toasts its copy', (

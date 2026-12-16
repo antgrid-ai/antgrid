@@ -48,16 +48,13 @@ import {
   type WorkerTurnEndInfo,
   LEAD_DELIVERY_SETTLE_MS,
   isReadOnlyLeadTool,
-  taskBaseBranch,
 } from "./contracts";
 import { sweepHandlerData } from "./handler-sweep";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
-import { ProofChildren, sweepVerifyCopies, type CommandRunner, type ProofDeps } from "./proof-runner";
 import { positionOf } from "./backlog-order";
 import { workersToSync } from "./decisions";
 import { createLeadOutbox, leadLineNeedsYouIds, leadLineTaskIds, type LeadQueuedLine } from "./outbox";
 import { withoutQuestionReports } from "./withdrawn-reports";
-import { LeadRunawayGuard } from "./runaway";
 import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
 import { restartedTaskIds, withStateBlock } from "./state-header";
@@ -85,7 +82,6 @@ import {
   suggestionDismiss,
 } from "./commands/backlog";
 import { setDecisionScope, syncWorkerDecisions, undoDecision } from "./commands/decisions";
-import { createPr, recoverLandings } from "./commands/landings";
 import {
   handHeldQuestionsToUser,
   onWorkerQuestion,
@@ -106,7 +102,6 @@ import {
   discardDraft,
   dropGoal,
   editDraft,
-  getEvidenceAction,
   getTaskAction,
   hist,
   listBranches,
@@ -114,7 +109,6 @@ import {
   pauseTask,
   rebindMessage,
   renameTask,
-  mergeDoneTask,
   reopenGoal,
   resetStore,
   resumeTask,
@@ -148,7 +142,6 @@ import {
   stopAll,
   WORKER_FAILED_AFTER,
 } from "./commands/workers";
-import { recoverOperations, startFinalCheck } from "./commands/proof";
 import { LEAD_TOOLS, unknownTool } from "./tools";
 
 const log = logger.child({ component: "lead" });
@@ -219,11 +212,6 @@ export interface LeadServiceDeps {
   applyWorkerMode?(sessionId: string, mode: LeadWorkerMode): void;
   ledger?: SnapshotLedger;
   storeIo?: Partial<LeadStoreIo>;
-  /** Test seams for the proof runner and the merge's index.lock wait. */
-  proofRun?: CommandRunner;
-  proofTimeoutMs?: number;
-  gitBash?: () => string | null;
-  sleep?: (ms: number) => Promise<void>;
   /** Test seam for the one-time removal of what the retired Handler left behind. */
   sweepHandlerData?: typeof sweepHandlerData;
   /** An agent's chat as the app would read it; absent reads as no chat. */
@@ -245,11 +233,8 @@ export interface LeadCtx {
   readonly deps: ResolvedDeps;
   readonly git: LeadGit;
   readonly now: () => number;
-  readonly runaway: LeadRunawayGuard;
   readonly ledger: SnapshotLedger;
   readonly stall: StallTracker;
-  readonly proof: ProofDeps;
-  readonly sleep?: (ms: number) => Promise<void>;
   readonly outbox: SessionBusDeliveryQueue;
   readonly approvedLines: Set<string>;
   readonly reports: Map<string, string[]>;
@@ -262,7 +247,6 @@ export interface LeadCtx {
   /** Per worker, the `at` of each failed turn end that could raise the failed-agent card and is not yet decided. */
   readonly failingTurnEnds: Map<string, number[]>;
   readonly noProofSeen: Map<string, string>;
-  readonly stallGoalCount: Map<string, number>;
   /** Workers whose last prompt was a decisions update: that turn is not the agent's own progress. */
   readonly decisionTurns: Set<string>;
   /** Tasks the Lead was told have nothing running; cleared as soon as something changes. */
@@ -340,8 +324,6 @@ export class LeadService implements LeadServiceHost {
   private replanTimer: ReturnType<typeof setTimeout> | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly ctx: LeadCtx;
-  /** Final checks recovery found to be unfinished; claimed once start-up has cleared stale claims. */
-  private pendingFinalChecks: string[] = [];
 
   constructor(deps: LeadServiceDeps) {
     this.projectId = deps.projectId;
@@ -387,21 +369,6 @@ export class LeadService implements LeadServiceHost {
       deps: this.deps,
       git,
       now,
-      proof: {
-        abDir: deps.abDir,
-        projectId: deps.projectId,
-        repoPath: deps.projectPath,
-        git,
-        now,
-        newId: randomUUID,
-        children: new ProofChildren(),
-        withProjectLock: (fn) => (deps.worktrees.withProjectLock ? deps.worktrees.withProjectLock(deps.projectId, fn) : fn()),
-        ...(deps.proofRun ? { run: deps.proofRun } : {}),
-        ...(deps.proofTimeoutMs !== undefined ? { timeoutMs: deps.proofTimeoutMs } : {}),
-        ...(deps.gitBash ? { gitBash: deps.gitBash } : {}),
-      },
-      ...(deps.sleep ? { sleep: deps.sleep } : {}),
-      runaway: new LeadRunawayGuard(undefined, now),
       ledger,
       stall: new StallTracker(),
       outbox,
@@ -413,7 +380,6 @@ export class LeadService implements LeadServiceHost {
       questionRuns: new Map(),
       failingTurnEnds: new Map(),
       noProofSeen: new Map(),
-      stallGoalCount: new Map(),
       decisionTurns: new Set(),
       idleTold: new Set(),
       reportsPending: new Map(),
@@ -707,7 +673,6 @@ export class LeadService implements LeadServiceHost {
       case "restart_lead": return restartLead(c, u);
       case "set_concurrency": return setConcurrency(c, u, a);
       case "set_worker_mode": return setWorkerMode(c, u, a);
-      case "merge_done_task": return mergeDoneTask(c, u, a);
       case "say": return say(c, u, a);
       case "rebind_message": return rebindMessage(c, u, a);
       case "start_task": return startTask(c, u, a);
@@ -731,7 +696,6 @@ export class LeadService implements LeadServiceHost {
       case "list_branches": return listBranches(c);
       case "view": return this.view(a.visible, client);
       case "get_task": return getTaskAction(c, a);
-      case "get_evidence": return getEvidenceAction(c, a);
       case "undo_safeguard": return undoSafeguard(c, u, a);
       case "reset_store": return resetStore(c, u);
       case "undo_decision": return undoDecision(c, u, a);
@@ -748,7 +712,6 @@ export class LeadService implements LeadServiceHost {
       case "suggestion_dismiss": return suggestionDismiss(c, u, a);
       case "set_keep_going": return setKeepGoing(c, u, a);
       case "next_up_not_now": return nextUpNotNow(c, u, a);
-      case "create_pr": return createPr(c, u, a);
     }
   }
 
@@ -932,7 +895,7 @@ export class LeadService implements LeadServiceHost {
     ).catch((err) => this.deps.reportError(err, "lead:onWorkerItem"));
   }
 
-  onWorkerPermissionRequest(sessionId: string, req: WorkerPermissionInfo): "auto_allowed" | "held" {
+  onWorkerPermissionRequest(sessionId: string, req: WorkerPermissionInfo): "held" {
     if (this.store.unreadable) return "held";
     return onWorkerPermissionRequest(this.ctx, sessionId, req);
   }
@@ -1008,17 +971,10 @@ export class LeadService implements LeadServiceHost {
   keepsWarm(): boolean {
     const s = this.store.state();
     // Every slow operation holds a claim for its whole duration, so any claim
-    // already covers a merge, a final check, a proof run and a close.
+    // already covers a close or a start.
     return (
-      s.tasks.some(
-        (t) =>
-          t.state === "working" ||
-          t.busy !== undefined ||
-          t.integration?.state === "running" ||
-          t.goals.some((g) => g.proofRun !== undefined),
-      ) ||
-      s.workers.some((w) => !w.gone && this.deps.sessions.isRunning(w.sessionId)) ||
-      this.ctx.proof.children.liveCount() > 0
+      s.tasks.some((t) => t.state === "working" || t.busy !== undefined) ||
+      s.workers.some((w) => !w.gone && this.deps.sessions.isRunning(w.sessionId))
     );
   }
 
@@ -1133,14 +1089,6 @@ export class LeadService implements LeadServiceHost {
     await step("toolAvailability", () => this.deps.refreshToolAvailability?.());
     await step("checkLeadTool", () => this.checkLeadTool());
     await step("recover", () => this.recover());
-    // Swept before any recovered check makes its own copy, or the sweep would remove it.
-    await step("sweepVerifyCopies", () => sweepVerifyCopies(this.ctx.proof));
-    // After recovery has cleared every stale claim, so these claims are the live ones.
-    await step("finalChecks", async () => {
-      const pending = this.pendingFinalChecks;
-      this.pendingFinalChecks = [];
-      for (const id of pending) await startFinalCheck(this.ctx, id);
-    });
     await step("startLead", async () => {
       const lead = this.store.state().lead;
       // A paused Lead is a live session that only receives nothing, so it comes back too.
@@ -1316,7 +1264,7 @@ export class LeadService implements LeadServiceHost {
       try {
         const rec = await this.deps.worktrees.recordFor(this.projectId, row.checkoutId);
         if (!rec) continue;
-        const profile = await profileFor(this.ctx, task, taskBaseBranch(task) ?? "", rec.path, rec.branch ?? "", row.checkoutId);
+        const profile = await profileFor(this.ctx, rec.path, rec.branch ?? "", row.checkoutId);
         orphans.push({ row, branch: rec.branch, profile });
       } catch (err) {
         this.deps.reportError(err, "lead:adoptWorker");
@@ -1331,7 +1279,7 @@ export class LeadService implements LeadServiceHost {
             const t = d.tasks.find((x) => x.id === o.row.leadTaskId);
             if (!t || d.workers.some((w) => w.sessionId === o.row.id)) continue;
             ring.worker(d, {
-              sessionId: o.row.id, taskId: t.id, goalIds: [], tool: o.row.tool ?? "unknown", name: (o.row.name ?? "Agent").slice(0, 60),
+              sessionId: o.row.id, taskId: t.id, tool: o.row.tool ?? "unknown", name: (o.row.name ?? "Agent").slice(0, 60),
               branch: o.branch, checkoutKind: "managed-worktree", startedAt: at, stoppedAt: at, wantRunning: false,
               profile: o.profile,
             });
@@ -1342,9 +1290,6 @@ export class LeadService implements LeadServiceHost {
         this.deps.reportError(err, "lead:adoptWorkers");
       }
     }
-
-    const operations = await recoverOperations(this.ctx);
-    this.pendingFinalChecks = operations.finalChecks;
 
     const summary = await this.mutate((d) => {
       const at = this.nowMs;
@@ -1416,20 +1361,15 @@ export class LeadService implements LeadServiceHost {
     } catch (err) {
       this.deps.reportError(err, "lead:syncDecisions");
     }
-    try {
-      await recoverLandings(this.ctx);
-    } catch (err) {
-      this.deps.reportError(err, "lead:recoverLandings");
-    }
     await autoCloseFinished(this.ctx);
 
-    if (resumed.length > 0 || failed.length > 0 || summary.withdrawn.length > 0 || operations.interrupted.length > 0) {
+    if (resumed.length > 0 || failed.length > 0 || summary.withdrawn.length > 0) {
       this.ctx.event(
         "restarted",
         {
           resumed: resumed.map((r) => r.name).join(", "),
           withdrawn: summary.withdrawn.join(", "),
-          interrupted: [...failed.map((r) => r.name), ...operations.interrupted].join(", "),
+          interrupted: failed.map((r) => r.name).join(", "),
         },
         restartedTaskIds(this.store.state()),
       );
@@ -1458,9 +1398,6 @@ export class LeadService implements LeadServiceHost {
   dispose(): void {
     this.disposed = true;
     this.clearSettleTimer();
-    // A killed proof leaves its claim and `proofRun` on disk, which the next
-    // start reports as interrupted.
-    void this.ctx.proof.children.killAll();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.wakeTimer) clearTimeout(this.wakeTimer);

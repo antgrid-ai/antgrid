@@ -3,7 +3,7 @@ import { AbMessageSchema } from "../../src/protocol";
 import { LeadStateWireSchema, LeadStoreStateSchema, LeadTaskDetailSchema, isReportOnly, LeadRefusal, USER_MESSAGE_PREVIEW_MAX, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { buildLeadStateWire, buildLeadTaskDetail, firstWords } from "../../src/lead/wire";
 import { draftDigest } from "../../src/lead/draft-digest";
-import { approval, evidence, goal, message, needsYou, store, task } from "./wire-fixtures";
+import { approval, goal, message, needsYou, store, task } from "./wire-fixtures";
 
 const H = 3_600_000;
 const draft = (over: Record<string, unknown> = {}) => task({ state: "draft", ...over });
@@ -36,17 +36,16 @@ describe("buildLeadStateWire", () => {
         { id: "s1", at: 1, kind: "soft_warning", routine: false, command: "SAFEGUARD-CMD", description: "SAFEGUARD-DESC" },
         { id: "s2", at: 1, kind: "snapshot", routine: true, command: "x", description: "y" },
       ],
-      allowedCommands: [{ command: "ALLOWED-CMD", sourceMessageId: "m1", at: 1 }],
       history: [{ id: "h1", at: 1, kind: "task_created", text: "HISTORY-TEXT" }],
     });
     const w = wire(store({ tasks: [t], userMessages: [m] }));
     const text = JSON.stringify(w);
-    for (const secret of ["QUOTE-BODY", "CITATION-BODY", "SAFEGUARD-CMD", "SAFEGUARD-DESC", "ALLOWED-CMD", "HISTORY-TEXT"]) {
+    for (const secret of ["QUOTE-BODY", "CITATION-BODY", "SAFEGUARD-CMD", "SAFEGUARD-DESC", "HISTORY-TEXT"]) {
       expect(text).not.toContain(secret);
     }
     const tw = w.tasks[0] as any;
-    expect(tw.goals).toEqual([{ id: "g1", title: "A goal", ref: "g1", state: "done", proofKind: "commands", fresh: true }]);
-    expect(tw).toMatchObject({ n: 1, m: 1, safeguardCount: 2, routineCount: 1, reportOnly: false, busy: false, asked: 1 });
+    expect(tw.goals).toEqual([{ id: "g1", title: "A goal", ref: "g1", state: "done", proofKind: "report", expects: "test output" }]);
+    expect(tw).toMatchObject({ n: 1, m: 1, safeguardCount: 2, routineCount: 1, reportOnly: true, busy: false, asked: 1 });
     expect(tw.firstWords).toBe("make the dark mode toggle work in settings");
   });
 
@@ -63,18 +62,15 @@ describe("buildLeadStateWire", () => {
     const t = task({
       id: "t1", state: "draft",
       goals: [goal({ id: "g1", quote: "QUOTE-BODY" })],
-      allowedCommands: [{ command: "bun test", sourceMessageId: "m1", at: 1 }],
       history: [{ id: "h1", at: 1, kind: "task_created", text: "HISTORY-TEXT" }],
     });
     const d = wire(store({ tasks: [t], userMessages: [message({ id: "m1", text: "first message here" })] })).tasks[0] as any;
     expect(d.state).toBe("draft");
-    expect(d.goals[0]).toMatchObject({ quote: "QUOTE-BODY", sourceMessageId: "m1", dependsOn: [], proof: { kind: "commands" } });
-    expect(d.allowedCommands[0].command).toBe("bun test");
+    expect(d.goals[0]).toMatchObject({ quote: "QUOTE-BODY", sourceMessageId: "m1", dependsOn: [], proof: { kind: "report" }, expects: "test output" });
     expect(d.firstWords).toBe("first message here");
     expect(d.needsYouIds).toEqual([]);
     expect("history" in d).toBe(false);
     expect("stall" in d).toBe(false);
-    expect("integration" in d).toBe(false);
   });
 
   test("closed tasks are omitted", () => {
@@ -110,7 +106,7 @@ describe("buildLeadStateWire", () => {
     const w = wire(store({ tasks: [task()], userMessages: [message()] }), { storeUnreadable: true, quiet: true });
     expect(w).toEqual({
       projectId: "p1", at: 5_000, storeUnreadable: true, lead: null, tasks: [], approvals: [], needsYou: [],
-      workers: [], userMessages: [], quiet: true, leadAnswers: [], decisions: [], landings: [],
+      workers: [], userMessages: [], quiet: true, leadAnswers: [], decisions: [],
       backlog: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
     });
   });
@@ -125,9 +121,9 @@ describe("buildLeadStateWire", () => {
         approvals: [approval({ taskId: "t1" })],
         needsYou: [needsYou({ taskId: "t1" })],
         workers: [{
-          sessionId: "w1", taskId: "t1", goalIds: ["g1"], tool: "claude-code", name: "w", branch: "b",
+          sessionId: "w1", taskId: "t1", tool: "claude-code", name: "w", branch: "b",
           checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true,
-          profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+          profile: { checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
         }],
       }),
       { storeWriteFailing: true },
@@ -140,9 +136,9 @@ describe("buildLeadStateWire", () => {
 
   test("a working task reads needs_you, then in_control, from its items and workers", () => {
     const base = {
-      sessionId: "w1", taskId: "t1", goalIds: [], tool: "claude-code", name: "w", branch: "b", checkoutKind: "managed-worktree",
+      sessionId: "w1", taskId: "t1", tool: "claude-code", name: "w", branch: "b", checkoutKind: "managed-worktree",
       startedAt: 1, wantRunning: true,
-      profile: { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
+      profile: { checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } },
     };
     const t = task({ id: "t1" });
     const stateOf = (s: LeadStoreState) => (wire(s).tasks[0] as any).state;
@@ -155,8 +151,8 @@ describe("buildLeadStateWire", () => {
   });
 
   test("workers report running from the callback and a stopped one carries its exit", () => {
-    const profile = { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } };
-    const mk = (id: string) => ({ sessionId: id, taskId: "t1", goalIds: [], tool: "claude-code", name: id, branch: "b", checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true, profile });
+    const profile = { checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } };
+    const mk = (id: string) => ({ sessionId: id, taskId: "t1", tool: "claude-code", name: id, branch: "b", checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true, profile });
     const n = needsYou({ taskId: "t1", kind: "worker_exited", workerId: "w2", detail: { code: 3, during: "bun test" } });
     const w = wire(store({ tasks: [task({ id: "t1" })], workers: [mk("w1"), mk("w2")], needsYou: [n] }), { running: (id) => id === "w1" });
     const byId = Object.fromEntries(w.workers.map((x) => [x.sessionId, x]));
@@ -199,17 +195,15 @@ describe("firstWords", () => {
 });
 
 describe("buildLeadTaskDetail", () => {
-  test("returns the full task with its evidence minus output, never history or stall", () => {
+  test("returns the full task, never history or stall", () => {
     const t = task({
       id: "t1", goals: [goal({ id: "g1", quote: "QUOTE-BODY", citation: "CITE" })],
       history: [{ id: "h1", at: 1, kind: "stall", text: "HISTORY-TEXT" }],
     });
-    const d = buildLeadTaskDetail(store({ tasks: [t], evidence: [evidence({ id: "e1", taskId: "t1" }), evidence({ id: "e2", taskId: "other" })] }), "t1");
+    const d = buildLeadTaskDetail(store({ tasks: [t] }), "t1");
     expect(LeadTaskDetailSchema.safeParse(d).success).toBe(true);
     expect(d.goals[0]!.quote).toBe("QUOTE-BODY");
-    expect(d.evidence.map((e) => e.id)).toEqual(["e1"]);
     const text = JSON.stringify(d);
-    expect(text).not.toContain("secret output");
     expect(text).not.toContain("HISTORY-TEXT");
     expect("stall" in d).toBe(false);
   });
@@ -225,9 +219,9 @@ describe("buildLeadTaskDetail", () => {
 });
 
 describe("lead state wire details", () => {
-  const profile = { allowedCommands: [], routineGitBase: "d", checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } };
+  const profile = { checkoutPath: "/c", gitRoots: { common: "/g", worktreeId: "w", branchFamily: "f" } };
   const worker = (over: Record<string, unknown> = {}) => ({
-    sessionId: "w1", taskId: "t1", goalIds: [], tool: "claude-code", name: "w", branch: "b",
+    sessionId: "w1", taskId: "t1", tool: "claude-code", name: "w", branch: "b",
     checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true, profile, ...over,
   });
 
@@ -268,25 +262,25 @@ describe("lead state wire details", () => {
     }
   });
 
-  test("a started task's wire carries its base and a draft's carries base without integration", () => {
+  test("a draft's wire carries its base, and a task carries its new branch and pull request", () => {
     const base = { branch: "release", by: "user", at: 1 };
-    // The wire names the branch the merge targeted, which is what the Done card reports.
-    const started = task({ id: "t1", base: { ...base, branch: "main" }, integration: { base: "release", state: "merged", mergedSha: "a".repeat(40) } });
-    const pending = task({ id: "t3", order: 2, integration: { base: "", state: "pending" } });
+    const started = task({
+      id: "t1", base: { ...base, branch: "main" }, newBranch: { name: "feat/x", at: 1 },
+      pr: { url: "https://example.test/pr/1", at: 5, goalId: "g1" },
+    });
     const draft = task({ id: "t2", state: "draft", order: 1, base });
-    const w = wire(store({ tasks: [started, draft, pending] }));
+    const w = wire(store({ tasks: [started, draft] }));
     const byId = Object.fromEntries(w.tasks.map((t) => [t.id, t as any]));
-    expect(byId.t1.integration.base).toBe("release");
-    expect("base" in byId.t3.integration).toBe(false);
+    expect(byId.t1).toMatchObject({ newBranch: "feat/x", pr: { url: "https://example.test/pr/1", at: 5 } });
     expect(LeadStateWireSchema.safeParse(w).success).toBe(true);
     expect(byId.t2.base).toEqual(base);
-    expect("integration" in byId.t2).toBe(false);
+    expect("pr" in byId.t2).toBe(false);
   });
 
   test("reportOnly follows isReportOnly for mixed and report-only goal sets", () => {
     const sets: [ReturnType<typeof goal>[], boolean][] = [
       [[goal({ proof: { kind: "report" } })], true],
-      [[goal({ proof: { kind: "report" } }), goal({ proof: { kind: "merge" } })], false],
+      [[goal({ proof: { kind: "report" } }), goal({ proof: { kind: "merge", into: "main" } })], false],
       [[goal({ proof: { kind: "report" } }), goal({ state: "dropped" })], true],
       [[goal({ proof: { kind: "report" }, state: "dropped" })], false],
     ];
@@ -383,10 +377,10 @@ describe("the lead's wire additions", () => {
       message({ id: "m1", via: "answer", text: "use postgres" } as never),
       message({ id: "m2", via: "lead_answer", text: "Yes", answerTo: { needsYouId: "n1", question: "Ship it?" } } as never),
       message({ id: "m3", via: "plan_ok", text: "PLAN-OK-TEXT", taskId: "t1", binding: "explicit" } as never),
-      message({ id: "m4", via: "create_pr", text: "tap" } as never),
+      message({ id: "m4", via: "hint", text: "tap" } as never),
     ];
     const w = wire(store({ tasks: [task({ id: "t1" })], userMessages: msgs }));
-    expect(w.userMessages.map((m) => [m.id, m.via])).toEqual([["m1", "answer"], ["m2", "lead_answer"], ["m4", "create_pr"]]);
+    expect(w.userMessages.map((m) => [m.id, m.via])).toEqual([["m1", "answer"], ["m2", "lead_answer"], ["m4", "hint"]]);
     expect(w.userMessages[1]!.answerTo).toEqual({ needsYouId: "n1", question: "Ship it?" });
     expect(JSON.stringify(w)).not.toContain("PLAN-OK-TEXT");
     expect(frame(w).success).toBe(true);
@@ -402,11 +396,11 @@ describe("the lead's wire additions", () => {
     expect(w.userMessages[0]!.id).toBe("c0");
   });
 
-  test("triage, alsoTaskIds, goal links, research, afterTaskIds, landing and wake are mapped", () => {
+  test("triage, alsoTaskIds, goal links, afterTaskIds and wake are mapped", () => {
     const dep = task({ id: "t0", title: "First" });
     const t = task({
-      id: "t1", afterTaskIds: ["t0"], research: true, wake: { dueAt: 9_000, note: "check the build", setAt: 1 },
-      base: { branch: "feature/x", by: "lead", at: 1, landingId: "L1", from: "main" },
+      id: "t1", afterTaskIds: ["t0"], wake: { dueAt: 9_000, note: "check the build", setAt: 1 },
+      base: { branch: "feature/x", by: "lead", at: 1 },
       goals: [goal({ id: "g1", state: "dropped", replacedBy: "g2" }), goal({ id: "g2", replaces: "g1", assumed: "tabs not spaces" })],
       now: { text: "Reading", at: 2, by: "worker" },
     });
@@ -417,7 +411,7 @@ describe("the lead's wire additions", () => {
     const w = wire(store({ tasks: [dep, t], userMessages: [m] }));
     const tw = w.tasks.find((x) => x.id === "t1") as any;
     expect(tw).toMatchObject({
-      afterTaskIds: ["t0"], research: true, landingId: "L1", wake: { dueAt: 9_000, note: "check the build" }, now: { by: "worker" },
+      afterTaskIds: ["t0"], wake: { dueAt: 9_000, note: "check the build" }, now: { by: "worker" },
     });
     expect("dependsOnTaskId" in tw).toBe(false);
     expect(tw.goals[0]).toMatchObject({ replacedBy: "g2" });
@@ -453,8 +447,8 @@ describe("the lead's wire additions", () => {
     const plan = {
       id: "pl1", at: 1, status: "waiting", source: { kind: "file", path: "TODO.md" }, intro: "x", questionIds: [],
       items: [{
-        title: "Alpha", short: "Alpha", after: [], commands: ["SECRET-CMD"],
-        goals: [{ title: "g", quote: "GOAL-QUOTE", proof: { kind: "commands", commands: ["bun test"] } }],
+        title: "Alpha", short: "Alpha", after: [],
+        goals: [{ title: "g", quote: "GOAL-QUOTE", proof: { kind: "report" }, expects: "the commit" }],
       }],
       leftOut: [],
     };
@@ -477,7 +471,6 @@ describe("the lead's wire additions", () => {
     expect(w.backlog.leftOut).toEqual([{ id: "lo", text: "skip", why: "later", at: 1 }]);
     const text = JSON.stringify(w);
     expect(text).not.toContain("GOAL-QUOTE");
-    expect(text).not.toContain("SECRET-CMD");
     expect(frame(w).success).toBe(true);
   });
 
@@ -487,7 +480,7 @@ describe("the lead's wire additions", () => {
     const w = wire(store({ tasks: [card, item] }));
     expect((w.tasks[0] as any).digest).toBe(draftDigest(card));
     expect(w.backlog.items[0]!.digest).toBe(draftDigest(item));
-    const changed = { ...item, allowedCommands: [{ command: "bun test", sourceMessageId: "m1", at: 1 }] } as LeadTask;
+    const changed = { ...item, goals: [goal({ expects: "something else" })] } as LeadTask;
     expect(draftDigest(changed)).not.toBe(draftDigest(item));
   });
 
@@ -561,34 +554,5 @@ describe("the lead's wire additions", () => {
     expect(off.backlog.keepGoingWaits ?? false).toBe(false);
     const down = wire(store({ tasks: [first], backlog: base }), { running: () => false });
     expect(down.backlog.keepGoingWaits).toBe(true);
-  });
-
-  test("landings leave out proposed and cutting ones, keep unpublished ones and cap the published", () => {
-    const landing = (id: string, state: string, over: Record<string, unknown> = {}) => ({
-      id, branch: `feature/${id}`, from: "main", state, proposedAt: 1, ...over,
-    });
-    const published = Array.from({ length: 8 }, (_, i) => landing(`p${i}`, "published", { readyAt: 10 + i, remote: "origin" }));
-    const members = [
-      task({ id: "t1", state: "done", finishedAt: 2, base: { branch: "feature/r", by: "lead", at: 1, landingId: "r" }, integration: { base: "feature/r", state: "merged", mergedSha: "a".repeat(40) } }),
-      task({ id: "t2", base: { branch: "feature/r", by: "lead", at: 1, landingId: "r" } }),
-      task({ id: "t3", state: "done", finishedAt: 2, closedAt: 3, base: { branch: "feature/r", by: "lead", at: 1, landingId: "r" }, integration: { base: "feature/r", state: "merged", mergedSha: "b".repeat(40) } }),
-    ];
-    const w = wire(store({
-      tasks: members,
-      landings: [
-        landing("prop", "proposed"), landing("cut", "cutting"), landing("o", "open"),
-        landing("r", "ready", { readyAt: 5, remote: null, publish: { taskId: "t2", messageId: "m", remote: "origin", tipSha: "a".repeat(40), requestedAt: 7, prUrl: "https://example.test/pr/1" } }),
-        ...published,
-      ],
-    }));
-    const ids = w.landings.map((l) => l.id);
-    expect(ids).not.toContain("prop");
-    expect(ids).not.toContain("cut");
-    expect(ids).toContain("o");
-    expect(ids).toContain("r");
-    expect(w.landings.filter((l) => l.state === "published").map((l) => l.id).sort()).toEqual(["p3", "p4", "p5", "p6", "p7"]);
-    const r = w.landings.find((l) => l.id === "r")!;
-    expect(r).toMatchObject({ remote: null, landedCount: 2, taskIds: ["t1", "t2"], publish: { taskId: "t2", prUrl: "https://example.test/pr/1" } });
-    expect(frame(w).success).toBe(true);
   });
 });

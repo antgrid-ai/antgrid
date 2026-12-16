@@ -18,8 +18,7 @@ async function propose(
   const msgId = String(said.messageId);
   const res = await r.call(leadId, "create_task", {
     title: "Fix it", short: "Fix", areas: ["a"], userMessageIds: [msgId],
-    goals: [{ title: "Fix it", quote: text.slice(0, 12), userMessageId: msgId, proof: over.proof ?? { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: text.slice(0, 12), userMessageId: msgId, proof: over.proof ?? { kind: "report" }, expects: "the commit" }],
     ...(over.base ? { base: over.base(msgId) } : {}),
     ...(over.replaceDraftId ? { replaceDraftId: over.replaceDraftId } : {}),
   });
@@ -41,7 +40,7 @@ describe("task base", () => {
     const { taskId } = await draftTask(rig, id);
     expect(task0().base).toMatchObject({ branch: "development", by: "default" });
     await start(taskId);
-    expect(task0().integration?.base).toBe("development");
+    expect(task0().base?.branch).toBe("development");
     rig.cleanup();
 
     rig = makeRig({ repo: makeRepo("main") });
@@ -49,7 +48,7 @@ describe("task base", () => {
     const t2 = await draftTask(rig, id2);
     expect(task0().base).toMatchObject({ branch: "main", by: "default" });
     await start(t2.taskId);
-    expect(task0().integration?.base).toBe("main");
+    expect(task0().base?.branch).toBe("main");
   });
 
   test("a base the owner named is stored, started and branched from", async () => {
@@ -71,9 +70,8 @@ describe("task base", () => {
     expect(task0().base).toMatchObject({ branch: "main", by: "lead" });
     expect(typeof task0().base!.sourceMessageId).toBe("string");
     await start(taskId);
-    expect(task0().integration?.base).toBe("main");
-    const goalId = task0().goals[0]!.id;
-    const w = await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Go." });
+    expect(task0().base?.branch).toBe("main");
+      const w = await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Go." });
     expect(w.ok).toBe(true);
     expect(specs.at(-1)!.baseBranch).toBe("main");
     const branch = rig.svc.state().workers[0]!.branch!;
@@ -118,8 +116,7 @@ describe("task base", () => {
     const id = await openLeadRow(rig);
     const { taskId } = await draftTask(rig, id);
     await start(taskId);
-    const goalId = task0().goals[0]!.id;
-    await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Go." });
+    await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Go." });
     const wb = rig.svc.state().workers[0]!.branch!;
     const r = await propose(rig, id, `merge into ${wb} please`, { base: (m) => ({ branch: wb, quote: `into ${wb}`, userMessageId: m }) });
     expect(code(r.res)).toBe("INVALID_ARGUMENT");
@@ -194,44 +191,10 @@ describe("task base", () => {
       expect(task0().base).toBeUndefined();
       await start(taskId);
       expect(task0().state).toBe("working");
-      expect(task0().integration).toBeUndefined();
-      const goalId = task0().goals[0]!.id;
-      const w = await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Go." });
+      const w = await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Go." });
       expect(w.ok).toBe(true);
       const state = (await rig.call(id, "get_state")) as { ok: true; result: { tasks: { base: unknown }[] } };
       expect(state.result.tasks[0]!.base).toBeNull();
-    });
-
-    test("a merge goal is refused on a started task and at Start; integrate has no branch", async () => {
-      rig = makeRig({ repo: detached() });
-      const id = await openLeadRow(rig);
-      const { taskId, msgId } = await draftTask(rig, id);
-      await start(taskId);
-      const added = await rig.call(id, "add_goal", {
-        taskId, title: "Merge", quote: "fix bug number 1", userMessageId: msgId, proof: { kind: "merge" },
-      });
-      expect(code(added as never)).toBe("BASE_REQUIRED");
-      const goalId = task0().goals[0]!.id;
-      await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Go." });
-      const worker = rig.svc.state().workers[0]!;
-      const ctx = (rig.svc as unknown as { ctx: { mutate(fn: (d: any) => void): Promise<void> } }).ctx;
-      await ctx.mutate((d) => { d.tasks[0].goals[0].state = "done"; });
-      const integ = await rig.call(id, "integrate", { taskId, workerId: worker.sessionId });
-      expect(integ.ok).toBe(false);
-      if (!integ.ok) expect(integ.error.code).toBe("BASE_REQUIRED");
-    });
-
-    test("a draft with a merge goal needs a base at Start, and edit_draft supplies one", async () => {
-      const repo = detached();
-      git(repo, "branch", "trunk");
-      rig = makeRig({ repo });
-      const id = await openLeadRow(rig);
-      const { taskId } = await propose(rig, id, "please fix it and merge", { proof: { kind: "merge" } });
-      expect(task0().base).toBeUndefined();
-      await expect(start(taskId)).rejects.toMatchObject({ code: "BASE_REQUIRED" });
-      await rig.svc.request({ kind: "edit_draft", taskId, base: "trunk" } as never, LOCAL);
-      await start(taskId);
-      expect(task0().integration?.base).toBe("trunk");
     });
 
     test("cancel compares against HEAD, and close keeps a copy with commits", async () => {
@@ -239,8 +202,7 @@ describe("task base", () => {
       const id = await openLeadRow(rig);
       const { taskId } = await draftTask(rig, id);
       await start(taskId);
-      const goalId = task0().goals[0]!.id;
-      await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Go." });
+      await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Go." });
       const w = rig.svc.state().workers[0]!;
       commitIn(w.profile.checkoutPath, "b.txt");
       const r = await rig.svc.request({ kind: "cancel_task", taskId, confirmed: false } as never, LOCAL);
@@ -257,8 +219,7 @@ describe("task base", () => {
       const id = await openLeadRow(rig);
       const { taskId } = await draftTask(rig, id);
       await start(taskId);
-      const goalId = task0().goals[0]!.id;
-      await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Go." });
+      await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Go." });
       await rig.svc.request({ kind: "cancel_task", taskId, confirmed: true } as never, LOCAL);
       expect((await rig.svc.closePreview(taskId)).removable).toBe(1);
     });
@@ -282,8 +243,7 @@ describe("task base", () => {
     const id = await openLeadRow(rig);
     const { taskId } = await draftTask(rig, id);
     await start(taskId);
-    const goalId = task0().goals[0]!.id;
-    const r = await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "F", instruction: "Go.", baseBranch: "main" });
+      const r = await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "F", instruction: "Go.", baseBranch: "main" });
     expect(code(r as never)).toBe("INVALID_ARGUMENT");
   });
 
@@ -294,8 +254,7 @@ describe("task base", () => {
     const id = await openLeadRow(rig);
     const { taskId } = await draftTask(rig, id);
     await start(taskId);
-    const goalId = task0().goals[0]!.id;
-    await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "F", instruction: "Go." });
+    await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "F", instruction: "Go." });
     const wb = rig.svc.state().workers[0]!.branch!;
     const r = (await rig.svc.request({ kind: "list_branches" } as never, REMOTE)) as { branches: string[] };
     expect(r.branches).toContain("main");
@@ -313,8 +272,7 @@ describe("task base", () => {
     const id = await openLeadRow(rig);
     const { taskId } = await draftTask(rig, id);
     await start(taskId);
-    const goalId = task0().goals[0]!.id;
-    await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "F", instruction: "Go." });
+    await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "F", instruction: "Go." });
     commitIn(rig.svc.state().workers[0]!.profile.checkoutPath, "b.txt");
     const r = await rig.svc.request({ kind: "cancel_task", taskId, confirmed: false } as never, LOCAL);
     expect(r).toMatchObject({ needsConfirm: true, base: "development" });
@@ -331,8 +289,7 @@ describe("task base", () => {
     const id = await openLeadRow(rig);
     const { taskId } = await draftTask(rig, id);
     await start(taskId);
-    const goalId = task0().goals[0]!.id;
-    await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "F", instruction: "Go." });
+    await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "F", instruction: "Go." });
     const workerId = rig.svc.state().workers[0]!.sessionId;
     const otherId = "22222222-2222-4222-8222-222222222222";
     const ctx = (rig.svc as unknown as { ctx: { mutate(fn: (d: any) => void): Promise<void> } }).ctx;

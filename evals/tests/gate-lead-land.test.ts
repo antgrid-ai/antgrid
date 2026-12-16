@@ -6,16 +6,20 @@ import { setupTestEnv, type TestEnv } from "../helpers/harness";
 import { initDevelopmentRepo, leadRequest, readSink, waitLeadState, waitSink } from "../support/lead";
 
 /**
- * A new branch for several tasks, from the cut to the pull request: the
- * bridge cuts the branch without touching the user's folder, merges each task
- * into it by moving the ref, offers Create PR once every task is done, and
- * asks the agent that finished last to push it and open the pull request.
+ * A task on a new branch, from the user's words to a merge: the worker's own
+ * copy is on the named branch, the finished task makes the Lead ask the user
+ * how it ends, the answer becomes a merge goal on the same task, the worker
+ * merges and reports, and the Lead proves the goal from the report and git.
+ * Nothing but the worker touches a branch.
  */
 
-const SAY =
-  "Add a.txt and then add b.txt, all on a new branch feature/dark. Workers may run git ls-files --error-unmatch a.txt and git ls-files --error-unmatch b.txt to check them.";
+const SAY = "Add a.txt on a new branch feature/dark.";
 const BRANCH = "feature/dark";
-const PR_LINK = "https://github.com/antgrid/eval/pull/7";
+const TARGET = "release";
+const MERGE_ANSWER = `Merge locally into ${TARGET}`;
+const TITLE = "Dark A";
+const FILE_GOAL = "File A added";
+const MERGE_GOAL = `Merged into ${TARGET}`;
 
 const cleanups: Array<() => void | Promise<void>> = [];
 afterEach(async () => {
@@ -29,92 +33,109 @@ async function git(cwd: string, args: string[]): Promise<string> {
   return out.trim();
 }
 
-
-function commitFile(path: string): Array<Record<string, unknown>> {
-  return [
-    { write: { path, content: "x\n" } },
-    { git: ["add", path] },
-    { git: ["commit", "-m", `Add ${path}`] },
-  ];
-}
-
-/** One task per file, both landing on one new branch; each is proved, merged and finished by the scripted Lead. */
-function taskRules(): Array<Record<string, unknown>> {
-  const rule = (title: string, goal: string, index: number) => [
-    {
-      on: `Antgrid report for task "${title}", goal`,
-      calls: [
-        { tool: "get_state", args: {}, save: { goalId: `tasks.${index}.goals.0.id` } },
-        { tool: "run_proof", args: { goalId: "${goalId}" } },
-      ],
-      reply: "Ran the proof.",
-    },
-    {
-      on: `Proof for goal "${goal}".*Fresh\\.`,
-      calls: [
-        { tool: "get_state", args: {}, save: { taskId: `tasks.${index}.id`, workerId: `tasks.${index}.workers.0.workerId` } },
-        { tool: "mark_goal_done", args: { taskTitle: title, goalTitle: goal, summary: `${goal} proven` } },
-        { tool: "integrate", args: { taskId: "${taskId}", workerId: "${workerId}" } },
-      ],
-      reply: "Asked for the merge.",
-    },
-    {
-      on: `Task "${title}" started`,
-      calls: [{
-        tool: "start_worker",
-        args: { taskTitle: title, tool: "codex", name: title.toLowerCase().replace(" ", "-"), instruction: `add the file for ${title}` },
-      }],
-      reply: "Started an agent.",
-    },
-  ];
-  return [...rule("Dark A", "File A tracked", 0), ...rule("Dark B", "File B tracked", 1)];
-}
-
 function landScript(sinkDir: string): Record<string, unknown> {
-  const task = (title: string, file: string, quote: string, goal: string) => ({
-    tool: "create_task",
-    args: {
-      title,
-      short: title,
-      areas: ["dark"],
-      userMessageIds: ["${mid}"],
-      newBranch: { name: BRANCH, userMessageId: "${mid}" },
-      goals: [
-        { title: goal, quote, userMessageId: "${mid}", proof: { kind: "commands", commands: [`git ls-files --error-unmatch ${file}`] } },
-        { title: `Merged into ${BRANCH}`, quote, userMessageId: "${mid}", proof: { kind: "merge" } },
-      ],
-      allowedCommands: [{ command: `git ls-files --error-unmatch ${file}`, userMessageId: "${mid}" }],
-    },
-  });
   return {
     lead: [
       {
-        on: "\\[Antgrid · message ([0-9a-f-]{36})",
-        capture: { mid: 1 },
-        calls: [task("Dark A", "a.txt", "Add a.txt", "File A tracked"), task("Dark B", "b.txt", "add b.txt", "File B tracked")],
-        reply: "Proposed two tasks.",
+        on: `Task "${TITLE}" is done`,
+        calls: [
+          { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
+          {
+          tool: "ask_user",
+          args: {
+            taskId: "${taskId}",
+            aboutMessageIds: [],
+            questions: [{
+              text: `How should ${TITLE} end?`,
+              options: [{ label: MERGE_ANSWER, recommended: true }, { label: "Open a pull request into development" }, { label: "Leave it on its branch" }],
+            }],
+          },
+          },
+        ],
+        reply: "Asked how it ends.",
       },
-      // Before the task rules: the reopened task's report names the pull request goal, and the same
-      // task title would otherwise match the proof rule.
       {
-        on: "Antgrid report for task \"Dark B\", goal\\(s\\) .*pull request for .* is open",
+        on: "\\[Antgrid · message ([0-9a-f-]{36})[^\\]]*\\]\\nAdd a\\.txt",
+        capture: { mid: 1 },
+        calls: [{
+          tool: "create_task",
+          args: {
+            title: TITLE,
+            short: TITLE,
+            areas: ["dark"],
+            userMessageIds: ["${mid}"],
+            newBranch: { name: BRANCH, userMessageId: "${mid}" },
+            goals: [{
+              title: FILE_GOAL,
+              quote: "Add a.txt",
+              userMessageId: "${mid}",
+              expects: "The report says a.txt is committed on the branch.",
+              proof: { kind: "report" },
+            }],
+          },
+        }],
+        reply: "Proposed the task.",
+      },
+      {
+        on: `\\[Antgrid · message ([0-9a-f-]{36})[^\\]]*answer to your question 1[^\\]]*\\]\\n${MERGE_ANSWER}`,
+        capture: { aid: 1 },
+        calls: [
+          { tool: "get_state", args: {}, save: { taskId: "tasks.0.id" } },
+          {
+            tool: "add_goal",
+            args: {
+              taskId: "${taskId}",
+              title: MERGE_GOAL,
+              quote: MERGE_ANSWER,
+              userMessageId: "${aid}",
+              expects: `The report says the branch is merged into ${TARGET} and names the commit ${TARGET} points at.`,
+              proof: { kind: "merge", into: TARGET },
+            },
+          },
+        ],
+        reply: "Added the merge goal.",
+      },
+      {
+        on: `Task "${TITLE}" started`,
+        calls: [{
+          tool: "start_worker",
+          args: { taskTitle: TITLE, tool: "codex", name: "dark-a", instruction: `add the file for ${TITLE}` },
+        }],
+        reply: "Started an agent.",
+      },
+      {
+        on: `Antgrid report for task "${TITLE}", goal\\(s\\) .*${MERGE_GOAL}`,
+        calls: [
+          { tool: "read_git", args: { args: ["rev-parse", "--verify", TARGET] } },
+          { tool: "mark_goal_done", args: { taskTitle: TITLE, goalTitle: MERGE_GOAL, summary: `Merged into ${TARGET}`, quoteLastReport: true } },
+        ],
+        reply: "Checked the merge and marked it done.",
+      },
+      {
+        on: `Antgrid report for task "${TITLE}", goal`,
         calls: [{
           tool: "mark_goal_done",
-          args: { taskTitle: "Dark B", goalTitle: `The pull request for ${BRANCH} is open`, summary: "Pull request opened", quoteLastReport: true },
+          args: { taskTitle: TITLE, goalTitle: FILE_GOAL, summary: "a.txt committed", quoteLastReport: true },
         }],
-        reply: "Marked the pull request done.",
+        reply: "Marked the file goal done.",
       },
-      ...taskRules(),
     ],
     worker: {
       sinkDir,
       onPrompt: [
-        { on: "add the file for Dark A", actions: commitFile("a.txt"), reply: "Committed a.txt." },
-        { on: "add the file for Dark B", actions: commitFile("b.txt"), reply: "Committed b.txt." },
         {
-          on: "gh pr create",
-          actions: [{ git: ["push", "origin", BRANCH] }],
-          reply: `Opened the pull request: ${PR_LINK}`,
+          on: `add the file for ${TITLE}`,
+          actions: [
+            { write: { path: "a.txt", content: "x\n" } },
+            { git: ["add", "a.txt"] },
+            { git: ["commit", "-m", "Add a.txt"] },
+          ],
+          reply: "Committed a.txt on the branch.",
+        },
+        {
+          on: TARGET,
+          actions: [{ git: ["push", ".", `HEAD:refs/heads/${TARGET}`] }],
+          reply: `Merged ${BRANCH} into ${TARGET}.`,
         },
       ],
     },
@@ -124,30 +145,22 @@ function landScript(sinkDir: string): Record<string, unknown> {
 interface Rig {
   env: TestEnv;
   sink: string;
-  origin: string;
 }
 
 async function boot(script: (sink: string) => Record<string, unknown>): Promise<Rig> {
   const sink = mkdtempSync(join(tmpdir(), "antgrid-lead-land-"));
-  const origin = mkdtempSync(join(tmpdir(), "antgrid-lead-origin-")).replace(/\\/g, "/");
-  await git(origin, ["init", "--bare"]);
   const scriptPath = join(sink, "script.json");
   writeFileSync(scriptPath, JSON.stringify(script(sink)));
   const env = await setupTestEnv({
     fixtureName: "basic",
     env: { ANTGRID_TEST_LEAD_SCRIPT: scriptPath, ANTGRID_EVAL_SINK: join(sink, "sink.txt") },
-    prepareProject: async (dir) => {
-      await initDevelopmentRepo(dir);
-      await git(dir, ["remote", "add", "origin", origin]);
-    },
+    prepareProject: initDevelopmentRepo,
   });
   cleanups.push(async () => {
     await env.teardown();
-    for (const d of [sink, origin]) {
-      try { rmSync(d, { recursive: true, force: true }); } catch { /* handles on Windows */ }
-    }
+    try { rmSync(sink, { recursive: true, force: true }); } catch { /* handles on Windows */ }
   });
-  return { env, sink, origin };
+  return { env, sink };
 }
 
 const calls = (r: Rig) => readSink(r.sink, "lead-calls.jsonl") as Array<{ tool: string; args: any; result: any }>;
@@ -155,73 +168,68 @@ const refusals = (r: Rig) => JSON.stringify({
   calls: calls(r).map((c) => [c.tool, c.result?.ok === false ? c.result : "ok"]),
   prompts: (readSink(r.sink, "lead-prompts.log") as string).slice(-2500),
 });
-const taskNamed = (title: string) => (s: any) => s.tasks.find((t: any) => t.title === title);
 
-async function startDraft(r: Rig, title: string): Promise<void> {
-  const { app, projectId } = r.env;
-  const drafted = await waitLeadState(app, (s) => taskNamed(title)(s)?.state === "draft");
-  const started = await leadRequest(app, projectId, { kind: "start_task", taskId: taskNamed(title)(drafted).id });
-  expect(started.ok).toBe(true);
-}
-
-async function waitDone(r: Rig, title: string): Promise<any> {
-  return waitLeadState(r.env.app, (s) => taskNamed(title)(s)?.state === "done", 120_000)
-    .catch((err) => { throw new Error(`${err.message}; refused lead calls: ${refusals(r)}`); });
-}
-
-describe("gate: lead new branch to pull request", () => {
-  test("two tasks land on one new branch, the folder stays put, and Create PR asks the last agent to push and open it", async () => {
+describe("gate: lead new branch to a local merge", () => {
+  test("a new-branch task's agent works on the named branch, a done task asks how it ends, and the agent's merge is proved from its report and git", async () => {
     const r = await boot(landScript);
-    const { env } = r;
-    const { app, projectId, projectDir } = env;
+    const { app, projectId, projectDir } = r.env;
     const initial = await git(projectDir, ["rev-parse", "development"]);
 
     expect((await leadRequest(app, projectId, { kind: "open", tool: "claude-code" })).ok).toBe(true);
     await waitLeadState(app, (s) => s.lead?.status === "running");
     expect((await leadRequest(app, projectId, { kind: "say", text: SAY })).ok).toBe(true);
 
-    await startDraft(r, "Dark A");
-    expect(await git(projectDir, ["rev-parse", BRANCH])).toBe(initial);
-    expect(await git(projectDir, ["symbolic-ref", "--short", "HEAD"])).toBe("development");
-    expect(await git(projectDir, ["status", "--porcelain=v1", "-uall"])).toBe("");
+    const drafted = await waitLeadState(app, (s) => s.tasks.some((t: any) => t.title === TITLE && t.state === "draft"));
+    const draft = drafted.tasks.find((t: any) => t.title === TITLE);
+    expect(draft.newBranch.name).toBe(BRANCH);
+    expect(draft.goals[0].expects).toContain("a.txt");
+    const taskId = draft.id as string;
+    expect((await leadRequest(app, projectId, { kind: "start_task", taskId })).ok).toBe(true);
 
-    await waitDone(r, "Dark A");
-    await startDraft(r, "Dark B");
-    const finished = await waitDone(r, "Dark B");
+    // The agent's own copy carries the user's branch name; the bridge cut nothing in the folder.
+    const withWorker = await waitLeadState(app, (s) => s.workers.some((w: any) => w.taskId === taskId), 60_000);
+    expect(withWorker.workers.find((w: any) => w.taskId === taskId).branch).toBe(BRANCH);
+    expect(withWorker.landings).toBeUndefined();
 
-    // The branch moved by ref only: the folder keeps its branch, files and state.
-    expect(await git(projectDir, ["rev-parse", "development"])).toBe(initial);
-    expect(await git(projectDir, ["symbolic-ref", "--short", "HEAD"])).toBe("development");
-    expect(existsSync(join(projectDir, "a.txt"))).toBe(false);
-    expect(existsSync(join(projectDir, "b.txt"))).toBe(false);
-    expect(await git(projectDir, ["status", "--porcelain=v1", "-uall"])).toBe("");
-    expect(await git(projectDir, ["show", `${BRANCH}:a.txt`])).toBe("x");
-    expect(await git(projectDir, ["show", `${BRANCH}:b.txt`])).toBe("x");
-    for (const title of ["Dark A", "Dark B"]) {
-      const got = await leadRequest(app, projectId, { kind: "get_task", taskId: taskNamed(title)(finished).id });
-      expect(got.ok).toBe(true);
-    }
-
-    const ready = await waitLeadState(app, (s) => s.landings?.some((l: any) => l.branch === BRANCH && l.state === "ready"), 60_000);
-    const landing = ready.landings.find((l: any) => l.branch === BRANCH);
-    expect(landing.landedCount).toBe(2);
-    await waitSink<string>(r.sink, "lead-prompts.log", (t) => t.includes(`landing on "${BRANCH}" is done`), 30_000);
-
-    const created = await leadRequest(app, projectId, { kind: "create_pr", landingId: landing.id });
-    expect(created.ok).toBe(true);
-    // The task that finished last takes the pull request; no task is made for it.
-    const publishTaskId = created.result!.taskId as string;
-    expect(publishTaskId).toBe(taskNamed("Dark B")(finished).id);
-    expect(ready.tasks).toHaveLength(2);
-
-    // The agent pushed with its own git action; the report's link is what the landing records.
-    expect(await git(r.origin, ["rev-parse", `refs/heads/${BRANCH}`])).toBe(await git(projectDir, ["rev-parse", BRANCH]));
-    const published = await waitLeadState(
+    const asked = await waitLeadState(
       app,
-      (s) => s.landings.some((l: any) => l.branch === BRANCH && l.state === "published" && l.publish?.prUrl === PR_LINK),
-      90_000,
+      (s) => s.needsYou.some((n: any) => n.kind === "lead_question" && n.taskId === taskId && n.resolvedAt === undefined),
+      120_000,
     ).catch((err) => { throw new Error(`${err.message}; refused lead calls: ${refusals(r)}`); });
-    expect(published.landings.find((l: any) => l.branch === BRANCH).publish.taskId).toBe(publishTaskId);
-    expect(calls(r).filter((c) => c.tool === "mark_goal_done" && c.result?.ok === true)).toHaveLength(3);
+    const card = asked.needsYou.find((n: any) => n.kind === "lead_question" && n.taskId === taskId);
+    expect(asked.tasks.find((t: any) => t.id === taskId).state).toBe("done");
+    expect(await git(projectDir, ["show", `${BRANCH}:a.txt`])).toBe("x");
+    expect(await git(projectDir, ["rev-parse", "development"])).toBe(initial);
+    expect(existsSync(join(projectDir, "a.txt"))).toBe(false);
+    expect(await git(projectDir, ["status", "--porcelain=v1", "-uall"])).toBe("");
+    // An ending happens on the user's answer only.
+    expect(calls(r).some((c) => c.tool === "add_goal")).toBe(false);
+
+    expect((await leadRequest(app, projectId, {
+      kind: "answer_needs_you", needsYouId: card.id, choice: "answer", answers: [{ questionId: "q1", optionId: "a" }],
+    })).ok).toBe(true);
+
+    const finished = await waitLeadState(
+      app,
+      (s) => {
+        const t = s.tasks.find((x: any) => x.id === taskId);
+        return t?.state === "done" && t.goals.length === 2 && t.goals.every((g: any) => g.state === "done");
+      },
+      180_000,
+    ).catch((err) => { throw new Error(`${err.message}; refused lead calls: ${refusals(r)}`); });
+    const merge = finished.tasks.find((t: any) => t.id === taskId).goals.find((g: any) => g.proofKind === "merge");
+    expect(merge.title).toBe(MERGE_GOAL);
+
+    // The worker moved the branch; the bridge only fetched facts for the Lead.
+    const tip = await git(projectDir, ["rev-parse", BRANCH]);
+    expect(await git(projectDir, ["rev-parse", TARGET])).toBe(tip);
+    expect(await git(projectDir, ["rev-parse", "development"])).toBe(initial);
+    const read = calls(r).find((c) => c.tool === "read_git")!;
+    expect(read.result.ok).toBe(true);
+    expect(read.result.result.stdout.trim()).toBe(tip);
+    expect(calls(r).find((c) => c.tool === "add_goal")!.result.ok).toBe(true);
+    expect(calls(r).filter((c) => c.tool === "mark_goal_done" && c.result?.ok === true)).toHaveLength(2);
+    expect(calls(r).filter((c) => c.tool === "start_worker")).toHaveLength(1);
+    await waitSink<string>(r.sink, "lead-prompts.log", (t) => t.includes(`Task "${TITLE}" is done`), 10_000);
   }, 420_000);
 });

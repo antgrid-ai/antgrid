@@ -16,8 +16,6 @@ import 'lead_selectable.dart';
 
 // The wire choices `answer_needs_you` accepts.
 const String _kStopTask = 'stop_task';
-const String _kSendHint = 'send_hint';
-const String _kLetContinue = 'let_continue';
 const String _kHandToFresh = 'hand_to_fresh';
 const String _kRestart = 'restart';
 const String _kMarkDoneAnyway = 'mark_done_anyway';
@@ -25,8 +23,6 @@ const String _kAskForProof = 'ask_for_proof';
 const String _kRetry = 'retry';
 const String _kRestartLead = 'restart_lead';
 const String _kWakeLead = 'wake_lead';
-
-const String _kMoreActions = 'More actions';
 
 /// The cut applied to a bridge-supplied reason before it is shown.
 const int _kReasonMax = 200;
@@ -46,7 +42,6 @@ class LeadNeedsYouCard extends ConsumerStatefulWidget {
     required this.state,
     required this.onOpenTask,
     required this.onSeeWhatsRunning,
-    this.onStepIn,
     this.onCloseLead,
   });
 
@@ -54,9 +49,6 @@ class LeadNeedsYouCard extends ConsumerStatefulWidget {
   final LeadStateModel state;
   final void Function(String taskId) onOpenTask;
   final VoidCallback onSeeWhatsRunning;
-
-  /// Null: no Step in control.
-  final void Function(String workerSessionId)? onStepIn;
 
   /// Null: no Close lead control.
   final VoidCallback? onCloseLead;
@@ -66,9 +58,6 @@ class LeadNeedsYouCard extends ConsumerStatefulWidget {
 }
 
 class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
-  late final TextEditingController _hint = TextEditingController(
-    text: _detailString('hint') ?? '',
-  );
   bool _busy = false;
 
   LeadNeedsYouModel get _item => widget.item;
@@ -76,12 +65,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
   String? _detailString(String key) {
     final v = widget.item.detail[key];
     return v is String && v.isNotEmpty ? v : null;
-  }
-
-  @override
-  void dispose() {
-    _hint.dispose();
-    super.dispose();
   }
 
   LeadTaskModel? get _task {
@@ -103,12 +86,12 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     return null;
   }
 
-  Future<void> _choose(String choice, {String? hint}) async {
+  Future<void> _choose(String choice) async {
     if (_busy) return;
     final actions = LeadActions.of(context, ref);
     setState(() => _busy = true);
     try {
-      await actions.answerNeedsYou(_item.id, choice, hintText: hint);
+      await actions.answerNeedsYou(_item.id, choice);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -156,28 +139,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     return () => openLeadWorkerSession(ref, sessionId);
   }
 
-  /// The goal refs this item holds up: its goal and, transitively, every goal
-  /// that waits on it.
-  List<String> _blockedRefs(LeadTaskModel task) {
-    final root = _item.goalId;
-    if (root == null) return const [];
-    final blocked = <String>{root};
-    var grew = true;
-    while (grew) {
-      grew = false;
-      for (final g in task.goals) {
-        if (!blocked.contains(g.id) && g.dependsOn.any(blocked.contains)) {
-          blocked.add(g.id);
-          grew = true;
-        }
-      }
-    }
-    return [
-      for (final g in task.goals)
-        if (blocked.contains(g.id)) g.ref,
-    ];
-  }
-
   @override
   Widget build(BuildContext context) {
     final kind = _item.kind;
@@ -194,78 +155,11 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     String title;
     final body = <Widget>[];
     var buttons = <_Btn>[];
-    Widget? hintInput;
-    String? stepInNote;
-    Widget? overflow;
     var primaryLast = true;
 
     Widget line(String text) => Text(text, style: secondary);
 
     switch (kind) {
-      case LeadNeedsYouKind.stuck:
-        title = kLeadStuckTitle;
-        body.add(line(kLeadStuckBody));
-        final refs = task == null ? const <String>[] : _blockedRefs(task);
-        body.add(
-          line(
-            refs.isEmpty
-                ? leadBlocksTaskOthers(taskTitle)
-                : leadStuckBlocks(refs),
-          ),
-        );
-        hintInput = CarbonTextInput(
-          controller: _hint,
-          label: kLeadStuckHintLabel,
-          maxLines: 4,
-          maxLength: 1000,
-          onChanged: (_) => setState(() {}),
-        );
-        final stepIn = widget.onStepIn;
-        final workerId = _item.workerId;
-        if (stepIn != null && workerId != null) {
-          if (phone) {
-            stepInNote = kLeadStepInOnComputer;
-          } else {
-            buttons.add(_Btn(kLeadStepInButton, () => stepIn(workerId)));
-          }
-        }
-        final hint = _hint.text.trim();
-        buttons.addAll([
-          _Btn(kLeadStopTask, _act(_kStopTask), danger: true),
-          _Btn(
-            kLeadSendHint,
-            _busy || hint.isEmpty
-                ? null
-                : () => unawaited(_choose(_kSendHint, hint: hint)),
-          ),
-        ]);
-        final goalId = _item.goalId;
-        if (goalId != null) {
-          overflow = CarbonOverflowMenu(
-            semanticLabel: _kMoreActions,
-            entries: [
-              CarbonMenuItem(
-                label: kLeadDropGoal,
-                onPressed: () => unawaited(
-                  LeadActions.of(context, ref).dropGoal(goalId),
-                ),
-              ),
-            ],
-          );
-        }
-      case LeadNeedsYouKind.runaway:
-        title = kLeadRunawayTitle;
-        final count = _item.detail['count'];
-        body.add(
-          line(leadRunawayBody(count is num ? count.toInt() : 0, taskTitle)),
-        );
-        body.add(line(leadRunawayWaits(taskTitle)));
-        final target = _detailString('workerId') ?? _item.workerId;
-        buttons = [
-          if (target != null) _Btn(kLeadSeeMessages, _openWorker(target)),
-          _Btn(kLeadStopTask, _act(_kStopTask), danger: true),
-          _Btn(kLeadLetItContinue, _act(_kLetContinue)),
-        ];
       case LeadNeedsYouKind.workerExited:
         title = leadWorkerStoppedTitle(goal?.title ?? taskTitle);
         final code = _item.detail['exitCode'];
@@ -299,17 +193,9 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
       case LeadNeedsYouKind.noProof:
         title = kLeadNoProofTitle;
         final ref = goal?.ref ?? 'the goal';
-        final sha = _detailString('sha') ?? '';
-        body.add(line(leadNoProofBody(ref, sha.length > 7 ? sha.substring(0, 7) : sha)));
+        body.add(line(leadNoProofBody(ref, goal?.expects)));
         body.add(line(kLeadNoProofNote));
-        body.add(
-          line(
-            leadNoProofStaysOpen(
-              ref,
-              hasMerge: task?.goals.any((g) => g.isMerge) ?? false,
-            ),
-          ),
-        );
+        body.add(line(leadNoProofStaysOpen(ref)));
         buttons = [
           if (_item.workerId != null)
             _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
@@ -329,32 +215,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           else if (close != null)
             _Btn(kLeadCloseLead, close),
         ];
-      case LeadNeedsYouKind.baseBlocked:
-        title = leadBaseBlockedTitle(taskTitle);
-        final reason = _detailString('reason');
-        body.add(
-          line(
-            leadBaseBlockedBody(
-              reason,
-              base:
-                  _detailString('base') ??
-                  task?.integration?.base ??
-                  'the base branch',
-              path: _detailString('path') ?? 'another folder',
-            ),
-          ),
-        );
-        if (_item.detail['partial'] == true) {
-          body.add(line(kLeadBaseBlockedPartial));
-        }
-        buttons = [
-          if (reason != 'final_check_failed')
-            _Btn(kLeadRetry, _act(_kRetry)),
-        ];
-      case LeadNeedsYouKind.finalCheckBlocked:
-        title = leadFinalCheckBlockedTitle(taskTitle);
-        body.add(line(leadCut(_detailString('reason') ?? '', _kReasonMax)));
-        buttons = [_Btn(kLeadRetry, _act(_kRetry))];
       case LeadNeedsYouKind.cleanupHeld:
         title = leadCleanupHeldTitle(taskTitle);
         body.add(line(leadCut(_detailString('reason') ?? '', _kReasonMax)));
@@ -535,10 +395,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
                 ),
                 const SizedBox(width: CarbonSpacing.spacing03),
                 Text(since, style: ty.label.copyWith(color: c.textSecondary)),
-                if (overflow != null) ...[
-                  const SizedBox(width: CarbonSpacing.spacing02),
-                  overflow,
-                ],
               ],
             ),
             const SizedBox(height: CarbonSpacing.spacing03),
@@ -546,14 +402,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             for (final w in body) ...[
               const SizedBox(height: CarbonSpacing.spacing02),
               w,
-            ],
-            if (hintInput != null) ...[
-              const SizedBox(height: CarbonSpacing.spacing04),
-              hintInput,
-            ],
-            if (stepInNote != null) ...[
-              const SizedBox(height: CarbonSpacing.spacing03),
-              line(stepInNote),
             ],
             if (buttonWidgets.isNotEmpty) ...[
               const SizedBox(height: CarbonSpacing.spacing04),
@@ -891,7 +739,6 @@ class LeadPinnedStack extends ConsumerWidget {
     required this.onOpenTask,
     required this.onSeeWhatsRunning,
     required this.approvalKeys,
-    this.onStepIn,
     this.onCloseLead,
   });
 
@@ -901,7 +748,6 @@ class LeadPinnedStack extends ConsumerWidget {
 
   /// Owned by the caller so "Answer it" can scroll an approval into view.
   final Map<String, GlobalKey> approvalKeys;
-  final void Function(String workerSessionId)? onStepIn;
   final VoidCallback? onCloseLead;
 
   @override
@@ -948,7 +794,6 @@ class LeadPinnedStack extends ConsumerWidget {
           state: state,
           onOpenTask: onOpenTask,
           onSeeWhatsRunning: onSeeWhatsRunning,
-          onStepIn: onStepIn,
           onCloseLead: onCloseLead,
         ),
       ));

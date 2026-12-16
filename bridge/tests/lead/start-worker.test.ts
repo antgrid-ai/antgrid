@@ -9,9 +9,8 @@ async function startedTask() {
   const id = await openLeadRow(rig);
   const { taskId } = await draftTask(rig, id);
   await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-  const goalId = rig.svc.state().tasks[0]!.goals[0]!.id;
   const start = () =>
-    rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+    rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
   return { id, taskId, start };
 }
 
@@ -68,7 +67,7 @@ test("a start that fails leaves the worker stopped and raises worker_exited", as
 
 test("a task with no base cuts its agent's copy from the project's HEAD, and a task with one from its base", async () => {
   const { taskId, start } = await startedTask();
-  const base = rig.svc.state().tasks[0]!.integration?.base;
+  const base = rig.svc.state().tasks[0]!.base?.branch;
   expect(base).toBeTruthy();
   const specs: { baseBranch?: string }[] = [];
   const real = rig.sessions.create;
@@ -77,7 +76,11 @@ test("a task with no base cuts its agent's copy from the project's HEAD, and a t
     return real(name, spec);
   };
   expect((await start()).ok).toBe(true);
-  await mutateOf(rig)((d) => { const t = d.tasks.find((x: any) => x.id === taskId); delete t.integration; delete t.base; });
+  await mutateOf(rig)((d) => {
+    const t = d.tasks.find((x: any) => x.id === taskId);
+    delete t.base;
+    for (const w of d.workers) w.gone = true;
+  });
   expect((await start()).ok).toBe(true);
   expect(specs).toEqual([{ baseBranch: base }, {}]);
 });
@@ -161,22 +164,25 @@ test("restarting an agent tells it only of decisions that changed while it was s
 
 test("an instruction near the limit cuts the decisions block to its tail, and the rest follows in one update", async () => {
   const { id, taskId, start } = await startedTask();
-  const goalId = rig.svc.state().tasks[0]!.goals[0]!.id;
+  const second = await draftTask(rig, id, 2);
+  await rig.svc.request({ kind: "start_task", taskId: second.taskId } as never, LOCAL);
   expect((await start()).ok).toBe(true);
   const plain = instructionTexts().at(-1)!;
-  const preamble = plain.indexOf("\n\nFix the bug.") - plain.indexOf("You are working on one part");
+  const body = plain.slice(plain.indexOf("You are working on one part"), plain.indexOf("\n----- END INSTRUCTION"));
+  // The rules and the goal lines without the instruction: what any start of this task spends.
+  const fixed = body.length - "Fix the bug.".length;
 
   const quote = "keep the settings page layout exactly as it is today, with every row in the same place and the same order";
   const said = await rig.svc.request({ kind: "say", text: `please ${quote}` } as never, LOCAL);
-  const r = await rig.call(id, "record_decision", { taskId, text: "Keep the settings layout", quote, userMessageId: String(said.messageId) });
+  const r = await rig.call(id, "record_decision", { taskId: second.taskId, text: "Keep the settings layout", quote, userMessageId: String(said.messageId) });
   expect(r.ok).toBe(true);
   await settle();
 
-  // Room for the header and the tail line, not for the decision itself.
-  const instruction = "x".repeat(4096 - preamble - 4 - 200);
-  const second = await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Second", instruction });
-  expect(second.ok).toBe(true);
-  const workerId = String((second as unknown as { result: { workerId: string } }).result.workerId);
+  // Room for the header and the tail line, not for the decision itself; the second branch name is one character longer.
+  const instruction = "x".repeat(4096 - fixed - 1 - 180);
+  const started = await rig.call(id, "start_worker", { taskId: second.taskId, tool: "claude-code", name: "Second", instruction });
+  expect(started.ok).toBe(true);
+  const workerId = String((started as unknown as { result: { workerId: string } }).result.workerId);
   const first = rig.injected.find((l) => l.kind === "lead-instruction" && l.sessionId === workerId)!.text;
   expect(first).toContain("Decisions the user made, in their words.");
   expect(first).toContain("- ...and 1 more decisions, in Antgrid's next message.");
@@ -201,4 +207,55 @@ test("a fresh agent handed the work gets the decisions block too", async () => {
   expect(first).toContain("Decisions the user made, in their words.");
   expect(first).toContain('- "fix bug number 1"');
   expect(rig.svc.state().workers.find((w) => w.sessionId === freshId)!.decisionIdsSent).toHaveLength(1);
+});
+
+test("a task has one agent: a second start is refused until the first is gone", async () => {
+  const { id, taskId, start } = await startedTask();
+  expect((await start()).ok).toBe(true);
+  const again = await start();
+  expect(again.ok).toBe(false);
+  expect(!again.ok && again.error.code).toBe("WORKER_LIMIT");
+  expect(!again.ok && again.error.message).toContain("already has an agent");
+  expect(rig.svc.state().workers).toHaveLength(1);
+  // A stopped agent still holds the place: it is restarted, or handed to a fresh one.
+  const workerId = rig.svc.state().workers[0]!.sessionId;
+  expect((await rig.call(id, "stop_worker", { workerId })).ok).toBe(true);
+  expect((await start()).ok).toBe(false);
+  void taskId;
+});
+
+test("a new-branch task starts its agent on exactly the named branch", async () => {
+  rig = makeRig();
+  const id = await openLeadRow(rig);
+  const said = await rig.svc.request({ kind: "say", text: "fix the login bug on a branch called fix/login" } as never, LOCAL);
+  const msg = String(said.messageId);
+  const made = await rig.call(id, "create_task", {
+    title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msg],
+    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msg, proof: { kind: "report" }, expects: "the commit" }],
+    newBranch: { name: "fix/login", userMessageId: msg },
+  });
+  expect(made.ok).toBe(true);
+  const taskId = rig.svc.state().tasks[0]!.id;
+  expect(rig.svc.state().tasks[0]!.newBranch?.name).toBe("fix/login");
+  await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+  expect((await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." })).ok).toBe(true);
+  expect(rig.svc.state().workers[0]!.branch).toBe("fix/login");
+});
+
+test("a new branch whose name exists or belongs to another task is BRANCH_EXISTS", async () => {
+  rig = makeRig();
+  const id = await openLeadRow(rig);
+  const said = await rig.svc.request({ kind: "say", text: "fix the login bug on a branch called fix/login" } as never, LOCAL);
+  const msg = String(said.messageId);
+  const make = (name: string) =>
+    rig.call(id, "create_task", {
+      title: `Fix ${name}`, short: "Login", areas: ["auth"], userMessageIds: [msg],
+      goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msg, proof: { kind: "report" }, expects: "the commit" }],
+      newBranch: { name, userMessageId: msg },
+    });
+  expect((await make("fix/login")).ok).toBe(true);
+  const dup = await make("fix/login");
+  expect(!dup.ok && dup.error.code).toBe("BRANCH_EXISTS");
+  const existing = await make("development");
+  expect(!existing.ok && existing.error.code).toBe("BRANCH_EXISTS");
 });

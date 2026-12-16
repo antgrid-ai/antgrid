@@ -9,7 +9,7 @@ const log = logger.child({ component: "outbound-pipeline" });
 /** One line a supervisor is about to inject into a session. */
 export interface OutboundLine {
   sessionId: string;
-  /** What the floor and the runaway guard inspect: the whole line as it reaches the agent. */
+  /** What the floor inspects: the whole line as it reaches the agent. */
   probe: string;
   /** What the floor's absolute-path rule reads; defaults to `probe`. */
   pathText?: string;
@@ -23,8 +23,6 @@ export interface OutboundLine {
 }
 
 export interface OutboundPipelineDeps {
-  /** The caller's runaway guard; a non-null string is the refusal reason. */
-  checkRunaway(probe: string): string | null;
   prepareSnapshots(sessionId: string, text: string, projectPath: string): Promise<SnapshotOutcome[]>;
   releaseOutcomes(outcomes: SnapshotOutcome[]): void;
   /** Re-checked after the snapshot await: false means the target went away meanwhile. */
@@ -33,14 +31,13 @@ export interface OutboundPipelineDeps {
 
 export type OutboundVerdict =
   | { kind: "hard"; warning: FloorWarning; reason: string }
-  | { kind: "runaway"; reason: string }
   | { kind: "gone" }
   | { kind: "pass"; warn: FloorWarning[]; authorized: FloorWarning[]; snapshots: SnapshotOutcome[] };
 
 /**
- * The guard order for a line about to reach a session: floor, partition, runaway,
+ * The guard order for a line about to reach a session: floor, partition,
  * snapshot, presence. It records nothing; after a successful inject the caller
- * records the runaway hit and then the snapshot outcomes, in that order.
+ * records the snapshot outcomes.
  */
 export async function runOutboundPipeline(deps: OutboundPipelineDeps, line: OutboundLine): Promise<OutboundVerdict> {
   const floor = classifyDestructive(line.probe, line.projectPath, line.pathText ?? line.probe);
@@ -55,9 +52,6 @@ export async function runOutboundPipeline(deps: OutboundPipelineDeps, line: Outb
   // warning stream. It stays a separate list rather than being filtered away
   // because an authorized action is still snapshotted.
   const { warn, authorized } = partitionWarnings(line.auth, floor.warnings, line.probe, line.projectPath);
-
-  const runaway = deps.checkRunaway(line.probe);
-  if (runaway) return { kind: "runaway", reason: runaway };
 
   if (authorized.length > 0) {
     log.info("floor: %d warning(s) authorized by instruction for %s", authorized.length, line.sessionId);

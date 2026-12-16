@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { logger } from "../logger";
 import { backlogItemView, backlogSummary, firstUnfinishedDep } from "./backlog-order";
-import { LEAD_LINE_TASK_IDS_MAX, STATE_TASKS_MAX, isUnmergedDone, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
+import { LEAD_LINE_TASK_IDS_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
 import { liveDecisionsFor, projectDecisions } from "./decisions";
 import type { LeadQueuedLine } from "./outbox";
 import {
@@ -23,7 +23,7 @@ const log = logger.child({ component: "lead" });
 const PROJECT_DECISIONS_SHOWN = 8;
 
 const GOAL_ORDER = { active: 0, open: 1, done: 2 } as const;
-const HOLD_WORD = { stuck: "stuck", runaway: "held as a loop", lead_stopped: "Lead stopped" } as const;
+const HOLD_WORD = { lead_stopped: "Lead stopped" } as const;
 
 function goalViews(task: LeadTask): { goals: LeadStateGoalView[]; dropped: number } {
   const live = task.goals.filter((g) => g.state !== "dropped");
@@ -44,7 +44,7 @@ function goalViews(task: LeadTask): { goals: LeadStateGoalView[]; dropped: numbe
 function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadStateTaskView {
   const { goals, dropped } = goalViews(task);
   const dep = firstUnfinishedDep(state, task);
-  const landsOn = taskBaseBranch(task);
+  const base = taskBaseBranch(task);
   const backlog = backlogItemView(state, task.id);
   const answers = new Set(state.userMessages.filter((m) => m.via === "answer").map((m) => m.id));
   return {
@@ -52,10 +52,10 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
     title: task.title,
     stateWord: task.state,
     closed: task.closedAt !== undefined,
-    ...(isUnmergedDone(task, state.landings) ? { notMerged: true as const } : {}),
     ...(task.hold ? { hold: HOLD_WORD[task.hold.kind] } : {}),
     userInControl: state.workers.some((w) => w.taskId === task.id && !w.gone && w.inControl !== undefined),
-    ...(landsOn !== undefined ? { landsOn } : {}),
+    ...(base !== undefined ? { base } : {}),
+    ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
     ...(dep ? { waitsFor: dep.title } : {}),
     waitsForUser: state.needsYou.some(
       (r) => r.taskId === task.id && r.resolvedAt === undefined && r.waitsOn !== "lead",

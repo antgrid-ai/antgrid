@@ -1,7 +1,6 @@
-// The Lead's two read-only looks at what its agents did: their chat, and the
-// stored output of a proof run. Neither writes the store, so a read can never
-// move a task; what comes back is fenced text the Lead may quote but that
-// carries no authority.
+// The Lead's read-only look at what its agents did: their chat. It never writes
+// the store, so a read can never move a task; what comes back is fenced text
+// the Lead may quote but that carries no authority.
 
 import { logger } from "../../logger";
 import { fenceClose, fenceOpen } from "../../session-bus/delivery";
@@ -13,16 +12,15 @@ import {
   AGENT_HISTORY_TURNS_DEFAULT,
   AGENT_HISTORY_TURN_CHARS,
   LeadRefusal,
-  PROOF_OUTPUT_LINES_DEFAULT,
 } from "../contracts";
 import type { LeadCtx } from "../service";
-import { LEAD_INSTRUCTION_HEAD, renderAgentHistory, renderProofOutput } from "../templates";
+import { LEAD_INSTRUCTION_HEAD, renderAgentHistory } from "../templates";
 import type { Result } from "./tasks";
 
 const log = logger.child({ component: "lead" });
 
 const RULES_MARK = "[Antgrid's rules for agents]";
-const RULES_STARTS = ["You are working on one part of a task for the user", "You are publishing finished work for the user"];
+const RULES_STARTS = ["You are working on one part of a task for the user"];
 const COPY_MARK = "<its copy>";
 
 interface Item {
@@ -221,51 +219,5 @@ export async function readAgentHistory(
     hasEarlier,
     truncated,
     ...(matched !== undefined ? { matched } : {}),
-  };
-}
-
-export async function readProofOutput(
-  ctx: LeadCtx,
-  i: { evidenceId?: string; goalId?: string; lines?: number },
-): Promise<Result> {
-  if ((i.evidenceId === undefined) === (i.goalId === undefined)) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "Give either evidenceId or goalId.");
-  }
-  const state = ctx.read();
-  let row;
-  if (i.evidenceId !== undefined) {
-    row = state.evidence.find((e) => e.id === i.evidenceId);
-    if (!row) {
-      throw new LeadRefusal("INVALID_ARGUMENT", `There is no stored output for ${i.evidenceId}; Antgrid keeps only recent runs.`);
-    }
-  } else {
-    const goal = state.tasks.flatMap((t) => t.goals).find((g) => g.id === i.goalId);
-    if (!goal) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${i.goalId}.`);
-    const runs = state.evidence.filter((e) => e.goalId === goal.id).sort((a, b) => a.finishedAt - b.finishedAt);
-    // A run that timed out has no exit code and counts as failing: it is the one worth reading.
-    row = [...runs].reverse().find((e) => e.exitCode !== 0) ?? runs[runs.length - 1];
-    if (!row) throw new LeadRefusal("INVALID_ARGUMENT", "That goal has no proof run yet.");
-  }
-  const task = state.tasks.find((t) => t.id === row.taskId);
-  const wanted = i.lines ?? PROOF_OUTPUT_LINES_DEFAULT;
-  const lines = row.outputTail.replace(/\r\n?/g, "\n").split("\n");
-  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-  const shown = lines.slice(-wanted);
-  return {
-    text: renderProofOutput({
-      taskTitle: task?.title ?? "",
-      kind: row.kind,
-      command: row.command,
-      exitCode: row.exitCode,
-      shortSha: row.sha.slice(0, 7),
-      lines: shown,
-    }),
-    evidenceId: row.id,
-    kind: row.kind,
-    command: row.command,
-    exitCode: row.exitCode,
-    sha: row.sha,
-    cleanTree: row.cleanTree,
-    finishedAt: row.finishedAt,
   };
 }

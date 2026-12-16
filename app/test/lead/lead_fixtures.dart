@@ -1,6 +1,5 @@
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
-import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 
@@ -10,8 +9,7 @@ Map<String, dynamic> leadGoalSummary(String id) => {
   'title': 'Goal $id',
   'ref': 'g$id',
   'state': 'open',
-  'proofKind': 'commands',
-  'fresh': false,
+  'proofKind': 'report',
 };
 
 Map<String, dynamic> leadTaskSummary(String id, {String title = ''}) => {
@@ -43,12 +41,9 @@ Map<String, dynamic> leadFullGoal(String id) => {
   'addedAt': 10,
   'addedAfterStart': false,
   'dependsOn': <String>[],
-  'proof': {
-    'kind': 'commands',
-    'commands': ['bun test'],
-  },
+  'expects': 'the tests pass',
+  'proof': {'kind': 'report'},
   'state': 'open',
-  'evidence': <Map<String, dynamic>>[],
 };
 
 /// A task's full detail, as a draft carries it in a frame and as `get_task`
@@ -64,8 +59,6 @@ Map<String, dynamic> leadDraftDetail(String id) => {
   'createdAt': 900,
   'firstMessageId': 'm9',
   'goals': [leadFullGoal('1')],
-  'allowedCommands': <Map<String, dynamic>>[],
-  'approvedCommands': <Map<String, dynamic>>[],
   'safeguards': <Map<String, dynamic>>[],
   'firstWords': 'draft words',
   'needsYouIds': <String>[],
@@ -89,7 +82,6 @@ Map<String, dynamic> leadStateFrame(List<Map<String, dynamic>> tasks) => {
   'leadAnswers': <Map<String, dynamic>>[],
   'decisions': <Map<String, dynamic>>[],
   'backlog': leadBacklogJson(),
-  'landings': <Map<String, dynamic>>[],
 };
 
 
@@ -104,15 +96,15 @@ Map<String, Object?> leadGoalJson(
   String? title,
   String ref = '',
   String state = 'open',
-  String proofKind = 'commands',
-  bool fresh = false,
+  String proofKind = 'report',
+  String? expects,
 }) => {
   'id': id,
   'title': title ?? 'Goal $id',
   'ref': ref.isEmpty ? 'goal $id' : ref,
   'state': state,
   'proofKind': proofKind,
-  'fresh': fresh,
+  'expects': ?expects,
 };
 
 /// A started task as a `lead:state` frame carries it (the light summary).
@@ -132,8 +124,8 @@ Map<String, Object?> leadTaskJson(
   String? doneSummary,
   List<String> afterTaskIds = const [],
   Map<String, Object?>? questionWithLead,
-  bool research = false,
-  String? landingId,
+  String? newBranch,
+  Map<String, Object?>? pr,
   Map<String, Object?>? wake,
   List<String> needsYouIds = const [],
   int asked = 0,
@@ -141,8 +133,6 @@ Map<String, Object?> leadTaskJson(
   String firstWords = 'do the thing',
   int safeguardCount = 0,
   int routineCount = 0,
-  Map<String, Object?>? integration,
-  bool unmerged = false,
 }) => {
   'id': id,
   'title': title ?? 'Task $id',
@@ -161,13 +151,11 @@ Map<String, Object?> leadTaskJson(
   'finishedAt': ?finishedAt,
   'doneSummary': ?doneSummary,
   'afterTaskIds': afterTaskIds,
-  if (unmerged) 'unmerged': true,
   'questionWithLead': ?questionWithLead,
-  if (research) 'research': true,
-  'landingId': ?landingId,
+  'newBranch': ?newBranch,
+  'pr': ?pr,
   'wake': ?wake,
   'busy': false,
-  'integration': ?integration,
   'needsYouIds': needsYouIds,
   'safeguardCount': safeguardCount,
   'routineCount': routineCount,
@@ -182,7 +170,6 @@ Map<String, Object?> leadApprovalJson({
   String command = 'bun run --filter antgrid-relay migrate',
   String? touches = 'touches your local dev database',
   String? blocksText,
-  bool commandExact = true,
   bool hard = false,
   String? risk,
   String kind = 'worker_prompt',
@@ -194,7 +181,6 @@ Map<String, Object?> leadApprovalJson({
   'goalId': ?goalId,
   'kind': kind,
   'command': command,
-  'commandExact': commandExact,
   if (hard) 'hard': true,
   'risk': ?risk,
   'question': question,
@@ -241,7 +227,6 @@ Map<String, Object?> leadNeedsYouJson({
 Map<String, Object?> leadWorkerJson({
   String sessionId = 'w1',
   String taskId = 't1',
-  List<String> goalIds = const [],
   String tool = 'claude',
   String? branch = 'lead/rate-limit',
   bool running = true,
@@ -250,7 +235,6 @@ Map<String, Object?> leadWorkerJson({
 }) => {
   'sessionId': sessionId,
   'taskId': taskId,
-  'goalIds': goalIds,
   'tool': tool,
   'branch': ?branch,
   'checkoutKind': 'worktree',
@@ -384,7 +368,6 @@ LeadStateModel leadStateFixture({
   List<Map<String, Object?>>? decisions,
   List<Map<String, Object?>>? leadAnswers,
   Map<String, Object?>? backlog,
-  List<Map<String, Object?>>? landings,
   bool hasLead = true,
   bool storeUnreadable = false,
   bool storeWriteFailing = false,
@@ -430,39 +413,13 @@ LeadStateModel leadStateFixture({
     'leadAnswers': leadAnswers ?? const <Map<String, Object?>>[],
     'decisions': decisions ?? const <Map<String, Object?>>[],
     'backlog': backlog ?? leadBacklogJson(),
-    'landings': landings ?? const <Map<String, Object?>>[],
   };
   return LeadStateModel.fromJson(json)!;
 }
 
-Map<String, Object?> _leadEvidenceJson(
-  String id, {
-  required String goalId,
-  String kind = 'proof',
-  String command = 'bun test',
-  int exitCode = 0,
-  String summary = '12 pass',
-}) => {
-  'id': id,
-  'taskId': 't1',
-  'goalId': goalId,
-  'kind': kind,
-  'sha': 'a41d7e0c9b2f3a4d5e6f708192a3b4c5d6e7f801',
-  'cleanTree': true,
-  'command': command,
-  'exitCode': exitCode,
-  'shell': 'bash',
-  'summary': summary,
-  'startedAt': leadAt(11, 5),
-  'finishedAt': leadAt(11, 6),
-};
-
 /// A `get_task` result for the story's first task: full goals with their proof
-/// lines, evidence, a final check and two safeguards (one routine).
-Map<String, Object?> leadDetailJson({
-  String state = 'needs_you',
-  bool withFinalCheck = true,
-}) => {
+/// lines and two safeguards (one routine).
+Map<String, Object?> leadDetailJson({String state = 'needs_you'}) => {
   'id': 't1',
   'title': 'Rate limit on relay hello',
   'short': 'Rate limit',
@@ -484,16 +441,11 @@ Map<String, Object?> leadDetailJson({
       'addedAt': leadAt(10, 2),
       'addedAfterStart': false,
       'dependsOn': const <String>[],
-      'proof': {
-        'kind': 'commands',
-        'commands': const ['bun test'],
-      },
+      'expects': 'the tests pass',
+      'proof': {'kind': 'report'},
       'state': 'done',
       'doneAt': leadAt(11, 6),
       'proofLine': 'bun test passed at a41d7e0',
-      'evidence': [
-        {'evidenceId': 'e1'},
-      ],
     },
     {
       'id': 't1-g2',
@@ -504,12 +456,9 @@ Map<String, Object?> leadDetailJson({
       'addedAt': leadAt(10, 34),
       'addedAfterStart': true,
       'dependsOn': const <String>[],
-      'proof': {
-        'kind': 'commands',
-        'commands': const ['bun test'],
-      },
+      'expects': 'the tests pass',
+      'proof': {'kind': 'report'},
       'state': 'active',
-      'evidence': const <Map<String, Object?>>[],
     },
     {
       'id': 't1-g3',
@@ -522,7 +471,6 @@ Map<String, Object?> leadDetailJson({
       'dependsOn': const ['t1-g2'],
       'proof': {'kind': 'merge'},
       'state': 'open',
-      'evidence': const <Map<String, Object?>>[],
     },
     {
       'id': 't1-g4',
@@ -535,18 +483,9 @@ Map<String, Object?> leadDetailJson({
       'dependsOn': const ['t1-g2'],
       'proof': {'kind': 'report'},
       'state': 'open',
-      'evidence': const <Map<String, Object?>>[],
     },
   ],
-  'allowedCommands': [
-    {'command': 'bun test', 'sourceMessageId': 'm-t1', 'at': leadAt(10, 2)},
-  ],
-  'approvedCommands': const <Map<String, Object?>>[],
   'needsYouIds': const ['ny1'],
-  if (withFinalCheck)
-    'finalCheck': [
-      {'evidenceId': 'e2'},
-    ],
   'safeguards': [
     {
       'id': 'sg1',
@@ -555,7 +494,7 @@ Map<String, Object?> leadDetailJson({
       'kind': 'floor',
       'routine': false,
       'command': 'git reset --hard',
-      'description': 'held a command you haven\'t allowed and asked you',
+      'description': 'saved a copy before a reset',
       'snapshotId': 'snap1',
     },
     {
@@ -567,20 +506,10 @@ Map<String, Object?> leadDetailJson({
       'description': 'routine',
     },
   ],
-  'evidence': [
-    _leadEvidenceJson('e1', goalId: 't1-g1'),
-    if (withFinalCheck)
-      _leadEvidenceJson(
-        'e2',
-        goalId: 't1-g3',
-        kind: 'final_check',
-        summary: 'tests pass',
-      ),
-  ],
 };
 
-/// A draft as a `lead:state` frame carries it: two goals (one the merge), their
-/// quotes and one allowed command.
+/// A draft as a `lead:state` frame carries it: two goals (one the merge) and their
+/// quotes.
 Map<String, Object?> leadDraftJson({
   String id = 'd1',
   String title = 'Add a settings toggle',
@@ -609,12 +538,9 @@ Map<String, Object?> leadDraftJson({
       'addedAt': leadAt(11, 40),
       'addedAfterStart': false,
       'dependsOn': const <String>[],
-      'proof': {
-        'kind': 'commands',
-        'commands': const ['bun test'],
-      },
+      'expects': 'the tests pass',
+      'proof': {'kind': 'report'},
       'state': 'open',
-      'evidence': const <Map<String, Object?>>[],
     },
     {
       'id': '$id-g2',
@@ -625,15 +551,10 @@ Map<String, Object?> leadDraftJson({
       'addedAt': leadAt(11, 40),
       'addedAfterStart': false,
       'dependsOn': ['$id-g1'],
-      'proof': {'kind': 'merge'},
+      'proof': {'kind': 'merge', 'into': 'development'},
       'state': 'open',
-      'evidence': const <Map<String, Object?>>[],
     },
   ],
-  'allowedCommands': [
-    {'command': 'bun test', 'sourceMessageId': 'm-$id', 'at': leadAt(11, 40)},
-  ],
-  'approvedCommands': const <Map<String, Object?>>[],
   'safeguards': const <Map<String, Object?>>[],
   'needsYouIds': const <String>[],
   if (withBase)
@@ -649,12 +570,8 @@ List<Override> leadTestOverrides({
   List<Map<String, Object?>>? sentLog,
   LeadOutcome Function(Map<String, Object?> action)? reply,
   bool supported = true,
-  LeadBaseGit? baseGit,
-  VoidCallback? push,
 }) => [
   focusedLeadSupportedProvider.overrideWithValue(supported),
-  focusedProjectGitProvider.overrideWith((ref) => Stream.value(baseGit)),
-  focusedProjectPushProvider.overrideWithValue(push),
   focusedLeadStateProvider.overrideWithValue(supported ? state : null),
   focusedLeadTaskDetailProvider.overrideWith(
     (ref, taskId) => AsyncData(details?[taskId]),
@@ -867,28 +784,6 @@ Map<String, Object?> leadBacklogJson({
   'nextReadyId': ?nextReadyId,
 };
 
-Map<String, Object?> leadLandingJson(
-  String id, {
-  String branch = 'feat/settings',
-  String from = 'development',
-  String state = 'open',
-  String? remote = 'origin',
-  List<String> taskIds = const [],
-  int landedCount = 0,
-  int? readyAt,
-  Map<String, Object?>? publish,
-}) => {
-  'id': id,
-  'branch': branch,
-  'from': from,
-  'state': state,
-  'remote': remote,
-  'taskIds': taskIds,
-  'landedCount': landedCount,
-  'readyAt': ?readyAt,
-  'publish': ?publish,
-};
-
 Map<String, Object?> leadWakeJson({int? dueAt, String note = 'check the deploy'}) => {
   'dueAt': dueAt ?? leadAt(14, 0),
   'note': note,
@@ -919,13 +814,10 @@ Map<String, Object?> leadPlanJson({
           'title': 'Do the first thing',
           'quote': 'do the first thing',
           'userMessageId': 'm-t1',
-          'proof': {
-            'kind': 'commands',
-            'commands': ['bun test'],
-          },
+          'expects': 'the tests pass',
+          'proof': {'kind': 'report'},
         },
       ],
-      'commands': ['bun test'],
       'landsOn': {
         'base': {
           'branch': 'development',
@@ -947,7 +839,6 @@ Map<String, Object?> leadPlanJson({
           'proof': {'kind': 'report'},
         },
       ],
-      'commands': <String>[],
       'landsOn': {
         'newBranch': {'name': 'feat/second', 'from': 'development'},
       },

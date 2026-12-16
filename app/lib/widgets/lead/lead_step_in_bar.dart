@@ -48,15 +48,9 @@ class LeadWorkerComposerOverride extends ComposerOverride {
   Widget? chip(BuildContext context) => null;
 }
 
-/// The goal a worker is on: the first of its own goals that [task] lists, else
-/// the task's first open one.
-LeadGoalModel? leadWorkerGoal(LeadTaskModel? task, LeadWorkerModel? worker) {
+/// The goal a worker is on: the task's first open one.
+LeadGoalModel? leadWorkerGoal(LeadTaskModel? task) {
   if (task == null) return null;
-  if (worker != null) {
-    for (final g in task.goals) {
-      if (worker.goalIds.contains(g.id)) return g;
-    }
-  }
   for (final g in task.goals) {
     if (g.state == LeadGoalState.open || g.state == LeadGoalState.active) {
       return g;
@@ -115,7 +109,7 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
     final state = ref.watch(leadStateProvider(widget.entryId)).value;
     final worker = state?.workerBySession(session.id);
     final task = state?.taskById(worker?.taskId ?? session.leadTaskId ?? '');
-    final goal = leadWorkerGoal(task, worker);
+    final goal = leadWorkerGoal(task);
     final local = leadEntryIsLocal(ref, widget.entryId);
     final t = CarbonTheme.of(context);
 

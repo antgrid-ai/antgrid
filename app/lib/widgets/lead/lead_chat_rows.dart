@@ -102,10 +102,6 @@ class LeadTriageLine extends ConsumerWidget {
           if (m.binding == 'lead') ?m.taskId,
         };
         if (cited.length > 1) return leadTriageNewTasks(cited.length);
-        final only = cited.isEmpty ? null : _task(cited.first);
-        if (only != null && only.research) {
-          return leadTriageResearch(only.short.isEmpty ? only.title : only.short);
-        }
         return kLeadTriageNewTask;
       case LeadTriageOutcome.unclear:
         return kLeadTriageAsking;

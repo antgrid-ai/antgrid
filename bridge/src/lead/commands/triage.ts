@@ -15,7 +15,6 @@ import type { LeadCtx } from "../service";
 import { releaseTaskDecisions } from "./decisions";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { sendThroughGate } from "./workers";
-import { dropEmptyProposedLanding } from "./landings";
 import {
   findTask,
   hist,
@@ -86,7 +85,7 @@ function notSendable(ctx: LeadCtx, task: LeadTask, workerId: string): string | u
   if (!w || w.gone === true) return "WORKER_GONE";
   if (task.busy) return "TASK_BUSY";
   if (task.state !== "working") return "TASK_NOT_ACTIVE";
-  if (task.hold || ctx.stall.sendGateClosed(task.stall)) return "TASK_HELD";
+  if (task.hold) return "TASK_HELD";
   if (w.inControl !== undefined) return "WORKER_BUSY_USER";
   if (state.needsYou.some((n) => n.resolvedAt === undefined && n.kind === "worker_failed" && n.workerId === w.sessionId)) {
     return "WORKER_FAILED";
@@ -234,7 +233,6 @@ export async function notThis(ctx: LeadCtx, actor: Actor, a: { userMessageId: st
           releaseTaskDecisions(d, t.id);
           resolveLeadQuestionsFor(d, at, t.id);
           d.tasks = d.tasks.filter((x) => x.id !== t.id);
-          dropEmptyProposedLanding(d, t.base?.landingId);
         } else if (!isFinished(t)) {
           hist(t, at, "triage_undone", "The user said a message did not belong to this task.");
         }

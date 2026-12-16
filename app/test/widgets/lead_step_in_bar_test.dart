@@ -87,7 +87,6 @@ Future<_Rig> _pump(
       leadWorkerJson(
         sessionId: _worker,
         taskId: 't1',
-        goalIds: ['t1-g2'],
         inControl: inControl,
         inControlVia: inControlVia,
       ),

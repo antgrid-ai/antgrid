@@ -34,7 +34,6 @@ const String kLeadTaskBusy =
 const String kLeadDisabled = 'The lead is turned off on this computer.';
 const String kLeadTaskFull =
     'This task has too much to go on. Start a new task for the rest.';
-const String kLeadNothingToMerge = 'This work is already on the base branch.';
 const String kLeadRequestRefused = "The lead couldn't do that.";
 
 /// Maps a `lead:result` error code to what the user reads; the bridge's
@@ -50,14 +49,11 @@ String leadErrorText(String? code) => switch (code) {
   'UNKNOWN_WORKER' ||
   'UNKNOWN_APPROVAL' ||
   'UNKNOWN_MESSAGE' ||
-  'UNKNOWN_QUESTION' ||
-  'UNKNOWN_LANDING' => kLeadGone,
+  'UNKNOWN_QUESTION' => kLeadGone,
   'TASK_NOT_DRAFT' => kLeadTaskAlreadyStarted,
   'TASK_FINISHED' || 'GOAL_FINISHED' => kLeadAlreadyFinished,
   'TASK_NOT_ACTIVE' => kLeadTaskNotRunning,
   'LEAD_NOT_OPEN' => kLeadNotRunning,
-  'NOTHING_TO_MERGE' => kLeadNothingToMerge,
-  'APPROVE_ONCE_ONLY' => kLeadApproveOnceOnly,
   'LEAD_STORE_UNREADABLE' => kLeadStoreUnreadable,
   'ANSWER_IS_OPTION_NUMBER' => kLeadQuestionPickOption,
   'BASE_NOT_FOUND' => kLeadBaseGone,
@@ -71,11 +67,6 @@ String leadErrorText(String? code) => switch (code) {
   'BRANCH_EXISTS' =>
     'A branch with that name already exists. Pick it under Change, or ask for another name.',
   'BRANCH_NAME_INVALID' => "Git can't use that branch name. Ask for another.",
-  'NO_REMOTE' => 'This project has no remote to push to.',
-  'LANDING_MOVED' =>
-    'That branch was changed outside Antgrid. Check it before opening a pull request.',
-  'LANDING_NOT_READY' => 'Work is still landing on that branch.',
-  'LANDING_PUBLISHED' => 'That branch already has a pull request.',
   _ => kLeadRequestRefused,
 };
 
@@ -84,7 +75,6 @@ const String kLeadTaskAlreadyStarted = 'That task has already started.';
 const String kLeadAlreadyFinished = "That's already finished.";
 const String kLeadTaskNotRunning = "That task isn't running.";
 const String kLeadNotRunning = "The lead isn't running.";
-const String kLeadApproveOnceOnly = 'This one can only be approved once.';
 const String kLeadStoreUnreadable = "The lead's data couldn't be read.";
 const String kLeadReset = 'Reset';
 
@@ -115,8 +105,6 @@ const String kLeadAddGoalAria = 'Add a goal';
 
 /// "Edit goal {i}" for the inline goal field's accessible name.
 String leadEditGoalAria(int i) => 'Edit goal $i';
-const String kLeadAllowedCommandsHeading =
-    'Commands allowed without asking · from your words';
 const String kLeadConfirmReplyHint = 'Or reply to change anything';
 const String kLeadDetails = 'Details ▸';
 
@@ -215,15 +203,10 @@ String leadAddedFromWords(String time, {String? after}) => after == null
 
 // ---- Approval card ---------------------------------------------------------
 
-const String kLeadApproveTitle = 'Approve once · Approve for this task';
-const String kLeadApproveOptionsAria = 'Approve options';
-const String kLeadApprovePhoneAria = 'Approve: once, or for this task';
-const String kLeadApproveMenu = 'Approve ▾';
 const String kLeadApproveOnce = 'Approve once';
-const String kLeadApproveForTask = 'Approve for this task';
-const String kLeadApprovalDefaultQuestion = 'An agent wants to run a command.';
+const String kLeadApprovalDefaultQuestion = 'An agent is asking to go ahead.';
 const String kLeadFirstApprovalLine =
-    "It wants to run a command you haven't allowed.";
+    'Your agent stopped to ask before it goes ahead.';
 const String kLeadApprovalWhere = "Runs in this task's own copy";
 const String kLeadBlocksMerge = 'Blocks the merge.';
 const String kLeadApprovalLock =
@@ -239,28 +222,7 @@ String leadBlocksTask(String task) => 'Blocks $task.';
 
 // ---- Needs-you cards -------------------------------------------------------
 
-const String kLeadStuckTitle = 'Stuck a second time';
-const String kLeadStuckBody =
-    'The lead changed course and the task still made no progress, so it stopped and is asking you.';
-const String kLeadStuckHintLabel =
-    "The lead's suggested hint (edit before sending)";
-const String kLeadStepInButton = 'Step in';
 const String kLeadStopTask = 'Stop task';
-const String kLeadSendHint = 'Send hint';
-const String kLeadDropGoal = 'Drop this goal';
-
-String leadStuckBlocks(List<String> goalRefs) =>
-    'Blocks ${leadJoinAnd(goalRefs)}. Your other tasks keep working.';
-
-const String kLeadRunawayTitle = 'The lead was paused';
-const String kLeadRunawayAria = 'The lead paused itself';
-const String kLeadSeeMessages = 'See messages';
-const String kLeadLetItContinue = 'Let it continue';
-
-String leadRunawayBody(int count, String task) =>
-    'I paused the lead: $count messages in 2 minutes on $task. That looks like a loop.';
-String leadRunawayWaits(String task) =>
-    '$task finishes its current step, then waits. Your other tasks keep working.';
 
 const String kLeadHandToFresh = 'Hand to a fresh agent';
 const String kLeadRestart = 'Restart';
@@ -308,12 +270,12 @@ const String kLeadNoProofNote =
 const String kLeadMarkDoneAnyway = 'Mark done anyway';
 const String kLeadAskForProof = 'Ask for proof';
 
-String leadNoProofBody(String goalRef, String sha7) =>
-    "The lead says $goalRef is done, but there's no test result since its last commit ($sha7).";
-String leadNoProofStaysOpen(String goalRef, {required bool hasMerge}) =>
-    hasMerge
-    ? '${leadGoalRefCap(goalRef)} stays open, and the merge waits for it.'
-    : '${leadGoalRefCap(goalRef)} stays open.';
+String leadNoProofBody(String goalRef, String? expects) =>
+    expects == null || expects.isEmpty
+    ? "The lead says $goalRef is done, but the agent's report doesn't back it up."
+    : "The lead says $goalRef is done, but the agent's report doesn't say $expects.";
+String leadNoProofStaysOpen(String goalRef) =>
+    '${leadGoalRefCap(goalRef)} stays open.';
 
 const String kLeadNeedsYouLead = 'Needs you · the lead';
 const String kLeadStoppedTitle = 'The lead stopped';
@@ -335,37 +297,8 @@ String? leadStoppedReasonBody(String? reason, String tool) => switch (reason) {
   _ => null,
 };
 
-String leadBaseBlockedTitle(String task) => "Can't merge $task yet";
-const String kLeadBaseBlockedPartial =
-    'Your project folder may be half-updated. Check it before you retry.';
 
-/// Body for a `base_blocked` card by `detail.reason`. An unknown reason reads
-/// as the generic merge failure so a newer bridge's reason still shows a body.
-String leadBaseBlockedBody(
-  String? reason, {
-  String base = 'the base branch',
-  String path = 'another folder',
-}) => switch (reason) {
-  'BASE_DIRTY' =>
-    'Your project folder has uncommitted changes. Commit or stash them, then retry.',
-  'BASE_MOVED' => '$base changed while merging. Retry to merge again.',
-  'BASE_CHECKED_OUT_ELSEWHERE' =>
-    '$base is checked out in another folder ($path). Switch it there, then retry.',
-  'NOT_FAST_FORWARD' =>
-      '$base has new commits. The lead will bring them in first.',
-  'INTEGRATE_FAILED' =>
-    "Git couldn't merge it. Retry, or check the project folder.",
-  'INTERRUPTED' => 'Antgrid closed while merging. Retry to finish.',
-  'busy' => 'Git is busy in your project folder. Retry in a moment.',
-  'git_settings_changed' =>
-    "A test run changed this copy's Git settings or hooks. Check them, then retry.",
-  'final_check_failed' =>
-    'Tests failed on $base after the merge. The lead will fix it forward.',
-  _ => "Git couldn't merge it. Retry, or check the project folder.",
-};
 
-String leadFinalCheckBlockedTitle(String task) =>
-    "Couldn't run the final check for $task";
 String leadCleanupHeldTitle(String task) => "Couldn't clean up $task";
 
 // ---- Cancel confirmation ---------------------------------------------------
@@ -410,48 +343,23 @@ const String kLeadHowItsDoneIntro =
 const String kLeadHowItsDoneHidden =
     "These sessions stay out of your session list. Turn on “Show lead's sessions” in the SESSIONS ▾ menu to list them.";
 
-String leadLedgerMerge(String question) => 'Merge · $question';
-String leadProofRun(String sha7, String time) =>
-    'Run by Antgrid at $sha7, $time. Marked stale if it commits again.';
-String leadNeedsCommand(String command) =>
-    'needs $command to pass at its latest commit';
+String leadNeedsReportOf(String expects) =>
+    "needs the agent's report to say $expects";
 String leadNeedsMerge(String base) =>
-    'needs a merge commit on $base and a passing final check';
+    "needs the agent's report to confirm the merge into $base";
 String leadRoutineToggle(int n) => '$n routine ▸';
-String leadSafeguardHeld(String goal) =>
-    "$goal · held a command you haven't allowed and asked you";
 String leadOwnCopy(String branch) => 'its own copy · $branch';
 
 // ---- Done card -------------------------------------------------------------
 
 const String kLeadReview = 'Review';
 const String kLeadCloseTask = 'Close task';
-const String kLeadAllowedRerun = 'your allowed commands, rerun after the merge';
-const String kLeadCheckItYourself = 'Check it yourself ▸';
 const String kLeadReopenGoal = 'Reopen a goal';
 const String kLeadUnmergedKept = 'Unmerged work is kept.';
-String leadMergeInto(String base) =>
-    base.isEmpty ? 'Merge' : 'Merge into $base';
-const String kLeadMerging = 'Merging…';
+/// Header line of the Done card.
+String leadDoneHeader(String task) => '$task is done.';
 
-/// Header line of the Done card; the merge sentence is left out when the task
-/// had no merge goal.
-String leadDoneHeader(
-  String task,
-  int m, {
-  required bool merged,
-  String base = 'development',
-}) => merged
-    ? "$task is done: all $m goals passed, it's merged into $base, and tests pass after the merge."
-    : '$task is done: all $m goals passed.';
-
-String leadDoneFinalCheckTitle(String base, String time) =>
-    'Tests pass on $base after the merge · $time';
-String leadDoneCommandLine(String command, String summary) =>
-    '$command $summary';
-String leadAtSha(String sha7) => 'at $sha7';
-String leadMergeCommit(String sha7, String base) =>
-    'merge commit $sha7 on $base';
+String leadDoneOnBranch(String branch) => 'The work is on $branch';
 String leadChanged(List<String> areas) => 'Changed: ${areas.join(' · ')}';
 
 /// What closing the task cleans up, from `close_preview`.
@@ -495,21 +403,19 @@ const String kLeadOpenTheDiff = 'Open the diff';
 const String kLeadMoreExpanded = 'More ▾';
 const String kLeadUndo = 'Undo';
 const String kLeadUntilNextCommit = '· until its next commit';
-const String kLeadEvidenceTitle = 'Evidence';
 const String kLeadAfterTheMerge = 'the merge';
 
 String leadTaskAria(String title) => 'Task: $title';
 String leadPanelStatus(String word, int n, int m) => '$word · $n of $m';
 String leadPanelDoneStatus(int n, int m, String? time) =>
     time == null ? 'Done · $n of $m' : 'Done · $n of $m · $time';
-String leadPanelApprovalLine(String goal, String question) =>
-    '$goal · $question';
+String leadPanelApprovalLine(String? goal, String question) =>
+    goal == null ? question : '$goal · $question';
 String leadProofNeedsLine(String title, String needs) => '$title · $needs';
 String leadSafeguardLine(String time, String? goal, String description) =>
     goal == null || goal.isEmpty
     ? '$time · $description'
     : '$time · $goal · $description';
-String leadExitCode(int? code) => code == null ? 'no exit code' : 'exit $code';
 
 // ---- First run -------------------------------------------------------------
 
@@ -662,15 +568,6 @@ const String kLeadNoBranches = 'No branches';
 
 const String kLeadWaitsForYou = 'The lead now waits for you';
 
-// ---- Done card -------------------------------------------------------------
-
-String leadDoneLocalMerge(String base) => 'Merged locally into $base \u00b7 not pushed';
-String leadDonePushed(String base) => 'Merged into $base \u00b7 pushed';
-const String kLeadPush = 'Push';
-const String kLeadPublishBranch = 'Publish branch';
-const String kLeadPushing = 'Pushing\u2026';
-const String kLeadPublishing = 'Publishing\u2026';
-
 // ---- Decisions -------------------------------------------------------------
 
 String leadDecisionNotedTask(String task, String text) =>
@@ -709,7 +606,6 @@ String leadTriageMoreForSent(String s) => 'More for $s · sent to its agent';
 String leadTriageNewGoalOn(String s) => 'New goal on $s';
 const String kLeadTriageNewTask = 'New task';
 String leadTriageNewTasks(int n) => 'New tasks · $n';
-String leadTriageResearch(String s) => 'Research · $s';
 const String kLeadTriageAsking = 'Asking you';
 const String kLeadNotThis = 'Not this';
 const String kLeadMakeThisATask = 'Make this a task';
@@ -724,8 +620,6 @@ const String kLeadAskNote =
     'Your answer counts as your own words. Only the work that depends on it waits.';
 String leadAnswerTo(String q) => 'Answer to: $q';
 String leadReplacedBy(String t) => 'Replaced by $t';
-const String kLeadResearchByLead = 'Research · started by the lead';
-const String kLeadResearchShort = 'Research';
 
 // ---- Backlog ---------------------------------------------------------------
 
@@ -808,13 +702,12 @@ const String kLeadBacklogFooter =
 String leadPlanHeading(String? file) =>
     file == null || file.isEmpty ? 'Backlog' : 'Backlog from $file';
 String leadPlanGoal(String q) => 'Goal: “$q”';
-const String kLeadMayRun = 'May run ';
 String leadLeftOut(int n) => 'Left out · $n';
 String leadLeftOutRow(String t, String w) => '“$t” · $w';
 String leadPlanQuestions(int n, String task) =>
     n == 1 ? 'One question · $task' : '$n questions';
 const String kLeadPlanOkNote =
-    "Your OK covers these items, goals, order and commands exactly as shown, and starts #1. If I later change a goal or need a new command, I'll ask again.";
+    "Your OK covers these items, goals and order exactly as shown, and starts #1. If I later change a goal, I'll ask again.";
 String leadPlanOkButton(String first) => 'OK, start $first';
 const String kLeadPlanChangeHint = 'To change something, reply in the chat.';
 String leadPlanConfirmedHeading(String? file, int n) =>
@@ -824,8 +717,8 @@ String leadPlanConfirmedHeading(String? file, int n) =>
 String leadPlanConfirmed(String time, int q) =>
     'You confirmed it at $time · $q ${q == 1 ? 'question' : 'questions'} answered';
 const String kLeadOpenBacklog = 'Open backlog ▸';
-String leadPlanNewBranchNote(String list, String name, String from) =>
-    'Items $list land on a new branch, $name, made from $from when you press OK. When the last one is done you can open one pull request for it.';
+String leadPlanNewBranchNote(int item, String name, String from) =>
+    'Item #$item is worked on a new branch, $name, made from $from when its agent starts.';
 
 // ---- Backlog changes card --------------------------------------------------
 
@@ -847,25 +740,11 @@ const String kLeadNotNow = 'Not now';
 const String kLeadDontAsk = "Don't ask each time?";
 const String kLeadTurnOnKeepGoing = 'Turn on keep going ▸';
 
-// ---- Landings --------------------------------------------------------------
+// ---- New branches and pull requests ---------------------------------------
 
-const String kLeadLandsOnNewPrefix = 'Lands on new branch ';
+const String kLeadLandsOnNewPrefix = 'Works on new branch ';
 const String kLeadFromSep = ' · from ';
-const String kLeadHandOffTitle = 'Ready to hand off';
-String leadHandOffSummary(int n, String b) =>
-    n == 1 ? '1 task landed on $b' : '$n tasks landed on $b';
-String leadHandOffFrom(String f) => 'From $f · not pushed';
-String leadHandOffHelper(String b, String r, String f) =>
-    'An agent sends $b to $r and opens one pull request into $f. Nothing else is pushed.';
-const String kLeadCreatePr = 'Create PR';
-String leadHandOffNoRemote(String b) =>
-    'This project has no remote to send $b to.';
-const String kLeadOpeningPr = 'Opening pull request…';
-const String kLeadPrOpened = 'Pull request opened';
 const String kLeadOpenPr = 'Open pull request';
-const String kLeadHandOffRetry =
-    "The last try didn't finish. Press Create PR to try again.";
-String leadDoneLanded(String b) => 'Landed on $b · not pushed';
 
 // ---- Lead unavailable ------------------------------------------------------
 

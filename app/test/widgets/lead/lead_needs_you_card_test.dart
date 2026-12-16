@@ -1,5 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/services/app_settings_service.dart';
 import 'package:antgrid/widgets/lead/lead_needs_you_card.dart';
@@ -50,7 +51,6 @@ Future<void> _card(
   WidgetTester tester,
   Map<String, Object?> item, {
   List<Map<String, Object?>>? sent,
-  void Function(String)? onStepIn,
   VoidCallback? onCloseLead,
   VoidCallback? onSee,
   Size size = const Size(1000, 800),
@@ -65,7 +65,6 @@ Future<void> _card(
         state: s,
         onOpenTask: (_) {},
         onSeeWhatsRunning: onSee ?? () {},
-        onStepIn: onStepIn,
         onCloseLead: onCloseLead,
       ),
     ),
@@ -91,41 +90,6 @@ Map<String, Object?> _ny(String kind, {Map<String, Object?> detail = const {}, S
       ..['workerId'] = 'w1';
 
 void main() {
-  testWidgets('stuck card', (tester) async {
-    await _card(tester, _ny('stuck', detail: {'hint': 'try X'}), onStepIn: (_) {});
-    expect(find.text('Stuck a second time'), findsOneWidget);
-    expect(find.textContaining('Blocks the toggle'), findsOneWidget);
-    expect(_buttons(tester), ['Step in', 'Stop task', 'Send hint']);
-    expect(find.text("The lead's suggested hint (edit before sending)"), findsOneWidget);
-  });
-
-  testWidgets('stuck shows no Step in without a handler', (tester) async {
-    await _card(tester, _ny('stuck', detail: {'hint': 'h'}));
-    expect(find.text('Step in'), findsNothing);
-    expect(find.text('Step in on your computer.'), findsNothing);
-  });
-
-  testWidgets('stuck Send hint sends the edited text', (tester) async {
-    final sent = <Map<String, Object?>>[];
-    await _card(tester, _ny('stuck', detail: {'hint': 'old'}), sent: sent);
-    await tester.enterText(find.byType(EditableText), 'new hint');
-    await tester.pump();
-    await tester.tap(find.text('Send hint'));
-    await tester.pump();
-    expect(sent.single['choice'], 'send_hint');
-    expect(sent.single['text'], 'new hint');
-  });
-
-  testWidgets('runaway card', (tester) async {
-    await _card(tester, _ny('runaway', detail: {'count': 40}));
-    expect(find.text('The lead was paused'), findsOneWidget);
-    expect(
-      find.text('I paused the lead: 40 messages in 2 minutes on Rate limit on relay hello. That looks like a loop.'),
-      findsOneWidget,
-    );
-    expect(_buttons(tester), ['See messages', 'Stop task', 'Let it continue']);
-  });
-
   testWidgets('worker_exited card', (tester) async {
     await _card(tester, _ny('worker_exited', detail: {'exitCode': 1, 'during': 'bun test'}));
     expect(find.text('Toggle in app settings stopped unexpectedly'), findsOneWidget);
@@ -139,13 +103,13 @@ void main() {
   });
 
   testWidgets('no_proof card', (tester) async {
-    await _card(tester, _ny('no_proof', detail: {'sha': 'a41d7e0c9b'}));
+    await _card(tester, _ny('no_proof'));
     expect(find.text('Marked done without proof'), findsOneWidget);
     expect(
-      find.text("The lead says the toggle is done, but there's no test result since its last commit (a41d7e0)."),
+      find.text("The lead says the toggle is done, but the agent's report doesn't back it up."),
       findsOneWidget,
     );
-    expect(find.text('The toggle stays open, and the merge waits for it.'), findsOneWidget);
+    expect(find.text('The toggle stays open.'), findsOneWidget);
     expect(_buttons(tester), ['Open its terminal', 'Mark done anyway', 'Ask for proof']);
   });
 
@@ -175,31 +139,6 @@ void main() {
     expect(find.text('Restart lead'), findsNothing);
   });
 
-  testWidgets('base_blocked card', (tester) async {
-    await _card(tester, _ny('base_blocked', detail: {'reason': 'BASE_DIRTY'}));
-    expect(find.text("Can't merge Rate limit on relay hello yet"), findsOneWidget);
-    expect(find.text('Your project folder has uncommitted changes. Commit or stash them, then retry.'), findsOneWidget);
-    expect(_buttons(tester), ['Retry']);
-  });
-
-  testWidgets('base_blocked final_check_failed has no Retry', (tester) async {
-    await _card(tester, _ny('base_blocked', detail: {'reason': 'final_check_failed', 'base': 'development'}));
-    expect(find.text('Retry'), findsNothing);
-    expect(find.text('Tests failed on development after the merge. The lead will fix it forward.'), findsOneWidget);
-  });
-
-  testWidgets('base_blocked partial adds the half-updated line', (tester) async {
-    await _card(tester, _ny('base_blocked', detail: {'reason': 'INTERRUPTED', 'partial': true}));
-    expect(find.text('Your project folder may be half-updated. Check it before you retry.'), findsOneWidget);
-  });
-
-  testWidgets('final_check_blocked card cuts the reason at 200', (tester) async {
-    await _card(tester, _ny('final_check_blocked', detail: {'reason': 'x' * 300}));
-    expect(find.text("Couldn't run the final check for Rate limit on relay hello"), findsOneWidget);
-    expect(find.text('${'x' * 200}…'), findsOneWidget);
-    expect(_buttons(tester), ['Retry']);
-  });
-
   testWidgets('cleanup held Retry answers retry', (tester) async {
     final sent = <Map<String, Object?>>[];
     await _card(tester, _ny('cleanup_held', detail: {'reason': 'busy'}), sent: sent);
@@ -216,7 +155,7 @@ void main() {
         leadNeedsYouJson(id: 'm', kind: 'approval', approvalId: 'a1'),
         leadNeedsYouJson(id: 'c', kind: 'cancel_confirm'),
         leadNeedsYouJson(id: 'u', kind: 'unknown'),
-        leadNeedsYouJson(id: 'r', kind: 'runaway', since: leadAt(11, 10), detail: {'count': 9}),
+        leadNeedsYouJson(id: 'r', kind: 'worker_exited', since: leadAt(11, 10), detail: {'exitCode': 1}),
         leadNeedsYouJson(id: 'b', kind: 'cleanup_held', since: leadAt(11, 30), detail: {'reason': 'busy'}),
       ],
     );
@@ -232,12 +171,12 @@ void main() {
     );
     expect(find.byType(LeadNeedsYouCard), findsNWidgets(2));
     double y(Finder f) => tester.getTopLeft(f).dy;
-    final runaway = y(find.text('The lead was paused'));
+    final exited = y(find.text('Rate limit on relay hello stopped unexpectedly'));
     final approval = y(find.text('Run a database migration?'));
     final cleanup = y(find.text("Couldn't clean up Rate limit on relay hello"));
-    expect(runaway, lessThan(approval));
+    expect(exited, lessThan(approval));
     expect(approval, lessThan(cleanup));
-    expect(find.text("It wants to run a command you haven't allowed."), findsOneWidget);
+    expect(find.text(kLeadFirstApprovalLine), findsOneWidget);
   });
 
   testWidgets('pinned stack caps at half the screen and scrolls', (tester) async {
@@ -721,13 +660,5 @@ void main() {
         expect(size.width, greaterThan(300));
       }
     });
-  });
-
-  testWidgets('the stuck card carries the new body copy', (tester) async {
-    await _card(tester, _ny('stuck', detail: {'hint': 'h'}));
-    expect(
-      find.text('The lead changed course and the task still made no progress, so it stopped and is asking you.'),
-      findsOneWidget,
-    );
   });
 }

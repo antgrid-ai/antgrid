@@ -1,9 +1,7 @@
 import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
-import 'package:antgrid/models/git_sync_state.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/providers/now_ticker.dart';
 import 'package:antgrid/widgets/lead/lead_glyph.dart';
@@ -26,8 +24,6 @@ Future<void> _pump(
   List<Map<String, Object?>>? sent,
   LeadOutcome Function(Map<String, Object?>)? reply,
   bool phone = false,
-  LeadBaseGit? baseGit,
-  VoidCallback? push,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = phone ? const Size(390, 844) : const Size(1280, 800);
@@ -40,8 +36,6 @@ Future<void> _pump(
           details: details,
           sentLog: sent,
           reply: reply,
-          baseGit: baseGit,
-          push: push,
         ),
         nowMinuteProvider.overrideWith((ref) => Stream.value(_now)),
       ],
@@ -79,15 +73,13 @@ Widget _row(
   ),
 );
 
-LeadTaskDetailModel _detail() =>
-    LeadTaskDetailModel.fromJson(Map<String, dynamic>.from(leadDetailJson()))!;
-
 /// A finished task with a merge goal and two areas.
 LeadStateModel _doneState({
-  Map<String, Object?>? integration,
-  bool unmerged = false,
-}) =>
-    leadStateFixture(
+  String? newBranch,
+  Map<String, Object?>? pr,
+  String? summary,
+  List<Map<String, Object?>>? workers,
+}) => leadStateFixture(
   tasks: [
     leadTaskJson(
       'tx',
@@ -101,23 +93,19 @@ LeadStateModel _doneState({
         leadGoalJson('g2', state: 'done', proofKind: 'merge'),
       ],
       finishedAt: leadAt(11, 2),
-      unmerged: unmerged,
-      integration:
-          integration ??
-          const {
-            'state': 'merged',
-            'mergedSha': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-            'base': 'development',
-          },
+      doneSummary: summary,
+      newBranch: newBranch,
+      pr: pr,
     ),
   ],
+  workers: workers,
 );
 
 Widget _done(
   LeadStateModel s, {
   void Function(String)? onOpen,
   Future<void> Function(String)? onClose,
-  Future<void> Function(String)? onMerge,
+  Future<void> Function(BuildContext, String)? openUrl,
 }) => SizedBox(
   width: 600,
   child: LeadDoneCard(
@@ -125,29 +113,9 @@ Widget _done(
     state: s,
     onOpenTask: onOpen ?? (_) {},
     onClose: onClose ?? (_) async {},
-    onMerge: onMerge,
+    openUrl: openUrl ?? (_, _) async {},
   ),
 );
-
-LeadBaseGit _git({
-  String branch = 'development',
-  int ahead = 0,
-  bool hasUpstream = true,
-  bool hasRemote = true,
-  GitSyncOp? syncing,
-}) => (
-  sync: GitSyncState(
-    branch: branch,
-    ahead: ahead,
-    hasUpstream: hasUpstream,
-    hasRemote: hasRemote,
-  ),
-  syncing: syncing,
-  committing: false,
-);
-
-Finder _btn(String label) =>
-    find.byWidgetPredicate((w) => w is CarbonButton && w.label == label);
 
 void main() {
   testWidgets('card puts title and n of m on one line and Now below', (
@@ -295,53 +263,73 @@ void main() {
     );
   });
 
-  testWidgets('done card header names the base and goals', (tester) async {
+  testWidgets('done card reports the summary and the branch it is on', (
+    tester,
+  ) async {
+    final s = _doneState(summary: '5 risks listed', newBranch: 'feat/rate');
+    await _pump(tester, _done(s), state: s);
+    expect(find.text('Rate limit on relay hello is done.'), findsOneWidget);
+    expect(find.text('Lead \u00b7 11:02'), findsOneWidget);
+    expect(find.text('5 risks listed'), findsOneWidget);
+    expect(find.text('The work is on feat/rate'), findsOneWidget);
+    expect(find.text('Open pull request'), findsNothing);
+  });
+
+  testWidgets('done card falls back to the worker branch', (tester) async {
+    final s = _doneState(
+      workers: [leadWorkerJson(taskId: 'tx', branch: 'lead/rate-limit')],
+    );
+    await _pump(tester, _done(s), state: s);
+    expect(find.text('The work is on lead/rate-limit'), findsOneWidget);
+  });
+
+  testWidgets('done card with no branch says nothing about one', (tester) async {
     final s = _doneState();
     await _pump(tester, _done(s), state: s);
-    expect(
-      find.text(
-        "Rate limit on relay hello is done: all 4 goals passed, it's merged "
-        'into development, and tests pass after the merge.',
-      ),
-      findsOneWidget,
-    );
-    expect(find.text('Lead · 11:02'), findsOneWidget);
+    expect(find.textContaining('The work is on'), findsNothing);
   });
 
-  testWidgets('done card final check lines come from the task detail', (
+  testWidgets('done card shows the pull request link only when one was opened', (
     tester,
   ) async {
-    final s = _doneState();
-    await _pump(tester, _done(s), state: s, details: {'tx': _detail()});
-    expect(find.text('bun test tests pass'), findsOneWidget);
-    expect(find.text('at a41d7e0'), findsOneWidget);
-    expect(
-      find.textContaining('Tests pass on development after the merge'),
-      findsOneWidget,
+    final s = _doneState(
+      newBranch: 'feat/rate',
+      pr: {'url': 'https://github.com/o/r/pull/7', 'at': leadAt(11, 3)},
     );
-  });
-
-  testWidgets('done card shows no final check while the detail loads', (
-    tester,
-  ) async {
-    final s = _doneState();
+    final opened = <String>[];
     await _pump(
       tester,
-      ProviderScope(
-        overrides: [
-          focusedLeadTaskDetailProvider.overrideWith(
-            (ref, id) => const AsyncLoading(),
-          ),
-        ],
-        child: _done(s),
-      ),
+      _done(s, openUrl: (_, url) async => opened.add(url)),
       state: s,
     );
-    expect(find.text('bun test tests pass'), findsNothing);
-    expect(find.text('at a41d7e0'), findsNothing);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.byType(CarbonLoading), findsNothing);
-    expect(find.byType(CarbonSpinner), findsNothing);
+    expect(find.text('github.com'), findsOneWidget);
+    await tester.tap(find.text('Open pull request'));
+    await tester.pump();
+    expect(opened, ['https://github.com/o/r/pull/7']);
+  });
+
+  testWidgets('a pull request address that is not https is not offered', (
+    tester,
+  ) async {
+    final s = _doneState(pr: {'url': 'javascript:alert(1)', 'at': 1});
+    await _pump(tester, _done(s), state: s);
+    expect(find.text('Open pull request'), findsNothing);
+  });
+
+  testWidgets('done card has no merge or push buttons', (tester) async {
+    final s = _doneState(newBranch: 'feat/rate');
+    await _pump(tester, _done(s), state: s);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CarbonButton &&
+            (w.label == 'Push' ||
+                w.label == 'Publish branch' ||
+                (w.label ?? '').startsWith('Merge')),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('not pushed'), findsNothing);
   });
 
   testWidgets("done card Changed line lists the task's areas", (tester) async {
@@ -378,71 +366,6 @@ void main() {
     );
   });
 
-  testWidgets('an unmerged done task offers Merge into its base', (
-    tester,
-  ) async {
-    final s = _doneState(
-      unmerged: true,
-      integration: const {'state': 'refused', 'base': 'development'},
-    );
-    final merged = <String>[];
-    await _pump(
-      tester,
-      _done(s, onMerge: (id) async => merged.add(id)),
-      state: s,
-    );
-    final button = find.byWidgetPredicate(
-      (w) => w is CarbonButton && w.label == 'Merge into development',
-    );
-    expect(button, findsOneWidget);
-    await tester.tap(button);
-    await tester.pump();
-    expect(merged, ['tx']);
-  });
-
-  testWidgets('a merged or non-merging done task has no Merge button', (
-    tester,
-  ) async {
-    final s = _doneState();
-    await _pump(tester, _done(s, onMerge: (_) async {}), state: s);
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is CarbonButton && (w.label ?? '').startsWith('Merge'),
-      ),
-      findsNothing,
-    );
-  });
-
-  testWidgets('Merge is disabled while it runs', (tester) async {
-    final s = _doneState(
-      unmerged: true,
-      integration: const {'state': 'refused', 'base': 'development'},
-    );
-    final gate = Completer<void>();
-    var calls = 0;
-    await _pump(
-      tester,
-      _done(
-        s,
-        onMerge: (_) {
-          calls++;
-          return gate.future;
-        },
-      ),
-      state: s,
-    );
-    await tester.tap(find.text('Merge into development'));
-    await tester.pump();
-    expect(find.text(kLeadMerging), findsOneWidget);
-    await tester.tap(find.text(kLeadMerging), warnIfMissed: false);
-    await tester.pump();
-    expect(calls, 1);
-    gate.complete();
-    await tester.pump();
-    await tester.pump();
-    expect(find.text('Merge into development'), findsOneWidget);
-  });
-
   testWidgets('Close task passes the task id to onClose', (tester) async {
     final s = _doneState();
     final closed = <String>[];
@@ -456,124 +379,6 @@ void main() {
     );
     await tester.pump();
     expect(closed, ['tx']);
-  });
-
-  testWidgets('merged without git state says merged locally and has no Push', (
-    tester,
-  ) async {
-    final s = _doneState();
-    await _pump(tester, _done(s), state: s);
-    expect(
-      find.text('Merged locally into development \u00b7 not pushed'),
-      findsOneWidget,
-    );
-    expect(_btn('Push'), findsNothing);
-  });
-
-  testWidgets('Push fires the callback once on the base branch', (
-    tester,
-  ) async {
-    final s = _doneState();
-    var pushed = 0;
-    await _pump(
-      tester,
-      _done(s),
-      state: s,
-      baseGit: _git(ahead: 2),
-      push: () => pushed++,
-    );
-    await tester.tap(_btn('Push'));
-    await tester.pump();
-    expect(pushed, 1);
-    expect(
-      tester.getTopLeft(_btn('Push')).dx,
-      lessThan(tester.getTopLeft(_btn('Review')).dx),
-    );
-  });
-
-  testWidgets('another checked-out branch shows the line but no button', (
-    tester,
-  ) async {
-    final s = _doneState();
-    await _pump(
-      tester,
-      _done(s),
-      state: s,
-      baseGit: _git(branch: 'feature', ahead: 2),
-      push: () {},
-    );
-    expect(
-      find.text('Merged locally into development \u00b7 not pushed'),
-      findsOneWidget,
-    );
-    expect(_btn('Push'), findsNothing);
-    expect(_btn('Publish branch'), findsNothing);
-  });
-
-  testWidgets('no upstream offers Publish branch', (tester) async {
-    final s = _doneState();
-    await _pump(
-      tester,
-      _done(s),
-      state: s,
-      baseGit: _git(hasUpstream: false),
-      push: () {},
-    );
-    expect(_btn('Publish branch'), findsOneWidget);
-  });
-
-  testWidgets('level with upstream says pushed and has no button', (
-    tester,
-  ) async {
-    final s = _doneState();
-    await _pump(tester, _done(s), state: s, baseGit: _git(), push: () {});
-    expect(find.text('Merged into development \u00b7 pushed'), findsOneWidget);
-    expect(_btn('Push'), findsNothing);
-  });
-
-  testWidgets('a push in flight disables the button and says Pushing', (
-    tester,
-  ) async {
-    final s = _doneState();
-    await _pump(
-      tester,
-      _done(s),
-      state: s,
-      baseGit: _git(ahead: 2, syncing: GitSyncOp.push),
-      push: () {},
-    );
-    final b = tester.widget<CarbonButton>(_btn('Pushing\u2026'));
-    expect(b.onPressed, isNull);
-  });
-
-  testWidgets('a refused or absent merge shows neither line', (tester) async {
-    for (final integration in <Map<String, Object?>?>[
-      {'state': 'refused', 'base': 'development'},
-      null,
-    ]) {
-      final s = integration == null
-          ? leadStateFixture(
-              tasks: [
-                leadTaskJson(
-                  'tx',
-                  state: 'done',
-                  goals: [leadGoalJson('g1', state: 'done')],
-                  finishedAt: leadAt(11, 2),
-                ),
-              ],
-            )
-          : _doneState(integration: integration);
-      await _pump(
-        tester,
-        _done(s),
-        state: s,
-        baseGit: _git(ahead: 2),
-        push: () {},
-      );
-      expect(find.textContaining('not pushed'), findsNothing);
-      expect(find.textContaining('\u00b7 pushed'), findsNothing);
-      expect(_btn('Push'), findsNothing);
-    }
   });
 
   testWidgets('a needs-you task whose only item is a question is titled by it', (
@@ -661,30 +466,6 @@ void main() {
       state: s,
     );
     expect(find.text('Needs you: Question from the lead'), findsOneWidget);
-  });
-
-  testWidgets('a research task says so in its subtitle', (tester) async {
-    final s = leadStateFixture(
-      tasks: [leadTaskJson('tr', research: true)],
-    );
-    await _pump(
-      tester,
-      _row(s, _task(s, 'tr'), LeadTaskRowKind.card),
-      state: s,
-    );
-    expect(find.text('Research · Working'), findsOneWidget);
-  });
-
-  testWidgets('a task with no research flag has no Research label', (
-    tester,
-  ) async {
-    final s = leadStateFixture();
-    await _pump(
-      tester,
-      _row(s, _task(s, 't2'), LeadTaskRowKind.card),
-      state: s,
-    );
-    expect(find.textContaining('Research'), findsNothing);
   });
 
   testWidgets('a working task with a wake shows the wake line under Now', (
@@ -789,42 +570,5 @@ void main() {
       state: s,
     );
     expect(find.text('Now: reading · 1 min ago'), findsOneWidget);
-  });
-
-  testWidgets('a merge into a landing says Landed and offers no Push', (
-    tester,
-  ) async {
-    final s = leadStateFixture(
-      tasks: [
-        leadTaskJson(
-          'tx',
-          title: 'Settings toggle',
-          state: 'done',
-          goals: [
-            leadGoalJson('g1', state: 'done'),
-            leadGoalJson('g2', state: 'done', proofKind: 'merge'),
-          ],
-          finishedAt: leadAt(11, 2),
-          landingId: 'l1',
-          integration: const {
-            'state': 'merged',
-            'mergedSha': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-            'base': 'feat/settings',
-          },
-        ),
-      ],
-      landings: [leadLandingJson('l1', landedCount: 1)],
-    );
-    await _pump(
-      tester,
-      _done(s),
-      state: s,
-      baseGit: _git(branch: 'feat/settings', ahead: 2),
-      push: () {},
-    );
-    expect(find.text('Landed on feat/settings · not pushed'), findsOneWidget);
-    expect(_btn('Push'), findsNothing);
-    expect(_btn('Publish branch'), findsNothing);
-    expect(find.textContaining('Merged locally'), findsNothing);
   });
 }

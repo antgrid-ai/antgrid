@@ -126,7 +126,6 @@ void main() {
     await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
       await a.answerNeedsYou('ny1', 'cancel_task');
       await a.answerNeedsYou('ny1', 'keep_working');
-      await a.answerNeedsYou('ny2', 'send_hint', hintText: 'try x');
     });
     expect(sent[0], {
       'kind': 'answer_needs_you',
@@ -134,19 +133,16 @@ void main() {
       'choice': 'cancel_task',
     });
     expect(sent[1]['choice'], 'keep_working');
-    expect(sent[2]['text'], 'try x');
   });
 
   testWidgets('edit_draft encodes only what changed', (tester) async {
     final sent = <Map<String, Object?>>[];
     await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
       await a.editDraft('d1', title: 'New');
-      await a.editDraft('d1', removeAllowedCommands: ['bun test']);
-      await a.answerApproval('a1', LeadApprovalDecision.approveTask);
+      await a.answerApproval('a1', LeadApprovalDecision.approveOnce);
     });
     expect(sent[0], {'kind': 'edit_draft', 'taskId': 'd1', 'title': 'New'});
-    expect(sent[1].keys.toSet(), {'kind', 'taskId', 'removeAllowedCommands'});
-    expect(sent[2]['decision'], 'approve_task');
+    expect(sent[1]['decision'], 'approve_once');
   });
 
   group('leadChatModeProvider', () {
@@ -351,7 +347,6 @@ void main() {
       await a.suggestionDismiss('t1');
       await a.setKeepGoing(true);
       await a.nextUpNotNow('c1');
-      await a.createPr('l1');
     });
     expect(sent, [
       {'kind': 'undo_decision', 'decisionId': 'd1'},
@@ -381,7 +376,6 @@ void main() {
       {'kind': 'suggestion_dismiss', 'taskId': 't1'},
       {'kind': 'set_keep_going', 'on': true},
       {'kind': 'next_up_not_now', 'changeSetId': 'c1'},
-      {'kind': 'create_pr', 'landingId': 'l1'},
     ]);
   });
 

@@ -4771,19 +4771,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           const open = workerPromptOptions.get(msg.sessionId) ?? new Map();
           open.set(msg.permissionId, info.options);
           workerPromptOptions.set(msg.sessionId, open);
-          if (lead.onWorkerPermissionRequest(msg.sessionId, info) !== "auto_allowed") return;
-          const once = info.options.find((o) => o.kind === "allow_once");
-          if (!once) return;
-          // After the request frame has been forwarded: the driver retracts the
-          // prompt the moment it is answered, and the retraction must not
-          // overtake the request it retires.
-          queueMicrotask(() => {
-            workerPromptOptions.get(msg.sessionId)?.delete(msg.permissionId);
-            opts.onAnswer?.(msg.sessionId, msg.permissionId);
-            void structured?.handleAgentMessage(createMessage("agent:permission-resolve", {
-              sessionId: msg.sessionId, permissionId: msg.permissionId, optionId: once.optionId,
-            }));
-          });
+          lead.onWorkerPermissionRequest(msg.sessionId, info);
           return;
         }
         case "agent:question": {

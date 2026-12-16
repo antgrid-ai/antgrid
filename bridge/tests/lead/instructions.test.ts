@@ -18,9 +18,9 @@ test("the built prompt lists every tool", () => {
   for (const spec of LEAD_TOOL_SPECS) expect(text).toContain(spec.name);
 });
 
-test("the prompt tells the Lead to merge a done task in place and to give goals to the agent", () => {
+test("the prompt tells the Lead to give more work on a done task to its agent as a goal and to check git with read_git", () => {
   const text = leadInstructions();
   expect(text).toContain("never create a new task or start an agent for it");
-  expect(text).toContain("give the goal to one with send_to_worker and goalIds");
-  expect(text).toContain("call integrate at once without messaging the agent");
+  expect(text).toContain("call add_goal on that task quoting the words that ask for it");
+  expect(text).toContain("read_git");
 });

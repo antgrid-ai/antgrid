@@ -69,7 +69,6 @@ test("a question from a worker raises one card, tells the Lead, and the task nee
   const { workerId, taskId } = await working(rig);
   const ny = await ask(workerId, { prompt: "x".repeat(5000) });
   expect(ny).toMatchObject({ kind: "worker_question", taskId, workerId });
-  expect(ny.goalId).toBe(rig.svc.state().workers[0]!.goalIds[0]);
   expect(ny.question!.prompt.length).toBe(1000);
   expect(rig.svc.state().needsYou.filter((n) => n.kind === "worker_question")).toHaveLength(1);
   const wire = buildLeadStateWire({

@@ -17,7 +17,7 @@ const OPTIONS: WorkerPermissionInfo["options"] = [
   { optionId: "no", label: "No", kind: "reject" },
 ];
 const req = (over: Partial<WorkerPermissionInfo> = {}): WorkerPermissionInfo => ({
-  permissionId: "p1", title: "Run a command", command: "bun test", commandExact: true, options: OPTIONS, ...over,
+  permissionId: "p1", title: "Run a command", command: "bun test", options: OPTIONS, ...over,
 });
 
 describe("worker prompt cards", () => {
@@ -34,7 +34,7 @@ describe("worker prompt cards", () => {
     const a = approvalForPrompt(task(), "g1", "w1", req({ command: "make lint" }), 5);
     expect(a).toMatchObject({
       kind: "worker_prompt", taskId: "t1", goalId: "g1", workerId: "w1", command: "make lint",
-      commandExact: true, hard: false, state: "open", createdAt: 5,
+      hard: false, state: "open", createdAt: 5,
       permission: { permissionId: "p1", allowOnceOptionId: "once", rejectOptionId: "no" },
     });
   });
@@ -45,10 +45,9 @@ describe("worker prompt cards", () => {
     expect(a.risk).toBeUndefined();
   });
 
-  test("a prompt without a command shows its title and is never exact", () => {
-    const a = approvalForPrompt(task(), undefined, "w1", req({ command: undefined, commandExact: true, title: "Edit src/a.ts" }), 5);
+  test("a prompt without a command shows its title", () => {
+    const a = approvalForPrompt(task(), undefined, "w1", req({ command: undefined, title: "Edit src/a.ts" }), 5);
     expect(a.command).toBe("Edit src/a.ts");
-    expect(a.commandExact).toBe(false);
     expect(a.goalId).toBeUndefined();
   });
 

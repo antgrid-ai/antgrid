@@ -140,14 +140,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         style: t.typography.helper.copyWith(color: c.textHelper),
       );
     }
-    final base = draft.base;
-    final landingId = base?.landingId;
-    // A landing the bridge has not created yet is still a proposal: the
-    // branch is new and is cut from the base's `from`.
-    final proposed =
-        !widget.task.reportOnly &&
-        landingId != null &&
-        ref.watch(focusedLeadStateProvider)?.landingById(landingId) == null;
+    final newBranch = widget.task.reportOnly ? null : draft.newBranch;
     final mono = t.typography.code.copyWith(color: c.textPrimary);
     return Text.rich(
       TextSpan(
@@ -156,14 +149,14 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           TextSpan(
             text: widget.task.reportOnly
                 ? kLeadWorksFromPrefix
-                : proposed
+                : newBranch != null
                 ? kLeadLandsOnNewPrefix
                 : kLeadLandsOnPrefix,
           ),
-          TextSpan(text: branch, style: mono),
-          if (proposed && base?.from != null) ...[
+          TextSpan(text: newBranch ?? branch, style: mono),
+          if (newBranch != null) ...[
             const TextSpan(text: kLeadFromSep),
-            TextSpan(text: base!.from, style: mono),
+            TextSpan(text: branch, style: mono),
           ],
         ],
       ),
@@ -445,39 +438,6 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         ],
         const SizedBox(height: CarbonSpacing.spacing04),
         _baseRow(context, draft),
-        if (draft.allowedCommands.isNotEmpty) ...[
-          const SizedBox(height: CarbonSpacing.spacing04),
-          Text(
-            kLeadAllowedCommandsHeading,
-            style: t.typography.label.copyWith(color: c.textSecondary),
-          ),
-          const SizedBox(height: CarbonSpacing.spacing02),
-          for (final a in draft.allowedCommands)
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    a.command,
-                    style: t.typography.code.copyWith(color: c.textPrimary),
-                  ),
-                ),
-                CarbonButton.iconOnly(
-                  icon: const CarbonIcon(CarbonIcons.close),
-                  semanticLabel: kLeadRemove,
-                  onPressed: _busy
-                      ? null
-                      : () => unawaited(
-                          _run(
-                            (x) => x.editDraft(
-                              widget.task.id,
-                              removeAllowedCommands: [a.command],
-                            ),
-                          ),
-                        ),
-                ),
-              ],
-            ),
-        ],
         const SizedBox(height: CarbonSpacing.spacing04),
         Text(
           kLeadConfirmReplyHint,

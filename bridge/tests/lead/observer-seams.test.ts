@@ -29,17 +29,6 @@ describe("lead observers in the core", () => {
     expect(chat.resolved).toEqual([]);
   });
 
-  test("an auto-allowed prompt is resolved with allow_once", async () => {
-    rig = await bootCore({ env: ON, rows: [{ id: "w1", leadTaskId: "t1" }] });
-    const chat = await rig.startChat("w1");
-    spyOn(rig.core.lead!, "onWorkerPermissionRequest").mockReturnValue("auto_allowed");
-    chat.send(permissionFrame("w1"));
-    await rig.waitFor(() => chat.resolved.length > 0, "the auto answer");
-    expect(chat.resolved).toEqual([["p1", "once"]]);
-    const types = rig.sent.map((m) => m.type);
-    expect(types.indexOf("agent:permission-request")).toBeGreaterThanOrEqual(0);
-  });
-
   test("an ordinary session never reaches the lead observers", async () => {
     rig = await bootCore({ env: ON, rows: [{ id: "p1" }] });
     const chat = await rig.startChat("p1");

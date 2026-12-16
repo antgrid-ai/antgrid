@@ -178,15 +178,13 @@ export interface DriverLeadProfile {
   onReadOnlyViolation: (detail: string) => void;
 }
 
-/** ask: the bridge holds every command the user has not allowed. auto: the vendor's own checker decides most commands. full: commands run without asking. Publishing always reaches the bridge. */
+/** auto: the vendor's own checker decides most commands. default: the vendor's own default, which asks the user before edits and commands. full: commands run without asking. The bridge judges none of them. */
 export type WorkerPermissionMode = "auto" | "default" | "full";
 
 /** Launch facts of a lead-made worker. Each driver renders only what its vendor needs. */
 export interface DriverWorkerProfile {
   /** How freely the worker runs commands. Absent means "default", the strictest, so a profile that omits it fails safe. */
   mode?: WorkerPermissionMode;
-  allowedCommands: string[];
-  routineGitBase: string;
   checkoutPath: string;
   gitRoots: { common: string; worktreeId: string; branchFamily: string };
 }

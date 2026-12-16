@@ -185,8 +185,7 @@ test("a decision made before its task exists is adopted by the task made from th
   expect(r).toMatchObject({ ok: true, result: { unused: true, taskId: null } });
   const made = await rig.call(id, "create_task", {
     title: "Fix bug 7", short: "Bug 7", areas: ["a"], userMessageIds: [msg],
-    goals: [{ title: "Fix it", quote: "fix bug number 7", userMessageId: msg, proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: "fix bug number 7", userMessageId: msg, proof: { kind: "report" }, expects: "the commit" }],
   });
   const taskId = String((made as unknown as { result: { taskId: string } }).result.taskId);
   expect(decisions()[0]!.taskId).toBe(taskId);
@@ -206,8 +205,7 @@ test("a task takes a waiting decision it names, and a message moved to another t
   const named = await say("please fix bug number 2");
   const made = await rig.call(id, "create_task", {
     title: "Fix bug 2", short: "Bug 2", areas: ["area-2"], userMessageIds: [named], decisionIds: [did],
-    goals: [{ title: "Fix it", quote: "fix bug number 2", userMessageId: named, proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: "fix bug number 2", userMessageId: named, proof: { kind: "report" }, expects: "the commit" }],
   });
   const second = String((made as unknown as { result: { taskId: string } }).result.taskId);
   expect(decisions()[0]!.taskId).toBe(second);

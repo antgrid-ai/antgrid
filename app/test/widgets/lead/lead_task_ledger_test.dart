@@ -63,12 +63,12 @@ void main() {
   testWidgets('proof shows the needs line per kind', (tester) async {
     await _pump(tester);
     expect(
-      find.text('Toggle in app settings · needs bun test to pass at its latest commit'),
+      find.text("Toggle in app settings · needs the agent's report to say the tests pass"),
       findsOneWidget,
     );
     expect(
       find.text(
-        'Merge into development · needs a merge commit on development and a passing final check',
+        "Merge into development · needs the agent's report to confirm the merge into development",
       ),
       findsOneWidget,
     );
@@ -78,7 +78,6 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text(r'$ bun test'), findsOneWidget);
   });
 
   testWidgets('routine safeguards fold', (tester) async {
@@ -111,6 +110,46 @@ void main() {
     await _pump(tester, base: 'main');
     expect(
       find.text('Merge into development · ${leadNeedsMerge('main')}'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a merge goal that names its branch wins over the base', (
+    tester,
+  ) async {
+    final state = leadStateFixture();
+    final detail = LeadTaskDetailModel.fromJson({
+      ...Map<String, dynamic>.from(leadDetailJson()),
+      'goals': [
+        {
+          ...Map<String, dynamic>.from(
+            (leadDetailJson()['goals']! as List)[2] as Map,
+          ),
+          'proof': {'kind': 'merge', 'into': 'release'},
+        },
+      ],
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: leadTestOverrides(state: state, details: {'t1': detail}),
+        child: MaterialApp(
+          theme: buildAbTheme(),
+          home: Scaffold(
+            body: AbCarbonScope(
+              density: CarbonDensity.compact,
+              child: SingleChildScrollView(
+                child: LeadTaskLedger(task: state.taskById('t1')!),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('More ▸ Proof · Safeguards'));
+    await tester.pump();
+    expect(
+      find.text('Merge into development · ${leadNeedsMerge('release')}'),
       findsOneWidget,
     );
   });

@@ -99,7 +99,7 @@ describe("summary and item view", () => {
 });
 
 describe("keep going and cards", () => {
-  const card = (taskId: string | null, over: Row = {}): Row => ({ id: `n-${taskId}`, taskId, kind: "stuck", since: 1, ...over });
+  const card = (taskId: string | null, over: Row = {}): Row => ({ id: `n-${taskId}`, taskId, kind: "worker_failed", since: 1, ...over });
   const withCards = (tasks: Row[], needsYou: Row[], approvals: Row[] = []): LeadStoreState =>
     ({ tasks, needsYou, approvals, backlog: { keepGoing: true } }) as unknown as LeadStoreState;
   const candidates = (s: LeadStoreState) => keepGoingCandidates(s).map((t) => t.id);

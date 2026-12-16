@@ -441,7 +441,7 @@ describe("codex worker and ordinary sessions", () => {
       chatAugment: () => ({ args: [], env: {} }), send: () => {},
       onAgentSession: () => {}, emitUpdateCheck: () => {},
       worker: {
-        allowedCommands: [], routineGitBase: "main", checkoutPath: "/checkout",
+        checkoutPath: "/checkout",
         gitRoots: { common: join("/", "r", ".git"), worktreeId: "w1", branchFamily: "lead/probe-task" },
       },
     };

@@ -47,12 +47,6 @@ export function needsYouQuestion(
       text = q ? q : "An agent wants to run a command.";
       break;
     }
-    case "stuck":
-      text = "Stuck a second time";
-      break;
-    case "runaway":
-      text = "The lead was paused";
-      break;
     case "worker_exited": {
       const goal = item.goalId ? task?.goals.find((g) => g.id === item.goalId)?.title : undefined;
       text = `${goal ?? task?.title ?? "An agent"} stopped unexpectedly`;
@@ -63,12 +57,6 @@ export function needsYouQuestion(
       break;
     case "lead_stopped":
       text = "The lead stopped";
-      break;
-    case "base_blocked":
-      text = `Can't merge ${taskName} yet`;
-      break;
-    case "final_check_blocked":
-      text = `Couldn't run the final check for ${taskName}`;
       break;
     case "cleanup_held":
       text = `Couldn't clean up ${taskName}`;

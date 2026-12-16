@@ -43,20 +43,19 @@ function leadScript(sinkDir: string): Record<string, unknown> {
               title: "Hello note",
               quote: "Write the hello note into the project",
               userMessageId: "${mid}",
-              proof: { kind: "report" },
+              expects: "The report says it is done.", proof: { kind: "report" },
             }],
-            allowedCommands: [],
           },
         }],
         reply: "Proposed a task.",
       },
       {
-        on: "started\\. Its goals",
+        on: "Task \"[^\"]*\" started",
         calls: [
           { tool: "get_state", args: {}, save: { taskId: "tasks.0.id", goalId: "tasks.0.goals.0.id" } },
           {
             tool: "start_worker",
-            args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "claude-code", name: "hello-worker", instruction: "write the hello note" },
+            args: { taskId: "${taskId}", tool: "claude-code", name: "hello-worker", instruction: "write the hello note" },
           },
         ],
         reply: "Started an agent.",
@@ -118,7 +117,7 @@ describe("gate: lead state block", () => {
     expect(report).toBeDefined();
     const block = report.slice(report.indexOf("----- BEGIN STATE"));
     expect(block).toContain(`(task ${taskId})`);
-    expect(block).toContain("lands on development");
+    expect(block).toContain("base development");
 
     const user = prompts.filter((p) => p.startsWith("[Antgrid · message"));
     expect(user.length).toBeGreaterThan(0);

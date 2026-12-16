@@ -70,7 +70,7 @@ describe("wake_me", () => {
 
   test("a cancelled task is finished, and a held task may still set one", async () => {
     const { id, taskId } = await workingRig();
-    await ctxOf(rig).mutate((d) => { d.tasks[0].hold = { kind: "stuck", since: clock }; });
+    await ctxOf(rig).mutate((d) => { d.tasks[0].hold = { kind: "lead_stopped", since: clock }; });
     const held = await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "after the hold" });
     expect(held.ok).toBe(true);
     expect(task(rig).wake).toBeDefined();

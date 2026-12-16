@@ -55,9 +55,6 @@ class LeadApprovalCard extends ConsumerWidget {
   /// Inside the task panel the task is already known, so the header drops it.
   final bool inPanel;
 
-  // CarbonMenuButton draws its own chevron, so the label stays bare.
-  static const String _approveLabel = 'Approve';
-
   Future<void> _answer(
     BuildContext context,
     WidgetRef ref,
@@ -95,7 +92,7 @@ class LeadApprovalCard extends ConsumerWidget {
     final question = approval.question ?? kLeadApprovalDefaultQuestion;
 
     final header = inPanel
-        ? '${goalTitle ?? kLeadMerge} · $since'
+        ? (goalTitle == null ? since : '$goalTitle · $since')
         : goalTitle == null
         ? '$kLeadStateNeedsYou · ${task.title}'
         : leadApprovalHeader(task.title, goalTitle);
@@ -120,40 +117,14 @@ class LeadApprovalCard extends ConsumerWidget {
         _answer(context, ref, LeadApprovalDecision.deny),
       ),
     );
-    final Widget approve;
-    if (approval.offersApproveForTask) {
-      final menu = CarbonMenuButton(
-        label: _approveLabel,
-        kind: CarbonButtonKind.primary,
-        semanticLabel: phone ? kLeadApprovePhoneAria : kLeadApproveOptionsAria,
-        entries: [
-          CarbonMenuItem(
-            label: kLeadApproveOnce,
-            onPressed: () => unawaited(
-              _answer(context, ref, LeadApprovalDecision.approveOnce),
-            ),
-          ),
-          CarbonMenuItem(
-            label: kLeadApproveForTask,
-            onPressed: () => unawaited(
-              _answer(context, ref, LeadApprovalDecision.approveTask),
-            ),
-          ),
-        ],
-      );
-      approve = phone
-          ? menu
-          : CarbonTooltip(message: kLeadApproveTitle, child: menu);
-    } else {
-      approve = CarbonButton(
-        label: kLeadApproveOnce,
-        kind: CarbonButtonKind.primary,
-        expand: phone,
-        onPressed: () => unawaited(
-          _answer(context, ref, LeadApprovalDecision.approveOnce),
-        ),
-      );
-    }
+    final approve = CarbonButton(
+      label: kLeadApproveOnce,
+      kind: CarbonButtonKind.primary,
+      expand: phone,
+      onPressed: () => unawaited(
+        _answer(context, ref, LeadApprovalDecision.approveOnce),
+      ),
+    );
 
     return Semantics(
       container: true,

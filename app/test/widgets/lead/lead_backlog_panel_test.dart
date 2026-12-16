@@ -261,7 +261,6 @@ void main() {
   testWidgets('review shows what changes in full and OK or keep sends it', (
     tester,
   ) async {
-    final long = 'zip -r logs.zip ${'logs/' * 40}';
     final sent = await _pump(
       tester,
       details: {
@@ -280,7 +279,6 @@ void main() {
                   'proof': {'kind': 'report'},
                 },
               ],
-              'commands': [long],
             },
           },
         ),
@@ -294,11 +292,6 @@ void main() {
     expect(find.text('“logs are huge”'), findsOneWidget);
     expect(find.text('Needs your OK · adds a command'), findsOneWidget);
     expect(find.text('Goal: “Zip the logs”'), findsOneWidget);
-    expect(find.textContaining(long, findRichText: true), findsOneWidget);
-    final command = tester.getSize(
-      find.textContaining(long, findRichText: true),
-    );
-    expect(command.height, greaterThan(40), reason: 'wrapped, not cut');
 
     await _tap(tester, find.text('Keep as it was'));
     expect(sent.last, {'kind': LeadActionKind.backlogKeep, 'taskId': 'b2'});
@@ -308,7 +301,7 @@ void main() {
     expect(sent.last, {'kind': LeadActionKind.backlogOk, 'taskId': 'b2'});
   });
 
-  testWidgets('a proposal that changes only commands leaves the goals alone', (
+  testWidgets('a proposal that changes only the title leaves the goals alone', (
     tester,
   ) async {
     await _pump(
@@ -321,7 +314,6 @@ void main() {
             'needsOk': {'at': 1, 'reason': 'adds a command', 'changeId': 'c1'},
             'pending': {
               'title': 'Export logs as a zip',
-              'commands': ['zip -r logs.zip logs'],
             },
           },
         ),
@@ -339,53 +331,6 @@ void main() {
     expect(
       tester.widget<Text>(find.text('Export logs').last).style?.decoration,
       TextDecoration.lineThrough,
-    );
-    final old = tester.widget<RichText>(
-      find.textContaining('bun test', findRichText: true),
-    );
-    TextSpan? oldCommand;
-    old.text.visitChildren((span) {
-      if (span is TextSpan && span.text == 'bun test') oldCommand = span;
-      return true;
-    });
-    expect(oldCommand?.style?.decoration, TextDecoration.lineThrough);
-    expect(
-      find.textContaining('zip -r logs.zip logs', findRichText: true),
-      findsOneWidget,
-    );
-  });
-
-  testWidgets('a proposal that clears every command strikes them all', (
-    tester,
-  ) async {
-    await _pump(
-      tester,
-      details: {
-        'b2': _detail(
-          'b2',
-          backlog: {
-            'source': 'agent',
-            'needsOk': {'at': 1, 'reason': 'drops a command', 'changeId': 'c1'},
-            'pending': {'commands': <String>[]},
-          },
-        ),
-      },
-    );
-
-    await _tap(tester, find.text('Review').at(0));
-
-    final old = tester.widget<RichText>(
-      find.textContaining('bun test', findRichText: true),
-    );
-    TextSpan? oldCommand;
-    old.text.visitChildren((span) {
-      if (span is TextSpan && span.text == 'bun test') oldCommand = span;
-      return true;
-    });
-    expect(oldCommand?.style?.decoration, TextDecoration.lineThrough);
-    expect(
-      tester.widget<Text>(find.text('Goal: “Add the toggle”')).style?.decoration,
-      TextDecoration.none,
     );
   });
 

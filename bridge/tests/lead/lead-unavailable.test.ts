@@ -74,8 +74,7 @@ describe("an unavailable Lead", () => {
     rig.svc.deliveryEdges([id], [id]);
     const made = await rig.call(id, "create_task", {
       title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [wrote],
-      goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: wrote, proof: { kind: "report" } }],
-      allowedCommands: [],
+      goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: wrote, proof: { kind: "report" }, expects: "the commit" }],
     });
     expect(made.ok).toBe(true);
     endTurn(rig, id, serverError);

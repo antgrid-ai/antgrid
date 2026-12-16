@@ -7,7 +7,7 @@ import '../lead/lead_fixtures.dart';
 
 Map<String, dynamic> _goal(
   String id, {
-  String proofKind = 'commands',
+  String proofKind = 'report',
   String state = 'open',
 }) => {
   'id': id,
@@ -15,7 +15,6 @@ Map<String, dynamic> _goal(
   'ref': 'g$id',
   'state': state,
   'proofKind': proofKind,
-  'fresh': false,
 };
 
 Map<String, dynamic> _task(
@@ -77,12 +76,9 @@ Map<String, dynamic> _fullGoal(String id) => {
   'addedAt': 10,
   'addedAfterStart': false,
   'dependsOn': <String>[],
-  'proof': {
-    'kind': 'commands',
-    'commands': ['bun test'],
-  },
+  'expects': 'the tests pass',
+  'proof': {'kind': 'report'},
   'state': 'open',
-  'evidence': <Map<String, dynamic>>[],
 };
 
 Map<String, dynamic> _draft() => {
@@ -100,10 +96,6 @@ Map<String, dynamic> _draft() => {
     _fullGoal('2'),
     {..._fullGoal('3'), 'state': 'dropped'},
   ],
-  'allowedCommands': [
-    {'command': 'bun test', 'sourceMessageId': 'm9', 'at': 901},
-  ],
-  'approvedCommands': <Map<String, dynamic>>[],
   'safeguards': <Map<String, dynamic>>[],
   'firstWords': 'draft words',
   'needsYouIds': <String>[],
@@ -149,7 +141,7 @@ void main() {
     );
   });
 
-  test('a draft base and a started task integration base give baseBranch', () {
+  test('a draft base gives baseBranch and a started task has none', () {
     final withBase = LeadTaskModel.fromJson({
       ...leadDraftDetail('d'),
       'short': 'D',
@@ -159,13 +151,6 @@ void main() {
     expect(withBase.draft!.base!.quote, 'into main');
     expect(withBase.baseBranch, 'main');
     expect(withBase.draft!.baseBranch, 'main');
-
-    final started = LeadTaskModel.fromJson(
-      _task('1', extra: {
-        'integration': {'state': 'merged', 'base': 'release'},
-      }),
-    )!;
-    expect(started.baseBranch, 'release');
 
     expect(LeadTaskModel.fromJson(_task('2'))!.baseBranch, isNull);
     expect(
@@ -212,9 +197,8 @@ void main() {
           {
             'id': 'a1',
             'taskId': '1',
-            'kind': 'lead_request',
+            'kind': 'worker_prompt',
             'command': 'bun run --filter antgrid-relay migrate',
-            'commandExact': true,
             'createdAt': 10,
             'state': 'open',
           },
@@ -223,7 +207,6 @@ void main() {
           {
             'sessionId': 'w1',
             'taskId': '1',
-            'goalIds': ['1'],
             'tool': 'claude',
             'branch': 'feat/x',
             'checkoutKind': 'managed-worktree',
@@ -238,7 +221,7 @@ void main() {
     expect(state.tasks.length, 5);
     expect(state.tasks[0].state, LeadTaskState.needsYou);
     expect(state.tasks[0].goals.where((g) => g.isMerge).length, 1);
-    expect(state.approvals.single.offersApproveForTask, isTrue);
+    expect(state.approvals.single.kind, LeadApprovalKind.workerPrompt);
     expect(state.lead!.status, LeadRunStatus.running);
     expect(state.quiet, isFalse);
     expect(state.workerBySession('w1')!.wantRunning, isTrue);
@@ -253,8 +236,8 @@ void main() {
     expect(t.state, LeadTaskState.draft);
     expect(t.draft, isNotNull);
     expect(t.draft!.goals.first.quote, 'make it so');
-    expect(t.draft!.goals.first.proofCommands, ['bun test']);
-    expect(t.draft!.allowedCommands.single.command, 'bun test');
+    expect(t.draft!.goals.first.expects, 'the tests pass');
+    expect(t.draft!.goals.first.proofKind, LeadProofKind.report);
     expect(t.m, 2);
     expect(t.n, 0);
     expect(t.asked, 900);
@@ -305,28 +288,10 @@ void main() {
     expect(LeadResultMessage.fromJson({'requestId': 'r', 'ok': 'y'}), isNull);
   });
 
-  test('the get_task detail parses evidence and safeguards', () {
-    final sha = 'a' * 40;
+  test('the get_task detail parses safeguards', () {
     final detail = LeadTaskDetailModel.fromJson({
       ..._draft(),
       'state': 'working',
-      'finalCheck': [
-        {'evidenceId': 'e1'},
-      ],
-      'evidence': [
-        {
-          'id': 'e1',
-          'taskId': 'd1',
-          'kind': 'final_check',
-          'sha': sha,
-          'cleanTree': true,
-          'command': 'bun test',
-          'exitCode': 0,
-          'shell': 'bash',
-          'startedAt': 1,
-          'finishedAt': 2,
-        },
-      ],
       'safeguards': [
         {
           'id': 's1',
@@ -346,9 +311,6 @@ void main() {
         },
       ],
     })!;
-    expect(detail.finalCheckEvidence.single.exitCode, 0);
-    expect(detail.finalCheckEvidence.single.outputTail, isNull);
-    expect(detail.finalCheckEvidence.single.sha7, 'aaaaaaa');
     expect(detail.safeguards.length, 2);
   });
 
@@ -419,12 +381,6 @@ void main() {
       'a',
       'b',
     ]);
-    final integrated = LeadNotice.fromJson({
-      'kind': 'integrated',
-      'taskId': 't',
-      'sha': 'abc',
-    });
-    expect(integrated, isA<LeadIntegratedNotice>());
     expect(LeadNotice.fromJson({'kind': 'undoable'}), isNull);
     expect(LeadNotice.fromJson({'kind': 'x'}), isNull);
     expect(
@@ -441,7 +397,6 @@ void main() {
     final s = LeadStateModel.fromJson(_frame())!;
     expect(s.decisions, isEmpty);
     expect(s.leadAnswers, isEmpty);
-    expect(s.landings, isEmpty);
     expect(s.backlog.items, isEmpty);
     expect(s.backlog.keepGoing, isFalse);
     expect(s.backlog.waitingPlan, isNull);
@@ -569,11 +524,6 @@ void main() {
     expect(m.triage!.forwardedAt, isNull);
     expect(m.alsoTaskIds, ['t2']);
     expect(m.answerTo!.question, 'On by default?');
-    expect(
-      LeadUserMessageModel.fromJson(leadUserMessageJson('m2', via: 'create_pr'))!
-          .viaKind,
-      LeadMessageVia.createPr,
-    );
     final plain = LeadUserMessageModel.fromJson(leadUserMessageJson('m3'))!;
     expect(plain.triage, isNull);
     expect(plain.alsoTaskIds, isEmpty);
@@ -749,7 +699,6 @@ void main() {
     final t = LeadTaskModel.fromJson({
       ...leadDraftJson(),
       'afterTaskIds': ['t2', 't3'],
-      'research': true,
       'wake': leadWakeJson(dueAt: 99, note: 'look again'),
       'backlog': {
         'source': 'agent',
@@ -765,19 +714,16 @@ void main() {
         'dropped': {'at': 5, 'by': 'user', 'reason': 'later'},
         'startedBy': {'kind': 'keep_going', 'at': 6},
       },
-      'base': {
-        'branch': 'feat/a',
-        'by': 'lead',
-        'at': 1,
-        'landingId': 'ln1',
-        'from': 'development',
-      },
+      'base': {'branch': 'development', 'by': 'lead', 'at': 1},
+      'newBranch': {'name': 'feat/a', 'at': 1},
+      'pr': {'url': 'https://example.com/pr/1', 'at': 7, 'goalId': 'g1'},
     })!;
     expect(t.afterTaskIds, ['t2', 't3']);
-    expect(t.research, isTrue);
     expect(t.wake!.dueAt, 99);
     expect(t.wake!.note, 'look again');
-    expect(t.landingId, 'ln1');
+    expect(t.newBranch, 'feat/a');
+    expect(t.pr!.url, 'https://example.com/pr/1');
+    expect(t.pr!.at, 7);
     final meta = t.draft!.backlog!;
     expect(meta.source, LeadBacklogSource.agent);
     expect(meta.foundInTaskId, 't2');
@@ -789,19 +735,18 @@ void main() {
     expect(meta.dropped!.reason, 'later');
     expect(meta.startedBy!.kind, 'keep_going');
     expect(meta.changes, isEmpty);
-    expect(t.draft!.base!.landingId, 'ln1');
-    expect(t.draft!.base!.from, 'development');
+    expect(t.draft!.base!.branch, 'development');
   });
 
-  test('a started task reads its dependencies, held question and landing', () {
+  test('a started task reads its dependencies, held question, branch and pull request', () {
     final t = LeadTaskModel.fromJson(
       leadTaskJson(
         't4',
         state: 'queued',
         afterTaskIds: ['t2', 't3'],
         questionWithLead: {'id': 'ny1', 'since': 12},
-        research: true,
-        landingId: 'ln1',
+        newBranch: 'feat/n',
+        pr: {'url': 'https://example.com/pr/2', 'at': 9},
         wake: leadWakeJson(dueAt: 5, note: 'n'),
       ),
     )!;
@@ -822,13 +767,15 @@ void main() {
     )!;
     expect(held.questionWithLead!.workerId, 'w2');
     expect(held.questionWithLead!.goalId, 'g4');
-    expect(t.research, isTrue);
-    expect(t.landingId, 'ln1');
+    expect(t.newBranch, 'feat/n');
+    expect(t.pr!.url, 'https://example.com/pr/2');
+    expect(t.pr!.at, 9);
     expect(t.wake!.dueAt, 5);
     final bare = LeadTaskModel.fromJson(leadTaskJson('t5'))!;
     expect(bare.afterTaskIds, isEmpty);
     expect(bare.questionWithLead, isNull);
-    expect(bare.research, isFalse);
+    expect(bare.newBranch, isNull);
+    expect(bare.pr, isNull);
     expect(bare.wake, isNull);
     expect(
       LeadTaskModel.fromJson(
@@ -850,42 +797,7 @@ void main() {
     expect(g.assumed, 'meant the toggle');
   });
 
-  test('landings parse with their publish state', () {
-    final s = leadStateFixture(
-      tasks: [leadTaskJson('t1')],
-      landings: [
-        leadLandingJson('ln1', taskIds: ['t1'], landedCount: 2),
-        leadLandingJson(
-          'ln2',
-          state: 'published',
-          remote: null,
-          publish: {
-            'taskId': 't1',
-            'requestedAt': 4,
-            'failedAt': 5,
-            'prUrl': 'https://example.com/pr/1',
-          },
-        ),
-        leadLandingJson('ln3', state: 'weird'),
-      ],
-    );
-    expect(s.landings.length, 3);
-    final first = s.landingById('ln1')!;
-    expect(first.state, LeadLandingState.open);
-    expect(first.remote, 'origin');
-    expect(first.taskIds, ['t1']);
-    expect(first.landedCount, 2);
-    expect(first.publish, isNull);
-    final second = s.landingById('ln2')!;
-    expect(second.state, LeadLandingState.published);
-    expect(second.remote, isNull);
-    expect(second.publish!.prUrl, 'https://example.com/pr/1');
-    expect(second.publish!.failedAt, 5);
-    expect(s.landingById('ln3')!.state, LeadLandingState.unknown);
-    expect(LeadLandingModel.fromJson({'id': 'x'}), isNull);
-  });
-
-  test('a plan parses its items, goals, landing and left-out notes', () {
+  test('a plan parses its items, goals, branches and left-out notes', () {
     final p = LeadPlanModel.fromJson(leadPlanJson())!;
     expect(p.status, LeadPlanStatus.waiting);
     expect(p.source!.isFile, isFalse);
@@ -893,9 +805,8 @@ void main() {
     expect(p.intro, 'Two steps, in this order.');
     expect(p.items.length, 2);
     final first = p.items.first;
-    expect(first.goals.single.proofKind, LeadProofKind.commands);
-    expect(first.goals.single.proofCommands, ['bun test']);
-    expect(first.commands, ['bun test']);
+    expect(first.goals.single.proofKind, LeadProofKind.report);
+    expect(first.goals.single.expects, 'the tests pass');
     expect(first.landsOn!.branch, 'development');
     expect(first.landsOn!.isNewBranch, isFalse);
     expect(first.decisionIds, ['d1']);
@@ -935,6 +846,7 @@ void main() {
         extra: {
           'needsYou': [
             item('cleanup_held'),
+            item('lead_stopped'),
             item('final_check_blocked'),
             item('some_future_kind'),
           ],
@@ -942,8 +854,9 @@ void main() {
       ),
     )!;
     expect(s.needsYou[0].kind, LeadNeedsYouKind.cleanupHeld);
-    expect(s.needsYou[1].kind, LeadNeedsYouKind.finalCheckBlocked);
+    expect(s.needsYou[1].kind, LeadNeedsYouKind.leadStopped);
     expect(s.needsYou[2].kind, LeadNeedsYouKind.unknown);
+    expect(s.needsYou[3].kind, LeadNeedsYouKind.unknown);
     expect(s.needsYou[0].taskId, isNull);
     expect(s.needsYou[0].detail, {'a': 'x', 'b': 2, 'c': true});
   });
@@ -951,10 +864,9 @@ void main() {
   test('a backlog proposal tells unchanged from cleared', () {
     final unchanged = LeadBacklogPending.fromJson({'title': 'New title'})!;
     expect(unchanged.goals, isNull);
-    expect(unchanged.commands, isNull);
-    final cleared = LeadBacklogPending.fromJson({'commands': <String>[]})!;
-    expect(cleared.commands, isEmpty);
-    expect(cleared.goals, isNull);
+    final cleared = LeadBacklogPending.fromJson({'goals': <Object>[]})!;
+    expect(cleared.goals, isEmpty);
+    expect(cleared.title, isNull);
   });
 
   test('workerMode parses ask, auto and full; absent or unknown is null', () {
@@ -980,12 +892,29 @@ void main() {
     expect(run('yolo')!.sessionId, 's-lead');
   });
 
-  test('a task reads unmerged only when the bridge says so', () {
-    expect(LeadTaskModel.fromJson(_task('1'))!.unmerged, isFalse);
-    expect(
-      LeadTaskModel.fromJson(_task('1', extra: {'unmerged': true}))!.unmerged,
-      isTrue,
-    );
+  test('a goal reads what the report must say and where a merge goes', () {
+    final report = LeadGoalModel.fromJson(
+      leadGoalJson('g1', expects: 'the tests pass'),
+    )!;
+    expect(report.expects, 'the tests pass');
+    expect(report.into, isNull);
+    final merge = LeadGoalModel.fromJson({
+      ...leadFullGoal('g2'),
+      'proof': {'kind': 'merge', 'into': 'development'},
+    })!;
+    expect(merge.isMerge, isTrue);
+    expect(merge.into, 'development');
+  });
+
+  test('the new branch of a draft reads from its name', () {
+    final t = LeadTaskModel.fromJson({
+      ...leadDraftDetail('d'),
+      'short': 'D',
+      'newBranch': {'name': 'feat/d', 'at': 3},
+    })!;
+    expect(t.newBranch, 'feat/d');
+    expect(t.draft!.newBranch, 'feat/d');
+    expect(t.pr, isNull);
   });
 }
 

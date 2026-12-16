@@ -4,18 +4,17 @@
 
 import type { z } from "zod";
 import { listLeadFiles, readLeadFile, searchLead } from "./read-tools";
+import { readGit } from "./read-git";
 import { LEAD_TOOL_SPECS, LeadRefusal, type LeadToolName } from "./contracts";
 import type { LeadCtx } from "./service";
-import { describeApproval, requestApproval, suggestHint } from "./commands/approvals";
-import { readAgentHistory, readProofOutput } from "./commands/agent-reads";
+import { describeApproval } from "./commands/approvals";
+import { readAgentHistory } from "./commands/agent-reads";
 import { askUser, withdrawLeadQuestion } from "./commands/ask-user";
 import { proposeBacklog, startItems, updateBacklog } from "./commands/backlog";
 import { dropDecisionTool, recordDecision } from "./commands/decisions";
-import { integrate, runProof } from "./commands/proof";
 import { answerAgentQuestionTool, forwardAgentQuestionTool } from "./commands/questions";
 import {
   addGoalTool,
-  changeCourse,
   changeTask,
   createTask,
   getState,
@@ -48,12 +47,12 @@ const HANDLERS: Handlers = {
   list_files: async (ctx, i) => ({ ...(await listLeadFiles(roots(ctx), i)) }),
   search: async (ctx, i) => ({ ...(await searchLead(roots(ctx), i)) }),
   read_agent_history: (ctx, i) => readAgentHistory(ctx, i),
+  read_git: async (ctx, i) => ({ ...(await readGit(roots(ctx), i)) }),
   create_task: (ctx, i) => createTask(ctx, "lead", i as never),
   triage_message: (ctx, i) => triageMessage(ctx, "lead", i),
   add_goal: (ctx, i) => addGoalTool(ctx, "lead", i as never),
   replace_goal: (ctx, i) => replaceGoal(ctx, "lead", i),
   change_task: (ctx, i) => changeTask(ctx, "lead", i),
-  change_course: (ctx, i) => changeCourse(ctx, "lead", i),
   record_decision: (ctx, i) => recordDecision(ctx, "lead", i),
   drop_decision: (ctx, i) => dropDecisionTool(ctx, "lead", i),
   ask_user: (ctx, i) => askUser(ctx, "lead", i),
@@ -68,13 +67,8 @@ const HANDLERS: Handlers = {
   restart_worker: (ctx, i) => restartWorker(ctx, "lead", i),
   answer_agent_question: (ctx, i) => answerAgentQuestionTool(ctx, "lead", i),
   forward_agent_question: (ctx, i) => forwardAgentQuestionTool(ctx, "lead", i),
-  run_proof: (ctx, i) => runProof(ctx, "lead", i),
   mark_goal_done: (ctx, i) => markGoalDone(ctx, "lead", i),
-  read_proof_output: (ctx, i) => readProofOutput(ctx, i),
-  integrate: (ctx, i) => integrate(ctx, "lead", i),
-  request_approval: (ctx, i) => requestApproval(ctx, "lead", i),
   describe_approval: (ctx, i) => describeApproval(ctx, "lead", i),
-  suggest_hint: (ctx, i) => suggestHint(ctx, "lead", i),
 };
 
 export interface LeadTool {

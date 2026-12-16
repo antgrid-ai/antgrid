@@ -160,8 +160,7 @@ export async function draftTask(rig: Rig, leadId: string, n = 1): Promise<{ r: L
   const msgId = String(said.messageId);
   const r = await rig.call(leadId, "create_task", {
     title: `Fix bug ${n}`, short: `Bug ${n}`, areas: [`area-${n}`], userMessageIds: [msgId],
-    goals: [{ title: "Fix it", quote: `fix bug number ${n}`, userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: `fix bug number ${n}`, userMessageId: msgId, proof: { kind: "report" }, expects: "the commit that fixes it" }],
   });
   const taskId = r.ok ? String((r.result as { taskId?: string }).taskId) : "";
   return { r, msgId, taskId };
@@ -172,8 +171,7 @@ export async function working(r: Rig) {
   const id = await openLeadRow(r);
   const { taskId } = await draftTask(r, id);
   await r.svc.request({ kind: "start_task", taskId } as never, LOCAL);
-  const goalId = r.svc.state().tasks[0]!.goals[0]!.id;
-  await r.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  await r.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
   return { id, taskId, workerId: r.svc.state().workers[0]!.sessionId };
 }
 
@@ -218,27 +216,6 @@ export function stopEverything(r: Rig): void {
   for (const row of r.rows.values()) row.running = false;
 }
 
-export const PASSING = { exitCode: 0, tail: "3 pass\n0 fail" };
-
-/** A command runner that records what it was asked to run and answers from `answer`. */
-export function fakeProofRun(answer: { current: { exitCode: number | null; tail: string } | (() => Promise<{ exitCode: number | null; tail: string }>) } = { current: PASSING }) {
-  const calls: { argv: string[]; cwd: string }[] = [];
-  return {
-    calls,
-    answer,
-    run: async (argv: string[], opts: { cwd: string }) => {
-      calls.push({ argv, cwd: opts.cwd });
-      const a = answer.current;
-      return typeof a === "function" ? a() : a;
-    },
-  };
-}
-
-/** The seams every proof and merge test injects, so no real shell is needed. */
-export function proofSeams(runner: ReturnType<typeof fakeProofRun>) {
-  return { proofRun: runner.run as never, gitBash: () => "bash", sleep: async () => {} };
-}
-
 export function commitIn(cwd: string, file: string, content = `${file}\n`, message = `add ${file}`): string {
   writeFileSync(join(cwd, file), content);
   git(cwd, "add", "-A");
@@ -246,18 +223,19 @@ export function commitIn(cwd: string, file: string, content = `${file}\n`, messa
   return git(cwd, "rev-parse", "HEAD");
 }
 
-/** An open Lead with one started task: a commands goal ("bun test"), a merge goal, and one worker. */
+/** An open Lead with one started task: a report goal, a merge goal, and one worker. */
 export async function provenTask(r: Rig, opts: { merge?: boolean } = {}) {
   const id = await openLeadRow(r);
   const said = await r.svc.request({ kind: "say", text: "please fix the login bug and run bun test" } as never, LOCAL);
   const msgId = String(said.messageId);
   const goals: unknown[] = [
-    { title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "commands", commands: ["bun test"] } },
+    { title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" }, expects: "bun test passing at the latest commit" },
   ];
-  if (opts.merge !== false) goals.push({ title: "Merge it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "merge" } });
+  if (opts.merge !== false) {
+    goals.push({ title: "Merge it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "merge", into: "main" }, expects: "the merge commit on main" });
+  }
   const made = await r.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId], goals,
-    allowedCommands: [{ command: "bun test", userMessageId: msgId }],
   });
   if (!made.ok) throw new Error(`create_task refused: ${JSON.stringify(made)}`);
   const taskId = String((made.result as { taskId?: string }).taskId);
@@ -265,7 +243,7 @@ export async function provenTask(r: Rig, opts: { merge?: boolean } = {}) {
   const task = () => r.svc.state().tasks.find((t) => t.id === taskId)!;
   const goalId = task().goals[0]!.id;
   const mergeGoalId = task().goals.find((g) => g.proof.kind === "merge")?.id;
-  const started = await r.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  const started = await r.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
   if (!started.ok) throw new Error(`start_worker refused: ${JSON.stringify(started)}`);
   const worker = r.svc.state().workers[0]!;
   return { id, taskId, goalId, mergeGoalId, workerId: worker.sessionId, copy: worker.profile.checkoutPath, branch: worker.branch!, task };

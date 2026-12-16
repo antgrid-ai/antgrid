@@ -23,7 +23,7 @@ function snapshotted(): SnapshotOutcome {
   };
 }
 
-function harness(over: { present?: boolean; full?: boolean; runaway?: string | null; snapshots?: SnapshotOutcome[] } = {}) {
+function harness(over: { present?: boolean; full?: boolean; snapshots?: SnapshotOutcome[] } = {}) {
   const calls: string[] = [];
   const enqueued: Array<{ id: string; sessionId: string; kind: string; text: string }> = [];
   const released: SnapshotOutcome[][] = [];
@@ -42,10 +42,6 @@ function harness(over: { present?: boolean; full?: boolean; runaway?: string | n
   } as unknown as SnapshotLedger;
   const deps: OutboundGateDeps = {
     projectPath: "/w",
-    runaway: {
-      check: () => { calls.push("runaway"); return over.runaway ?? null; },
-      recordAutoReply: () => { calls.push("recordAutoReply"); },
-    },
     ledger,
     workerPresent: () => { calls.push("presence"); return over.present ?? true; },
     enqueue: (l) => { calls.push("enqueue"); if (over.full) return { ok: false, code: "QUEUE_FULL" }; enqueued.push(l); return { ok: true }; },
@@ -66,21 +62,12 @@ const run = (
   });
 
 describe("gateOutbound", () => {
-  test("a shape failure never reaches enqueue", async () => {
-    const h = harness();
-    for (const text of ["   ", "x".repeat(5000), "a\x1bb"]) {
-      const out = await run(h, text);
-      expect(out).toMatchObject({ status: "refused", code: "REPLY_SHAPE" });
-    }
-    expect(h.calls).toEqual([]);
-  });
-
   test("a HARD hit is held, not snapshotted, not enqueued", async () => {
     const h = harness();
     const out = await run(h, HARD);
     expect(out.status).toBe("held_for_approval");
     if (out.status !== "held_for_approval") throw new Error("unreachable");
-    expect(out.approval).toMatchObject({ kind: "hard_line", hard: true, commandExact: false, state: "open", lineText: HARD, workerId: WORKER });
+    expect(out.approval).toMatchObject({ kind: "hard_line", hard: true, state: "open", lineText: HARD, workerId: WORKER });
     expect(out.safeguards.map((s) => s.kind)).toEqual(["hard_held"]);
     expect(h.calls).toEqual([]);
   });
@@ -110,7 +97,7 @@ describe("gateOutbound", () => {
     expect(out.savedCopyFor).toBe("git reset --hard");
   });
 
-  test("from user wraps with the user relay and still runs the floor and the runaway guard", async () => {
+  test("from user wraps with the user relay and still runs the floor", async () => {
     const h = harness();
     const out = await run(h, "Use the blue one.", { from: "user" });
     expect(out.status).toBe("queued");
@@ -121,12 +108,6 @@ describe("gateOutbound", () => {
     expect((await run(hard, HARD, { from: "user" })).status).toBe("held_for_approval");
     expect(hard.enqueued).toEqual([]);
 
-    const loop = harness({ runaway: "circular exchange" });
-    expect(await run(loop, "Use the blue one.", { from: "user" })).toMatchObject({ status: "refused", code: "RUNAWAY" });
-    expect(loop.enqueued).toEqual([]);
-
-    const shape = harness();
-    expect(await run(shape, "a\x1bb", { from: "user" })).toMatchObject({ status: "refused", code: "REPLY_SHAPE" });
   });
 
   test("a line id prefix marks a decisions line", async () => {
@@ -152,18 +133,11 @@ describe("gateOutbound", () => {
     expect(out.savedCopyFor).toBeUndefined();
   });
 
-  test("runaway refusal happens before snapshot", async () => {
-    const h = harness({ runaway: "circular exchange" });
-    const out = await run(h, SOFT);
-    expect(out).toMatchObject({ status: "refused", code: "RUNAWAY" });
-    expect(h.calls).toEqual(["runaway"]);
-  });
-
   test("worker gone after snapshot releases the snapshot and does not enqueue", async () => {
     const h = harness({ present: false });
     const out = await run(h, SOFT);
     expect(out).toMatchObject({ status: "refused", code: "WORKER_GONE" });
-    expect(h.calls).toEqual(["runaway", "snapshot", "presence", "release"]);
+    expect(h.calls).toEqual(["snapshot", "presence", "release"]);
     expect(h.enqueued).toEqual([]);
   });
 
@@ -175,14 +149,24 @@ describe("gateOutbound", () => {
     expect(h.recorded).toEqual([]);
   });
 
-  test("order: shape → hard → partition → runaway → snapshot → presence → enqueue → record", async () => {
+  test("order: hard → partition → snapshot → presence → enqueue → record", async () => {
     const h = harness();
     await run(h, SOFT);
-    expect(h.calls).toEqual(["runaway", "snapshot", "presence", "enqueue", "recordAutoReply", "record"]);
+    expect(h.calls).toEqual(["snapshot", "presence", "enqueue", "record"]);
     // A hard line stops before any later stage.
     const h2 = harness();
     await run(h2, HARD);
     expect(h2.calls).toEqual([]);
+  });
+
+  test("text is sent as written apart from line endings", async () => {
+    const h = harness();
+    for (const text of ["x".repeat(5000), "two\r\nlines\r", "a\x1bb"]) {
+      const out = await run(h, text);
+      expect(out.status).toBe("queued");
+    }
+    expect(h.enqueued[1]!.text).toContain("two\nlines");
+    expect(h.enqueued[1]!.text).not.toContain("\r");
   });
 
   test("the one-shot key is leadLineDigest, not lineKey", () => {

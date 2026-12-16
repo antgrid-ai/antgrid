@@ -53,7 +53,7 @@ function isAntgridPath(real: string): boolean {
 
 const notAllowed = (what = "That path is not available to the lead.") => new LeadRefusal("PATH_NOT_ALLOWED", what);
 
-interface Root {
+export interface LeadRoot {
   real: string;
   /** A root the bridge itself placed inside the Antgrid directory (a worker's
    *  managed copy) must stay readable; the Antgrid-directory refusal protects
@@ -61,7 +61,7 @@ interface Root {
   insideAntgrid: boolean;
 }
 
-async function rootFor(roots: LeadReadRoots, workerId: string | undefined): Promise<Root> {
+export async function resolveLeadRoot(roots: LeadReadRoots, workerId: string | undefined): Promise<LeadRoot> {
   let path = roots.projectPath;
   if (workerId !== undefined) {
     const w = roots.workerPath(workerId);
@@ -79,7 +79,7 @@ async function rootFor(roots: LeadReadRoots, workerId: string | undefined): Prom
 
 /** Lexical check first so an absolute path elsewhere answers the same way
  *  whether or not it exists, then realpath so a symlink cannot walk out. */
-async function resolveInside(root: Root, input: string, allowRoot: boolean): Promise<{ real: string; rel: string }> {
+async function resolveInside(root: LeadRoot, input: string, allowRoot: boolean): Promise<{ real: string; rel: string }> {
   if (input.includes("\0")) throw notAllowed();
   const abs = isAbsolute(input) ? resolve(input) : resolve(root.real, input);
   const lexicalRel = relative(root.real, abs);
@@ -94,7 +94,7 @@ async function resolveInside(root: Root, input: string, allowRoot: boolean): Pro
   return { real, rel: checkReal(root, real, allowRoot) };
 }
 
-function checkReal(root: Root, real: string, allowRoot: boolean): string {
+function checkReal(root: LeadRoot, real: string, allowRoot: boolean): string {
   const rel = relative(root.real, real);
   if (!(allowRoot && rel === "") && !pathBelow(root.real, real)) throw notAllowed();
   if (hasGitSegment(rel)) throw notAllowed();
@@ -104,7 +104,7 @@ function checkReal(root: Root, real: string, allowRoot: boolean): string {
 
 /** Used on engine output: a symlink the engine followed or listed is dropped
  *  rather than failing the whole call. */
-async function safeRel(root: Root, relPath: string): Promise<string | undefined> {
+async function safeRel(root: LeadRoot, relPath: string): Promise<string | undefined> {
   try {
     const real = await realpath(resolve(root.real, relPath));
     return checkReal(root, real, false);
@@ -117,7 +117,7 @@ export async function readLeadFile(
   roots: LeadReadRoots,
   a: { path: string; offset?: number; limit?: number; workerId?: string },
 ): Promise<{ path: string; text: string; lines: number; truncated: boolean }> {
-  const root = await rootFor(roots, a.workerId);
+  const root = await resolveLeadRoot(roots, a.workerId);
   const { real, rel } = await resolveInside(root, a.path, false);
   const st = await stat(real);
   if (!st.isFile()) throw notAllowed("Not a file.");
@@ -267,9 +267,9 @@ async function walkList(dir: string, accept: (rel: string) => boolean, add: (rel
   await visit(dir, "");
 }
 
-/** Root-relative files under `dir`, each re-checked against the path rule. */
+/** LeadRoot-relative files under `dir`, each re-checked against the path rule. */
 async function listUnder(
-  root: Root,
+  root: LeadRoot,
   dir: string,
   glob: string | undefined,
   cap: number,
@@ -317,7 +317,7 @@ export async function listLeadFiles(
   roots: LeadReadRoots,
   a: { glob?: string; under?: string; workerId?: string },
 ): Promise<{ files: string[]; truncated: boolean }> {
-  const root = await rootFor(roots, a.workerId);
+  const root = await resolveLeadRoot(roots, a.workerId);
   const dir = a.under === undefined ? root.real : (await resolveInside(root, a.under, true)).real;
   return listUnder(root, dir, a.glob, LIST_FILES_MAX);
 }
@@ -332,7 +332,7 @@ export async function searchLead(
   } catch {
     throw new LeadRefusal("INVALID_ARGUMENT", "The pattern is not a valid regular expression.");
   }
-  const root = await rootFor(roots, a.workerId);
+  const root = await resolveLeadRoot(roots, a.workerId);
   const dir = a.under === undefined ? root.real : (await resolveInside(root, a.under, true)).real;
   const dirRel = relative(root.real, dir).split(sep).join("/");
   const matches: { path: string; line: number; text: string }[] = [];

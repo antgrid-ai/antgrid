@@ -1,5 +1,5 @@
 // The one door a line takes from the Lead to a worker. The guard order itself
-// (floor, partition, runaway, snapshot, presence) lives in
+// (floor, partition, snapshot, presence) lives in
 // `safety/outbound-pipeline.ts`; this file only maps its verdict onto the Lead's
 // records, so the two can never disagree about the order.
 
@@ -7,7 +7,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { logger } from "../logger";
 import { lineKey } from "../line-key";
 import { describeWarning } from "../safety/destructive-floor";
-import { checkLineShape } from "../safety/reply-shape";
 import { runOutboundPipeline } from "../safety/outbound-pipeline";
 import type { InstructionAuthorization } from "../safety/authorization";
 import type { SnapshotLedger } from "../safety/snapshot-ledger";
@@ -17,16 +16,9 @@ import { renderLeadInstruction, renderUserRelay } from "./templates";
 
 const log = logger.child({ component: "lead" });
 
-/** What the gate needs of the runaway guard; `LeadRunawayGuard` satisfies it. */
-export interface GateRunaway {
-  check(taskId: string, workerId: string, text: string): string | null;
-  recordAutoReply(taskId: string, workerId: string, text: string): void;
-}
-
 export interface OutboundGateDeps {
   /** The WORKER's checkout path: the floor's path rules resolve against it. */
   projectPath: string;
-  runaway: GateRunaway;
   ledger: SnapshotLedger;
   workerPresent: (sessionId: string) => boolean;
   enqueue: (line: Omit<QueuedLine, "queuedAt">) => { ok: true } | { ok: false; code: "QUEUE_FULL" };
@@ -38,7 +30,7 @@ export type GateOutcome =
    *  sender learns it from its own tool result instead of a later Lead turn. */
   | { status: "queued"; lineId: string; safeguards: LeadSafeguard[]; savedCopyFor?: string }
   | { status: "held_for_approval"; approval: LeadApproval; safeguards: LeadSafeguard[] }
-  | { status: "refused"; code: "REPLY_SHAPE" | "RUNAWAY" | "WORKER_GONE" | "QUEUE_FULL"; message: string };
+  | { status: "refused"; code: "WORKER_GONE" | "QUEUE_FULL"; message: string };
 
 /** The one-shot key for an approved HARD line: the whole trimmed text, exactly.
  *  Never `normalizeCommand` and never `lineKey`: a spacing difference is a
@@ -49,6 +41,12 @@ export function leadLineDigest(s: string): string {
 }
 
 const cut = (s: string, max: number): string => (s.length > max ? s.slice(0, max) : s);
+
+/** CR becomes LF because an injected CR submits early on a PTY; the tail is trimmed so
+ *  the same line always digests the same. Nothing else about the text is judged. */
+export function normalizeOutboundText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").replace(/\s+$/u, "");
+}
 
 export async function gateOutbound(
   deps: OutboundGateDeps,
@@ -67,17 +65,11 @@ export async function gateOutbound(
   const { task, workerId, auth } = input;
   const now = deps.now ?? Date.now;
 
-  const shape = checkLineShape(input.text);
-  if (!shape.ok) {
-    log.info({ taskId: task.id, workerId, verdict: "reply_shape", reason: shape.reason }, "lead_gate");
-    return { status: "refused", code: "REPLY_SHAPE", message: `The message was not sent: it is ${shape.reason.replace("_", " ")}.` };
-  }
-  const text = shape.text;
+  const text = normalizeOutboundText(input.text);
   const key = lineKey(text);
 
   const verdict = await runOutboundPipeline(
     {
-      checkRunaway: (probe) => deps.runaway.check(task.id, workerId, probe),
       prepareSnapshots: (s, tx, p) => deps.ledger.prepare(s, tx, p),
       releaseOutcomes: (o) => deps.ledger.releaseOutcomes(o),
       stillCurrent: () => deps.workerPresent(workerId),
@@ -100,7 +92,6 @@ export async function gateOutbound(
       taskId: task.id,
       kind: "hard_line",
       command: cut(text, 500),
-      commandExact: false,
       hard: true,
       risk: cut(verdict.reason, 200),
       workerId,
@@ -118,14 +109,6 @@ export async function gateOutbound(
     };
     log.info({ taskId: task.id, workerId, verdict: "hard_held", ...key }, "lead_gate");
     return { status: "held_for_approval", approval, safeguards: [safeguard] };
-  }
-  if (verdict.kind === "runaway") {
-    log.info({ taskId: task.id, workerId, verdict: "runaway", ...key }, "lead_gate");
-    return {
-      status: "refused",
-      code: "RUNAWAY",
-      message: "The message was not sent: Antgrid held this task because the messages look like a loop. The user decides whether it continues.",
-    };
   }
   if (verdict.kind === "gone") {
     log.info({ taskId: task.id, workerId, verdict: "worker_gone", ...key }, "lead_gate");
@@ -148,8 +131,6 @@ export async function gateOutbound(
     log.info({ taskId: task.id, workerId, verdict: "queue_full", ...key }, "lead_gate");
     return { status: "refused", code: "QUEUE_FULL", message: "The agent already has several messages waiting. Wait for it to catch up, then send again." };
   }
-
-  deps.runaway.recordAutoReply(task.id, workerId, text);
 
   const at = now();
   const routine = warn.length === 0;

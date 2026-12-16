@@ -26,7 +26,6 @@ import 'lead_chat_rows.dart';
 import 'lead_composer_hook.dart';
 import 'lead_confirm_card.dart';
 import 'lead_decision_row.dart';
-import 'lead_hand_off_card.dart';
 import 'lead_needs_you_card.dart';
 import 'lead_plan_card.dart';
 import 'lead_task_card_row.dart';
@@ -52,7 +51,6 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowDecision, _decisionRow);
   registerTranscriptRowBuilder(kLeadRowPlan, _planRow);
   registerTranscriptRowBuilder(kLeadRowBacklogChanges, _backlogChangesRow);
-  registerTranscriptRowBuilder(kLeadRowHandOff, _handOffRow);
   registerTranscriptRowBuilder(kLeadRowCancelConfirm, _cancelConfirmRow);
   registerTranscriptRowBuilder(kLeadRowStoreUnreadable, _storeUnreadableRow);
   registerTranscriptExtras(_extras);
@@ -151,9 +149,6 @@ Widget _doneRow(BuildContext context, String sessionId, Object payload) {
                 openLeadTask(context, ref, sessionId: sessionId, taskId: id),
             onClose: (id) async {
               await LeadActions.of(context, ref).closeTask(id);
-            },
-            onMerge: (id) async {
-              await LeadActions.of(context, ref).mergeDoneTask(id);
             },
           ),
           if (p.nextReadyId != null)
@@ -255,11 +250,6 @@ Widget _backlogChangesRow(
 ) {
   final p = payload as ({LeadChangeSetModel changeSet, LeadStateModel state});
   return _band(LeadBacklogChangesCard(changeSet: p.changeSet, state: p.state));
-}
-
-Widget _handOffRow(BuildContext context, String sessionId, Object payload) {
-  final p = payload as ({LeadLandingModel landing, LeadStateModel state});
-  return _band(LeadHandOffCard(landing: p.landing, state: p.state));
 }
 
 Widget _cancelConfirmRow(

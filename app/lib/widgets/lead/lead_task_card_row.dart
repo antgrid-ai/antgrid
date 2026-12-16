@@ -4,12 +4,12 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_done_push.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../providers/now_ticker.dart';
+import '../../util/external_url.dart';
 import '../../util/relative_time.dart';
 import 'lead_glyph.dart';
 
@@ -67,19 +67,13 @@ String _needsYouTitle(LeadNeedsYouModel n, LeadTaskModel task) {
       .map((g) => g.title)
       .firstOrNull;
   return switch (n.kind) {
-    LeadNeedsYouKind.stuck => kLeadStuckTitle,
-    LeadNeedsYouKind.runaway => kLeadRunawayTitle,
     LeadNeedsYouKind.workerExited => leadWorkerStoppedTitle(
       goalTitle ?? task.title,
     ),
     LeadNeedsYouKind.noProof => kLeadNoProofTitle,
     LeadNeedsYouKind.leadStopped => kLeadStoppedTitle,
-    LeadNeedsYouKind.baseBlocked => leadBaseBlockedTitle(task.title),
     LeadNeedsYouKind.cancelConfirm => leadCancelConfirmTitle(task.title),
     LeadNeedsYouKind.cleanupHeld => leadCleanupHeldTitle(task.title),
-    LeadNeedsYouKind.finalCheckBlocked => leadFinalCheckBlockedTitle(
-      task.title,
-    ),
     LeadNeedsYouKind.approval ||
     LeadNeedsYouKind.unknown => kLeadApprovalDefaultQuestion,
     LeadNeedsYouKind.workerQuestion =>
@@ -184,7 +178,6 @@ class _CardTile extends ConsumerWidget {
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
     final note = _laterMessage(task, state);
     final status = _statusLine(task, state, now);
-    final subtitle = task.research ? '$kLeadResearchShort · $status' : status;
     final wake = _wakeLine(task, now);
 
     return CarbonInteraction(
@@ -278,7 +271,7 @@ class _CardTile extends ConsumerWidget {
             ],
             const SizedBox(height: CarbonSpacing.spacing02),
             Text(
-              subtitle,
+              status,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: _body(t, color: c.textSecondary),
@@ -372,8 +365,9 @@ class _FoldedRow extends StatelessWidget {
   }
 }
 
-/// The summary the lead writes when a task finishes: what passed, what
-/// changed, and the buttons to review it or close it.
+/// The report the lead writes when a task finishes: what it did, which branch
+/// holds the work, the pull request when one was opened, and the buttons to
+/// review it or close it.
 class LeadDoneCard extends ConsumerStatefulWidget {
   const LeadDoneCard({
     super.key,
@@ -381,7 +375,7 @@ class LeadDoneCard extends ConsumerStatefulWidget {
     required this.state,
     required this.onOpenTask,
     required this.onClose,
-    this.onMerge,
+    this.openUrl = openExternalUrl,
   });
 
   final LeadTaskModel task;
@@ -389,8 +383,8 @@ class LeadDoneCard extends ConsumerStatefulWidget {
   final void Function(String taskId) onOpenTask;
   final Future<void> Function(String taskId) onClose;
 
-  /// Lands a task that finished without merging; null hides the button.
-  final Future<void> Function(String taskId)? onMerge;
+  /// Replaceable so a test can see which address would open.
+  final Future<void> Function(BuildContext context, String url) openUrl;
 
   @override
   ConsumerState<LeadDoneCard> createState() => _LeadDoneCardState();
@@ -398,18 +392,6 @@ class LeadDoneCard extends ConsumerStatefulWidget {
 
 class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
   bool _closing = false;
-  bool _merging = false;
-
-  Future<void> _merge() async {
-    final onMerge = widget.onMerge;
-    if (_merging || onMerge == null) return;
-    setState(() => _merging = true);
-    try {
-      await onMerge(widget.task.id);
-    } finally {
-      if (mounted) setState(() => _merging = false);
-    }
-  }
 
   Future<void> _close() async {
     if (_closing) return;
@@ -421,28 +403,28 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
     }
   }
 
+  /// The task's own new branch, else the branch its worker runs on.
+  String? _branch() {
+    final own = widget.task.newBranch;
+    if (own != null && own.isNotEmpty) return own;
+    for (final w in widget.state.workers) {
+      if (w.taskId == widget.task.id && w.branch != null && w.branch!.isNotEmpty) {
+        return w.branch;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final task = widget.task;
     final t = CarbonTheme.of(context);
     final c = t.colors;
-    final detail = ref.watch(focusedLeadTaskDetailProvider(task.id)).value;
-    final base = detail?.baseBranch ?? task.baseBranch ?? '';
-    final git = ref.watch(focusedProjectGitProvider).value;
-    final push = leadDonePush(
-      integration: task.integration,
-      base: base,
-      git: git,
-      landingId: task.landingId,
-      landings: widget.state.landings,
-    );
-    final pushCallback = ref.watch(focusedProjectPushProvider);
-    final canPush =
-        push.kind == LeadDonePushKind.push ||
-        push.kind == LeadDonePushKind.publish;
-    final merged = task.goals.any((g) => g.isMerge);
-    final checks = detail?.finalCheckEvidence ?? const <LeadEvidenceModel>[];
-    final checkAt = detail?.integration?.at ?? checks.lastOrNull?.finishedAt;
+    final branch = _branch();
+    final summary = task.doneSummary;
+    final prUrl = task.pr?.url;
+    final prUri = prUrl == null ? null : Uri.tryParse(prUrl);
+    final prOpenable = prUri != null && prUri.scheme == 'https';
     final preview = ref
         .watch(
           leadClosePreviewProvider((
@@ -461,10 +443,7 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
           style: t.typography.label.copyWith(color: c.linkVisited),
         ),
         const SizedBox(height: CarbonSpacing.spacing02),
-        Text(
-          leadDoneHeader(task.title, task.m, merged: merged, base: base),
-          style: _body(t),
-        ),
+        Text(leadDoneHeader(task.title), style: _body(t)),
         const SizedBox(height: CarbonSpacing.spacing03),
         DecoratedBox(
           decoration: BoxDecoration(
@@ -497,66 +476,9 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                     ),
                   ],
                 ),
-                if (checks.isNotEmpty) ...[
+                if (summary != null && summary.isNotEmpty) ...[
                   const SizedBox(height: CarbonSpacing.spacing03),
-                  Text(
-                    leadDoneFinalCheckTitle(
-                      base,
-                      clockTime(leadTime(checkAt ?? checks.last.finishedAt)),
-                    ),
-                    style: _body(t, color: c.textSecondary),
-                  ),
-                  for (final e in checks)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            leadDoneCommandLine(
-                              e.command,
-                              (e.summary == null || e.summary!.isEmpty)
-                                  ? 'passed'
-                                  : e.summary!,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _mono(t),
-                          ),
-                        ),
-                        const SizedBox(width: CarbonSpacing.spacing03),
-                        Text(
-                          leadAtSha(e.sha7),
-                          maxLines: 1,
-                          style: _mono(t, color: c.textHelper),
-                        ),
-                      ],
-                    ),
-                ],
-                if (task.goals.isNotEmpty) ...[
-                  const SizedBox(height: CarbonSpacing.spacing03),
-                  for (final g in task.goals)
-                    if (g.state != LeadGoalState.dropped)
-                      Padding(
-                        padding: const EdgeInsets.only(
-                          bottom: CarbonSpacing.spacing01,
-                        ),
-                        child: Row(
-                          children: [
-                            CarbonIcon(
-                              CarbonIcons.checkmark,
-                              color: c.supportSuccess,
-                            ),
-                            const SizedBox(width: CarbonSpacing.spacing03),
-                            Expanded(
-                              child: Text(
-                                g.isMerge ? kLeadMerge : g.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: _body(t),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                  Text(summary, style: _body(t)),
                 ],
                 if (task.areas.isNotEmpty) ...[
                   const SizedBox(height: CarbonSpacing.spacing02),
@@ -565,17 +487,27 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                     style: _body(t, color: c.textSecondary),
                   ),
                 ],
-                if (push.kind != LeadDonePushKind.none) ...[
+                if (branch != null) ...[
+                  const SizedBox(height: CarbonSpacing.spacing03),
+                  Text(
+                    leadDoneOnBranch(branch),
+                    style: _body(t, color: c.textSecondary),
+                  ),
+                ],
+                if (prOpenable) ...[
                   const SizedBox(height: CarbonSpacing.spacing02),
                   Text(
-                    switch (push.kind) {
-                      LeadDonePushKind.landing => leadDoneLanded(
-                        push.landedBranch ?? base,
-                      ),
-                      LeadDonePushKind.pushed => leadDonePushed(base),
-                      _ => leadDoneLocalMerge(base),
-                    },
-                    style: _body(t, color: c.textSecondary),
+                    prUri.host,
+                    style: t.typography.code.copyWith(color: c.textSecondary),
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: CarbonLink(
+                      label: kLeadOpenPr,
+                      button: true,
+                      onPressed: () =>
+                          unawaited(widget.openUrl(context, prUrl!)),
+                    ),
                   ),
                 ],
                 const SizedBox(height: CarbonSpacing.spacing04),
@@ -586,26 +518,6 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                     spacing: CarbonSpacing.spacing03,
                     runSpacing: CarbonSpacing.spacing03,
                     children: [
-                      if (task.unmerged && widget.onMerge != null)
-                        CarbonButton(
-                          label: _merging
-                              ? kLeadMerging
-                              : leadMergeInto(base),
-                          kind: CarbonButtonKind.tertiary,
-                          onPressed: _merging || _closing
-                              ? null
-                              : () => unawaited(_merge()),
-                        ),
-                      if (canPush)
-                        CarbonButton(
-                          label:
-                              push.busyLabel ??
-                              (push.kind == LeadDonePushKind.publish
-                                  ? kLeadPublishBranch
-                                  : kLeadPush),
-                          kind: CarbonButtonKind.tertiary,
-                          onPressed: push.busy ? null : pushCallback,
-                        ),
                       CarbonButton(
                         label: kLeadReview,
                         kind: CarbonButtonKind.secondary,

@@ -27,9 +27,9 @@ afterEach(async () => {
 
 function worker(taskId: string, over: Record<string, unknown> = {}) {
   return {
-    sessionId: `w-${taskId}`, taskId, goalIds: [], tool: "claude-code", name: "W", branch: null,
+    sessionId: `w-${taskId}`, taskId, tool: "claude-code", name: "W", branch: null,
     checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true,
-    profile: { allowedCommands: [], routineGitBase: "main", checkoutPath: "/w", gitRoots: { common: "/c", worktreeId: "w", branchFamily: "f" } },
+    profile: { checkoutPath: "/w", gitRoots: { common: "/c", worktreeId: "w", branchFamily: "f" } },
     ...over,
   };
 }
@@ -70,7 +70,7 @@ test("a working task with a resumable worker is warmed", async () => {
 
 test("a held task, a stopped worker or a done task warms nothing", async () => {
   const { host, opened } = hostWith(ON);
-  catalogProject(host, withTask({ hold: { kind: "stuck", since: 1 } }));
+  catalogProject(host, withTask({ hold: { kind: "lead_stopped", since: 1 } }));
   catalogProject(host, withTask({}, { wantRunning: false }));
   catalogProject(host, withTask({}, { gone: true }));
   catalogProject(host, withTask({ state: "done" }));

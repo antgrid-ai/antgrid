@@ -18,7 +18,6 @@ export function approvalForPrompt(
     ...(goalId !== undefined ? { goalId } : {}),
     kind: "worker_prompt",
     command: shown.slice(0, COMMAND_MAX),
-    commandExact: req.command !== undefined && req.commandExact === true && req.command.length <= COMMAND_MAX,
     hard: false,
     workerId: sessionId,
     ...(allowOnce && reject

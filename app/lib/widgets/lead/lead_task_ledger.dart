@@ -11,7 +11,6 @@ import '../../models/lead_state.dart';
 import '../../providers/agent_catalog.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
-import 'lead_selectable.dart';
 
 enum LeadLedgerSection { proof, safeguards }
 
@@ -133,7 +132,7 @@ class _LeadTaskLedgerState extends ConsumerState<LeadTaskLedger> {
   }
 }
 
-class _ProofSection extends ConsumerWidget {
+class _ProofSection extends StatelessWidget {
   const _ProofSection({required this.task, required this.detail});
 
   final LeadTaskModel task;
@@ -141,15 +140,14 @@ class _ProofSection extends ConsumerWidget {
 
   String? _needs(LeadGoalModel g) {
     switch (g.proofKind) {
-      case LeadProofKind.commands:
-        return g.proofCommands.isEmpty
-            ? null
-            : leadNeedsCommand(g.proofCommands.join(' and '));
       case LeadProofKind.merge:
-        final b = detail.baseBranch;
-        return b == null ? kLeadBaseRequired : leadNeedsMerge(b);
+        final into = g.into ?? detail.baseBranch;
+        return into == null ? kLeadBaseRequired : leadNeedsMerge(into);
       case LeadProofKind.report:
-        return kLeadNeedsReport;
+        final expects = g.expects;
+        return expects == null || expects.isEmpty
+            ? kLeadNeedsReport
+            : leadNeedsReportOf(expects);
       case LeadProofKind.pullRequest:
         return kLeadNeedsPullRequest;
       case LeadProofKind.unknown:
@@ -158,57 +156,22 @@ class _ProofSection extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final rows = <Widget>[];
     for (final g in detail.goals) {
       if (g.state == LeadGoalState.dropped) continue;
-      final evidence = detail.evidenceFor(g);
-      final children = <Widget>[];
-      if (g.state == LeadGoalState.done && evidence.isNotEmpty) {
-        final e = evidence.last;
-        children
-          ..add(Text(g.title, style: _body(t)))
-          ..add(LeadSelectable(child: Text('\$ ${e.command}', style: _mono(t))))
-          ..addAll([
-            if (e.summary != null && e.summary!.isNotEmpty)
-              Text(e.summary!, style: _body(t, color: c.textSecondary)),
-          ])
-          ..add(
-            Text(
-              leadProofRun(e.sha7, clockTime(leadTime(e.finishedAt))),
-              style: t.typography.helper.copyWith(color: c.textHelper),
-            ),
-          )
-          ..add(
-            Wrap(
-              spacing: CarbonSpacing.spacing05,
-              children: [
-                if (e.workerId != null)
-                  CarbonLink(
-                    label: kLeadOpenItsTerminal,
-                    size: CarbonLinkSize.small,
-                    onPressed: () => openLeadWorkerSession(ref, e.workerId!),
-                  ),
-                CarbonLink(
-                  label: kLeadCheckItYourself,
-                  size: CarbonLinkSize.small,
-                  onPressed: () =>
-                      unawaited(showLeadEvidenceSheet(context, e.id)),
-                ),
-              ],
-            ),
-          );
-      } else {
-        final needs = _needs(g);
-        children.add(
-          Text(
-            needs == null ? g.title : leadProofNeedsLine(g.title, needs),
-            style: _body(t, color: c.textSecondary),
+      final needs = _needs(g);
+      final children = <Widget>[
+        Text(
+          needs == null ? g.title : leadProofNeedsLine(g.title, needs),
+          style: _body(
+            t,
+            color: g.state == LeadGoalState.done ? null : c.textSecondary,
           ),
-        );
-      }
+        ),
+      ];
       rows.add(
         Padding(
           padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing04),
@@ -262,9 +225,7 @@ class _SafeguardsSection extends ConsumerWidget {
     final c = t.colors;
     final time = clockTime(leadTime(s.at));
     final goal = _goalTitle(s.goalId);
-    final line = s.kind == 'unallowed_prompt_held'
-        ? leadSafeguardLine(time, null, leadSafeguardHeld(goal ?? task.title))
-        : leadSafeguardLine(time, goal, s.description);
+    final line = leadSafeguardLine(time, goal, s.description);
     final undoable = s.snapshotId != null && s.undoneAt == null;
     return Padding(
       padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing04),
@@ -373,10 +334,6 @@ class _HowItsDone extends ConsumerWidget {
 
     Widget row(LeadWorkerModel w) {
       final task = state?.taskById(w.taskId);
-      final goals = [
-        for (final g in task?.goals ?? const <LeadGoalModel>[])
-          if (w.goalIds.contains(g.id)) g.title,
-      ];
       return Padding(
         padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing04),
         child: Column(
@@ -387,7 +344,7 @@ class _HowItsDone extends ConsumerWidget {
               catalog[w.tool]?.label ?? w.tool,
               style: t.typography.heading.copyWith(color: c.textPrimary),
             ),
-            if (goals.isNotEmpty) Text(goals.join(' · '), style: _body(t)),
+            if (task != null) Text(task.title, style: _body(t)),
             if (w.branch != null)
               Text(
                 leadOwnCopy(w.branch!),
@@ -425,54 +382,5 @@ class _HowItsDone extends ConsumerWidget {
         ],
       ),
     );
-  }
-}
-
-/// One evidence row in full, the only place its output tail is shown.
-Future<void> showLeadEvidenceSheet(BuildContext context, String evidenceId) =>
-    showCarbonModal<void>(
-      context,
-      presentation: _presentation(context),
-      builder: (sheetContext) => _EvidenceSheet(evidenceId: evidenceId),
-    );
-
-class _EvidenceSheet extends ConsumerWidget {
-  const _EvidenceSheet({required this.evidenceId});
-
-  final String evidenceId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final t = CarbonTheme.of(context);
-    final c = t.colors;
-    final async = ref.watch(leadEvidenceProvider(evidenceId));
-    final e = async.value;
-    final Widget body;
-    if (e == null) {
-      body = async.isLoading
-          ? const SizedBox.shrink()
-          : Text(kLeadCouldNotReach, style: _body(t, color: c.textSecondary));
-    } else {
-      body = LeadSelectable(
-        inModal: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text('\$ ${e.command}', style: _mono(t)),
-            Text(
-              leadExitCode(e.exitCode),
-              style: _mono(t, color: c.textSecondary),
-            ),
-            Text(e.sha, style: _mono(t, color: c.textSecondary)),
-            if (e.outputTail != null && e.outputTail!.isNotEmpty) ...[
-              const SizedBox(height: CarbonSpacing.spacing03),
-              Text(e.outputTail!, style: _mono(t)),
-            ],
-          ],
-        ),
-      );
-    }
-    return CarbonModal.informational(title: kLeadEvidenceTitle, body: body);
   }
 }

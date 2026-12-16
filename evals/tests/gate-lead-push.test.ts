@@ -16,11 +16,24 @@ import { firstProjectStream } from "../support/stream";
  * view lease on the machine silences them without losing the next one.
  */
 
-function ask(index: number, command: string, question: string): Record<string, unknown> {
+/** The agent asks to run a command; the vendor's request reaches the user as a card, unjudged. */
+function startAskingWorker(index: number, name: string): Record<string, unknown> {
   return {
     calls: [
       { tool: "get_state", args: {}, save: { taskId: `tasks.${index}.id` } },
-      { tool: "request_approval", args: { taskId: "${taskId}", command, question } },
+      { tool: "start_worker", args: { taskId: "${taskId}", tool: "claude-code", name, instruction: `Run the ${name} migration` } },
+    ],
+    reply: "Started.",
+  };
+}
+
+/** A question the Lead itself puts to the user on a task, which is a card of its own. */
+function askAbout(index: number, text: string): Record<string, unknown> {
+  return {
+    capture: { mid: 1 },
+    calls: [
+      { tool: "get_state", args: {}, save: { taskId: `tasks.${index}.id` } },
+      { tool: "ask_user", args: { taskId: "${taskId}", aboutMessageIds: ["${mid}"], questions: [{ text, options: [{ label: "Yes", recommended: true }, { label: "No" }] }] } },
     ],
     reply: "Asked.",
   };
@@ -43,14 +56,21 @@ function leadScript(sinkDir: string): Record<string, unknown> {
       short: title,
       areas: [title.toLowerCase()],
       userMessageIds: ["${mid}"],
-      goals: [{ title: `${title} done`, quote: `Plan ${title.toLowerCase()}`, userMessageId: "${mid}", proof: { kind: "report" } }],
-      allowedCommands: [],
+      goals: [{ title: `${title} done`, quote: `Plan ${title.toLowerCase()}`, userMessageId: "${mid}", expects: "The report says it is done.", proof: { kind: "report" } }],
     },
   });
   return {
     worker: {
       sinkDir,
       onPrompt: [{
+        on: "Run the alpha migration",
+        actions: [{ ask: { command: "bun run migrate:alpha", offerAlways: false } }],
+        reply: "Waiting.",
+      }, {
+        on: "Run the beta migration",
+        actions: [{ ask: { command: "bun run migrate:beta", offerAlways: false } }],
+        reply: "Waiting.",
+      }, {
         on: "Ask me a question",
         actions: [{ question: { prompt: QUESTION_PROMPT, kind: "single_select", options: ["Keep", "Remove"] } }],
         reply: "Waiting.",
@@ -67,10 +87,10 @@ function leadScript(sinkDir: string): Record<string, unknown> {
         calls: [task(title)],
         reply: "Drafted.",
       })),
-      { on: "Task \"Alpha\" started", ...ask(0, "bun run migrate:alpha", "Run the alpha migration?") },
-      { on: "Task \"Beta\" started", ...ask(1, "bun run migrate:beta", "Run the beta migration?") },
-      { on: "Ask alpha again", ...ask(0, "bun run seed:alpha", "Seed alpha?") },
-      { on: "Ask beta again", ...ask(1, "bun run seed:beta", "Seed beta?") },
+      { on: "Task \"Alpha\" started", ...startAskingWorker(0, "alpha") },
+      { on: "Task \"Beta\" started", ...startAskingWorker(1, "beta") },
+      { on: "\\[Antgrid · message ([0-9a-f-]{36})[\\s\\S]*Ask alpha again", ...askAbout(0, "Seed alpha?") },
+      { on: "\\[Antgrid · message ([0-9a-f-]{36})[\\s\\S]*Ask beta again", ...askAbout(1, "Seed beta?") },
       {
         on: "\\[Antgrid · message ([0-9a-f-]{36})[\\s\\S]*Start a questioner",
         capture: { mid: 1 },
@@ -78,8 +98,7 @@ function leadScript(sinkDir: string): Record<string, unknown> {
           tool: "create_task",
           args: {
             title: "Gamma", short: "Gamma", areas: ["gamma"], userMessageIds: ["${mid}"],
-            goals: [{ title: "Gamma done", quote: "Start a questioner", userMessageId: "${mid}", proof: { kind: "report" } }],
-            allowedCommands: [],
+            goals: [{ title: "Gamma done", quote: "Start a questioner", userMessageId: "${mid}", expects: "The report says it is done.", proof: { kind: "report" } }],
           },
         }],
         reply: "Drafted.",
@@ -87,8 +106,8 @@ function leadScript(sinkDir: string): Record<string, unknown> {
       {
         on: "Task \"Gamma\" started",
         calls: [
-          { tool: "get_state", args: {}, save: { taskId: "tasks.2.id", goalId: "tasks.2.goals.0.id" } },
-          { tool: "start_worker", args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "claude-code", name: "gamma", instruction: "Ask me a question" } },
+          { tool: "get_state", args: {}, save: { taskId: "tasks.2.id" } },
+          { tool: "start_worker", args: { taskId: "${taskId}", tool: "claude-code", name: "gamma", instruction: "Ask me a question" } },
         ],
         reply: "Started.",
       },
@@ -99,8 +118,7 @@ function leadScript(sinkDir: string): Record<string, unknown> {
           tool: "create_task",
           args: {
             title: "Delta", short: "Delta", areas: ["delta"], userMessageIds: ["${mid}"],
-            goals: [{ title: "Delta done", quote: "Start an answerer", userMessageId: "${mid}", proof: { kind: "report" } }],
-            allowedCommands: [],
+            goals: [{ title: "Delta done", quote: "Start an answerer", userMessageId: "${mid}", expects: "The report says it is done.", proof: { kind: "report" } }],
           },
         }],
         reply: "Drafted.",
@@ -108,8 +126,8 @@ function leadScript(sinkDir: string): Record<string, unknown> {
       {
         on: "Task \"Delta\" started",
         calls: [
-          { tool: "get_state", args: {}, save: { taskId: "tasks.3.id", goalId: "tasks.3.goals.0.id" } },
-          { tool: "start_worker", args: { taskId: "${taskId}", goalIds: ["${goalId}"], tool: "claude-code", name: "delta", instruction: "Ask me a settled question" } },
+          { tool: "get_state", args: {}, save: { taskId: "tasks.3.id" } },
+          { tool: "start_worker", args: { taskId: "${taskId}", tool: "claude-code", name: "delta", instruction: "Ask me a settled question" } },
         ],
         reply: "Started.",
       },
@@ -182,7 +200,7 @@ describe("gate: lead pushes", () => {
     const betaId = drafted.tasks.find((t: any) => t.title === "Beta").id as string;
     // Started one at a time: two starts inside the Lead's settle window would reach it as one turn.
     expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: alphaId })).ok).toBe(true);
-    await waitLeadState(env.app, (s) => s.approvals.some((a: any) => a.command === "bun run migrate:alpha"));
+    await waitLeadState(env.app, (s) => s.approvals.some((a: any) => a.command === "bun run migrate:alpha"), 40_000);
     expect((await leadRequest(env.app, pid, { kind: "start_task", taskId: betaId })).ok).toBe(true);
 
     // One push per event.
@@ -193,9 +211,9 @@ describe("gate: lead pushes", () => {
     const byTask = new Map(first.map((p) => [p.taskId as string, p]));
     expect([...byTask.keys()].sort()).toEqual([alphaId, betaId].sort());
     expect(byTask.get(alphaId)!.title).toBe("Alpha needs you");
-    expect(byTask.get(alphaId)!.body).toBe("Run the alpha migration? Tap to open.");
+    expect(byTask.get(alphaId)!.body).toMatch(/Tap to open\.$/);
     expect(byTask.get(betaId)!.title).toBe("Beta needs you");
-    expect(byTask.get(betaId)!.body).toBe("Run the beta migration? Tap to open.");
+    expect(byTask.get(betaId)!.body).toMatch(/Tap to open\.$/);
     const leadSessionId = (await waitLeadState(env.app, (s) => s.lead?.sessionId !== undefined)).lead.sessionId;
     for (const p of first) expect(p.terminalId).toBe(leadSessionId);
 
@@ -204,7 +222,7 @@ describe("gate: lead pushes", () => {
     expect((await localLeadRequest(local, { kind: "view", visible: true })).ok).toBe(true);
     await waitLeadState(env.app, (s) => s.quiet === true);
     expect((await leadRequest(env.app, pid, { kind: "say", text: "Ask alpha again" })).ok).toBe(true);
-    await waitLeadState(env.app, (s) => s.approvals.some((a: any) => a.command === "bun run seed:alpha"));
+    await waitLeadState(env.app, (s) => s.needsYou.some((n: any) => n.kind === "lead_question" && n.taskId === alphaId && n.resolvedAt === undefined));
     await Bun.sleep(3_000);
     expect(env.relay.pushDeliveries()).toHaveLength(2);
 

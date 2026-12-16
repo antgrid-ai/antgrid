@@ -1,39 +1,26 @@
 import { expect, test } from "bun:test";
 import { leadWorkerProfile } from "../../src/lead/worker-profile";
-import { LeadTaskSchema, type LeadTask } from "../../src/lead/contracts";
 import { createDriver } from "../../../packages/antgrid-agents/src/agents/claude-code/driver";
-
-function task(commands: string[]): LeadTask {
-  return LeadTaskSchema.parse({
-    id: "t1", title: "T", short: "T", slug: "t", areas: [], state: "working", order: 0, createdAt: 1,
-    firstMessageId: "m1", goals: [],
-    allowedCommands: commands.map((command) => ({ command, sourceMessageId: "m1", at: 1 })),
-    approvedCommands: [], stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
-    history: [], safeguards: [],
-  });
-}
 
 const roots = { checkoutPath: "/w/copy", common: "/p/.git", worktreeId: "copy", branchFamily: "antgrid-lead/t" };
 
-test("the profile carries the task's commands, the base and the git roots", () => {
-  expect(leadWorkerProfile(task(["bun test", "flutter test -j 2"]), "development", roots)).toEqual({
-    allowedCommands: ["bun test", "flutter test -j 2"],
-    routineGitBase: "development",
+test("the profile carries the copy and the git roots only", () => {
+  expect(leadWorkerProfile(roots)).toEqual({
     checkoutPath: "/w/copy",
     gitRoots: { common: "/p/.git", worktreeId: "copy", branchFamily: "antgrid-lead/t" },
   });
 });
 
 test("the profile has no allowedTools or Bash rule", () => {
-  const p = leadWorkerProfile(task(["bun test"]), "development", roots);
-  expect(Object.keys(p).sort()).toEqual(["allowedCommands", "checkoutPath", "gitRoots", "routineGitBase"]);
+  const p = leadWorkerProfile(roots);
+  expect(Object.keys(p).sort()).toEqual(["checkoutPath", "gitRoots"]);
   expect(JSON.stringify(p)).not.toContain("Bash(");
   expect("allowedTools" in p).toBe(false);
   expect("writableRoots" in p).toBe(false);
 });
 
 test("no worker profile ever renders a Bash rule into allowedTools", async () => {
-  const profile = leadWorkerProfile(task(["bun test"]), "development", roots);
+  const profile = leadWorkerProfile(roots);
   const seen: any[] = [];
   const fakeQuery = { [Symbol.asyncIterator]: () => ({ next: () => new Promise(() => {}) }), interrupt: async () => {}, close: () => {} };
   const driver = createDriver({

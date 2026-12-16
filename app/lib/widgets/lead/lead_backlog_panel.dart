@@ -958,11 +958,9 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
     final reason = meta?.needsOk?.reason ?? item.needsOkReason;
 
     final goalsChange = pending?.goals != null;
-    final commandsChange = pending?.commands != null;
     final pendingTitles = {
       for (final g in pending?.goals ?? const <LeadBacklogPendingGoal>[]) g.title,
     };
-    final pendingCommands = {...?pending?.commands};
     final newTitle = pending?.title;
     final retitled = newTitle != null && newTitle != item.title;
     final currentGoals = [
@@ -980,29 +978,6 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
                   ? TextDecoration.lineThrough
                   : TextDecoration.none,
             ),
-      ),
-    );
-
-    Widget commandLine(String command, {bool struck = false}) => Padding(
-      padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing02),
-      child: Text.rich(
-        TextSpan(
-          style: _body(t, color: c.textSecondary),
-          children: [
-            const TextSpan(text: kLeadMayRun),
-            TextSpan(
-              text: command,
-              style: _mono(
-                t,
-                color: struck ? c.textSecondary : c.textPrimary,
-              ).copyWith(
-                decoration: struck
-                    ? TextDecoration.lineThrough
-                    : TextDecoration.none,
-              ),
-            ),
-          ],
-        ),
       ),
     );
 
@@ -1046,14 +1021,6 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
         for (final g in pending?.goals ?? const <LeadBacklogPendingGoal>[])
           if (!currentGoals.any((o) => o.title == g.title))
             goalLine(leadPlanGoal(g.title)),
-        for (final cmd in detail.allowedCommands)
-          commandLine(
-            cmd.command,
-            struck: commandsChange && !pendingCommands.contains(cmd.command),
-          ),
-        for (final cmd in pending?.commands ?? const <String>[])
-          if (!detail.allowedCommands.any((a) => a.command == cmd))
-            commandLine(cmd),
         const SizedBox(height: CarbonSpacing.spacing03),
         Wrap(
           spacing: CarbonSpacing.spacing03,

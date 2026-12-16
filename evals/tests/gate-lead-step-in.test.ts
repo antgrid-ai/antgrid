@@ -29,8 +29,7 @@ function leadScript(sinkDir: string): Record<string, unknown> {
             short: "Helper",
             areas: ["helper"],
             userMessageIds: ["${mid}"],
-            goals: [{ title: "Helper done", quote: "Start a helper", userMessageId: "${mid}", proof: { kind: "report" } }],
-            allowedCommands: [],
+            goals: [{ title: "Helper done", quote: "Start a helper", userMessageId: "${mid}", expects: "The report says it is done.", proof: { kind: "report" } }],
           },
         }],
         reply: "Drafted.",
@@ -43,7 +42,6 @@ function leadScript(sinkDir: string): Record<string, unknown> {
             tool: "start_worker",
             args: {
               taskId: "${taskId}",
-              goalIds: ["${goalId}"],
               tool: "claude-code",
               name: "helper",
               instruction: "Wait for instructions.",

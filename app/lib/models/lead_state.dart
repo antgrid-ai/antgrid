@@ -19,12 +19,6 @@ List<String> _strings(Object? raw) => [
       if (s is String) s,
 ];
 
-List<String> _evidenceIds(Object? raw) => [
-  if (raw is List)
-    for (final r in raw)
-      if (r is Map && r['evidenceId'] is String) r['evidenceId'] as String,
-];
-
 List<T> _list<T>(Object? raw, T? Function(Map<String, dynamic>) parse) {
   if (raw is! List) return const [];
   return [
@@ -101,7 +95,6 @@ enum LeadGoalState {
 }
 
 enum LeadProofKind {
-  commands('commands'),
   merge('merge'),
   report('report'),
   pullRequest('pull_request'),
@@ -119,7 +112,6 @@ enum LeadProofKind {
 enum LeadApprovalKind {
   workerPrompt('worker_prompt'),
   hardLine('hard_line'),
-  leadRequest('lead_request'),
   unknown('unknown');
 
   const LeadApprovalKind(this.wire);
@@ -134,7 +126,6 @@ enum LeadApprovalKind {
 enum LeadApprovalState {
   open('open'),
   approvedOnce('approved_once'),
-  approvedTask('approved_task'),
   denied('denied'),
   withdrawn('withdrawn'),
   unknown('unknown');
@@ -150,15 +141,11 @@ enum LeadApprovalState {
 
 enum LeadNeedsYouKind {
   approval('approval'),
-  stuck('stuck'),
-  runaway('runaway'),
   workerExited('worker_exited'),
   noProof('no_proof'),
   leadStopped('lead_stopped'),
-  baseBlocked('base_blocked'),
   cancelConfirm('cancel_confirm'),
   cleanupHeld('cleanup_held'),
-  finalCheckBlocked('final_check_blocked'),
   workerQuestion('worker_question'),
   workerFailed('worker_failed'),
   leadQuestion('lead_question'),
@@ -301,22 +288,6 @@ enum LeadDecisionScope {
   );
 }
 
-enum LeadLandingState {
-  open('open'),
-  ready('ready'),
-  publishing('publishing'),
-  published('published'),
-  unknown('unknown');
-
-  const LeadLandingState(this.wire);
-  final String wire;
-
-  static LeadLandingState fromWire(String? s) => values.firstWhere(
-    (v) => v.wire == s && v != unknown,
-    orElse: () => unknown,
-  );
-}
-
 enum LeadBacklogSource {
   user('user'),
   agent('agent'),
@@ -400,7 +371,6 @@ enum LeadMessageVia {
   addGoal('add_goal'),
   answer('answer'),
   leadAnswer('lead_answer'),
-  createPr('create_pr'),
   unknown('unknown');
 
   const LeadMessageVia(this.wire);
@@ -491,8 +461,8 @@ class LeadHoldModel {
 }
 
 /// One goal, in either wire shape: the summary a started task carries in a
-/// `lead:state` frame (`proofKind`, `fresh`) or the full goal of a draft and of
-/// a `get_task` result (`proof`, quote, evidence ids, and so on).
+/// `lead:state` frame (`proofKind`, `expects`) or the full goal of a draft and
+/// of a `get_task` result (`proof`, quote, citation, and so on).
 @immutable
 class LeadGoalModel {
   const LeadGoalModel({
@@ -501,20 +471,18 @@ class LeadGoalModel {
     required this.ref,
     required this.state,
     required this.proofKind,
-    this.fresh = false,
+    this.expects,
+    this.into,
     this.quote,
     this.sourceMessageId,
     this.addedAt,
     this.addedAfterStart = false,
     this.dependsOn = const [],
-    this.proofCommands = const [],
     this.doneAt,
     this.proofLine,
-    this.evidence = const [],
     this.citation,
     this.waived = false,
     this.reopenedAt,
-    this.proofRunning = false,
     this.replacedBy,
     this.replaces,
     this.assumed,
@@ -525,20 +493,22 @@ class LeadGoalModel {
   final String ref;
   final LeadGoalState state;
   final LeadProofKind proofKind;
-  final bool fresh;
+
+  /// The confirmation the worker's report must carry for this goal.
+  final String? expects;
+
+  /// The branch a merge or pull request goal targets, when the goal names one.
+  final String? into;
   final String? quote;
   final String? sourceMessageId;
   final int? addedAt;
   final bool addedAfterStart;
   final List<String> dependsOn;
-  final List<String> proofCommands;
   final int? doneAt;
   final String? proofLine;
-  final List<String> evidence;
   final String? citation;
   final bool waived;
   final int? reopenedAt;
-  final bool proofRunning;
   final String? replacedBy;
   final String? replaces;
 
@@ -566,20 +536,18 @@ class LeadGoalModel {
       ref: _str(json['ref']) ?? title,
       state: LeadGoalState.fromWire(state),
       proofKind: LeadProofKind.fromWire(kind),
-      fresh: _bool(json['fresh']),
+      expects: _str(json['expects']),
+      into: proof is Map ? _str(proof['into']) : null,
       quote: _str(json['quote']),
       sourceMessageId: _str(json['sourceMessageId']),
       addedAt: _int(json['addedAt']),
       addedAfterStart: _bool(json['addedAfterStart']),
       dependsOn: _strings(json['dependsOn']),
-      proofCommands: proof is Map ? _strings(proof['commands']) : const [],
       doneAt: _int(json['doneAt']),
       proofLine: _str(json['proofLine']),
-      evidence: _evidenceIds(json['evidence']),
       citation: _str(json['citation']),
       waived: _bool(json['waived']),
       reopenedAt: _int(json['reopenedAt']),
-      proofRunning: json['proofRun'] is Map,
       replacedBy: _str(json['replacedBy']),
       replaces: _str(json['replaces']),
       assumed: _str(json['assumed']),
@@ -587,59 +555,7 @@ class LeadGoalModel {
   }
 }
 
-/// The integration record. The summary a state frame carries holds only
-/// [state] and [mergedSha]; the rest arrives with a `get_task` result.
-@immutable
-class LeadIntegrationModel {
-  const LeadIntegrationModel({
-    required this.state,
-    this.mergedSha,
-    this.base,
-    this.workerId,
-    this.branch,
-    this.preMergeBaseSha,
-    this.mode,
-    this.refusedCode,
-    this.partial = false,
-    this.at,
-    this.finalCheck,
-  });
-
-  final String state;
-  final String? mergedSha;
-  final String? base;
-  final String? workerId;
-  final String? branch;
-  final String? preMergeBaseSha;
-  final String? mode;
-  final String? refusedCode;
-  final bool partial;
-  final int? at;
-
-  /// `running`, `passed`, `failed` or `blocked`.
-  final String? finalCheck;
-
-  static LeadIntegrationModel? fromJson(Map<String, dynamic> json) {
-    final state = json['state'];
-    if (state is! String) return null;
-    return LeadIntegrationModel(
-      state: state,
-      mergedSha: _str(json['mergedSha']),
-      base: _str(json['base']),
-      workerId: _str(json['workerId']),
-      branch: _str(json['branch']),
-      preMergeBaseSha: _str(json['preMergeBaseSha']),
-      mode: _str(json['mode']),
-      refusedCode: _str(json['refusedCode']),
-      partial: _bool(json['partial']),
-      at: _int(json['at']),
-      finalCheck: _str(json['finalCheck']),
-    );
-  }
-}
-
-/// The branch a task merges into (or, for a report-only task, works from) and
-/// who chose it.
+/// The branch a task works from and who chose it.
 @immutable
 class LeadTaskBaseModel {
   const LeadTaskBaseModel({
@@ -648,8 +564,6 @@ class LeadTaskBaseModel {
     required this.at,
     this.quote,
     this.sourceMessageId,
-    this.landingId,
-    this.from,
   });
 
   final String branch;
@@ -660,12 +574,6 @@ class LeadTaskBaseModel {
   final String? quote;
   final String? sourceMessageId;
 
-  /// The landing the task lands on, when it has one.
-  final String? landingId;
-
-  /// The branch the landing is cut from.
-  final String? from;
-
   static LeadTaskBaseModel? fromJson(Map<String, dynamic> json) {
     final branch = json['branch'];
     if (branch is! String) return null;
@@ -675,150 +583,32 @@ class LeadTaskBaseModel {
       at: _int(json['at']) ?? 0,
       quote: _str(json['quote']),
       sourceMessageId: _str(json['sourceMessageId']),
-      landingId: _str(json['landingId']),
-      from: _str(json['from']),
     );
   }
 }
 
+/// The pull request a task's agent opened, once the Lead proved it.
 @immutable
-class LeadEvidenceModel {
-  const LeadEvidenceModel({
-    required this.id,
-    required this.taskId,
-    this.goalId,
-    required this.kind,
-    this.workerId,
-    this.branch,
-    required this.sha,
-    required this.cleanTree,
-    required this.command,
-    this.exitCode,
-    this.outputTail,
-    required this.shell,
-    this.summary,
-    required this.startedAt,
-    required this.finishedAt,
-  });
+class LeadTaskPr {
+  const LeadTaskPr({required this.url, required this.at});
 
-  final String id;
-  final String taskId;
-  final String? goalId;
-
-  /// `proof` or `final_check`.
-  final String kind;
-  final String? workerId;
-  final String? branch;
-  final String sha;
-  final bool cleanTree;
-  final String command;
-
-  /// Null when the command timed out or was killed.
-  final int? exitCode;
-
-  /// Only a `get_evidence` result carries it.
-  final String? outputTail;
-  final String shell;
-  final String? summary;
-  final int startedAt;
-  final int finishedAt;
-
-  String get sha7 => sha.length > 7 ? sha.substring(0, 7) : sha;
-
-  static LeadEvidenceModel? fromJson(Map<String, dynamic> json) {
-    final id = json['id'];
-    final taskId = json['taskId'];
-    final kind = json['kind'];
-    final sha = json['sha'];
-    final cleanTree = json['cleanTree'];
-    final command = json['command'];
-    final shell = json['shell'];
-    final startedAt = _int(json['startedAt']);
-    final finishedAt = _int(json['finishedAt']);
-    if (id is! String ||
-        taskId is! String ||
-        kind is! String ||
-        sha is! String ||
-        cleanTree is! bool ||
-        command is! String ||
-        shell is! String ||
-        startedAt == null ||
-        finishedAt == null) {
-      return null;
-    }
-    return LeadEvidenceModel(
-      id: id,
-      taskId: taskId,
-      goalId: _str(json['goalId']),
-      kind: kind,
-      workerId: _str(json['workerId']),
-      branch: _str(json['branch']),
-      sha: sha,
-      cleanTree: cleanTree,
-      command: command,
-      exitCode: _int(json['exitCode']),
-      outputTail: _str(json['outputTail']),
-      shell: shell,
-      summary: _str(json['summary']),
-      startedAt: startedAt,
-      finishedAt: finishedAt,
-    );
-  }
-}
-
-@immutable
-class LeadAllowedCommand {
-  const LeadAllowedCommand({
-    required this.command,
-    required this.sourceMessageId,
-    required this.at,
-  });
-
-  final String command;
-  final String sourceMessageId;
+  final String url;
   final int at;
 
-  static LeadAllowedCommand? fromJson(Map<String, dynamic> json) {
-    final command = json['command'];
-    final sourceMessageId = json['sourceMessageId'];
-    final at = _int(json['at']);
-    if (command is! String || sourceMessageId is! String || at == null) {
-      return null;
-    }
-    return LeadAllowedCommand(
-      command: command,
-      sourceMessageId: sourceMessageId,
-      at: at,
-    );
+  static LeadTaskPr? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final url = raw['url'];
+    if (url is! String || url.isEmpty) return null;
+    return LeadTaskPr(url: url, at: _int(raw['at']) ?? 0);
   }
 }
 
-@immutable
-class LeadApprovedCommand {
-  const LeadApprovedCommand({
-    required this.command,
-    required this.approvalId,
-    required this.at,
-    this.once,
-  });
-
-  final String command;
-  final String approvalId;
-  final int at;
-  final bool? once;
-
-  static LeadApprovedCommand? fromJson(Map<String, dynamic> json) {
-    final command = json['command'];
-    final approvalId = json['approvalId'];
-    final at = _int(json['at']);
-    if (command is! String || approvalId is! String || at == null) return null;
-    return LeadApprovedCommand(
-      command: command,
-      approvalId: approvalId,
-      at: at,
-      once: json['once'] is bool ? json['once'] as bool : null,
-    );
-  }
+/// The new branch a task's agent works on. A state frame carries the bare name;
+/// a draft and a `get_task` result carry the record the name sits in.
+String? _newBranchName(Object? raw) {
+  if (raw is String) return raw.isEmpty ? null : raw;
+  if (raw is Map) return _str(raw['name']);
+  return null;
 }
 
 /// How a pending agent question is answered: option ids the agent offered, or
@@ -1272,14 +1062,14 @@ class LeadBacklogPendingGoal {
     this.ref,
     required this.text,
     required this.proofKind,
-    this.proofCommands = const [],
+    this.expects,
   });
 
   final String title;
   final String? ref;
   final String text;
   final LeadProofKind proofKind;
-  final List<String> proofCommands;
+  final String? expects;
 
   static LeadBacklogPendingGoal? fromJson(Map<String, dynamic> json) {
     final title = json['title'];
@@ -1291,7 +1081,7 @@ class LeadBacklogPendingGoal {
       ref: _str(json['ref']),
       text: text,
       proofKind: LeadProofKind.fromWire(_str(proof['kind'])),
-      proofCommands: _strings(proof['commands']),
+      expects: _str(json['expects']),
     );
   }
 }
@@ -1303,7 +1093,6 @@ class LeadBacklogPending {
     this.title,
     this.short,
     this.goals,
-    this.commands,
     this.dropWhy,
   });
 
@@ -1312,9 +1101,6 @@ class LeadBacklogPending {
 
   /// Null when the proposal leaves the goals as they are; empty clears them.
   final List<LeadBacklogPendingGoal>? goals;
-
-  /// Null when the proposal leaves the commands as they are; empty clears them.
-  final List<String>? commands;
 
   /// Set when the proposal is to drop the item.
   final String? dropWhy;
@@ -1327,7 +1113,6 @@ class LeadBacklogPending {
       goals: json['goals'] is List
           ? _list(json['goals'], LeadBacklogPendingGoal.fromJson)
           : null,
-      commands: json['commands'] is List ? _strings(json['commands']) : null,
       dropWhy: drop is Map ? _str(drop['why']) : null,
     );
   }
@@ -1604,7 +1389,7 @@ class LeadBacklogItemModel {
   }
 }
 
-/// A plan's header. The goals and commands arrive with a `get_plan` result.
+/// A plan's header. The goals arrive with a `get_plan` result.
 @immutable
 class LeadPlanHeaderModel {
   const LeadPlanHeaderModel({
@@ -1847,84 +1632,6 @@ class LeadBacklogModel {
   }
 }
 
-@immutable
-class LeadLandingPublish {
-  const LeadLandingPublish({
-    required this.taskId,
-    required this.requestedAt,
-    this.failedAt,
-    this.prUrl,
-  });
-
-  final String taskId;
-  final int requestedAt;
-  final int? failedAt;
-  final String? prUrl;
-
-  static LeadLandingPublish? fromJson(Map<String, dynamic> json) {
-    final taskId = json['taskId'];
-    final requestedAt = _int(json['requestedAt']);
-    if (taskId is! String || requestedAt == null) return null;
-    return LeadLandingPublish(
-      taskId: taskId,
-      requestedAt: requestedAt,
-      failedAt: _int(json['failedAt']),
-      prUrl: _str(json['prUrl']),
-    );
-  }
-}
-
-/// A branch several tasks land on before one pull request.
-@immutable
-class LeadLandingModel {
-  const LeadLandingModel({
-    required this.id,
-    required this.branch,
-    required this.from,
-    required this.state,
-    this.readyAt,
-    this.remote,
-    this.taskIds = const [],
-    this.landedCount = 0,
-    this.publish,
-  });
-
-  final String id;
-  final String branch;
-  final String from;
-  final LeadLandingState state;
-  final int? readyAt;
-
-  /// Null when the project has no remote.
-  final String? remote;
-
-  /// Only tasks that are in the frame.
-  final List<String> taskIds;
-  final int landedCount;
-  final LeadLandingPublish? publish;
-
-  static LeadLandingModel? fromJson(Map<String, dynamic> json) {
-    final id = json['id'];
-    final branch = json['branch'];
-    final from = json['from'];
-    if (id is! String || branch is! String || from is! String) return null;
-    final publish = json['publish'];
-    return LeadLandingModel(
-      id: id,
-      branch: branch,
-      from: from,
-      state: LeadLandingState.fromWire(_str(json['state'])),
-      readyAt: _int(json['readyAt']),
-      remote: _str(json['remote']),
-      taskIds: _strings(json['taskIds']),
-      landedCount: _int(json['landedCount']) ?? 0,
-      publish: publish is Map<String, dynamic>
-          ? LeadLandingPublish.fromJson(publish)
-          : null,
-    );
-  }
-}
-
 /// Where a plan item's work lands: a branch the owner named, or a new one.
 @immutable
 class LeadLandsOn {
@@ -1980,14 +1687,14 @@ class LeadPlanGoal {
     required this.quote,
     this.userMessageId,
     required this.proofKind,
-    this.proofCommands = const [],
+    this.expects,
   });
 
   final String title;
   final String quote;
   final String? userMessageId;
   final LeadProofKind proofKind;
-  final List<String> proofCommands;
+  final String? expects;
 
   static LeadPlanGoal? fromJson(Map<String, dynamic> json) {
     final title = json['title'];
@@ -1999,7 +1706,7 @@ class LeadPlanGoal {
       quote: quote,
       userMessageId: _str(json['userMessageId']),
       proofKind: LeadProofKind.fromWire(_str(proof['kind'])),
-      proofCommands: _strings(proof['commands']),
+      expects: _str(json['expects']),
     );
   }
 }
@@ -2013,7 +1720,6 @@ class LeadPlanItem {
     this.orderNote = '',
     this.after = const [],
     this.goals = const [],
-    this.commands = const [],
     this.landsOn,
     this.decisionIds = const [],
   });
@@ -2026,7 +1732,6 @@ class LeadPlanItem {
   /// 1-based positions of the plan items this one waits for.
   final List<int> after;
   final List<LeadPlanGoal> goals;
-  final List<String> commands;
   final LeadLandsOn? landsOn;
 
   /// Decisions the item's task takes on when the owner confirms the plan.
@@ -2048,7 +1753,6 @@ class LeadPlanItem {
             if (n is num) n.toInt(),
       ],
       goals: _list(json['goals'], LeadPlanGoal.fromJson),
-      commands: _strings(json['commands']),
       landsOn: LeadLandsOn.parse(json['landsOn']),
       decisionIds: _strings(json['decisionIds']),
     );
@@ -2205,27 +1909,23 @@ class LeadTaskDetailModel {
     this.closedAt,
     required this.firstMessageId,
     this.goals = const [],
-    this.allowedCommands = const [],
-    this.approvedCommands = const [],
     this.now,
     this.lastActivityAt,
     this.afterTaskIds = const [],
     this.backlog,
-    this.research = false,
     this.wake,
     this.hold,
     this.busy = false,
     this.doneSummary,
     this.doneWithoutProof = false,
-    this.mergeAfterDone = false,
-    this.integration,
+    this.reopenedAfterDone = false,
     this.base,
-    this.finalCheck = const [],
+    this.newBranch,
+    this.pr,
     this.historyDropped,
     this.safeguards = const [],
     this.firstWords,
     this.needsYouIds = const [],
-    this.evidence = const [],
   });
 
   final String id;
@@ -2241,17 +1941,12 @@ class LeadTaskDetailModel {
   final int? closedAt;
   final String firstMessageId;
   final List<LeadGoalModel> goals;
-  final List<LeadAllowedCommand> allowedCommands;
-  final List<LeadApprovedCommand> approvedCommands;
   final LeadNowModel? now;
   final int? lastActivityAt;
 
   /// Tasks that must be done before this one starts.
   final List<String> afterTaskIds;
   final LeadBacklogMetaModel? backlog;
-
-  /// A label only: a research task is not enforced to be report-only.
-  final bool research;
   final LeadWakeModel? wake;
 
   final LeadHoldModel? hold;
@@ -2262,33 +1957,22 @@ class LeadTaskDetailModel {
   final String? doneSummary;
   final bool doneWithoutProof;
 
-  /// A task that finished without a merge was reopened to take one.
-  final bool mergeAfterDone;
-  final LeadIntegrationModel? integration;
+  /// A finished task was reopened to take an ending goal.
+  final bool reopenedAfterDone;
+
+  /// The branch the task's agent works from.
   final LeadTaskBaseModel? base;
 
-  /// The base once a merge has been attempted, else the one chosen for it.
-  String? get baseBranch => integration?.base ?? base?.branch;
-
-  /// Evidence ids of the final check, in run order.
-  final List<String> finalCheck;
+  /// The name of the new branch the task's agent works on, when the owner asked
+  /// for one.
+  final String? newBranch;
+  final LeadTaskPr? pr;
   final int? historyDropped;
   final List<LeadSafeguardModel> safeguards;
   final String? firstWords;
   final List<String> needsYouIds;
 
-  /// Only a `get_task` result carries rows.
-  final List<LeadEvidenceModel> evidence;
-
-  List<LeadEvidenceModel> _byIds(List<String> ids) => [
-    for (final id in ids)
-      for (final e in evidence)
-        if (e.id == id) e,
-  ];
-
-  List<LeadEvidenceModel> evidenceFor(LeadGoalModel g) => _byIds(g.evidence);
-
-  List<LeadEvidenceModel> get finalCheckEvidence => _byIds(finalCheck);
+  String? get baseBranch => base?.branch;
 
   static LeadTaskDetailModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
@@ -2311,7 +1995,6 @@ class LeadTaskDetailModel {
     }
     final now = json['now'];
     final hold = json['hold'];
-    final integration = json['integration'];
     final base = json['base'];
     final backlog = json['backlog'];
     final wake = json['wake'];
@@ -2329,39 +2012,27 @@ class LeadTaskDetailModel {
       closedAt: _int(json['closedAt']),
       firstMessageId: firstMessageId,
       goals: _list(goals, LeadGoalModel.fromJson),
-      allowedCommands: _list(
-        json['allowedCommands'],
-        LeadAllowedCommand.fromJson,
-      ),
-      approvedCommands: _list(
-        json['approvedCommands'],
-        LeadApprovedCommand.fromJson,
-      ),
       now: now is Map<String, dynamic> ? LeadNowModel.fromJson(now) : null,
       lastActivityAt: _int(json['lastActivityAt']),
       afterTaskIds: _strings(json['afterTaskIds']),
       backlog: backlog is Map<String, dynamic>
           ? LeadBacklogMetaModel.fromJson(backlog)
           : null,
-      research: _bool(json['research']),
       wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
       hold: hold is Map<String, dynamic> ? LeadHoldModel.fromJson(hold) : null,
       busy: json['busy'] is Map,
       doneSummary: _str(json['doneSummary']),
       doneWithoutProof: _bool(json['doneWithoutProof']),
-      mergeAfterDone: json['mergeAfterDone'] is Map,
-      integration: integration is Map<String, dynamic>
-          ? LeadIntegrationModel.fromJson(integration)
-          : null,
+      reopenedAfterDone: json['reopenedAfterDone'] is Map,
       base: base is Map<String, dynamic>
           ? LeadTaskBaseModel.fromJson(base)
           : null,
-      finalCheck: _evidenceIds(json['finalCheck']),
+      newBranch: _newBranchName(json['newBranch']),
+      pr: LeadTaskPr.parse(json['pr']),
       historyDropped: _int(json['historyDropped']),
       safeguards: _list(json['safeguards'], LeadSafeguardModel.fromJson),
       firstWords: _str(json['firstWords']),
       needsYouIds: _strings(json['needsYouIds']),
-      evidence: _list(json['evidence'], LeadEvidenceModel.fromJson),
     );
   }
 }
@@ -2390,17 +2061,15 @@ class LeadTaskModel {
     this.lastActivityAt,
     this.doneSummary,
     this.doneWithoutProof = false,
-    this.integration,
     this.afterTaskIds = const [],
     this.questionWithLead,
-    this.research = false,
-    this.landingId,
+    this.newBranch,
+    this.pr,
     this.wake,
     this.needsYouIds = const [],
     this.safeguardCount = 0,
     this.routineCount = 0,
     this.reportOnly = false,
-    this.unmerged = false,
     this.draft,
     this.digest,
     this.summaryHash = 0,
@@ -2433,24 +2102,23 @@ class LeadTaskModel {
   final int? lastActivityAt;
   final String? doneSummary;
   final bool doneWithoutProof;
-  final LeadIntegrationModel? integration;
 
   /// Tasks that must be done before this one starts.
   final List<String> afterTaskIds;
 
   /// The newest held agent question, which the Lead sees before the owner.
   final LeadQuestionWithLead? questionWithLead;
-  final bool research;
-  final String? landingId;
+
+  /// The new branch the task's agent works on, when the owner asked for one.
+  final String? newBranch;
+
+  /// Set once the Lead proved the agent opened a pull request.
+  final LeadTaskPr? pr;
   final LeadWakeModel? wake;
   final List<String> needsYouIds;
   final int safeguardCount;
   final int routineCount;
   final bool reportOnly;
-
-  /// Finished without its work landing on [baseBranch]; the Done card offers
-  /// to merge it.
-  final bool unmerged;
 
   /// Set only while [state] is [LeadTaskState.draft].
   final LeadTaskDetailModel? draft;
@@ -2462,9 +2130,9 @@ class LeadTaskModel {
   /// task's summary changed rather than on every state frame.
   final int summaryHash;
 
-  /// Where this task merges to: the merge's own base once one ran, else the
-  /// draft's choice.
-  String? get baseBranch => integration?.base ?? draft?.base?.branch;
+  /// The branch a draft's agent will work from; a started task's frame does
+  /// not carry it.
+  String? get baseBranch => draft?.base?.branch;
 
   static LeadTaskModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
@@ -2513,8 +2181,8 @@ class LeadTaskModel {
         doneSummary: draft.doneSummary,
         doneWithoutProof: draft.doneWithoutProof,
         afterTaskIds: draft.afterTaskIds,
-        research: draft.research,
-        landingId: draft.base?.landingId,
+        newBranch: draft.newBranch,
+        pr: draft.pr,
         wake: draft.wake,
         needsYouIds: needsYouIds,
         reportOnly:
@@ -2530,7 +2198,6 @@ class LeadTaskModel {
     if (firstMessageId is! String) return null;
     final now = json['now'];
     final hold = json['hold'];
-    final integration = json['integration'];
     final questionWithLead = json['questionWithLead'];
     final wake = json['wake'];
     return LeadTaskModel(
@@ -2553,21 +2220,17 @@ class LeadTaskModel {
       lastActivityAt: _int(json['lastActivityAt']),
       doneSummary: _str(json['doneSummary']),
       doneWithoutProof: _bool(json['doneWithoutProof']),
-      integration: integration is Map<String, dynamic>
-          ? LeadIntegrationModel.fromJson(integration)
-          : null,
       afterTaskIds: _strings(json['afterTaskIds']),
       questionWithLead: questionWithLead is Map<String, dynamic>
           ? LeadQuestionWithLead.fromJson(questionWithLead)
           : null,
-      research: _bool(json['research']),
-      landingId: _str(json['landingId']),
+      newBranch: _newBranchName(json['newBranch']),
+      pr: LeadTaskPr.parse(json['pr']),
       wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
       needsYouIds: needsYouIds,
       safeguardCount: _int(json['safeguardCount']) ?? 0,
       routineCount: _int(json['routineCount']) ?? 0,
       reportOnly: _bool(json['reportOnly']),
-      unmerged: _bool(json['unmerged']),
       summaryHash: summaryHash,
     );
   }
@@ -2581,7 +2244,6 @@ class LeadApprovalModel {
     this.goalId,
     required this.kind,
     required this.command,
-    required this.commandExact,
     this.hard = false,
     this.risk,
     this.question,
@@ -2599,7 +2261,6 @@ class LeadApprovalModel {
   final String? goalId;
   final LeadApprovalKind kind;
   final String command;
-  final bool commandExact;
   final bool hard;
   final String? risk;
   final String? question;
@@ -2610,27 +2271,20 @@ class LeadApprovalModel {
   final LeadApprovalState state;
   final int? answeredAt;
 
-  /// `app` or `auto`.
+  /// `app`.
   final String? answeredBy;
-
-  /// Only a Lead request authorizes proof commands for the whole task; a
-  /// worker's own prompt is answered one request at a time.
-  bool get offersApproveForTask =>
-      kind == LeadApprovalKind.leadRequest && commandExact && !hard;
 
   static LeadApprovalModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final taskId = json['taskId'];
     final kind = json['kind'];
     final command = json['command'];
-    final commandExact = json['commandExact'];
     final createdAt = _int(json['createdAt']);
     final state = json['state'];
     if (id is! String ||
         taskId is! String ||
         kind is! String ||
         command is! String ||
-        commandExact is! bool ||
         createdAt == null ||
         state is! String) {
       return null;
@@ -2641,7 +2295,6 @@ class LeadApprovalModel {
       goalId: _str(json['goalId']),
       kind: LeadApprovalKind.fromWire(kind),
       command: command,
-      commandExact: commandExact,
       hard: json['hard'] == true,
       risk: _str(json['risk']),
       question: _str(json['question']),
@@ -2840,7 +2493,6 @@ class LeadWorkerModel {
   const LeadWorkerModel({
     required this.sessionId,
     required this.taskId,
-    this.goalIds = const [],
     required this.tool,
     this.branch,
     required this.checkoutKind,
@@ -2854,7 +2506,6 @@ class LeadWorkerModel {
 
   final String sessionId;
   final String taskId;
-  final List<String> goalIds;
   final String tool;
   final String? branch;
   final String checkoutKind;
@@ -2888,7 +2539,6 @@ class LeadWorkerModel {
     return LeadWorkerModel(
       sessionId: sessionId,
       taskId: taskId,
-      goalIds: _strings(json['goalIds']),
       tool: tool,
       branch: _str(json['branch']),
       checkoutKind: checkoutKind,
@@ -2987,7 +2637,6 @@ class LeadStateModel {
     this.leadAnswers = const [],
     this.decisions = const [],
     this.backlog = const LeadBacklogModel(),
-    this.landings = const [],
   });
 
   final String projectId;
@@ -3006,7 +2655,6 @@ class LeadStateModel {
   final List<LeadAnswerSummary> leadAnswers;
   final List<LeadDecisionModel> decisions;
   final LeadBacklogModel backlog;
-  final List<LeadLandingModel> landings;
 
   bool get isOpen => lead != null && lead!.status != LeadRunStatus.closed;
 
@@ -3048,9 +2696,6 @@ class LeadStateModel {
       if (d.scope == LeadDecisionScope.task && d.taskId == null && d.isLive) d,
   ];
 
-  LeadLandingModel? landingById(String id) =>
-      landings.firstWhereOrNull((l) => l.id == id);
-
   LeadWorkerModel? workerBySession(String sessionId) {
     for (final w in workers) {
       if (w.sessionId == sessionId) return w;
@@ -3085,7 +2730,6 @@ class LeadStateModel {
       backlog: backlog is Map<String, dynamic>
           ? (LeadBacklogModel.fromJson(backlog) ?? const LeadBacklogModel())
           : const LeadBacklogModel(),
-      landings: _list(json['landings'], LeadLandingModel.fromJson),
     );
   }
 }
@@ -3126,11 +2770,6 @@ sealed class LeadNotice {
         final kept = json['kept'];
         if (kept is! List) return null;
         return LeadClosedNotice(kept: _list(kept, LeadKeptTask.fromJson));
-      case 'integrated':
-        final taskId = json['taskId'];
-        final sha = json['sha'];
-        if (taskId is! String || sha is! String) return null;
-        return LeadIntegratedNotice(taskId: taskId, sha: sha);
       default:
         return null;
     }
@@ -3141,11 +2780,4 @@ final class LeadClosedNotice extends LeadNotice {
   const LeadClosedNotice({required this.kept});
 
   final List<LeadKeptTask> kept;
-}
-
-final class LeadIntegratedNotice extends LeadNotice {
-  const LeadIntegratedNotice({required this.taskId, required this.sha});
-
-  final String taskId;
-  final String sha;
 }

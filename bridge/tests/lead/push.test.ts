@@ -7,7 +7,7 @@ import type { ComposedPush } from "../../src/push/compose";
 import { LeadPushPlanner } from "../../src/lead/push";
 import { buildLeadStateWire } from "../../src/lead/wire";
 import type { LeadService } from "../../src/lead/service";
-import { commitIn, fakeProofRun, git, makeRig, proofSeams, provenTask, restartedService, stopEverything, until, working, type Rig } from "./support";
+import { makeRig, restartedService, stopEverything, until, working, type Rig } from "./support";
 
 let realRig: Rig | undefined;
 const extras: LeadService[] = [];
@@ -24,13 +24,12 @@ interface FakeWire {
   tasks: Record<string, unknown>[];
   approvals: Record<string, unknown>[];
   needsYou: Record<string, unknown>[];
-  landings: Record<string, unknown>[];
   backlog: { items: Record<string, unknown>[] };
   at: number;
 }
 
 function rig(projectLabel = "antgrid") {
-  const wire: FakeWire = { quiet: false, lead: { sessionId: "LEAD" }, tasks: [], approvals: [], needsYou: [], landings: [], backlog: { items: [] }, at: new Date(2030, 0, 1, 8, 0).getTime() };
+  const wire: FakeWire = { quiet: false, lead: { sessionId: "LEAD" }, tasks: [], approvals: [], needsYou: [], backlog: { items: [] }, at: new Date(2030, 0, 1, 8, 0).getTime() };
   let listener: (() => void) | null = null;
   const sent: { c: ComposedPush; suffix: string }[] = [];
   let wireThrows = false;
@@ -152,17 +151,13 @@ describe("lead push planner", () => {
     expect(r.sent).toHaveLength(1);
   });
 
-  test("stuck, runaway and stopped-unexpectedly each push on their own", async () => {
+  test("a stopped-unexpectedly agent pushes on its own", async () => {
     const r = rig();
     r.task("T1", "Cache");
     r.planner.seed();
-    r.need("n1", "stuck", "T1");
-    r.need("n2", "runaway", "T1");
     r.need("n3", "worker_exited", "T1");
     await r.fire();
     expect(r.sent.map((s) => [s.c.leadEvent, s.c.title, s.c.body])).toEqual([
-      ["stuck", "Cache is stuck", "Still no progress after the lead changed course. Tap to open."],
-      ["runaway", "Cache was paused", "It looked like a loop. Tap to open."],
       ["worker_exited", "Cache stopped unexpectedly", "Its work is kept. Tap to open."],
     ]);
   });
@@ -178,15 +173,13 @@ describe("lead push planner", () => {
     expect(r.sent[0]!.suffix).toBe("lead:lead");
   });
 
-  test("final-check and cleanup holds push as needs you", async () => {
+  test("a cleanup hold pushes as needs you", async () => {
     const r = rig();
     r.task("T1", "T");
     r.planner.seed();
-    r.need("n1", "final_check_blocked", "T1");
     r.need("n2", "cleanup_held", "T1");
     await r.fire();
     expect(r.sent.map((s) => [s.c.leadEvent, s.c.body])).toEqual([
-      ["needs_you", "Couldn't run the final check for T. Tap to open."],
       ["needs_you", "Couldn't clean up T. Tap to open."],
     ]);
   });
@@ -270,17 +263,16 @@ describe("lead push planner", () => {
     expect(r.sent).toHaveLength(4);
   });
 
-  test("a task done onto a ready landing says so, and the task reopened for its pull request says nothing", async () => {
+  test("a task done says so, including one whose pull request goal is done", async () => {
     const r = rig();
-    r.task("T1", "Dark mode", { landingId: "L1" });
-    r.task("T2", "Open the pull request", { goals: [{ id: "g1", title: "Open it", ref: "G1", state: "done", proofKind: "pull_request", fresh: true }] });
-    r.wire.landings.push({ id: "L1", branch: "feature/dark-mode", state: "ready" });
+    r.task("T1", "Dark mode");
+    r.task("T2", "Fix login and open the pull request", { goals: [{ id: "g1", title: "Open it", ref: "G1", state: "done", proofKind: "pull_request", expects: "the link" }] });
     r.planner.seed();
     r.wire.tasks[0]!.state = "done";
     r.wire.tasks[1]!.state = "done";
     await r.fire();
-    expect(r.sent).toHaveLength(1);
-    expect(r.sent[0]!.c).toMatchObject({ title: "Dark mode is done", body: "feature/dark-mode is ready to hand off. Tap to open.", leadEvent: "done" });
+    expect(r.sent.map((s) => s.c.title)).toEqual(["Dark mode is done", "Fix login and open the pull request is done"]);
+    expect(r.sent[0]!.c).toMatchObject({ body: "Tap to open.", leadEvent: "done" });
   });
 
   test("a question about a backlog item names the item", async () => {
@@ -460,30 +452,26 @@ describe("lead push planner over a real service", () => {
   });
 
   test("a needs-you raised during the recovery pass is pushed", async () => {
-    const runner = fakeProofRun();
-    realRig = makeRig(proofSeams(runner));
-    const t = await provenTask(realRig);
-    commitIn(t.copy, "work.txt");
-    await realRig.call(t.id, "run_proof", { goalId: t.goalId });
-    await until(() => t.task().busy === undefined && realRig!.svc.state().evidence.length === 1, "the proof");
-    await realRig.call(t.id, "mark_goal_done", { goalId: t.goalId, summary: "done" });
-    await (realRig.svc as unknown as { ctx: { mutate(fn: (d: any) => unknown, o?: unknown): Promise<unknown> } }).ctx.mutate((d) => {
-      const task = d.tasks[0];
-      task.busy = { op: "integrate", attemptId: "a1", since: 1 };
-      task.integration = {
-        base: "development", state: "running", attemptId: "a1", startedAt: 1,
-        expectedBaseSha: git(realRig!.repo, "rev-parse", "HEAD"), branchSha: git(t.copy, "rev-parse", "HEAD"),
-      };
-    }, { durable: true });
-    stopEverything(realRig);
+    realRig = makeRig();
+    const { workerId } = await working(realRig);
+    const rig2 = realRig;
+    stopEverything(rig2);
     const sent: ComposedPush[] = [];
     let planner: LeadPushPlanner | undefined;
-    const a = restartedService(realRig, { ...proofSeams(runner), onStoreLoaded: () => planner?.seed() }, extras);
+    const a = restartedService(rig2, {
+      onStoreLoaded: () => planner?.seed(),
+      sessions: {
+        get: (i) => rig2.rows.get(i), list: () => [...rig2.rows.values()], create: () => { throw new Error("no"); },
+        start: (i) => { if (i === workerId) throw new Error("will not start"); rig2.rows.get(i)!.running = true; },
+        stop: () => {}, archive: () => {}, delete: () => true,
+        isRunning: (i) => rig2.rows.get(i)?.running === true, isLiveRun: () => false,
+      },
+    }, extras);
     planner = new LeadPushPlanner({ api: a.svc, projectLabel: () => "p", send: (c) => sent.push(c) });
     await a.svc.start();
     await new Promise((r) => setTimeout(r, 50));
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.title).toEndWith(" needs you");
+    expect(sent[0]!.title).toEndWith(" stopped unexpectedly");
     expect(sent[0]!.taskId).toBe(a.svc.state().tasks[0]!.id);
     planner.dispose();
   });

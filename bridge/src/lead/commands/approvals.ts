@@ -2,20 +2,16 @@
 // user's act alone: every entry here refuses actor "lead" before it reads
 // anything.
 
-import { randomUUID } from "node:crypto";
-import { classifyDestructive } from "../../safety/destructive-floor";
 import {
   LeadRefusal,
-  type LeadApproval,
   type LeadNeedsYou,
   type LeadNeedsYouKind,
   type LeadTask,
   type WorkerPermissionInfo,
 } from "../contracts";
-import { commandsEqual, isSingleLineCommand } from "../command-match";
 import { leadLineDigest } from "../outbound-gate";
 import type { LeadCtx } from "../service";
-import { LEAD_EVENT, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
+import { LEAD_EVENT, TASK_DONE_REPLAN_TAIL } from "../templates";
 import { answerWorkerPrompt, approvalForPrompt } from "../worker-approvals";
 import {
   assignSlots,
@@ -27,7 +23,6 @@ import {
   openApproval,
   openNeedsYou,
   raiseNeedsYou,
-  recordHintForUser,
   requireUser,
   resolveNeedsYou,
   stopWorkerSessions,
@@ -36,64 +31,13 @@ import {
   type Result,
 } from "./tasks";
 import { answerLeadQuestion } from "./ask-user";
-import { noteLandingRemote, settleLanding } from "./landings";
 import { onTaskFinishedForBacklog } from "./backlog";
 import { answerWorkerQuestion, takeQuestion } from "./questions";
 import { clearWorkerFailed, handToFresh, restartLead, restartWorker, retryCleanup, sendThroughGate } from "./workers";
-import { retryBlockedIntegration } from "./proof";
-
-const MAX_OPEN_LEAD_REQUESTS = 3;
 
 // ---------------------------------------------------------------------------
 // Lead tools
 // ---------------------------------------------------------------------------
-
-export async function requestApproval(
-  ctx: LeadCtx,
-  actor: Actor,
-  input: { taskId: string; goalId?: string; command: string; question: string; touches?: string; blocksText?: string },
-): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead requests approvals this way.");
-  if (!isSingleLineCommand(input.command)) {
-    throw new LeadRefusal("COMMAND_NOT_SINGLE_LINE", "A command must be one single line with no line breaks.");
-  }
-  return ctx.mutate((d) => {
-    const task = findTask(d, input.taskId);
-    unfinished(task);
-    if (input.goalId !== undefined && !task.goals.some((g) => g.id === input.goalId)) {
-      throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${input.goalId} on this task.`);
-    }
-    const known = [...task.allowedCommands.map((a) => a.command), ...task.approvedCommands.map((a) => a.command)];
-    if (known.some((c) => commandsEqual(c, input.command))) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "Already allowed.");
-    }
-    const open = d.approvals.filter((a) => a.taskId === task.id && a.kind === "lead_request" && a.state === "open");
-    if (open.length >= MAX_OPEN_LEAD_REQUESTS) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "Wait for the user to answer the open questions.");
-    }
-    const floor = classifyDestructive(input.command, ctx.projectPath);
-    const flagged = floor.hard[0] ?? floor.warnings[0];
-    const at = ctx.now();
-    const approval: LeadApproval = {
-      id: randomUUID(),
-      taskId: task.id,
-      ...(input.goalId ? { goalId: input.goalId } : {}),
-      kind: "lead_request",
-      command: input.command,
-      commandExact: true,
-      hard: floor.hard.length > 0,
-      ...(flagged ? { risk: flagged.matched.slice(0, 200) } : {}),
-      question: input.question,
-      ...(input.touches ? { touches: input.touches } : {}),
-      ...(input.blocksText ? { blocksText: input.blocksText } : {}),
-      createdAt: at,
-      state: "open",
-    };
-    openApproval(d, approval, at);
-    hist(task, at, "approval_opened", `Asked to approve: ${input.command}`.slice(0, 200));
-    return { approvalId: approval.id };
-  });
-}
 
 export async function describeApproval(
   ctx: LeadCtx,
@@ -104,25 +48,11 @@ export async function describeApproval(
   return ctx.mutate((d) => {
     const a = d.approvals.find((x) => x.id === input.approvalId);
     if (!a) throw new LeadRefusal("UNKNOWN_APPROVAL", `There is no approval ${input.approvalId}.`);
-    if (a.kind === "lead_request") {
-      throw new LeadRefusal("INVALID_ARGUMENT", "Only an approval raised by an agent or a held message can be described.");
-    }
     // The user often answers before the Lead's turn runs; that is not an error worth a reply.
     if (a.state !== "open") return { described: false, reason: "already_answered" };
     a.question = input.question;
     if (input.touches !== undefined) a.touches = input.touches;
     if (input.blocksText !== undefined) a.blocksText = input.blocksText;
-    return {};
-  });
-}
-
-export async function suggestHint(ctx: LeadCtx, actor: Actor, input: { taskId: string; hint: string }): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead suggests hints.");
-  return ctx.mutate((d) => {
-    const task = findTask(d, input.taskId);
-    const ny = openNeedsYou(d, (n) => n.kind === "stuck" && n.taskId === task.id);
-    if (!ny) throw new LeadRefusal("INVALID_ARGUMENT", "A hint can only be suggested while the task is stuck.");
-    ny.detail = { ...(ny.detail ?? {}), hint: input.hint.slice(0, 500) };
     return {};
   });
 }
@@ -134,7 +64,7 @@ export async function suggestHint(ctx: LeadCtx, actor: Actor, input: { taskId: s
 export async function answerApproval(
   ctx: LeadCtx,
   actor: Actor,
-  input: { approvalId: string; decision: "deny" | "approve_once" | "approve_task" },
+  input: { approvalId: string; decision: "deny" | "approve_once" },
 ): Promise<Result> {
   requireUser(actor, "answer an approval");
   const before = ctx.read().approvals.find((a) => a.id === input.approvalId);
@@ -142,17 +72,8 @@ export async function answerApproval(
   if (before.state !== "open") {
     throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: before.state });
   }
-  if (input.decision === "approve_task" && (!before.commandExact || before.hard)) {
-    throw new LeadRefusal("APPROVE_ONCE_ONLY", "This can only be approved once: it is not one exact command line, or it is destructive.");
-  }
-
   let option: { optionId: string } | undefined;
   if (before.kind === "worker_prompt") {
-    // Approving a worker's command for the whole task would be Antgrid vouching for commands it
-    // does not read; only the proof runner's commands (lead_request cards) carry that standing.
-    if (input.decision === "approve_task") {
-      throw new LeadRefusal("APPROVE_ONCE_ONLY", "An agent's request can only be allowed once or denied.");
-    }
     const options = ctx.promptOptions.get(before.id);
     if (!options || !before.permission) {
       await ctx.mutate((d) => withdrawOne(d, before.id, ctx.now()));
@@ -166,23 +87,20 @@ export async function answerApproval(
     if (a.state !== "open") throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: a.state });
     const at = ctx.now();
     const task = d.tasks.find((t) => t.id === a.taskId);
-    a.state = input.decision === "deny" ? "denied" : input.decision === "approve_once" ? "approved_once" : "approved_task";
+    a.state = input.decision === "deny" ? "denied" : "approved_once";
     a.answeredAt = at;
     a.answeredBy = "app";
     resolveNeedsYou(d, at, (n) => n.approvalId === a.id);
     if (task) {
       hist(task, at, "approval_answered", `${a.state.replace("_", " ")}: ${a.command}`.slice(0, 200));
-      if (input.decision !== "deny" && a.kind === "lead_request") {
-        task.approvedCommands.push({ command: a.command, approvalId: a.id, at, ...(input.decision === "approve_once" ? { once: true } : {}) });
-      }
     }
     return { taskTitle: task?.title ?? "", kind: a.kind, workerId: a.workerId, taskId: a.taskId, lineText: a.lineText, command: a.command };
   });
 
-  // The worker already has the user's answer and the card shows the command, so only an answer
-  // to something the Lead asked for (or a held line it sent) is news that needs its turn.
+  // The worker already has the user's answer and the card shows the command, so only an
+  // answer about a hard line is news that needs its turn.
   if (decided.kind !== "worker_prompt") {
-    const phrase = input.decision === "deny" ? "denied" : input.decision === "approve_once" ? "approved once" : "approved for this task";
+    const phrase = input.decision === "deny" ? "denied" : "approved once";
     ctx.event("approval_answered", { t: decided.taskTitle, command: decided.command, decision: phrase }, [decided.taskId]);
   }
 
@@ -226,7 +144,7 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
   if (!worker || !task || isFinished(task)) return "held";
 
   // The Lead is not woken: it sees open cards in its state block, and the user answers them.
-  const approval = approvalForPrompt(task, worker.goalIds[0], sessionId, req, ctx.now());
+  const approval = approvalForPrompt(task, undefined, sessionId, req, ctx.now());
   ctx.promptOptions.set(approval.id, req.options);
   void ctx
     .mutate((d) => {
@@ -255,12 +173,8 @@ export function onWorkerRequestRetracted(ctx: LeadCtx, sessionId: string, permis
 
 const CHOICES: Record<LeadNeedsYouKind, readonly string[]> = {
   approval: [],
-  stuck: ["stop_task", "send_hint"],
-  runaway: ["stop_task", "let_continue"],
   worker_exited: ["hand_to_fresh", "restart"],
   no_proof: ["mark_done_anyway", "ask_for_proof"],
-  base_blocked: ["retry"],
-  final_check_blocked: ["retry"],
   cleanup_held: ["retry"],
   lead_stopped: ["restart_lead"],
   cancel_confirm: ["cancel_task", "keep_working"],
@@ -308,10 +222,6 @@ async function answerNeedsYouOnce(ctx: LeadCtx, actor: Actor, input: NeedsYouAns
   const taskOf = (): LeadTask | undefined => (ny.taskId ? ctx.read().tasks.find((t) => t.id === ny.taskId) : undefined);
 
   switch (`${ny.kind}:${input.choice}`) {
-    case "stuck:stop_task":
-    case "runaway:stop_task":
-      await stopTask(ctx, ny);
-      return {};
     case "worker_failed:stop_task":
       await stopTask(ctx, ny);
       await ctx.mutate((d) => {
@@ -369,25 +279,6 @@ async function answerNeedsYouOnce(ctx: LeadCtx, actor: Actor, input: NeedsYouAns
       ctx.outbox.drainAll();
       return {};
     }
-    case "stuck:send_hint":
-      return sendHint(ctx, ny, input.text);
-    case "runaway:let_continue": {
-      const task = taskOf();
-      if (!task) return {};
-      const workerIds = ctx.read().workers.filter((w) => w.taskId === task.id).map((w) => w.sessionId);
-      ctx.runaway.release(task.id, workerIds);
-      await ctx.mutate((d) => {
-        const t = d.tasks.find((x) => x.id === task.id);
-        if (t) {
-          delete t.hold;
-          hist(t, ctx.now(), "runaway_released", "The user let the task continue.");
-        }
-        resolveNeedsYou(d, ctx.now(), (n) => n.id === ny.id);
-      });
-      ctx.event("runaway_released", { t: task.title }, [task.id]);
-      ctx.outbox.drainAll();
-      return {};
-    }
     case "worker_exited:restart": {
       const r = await restartWorker(ctx, "user", { workerId: ny.workerId ?? "" });
       await resolve();
@@ -406,9 +297,6 @@ async function answerNeedsYouOnce(ctx: LeadCtx, actor: Actor, input: NeedsYouAns
       if (goal && ny.taskId) ctx.event("no_proof_asked", { g: goal.title }, [ny.taskId]);
       return {};
     }
-    case "base_blocked:retry":
-    case "final_check_blocked:retry":
-      return retryBlockedIntegration(ctx, ny);
     case "cleanup_held:retry": {
       return retryCleanup(ctx, ny.id);
     }
@@ -449,46 +337,14 @@ async function stopTask(ctx: LeadCtx, ny: LeadNeedsYou): Promise<void> {
   await stopWorkerSessions(ctx, ids);
 }
 
-async function sendHint(ctx: LeadCtx, ny: LeadNeedsYou, text: string | undefined): Promise<Result> {
-  if (!text || text.trim().length === 0) throw new LeadRefusal("INVALID_ARGUMENT", "A hint needs some text.");
-  const taskId = ny.taskId;
-  if (!taskId) throw new LeadRefusal("INVALID_ARGUMENT", "This item has no task.");
-  const task = findTask(ctx.read(), taskId);
-  const workers = ctx.read().workers.filter((w) => w.taskId === taskId && !w.gone);
-  const target = [...workers].sort((a, b) => (b.lastReportAt ?? b.startedAt) - (a.lastReportAt ?? a.startedAt))[0];
-  if (!target) throw new LeadRefusal("WORKER_GONE", "No agent is left on this task to send it to.");
-
-  const message = await ctx.mutate((d) => recordHintForUser("user", d, ctx.now(), text, taskId));
-  const outcome = await sendThroughGate(ctx, taskId, target.sessionId, text);
-  if (outcome.status === "refused") throw new LeadRefusal(outcome.code, outcome.message);
-  if (outcome.status === "held_for_approval") return { status: "held_for_approval", approvalId: outcome.approval.id };
-
-  await ctx.mutate((d) => {
-    const t = d.tasks.find((x) => x.id === taskId);
-    if (t) {
-      delete t.hold;
-      t.stall = ctx.stall.afterHint(t.stall);
-    }
-    resolveNeedsYou(d, ctx.now(), (n) => n.id === ny.id);
-  });
-  ctx.queueUser(message.id, renderLeadUser({ messageId: message.id, text, taskTitle: task.title, clause: "hint" }));
-  ctx.outbox.drainAll();
-  return { status: "queued" };
-}
-
 async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
-  let landing: { ready?: string } = {};
   let replan = false;
   const out = await ctx.mutate((d) => {
     const t = ny.taskId ? d.tasks.find((x) => x.id === ny.taskId) : undefined;
     const g = t?.goals.find((x) => x.id === ny.goalId);
     if (!t || !g) throw new LeadRefusal("UNKNOWN_GOAL", "That goal is gone.");
-    // A second tap must not finish the task, open a re-plan window or settle its branch twice.
+    // A second tap must not finish the task or open a re-plan window twice.
     if (!openNeedsYou(d, (n) => n.id === ny.id)) throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: "resolved" });
-    // Only a pull request link finishes this goal; without one the branch would stay publishing for good.
-    if (g.proof.kind === "pull_request") {
-      throw new LeadRefusal("INVALID_ARGUMENT", "This goal is done when the pull request link is proven.");
-    }
     const at = ctx.now();
     g.state = "done";
     g.doneAt = at;
@@ -502,15 +358,12 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
       t.state = "done";
       t.finishedAt = at;
       hist(t, at, "task_done", "Task done.");
-      landing = settleLanding(d, t.base?.landingId, at);
-      replan = onTaskFinishedForBacklog(d, t, at);
+      replan = t.reopenedAfterDone ? false : onTaskFinishedForBacklog(d, t, at);
     }
-    return { g: g.title, title: t.title, taskId: t.id, landingId: t.base?.landingId, finished: t.state === "done" };
+    return { g: g.title, title: t.title, taskId: t.id, finished: t.state === "done" };
   });
   ctx.event("done_anyway", { g: out.g }, [out.taskId]);
   if (replan) ctx.eventLine(`${LEAD_EVENT.task_done({ t: out.title })}${TASK_DONE_REPLAN_TAIL}`, [out.taskId]);
-  if (landing.ready !== undefined) ctx.event("landing_ready", { branch: landing.ready }, [out.taskId]);
-  if (landing.ready !== undefined && out.landingId !== undefined) await noteLandingRemote(ctx, out.landingId);
   if (out.finished) await assignSlots(ctx);
   return {};
 }

@@ -25,7 +25,6 @@ import { dirname, join } from "node:path";
 import { atomicWriteFile } from "../discovery";
 import { logger } from "../logger";
 import {
-  LEAD_MAX_LANDINGS,
   LEAD_STORE_VERSION,
   LeadRefusal,
   LeadStoreStateSchema,
@@ -33,7 +32,6 @@ import {
   MAX_DECISIONS_STORED,
   MAX_LIVE_DECISIONS_PER_SCOPE,
   MAX_WORKERS_STORED,
-  MAX_EVIDENCE_KEPT,
   MAX_FINISHED_TASKS_KEPT,
   MAX_HISTORY_PER_TASK,
   MAX_NEEDS_YOU_KEPT,
@@ -56,8 +54,6 @@ import {
   type HistoryEvent,
   type LeadApproval,
   type LeadDecision,
-  type LeadEvidence,
-  type LeadLanding,
   type LeadNeedsYou,
   type LeadStoreState,
   type LeadTask,
@@ -101,9 +97,7 @@ export function emptyLeadState(projectId: string): LeadStoreState {
     approvals: [],
     needsYou: [],
     workers: [],
-    evidence: [],
     decisions: [],
-    landings: [],
     backlog: emptyLeadBacklog(),
   };
 }
@@ -195,9 +189,7 @@ const TOP_LEVEL_CAPS: [string, number][] = [
   ["approvals", MAX_APPROVALS_KEPT],
   ["needsYou", MAX_NEEDS_YOU_KEPT],
   ["workers", MAX_WORKERS_STORED],
-  ["evidence", MAX_EVIDENCE_KEPT],
   ["decisions", MAX_DECISIONS_STORED],
-  ["landings", LEAD_MAX_LANDINGS],
 ];
 
 const MAX_PLANS_KEPT = 10;
@@ -349,24 +341,15 @@ function enforceUserTextBudget(state: LeadStoreState): void {
   for (const m of state.userMessages) {
     if (total <= USER_TEXT_BUDGET) return;
     // Unbound text is still waiting for its task; an authorizing message of an
-    // open task is the evidence its allowed commands rest on.
+    // open task is the user's own word for what the Lead may do.
     if (m.trimmed || m.binding === null) continue;
-    // A plan_ok is the evidence its item's goals and commands rest on.
+    // A plan_ok is the user's own word for its item's goals.
     if ((authorizes(m) || m.via === "plan_ok") && messageIsOnOpenTask(state, m)) continue;
     const before = m.text.length;
     m.text = preview(m.text);
     m.trimmed = true;
     total -= before - m.text.length;
   }
-}
-
-function referencedEvidenceIds(state: LeadStoreState): Set<string> {
-  const ids = new Set<string>();
-  for (const task of state.tasks) {
-    for (const goal of task.goals) for (const e of goal.evidence) ids.add(e.evidenceId);
-    for (const e of task.finalCheck ?? []) ids.add(e.evidenceId);
-  }
-  return ids;
 }
 
 export const ring = {
@@ -394,12 +377,6 @@ export const ring = {
   needsYou(state: LeadStoreState, n: LeadNeedsYou): void {
     makeRoom(state.needsYou, MAX_NEEDS_YOU_KEPT, (x) => x.resolvedAt !== undefined);
     state.needsYou.push(n);
-  },
-
-  evidence(state: LeadStoreState, e: LeadEvidence): void {
-    const referenced = referencedEvidenceIds(state);
-    makeRoom(state.evidence, MAX_EVIDENCE_KEPT, (x) => !referenced.has(x.id));
-    state.evidence.push(e);
   },
 
   /** A full array must never refuse a new agent: rows of closed tasks go first,
@@ -455,13 +432,6 @@ export const ring = {
   changeSet(state: LeadStoreState, c: BacklogChangeSet): void {
     makeRoom(state.backlog.changeSets, MAX_CHANGE_SETS_KEPT);
     state.backlog.changeSets.push(c);
-  },
-
-  /** Published landings go first, oldest first; the caller refuses before the
-   *  ring is full of unpublished ones. */
-  landing(state: LeadStoreState, l: LeadLanding): void {
-    makeRoom(state.landings, LEAD_MAX_LANDINGS, (x) => x.state === "published");
-    state.landings.push(l);
   },
 };
 

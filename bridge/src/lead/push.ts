@@ -20,18 +20,12 @@ function eventForKind(kind: LeadNeedsYouKind): Exclude<LeadPushEvent, "done"> {
   switch (kind) {
     case "approval":
     case "no_proof":
-    case "base_blocked":
-    case "final_check_blocked":
     case "cleanup_held":
     case "cancel_confirm":
     case "worker_question":
     case "worker_failed":
     case "lead_question":
       return "needs_you";
-    case "stuck":
-      return "stuck";
-    case "runaway":
-      return "runaway";
     case "worker_exited":
       return "worker_exited";
     case "lead_stopped":
@@ -177,14 +171,6 @@ export class LeadPushPlanner {
   }
 
   private emitDone(w: LeadStateWire, t: WireTask): void {
-    // A task reopened only to open the pull request has already announced its own work.
-    if ("goals" in t && t.goals.some((g) => "proofKind" in g && g.proofKind === "pull_request" && g.state === "done")) return;
-    const landingId = "landingId" in t ? t.landingId : undefined;
-    const landing = landingId ? w.landings.find((l) => l.id === landingId && l.state === "ready") : undefined;
-    if (landing) {
-      this.send(w, "done", t.id, `${t.title} is done`, `${landing.branch} is ready to hand off. Tap to open.`);
-      return;
-    }
     const summary = ("doneSummary" in t ? t.doneSummary : undefined)?.trim();
     const reportOnly = "reportOnly" in t && t.reportOnly;
     const body = summary ? `${finish(summary)} ${reportOnly ? "Tap to read them." : "Tap to open."}` : "Tap to open.";
@@ -208,12 +194,6 @@ export class LeadPushPlanner {
           taskId === null ? `The ${this.deps.projectLabel()} lead needs you` : `${name} needs you`,
           `${finish(question)} Tap to open.`,
         );
-        return;
-      case "stuck":
-        this.send(w, event, taskId, `${name} is stuck`, "Still no progress after the lead changed course. Tap to open.");
-        return;
-      case "runaway":
-        this.send(w, event, taskId, `${name} was paused`, "It looked like a loop. Tap to open.");
         return;
       case "worker_exited":
         this.send(w, event, taskId, `${name} stopped unexpectedly`, "Its work is kept. Tap to open.");

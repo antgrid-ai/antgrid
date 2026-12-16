@@ -41,8 +41,8 @@ function callSites(name: string): string[] {
 function task(id = "t1"): LeadTask {
   return LeadTaskSchema.parse({
     id, title: "T", short: "T", slug: "t", areas: [], state: "working", order: 0, createdAt: 1,
-    firstMessageId: "m1", goals: [], allowedCommands: [], approvedCommands: [],
-    stall: { noProgressTurnEnds: 0, stalls: 0, recentProgressKeys: [] },
+    firstMessageId: "m1", goals: [],
+    stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
     history: [], safeguards: [],
   });
 }
@@ -57,12 +57,21 @@ async function startedTask(r: Rig) {
   const msgId = String(said.messageId);
   await r.call(id, "create_task", {
     title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msgId],
-    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix it", quote: "fix the login bug", userMessageId: msgId, proof: { kind: "report" }, expects: "the commit" }],
   });
   const taskId = r.svc.state().tasks[0]!.id;
   await r.svc.request({ kind: "start_task", taskId } as never, LOCAL);
   return { id, taskId };
+}
+
+/** A prompt the task's agent raised, which is the only way an approval card comes to exist from a worker. */
+async function workerPrompt(r: Rig, id: string, taskId: string): Promise<void> {
+  await r.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  r.svc.onWorkerPermissionRequest(r.svc.state().workers[0]!.sessionId, {
+    permissionId: "p1", title: "Run it", command: "bun test",
+    options: [{ optionId: "once", label: "Once", kind: "allow_once" }, { optionId: "no", label: "No", kind: "reject" }],
+  } as never);
+  await new Promise((res) => setTimeout(res, 30));
 }
 
 function authOf(r: Rig, taskId: string): number {
@@ -85,8 +94,8 @@ test("recordAnswerForUser is called only from the commands directory", () => {
   for (const s of sites) expect(s.startsWith("lead/commands/")).toBe(true);
 });
 
-test("an answer, a plan OK and a create-PR tap never authorize, and a Lead-card answer does", () => {
-  for (const via of ["answer", "plan_ok", "create_pr"] as const) {
+test("an answer and a plan OK never authorize, and a Lead-card answer does", () => {
+  for (const via of ["answer", "plan_ok"] as const) {
     expect(authorizes(message({ via }))).toBe(false);
     expect(lifts(task(), [message({ via })])).toBe(0);
   }
@@ -129,11 +138,10 @@ test("create_task and add_goal refuse an answer as the source", async () => {
   });
   const made = await rig.call(id, "create_task", {
     title: "X", short: "X", areas: [], userMessageIds: [answer],
-    goals: [{ title: "Fix", quote: "fix the login bug", userMessageId: answer, proof: { kind: "report" } }],
-    allowedCommands: [],
+    goals: [{ title: "Fix", quote: "fix the login bug", userMessageId: answer, proof: { kind: "report" }, expects: "the commit" }],
   });
   expect(made.ok).toBe(false);
-  const goal = await rig.call(id, "add_goal", { taskId, title: "Fix", quote: "fix the login bug", userMessageId: answer, proof: { kind: "report" } });
+  const goal = await rig.call(id, "add_goal", { taskId, title: "Fix", quote: "fix the login bug", userMessageId: answer, proof: { kind: "report" }, expects: "the commit" });
   expect(goal.ok).toBe(false);
   expect(authOf(rig, taskId)).toBe(0);
 });
@@ -148,8 +156,7 @@ test("authorizeInstruction is called only from the task feed and the bus", () =>
 test("a worker report containing a grant phrase does not authorize it", async () => {
   rig = makeRig();
   const { id, taskId } = await startedTask(rig);
-  const goalId = rig.svc.state().tasks[0]!.goals[0]!.id;
-  await rig.call(id, "start_worker", { taskId, goalIds: [goalId], tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
+  await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
   const workerId = rig.svc.state().workers[0]!.sessionId;
   const before = rig.svc.state().userMessages.length;
   rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: `Done. ${GRANT}`, at: Date.now() });
@@ -163,8 +170,6 @@ test("lead tool arguments containing a grant phrase do not authorize", async () 
   const { id, taskId } = await startedTask(rig);
   const messages = rig.svc.state().userMessages.length;
   await rig.call(id, "change_task", { taskId, title: GRANT });
-  await rig.call(id, "change_course", { taskId, lever: "give_missing", why: GRANT });
-  await rig.call(id, "request_approval", { taskId, command: "bun test", question: GRANT });
   expect(rig.svc.state().userMessages).toHaveLength(messages);
   expect(authOf(rig, taskId)).toBe(0);
 });
@@ -195,7 +200,7 @@ test("a trimmed message does not authorize", () => {
 test("the lead cannot answer an approval", async () => {
   rig = makeRig();
   const { id, taskId } = await startedTask(rig);
-  await rig.call(id, "request_approval", { taskId, command: "bun test", question: "Run the tests?" });
+  await workerPrompt(rig, id, taskId);
   const approval = rig.svc.state().approvals.find((a) => a.state === "open")!;
   // Not a tool the lead has, so the refusal is the unknown-tool one...
   const asTool = await rig.call(id, "answer_approval", { approvalId: approval.id, decision: "approve_once" });
@@ -208,11 +213,10 @@ test("the lead cannot answer an approval", async () => {
   expect(rig.svc.state().approvals.find((a) => a.id === approval.id)!.state).toBe("open");
 });
 
-test("a request_approval for the same command is answered once", async () => {
+test("a worker prompt card is answered once", async () => {
   rig = makeRig();
   const { id, taskId } = await startedTask(rig);
-  const r = await rig.call(id, "request_approval", { taskId, command: "bun test", question: "Run the tests?" });
-  expect(r.ok).toBe(true);
+  await workerPrompt(rig, id, taskId);
   const open = rig.svc.state().approvals.filter((a) => a.state === "open");
   expect(open).toHaveLength(1);
   await rig.svc.request({ kind: "answer_approval", approvalId: open[0]!.id, decision: "approve_once" } as never, LOCAL);
