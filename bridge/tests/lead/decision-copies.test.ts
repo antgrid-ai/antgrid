@@ -155,13 +155,21 @@ test("replacing or dropping one task's copy names the copies other tasks still h
   const two = await createWith(id, 2, [did]);
   const three = await createWith(id, 3, [did]);
   const copyOn = (t: string) => liveDecisionsFor(rig.svc.state(), t)[0]!.id;
-  const [c2, c3] = [copyOn(two), copyOn(three)];
+  const [c1, c2, c3] = [copyOn(one), copyOn(two), copyOn(three)];
 
   const later = await say("Push the fix for bug 1 after all.");
-  const replaced = await rig.call(id, "record_decision", {
-    taskId: one, text: "Push the fix for bug 1", quote: "Push the fix for bug 1", userMessageId: later, supersedes: copyOn(one),
-  });
+  const supersede = (taskId: string, supersedes: string) =>
+    rig.call(id, "record_decision", { taskId, text: "Push the fix for bug 1", quote: "Push the fix for bug 1", userMessageId: later, supersedes });
+  const crossed = await supersede(one, c2);
+  expect(crossed).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
+  expect(JSON.stringify(crossed)).toContain(`belongs to \\"Fix bug 2\\"; give that task's id`);
+  const replaced = await supersede(one, c1);
   expect(replaced.ok).toBe(true);
+  const again = await say("Push the fix for bug 1 today.");
+  const stale = await rig.call(id, "record_decision", {
+    taskId: one, text: "Push the fix for bug 1 today", quote: "Push the fix for bug 1 today", userMessageId: again, supersedes: c1,
+  });
+  expect(JSON.stringify(stale)).toContain("no longer live");
   const others = (replaced as unknown as { result: { otherCopies: Array<{ decisionId: string; taskId: string; task: string }> } }).result.otherCopies;
   expect(others).toEqual([
     { decisionId: c2, taskId: two, task: "Fix bug 2" },

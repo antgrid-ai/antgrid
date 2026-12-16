@@ -134,10 +134,18 @@ export async function recordDecision(
     if (i.supersedes !== undefined) {
       old = d.decisions.find((x) => x.id === i.supersedes);
       if (!old) throw new LeadRefusal("UNKNOWN_DECISION", "There is no decision with that id.");
-      if (old.state !== "live" || old.scope !== scope || (scope === "task" && old.taskId !== taskId)) {
+      if (old.state !== "live") throw new LeadRefusal("INVALID_ARGUMENT", "That decision is no longer live; there is nothing to supersede.");
+      if (old.scope !== scope) {
         throw new LeadRefusal(
           "INVALID_ARGUMENT",
-          "A decision for a task already wins over one for every task; do not supersede across them.",
+          "That decision has another scope. A decision for a task already wins over one for every task; do not supersede across them.",
+        );
+      }
+      if (scope === "task" && old.taskId !== taskId) {
+        const owner = d.tasks.find((t) => t.id === old!.taskId);
+        throw new LeadRefusal(
+          "INVALID_ARGUMENT",
+          `That decision belongs to ${owner ? `"${owner.title}"` : "another task"}; give that task's id to supersede it.`,
         );
       }
       if (!saidAfterSource(d, m, old)) throw new LeadRefusal("MESSAGE_NOT_ASKING", NOT_NEWER);
