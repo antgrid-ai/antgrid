@@ -449,7 +449,10 @@ const String kLeadUnavailableNotYet =
     'Not available as the lead yet. The lead can still use it for the work.';
 const String kLeadUnavailableNoReadOnly =
     "Can't be the lead: its read-only setup couldn't be confirmed. The lead can still use it for the work.";
-const String kLeadOnePerProject = 'One per project.';
+const String kLeadAlreadyOpenHeading = 'This project has a lead';
+const String kLeadAlreadyOpenSub =
+    'There is one lead per project. Talk to it in its chat.';
+const String kLeadOpenChat = 'Open the lead chat';
 
 // ---- Sidebar ---------------------------------------------------------------
 

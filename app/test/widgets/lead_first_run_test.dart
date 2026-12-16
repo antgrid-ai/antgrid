@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_strings.dart';
@@ -34,10 +36,24 @@ import '../helpers/toast_host.dart';
 import '../lead/lead_fixtures.dart';
 
 class _FakeLead implements LeadService {
-  _FakeLead(this.currentState);
+  _FakeLead(this._state);
+
+  LeadStateModel? _state;
+
+  /// How often anything asked for the state; opening the chat reads it first.
+  int stateReads = 0;
 
   @override
-  LeadStateModel? currentState;
+  LeadStateModel? get currentState {
+    stateReads++;
+    return _state;
+  }
+
+  /// Runs once an open succeeds, as the bridge's advert would arrive.
+  void Function()? onOpened;
+
+  /// Holds a say until completed.
+  Completer<void>? sayGate;
 
   final sent = <({String kind, Map<String, Object?> fields})>[];
 
@@ -50,7 +66,11 @@ class _FakeLead implements LeadService {
     Map<String, Object?> fields = const {},
   ]) async {
     sent.add((kind: kind, fields: fields));
-    if (kind == LeadActionKind.open) currentState = leadStateFixture();
+    if (kind == LeadActionKind.open) {
+      _state = leadStateFixture();
+      onOpened?.call();
+    }
+    if (kind == LeadActionKind.say) await sayGate?.future;
     return const LeadResultMessage(requestId: 'r', ok: true, result: {});
   }
 
@@ -256,7 +276,8 @@ void main() {
     expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '');
   });
 
-  testWidgets('with a lead already open Show me the goals only says', (tester) async {
+  testWidgets('with a lead already open the tab offers its chat, not a new one',
+      (tester) async {
     final lead = _FakeLead(leadStateFixture());
     await pump(
       tester,
@@ -264,17 +285,61 @@ void main() {
       lead: lead,
       leadOpen: true,
     );
-    // The disabled picker has no menu to open.
-    await tester.tap(find.textContaining('Lead: '));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text(kLeadPickerGroupCan), findsNothing);
-    await tester.enterText(find.byType(EditableText), 'go');
+    expect(find.text(kLeadAlreadyOpenHeading), findsOneWidget);
+    expect(find.byType(EditableText), findsNothing);
+    expect(find.text(kLeadShowGoals), findsNothing);
+    expect(find.text(kLeadFirstRunHeading), findsNothing);
+    expect(lead.stateReads, 0);
+    await tester.tap(find.text(kLeadOpenChat));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    // Opening the chat looks the Lead up; it never asks the bridge for one.
+    expect(lead.stateReads, greaterThan(0));
+    expect(lead.sent, isEmpty);
+  });
+
+  testWidgets('the form stays while a start runs, though the Lead it opened '
+      'already shows as open', (tester) async {
+    final lead = _FakeLead(null)..sayGate = Completer<void>();
+    final container = await pump(
+      tester,
+      const SingleChildScrollView(child: LeadFirstRun()),
+      lead: lead,
+    );
+    lead.onOpened = () => container.read(leadSummaryProvider.notifier).setLocal({
+      'p': const LeadAdvertSummary(
+        open: true,
+        status: LeadRunStatus.running,
+        sessionId: 's-lead',
+        tasks: 0,
+        unfinished: 0,
+        needsYou: 0,
+      ),
+    });
+    await tester.enterText(find.byType(EditableText), 'ship it');
     await tester.pump();
     await tester.tap(find.text(kLeadShowGoals));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    expect([for (final s in lead.sent) s.kind], [
+      LeadActionKind.open,
+      LeadActionKind.say,
+    ]);
+    expect(find.text(kLeadAlreadyOpenHeading), findsNothing);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      'ship it',
+    );
+    lead.sayGate!.complete();
+    await tester.pump();
     await tester.pump(const Duration(seconds: 6));
-    expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
+  });
+
+  testWidgets('with no lead open the tab still shows the first-run form',
+      (tester) async {
+    await pump(tester, const SingleChildScrollView(child: LeadFirstRun()));
+    expect(find.byType(EditableText), findsOneWidget);
+    expect(find.text(kLeadOpenChat), findsNothing);
   });
 
   testWidgets('the request field wraps and grows to at most eight lines', (
@@ -297,12 +362,11 @@ void main() {
 
   group('request field keys', () {
     Future<_FakeLead> focused(WidgetTester tester, {String text = ''}) async {
-      final lead = _FakeLead(leadStateFixture());
+      final lead = _FakeLead(null);
       await pump(
         tester,
         const SingleChildScrollView(child: LeadFirstRun()),
         lead: lead,
-        leadOpen: true,
       );
       await tester.enterText(find.byType(EditableText), text);
       await tester.pump();
@@ -322,7 +386,10 @@ void main() {
       final lead = await focused(tester, text: 'go');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await settle(tester);
-      expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
+      expect([for (final s in lead.sent) s.kind], [
+        LeadActionKind.open,
+        LeadActionKind.say,
+      ]);
       expect(text(tester), '');
     });
 
@@ -354,7 +421,10 @@ void main() {
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await settle(tester);
-      expect([for (final s in lead.sent) s.kind], [LeadActionKind.say]);
+      expect([for (final s in lead.sent) s.kind], [
+        LeadActionKind.open,
+        LeadActionKind.say,
+      ]);
     });
   });
 

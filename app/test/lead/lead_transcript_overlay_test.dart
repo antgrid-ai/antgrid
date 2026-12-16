@@ -695,6 +695,29 @@ void main() {
       expect(_labels(out), ['u1', 'a1', 'lead.plan:p1', 'u2', 'a2']);
     });
 
+    test('a plan made after a later user message goes by time, though it '
+        'names the first message', () {
+      final out = LeadRowMerger().merge(
+        timedRows,
+        _full(
+          const [],
+          userMessages: [_msg(1, binding: 'lead')],
+          plans: [
+            _plan('old', askedBy: _id(1), minute: 1),
+            _plan('new', askedBy: _id(1), minute: 12),
+          ],
+        ),
+        raw: false,
+      );
+      final labels = _labels(out);
+      expect(
+        labels.where((l) => l.startsWith('lead.plan')),
+        ['lead.plan:old', 'lead.plan:new'],
+      );
+      expect(labels.indexOf('lead.plan:old'), lessThan(labels.indexOf('u2')));
+      expect(labels.indexOf('lead.plan:new'), greaterThan(labels.indexOf('a2')));
+    });
+
     test('a change set is time-placed', () {
       final out = LeadRowMerger().merge(
         timedRows,

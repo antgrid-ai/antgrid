@@ -151,7 +151,23 @@ class LeadSidebarRow {
 /// A Lead runs in one folder, while a group merges every copy of the same
 /// remote; naming the row after the group hid which copy the Lead runs in.
 String leadProjectName(ProjectView view, ProjectMember member) =>
-    member.name.isEmpty ? view.group.name : member.name;
+    leadMemberName(view.group.name, member);
+
+/// [leadProjectName] for a surface that holds only the entry id and the
+/// groups; null when no group holds the entry.
+String? leadProjectNameForEntry(List<ProjectGroup> groups, String entryId) {
+  for (final g in groups) {
+    for (final m in g.members) {
+      if (m.entryId == entryId) return leadMemberName(g.name, m);
+    }
+  }
+  return null;
+}
+
+/// The one naming rule every Lead surface shares, so a header and a sidebar
+/// row can never name the same Lead differently.
+String leadMemberName(String groupName, ProjectMember member) =>
+    member.name.isEmpty ? groupName : member.name;
 
 /// Warm Leads in scope, one row per machine and project. Rows that need the
 /// user come first, then unfinished before finished (a finished Lead stays,

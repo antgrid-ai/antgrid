@@ -38,7 +38,7 @@ import 'lead/lead_chat_harness.dart';
 const _entryId = 'p';
 const _worker = 'w1';
 const _crumb =
-    'antgrid lead › Rate limit on relay hello › Toggle in app settings';
+    'calm-glade lead › Rate limit on relay hello › Toggle in app settings';
 
 class _Catalog extends AgentCatalogNotifier {
   @override
@@ -111,7 +111,9 @@ Future<_Rig> _pump(
               machineId: 'local',
               entryId: _entryId,
               projectId: _entryId,
-              name: 'antgrid',
+              // The folder, not the merged group: the strip names the copy
+              // the Lead runs in, as the sidebar does.
+              name: 'calm-glade',
             ),
           ],
         ),

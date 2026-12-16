@@ -19,6 +19,7 @@ import '../../providers/new_session_picker.dart';
 import '../../providers/providers.dart';
 import '../../lead/lead_capability.dart';
 import '../../services/lead_service.dart';
+import '../../util/detached.dart';
 import '../../utils/platform_utils.dart';
 import '../new_session/environment_menu.dart';
 import '../new_session/launch_pad_header.dart';
@@ -55,6 +56,11 @@ class LeadFirstRun extends ConsumerStatefulWidget {
   @override
   ConsumerState<LeadFirstRun> createState() => _LeadFirstRunState();
 }
+
+Widget _capped(Widget child) => ConstrainedBox(
+  constraints: const BoxConstraints(maxWidth: _kPickerMaxWidth),
+  child: child,
+);
 
 class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
   final TextEditingController _text = TextEditingController();
@@ -187,21 +193,63 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
     final incapable = leadIncapableTools(descs);
 
     final entryId = target?.id;
-    final summaryOpen =
+    final leadOpen =
         entryId != null &&
         ref.watch(leadSummaryProvider.select((m) => m[entryId]?.open)) == true;
-    final openRun = summaryOpen
-        ? ref.watch(leadStateProvider(entryId)).value?.lead
-        : null;
-    final leadOpen = summaryOpen;
+    // While a start runs, the Lead it opens shows up here before the request
+    // is said and the chat opens; the form stays until then.
+    if (leadOpen && !_busy) {
+      // One Lead per project: this tab has nothing to start, so it points at
+      // the chat where the user talks to the Lead that is already running.
+      _submit = null;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!widget.compact) ...[
+            _Heading(t: t, title: kLeadAlreadyOpenHeading, sub: kLeadAlreadyOpenSub),
+            const SizedBox(height: CarbonSpacing.spacing05),
+          ],
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _capped(
+              ProjectChip(
+                onOpenFolder: widget.onOpenFolder ?? _noop,
+                enabled: true,
+              ),
+            ),
+          ),
+          const SizedBox(height: CarbonSpacing.spacing05),
+          if (widget.compact) ...[
+            Text(
+              kLeadAlreadyOpenHeading,
+              style: t.typography.body.copyWith(color: t.colors.textPrimary),
+            ),
+            const SizedBox(height: CarbonSpacing.spacing05),
+          ],
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: CarbonButton(
+              label: kLeadOpenChat,
+              kind: CarbonButtonKind.primary,
+              onPressed: () {
+                final container = ref.container;
+                detached(
+                  'LeadFirstRun',
+                  'open lead failed',
+                  () => openLeadChat(context, container, entryId: entryId),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
 
     final chosen =
         capable.firstWhereOrNull((d) => d.tool == _toolId) ??
         capable.firstOrNull;
-    final toolShown = openRun == null
-        ? chosen
-        : descs.firstWhereOrNull((d) => d.tool == openRun.tool) ?? chosen;
-    final n = _concurrency ?? openRun?.concurrency ?? _kDefaultConcurrency;
+    final n = _concurrency ?? _kDefaultConcurrency;
 
     final canSubmit =
         !_busy && entryId != null && chosen != null && _text.text.trim().isNotEmpty;
@@ -216,16 +264,11 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
       maxLines: 1,
     );
 
-    Widget capped(Widget child) => ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: _kPickerMaxWidth),
-      child: child,
-    );
-
     final toolPicker = CarbonMenuButton(
       kind: CarbonButtonKind.ghost,
       neutral: true,
-      enabled: !_busy && !leadOpen && capable.isNotEmpty,
-      label: leadPickerTool(toolShown?.label ?? ''),
+      enabled: !_busy && capable.isNotEmpty,
+      label: leadPickerTool(chosen?.label ?? ''),
       entries: [
         CarbonMenuGroup(
           label: kLeadPickerGroupCan,
@@ -276,17 +319,13 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
       spacing: CarbonSpacing.spacing02,
       runSpacing: CarbonSpacing.spacing02,
       children: [
-        capped(ProjectChip(onOpenFolder: widget.onOpenFolder ?? _noop, enabled: !_busy)),
+        _capped(ProjectChip(onOpenFolder: widget.onOpenFolder ?? _noop, enabled: !_busy)),
         dot,
-        capped(EnvironmentChip(enabled: !_busy)),
+        _capped(EnvironmentChip(enabled: !_busy)),
         dot,
-        capped(
-          !leadOpen
-              ? toolPicker
-              : CarbonTooltip(message: kLeadOnePerProject, child: toolPicker),
-        ),
+        _capped(toolPicker),
         dot,
-        capped(concurrencyPicker),
+        _capped(concurrencyPicker),
       ],
     );
 
@@ -355,9 +394,15 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
 /// Same height as the Session tab's header so the request field starts where
 /// the composer would.
 class _Heading extends StatelessWidget {
-  const _Heading({required this.t});
+  const _Heading({
+    required this.t,
+    this.title = kLeadFirstRunHeading,
+    this.sub = kLeadFirstRunSub,
+  });
 
   final CarbonThemeData t;
+  final String title;
+  final String sub;
 
   @override
   Widget build(BuildContext context) {
@@ -368,14 +413,14 @@ class _Heading extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            kLeadFirstRunHeading,
+            title,
             style: launchPadHeadingStyle(t).copyWith(color: t.colors.textPrimary),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
           const SizedBox(height: CarbonSpacing.spacing03),
           Text(
-            kLeadFirstRunSub,
+            sub,
             style: t.typography.body.copyWith(color: t.colors.textSecondary),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

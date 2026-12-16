@@ -11,7 +11,8 @@ import '../../models/lead_state.dart';
 import '../../models/session_entry.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/lead.dart';
-import '../../providers/lead_sidebar.dart' show leadSupportedForEntryProvider;
+import '../../providers/lead_sidebar.dart'
+    show leadProjectNameForEntry, leadSupportedForEntryProvider;
 import '../../providers/project_index.dart' show projectGroupsProvider;
 import '../../services/lead_service.dart' show LeadActionKind;
 import '../transcript/composer_override.dart';
@@ -99,12 +100,11 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
   }
 
   String _projectName() {
-    for (final g in ref.watch(projectGroupsProvider)) {
-      for (final m in g.members) {
-        if (m.entryId == widget.entryId) return g.name;
-      }
-    }
-    return '';
+    return leadProjectNameForEntry(
+          ref.watch(projectGroupsProvider),
+          widget.entryId,
+        ) ??
+        '';
   }
 
   @override

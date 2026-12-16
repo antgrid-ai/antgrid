@@ -265,8 +265,16 @@ class LeadRowMerger {
         timedPlans.add(plan);
         continue;
       }
+      final end = turnEnd(anchorIndex);
+      // A plan that replaces an earlier one keeps naming the message that
+      // first asked; hanging it there would put it above everything the user
+      // said since, so one made after the next user message goes by time.
+      if (end < tail && _sentAtOrBefore(out[end], plan.at)) {
+        timedPlans.add(plan);
+        continue;
+      }
       add(
-        turnEnd(anchorIndex),
+        end,
         _rankTask,
         plan.at,
         TranscriptRow.extension(kLeadRowPlan, (
@@ -398,6 +406,12 @@ class LeadRowMerger {
       if (earliest == null || m.at < earliest.at) earliest = m;
     }
     return earliest?.id;
+  }
+
+  bool _sentAtOrBefore(TranscriptRow row, int at) {
+    if (row is! MessageRowData) return false;
+    final ts = row.item.timestamp?.millisecondsSinceEpoch;
+    return ts != null && ts <= at;
   }
 
   /// After the last message sent at or before [at]; the start when none was;
