@@ -62,13 +62,13 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
   ctx.emitUpdateCheck();
   const lead = ctx.lead;
   if (lead) {
-    // The Lead's launch is built entirely from its profile: the shared plugin,
-    // MCP config and allow rules would widen what it may touch.
+    // The Lead's launch is built entirely from its profile: the shared plugin and
+    // MCP config would load the session-bus server, which the Lead must never hold.
     return new ClaudeDriver({
       sessionId: ctx.sessionId,
       sendMessage: ctx.send,
       cwd: ctx.projectPath,
-      lead: { toolNames: lead.mcp.toolNames, onReadOnlyViolation: lead.onReadOnlyViolation },
+      lead: { onReadOnlyViolation: lead.onReadOnlyViolation },
       spawn: ({ canUseTool, onElicitation, abort, resume, onExit }) =>
         spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume, onExit,
           onStderr: pushStderr, abortController: abort, extraEnv: chatAug.env,

@@ -112,6 +112,7 @@ enum LeadProofKind {
 enum LeadApprovalKind {
   workerPrompt('worker_prompt'),
   hardLine('hard_line'),
+  leadPrompt('lead_prompt'),
   unknown('unknown');
 
   const LeadApprovalKind(this.wire);
@@ -2240,7 +2241,7 @@ class LeadTaskModel {
 class LeadApprovalModel {
   const LeadApprovalModel({
     required this.id,
-    required this.taskId,
+    this.taskId,
     this.goalId,
     required this.kind,
     required this.command,
@@ -2257,7 +2258,9 @@ class LeadApprovalModel {
   });
 
   final String id;
-  final String taskId;
+
+  /// Null for a `lead_prompt`: the Lead's own request belongs to no task.
+  final String? taskId;
   final String? goalId;
   final LeadApprovalKind kind;
   final String command;
@@ -2282,7 +2285,7 @@ class LeadApprovalModel {
     final createdAt = _int(json['createdAt']);
     final state = json['state'];
     if (id is! String ||
-        taskId is! String ||
+        (taskId != null && taskId is! String) ||
         kind is! String ||
         command is! String ||
         createdAt == null ||
@@ -2291,7 +2294,7 @@ class LeadApprovalModel {
     }
     return LeadApprovalModel(
       id: id,
-      taskId: taskId,
+      taskId: taskId as String?,
       goalId: _str(json['goalId']),
       kind: LeadApprovalKind.fromWire(kind),
       command: command,

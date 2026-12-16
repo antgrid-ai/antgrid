@@ -150,7 +150,12 @@ export class LeadPushPlanner {
       if (a.state !== "open" || this.pushedApprovals.has(a.id)) continue;
       this.pushedApprovals.add(a.id);
       if (mirrored.has(a.id)) continue;
-      this.emit(w, "needs_you", a.taskId, a.question?.trim() || "An agent wants to run a command.");
+      this.emit(
+        w,
+        "needs_you",
+        a.taskId,
+        a.question?.trim() || (a.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command."),
+      );
     }
 
     const present = new Set<string>();

@@ -10,7 +10,7 @@ function make(lead?: boolean) {
   const driver = new ClaudeDriver({
     sessionId: "s1",
     sendMessage: (m) => sent.push(m),
-    ...(lead ? { lead: { toolNames: [], onReadOnlyViolation: () => {} } } : {}),
+    ...(lead ? { lead: { onReadOnlyViolation: () => {} } } : {}),
     spawn: (a) => { canUseTool = a.canUseTool; return { query: q, controller: { push: () => {}, end: () => {}, isEnded: () => false } }; },
   });
   return { driver, sent, call: (...a: unknown[]) => canUseTool(...a) };
@@ -47,11 +47,14 @@ test("claude Edit prompt carries no command", async () => {
   await h.driver.dispose();
 });
 
-test("lead denies every canUseTool call", async () => {
+test("a lead Bash call is a card with the command, and a file-changing tool is denied", async () => {
   const h = make(true);
   await h.driver.start();
-  await expect(h.call("Bash", { command: "ls" }, { toolUseID: "t4" })).resolves.toEqual({ behavior: "deny", message: "The lead cannot use this tool." });
-  expect(permissionFrame(h.sent)).toBeUndefined();
+  void h.call("Bash", { command: "ls" }, { toolUseID: "t4" });
+  const req = permissionFrame(h.sent);
+  expect(req.command).toBe("ls");
+  expect(req.options.map((o: any) => o.kind)).toEqual(["allow_once", "reject"]);
+  await expect(h.call("Edit", { file_path: "a" }, { toolUseID: "t5" })).resolves.toEqual({ behavior: "deny", message: "The lead cannot use this tool." });
   await h.driver.dispose();
 });
 
@@ -93,10 +96,12 @@ test("claude PowerShell with a non-string command carries no command or shell", 
   await h.driver.dispose();
 });
 
-test("a lead still denies PowerShell", async () => {
+test("a lead PowerShell call is a card with its shell", async () => {
   const h = make(true);
   await h.driver.start();
-  expect(await h.call("PowerShell", { command: "ls" }, { toolUseID: "p4" })).toMatchObject({ behavior: "deny" });
-  expect(permissionFrame(h.sent)).toBeUndefined();
+  void h.call("PowerShell", { command: "ls" }, { toolUseID: "p4" });
+  const req = permissionFrame(h.sent);
+  expect(req.commandShell).toBe("powershell");
+  expect(req.options.map((o: any) => o.kind)).toEqual(["allow_once", "reject"]);
   await h.driver.dispose();
 });

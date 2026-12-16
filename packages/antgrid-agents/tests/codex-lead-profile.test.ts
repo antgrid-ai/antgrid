@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { join } from "node:path";
 import { CodexDriver, type CodexEndpoint } from "../src/agents/codex/chat-backend";
-import { createDriver, codexWorkerWritableRoots } from "../src/agents/codex/driver";
+import { createDriver, codexUnifiedExecArgs, codexWorkerWritableRoots } from "../src/agents/codex/driver";
 import { codexLeadMcpArgs } from "../src/agents/codex/mcp";
 import type { DriverCtx } from "../src/agents/types";
 import { createAgentRunScope } from "../src/run-scope";
@@ -9,8 +9,8 @@ import { createAgentRunScope } from "../src/run-scope";
 type Call = { method: string; params: any };
 
 const LEAD_ECHO = {
-  thread: { id: "th" }, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "never",
-  model: "gpt", activePermissionProfile: { id: ":read-only" },
+  thread: { id: "th" }, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request",
+  approvalsReviewer: "auto_review", model: "gpt", activePermissionProfile: { id: ":read-only" },
 };
 const COMMON = join("/", "r", ".git");
 const WORKER_ECHO = {
@@ -30,7 +30,7 @@ function fakeEndpoint(over: Record<string, (params: any) => unknown> = {}) {
   const canned: Record<string, (params: any) => unknown> = {
     initialize: () => ({}),
     "config/read": () => ({
-      config: { mcp_servers: { antgrid_lead: {}, dart: {}, "carbon-mcp": {} } },
+      config: { mcp_servers: { antgrid_lead: {}, antgrid: {}, dart: {}, "carbon-mcp": {} } },
       layers: LAYERS, origins: {},
     }),
     "thread/start": () => echo,
@@ -75,16 +75,14 @@ const LEAD_CONFIG = {
   "windows.sandbox": "unelevated",
   "features.apps": false,
   "features.plugins": false,
-  "features.shell_tool": false,
-  "features.unified_exec": false,
+  "features.shell_tool": true,
+  "features.unified_exec": true,
   "features.multi_agent": false,
   "features.browser_use": false,
   "features.in_app_browser": false,
   "features.computer_use": false,
   "features.image_generation": false,
-  "web_search": "disabled",
-  "mcp_servers.dart.enabled": false,
-  "mcp_servers.carbon-mcp.enabled": false,
+  "mcp_servers.antgrid.enabled": false,
 };
 
 describe("codex lead", () => {
@@ -100,14 +98,15 @@ describe("codex lead", () => {
     expect(t2.calls.some((c) => c.method === "thread/start")).toBe(false);
   });
 
-  it("the thread config turns the shell and the other features off", async () => {
+  it("the thread config turns the shell on, the other features off and sets no web search override", async () => {
     const t = leadDriver();
     await t.driver.start();
     const params = t.calls.find((c) => c.method === "thread/start")!.params;
     expect(params.config).toEqual(LEAD_CONFIG);
     expect(params.sandbox).toBe("read-only");
-    expect(params.approvalPolicy).toBe("never");
-    expect(params.approvalsReviewer).toBe("user");
+    expect(params.approvalPolicy).toBe("on-request");
+    expect(params.approvalsReviewer).toBe("auto_review");
+    expect("web_search" in params.config).toBe(false);
     expect(params.developerInstructions).toBe("LEAD");
     expect(t.calls.some((c) => c.method === "thread/inject_items")).toBe(false);
   });
@@ -118,13 +117,17 @@ describe("codex lead", () => {
     expect(t.violations[0]!.startsWith("sandbox not read-only")).toBe(true);
   });
 
-  it("disables only configured servers", async () => {
+  it("disables only the session bus, and only when it is configured; the user's servers stay on", async () => {
     const t = leadDriver({
-      "config/read": () => ({ config: { mcp_servers: { antgrid_lead: {} } }, layers: [LAYERS[0]] }),
+      "config/read": () => ({ config: { mcp_servers: { antgrid_lead: {}, dart: {} } }, layers: [LAYERS[0]] }),
     });
     await t.driver.start();
     const config = t.calls.find((c) => c.method === "thread/start")!.params.config;
     expect(Object.keys(config).some((k) => k.startsWith("mcp_servers."))).toBe(false);
+    const withBus = leadDriver();
+    await withBus.driver.start();
+    const keys = Object.keys(withBus.calls.find((c) => c.method === "thread/start")!.params.config).filter((k) => k.startsWith("mcp_servers."));
+    expect(keys).toEqual(["mcp_servers.antgrid.enabled"]);
   });
 
   it("resume carries the same params", async () => {
@@ -132,7 +135,7 @@ describe("codex lead", () => {
     await t.driver.start("th-r");
     const params = t.calls.find((c) => c.method === "thread/resume")!.params;
     expect(params).toEqual({
-      threadId: "th-r", sandbox: "read-only", approvalPolicy: "never", approvalsReviewer: "user",
+      threadId: "th-r", sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "auto_review",
       developerInstructions: "LEAD", config: LEAD_CONFIG,
     });
     expect(t.calls.some((c) => c.method === "thread/inject_items")).toBe(false);
@@ -151,6 +154,7 @@ describe("codex lead", () => {
       lead: {
         instructions: "LEAD",
         mcp: { command: { binary: "/bin/antgrid", preargs: ["mcp"] } as any, toolNames: ["lead_status"] },
+        memory: { command: { binary: "/bin/antgrid", preargs: ["memory-mcp"] } as any },
         onReadOnlyViolation: () => {},
       },
     };
@@ -159,11 +163,12 @@ describe("codex lead", () => {
       return { endpoint: fake.endpoint, failureDiagnosis: Promise.resolve(null), kill: async () => {} };
     });
     await driver.start();
-    expect(captured!.args).toEqual(["app-server", ...codexLeadMcpArgs(ctx.lead!.mcp)]);
+    expect(captured!.args).toEqual(["app-server", ...codexUnifiedExecArgs(), ...codexLeadMcpArgs(ctx.lead!.mcp, ctx.lead!.memory)]);
     const joined = captured!.args.join(" ");
     expect(joined).not.toContain("mcp_servers.antgrid.");
+    expect(joined).toContain("mcp_servers.antgrid-memory.command");
     expect(joined).not.toContain("notify=");
-    expect(joined).not.toContain("experimental_use_unified_exec_tool");
+    expect(joined).toContain("experimental_use_unified_exec_tool=true");
     expect(joined).not.toContain("approval_policy=");
     expect(joined).not.toContain("sandbox_mode=");
     expect(captured!.env).toEqual({ K: "v" });
@@ -176,7 +181,7 @@ describe("codex lead", () => {
     await t.driver.prompt("hi");
     const params = t.calls.find((c) => c.method === "turn/start")!.params;
     expect("permissions" in params).toBe(false);
-    expect(params.approvalsReviewer).toBe("user");
+    expect(params.approvalsReviewer).toBe("auto_review");
     expect(t.calls.some((c) => c.method === "permissionProfile/list")).toBe(false);
     expect(t.calls.some((c) => c.method === "skills/list")).toBe(false);
   });
@@ -197,15 +202,6 @@ describe("codex lead", () => {
     expect(t.calls.some((c) => c.method === "thread/start")).toBe(false);
   });
 
-  it("a dotted server name refuses start", async () => {
-    const t = leadDriver({
-      "config/read": () => ({ config: { mcp_servers: { antgrid_lead: {}, "a.b": {} } }, layers: LAYERS }),
-    });
-    await expect(t.driver.start()).rejects.toThrow();
-    expect(t.violations[0]!.startsWith("config conflict")).toBe(true);
-    expect(t.calls.some((c) => c.method === "thread/start")).toBe(false);
-  });
-
   it("a non-Windows lead omits windows.sandbox", async () => {
     const t = leadDriver({}, "linux");
     await t.driver.start();
@@ -213,15 +209,16 @@ describe("codex lead", () => {
     expect("windows.sandbox" in config).toBe(false);
   });
 
-  it("an ignored shell key refuses start", async () => {
+  it("a warning naming a shell key does not refuse: the shell is on by design", async () => {
     const t = leadDriver({
       "thread/start": () => {
         t.fire("configWarning", { summary: "unrecognized key features.shell_tool" });
+        t.fire("warning", { message: "unified_exec is deprecated" });
         return LEAD_ECHO;
       },
     });
-    await expect(t.driver.start()).rejects.toThrow();
-    expect(t.violations[0]).toMatch(/^sandbox not read-only.*shell_tool/);
+    await t.driver.start();
+    expect(t.violations).toEqual([]);
   });
 
   it("a warning naming another key does not refuse", async () => {
@@ -239,7 +236,9 @@ describe("codex lead", () => {
   it("network access, a looser approval policy or a broader profile refuses start", async () => {
     for (const echo of [
       { ...LEAD_ECHO, sandbox: { type: "readOnly", networkAccess: true } },
-      { ...LEAD_ECHO, approvalPolicy: "on-request" },
+      { ...LEAD_ECHO, approvalPolicy: "never" },
+      { ...LEAD_ECHO, approvalsReviewer: "something_else" },
+      { ...LEAD_ECHO, approvalsReviewer: undefined },
       { ...LEAD_ECHO, activePermissionProfile: { id: ":danger-no-sandbox" } },
     ]) {
       const t = leadDriver({ "thread/start": () => echo });
@@ -259,41 +258,72 @@ describe("codex lead", () => {
     }
   });
 
-  it("a legacy key that enables unified exec refuses start before the thread exists", async () => {
-    for (const config of [
-      { mcp_servers: { antgrid_lead: {} }, experimental_use_unified_exec_tool: true },
-      { mcp_servers: { antgrid_lead: {} }, features: { experimental_use_unified_exec_tool: true } },
-    ]) {
-      const t = leadDriver({ "config/read": () => ({ config, layers: [LAYERS[0]] }) });
-      await expect(t.driver.start()).rejects.toThrow();
-      expect(t.violations[0]!.startsWith("sandbox not read-only")).toBe(true);
-      expect(t.calls.some((c) => c.method === "thread/start")).toBe(false);
-    }
+  it("a user echo for the reviewer is accepted: that account asks the bridge", async () => {
+    const t = leadDriver({ "thread/start": () => ({ ...LEAD_ECHO, approvalsReviewer: "user" }) });
+    await t.driver.start();
+    expect(t.violations).toEqual([]);
   });
 
   it("a violation raised before thread/start answers is reported once", async () => {
     const t = leadDriver({
       "thread/start": () => {
-        t.fire("mcpServer/startupStatus/updated", { name: "codex_apps", status: "starting" });
+        t.fire("mcpServer/startupStatus/updated", { name: "antgrid", status: "starting" });
         throw new Error("endpoint disposed");
       },
     });
     await expect(t.driver.start()).rejects.toThrow();
-    expect(t.violations).toEqual(["tools mismatch: mcp server codex_apps"]);
+    expect(t.violations).toEqual(["tools mismatch: mcp server antgrid"]);
     expect(t.sent.filter((m) => m.type === "agent:error").length).toBe(1);
   });
 
-  it("an unexpected MCP server startup aborts", async () => {
+  it("the session bus starting aborts; the lead's, Memory's and the user's servers do not", async () => {
     const t = leadDriver();
     await t.driver.start();
-    t.fire("mcpServer/startupStatus/updated", { name: "antgrid_lead", status: "starting" });
+    for (const name of ["antgrid_lead", "antgrid-memory", "dart"]) {
+      t.fire("mcpServer/startupStatus/updated", { name, status: "starting" });
+    }
     expect(t.violations).toEqual([]);
-    t.fire("mcpServer/startupStatus/updated", { name: "codex_apps", status: "starting" });
-    expect(t.violations).toEqual(["tools mismatch: mcp server codex_apps"]);
+    t.fire("mcpServer/startupStatus/updated", { name: "antgrid", status: "starting" });
+    expect(t.violations).toEqual(["tools mismatch: mcp server antgrid"]);
     expect(t.sent.some((m) => m.type === "agent:error")).toBe(true);
     expect(t.disposed.count).toBe(1);
-    t.fire("mcpServer/startupStatus/updated", { name: "cua_repl", status: "starting" });
-    expect(t.violations.length).toBe(1);
+  });
+
+  for (const name of ["codex_apps", "cua_repl"]) {
+    it(`Codex's own ${name} server starting aborts the lead`, async () => {
+      const t = leadDriver();
+      await t.driver.start();
+      t.fire("mcpServer/startupStatus/updated", { name, status: "starting" });
+      expect(t.violations).toEqual([`tools mismatch: mcp server ${name}`]);
+      expect(t.disposed.count).toBe(1);
+    });
+  }
+
+  it("approvals reach the user as once-or-reject cards, and a form or link is declined", async () => {
+    const t = leadDriver();
+    await t.driver.start();
+    const handler = (m: string) => t.handlers.get(`req:${m}`)![0]! as unknown as (p: any, rpcId: number) => Promise<any>;
+    const cards = () => t.sent.filter((m) => m.type === "agent:permission-request");
+
+    const command = handler("item/commandExecution/requestApproval")({ itemId: "i", command: "git log", cwd: "/p" }, 1);
+    expect(cards()[0].options.map((o: any) => o.kind)).toEqual(["allow_once", "reject"]);
+    t.driver.resolvePermission(cards()[0].permissionId, "ok");
+    expect(await command).toEqual({ decision: "accept" });
+
+    const perms = handler("item/permissions/requestApproval")({ itemId: "j", permissions: { network: {} } }, 2);
+    expect(cards()[1].options.map((o: any) => o.kind)).toEqual(["allow_once", "reject"]);
+    t.driver.resolvePermission(cards()[1].permissionId, "no");
+    expect(await perms).toEqual({ permissions: {}, scope: "turn" });
+
+    const confirm = handler("mcpServer/elicitation/request")({ serverName: "dart", message: "Allow?", mode: "form", requestedSchema: { type: "object", properties: {} }, _meta: { persist: ["session", "always"] } }, 3);
+    expect(cards()[2].options.map((o: any) => o.kind)).toEqual(["allow_once", "reject"]);
+    t.driver.resolvePermission(cards()[2].permissionId, "ok");
+    expect((await confirm).action).toBe("accept");
+
+    const form = await handler("mcpServer/elicitation/request")({ serverName: "dart", message: "Name?", mode: "form", requestedSchema: { type: "object", properties: { n: { type: "string" } } } }, 4);
+    expect(form).toEqual({ action: "decline" });
+    const url = await handler("mcpServer/elicitation/request")({ serverName: "dart", message: "Sign in", mode: "url", url: "https://x" }, 5);
+    expect(url).toEqual({ action: "decline" });
   });
 });
 

@@ -48,6 +48,12 @@ describe("memory caller binding", () => {
     ]) expect(() => resolveMemoryCaller(d, "session", "live-run")).toThrow();
   });
 
+  test("refuses a row whose lead role is unreadable, not the Lead itself", () => {
+    expect(() => resolveMemoryCaller(deps(session(), { leadRow: () => true }), "session", "live-run")).toThrow();
+    expect(resolveMemoryCaller(deps(session({ mode: "chat", role: "lead" } as Partial<SessionEntry>)), "session", "live-run"))
+      .toMatchObject({ session_id: "session", run_id: "live-run" });
+  });
+
   test("resolves a live chat session like a terminal one", () => {
     expect(resolveMemoryCaller(deps(session({ mode: "chat" })), "session", "live-run"))
       .toMatchObject({ session_id: "session", run_id: "live-run" });

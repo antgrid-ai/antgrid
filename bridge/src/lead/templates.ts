@@ -533,7 +533,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
     `Antgrid restarted. Resumed: ${listOrNone(a.resumed)}. Withdrawn approvals: ${listOrNone(a.withdrawn)}; ask again if still needed. Interrupted: ${listOrNone(a.interrupted)}.`,
   auto_closed: (a) => `Task "${t(a)}" was closed after 7 days. Unmerged work is kept.`,
   no_proof_asked: (a) =>
-    `The user asked for proof for goal "${g(a)}". Quote the agent's report, check its branch with read_git, or ask the agent for what the goal expects.`,
+    `The user asked for proof for goal "${g(a)}". Quote the agent's report, check its branch with git in your shell, or ask the agent for what the goal expects.`,
   done_anyway: (a) => `The user marked goal "${g(a)}" done without proof.`,
   could_not_deliver: (a) => `Antgrid could not deliver your message to the agent on task "${t(a)}".`,
   worker_question_withdrawn: (a) => `The agent on task "${t(a)}" withdrew its question to the user.`,

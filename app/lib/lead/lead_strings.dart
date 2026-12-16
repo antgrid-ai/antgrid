@@ -207,6 +207,8 @@ const String kLeadApproveOnce = 'Approve once';
 const String kLeadApprovalDefaultQuestion = 'An agent is asking to go ahead.';
 const String kLeadFirstApprovalLine =
     'Your agent stopped to ask before it goes ahead.';
+const String kLeadApprovalLeadQuestion = 'The lead is asking to go ahead.';
+const String kLeadApprovalWhereLead = 'Runs in the project folder';
 const String kLeadApprovalWhere = "Runs in this task's own copy";
 const String kLeadBlocksMerge = 'Blocks the merge.';
 const String kLeadApprovalLock =
@@ -437,7 +439,7 @@ const String kLeadPickerGroupCannot = "Can't be the lead";
 const String kLeadUnavailableNotYet =
     'Not available as the lead yet. The lead can still use it for the work.';
 const String kLeadUnavailableNoReadOnly =
-    "Can't be locked to read-only, so it can't be the lead. The lead can still use it for the work.";
+    "Can't be the lead: its read-only setup couldn't be confirmed. The lead can still use it for the work.";
 const String kLeadOnePerProject = 'One per project.';
 
 // ---- Sidebar ---------------------------------------------------------------

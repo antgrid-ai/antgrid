@@ -421,29 +421,36 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   bridge's environment means no Lead service, `leadCapable: false` on every descriptor, `/lead/tool`
   answering 503 and every `lead:request` refused `LEAD_DISABLED`. Anything new for the Lead goes
   behind the same function.
-- **Containment is best effort and belongs to the vendor CLIs.** The Lead's read-only posture and
+- **Containment is best effort and belongs to the vendor CLIs.** The Lead's posture and
   the workers' isolation rest on each CLI's own sandbox, permission and hook settings; Antgrid adds
   no sandbox of its own. Known vendor limits, not fixed here: on Windows Codex's network and
   loopback are not contained, a worker can write the temp directory and its own git admin
   directory and objects, and Codex can spawn sub-agents. Do not write docs or UI copy that promise
   more than that.
-- **The Lead is read-only and has no shell.** A Claude Lead reads with its own file tools; a Codex
-  Lead runs with its shell and web tools turned off (the Lead profile in the agents package)
-  and reads through the bridge's `read_file`/`list_files`/`search`
-  tools, which refuse `.git` internals and `~/.antgrid*` (`src/lead/read-tools.ts`). A Codex thread
-  that does not come back read-only is not started.
-- **`read_git` is the Lead's only git.** `src/lead/read-git.ts` runs one read-only subcommand from a
-  per-subcommand flag allowlist (anything else is `GIT_COMMAND_REFUSED`), always after the
-  subcommand so global options cannot be injected, with config that cannot execute or write
-  (fsmonitor, hooks, external diff, textconv, filter drivers, signature programs, submodule recursion, and for `ls-remote`
-  the credential helper, askpass, `git://` and the ssh command). Output and time are bounded and it never judges the
-  result. A worker can write the shared git config (a documented limit), so every config-driven
-  exec vector needs the hardening and a test in `tests/lead/read-git.test.ts`; do not widen the
-  allowlist without both.
+- **The Lead is read-only by instruction and the vendor's judgment, not by construction.** It has
+  the vendor's shell, web access, the user's MCP servers (minus the session bus, which would make it
+  a bus peer, and Claude in Chrome) and Antgrid Memory (the Lead profile in the agents package).
+  A Claude Lead runs in Auto, or Default when Auto is unavailable, with its read tools and its own
+  Lead tools never asked and no edit, write or agent-spawning tool; a Codex Lead runs in a
+  read-only sandbox with on-request approvals judged by Codex's reviewer. Antgrid builds no sandbox
+  around it. The bridge's `read_file`/`list_files`/`search` tools still refuse `.git` internals and
+  `~/.antgrid*` (`src/lead/read-tools.ts`), but its own shell does not: it can read what the user
+  can, reach the bridge's loopback API and read its token, and web pages and MCP results can try to
+  steer it. The kept guards (user-quoted tasks and goals, cited proofs, the destructive floor on
+  its own sends) are the Lead's tool path and do not depend on the shell. A Lead that does not
+  start in an accepted posture (no edit tools, no bus server, Lead server present, mode Auto or
+  Default; a Codex thread read-only) is not started.
+- **A Lead permission request is a Lead card.** A request the Lead's vendor raises (a
+  command its Auto judgment or Codex's reviewer leaves to a person, or any call outside the
+  allowlist in Default) becomes an approval of kind `lead_prompt`: `taskId` null, `workerId` the
+  Lead's session id. The user answers it through `answer_approval`, unjudged, exactly like a worker
+  prompt; the Lead cannot reword it (`describe_approval` refuses it) and is not woken for it.
+  A request without an allow-once and reject pair is rejected at once, and a Codex Lead's MCP form
+  or link elicitation is declined: neither becomes a card.
 - **Loopback routes refuse the Lead.** The scheduler (`resolveSchedulerCaller`,
   `src/scheduler-caller.ts`) and `/commands/:name/run` refuse the Lead row and lead-made workers.
-  `/memory/*` refuses only the Lead row; workers keep memory (`resolveMemoryCaller`,
-  `src/memory.ts`). `/session-bus/*` refuses the Lead row and refuses only bus sends from
+  `/memory/*` serves the Lead like any session (`resolveMemoryCaller`, `src/memory.ts`).
+  `/session-bus/*` refuses the Lead row and refuses only bus sends from
   lead-made workers. Every route binds the caller by terminal plus live run id. A new loopback
   route that names a caller session must decide the Lead row and workers explicitly.
 - **One authorization feed.** Which lines reach a worker and which approvals exist come from the
@@ -468,7 +475,7 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   a citation that appears verbatim in a report of that task's workers (the one check the bridge
   keeps: it anchors the Lead's claim to a worker's words, it does not judge the work), and asks the
   worker when the report lacks the confirmation. Merge goals and pull request goals are proved the
-  same way, with `read_git` as the Lead's own look at the branches. A task whose worker merges into
+  same way, with git in the Lead's own shell as its look at the branches. A task whose worker merges into
   a base checked out in the user's folder writes outside its copy; a Codex sandbox may block that or
   ask the user. That is a vendor limit, not something Antgrid works around.
 - **No imposed ending.** How a task ends comes from the user's words as goals the Lead writes (stay

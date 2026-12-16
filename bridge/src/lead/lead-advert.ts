@@ -43,8 +43,9 @@ export function needsYouQuestion(
   let text: string;
   switch (item.kind) {
     case "approval": {
-      const q = item.approvalId ? state.approvals.find((a) => a.id === item.approvalId)?.question?.trim() : undefined;
-      text = q ? q : "An agent wants to run a command.";
+      const a = item.approvalId ? state.approvals.find((x) => x.id === item.approvalId) : undefined;
+      const q = a?.question?.trim();
+      text = q ? q : a?.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command.";
       break;
     }
     case "worker_exited": {
@@ -120,7 +121,7 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
     if (a.state !== "open" || mirrored.has(a.id) || !alive(a.taskId)) continue;
     items.push({
       taskId: a.taskId,
-      title: byId.get(a.taskId)?.title ?? "",
+      title: a.taskId ? (byId.get(a.taskId)?.title ?? "") : "",
       question: needsYouQuestion({ kind: "approval", taskId: a.taskId, approvalId: a.id }, state),
       since: a.createdAt,
     });

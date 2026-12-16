@@ -65,7 +65,6 @@ export const LEAD_ERRORS = {
   WORKER_FAILED: 409,
   // proof
   CITATION_NOT_FOUND: 422,
-  GIT_COMMAND_REFUSED: 422,
   NEEDS_CONFIRM: 409,
   // agent questions, decisions, conversation
   UNKNOWN_QUESTION: 404,
@@ -205,11 +204,6 @@ export const AGENT_HISTORY_TOTAL_CHARS = 12_000;
 export const AGENT_HISTORY_SEARCH_MAX = 200;
 export const AGENT_HISTORY_TOOL_TITLE_MAX = 200;
 
-export const READ_GIT_OUTPUT_MAX = 65_536;
-export const READ_GIT_STDERR_MAX = 4_096;
-export const READ_GIT_TIMEOUT_MS = 20_000;
-export const READ_GIT_REMOTE_TIMEOUT_MS = 15_000;
-export const READ_GIT_ARGS_MAX = 40;
 export const USER_TOLD_CHARS = 1_000;
 
 export const STATE_TASKS_MAX = 3;
@@ -355,9 +349,10 @@ export function uncite(m: UserMessage, taskId: string): void {
 
 export const LeadApprovalSchema = z.object({
   id: Id,
-  taskId: Id,
+  /** Null for a `lead_prompt`: the Lead's own request belongs to no task. */
+  taskId: Id.nullable(),
   goalId: Id.optional(),
-  kind: z.enum(["worker_prompt", "hard_line"]),
+  kind: z.enum(["worker_prompt", "hard_line", "lead_prompt"]),
   command: Cmd,
   hard: z.boolean(),
   risk: z.string().max(200).optional(),
@@ -1100,14 +1095,6 @@ export const LEAD_TOOL_SPECS = [
     }),
   },
   {
-    name: "read_git",
-    area: "read",
-    readOnly: true,
-    description:
-      "Runs one read-only git command (log, show, branch, rev-parse, merge-base, status, diff, ls-remote) in the project folder, or in one agent's copy with workerId, and returns its output. It never says whether work is done; you decide from the output and the agent's report.",
-    input: S({ args: z.array(Str(1, 500)).min(1).max(READ_GIT_ARGS_MAX), workerId: Id.optional() }),
-  },
-  {
     name: "create_task",
     area: "tasks",
     description:
@@ -1392,14 +1379,14 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git with read_git. A pull request goal takes the https link.",
+      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git in your shell. A pull request goal takes the https link.",
     input: S({ goalId: Id, summary: Str(1, 60), citation: Str(1, 2000).optional() }),
   },
   {
     name: "describe_approval",
     area: "approvals",
     description:
-      "Adds a plain-language question to an open approval raised by a worker or a held message. The command shown to the user stays the verbatim one. Only for an approval Antgrid asked you to describe. If it was already answered, the call does nothing; say nothing about it.",
+      "Adds a plain-language question to an open approval raised by a worker or a held message. The command shown to the user stays the verbatim one. Only for an approval Antgrid asked you to describe. It cannot reword your own card, the one the vendor raises when something you ran needs the user; that card shows as the vendor raised it. If it was already answered, the call does nothing; say nothing about it.",
     input: S({ approvalId: Id, question: Str(1, 120), touches: Str(1, 80).optional(), blocksText: Str(1, 60).optional() }),
   },
 ] as const;

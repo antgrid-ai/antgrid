@@ -60,6 +60,7 @@ import {
   stopWorkerSessions,
   unfinished,
   unmergedWork,
+  withdrawApprovals,
   type Actor,
   type Result,
 } from "./tasks";
@@ -907,6 +908,8 @@ export async function openLead(ctx: LeadCtx, actor: Actor, input: { tool: string
   // Written before the row starts: a crash in between leaves a lead the store
   // knows, never a running agent with tools and no record.
   await ctx.mutate((d) => {
+    // A past Lead's requests died with it.
+    withdrawLeadPromptRows(ctx, d, ctx.now());
     if (d.lead) ring.pastLead(d, d.lead.sessionId);
     // The mode is the user's choice for this project, so it outlives one Lead session.
     d.lead = {
@@ -920,6 +923,11 @@ export async function openLead(ctx: LeadCtx, actor: Actor, input: { tool: string
   });
   await ctx.deps.sessions.start(entry.id);
   return { sessionId: entry.id };
+}
+
+/** Withdraws the Lead's own permission cards: the run that raised them is gone, so nothing can answer them. */
+function withdrawLeadPromptRows(ctx: LeadCtx, d: LeadStoreState, at: number): void {
+  for (const id of withdrawApprovals(d, at, (a) => a.kind === "lead_prompt")) ctx.promptOptions.delete(id);
 }
 
 export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
@@ -945,6 +953,7 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     resolveLeadQuestionsFor(d, at, "all");
     resolveNeedsYou(d, at, (n) => n.kind === "lead_unavailable");
+    withdrawLeadPromptRows(ctx, d, at);
     ring.pastLead(d, d.lead.sessionId);
     d.lead.status = "closed";
     d.lead.closedAt = at;
@@ -984,6 +993,8 @@ export async function resumeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
   // A bridge restart can leave a paused Lead's row stopped; resuming has to bring it back.
   const lead = ctx.read().lead;
   if (lead && !ctx.deps.sessions.isRunning(lead.sessionId)) {
+    // A paused Lead that is still running may be waiting on one of its cards, which stays.
+    await ctx.mutate((d) => withdrawLeadPromptRows(ctx, d, ctx.now()));
     ctx.bridgeStopped.delete(lead.sessionId);
     try { await ctx.deps.sessions.start(lead.sessionId); } catch (err) { ctx.deps.reportError(err, "lead:resumeLead"); }
   }
@@ -1029,6 +1040,7 @@ export async function restartLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     for (const t of d.tasks) if (t.hold?.kind === "lead_stopped") delete t.hold;
     resolveNeedsYou(d, at, (n) => n.kind === "lead_stopped" || n.kind === "lead_unavailable");
+    withdrawLeadPromptRows(ctx, d, at);
   });
   ctx.leadHeld = false;
   ctx.leadFailures = 0;

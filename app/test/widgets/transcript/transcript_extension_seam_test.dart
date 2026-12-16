@@ -175,6 +175,65 @@ void main() {
     await _unmount(tester);
   });
 
+  testWidgets('showPermissionPrompts false hides the permission panel, not '
+      'the questions', (tester) async {
+    AgentSessionState withPrompts(int turns) => AgentSessionState(
+      turns: _state(turns).turns,
+      pendingPermissions: const [
+        AgentPermissionRequest(
+          sessionId: _sessionId,
+          permissionId: 'perm-1',
+          title: 'Run the build?',
+          options: [
+            PermissionOption(optionId: 'ok', label: 'Allow', kind: 'allow_once'),
+            PermissionOption(optionId: 'no', label: 'Reject', kind: 'reject'),
+          ],
+        ),
+      ],
+      pendingQuestions: const [
+        AgentQuestion(
+          sessionId: _sessionId,
+          questionId: 'q-1',
+          kind: 'text',
+          prompt: 'Which branch?',
+        ),
+      ],
+    );
+    var show = true;
+    final bases = <List<TranscriptRow>>[];
+    registerTranscriptExtras(
+      (ref, context, id) => TranscriptSessionExtras(
+        showPermissionPrompts: show,
+        rows: (base) {
+          bases.add(base);
+          return base;
+        },
+      ),
+    );
+    final states = await _pump(tester, withPrompts(1));
+    expect(find.text('Run the build?'), findsOneWidget);
+    expect(find.text('Waiting for your approval'), findsOneWidget);
+    expect(find.text('Waiting for your answer', skipOffstage: false), findsOneWidget);
+
+    show = false;
+    states.add(withPrompts(2));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Run the build?'), findsNothing);
+    expect(find.text('Waiting for your approval', skipOffstage: false), findsNothing);
+    expect(find.text('Which branch?'), findsOneWidget);
+    expect(find.text('Waiting for your answer', skipOffstage: false), findsOneWidget);
+
+    // A rebuild with the same rows hands the extras the identical list.
+    final seen = bases.length;
+    await tester.pump();
+    tester.element(find.byType(AgentTranscriptView)).markNeedsBuild();
+    await tester.pump();
+    expect(bases.length, greaterThan(seen));
+    expect(identical(bases[seen - 1], bases.last), isTrue);
+    await _unmount(tester);
+  });
+
   testWidgets('a session with no extras renders unchanged', (tester) async {
     await _pump(tester, _state(1));
     final plain = find.byType(Widget).evaluate().length;

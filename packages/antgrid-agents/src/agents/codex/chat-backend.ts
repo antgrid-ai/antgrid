@@ -20,19 +20,24 @@ import {
 import { shellCommandText, codexCommandText, PERMISSION_CWD_MAX } from "../../structured/permission-command";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { LEAD_MCP_SERVER, leadViolation } from "../lead-profile";
+import { BUS_MCP_SERVER } from "../mcp-commands";
+
+/** Servers a Codex Lead must never run: the session bus, and the ones Codex starts for its own apps
+ *  and computer-use features, which the Lead's thread config turns off. */
+const LEAD_FORBIDDEN_MCP_SERVERS: ReadonlySet<string> = new Set([BUS_MCP_SERVER, "codex_apps", "cua_repl"]);
 import type { WorkerPermissionMode } from "../types";
 import { logger } from "../../host";
 const log = logger.child({ component: "codex-driver" });
 
-// Newer Codex builds may default to an automatic reviewer. The Lead and Default-mode workers pin "user" so the
-// bridge sees every prompt; an auto-mode worker asks Codex's own reviewer, and escalations that reviewer
-// cannot settle still reach the bridge.
+// Newer Codex builds may default to an automatic reviewer. Default-mode workers pin "user" so the
+// bridge sees every prompt; the Lead and auto-mode workers ask Codex's own reviewer, and escalations that
+// reviewer cannot settle still reach the bridge.
 const APPROVALS_REVIEWER = "user" as const;
 const AUTO_APPROVALS_REVIEWER = "auto_review" as const;
 
-// Config keys whose warning means the Lead may still hold a tool that reaches the bridge's loopback API.
-const LEAD_FAIL_CLOSED_WARNING = /shell_tool|unified_exec|browser_use|in_app_browser|computer_use/;
-const LEGACY_SHELL_KEYS = ["experimental_use_unified_exec_tool", "experimental_use_exec_command_tool"] as const;
+// Config keys whose warning means the Lead may still hold a browser or desktop-control tool. The shell is on
+// by design, so a shell key warning is not one.
+const LEAD_FAIL_CLOSED_WARNING = /browser_use|in_app_browser|computer_use/;
 
 class WorkerSandboxMismatch extends Error {
   constructor(detail: string) {
@@ -141,7 +146,7 @@ export class CodexDriver extends ChatSession {
   private readonly worker?: CodexDriverOpts["worker"];
   private workerMode: WorkerPermissionMode = "default";
   private readonly platform: NodeJS.Platform;
-  // Set when a config warning names a key that would leave the Lead's shell on,
+  // Set when a config warning names a browser or computer-use key that stayed on,
   // before the thread exists to be torn down.
   private leadIgnoredKey: string | undefined;
   private leadFailed = false;
@@ -264,7 +269,7 @@ export class CodexDriver extends ChatSession {
 
   private reviewerParams() {
     if (this.worker) return { approvalsReviewer: this.workerReviewer() };
-    return this.lead ? { approvalsReviewer: APPROVALS_REVIEWER } : {};
+    return this.lead ? { approvalsReviewer: AUTO_APPROVALS_REVIEWER } : {};
   }
 
   /** The Lead changed how freely workers run; takes effect on the next turn/start, which carries the overrides. */
@@ -327,10 +332,6 @@ export class CodexDriver extends ChatSession {
       return violate("configUnreadable", "no config layers");
     }
 
-    // A legacy alias can re-enable unified exec over the thread-level feature flag.
-    const legacyShellKey = LEGACY_SHELL_KEYS.find((k) => res.config[k] === true || res.config.features?.[k] === true);
-    if (legacyShellKey) return violate("sandboxNotReadOnly", `config ${legacyShellKey} is enabled`);
-
     // Layers, not the effective config: our own -c argv shows up as the sessionFlags
     // layer, so the effective servers always contain antgrid_lead.
     for (const layer of res.layers) {
@@ -340,32 +341,27 @@ export class CodexDriver extends ChatSession {
       }
     }
 
-    // Effective names: disabling a server that is not configured fails thread/start.
-    const names = Object.keys(res.config.mcp_servers ?? {}).filter((n) => n !== LEAD_MCP_SERVER);
-    for (const n of names) {
-      // A dotted name would split the TOML key path and leave the server enabled.
-      if (!/^[A-Za-z0-9_-]+$/.test(n)) return violate("configConflict", `server name ${n} cannot be disabled`);
-    }
+    // Disabling a server that is not configured fails thread/start, so the session bus is switched off only
+    // when the user's config has it. Every other server the user configured stays on.
+    const disableBus = Object.hasOwn(res.config.mcp_servers ?? {}, BUS_MCP_SERVER);
 
     const leadParams = {
       sandbox: "read-only",
-      approvalPolicy: "never",
-      approvalsReviewer: APPROVALS_REVIEWER,
+      approvalPolicy: "on-request",
+      approvalsReviewer: AUTO_APPROVALS_REVIEWER,
       developerInstructions: lead.instructions,
       config: {
         ...(this.platform === "win32" ? { "windows.sandbox": "unelevated" } : {}),
         "features.apps": false,
         "features.plugins": false,
-        // No shell means no path to the bridge's loopback API; sub-agents inherit this config.
-        "features.shell_tool": false,
-        "features.unified_exec": false,
+        "features.shell_tool": true,
+        "features.unified_exec": true,
         "features.multi_agent": false,
         "features.browser_use": false,
         "features.in_app_browser": false,
         "features.computer_use": false,
         "features.image_generation": false,
-        "web_search": "disabled",
-        ...Object.fromEntries(names.map((n) => [`mcp_servers.${n}.enabled`, false])),
+        ...(disableBus ? { [`mcp_servers.${BUS_MCP_SERVER}.enabled`]: false } : {}),
       },
     };
 
@@ -386,7 +382,11 @@ export class CodexDriver extends ChatSession {
     }
     // The legacy `sandbox` echo alone does not show network access, the approval policy or a permission profile.
     if (started.sandbox.networkAccess === true) return violate("sandboxNotReadOnly", "network access is on");
-    if (started.approvalPolicy !== "never") return violate("sandboxNotReadOnly", `approval policy ${JSON.stringify(started.approvalPolicy ?? null)}`);
+    if (started.approvalPolicy !== "on-request") return violate("sandboxNotReadOnly", `approval policy ${JSON.stringify(started.approvalPolicy ?? null)}`);
+    // A user echo is the safe direction: an account without the automatic reviewer asks the bridge.
+    if (started.approvalsReviewer !== AUTO_APPROVALS_REVIEWER && started.approvalsReviewer !== APPROVALS_REVIEWER) {
+      return violate("sandboxNotReadOnly", `approvals reviewer ${JSON.stringify(started.approvalsReviewer ?? null)}`);
+    }
     const profileId = started.activePermissionProfile?.id;
     if (started.activePermissionProfile != null && !(typeof profileId === "string" && /read-?only/i.test(profileId))) {
       return violate("sandboxNotReadOnly", `permission profile ${JSON.stringify(profileId ?? null)}`);
@@ -1039,6 +1039,8 @@ export class CodexDriver extends ChatSession {
   // reassemble the reply.
   private handleElicitation(p: any, rpcId?: number | string): Promise<unknown> {
     const plan = planElicitation(p);
+    // A form or link is for the user to fill in; the Lead only gets confirmations.
+    if (this.lead && plan.mode !== "confirm") return Promise.resolve({ action: "decline" });
     if (plan.mode === "confirm") {
       return this.handleApproval(p, rpcId, {
         title: plan.message || `Allow the ${String(p?.serverName ?? "MCP")} server to continue?`,
@@ -1087,12 +1089,13 @@ export class CodexDriver extends ChatSession {
     });
   }
 
-  // Fail closed beyond the start-time checks: a server a future Codex adds without a
-  // config entry, or a shell key Codex only warned about, must stop the Lead.
+  // Fail closed beyond the start-time checks: the session bus, or a server Codex brings up itself for
+  // a feature the Lead's config turns off (ChatGPT apps, computer use), coming up anyway, or a
+  // browser or computer-use key Codex only warned about, must stop the Lead. The user's own servers pass.
   private registerLeadWatches(): void {
     this.ep.onNotification("mcpServer/startupStatus/updated", (p) => {
       const name = typeof p?.name === "string" ? p.name : "";
-      if (name && name !== LEAD_MCP_SERVER) this.failLeadClosed(leadViolation("toolsMismatch", `mcp server ${name}`));
+      if (LEAD_FORBIDDEN_MCP_SERVERS.has(name)) this.failLeadClosed(leadViolation("toolsMismatch", `mcp server ${name}`));
     });
     const onWarning = (text: string) => {
       if (LEAD_FAIL_CLOSED_WARNING.test(text)) {
@@ -1128,7 +1131,8 @@ export class CodexDriver extends ChatSession {
         ...(opts.commandExact !== undefined ? { commandExact: opts.commandExact } : {}),
         ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
         ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
-        options: opts.options,
+        // The Lead is asked once per call; a remembered answer would outlive the call it was given for.
+        options: this.lead ? opts.options.filter((o) => o.kind !== "allow_always") : opts.options,
       }, (o) => {
         this.retractors.delete(key);
         resolve(opts.reply(o));

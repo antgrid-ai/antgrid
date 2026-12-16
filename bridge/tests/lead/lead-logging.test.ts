@@ -83,7 +83,7 @@ test("every request line carries action, ok, ms and lockWaitMs, and a refusal ad
   expect(requests[2]).toMatchObject({ ok: false, code: "LEAD_ALREADY_OPEN" });
 });
 
-test("a git read and a history search log ids, shas, codes and timings and never the text", async () => {
+test("a history search logs ids, shas, codes and timings and never the text", async () => {
   lines.length = 0;
   __setRootForTest(capture, "trace");
   const chat = [{
@@ -93,13 +93,11 @@ test("a git read and a history search log ids, shas, codes and timings and never
   rig = makeRig({ transcript: async () => ({ liveTurn: null, frames: chat as never }) });
   const t = await provenTask(rig, { merge: false });
   commitIn(t.copy, "work.txt", "work\n", `add work ${SECRET}`);
-  const log = await rig.call(t.id, "read_git", { args: ["log", "-1", "--format=%s"], workerId: t.workerId });
-  expect(log.ok && JSON.stringify(log.result)).toContain(SECRET);
   const history = await rig.call(t.id, "read_agent_history", { workerId: t.workerId, search: SECRET });
   expect(history.ok && JSON.stringify(history.result)).toContain(SECRET);
 
   const all = lines.join("\n");
   for (let i = 0; i + WINDOW <= SECRET.length; i++) expect(all).not.toContain(SECRET.slice(i, i + WINDOW));
   const tools = logged("lead_tool").map((o) => o.tool);
-  expect(tools).toContain("read_git");
+  expect(tools).toContain("read_agent_history");
 });

@@ -39,6 +39,20 @@ describe("worker prompt cards", () => {
     });
   });
 
+  test("the Lead's own request is a taskless lead_prompt", () => {
+    const a = approvalForPrompt(null, undefined, "L1", req({ command: "git log" }), 5, "lead_prompt");
+    expect(a).toMatchObject({
+      kind: "lead_prompt", taskId: null, workerId: "L1", command: "git log", state: "open",
+      permission: { permissionId: "p1", allowOnceOptionId: "once", rejectOptionId: "no" },
+    });
+    expect(a.goalId).toBeUndefined();
+  });
+
+  test("a prompt with no allow_once option carries no answer ids", () => {
+    const a = approvalForPrompt(null, undefined, "L1", req({ options: [{ optionId: "no", label: "No", kind: "reject" }] }), 5, "lead_prompt");
+    expect(a.permission).toBeUndefined();
+  });
+
   test("a destructive-looking command is not judged", () => {
     const a = approvalForPrompt(task(), "g1", "w1", req({ command: "mkfs.ext4 /dev/sda1" }), 5);
     expect(a.hard).toBe(false);

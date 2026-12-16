@@ -9,6 +9,7 @@ import {
   isCurrentLead,
   isReportOnly,
   LeadActionSchema,
+  LeadApprovalSchema,
   LeadDecisionSchema,
   LeadNeedsYouSchema,
   LeadUserMessageWire,
@@ -111,18 +112,18 @@ test("LEAD_TOOL_SPECS names are unique and match LeadToolName", () => {
   const names: string[] = LEAD_TOOL_SPECS.map((s) => s.name);
   expect(new Set(names).size).toBe(names.length);
   expect(names).toEqual([
-    "get_state", "read_file", "list_files", "search", "read_agent_history", "read_git", "create_task",
+    "get_state", "read_file", "list_files", "search", "read_agent_history", "create_task",
     "triage_message", "add_goal", "replace_goal", "change_task", "record_decision", "drop_decision", "ask_user",
     "withdraw_question", "propose_backlog", "update_backlog", "start_items", "wake_me", "start_worker",
     "send_to_worker", "stop_worker", "restart_worker", "answer_agent_question", "forward_agent_question",
     "mark_goal_done", "describe_approval",
   ]);
   const areas = (from: number, to: number) => LEAD_TOOL_SPECS.slice(from, to).map((s) => s.area);
-  expect(new Set(areas(0, 6))).toEqual(new Set(["read"]));
-  expect(new Set(areas(6, 19))).toEqual(new Set(["tasks"]));
-  expect(new Set(areas(19, 25))).toEqual(new Set(["workers"]));
-  expect(new Set(areas(25, 26))).toEqual(new Set(["proof"]));
-  expect(new Set(areas(26, 27))).toEqual(new Set(["approvals"]));
+  expect(new Set(areas(0, 5))).toEqual(new Set(["read"]));
+  expect(new Set(areas(5, 18))).toEqual(new Set(["tasks"]));
+  expect(new Set(areas(18, 24))).toEqual(new Set(["workers"]));
+  expect(new Set(areas(24, 25))).toEqual(new Set(["proof"]));
+  expect(new Set(areas(25, 26))).toEqual(new Set(["approvals"]));
   for (const s of LEAD_TOOL_SPECS) expect(s.description.length).toBeGreaterThan(20);
 });
 
@@ -239,13 +240,17 @@ test("history tools parse their bounds and reject unknown keys", () => {
   expect(history.safeParse({ workerId: "w", extra: 1 }).success).toBe(false);
 });
 
-test("read_git takes a bounded argument list and an optional worker", () => {
-  const spec = toolInput("read_git");
-  expect(spec.safeParse({ args: ["log", "-5"] }).success).toBe(true);
-  expect(spec.safeParse({ args: ["status"], workerId: "w" }).success).toBe(true);
-  expect(spec.safeParse({ args: [] }).success).toBe(false);
-  expect(spec.safeParse({ args: Array.from({ length: 41 }, () => "x") }).success).toBe(false);
-  expect(spec.safeParse({ args: ["log"], extra: 1 }).success).toBe(false);
+test("the Lead has no git tool: its shell does that", () => {
+  expect(LEAD_TOOL_SPECS.map((s) => s.name as string)).not.toContain("read_git");
+  expect(LEAD_ERRORS).not.toHaveProperty("GIT_COMMAND_REFUSED");
+});
+
+test("an approval parses as a Lead's own prompt with no task, and a stored row with a task still parses", () => {
+  const row = { id: "a1", command: "git push", hard: false, createdAt: 1, state: "open" };
+  expect(LeadApprovalSchema.safeParse({ ...row, taskId: null, kind: "lead_prompt", workerId: "lead-session" }).success).toBe(true);
+  expect(LeadApprovalSchema.safeParse({ ...row, taskId: "t1", kind: "worker_prompt" }).success).toBe(true);
+  expect(LeadApprovalSchema.safeParse({ ...row, taskId: "t1", kind: "hard_line" }).success).toBe(true);
+  expect(LeadApprovalSchema.safeParse({ ...row, kind: "worker_prompt" }).success).toBe(false);
 });
 
 test("a plan item carries up to twelve decisions, and a re-read file goes on add or change_scope", () => {
@@ -442,7 +447,7 @@ test("start_worker's schema carries the worker tool ids as an enum and its descr
 
 test("isReadOnlyLeadTool is true for exactly the read tools", () => {
   const readOnly = LEAD_TOOL_SPECS.filter((s) => isReadOnlyLeadTool(s.name)).map((s) => s.name);
-  expect(readOnly).toEqual(["get_state", "read_file", "list_files", "search", "read_agent_history", "read_git"]);
+  expect(readOnly).toEqual(["get_state", "read_file", "list_files", "search", "read_agent_history"]);
   expect(isReadOnlyLeadTool("nope")).toBe(false);
 });
 

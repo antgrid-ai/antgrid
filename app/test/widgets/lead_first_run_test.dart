@@ -217,7 +217,7 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Lead: Claude Code'), findsOneWidget);
     expect(kLeadUnavailableNotYet, startsWith('Not available as the lead yet.'));
-    expect(kLeadUnavailableNoReadOnly, startsWith("Can't be locked to read-only,"));
+    expect(kLeadUnavailableNoReadOnly, startsWith("Can't be the lead: its read-only setup"));
   });
 
   testWidgets('3 at a time is the default and lists 1 to 5', (tester) async {

@@ -4,7 +4,6 @@
 
 import type { z } from "zod";
 import { listLeadFiles, readLeadFile, searchLead } from "./read-tools";
-import { readGit } from "./read-git";
 import { LEAD_TOOL_SPECS, LeadRefusal, type LeadToolName } from "./contracts";
 import type { LeadCtx } from "./service";
 import { describeApproval } from "./commands/approvals";
@@ -47,7 +46,6 @@ const HANDLERS: Handlers = {
   list_files: async (ctx, i) => ({ ...(await listLeadFiles(roots(ctx), i)) }),
   search: async (ctx, i) => ({ ...(await searchLead(roots(ctx), i)) }),
   read_agent_history: (ctx, i) => readAgentHistory(ctx, i),
-  read_git: async (ctx, i) => ({ ...(await readGit(roots(ctx), i)) }),
   create_task: (ctx, i) => createTask(ctx, "lead", i as never),
   triage_message: (ctx, i) => triageMessage(ctx, "lead", i),
   add_goal: (ctx, i) => addGoalTool(ctx, "lead", i as never),

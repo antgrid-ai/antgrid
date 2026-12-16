@@ -110,13 +110,13 @@ export function createDriver(
     return starting ??= (async () => {
       const chatAug = ctx.chatAugment();
       // Started before the spawn so Memory's status read overlaps codex startup.
-      // The Lead runs without Memory.
+      // The Lead's Memory server carries its own usage notes.
       guidance = ctx.lead ? undefined : ctx.memoryGuidance?.();
       // The Lead's argv is rendered here from its own profile and ignores the
-      // augmentation, so no antgrid, memory or notify entry can reach it; the
-      // thread config turns unified exec off. A worker's mode is set by its thread and turn params, never by the bypass argv.
+      // augmentation, so no session-bus or notify entry can reach it; its Memory
+      // server comes from the profile. A worker's mode is set by its thread and turn params, never by the bypass argv.
       const args = ctx.lead
-        ? ["app-server", ...codexLeadMcpArgs(ctx.lead.mcp)]
+        ? ["app-server", ...codexUnifiedExecArgs(), ...codexLeadMcpArgs(ctx.lead.mcp, ctx.lead.memory)]
         : [
           "app-server", ...codexUnifiedExecArgs(),
           ...(ctx.approvalPolicy === "bypass" && !ctx.worker

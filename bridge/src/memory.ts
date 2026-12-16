@@ -26,7 +26,8 @@ export type SessionWithoutMemory = {
 
 export interface MemoryCallerDeps extends Pick<SchedulerCallerDeps, "session" | "isLiveRun" | "runAgent"> {
   checkoutExists(id: string): boolean;
-  /** Any row with a lead role, the unreadable marker included. Workers keep memory. */
+  /** A row whose lead role is the unreadable marker: it stays contained, so it gets no memory.
+   *  The Lead itself and the workers search and save like any session. */
   leadRow(id: string): boolean;
 }
 

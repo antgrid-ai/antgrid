@@ -12,7 +12,8 @@ import {
   claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage, addUsage, mapResultError, mapFailureError,
   type ClaudeUsageTotals, type ClaudeRateLimit,
 } from "./mapping";
-import { LEAD_MCP_SERVER, LEAD_READ_TOOLS, leadViolation } from "../lead-profile";
+import { CLAUDE_IN_CHROME_SERVER, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, leadViolation } from "../lead-profile";
+import { BUS_MCP_SERVER } from "../mcp-commands";
 import { agentError } from "../../structured/agent-error";
 import { shellCommandText } from "../../structured/permission-command";
 import { adoptLiveTurn, claudeResumeReplay } from "./resume-replay";
@@ -149,8 +150,8 @@ export interface ClaudeDriverOpts {
   // cold-resume backfill (getTranscriptSnapshot). Omitted by tests that don't
   // exercise disk backfill (then the in-memory fallback is used).
   cwd?: string;
-  /** Read-only Lead: no mode list, no ultracode, and an init that must prove the tool set. */
-  lead?: { toolNames: readonly string[]; onReadOnlyViolation(detail: string): void };
+  /** The Lead: no mode list, no ultracode, and an init that must prove its tool set and mode. */
+  lead?: { onReadOnlyViolation(detail: string): void };
   /** Lead-made worker: only the modes its Lead-set worker mode allows are offered or applied. */
   worker?: { mode: WorkerPermissionMode };
   // Injected transcript reader (tests supply a fake; agent-core omits it to use
@@ -506,7 +507,7 @@ export class ClaudeDriver extends ChatSession {
 
   private async onInit(c: any): Promise<void> {
     if (this.lead) {
-      const violation = leadInitViolation(c, this.lead.toolNames);
+      const violation = leadInitViolation(c);
       if (violation) { this.failLeadClosed(violation); return; }
     }
     if (c.session_id) {
@@ -1055,11 +1056,13 @@ export class ClaudeDriver extends ChatSession {
     const abort = () => group.retract();
     signal.addEventListener("abort", abort, { once: true });
     try {
+      // The Lead is asked to confirm like any session, but never to remember an answer or fill a form.
+      if (this.lead && plan.mode !== "confirm") return { action: "decline" };
       if (plan.mode === "confirm") {
         return confirmReply(await new Promise<string | null>((resolve) => {
           this.askPermission({
             title: `${request.serverName}: ${plan.message || "Allow this request?"}`,
-            options: confirmOptions(plan.persist),
+            options: this.lead ? confirmOptions([]) : confirmOptions(plan.persist),
           }, resolve, group);
         }));
       }
@@ -1088,15 +1091,21 @@ export class ClaudeDriver extends ChatSession {
 
   private makeCanUseTool(): CanUseTool {
     return (toolName, input, options): Promise<Awaited<ReturnType<CanUseTool>>> => {
-      if (this.lead) return Promise.resolve({ behavior: "deny", message: "The lead cannot use this tool." });
+      // The tool list already leaves these out; refusing here keeps a vendor change from reaching the card path.
+      if (this.lead && leadRefusedTool(toolName)) return Promise.resolve({ behavior: "deny", message: "The lead cannot use this tool." });
       // AskUserQuestion / ExitPlanMode are user-input tools, not local exec —
-      // intercept and surface as agent:question / plan approval.
-      if (toolName === "AskUserQuestion") return this.handleAskUserQuestion(input, options);
+      // intercept and surface as agent:question / plan approval. The Lead asks through its own ask_user.
+      if (toolName === "AskUserQuestion") {
+        return this.lead
+          ? Promise.resolve({ behavior: "deny", message: "Use ask_user to ask the user." })
+          : this.handleAskUserQuestion(input, options);
+      }
       return new Promise((resolve) => {
         // "Always" persists via the SDK's own suggestions (returned as
         // updatedPermissions per the CanUseTool doc) — without suggestions
         // there is nothing to persist, so the option isn't offered.
-        const suggestions = Array.isArray(options?.suggestions) ? options.suggestions : [];
+        // The Lead never remembers an answer: each call it makes is judged or asked again.
+        const suggestions = !this.lead && Array.isArray(options?.suggestions) ? options.suggestions : [];
         this.askPermission({
           itemId: `tool:${options?.toolUseID ?? ""}`,
           title: options?.title ?? `Allow ${toolName}?`,
@@ -1179,20 +1188,24 @@ export class ClaudeDriver extends ChatSession {
   }
 }
 
-/** The Lead's init must show exactly the read tools plus its own MCP tools. A
- *  missing Lead tool is tolerated (a stdio server may still be connecting) since
- *  it grants nothing; anything extra is a violation. */
-export function leadInitViolation(init: any, toolNames: readonly string[]): string | undefined {
+function leadRefusedTool(toolName: string): boolean {
+  return (LEAD_FORBIDDEN_TOOLS as readonly string[]).includes(toolName)
+    || toolName.startsWith(`mcp__${BUS_MCP_SERVER}__`) || toolName.startsWith(`mcp__${CLAUDE_IN_CHROME_SERVER}__`);
+}
+
+/** What the Lead's init must show: no tool that changes files or starts agents, no session-bus or browser
+ *  tool, its own server present, and a permission mode of auto or its fallback default (Claude reports
+ *  default when auto is unavailable). The user's own servers and tools are accepted. A missing Lead tool
+ *  is tolerated, since a stdio server may still be connecting and a missing tool grants nothing. */
+export function leadInitViolation(init: any): string | undefined {
   if (!Array.isArray(init?.tools)) return leadViolation("toolsMismatch", "init carried no tool list");
-  const tools: string[] = init.tools.map(String);
-  const builtins = tools.filter((t) => !t.startsWith("mcp__")).sort();
-  if (builtins.join(",") !== [...LEAD_READ_TOOLS].sort().join(",")) return leadViolation("toolsMismatch", `tools ${builtins.join(",")}`);
-  const allowed = new Set(toolNames.map((n) => `mcp__${LEAD_MCP_SERVER}__${n}`));
-  const stray = tools.filter((t) => t.startsWith("mcp__") && !allowed.has(t));
-  if (stray.length) return leadViolation("toolsMismatch", `tools ${stray.join(",")}`);
+  const forbidden = init.tools.map(String).filter(leadRefusedTool);
+  if (forbidden.length) return leadViolation("toolsMismatch", `tools ${forbidden.join(",")}`);
   const servers: string[] = Array.isArray(init?.mcp_servers) ? init.mcp_servers.map((s: any) => String(s?.name ?? "")) : [];
-  const strayServers = servers.filter((n) => n !== LEAD_MCP_SERVER);
-  if (strayServers.length) return leadViolation("toolsMismatch", `mcp servers ${strayServers.join(",")}`);
+  if (!servers.includes(LEAD_MCP_SERVER)) return leadViolation("toolsMismatch", `mcp server ${LEAD_MCP_SERVER} missing`);
+  if (init.permissionMode !== "auto" && init.permissionMode !== "default") {
+    return leadViolation("toolsMismatch", `permission mode ${JSON.stringify(init.permissionMode ?? null)}`);
+  }
   return undefined;
 }
 

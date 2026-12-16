@@ -81,7 +81,7 @@ export function heldByCard(state: CardState, candidate: LeadTask): boolean {
   const rowHit = state.needsYou.some(
     (n) => n.resolvedAt === undefined && n.waitsOn !== "lead" && n.taskId !== null && closure.has(n.taskId),
   );
-  return rowHit || state.approvals.some((a) => a.state === "open" && closure.has(a.taskId));
+  return rowHit || state.approvals.some((a) => a.state === "open" && a.taskId !== null && closure.has(a.taskId));
 }
 
 /** What keep going may start, before its on/off switch and the Lead's state are checked. */

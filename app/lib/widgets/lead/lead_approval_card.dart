@@ -34,9 +34,9 @@ class LeadCardTile extends StatelessWidget {
   }
 }
 
-/// A worker's request to run a command, pinned above the composer. Only its
-/// buttons answer it: the bridge ignores any chat message as an approval, so
-/// the card says so next to the lock.
+/// A request to run a command, from a worker or from the Lead itself, pinned
+/// above the composer. Only its buttons answer it: the bridge ignores any chat
+/// message as an approval, so the card says so next to the lock.
 class LeadApprovalCard extends ConsumerWidget {
   const LeadApprovalCard({
     super.key,
@@ -47,7 +47,8 @@ class LeadApprovalCard extends ConsumerWidget {
   });
 
   final LeadApprovalModel approval;
-  final LeadTaskModel task;
+  /// Null for the Lead's own request, which belongs to no task.
+  final LeadTaskModel? task;
 
   /// Only the first approval card the app ever shows carries the extra line.
   final bool showFirstApprovalLine;
@@ -72,8 +73,9 @@ class LeadApprovalCard extends ConsumerWidget {
 
   LeadGoalModel? get _goal {
     final id = approval.goalId;
-    if (id == null) return null;
-    for (final g in task.goals) {
+    final owner = task;
+    if (id == null || owner == null) return null;
+    for (final g in owner.goals) {
       if (g.id == id) return g;
     }
     return null;
@@ -89,22 +91,30 @@ class LeadApprovalCard extends ConsumerWidget {
     final onMerge = goal?.isMerge ?? false;
     final goalTitle = goal == null ? null : (onMerge ? kLeadMerge : goal.title);
     final since = leadSince(clockTime(leadTime(approval.createdAt)));
-    final question = approval.question ?? kLeadApprovalDefaultQuestion;
+    final question = approval.question ??
+        (task == null
+            ? kLeadApprovalLeadQuestion
+            : kLeadApprovalDefaultQuestion);
 
+    final owner = task;
     final header = inPanel
         ? (goalTitle == null ? since : '$goalTitle · $since')
+        : owner == null
+        ? kLeadNeedsYouLead
         : goalTitle == null
-        ? '$kLeadStateNeedsYou · ${task.title}'
-        : leadApprovalHeader(task.title, goalTitle);
+        ? '$kLeadStateNeedsYou · ${owner.title}'
+        : leadApprovalHeader(owner.title, goalTitle);
 
-    final blocks = approval.blocksText != null
+    final String? blocks = approval.blocksText != null
         ? leadBlocksText(approval.blocksText!)
+        : owner == null
+        ? null
         : onMerge
         ? kLeadBlocksMerge
-        : leadBlocksTask(task.title);
+        : leadBlocksTask(owner.title);
     final touches = approval.touches;
     final where = touches == null || touches.isEmpty
-        ? kLeadApprovalWhere
+        ? (owner == null ? kLeadApprovalWhereLead : kLeadApprovalWhere)
         : leadApprovalWhereTouches(touches);
 
     final secondary = ty.body.copyWith(color: c.textSecondary);
@@ -194,10 +204,10 @@ class LeadApprovalCard extends ConsumerWidget {
             ],
             const SizedBox(height: CarbonSpacing.spacing03),
             if (phone)
-              Text('$where. $blocks', style: secondary)
+              Text(blocks == null ? where : '$where. $blocks', style: secondary)
             else ...[
               Text(where, style: secondary),
-              Text(blocks, style: secondary),
+              if (blocks != null) Text(blocks, style: secondary),
             ],
             const SizedBox(height: CarbonSpacing.spacing04),
             if (phone)

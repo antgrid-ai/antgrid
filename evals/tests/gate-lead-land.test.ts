@@ -106,7 +106,6 @@ function landScript(sinkDir: string): Record<string, unknown> {
       {
         on: `Antgrid report for task "${TITLE}", goal\\(s\\) .*${MERGE_GOAL}`,
         calls: [
-          { tool: "read_git", args: { args: ["rev-parse", "--verify", TARGET] } },
           { tool: "mark_goal_done", args: { taskTitle: TITLE, goalTitle: MERGE_GOAL, summary: `Merged into ${TARGET}`, quoteLastReport: true } },
         ],
         reply: "Checked the merge and marked it done.",
@@ -220,13 +219,10 @@ describe("gate: lead new branch to a local merge", () => {
     const merge = finished.tasks.find((t: any) => t.id === taskId).goals.find((g: any) => g.proofKind === "merge");
     expect(merge.title).toBe(MERGE_GOAL);
 
-    // The worker moved the branch; the bridge only fetched facts for the Lead.
+    // The worker moved the branch; the bridge ran no git for the Lead.
     const tip = await git(projectDir, ["rev-parse", BRANCH]);
     expect(await git(projectDir, ["rev-parse", TARGET])).toBe(tip);
     expect(await git(projectDir, ["rev-parse", "development"])).toBe(initial);
-    const read = calls(r).find((c) => c.tool === "read_git")!;
-    expect(read.result.ok).toBe(true);
-    expect(read.result.result.stdout.trim()).toBe(tip);
     expect(calls(r).find((c) => c.tool === "add_goal")!.result.ok).toBe(true);
     expect(calls(r).filter((c) => c.tool === "mark_goal_done" && c.result?.ok === true)).toHaveLength(2);
     expect(calls(r).filter((c) => c.tool === "start_worker")).toHaveLength(1);

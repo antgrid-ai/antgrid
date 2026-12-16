@@ -779,7 +779,8 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           || !(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
           return json({ error: { code: "NOT_A_SESSION", message: "Memory requires a live Antgrid session." } }, 403);
         }
-        if (leadRowCaller(url)) return json({ error: { code: "LEAD_OWNED_CALLER", message: LEAD_OWNED_CALLER_MESSAGE } }, 403);
+        // No lead-row refusal here: the Lead uses Memory like any session, and the caller
+        // binding (resolveMemoryCaller) refuses only a lead row whose role is damaged.
         if (!ctx.memory) return json({ error: { code: "UNAVAILABLE", message: "Memory is unavailable in this process." } }, 503);
         let raw: unknown;
         try { raw = await req.json(); } catch { raw = undefined; }

@@ -1178,8 +1178,8 @@ describe("CodexDriver process exit", () => {
 
   it("is silent for a running Lead that failed its read-only check", async () => {
     const leadEcho = {
-      thread: { id: "th1" }, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "never",
-      model: "gpt-5.2", activePermissionProfile: { id: ":read-only" },
+      thread: { id: "th1" }, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request",
+      approvalsReviewer: "auto_review", model: "gpt-5.2", activePermissionProfile: { id: ":read-only" },
     };
     const endpoint = makeFakeEndpoint({
       onRequest: (m) => {

@@ -65,8 +65,10 @@ import { buildLeadStateWire } from "./wire";
 import {
   answerApproval,
   answerNeedsYou,
+  onLeadPermissionRequest,
   onWorkerPermissionRequest,
   onWorkerRequestRetracted,
+  withdrawLeadPrompts,
 } from "./commands/approvals";
 import { runIdleCheck } from "./commands/idle-check";
 import {
@@ -900,6 +902,12 @@ export class LeadService implements LeadServiceHost {
     return onWorkerPermissionRequest(this.ctx, sessionId, req);
   }
 
+  /** The Lead's own vendor request; not part of the contract interface because only agent-core calls it. */
+  onLeadPermissionRequest(sessionId: string, req: WorkerPermissionInfo): void {
+    if (this.store.unreadable || this.shutdown) return;
+    onLeadPermissionRequest(this.ctx, sessionId, req);
+  }
+
   onWorkerRequestRetracted(sessionId: string, permissionId: string): void {
     if (this.store.unreadable) return;
     onWorkerRequestRetracted(this.ctx, sessionId, permissionId);
@@ -939,6 +947,7 @@ export class LeadService implements LeadServiceHost {
     // A turn the exit cut short is over: a later turn end must not requeue its line or count its changes.
     this.ctx.leadTurn = undefined;
     if (this.store.unreadable) return;
+    withdrawLeadPrompts(this.ctx);
     onLeadExited(this.ctx, info);
   }
 
@@ -1301,7 +1310,7 @@ export class LeadService implements LeadServiceHost {
       const withdrawn = d.approvals.filter((a) => a.kind === "worker_prompt" && a.state === "open");
       const withdrawnQuestions: string[] = [];
       const questionIds: string[] = [];
-      withdrawApprovals(d, at, (a) => a.kind === "worker_prompt");
+      withdrawApprovals(d, at, (a) => a.kind === "worker_prompt" || a.kind === "lead_prompt");
       for (const n of d.needsYou) {
         if (n.resolvedAt !== undefined || n.kind !== "worker_question") continue;
         questionIds.push(n.id);

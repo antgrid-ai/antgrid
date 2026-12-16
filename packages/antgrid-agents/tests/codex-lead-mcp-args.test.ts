@@ -18,6 +18,21 @@ test("antgrid_lead forwards exactly LEAD_MCP_ENV_VARS", () => {
   ]);
 });
 
+test("Memory is rendered for the lead only when given, with the run id it needs and its three tools approved", () => {
+  const memory = { command: { binary: "C:\\b\\antgrid.exe", preargs: ["memory-mcp"] } };
+  const args = codexLeadMcpArgs({ command, toolNames: ["get_state"] }, memory);
+  expect(args.slice(8)).toEqual([
+    "-c", 'mcp_servers.antgrid-memory.command="C:/b/antgrid.exe"',
+    "-c", 'mcp_servers.antgrid-memory.args=["memory-mcp"]',
+    "-c", 'mcp_servers.antgrid-memory.env_vars=["ANTGRID_API_PORT","ANTGRID_TERMINAL_ID","ANTGRID_RUN_ID"]',
+    "-c", 'mcp_servers.antgrid-memory.tools.memory_search.approval_mode="approve"',
+    "-c", 'mcp_servers.antgrid-memory.tools.memory_get.approval_mode="approve"',
+    "-c", 'mcp_servers.antgrid-memory.tools.memory_save.approval_mode="approve"',
+  ]);
+  expect(codexLeadMcpArgs({ command, toolNames: ["get_state"] }).join(" ")).not.toContain("antgrid-memory");
+  expect(args.join(" ")).not.toContain("mcp_servers.antgrid.");
+});
+
 test("rejects a tool name that could split the key path", () => {
   expect(() => codexLeadMcpArgs({ command, toolNames: ["a.b"] })).toThrow();
 });

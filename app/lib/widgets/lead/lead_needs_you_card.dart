@@ -759,12 +759,11 @@ class LeadPinnedStack extends ConsumerWidget {
     final entries = <({int at, Widget Function(bool first) build, bool approval})>[];
     for (final a in state.approvals) {
       if (a.state != LeadApprovalState.open) continue;
-      LeadTaskModel? task;
+      LeadTaskModel? owner;
       for (final t in state.tasks) {
-        if (t.id == a.taskId) task = t;
+        if (t.id == a.taskId) owner = t;
       }
-      if (task == null) continue;
-      final owner = task;
+      if (owner == null && a.kind != LeadApprovalKind.leadPrompt) continue;
       entries.add((
         at: a.createdAt,
         approval: true,

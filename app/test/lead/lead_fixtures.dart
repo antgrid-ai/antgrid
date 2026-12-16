@@ -164,7 +164,7 @@ Map<String, Object?> leadTaskJson(
 
 Map<String, Object?> leadApprovalJson({
   String id = 'a1',
-  String taskId = 't1',
+  String? taskId = 't1',
   String? goalId = 't1-g3',
   String question = 'Run a database migration?',
   String command = 'bun run --filter antgrid-relay migrate',

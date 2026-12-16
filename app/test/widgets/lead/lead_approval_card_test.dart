@@ -32,7 +32,9 @@ Future<void> _pump(
   final a = LeadApprovalModel.fromJson(
     Map<String, dynamic>.from(approval ?? leadApprovalJson()),
   )!;
-  final task = state.tasks.firstWhere((t) => t.id == a.taskId);
+  final task = a.taskId == null
+      ? null
+      : state.tasks.firstWhere((t) => t.id == a.taskId);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -66,6 +68,47 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets("the lead's own request names the lead and the project folder", (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      approval: leadApprovalJson(
+        taskId: null,
+        goalId: null,
+        kind: 'lead_prompt',
+        touches: null,
+      ),
+    );
+    expect(find.text(kLeadNeedsYouLead), findsOneWidget);
+    expect(find.text(kLeadApprovalWhereLead), findsOneWidget);
+    expect(find.textContaining('Holds up'), findsNothing);
+    expect(find.text('Deny'), findsOneWidget);
+    expect(find.text('Approve once'), findsOneWidget);
+  });
+
+  testWidgets('a lead request without a question gets the lead default', (
+    tester,
+  ) async {
+    final json = leadApprovalJson(
+      taskId: null,
+      goalId: null,
+      kind: 'lead_prompt',
+    )..remove('question');
+    await _pump(tester, approval: json);
+    expect(find.text(kLeadApprovalLeadQuestion), findsOneWidget);
+  });
+
+  test('lead_prompt parses with a null or missing task', () {
+    final a = LeadApprovalModel.fromJson(
+      Map<String, dynamic>.from(
+        leadApprovalJson(taskId: null, goalId: null, kind: 'lead_prompt'),
+      ),
+    )!;
+    expect(a.kind, LeadApprovalKind.leadPrompt);
+    expect(a.taskId, isNull);
+  });
+
   testWidgets('a worker request with no goal is never headed Merge in the panel', (
     tester,
   ) async {

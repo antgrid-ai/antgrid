@@ -179,6 +179,32 @@ void main() {
     expect(find.text(kLeadFirstApprovalLine), findsOneWidget);
   });
 
+  testWidgets('pinned stack shows a lead prompt that has no task', (tester) async {
+    final state = leadStateFixture(
+      approvals: [
+        leadApprovalJson(
+          id: 'lp',
+          taskId: null,
+          goalId: null,
+          kind: 'lead_prompt',
+          question: 'Let the lead read outside the project?',
+        ),
+      ],
+    );
+    await _mount(
+      tester,
+      state,
+      (s) => LeadPinnedStack(
+        state: s,
+        onOpenTask: (_) {},
+        onSeeWhatsRunning: () {},
+        approvalKeys: {},
+      ),
+    );
+    expect(find.text('Let the lead read outside the project?'), findsOneWidget);
+    expect(find.text(kLeadNeedsYouLead), findsOneWidget);
+  });
+
   testWidgets('pinned stack caps at half the screen and scrolls', (tester) async {
     final state = leadStateFixture(
       needsYou: [

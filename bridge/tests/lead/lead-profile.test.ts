@@ -111,7 +111,6 @@ describe("lead mcp limits and failures", () => {
     const byName = (n: string) => tools.find((t: { name: string }) => t.name === n).description as string;
     expect(sentence(byName("describe_approval"))).toBe(" Limits: question at most 120 characters; touches at most 80 characters; blocksText at most 60 characters.");
     expect(byName("mark_goal_done")).toContain("summary at most 60 characters");
-    expect(byName("read_git")).toContain("args at most 40 items");
     expect(byName("start_worker")).toContain("name at most 40 characters");
     expect(byName("create_task")).toMatch(/goals\[\]\.\w+ at most \d+ characters/);
     for (const t of tools) {

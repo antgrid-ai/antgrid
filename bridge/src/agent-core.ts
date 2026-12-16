@@ -1,4 +1,4 @@
-import "./agent-host";
+import { memoryMcpCommandForLaunch } from "./agent-host";
 import {
   isCurrentLead, isLeadRow, leadOwned, LeadRefusal, LEAD_TOOL_SPECS,
   type LeadGuardContext, type LeadServiceHost, type WorkerPermissionInfo,
@@ -313,26 +313,31 @@ export function buildChatSpawnAugment(
 }
 
 /**
- * Launch facts of the project's lead. It carries no hook or memory plugin and
- * no run id: the tool secret, minted per run, is what binds its tool calls to
- * this run. Takes the service as a parameter so the binding is testable alone.
+ * Launch facts of the project's lead. It carries no hook or memory plugin: the
+ * tool secret, minted per run, is what binds its Lead tool calls to this run.
+ * The run id is exported only when its launch carries the Memory server, which
+ * names its caller by run id. Takes the service as a parameter so the binding
+ * is testable alone.
  */
 export function buildLeadSpawnAugment(
   lead: Pick<LeadServiceHost, "mintToolSecret">,
   slotId: string,
   apiPort: number | null,
   runId: string | undefined,
-): { args: []; env: Record<string, string>; memoryWithheld: true; memoryRegistered: false } {
+  opts?: { memory?: boolean },
+): { args: []; env: Record<string, string>; memoryWithheld: false; memoryRegistered: boolean } {
   if (apiPort == null || !runId) throw new LeadRefusal("LEAD_NOT_OPEN", "The lead's tools are not available yet.");
+  const memory = opts?.memory === true;
   return {
     args: [],
-    memoryWithheld: true,
-    memoryRegistered: false,
+    memoryWithheld: false,
+    memoryRegistered: memory,
     env: {
       ANTGRID_TERMINAL_ID: slotId,
       ANTGRID_API_PORT: String(apiPort),
       ANTGRID_LEAD_SECRET: lead.mintToolSecret(slotId, runId),
       ANTGRID_MCP_PROFILE: "lead",
+      ...(memory ? { ANTGRID_RUN_ID: runId } : {}),
     },
   };
 }
@@ -938,6 +943,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
   };
   const memoryCallerDeps: MemoryCallerDeps = {
     ...sessionCallerDeps,
+    // The Lead searches and saves like any session; only a damaged lead role stays contained.
+    leadRow: (id) => { const e = sessions?.get(id); return e !== undefined && isLeadRow(e) && e.role !== "lead"; },
     checkoutExists: (id) => {
       const runtime = checkoutRuntimes.runtime(id);
       return runtime !== undefined && !runtime.disposed && sessions?.isCheckoutDeleting(id) !== true;
@@ -4766,6 +4773,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           }
           return;
         case "agent:permission-request": {
+          if (lead.isCurrentLeadRow(msg.sessionId)) {
+            lead.onLeadPermissionRequest(msg.sessionId, permissionInfoFrom(msg));
+            return;
+          }
           if (!lead.isLeadOwned(msg.sessionId)) return;
           const info = permissionInfoFrom(msg);
           const open = workerPromptOptions.get(msg.sessionId) ?? new Map();
@@ -4789,7 +4800,8 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           return;
         }
         case "agent:request-retracted":
-          if (!lead.isLeadOwned(msg.sessionId)) return;
+          // The Lead's own request is a card like a worker's, so the same retraction withdraws it.
+          if (!lead.isLeadOwned(msg.sessionId) && !(msg.permissionId && lead.isCurrentLeadRow(msg.sessionId))) return;
           if (msg.permissionId) {
             workerPromptOptions.get(msg.sessionId)?.delete(msg.permissionId);
             lead.onWorkerRequestRetracted(msg.sessionId, msg.permissionId);
@@ -4847,7 +4859,11 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         if (leadOwned(row ?? {}) && lead?.workerProfile(sessionId) === undefined) {
           throw new Error("A lead-made agent has no recorded profile, so no driver is built for it.");
         }
-        const leadAugment = () => buildLeadSpawnAugment(lead!, sessionId, apiServer?.port ?? null, hookRunId);
+        // Read once, so the launch's Memory server and the run id it needs agree.
+        const leadMemoryCommand = isLeadSession ? memoryMcpCommandForLaunch() : undefined;
+        const leadAugment = () => buildLeadSpawnAugment(lead!, sessionId, apiServer?.port ?? null, hookRunId, {
+          memory: leadMemoryCommand !== undefined,
+        });
         const scriptRole: ScriptedDriverRole | undefined = isLeadSession
           ? { kind: "lead", augment: leadAugment }
           : isWorker ? { kind: "worker", checkoutPath: sessionRuntime.checkout.path } : undefined;
@@ -4870,7 +4886,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
                 if (hookRunId) sessions?.noteChatRunMemory(sessionId, hookRunId, aug.memoryWithheld);
                 return aug;
               },
-          // The lead gets no memory guidance: it has no memory tools to point at.
+          // The Memory server's own instructions guide the lead, so no guidance is built for it here.
           ...(isLeadSession && lead
             ? {
                 lead: {
@@ -4880,6 +4896,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
                     toolNames: LEAD_TOOL_SPECS.map((spec) => spec.name),
                     claudeConfigPath: join(abDir, "mcp", "claude-lead.json"),
                   },
+                  ...(leadMemoryCommand ? { memory: { command: leadMemoryCommand } } : {}),
                   onReadOnlyViolation: (detail) => {
                     log.warn({ component: "lead", code: leadViolationCode(detail) }, "lead_read_only_violation");
                     lead.onLeadExited({ exitCode: null });

@@ -175,6 +175,9 @@ export interface DriverLeadProfile {
     /** Only the Lead-only config-file transport reads it; the bridge always fills it. */
     claudeConfigPath?: string;
   };
+  /** The Memory server's command, set only when Memory is on for this launch. The Lead renders it from here
+   *  because the shared MCP config also carries the session-bus server, which the Lead must never load. */
+  memory?: { command: BridgeCommand };
   onReadOnlyViolation: (detail: string) => void;
 }
 

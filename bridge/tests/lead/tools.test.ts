@@ -197,13 +197,10 @@ describe("lead tool refusals", () => {
     expect(code(await rig.svc.tool({ terminalId: id, secret }, { toString: 1 }, {}))).toBe("INVALID_ARGUMENT");
   });
 
-  test("read_git answers through the tool route and refuses a write as GIT_COMMAND_REFUSED", async () => {
+  test("a tool that is not in the table, such as git, is refused as INVALID_ARGUMENT", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
-    const ok = await rig.call(id, "read_git", { args: ["branch", "--show-current"] });
-    expect(ok.ok && (ok.result as { stdout: string }).stdout.trim()).toBe("development");
-    expect(code(await rig.call(id, "read_git", { args: ["branch", "other"] }))).toBe("GIT_COMMAND_REFUSED");
-    expect(code(await rig.call(id, "read_git", { args: ["log"], workerId: "nobody" }))).toBe("UNKNOWN_WORKER");
+    expect(code(await rig.call(id, "read_git", { args: ["status"] }))).toBe("INVALID_ARGUMENT");
   });
 
   test("read_file stops at the line cap and at the byte cap", async () => {

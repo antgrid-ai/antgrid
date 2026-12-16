@@ -27,6 +27,7 @@ import {
   resolveNeedsYou,
   stopWorkerSessions,
   unfinished,
+  withdrawApprovals,
   type Actor,
   type Result,
 } from "./tasks";
@@ -50,6 +51,8 @@ export async function describeApproval(
     if (!a) throw new LeadRefusal("UNKNOWN_APPROVAL", `There is no approval ${input.approvalId}.`);
     // The user often answers before the Lead's turn runs; that is not an error worth a reply.
     if (a.state !== "open") return { described: false, reason: "already_answered" };
+    // The Lead's own request is shown as the vendor raised it; the Lead has no say in its wording.
+    if (a.kind === "lead_prompt") throw new LeadRefusal("INVALID_ARGUMENT", "That approval is your own request; the user sees it as it was raised.");
     a.question = input.question;
     if (input.touches !== undefined) a.touches = input.touches;
     if (input.blocksText !== undefined) a.blocksText = input.blocksText;
@@ -73,7 +76,7 @@ export async function answerApproval(
     throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: before.state });
   }
   let option: { optionId: string } | undefined;
-  if (before.kind === "worker_prompt") {
+  if (before.kind === "worker_prompt" || before.kind === "lead_prompt") {
     const options = ctx.promptOptions.get(before.id);
     if (!options || !before.permission) {
       await ctx.mutate((d) => withdrawOne(d, before.id, ctx.now()));
@@ -99,16 +102,17 @@ export async function answerApproval(
 
   // The worker already has the user's answer and the card shows the command, so only an
   // answer about a hard line is news that needs its turn.
-  if (decided.kind !== "worker_prompt") {
+  const prompt = decided.kind === "worker_prompt" || decided.kind === "lead_prompt";
+  if (!prompt && decided.taskId) {
     const phrase = input.decision === "deny" ? "denied" : "approved once";
     ctx.event("approval_answered", { t: decided.taskTitle, command: decided.command, decision: phrase }, [decided.taskId]);
   }
 
-  if (decided.kind === "worker_prompt" && option && before.permission && decided.workerId) {
+  if (prompt && option && before.permission && decided.workerId) {
     ctx.deps.answerPermission(decided.workerId, before.permission.permissionId, option.optionId);
     ctx.promptOptions.delete(before.id);
   }
-  if (decided.kind === "hard_line" && input.decision !== "deny" && decided.lineText && decided.workerId) {
+  if (decided.kind === "hard_line" && input.decision !== "deny" && decided.lineText && decided.workerId && decided.taskId) {
     ctx.approvedLines.add(leadLineDigest(decided.lineText));
     const task = findTask(ctx.read(), decided.taskId);
     try {
@@ -155,6 +159,32 @@ export function onWorkerPermissionRequest(ctx: LeadCtx, sessionId: string, req: 
     })
     .catch((err) => ctx.deps.reportError(err, "lead:onWorkerPermissionRequest"));
   return "held";
+}
+
+/** The Lead's own vendor request. Like a worker's it is held for the user and does not wake the Lead,
+ *  which is blocked on the answer; a request that cannot be answered once or refused is refused now. */
+export function onLeadPermissionRequest(ctx: LeadCtx, sessionId: string, req: WorkerPermissionInfo): void {
+  if (ctx.read().lead?.sessionId !== sessionId) return;
+  const approval = approvalForPrompt(null, undefined, sessionId, req, ctx.now(), "lead_prompt");
+  if (!approval.permission) {
+    const reject = req.options.find((o) => o.kind === "reject");
+    if (reject) ctx.deps.answerPermission(sessionId, req.permissionId, reject.optionId);
+    return;
+  }
+  ctx.promptOptions.set(approval.id, req.options);
+  void ctx
+    .mutate((d) => openApproval(d, approval, ctx.now()))
+    .catch((err) => ctx.deps.reportError(err, "lead:onLeadPermissionRequest"));
+}
+
+/** The Lead's driver is gone or starting over, so nothing waits on its open requests any more. */
+export function withdrawLeadPrompts(ctx: LeadCtx): void {
+  const ids = ctx.read().approvals.filter((a) => a.kind === "lead_prompt" && a.state === "open").map((a) => a.id);
+  if (ids.length === 0) return;
+  for (const id of ids) ctx.promptOptions.delete(id);
+  void ctx
+    .mutate((d) => withdrawApprovals(d, ctx.now(), (a) => a.kind === "lead_prompt"))
+    .catch((err) => ctx.deps.reportError(err, "lead:withdrawLeadPrompts"));
 }
 
 /** The agent withdrew its question, normally because the user answered it in the session itself. */

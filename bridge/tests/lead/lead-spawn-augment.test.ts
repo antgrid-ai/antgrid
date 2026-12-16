@@ -16,12 +16,19 @@ describe("buildLeadSpawnAugment", () => {
     expect(aug.env.ANTGRID_API_PORT).toBe("4321");
   });
 
-  test("the secret is minted for this slot and run, and the run id itself is not exported", () => {
+  test("the secret is minted for this slot and run, and without Memory the run id is not exported", () => {
     const aug = buildLeadSpawnAugment(lead, "slot1", 4321, "run1");
     expect(aug.env.ANTGRID_LEAD_SECRET).toBe("secret:slot1:run1");
     expect(aug.env).not.toHaveProperty("ANTGRID_RUN_ID");
     expect(aug.memoryRegistered).toBe(false);
-    expect(aug.memoryWithheld).toBe(true);
+    expect(aug.memoryWithheld).toBe(false);
+  });
+
+  test("with Memory on the launch, the run id is exported for the Memory server", () => {
+    const aug = buildLeadSpawnAugment(lead, "slot1", 4321, "run1", { memory: true });
+    expect(aug.env.ANTGRID_RUN_ID).toBe("run1");
+    expect(aug.memoryRegistered).toBe(true);
+    expect(aug.env.ANTGRID_MCP_PROFILE).toBe("lead");
   });
 
   test("lead augment refuses LEAD_NOT_OPEN without a port", () => {

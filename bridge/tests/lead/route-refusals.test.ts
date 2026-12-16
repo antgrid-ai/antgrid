@@ -124,14 +124,6 @@ describe("a Lead caller is refused", () => {
     expect(((await res.json()) as any).code).toBe("NOT_A_SESSION");
   });
 
-  test("/memory", async () => {
-    const r = rig();
-    const res = await jsonPost(r.port, `/memory/search${q("lead")}`, { runId: "run-lead", query: "x" });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as any).error.code).toBe("LEAD_OWNED_CALLER");
-    expect(r.memoryCalls).toEqual([]);
-  });
-
   test("/session-bus", async () => {
     const r = rig();
     for (const id of ["lead", "marker"]) {
@@ -226,8 +218,36 @@ describe("a lead-made worker", () => {
       leadRow: isLeadRow,
     };
     expect(resolveMemoryCaller(deps, "worker", "run-worker")).toMatchObject({ session_id: "worker" });
-    expect(() => resolveMemoryCaller(deps, "lead", "run-lead")).toThrow();
     expect(() => resolveMemoryCaller(deps, "marker", "run-marker")).toThrow();
+  });
+});
+
+describe("the Lead and Memory", () => {
+  // agent-core's binding: only a lead row whose role is damaged is refused.
+  const memoryDeps: MemoryCallerDeps = {
+    session: (id) => ROWS[id],
+    isLiveRun: live,
+    runAgent: () => "claude",
+    checkoutExists: () => true,
+    leadRow: (id) => isLeadRow(id) && ROWS[id]?.role !== "lead",
+  };
+
+  test("the route lets the Lead through to the caller binding, which resolves it", async () => {
+    const r = rig({
+      memory: async (c) => { r.memoryCalls.push(resolveMemoryCaller(memoryDeps, c.terminalId, c.runId)); return { ok: true }; },
+    });
+    const res = await jsonPost(r.port, `/memory/search${q("lead")}`, { runId: "run-lead", query: "x" });
+    expect(res.status).toBe(200);
+    expect(r.memoryCalls).toEqual([expect.objectContaining({ session_id: "lead" })]);
+  });
+
+  test("a lead row with a damaged role is still refused", async () => {
+    const r = rig({
+      memory: async (c) => resolveMemoryCaller(memoryDeps, c.terminalId, c.runId) as any,
+    });
+    const res = await jsonPost(r.port, `/memory/search${q("marker")}`, { runId: "run-marker", query: "x" });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as any).error.code).toBe("NOT_A_SESSION");
   });
 
   test("is refused /commands", async () => {

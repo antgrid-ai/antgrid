@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import type { LeadService } from "../../src/lead/service";
 import { createLeadStateEmitter } from "../../src/lead/core-binding";
 import { bootCore, createMessage, type CoreRig } from "./core-rig";
 
@@ -27,6 +28,28 @@ describe("lead observers in the core", () => {
     expect(seen.mock.calls[0]![0]).toBe("w1");
     expect(rig.sent.some((m) => m.type === "agent:permission-request" && m.sessionId === "w1")).toBe(true);
     expect(chat.resolved).toEqual([]);
+  });
+
+  test("the current lead's permission request reaches onLeadPermissionRequest, not the worker observer, and is still forwarded", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "L1", role: "lead" }, { id: "w1", leadTaskId: "t1" }] });
+    spyOn(rig.core.lead!, "isCurrentLeadRow").mockImplementation((id: string) => id === "L1");
+    const chat = await rig.startChat("L1");
+    const own = spyOn(rig.core.lead as LeadService, "onLeadPermissionRequest").mockImplementation(() => {});
+    const worker = spyOn(rig.core.lead!, "onWorkerPermissionRequest");
+    chat.send(permissionFrame("L1"));
+    expect(own).toHaveBeenCalledTimes(1);
+    expect(own.mock.calls[0]![0]).toBe("L1");
+    expect(worker).not.toHaveBeenCalled();
+    expect(rig.sent.some((m) => m.type === "agent:permission-request" && m.sessionId === "L1")).toBe(true);
+  });
+
+  test("the current lead's retracted permission reaches onWorkerRequestRetracted", async () => {
+    rig = await bootCore({ env: ON, rows: [{ id: "L1", role: "lead" }] });
+    spyOn(rig.core.lead!, "isCurrentLeadRow").mockImplementation((id: string) => id === "L1");
+    const chat = await rig.startChat("L1");
+    const retracted = spyOn(rig.core.lead!, "onWorkerRequestRetracted").mockImplementation(() => {});
+    chat.send(createMessage("agent:request-retracted", { sessionId: "L1", permissionId: "p1" }));
+    expect(retracted).toHaveBeenCalledWith("L1", "p1");
   });
 
   test("an ordinary session never reaches the lead observers", async () => {

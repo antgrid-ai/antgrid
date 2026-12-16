@@ -1,22 +1,24 @@
 import { COMMAND_MAX, LeadRefusal, type LeadApproval, type LeadTask, type WorkerPermissionInfo } from "./contracts";
 
-// A worker's prompt reaches the user exactly as the vendor raised it: the bridge
-// neither answers it nor judges it, so the card carries no risk reading.
+// A prompt reaches the user exactly as the vendor raised it: the bridge
+// neither answers it nor judges it, so the card carries no risk reading. The
+// Lead's own request belongs to no task, hence the nullable one.
 export function approvalForPrompt(
-  task: LeadTask,
+  task: LeadTask | null,
   goalId: string | undefined,
   sessionId: string,
   req: WorkerPermissionInfo,
   now: number,
+  kind: "worker_prompt" | "lead_prompt" = "worker_prompt",
 ): LeadApproval {
   const shown = (req.command ?? req.title).trim() || "(no command)";
   const allowOnce = req.options.find((o) => o.kind === "allow_once");
   const reject = req.options.find((o) => o.kind === "reject");
   return {
     id: crypto.randomUUID(),
-    taskId: task.id,
+    taskId: task?.id ?? null,
     ...(goalId !== undefined ? { goalId } : {}),
-    kind: "worker_prompt",
+    kind,
     command: shown.slice(0, COMMAND_MAX),
     hard: false,
     workerId: sessionId,

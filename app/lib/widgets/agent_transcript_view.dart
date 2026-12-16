@@ -68,6 +68,7 @@ class TranscriptSessionExtras {
     this.composer,
     this.allowRevert = true,
     this.wrap,
+    this.showPermissionPrompts = true,
   });
 
   /// Must return the same list for the same inputs: the view keeps its row
@@ -84,6 +85,10 @@ class TranscriptSessionExtras {
   final Widget? composer;
   final bool allowRevert;
   final Widget Function(Widget column)? wrap;
+
+  /// False where the feature shows the session's permission requests as its
+  /// own cards, so the same request is not offered twice.
+  final bool showPermissionPrompts;
 }
 
 typedef TranscriptExtrasFor =
@@ -213,6 +218,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   List<TranscriptRow>? _cachedRows;
   // What the extras made of [_cachedRows]; the memo is trimmed when it changes.
   List<TranscriptRow>? _lastShown;
+  // [_cachedRows] without permission markers, kept identical while the rows
+  // are, so the extras' memo and [_rowWidgets] see the same list.
+  List<TranscriptRow>? _unmarkedFrom;
+  List<TranscriptRow>? _unmarked;
   bool _allowRevert = true;
   AgentSessionState? _cachedState;
   int _ephemeralVersion = 0;
@@ -527,6 +536,17 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     return true;
   }
 
+  List<TranscriptRow> _withoutPermissionMarkers(List<TranscriptRow> rows) {
+    if (!identical(rows, _unmarkedFrom)) {
+      _unmarkedFrom = rows;
+      _unmarked = [
+        for (final r in rows)
+          if (r is! PromptMarkerRowData || !r.isPermission) r,
+      ];
+    }
+    return _unmarked!;
+  }
+
   @override
   Widget build(BuildContext context) {
     _armHydration();
@@ -561,7 +581,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         _cachedState = state;
         _cachedVersion = _ephemeralVersion;
       }
-      final base = _cachedRows!;
+      final base = (extras?.showPermissionPrompts ?? true)
+          ? _cachedRows!
+          : _withoutPermissionMarkers(_cachedRows!);
       final rows = extras?.rows?.call(base) ?? base;
       if (!identical(rows, _lastShown)) {
         _rowWidgets.retainOnly(rows);
@@ -772,7 +794,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                         ),
                 )),
               PendingPromptPanel(
-                permissions: effectiveState.pendingPermissions,
+                permissions: (extras?.showPermissionPrompts ?? true)
+                    ? effectiveState.pendingPermissions
+                    : const [],
                 questions: effectiveState.pendingQuestions,
                 inputFocusNode: _panelFocus,
                 onPermission: (request, optionId) =>

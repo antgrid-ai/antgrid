@@ -5,7 +5,10 @@ import { stripInheritedCertOverrides } from "../../host";
 import { stripParentClaudeSession } from "./parent-session";
 import type { ApprovalPolicy, DriverLeadProfile, WorkerPermissionMode } from "../types";
 import { CLAUDE_WORKER_CHAT_MODES } from "./permission-modes";
-import { LEAD_MCP_SERVER, LEAD_READ_TOOLS } from "../lead-profile";
+import {
+  LEAD_DENIED_MCP_RULES, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, LEAD_NEVER_ASK_TOOLS, leadBuiltinTools,
+} from "../lead-profile";
+import { MEMORY_MCP_SERVER, MEMORY_PREAPPROVED_TOOLS } from "../../memory-guidance";
 import { LEAD_MCP_ENV_VARS } from "../codex/mcp";
 
 // The slice of the SDK Query object the driver needs (injectable for tests —
@@ -128,23 +131,44 @@ export function createPersistentPromptStream(initial?: SDKUserMessage): {
 // The bridge's own state (host token, run ids) lives here; the Lead never needs it.
 const LEAD_READ_DENY = ["Read(~/.antgrid/**)", "Read(~/.antgrid-dev/**)"] as const;
 
-function leadOptions(lead: DriverLeadProfile) {
+// Placeholders only: Claude expands ${VAR} from its own environment, so a secret never appears in argv or in this object.
+const placeholders = (vars: readonly string[]) => Object.fromEntries(vars.map((v) => [v, `\${${v}}`]));
+
+// The Memory server identifies its caller by run id; the Lead's own server does not use one.
+const LEAD_MEMORY_ENV_VARS = ["ANTGRID_API_PORT", "ANTGRID_TERMINAL_ID", "ANTGRID_RUN_ID"] as const;
+
+export function leadOptions(lead: DriverLeadProfile, platform: NodeJS.Platform = process.platform) {
+  const memory = lead.memory;
   return {
-    tools: [...LEAD_READ_TOOLS],
-    allowedTools: [...LEAD_READ_TOOLS, ...lead.mcp.toolNames.map((n) => `mcp__${LEAD_MCP_SERVER}__${n}`)],
-    disallowedTools: [...LEAD_READ_DENY],
-    // Placeholders only: Claude expands ${VAR} from its own environment, so the
-    // secret never appears in argv or in this object.
+    tools: leadBuiltinTools(platform),
+    allowedTools: [
+      ...LEAD_NEVER_ASK_TOOLS,
+      ...lead.mcp.toolNames.map((n) => `mcp__${LEAD_MCP_SERVER}__${n}`),
+      ...(memory ? MEMORY_PREAPPROVED_TOOLS.map((t) => `mcp__${MEMORY_MCP_SERVER}__${t}`) : []),
+    ],
+    disallowedTools: [...LEAD_READ_DENY, ...LEAD_DENIED_MCP_RULES, ...LEAD_FORBIDDEN_TOOLS],
+    // No strictMcpConfig: the user's own servers and connectors load, judged by the vendor like any other call.
     mcpServers: {
       [LEAD_MCP_SERVER]: {
         type: "stdio" as const,
         command: lead.mcp.command.binary,
         args: [...lead.mcp.command.preargs],
-        env: Object.fromEntries(LEAD_MCP_ENV_VARS.map((v) => [v, `\${${v}}`])),
+        env: placeholders(LEAD_MCP_ENV_VARS),
       },
+      ...(memory
+        ? {
+          [MEMORY_MCP_SERVER]: {
+            type: "stdio" as const,
+            command: memory.command.binary,
+            args: [...memory.command.preargs],
+            env: placeholders(LEAD_MEMORY_ENV_VARS),
+          },
+        }
+        : {}),
     },
-    strictMcpConfig: true,
-    permissionMode: "dontAsk" as const,
+    // Claude falls back to its own default mode when auto is unavailable (model, plan, provider or disableAutoMode):
+    // every call off the allow list then reaches canUseTool as a card. The init check accepts only those two modes.
+    permissionMode: "auto" as const,
     systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: lead.instructions },
   };
 }
@@ -168,7 +192,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
         ? {
           permissionMode: CLAUDE_WORKER_CHAT_MODES[opts.worker.mode],
           // A later switch to full needs the flag at launch: the CLI refuses setPermissionMode("bypassPermissions") without it.
-          allowDangerouslySkipPermissions: true,
+          allowDangerouslySkipPermissions: true,
         }
         : {}),
       // Owning the spawn is the only way to drop the SDK's forced default mode
@@ -204,7 +228,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
 export function nativeClaudeArgs(args: string[]): string[] {
   const result = [...args];
   const at = result.indexOf("--permission-mode");
-  // Only `default` is stripped. An explicit `dontAsk` must reach the CLI; without the flag, project settings would pick the mode.
+  // Only `default` is stripped. An explicit mode such as `auto` must reach the CLI; without the flag, project settings would pick the mode.
   if (at >= 0 && result[at + 1] === "default") result.splice(at, 2);
   return result;
 }

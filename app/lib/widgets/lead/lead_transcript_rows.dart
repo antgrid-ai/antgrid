@@ -295,6 +295,7 @@ TranscriptSessionExtras? _extras(
       rows: (base) => merger.filterOnly(base, raw: raw),
       composer: const _ClosedChatLine(),
       allowRevert: false,
+      showPermissionPrompts: false,
     );
   }
   final state = ref.watch(focusedLeadStateProvider);
@@ -304,6 +305,7 @@ TranscriptSessionExtras? _extras(
     return TranscriptSessionExtras(
       allowRevert: false,
       wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
+      showPermissionPrompts: false,
     );
   }
   if (state.storeUnreadable) {
@@ -311,6 +313,7 @@ TranscriptSessionExtras? _extras(
       rows: (base) => merger.merge(base, state, raw: raw),
       composer: const SizedBox.shrink(),
       allowRevert: false,
+      showPermissionPrompts: false,
       wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
     );
   }
@@ -344,6 +347,7 @@ TranscriptSessionExtras? _extras(
             children: [pinned, strip],
           ),
     allowRevert: false,
+    showPermissionPrompts: false,
     wrap: (column) => LeadChatFrame(sessionId: sessionId, child: column),
   );
 }
