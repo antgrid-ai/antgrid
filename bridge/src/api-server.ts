@@ -410,13 +410,15 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           return leadJson("NOT_THE_LEAD", "This tool is only for this project's lead.");
         }
         if (!ctx.lead) return leadJson("INTERNAL", "The lead is not available in this process.", 503);
-        let raw: unknown;
-        try { raw = await req.json(); } catch { raw = undefined; }
-        const body = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
         // Hex and dashes only, so a header cannot put anything else into the log.
         const rawCallId = req.headers.get("x-antgrid-lead-call") ?? "";
         const callId = /^[0-9a-f-]{1,64}$/.test(rawCallId) ? rawCallId : undefined;
-        log.debug({ component: "lead", callId, tool: typeof body.name === "string" ? body.name : "?" }, "lead_tool_received");
+        // Logged before the body is read, so a stall reading it is told apart from a call that never arrived.
+        log.info({ component: "lead", callId }, "lead_tool_arrived");
+        let raw: unknown;
+        try { raw = await req.json(); } catch { raw = undefined; }
+        const body = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+        log.info({ component: "lead", callId, tool: typeof body.name === "string" ? body.name : "?" }, "lead_tool_received");
         try {
           const result = await ctx.lead({
             terminalId: url.searchParams.get("terminalId") ?? undefined,

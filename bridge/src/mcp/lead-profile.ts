@@ -51,6 +51,10 @@ type Attempt =
   | { ok: true; result: LeadToolResult }
   | { ok: false; stage: "connect" | "response"; cause: string; status?: number };
 
+/** Far above the slowest honest call (a worker start that creates a checkout takes a few seconds), and short
+ *  enough that a read-only retry still fits inside Codex's own default 60-second MCP tool timeout. */
+export const LEAD_TOOL_TIMEOUT_MS = 30_000;
+
 async function attemptOnce(fetchImpl: typeof fetch, url: string, callId: string, payload: string): Promise<Attempt> {
   let resp: Response;
   try {
@@ -58,6 +62,9 @@ async function attemptOnce(fetchImpl: typeof fetch, url: string, callId: string,
       method: "POST",
       headers: { "content-type": "application/json", "x-antgrid-lead-call": callId },
       body: payload,
+      // Calls arrive in bursts after long idle gaps; a pooled socket the loopback peer has quietly dropped stalled the first one before headers.
+      keepalive: false,
+      signal: AbortSignal.timeout(LEAD_TOOL_TIMEOUT_MS),
     });
   } catch (err) {
     return { ok: false, stage: "connect", cause: causeOf(err) };
