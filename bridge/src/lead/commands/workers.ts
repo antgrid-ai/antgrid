@@ -1040,6 +1040,7 @@ export async function pauseLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     handHeldQuestionsToUser(ctx, d, ctx.now(), () => true, "lead_unavailable");
   });
   ctx.event("lead_paused", {}, []);
+  await assignSlots(ctx);
   return {};
 }
 
@@ -1060,6 +1061,7 @@ export async function resumeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     try { await ctx.deps.sessions.start(lead.sessionId); } catch (err) { ctx.deps.reportError(err, "lead:resumeLead"); }
   }
   ctx.outbox.drainAll();
+  await assignSlots(ctx);
   return {};
 }
 
@@ -1075,7 +1077,7 @@ export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
     delete d.todos.replanPending;
     handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     for (const t of d.tasks) {
-      if (t.state === "working") {
+      if (t.state === "working" || t.state === "queued") {
         t.state = "paused";
         hist(t, at, "task_paused", "The user stopped all work.");
       }

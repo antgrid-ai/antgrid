@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { assignSlots } from "../../src/lead/commands/tasks";
 import { LEAD_WORKER_TOOLS } from "../../src/lead/contracts";
 import type { LeadCtx } from "../../src/lead/service";
 import { LOCAL, makeRig, openLeadRow, provenTask, until, working, type Rig } from "./support";
@@ -164,5 +165,51 @@ describe("an agent's branch may be a base once nobody is writing on it", () => {
     expect(code(await stack())).toBe("INVALID_ARGUMENT");
     await rig.svc.request({ kind: "cancel_task", taskId: t.taskId, confirmed: true } as never, LOCAL);
     expect(code(await stack())).toBe("ok");
+  });
+});
+
+describe("a paused Lead holds the queue", () => {
+  async function queuedTask() {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const msg = await say("fix the login bug");
+    const made = await rig.call(id, "create_task", {
+      title: "Fix login", short: "Login", areas: ["auth"], userMessageIds: [msg],
+      goals: [{ title: "Fix", quote: "fix the login bug", userMessageId: msg, proof: { kind: "report" }, expects: "the commit" }],
+    });
+    const taskId = String((made as any).result.taskId);
+    // Blocked on a dependency, so it stays queued until the test lets it go.
+    await ctxOf(rig).mutate((d) => {
+      const t = d.tasks.find((x) => x.id === taskId)!;
+      t.state = "queued";
+      t.afterTaskIds = ["not-done"];
+    });
+    const task = () => rig.svc.state().tasks.find((t) => t.id === taskId)!;
+    const unblock = () => ctxOf(rig).mutate((d) => { d.tasks.find((x) => x.id === taskId)!.afterTaskIds = []; });
+    return { taskId, task, unblock };
+  }
+
+  test("pausing the Lead keeps a queued task from starting, and resuming starts it", async () => {
+    const { task, unblock } = await queuedTask();
+    await rig.svc.request({ kind: "pause_lead" } as never, LOCAL);
+    await unblock();
+    // Any slot pass while paused must leave it queued.
+    await assignSlots(ctxOf(rig));
+    expect(task().state).toBe("queued");
+    expect(task().now?.text).toBe("Queued · Starts when the Lead resumes");
+    await rig.svc.request({ kind: "resume_lead" } as never, LOCAL);
+    await until(() => task().state === "working", "the queued task to start on resume");
+  });
+
+  test("stopping all work pauses queued tasks too, so nothing new starts", async () => {
+    const { task, unblock } = await queuedTask();
+    await rig.svc.request({ kind: "stop_all" } as never, LOCAL);
+    expect(task().state).toBe("paused");
+    expect(task().history.some((h) => h.kind === "task_paused")).toBe(true);
+    await unblock();
+    await rig.svc.request({ kind: "resume_lead" } as never, LOCAL);
+    await assignSlots(ctxOf(rig));
+    // Stop paused it; only the user's resume of the task brings it back.
+    expect(task().state).toBe("paused");
   });
 });

@@ -892,9 +892,9 @@ const String kLeadNotifyAlwaysNote =
 // ---- Pause and stop, as the bridge does them -----------------------------------
 
 const String kLeadPauseLeadHelp =
-    "Agents keep working and the lead's check-backs still come due. The lead stops starting the next to-do and checking on idle tasks, its messages to agents wait until you resume, and agents' questions it was holding come to you. Queued tasks can still start when a place is free.";
+    "Agents keep working and the lead's check-backs still come due. The lead stops starting the next to-do and checking on idle tasks, its messages to agents wait until you resume, and agents' questions it was holding come to you. No queued task starts until you resume.";
 const String kLeadStopAllHelp =
-    'Stops every agent now and pauses the lead. Working tasks become paused and keep their check-backs. Nothing is deleted or undone. Queued tasks are not stopped: one can start when a place is free.';
+    'Stops every agent now and pauses the lead. Working and queued tasks become paused and keep their check-backs, so nothing new starts. Nothing is deleted or undone.';
 
 // ---- How the lead reports ----------------------------------------------------------
 

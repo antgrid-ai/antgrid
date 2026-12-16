@@ -421,6 +421,8 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     const at = ctx.now();
     const concurrency = d.lead?.concurrency ?? 1;
     const open = d.lead !== null && d.lead.status !== "closed";
+    // A paused Lead could not read a new task's reports, so the queue waits for it.
+    const leadRunning = d.lead?.status === "running";
     const used = () => d.tasks.filter((t) => holdsSlot(d, t)).length;
     const started: { id: string; title: string; goals: string; base: string; newBranch: string; noBranch: boolean; agents: number }[] = [];
     const promoted: { id: string; title: string }[] = [];
@@ -443,7 +445,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
 
     for (const t of [...d.tasks].filter((x) => x.state === "queued").sort((a, b) => a.order - b.order)) {
       const blocked = depBlocked(d, t);
-      if (!blocked && open && used() < concurrency) {
+      if (!blocked && open && leadRunning && used() < concurrency) {
         t.state = "working";
         t.startedAt = at;
         delete t.now;
@@ -461,7 +463,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         });
         continue;
       }
-      let text = "Queued · Starts when a slot frees up";
+      let text = open && !leadRunning ? "Queued · Starts when the Lead resumes" : "Queued · Starts when a slot frees up";
       if (blocked) {
         // A dropped dependency blocks for good, so it is named before one that is merely unfinished.
         const goneId = t.afterTaskIds.find((id) => {
