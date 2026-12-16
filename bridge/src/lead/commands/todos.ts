@@ -129,8 +129,27 @@ const leadChangedSince = (t: LeadTask, kinds: readonly TodosChange["kind"][], at
 
 /** Names as the owner saw them when they wrote: a title the Lead reworded, or a
  *  position its own moves or drops shifted, since then cannot be what they meant. */
+/** "#344" for an item linked to …/issues/344: the name the owner and the tracker both give it. */
+function issueToken(t: LeadTask): string | undefined {
+  const url = t.todos?.link?.url;
+  if (url === undefined) return undefined;
+  try {
+    const n = /\/(\d+)\/?$/.exec(new URL(url).pathname)?.[1];
+    return n === undefined ? undefined : `#${n}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** An issue number names one item only while no other open item answers to it, by its own issue or by position. */
+function namesByIssue(d: LeadStoreState, quote: string, t: LeadTask): boolean {
+  const token = issueToken(t);
+  if (token === undefined || !namesToken(quote, token)) return false;
+  return !openTodoItems(d).some((x) => x.id !== t.id && (issueToken(x) === token || `#${positionOf(d, x.id)}` === token));
+}
+
 function namesItemNow(d: LeadStoreState, m: UserMessage, quote: string, t: LeadTask): boolean {
-  if (!leadChangedSince(t, ["reworded"], m.at) && (namesToken(quote, t.title) || namesToken(quote, t.short))) return true;
+  if (!leadChangedSince(t, ["reworded"], m.at) && (namesToken(quote, t.title) || namesToken(quote, t.short) || namesByIssue(d, quote, t))) return true;
   const position = positionOf(d, t.id);
   if (position <= 0 || !namesToken(quote, `#${position}`)) return false;
   return !d.tasks.some((x) => leadChangedSince(x, ["moved", "dropped", "added"], m.at));

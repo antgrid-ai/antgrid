@@ -606,6 +606,20 @@ describe("start_items", () => {
     expect((await start(id, t.id, answer.id, "Start Item 2 now")).ok).toBe(true);
   });
 
+  test("the linked issue's number names an item, unless another open item answers to it", async () => {
+    const id = await ready();
+    const ctx = (rig.svc as unknown as { ctx: { mutate(fn: (d: LeadStoreState) => void): Promise<void> } }).ctx;
+    await ctx.mutate((d) => {
+      d.tasks.find((t) => t.title === "Item 2")!.todos!.link = { url: "https://github.com/o/r/issues/344" };
+      d.tasks.find((t) => t.title === "Item 3")!.todos!.link = { url: "https://github.com/o/r/issues/1" };
+    });
+    // Item 3 sits at #2 on the list, and Item 2 at #1, so "#1" is Item 2's position as well as Item 3's issue.
+    const ambiguous = await chat("Yes, start #1 now");
+    expect(await start(id, task("Item 3").id, ambiguous, "start #1 now")).toMatchObject({ ok: false, error: { code: "MESSAGE_NOT_ASKING" } });
+    const said = await chat("Yes, start #344 now");
+    expect((await start(id, task("Item 2").id, said, "start #344 now")).ok).toBe(true);
+  });
+
   test("a message older than the owner's OK does not ask", async () => {
     const id = await setup();
     const old = await chat("start Item 2 whenever");
