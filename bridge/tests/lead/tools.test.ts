@@ -329,18 +329,18 @@ describe("lead tool evidence", () => {
     expect(rig.svc.state().tasks[0]!.goals[0]!.state).toBe("done");
   });
 
-  test("a second missing citation with nothing new from the agent raises no_proof", async () => {
+  test("missing citations count up and never raise no_proof on their own", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const { goalId } = await withWorker(id);
     const noProof = () => rig.svc.state().needsYou.filter((n) => n.kind === "no_proof");
     const done = () => rig.call(id, "mark_goal_done", { goalId, summary: "done" });
-    expect(code(await done())).toBe("CITATION_NOT_FOUND");
+    for (let i = 0; i < 3; i++) {
+      const r = await done();
+      expect(code(r)).toBe("CITATION_NOT_FOUND");
+      expect(!r.ok && r.error.message).toContain(`Misses on this goal since the agent's last report: ${i + 1}.`);
+    }
     expect(noProof()).toHaveLength(0);
-    expect(code(await done())).toBe("CITATION_NOT_FOUND");
-    expect(noProof()).toHaveLength(1);
-    expect(code(await done())).toBe("CITATION_NOT_FOUND");
-    expect(noProof()).toHaveLength(1);
   });
 });
 

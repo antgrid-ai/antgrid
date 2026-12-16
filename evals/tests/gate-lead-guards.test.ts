@@ -141,9 +141,9 @@ describe("gate: lead guards in three variants", () => {
     const r = await rigs.boot(script("Note written to notes.txt.\nNot verified: none\nNot done: none\nNow: done"));
     const { taskId, messageId } = await untilDone(r);
 
-    // The finished-task event offers the default and leaves the choice to the Lead.
+    // The finished-task event states that the user named no ending and leaves the choice to the Lead.
     const doneEvent = await waitSink<string>(r.sink, "lead-prompts.log", (t) => t.includes(`Task "${TITLE}" is done`), 30_000);
-    expect(doneEvent).toContain("Leaving it on its branch is the default and needs no goal");
+    expect(doneEvent).toContain("Ending goals on this task: none.");
 
     const merge = await leadTool(r, "add_goal", mergeGoal(taskId, messageId, "merge it into main when it is done"));
     expect(merge.error.code).toBe("QUOTE_NOT_FOUND");

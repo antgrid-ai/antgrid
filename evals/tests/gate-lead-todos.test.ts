@@ -234,7 +234,7 @@ describe("lead: to-do list", () => {
         reply: "Marked the goal done.",
       },
       {
-        on: "Check the to-do list: call update_todos",
+        on: "Task \"Export logs\" is done\\.",
         calls: [
           { tool: "get_state", args: {}, save: { finishedId: "tasks.0.id" } },
           { tool: "update_todos", args: { finishedTaskId: "${finishedId}" } },
@@ -258,6 +258,41 @@ describe("lead: to-do list", () => {
     const replan = made.find((c) => c.tool === "update_todos")!;
     expect(replan.result.ok).toBe(true);
     expect(replan.args.finishedTaskId).toBe(byTitle(state, "Export logs").id);
+  }, 180_000);
+
+  test("with keep going on, the next item starts as soon as the Lead's turn on the finished task ends, whether or not it touched the list", async () => {
+    const r = await boot([
+      proposeFromFile(),
+      startFor("Export logs", "export"),
+      {
+        on: "Antgrid report for task",
+        calls: [{
+          tool: "mark_goal_done",
+          args: { taskTitle: "Export logs", goalTitle: "Export logs done", summary: "Logs exported", quoteLastReport: true },
+        }],
+        reply: "Marked the goal done.",
+      },
+      // The read happens inside the turn that was handed the finished-task line.
+      { on: "Task \"Export logs\" is done\\.", calls: [{ tool: "get_state", args: {} }], reply: "Nothing to change." },
+    ], [{ on: "work on export", actions: [{ write: { path: "export.txt", content: "logs\n" } }], reply: "Exported: logs exported." }]);
+    await openLead(r);
+    const planId = await planWaiting(r);
+    expect((await leadRequest(r.env.app, r.projectId, { kind: "set_keep_going", on: true })).ok).toBe(true);
+    await confirm(r, planId);
+
+    await waitLeadState(
+      r.env.app,
+      (s) => byTitle(s, "Export logs")?.state === "done" && byTitle(s, "Dark theme")?.state === "working",
+      60_000,
+    );
+    const made = calls(r);
+    expect(made.some((c) => c.tool === "update_todos")).toBe(false);
+    expect(made.some((c) => c.tool === "start_items")).toBe(false);
+    // Ordering: while the Lead read the list in its turn on the finished task, the next item had not started.
+    const read = made.find((c) => c.tool === "get_state")!;
+    const seen = (read.result?.result?.tasks ?? []) as Array<{ title: string; state: string }>;
+    expect(seen.find((t) => t.title === "Export logs")?.state).toBe("done");
+    expect(seen.find((t) => t.title === "Dark theme")?.state).not.toBe("working");
   }, 180_000);
 
   test("with remote access off, a relay client's confirm_plan is refused and the plan keeps waiting", async () => {

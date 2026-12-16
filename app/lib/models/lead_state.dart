@@ -666,7 +666,7 @@ class LeadGoalModel {
       state: LeadGoalState.fromWire(state),
       proofKind: LeadProofKind.fromWire(kind),
       expects: _str(json['expects']),
-      into: proof is Map ? _str(proof['into']) : null,
+      into: proof is Map ? _str(proof['into']) : _str(json['into']),
       quote: _str(json['quote']),
       sourceMessageId: _str(json['sourceMessageId']),
       addedAt: _int(json['addedAt']),

@@ -421,7 +421,7 @@ describe("lead: bridge core", () => {
   }, 180_000);
 
   describe("wake and an unavailable lead", () => {
-    test("a wake survives a restart and is removed when the task is paused", async () => {
+    test("a wake survives a restart and a pause, and is removed when the task is cancelled", async () => {
       const r = await boot([], initDevelopmentRepo, (sink) => {
         const [create] = (scriptFor(sink, []) as { lead: Array<Record<string, unknown>> }).lead;
         return {
@@ -451,6 +451,9 @@ describe("lead: bridge core", () => {
 
       const taskId = after.tasks[0].id as string;
       expect((await leadRequest(r.env.app, r.projectId, { kind: "pause_task", taskId })).ok).toBe(true);
+      const paused = await waitLeadState(r.env.app, (s) => s.tasks[0]?.state === "paused");
+      expect(paused.tasks[0].wake).toEqual(wake);
+      expect((await leadRequest(r.env.app, r.projectId, { kind: "cancel_task", taskId, confirmed: true })).ok).toBe(true);
       await waitLeadState(r.env.app, (s) => s.tasks[0]?.wake === undefined);
     }, 180_000);
 

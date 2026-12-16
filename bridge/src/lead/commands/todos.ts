@@ -11,7 +11,6 @@ import {
   MAX_LEAD_SUGGESTIONS,
   MAX_TASK_DEPS,
   MAX_TASKS_STORED,
-  REPLAN_WAIT_MS,
   USER_TEXT_MAX,
   authorizes,
   citesTask,
@@ -40,15 +39,14 @@ import type { LeadCtx } from "../service";
 import { adoptDecisions, releaseTaskDecisions } from "./decisions";
 import { answerLeadQuestion } from "./ask-user";
 import {
-  AGENT_BRANCH_TEXT,
   assignSlots,
   checkGoalTargets,
   claimedNewBranches,
+  refuseLiveWriter,
   findTask,
   GOAL_EXPECTS_DEFAULT,
   gitOut,
   hist,
-  isLeadBranch,
   messageById,
   quoteIn,
   requireLeadOpen,
@@ -259,9 +257,6 @@ function placeAt(d: LeadStoreState, taskId: string, position: number): number {
 }
 
 function checkBody(d: LeadStoreState, body: ItemBody): void {
-  if (body.goals.filter((g) => g.proof.kind === "merge").length > 1) {
-    throw new LeadRefusal("INVALID_ARGUMENT", "An item has at most one merge goal.");
-  }
   checkGoalTargets(d, body.goals);
 }
 
@@ -664,7 +659,6 @@ export async function confirmPlan(
       if (from === null || from === undefined || !(branches.includes(from) || planned.includes(from))) {
         throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${from ?? "to start from"} for ${nb.name}.`);
       }
-      if (from !== fallback && (await isLeadBranch(ctx, before, from))) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
     }
     const base = item.landsOn && "base" in item.landsOn ? item.landsOn.base : undefined;
     if (base && !branches.includes(base.branch) && !planned.includes(base.branch)) {
@@ -700,6 +694,7 @@ export async function confirmPlan(
         } else if (fallback !== null) {
           base = { branch: fallback, by: "default", at };
         }
+        if (base) refuseLiveWriter(d, base.branch);
         const sources = new Set(item.goals.map((g) => g.userMessageId).filter((x): x is string => x !== undefined));
         let whyMessageId: string | undefined;
         if (item.why && plan.source.kind === "chat") {
@@ -1444,14 +1439,31 @@ export interface KeepGoingPick {
 export async function keepGoingPicks(ctx: LeadCtx): Promise<KeepGoingPick[]> {
   const s = ctx.read();
   if (!s.todos.keepGoing || !s.lead || s.lead.status !== "running" || !ctx.leadAvailable()) return [];
-  const pending = s.todos.replanPending;
-  if (pending && pending.since + REPLAN_WAIT_MS > ctx.now()) return [];
+  if (s.todos.replanPending) return [];
   return keepGoingCandidates(s).map((t) => ({ taskId: t.id }));
 }
 
-/** Runs inside the finishing task's write. The Lead gets a short window to re-plan before keep going moves on. */
-export function onTaskFinishedForTodos(d: LeadStoreState, task: LeadTask, at: number): boolean {
-  if (!openTodoItems(d).some((t) => t.todos?.confirmed !== undefined)) return false;
-  d.todos.replanPending = { taskId: task.id, since: at };
-  return true;
+/** Runs inside the finishing task's write. Keep going holds the next item until
+ *  the Lead's turn that is handed the finished-task line has ended, so the Lead
+ *  can change the list first. Any end of that turn releases it (finished,
+ *  stopped or failed), and a restart finds no turn to wait for. A task
+ *  reopened for its ending already had its list looked at once. */
+export function onTaskFinishedForTodos(d: LeadStoreState, task: LeadTask): { args: Record<string, string | number> } {
+  const open = openTodoItems(d).filter((t) => t.todos?.confirmed !== undefined);
+  const waited = open.filter((t) => t.afterTaskIds.includes(task.id)).map((t) => `"${t.title}"`);
+  const ending = task.goals.filter((g) => g.state !== "dropped" && g.proof.kind !== "report").map((g) => g.proof.kind);
+  // A Lead that is paused, closed or down takes no turn that could end the hold.
+  const leadUp = d.lead?.status === "running" && !(d.lead.unavailable && d.lead.unavailable.wokenAt === undefined);
+  const hold = open.length > 0 && !task.reopenedAfterDone && leadUp;
+  if (hold) d.todos.replanPending = { taskId: task.id, since: task.finishedAt ?? 0 };
+  return {
+    args: {
+      t: task.title,
+      ...(task.noBranch ? { noBranch: 1, id: task.id } : {}),
+      todos: open.length,
+      hold: hold ? 1 : 0,
+      waited: waited.join(", "),
+      ending: [...new Set(ending)].join(", "),
+    },
+  };
 }

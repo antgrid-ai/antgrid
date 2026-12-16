@@ -245,6 +245,15 @@ void main() {
     expect(t.goals.length, 3);
   });
 
+  test('a goal on the light task wire reads its merge target', () {
+    final t = LeadTaskModel.fromJson(
+      _task('1', goals: [
+        {..._goal('1', proofKind: 'merge'), 'into': 'release'},
+      ]),
+    )!;
+    expect(t.goals.first.into, 'release');
+  });
+
   test('a started task has no detail', () {
     final t = LeadStateModel.fromJson(_frame())!.tasks.single;
     expect(t.draft, isNull);

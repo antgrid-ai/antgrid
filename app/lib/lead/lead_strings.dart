@@ -96,6 +96,10 @@ const String kLeadCancel = 'Cancel';
 const String kLeadStart = 'Start';
 const String kLeadRetry = 'Retry';
 const String kLeadMerge = 'Merge';
+
+/// A task can carry several merge goals, so the target tells them apart.
+String leadMergeLabel(String? into) =>
+    into == null || into.isEmpty ? kLeadMerge : '$kLeadMerge into $into';
 const String kLeadReply = 'Reply';
 const String kLeadPause = 'Pause';
 const String kLeadResume = 'Resume';
@@ -572,6 +576,8 @@ const String kLeadBaseRequired = 'Pick the branch this task merges into.';
 const String kLeadBaseGone = 'That branch no longer exists. Pick another one.';
 const String kLeadBranchesUnavailable = "Couldn't read the branches.";
 const String kLeadNoBranches = 'No branches';
+String leadAgentBranchLabel(String branch, String taskTitle) =>
+    '$branch · $taskTitle';
 
 // ---- Step in ---------------------------------------------------------------
 
@@ -766,6 +772,8 @@ const String kLeadCantSignInTitle = "The lead can't sign in";
 const String kLeadKeepsFailingTitle = 'The lead keeps failing';
 const String kLeadUnavailableBody =
     "Your tasks keep their place. Antgrid holds the lead's messages until you wake it.";
+const String kLeadUnavailableBackOnItsOwn =
+    "Your tasks keep their place. Antgrid holds the lead's messages. The lead comes back on its own when the limit resets, or you can wake it now.";
 String leadSignInBody(String tool) =>
     'Sign in to $tool on this computer, then wake the lead.';
 const String kLeadWakeLead = 'Wake the lead';
@@ -862,10 +870,10 @@ const String kLeadWaitingOnOptional = 'Waiting on (optional)';
 String leadWaitingOnLine(String reason) => 'Waiting on: $reason';
 
 /// What pausing a task does, in the code's own terms: the agent is not stopped,
-/// the task gives up its place (a queued task can take it), its check-back is
-/// cleared, and the lead's messages to its agent wait.
+/// the task gives up its place (a queued task can take it), its check-back
+/// stays, and the lead's messages to its agent wait.
 const String kLeadPauseTaskHelp =
-    "Holds the task. Its agent isn't stopped and finishes what it is doing; the lead's messages to it wait until you resume. The task gives up its place, so a queued task can start, and its check-back is cleared.";
+    "Holds the task. Its agent isn't stopped and finishes what it is doing; the lead's messages to it wait until you resume. The task gives up its place, so a queued task can start. A check-back stays. A queued task can be paused too.";
 
 // ---- Wake ------------------------------------------------------------------------
 
@@ -886,7 +894,7 @@ const String kLeadNotifyAlwaysNote =
 const String kLeadPauseLeadHelp =
     "Agents keep working and the lead's check-backs still come due. The lead stops starting the next to-do and checking on idle tasks, its messages to agents wait until you resume, and agents' questions it was holding come to you. Queued tasks can still start when a place is free.";
 const String kLeadStopAllHelp =
-    'Stops every agent now and pauses the lead. Working tasks become paused and their check-backs are cleared. Nothing is deleted or undone. Queued tasks are not stopped: one can start when a place is free.';
+    'Stops every agent now and pauses the lead. Working tasks become paused and keep their check-backs. Nothing is deleted or undone. Queued tasks are not stopped: one can start when a place is free.';
 
 // ---- How the lead reports ----------------------------------------------------------
 

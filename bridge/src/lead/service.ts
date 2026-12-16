@@ -23,10 +23,10 @@ import type { LeadCaller } from "./caller";
 import { resolveLeadCaller } from "./caller";
 import {
   ACTIVITY_PERSIST_MS,
-  AUTO_CLOSE_CHECK_MS,
   LeadActionSchema,
   LeadRefusal,
-  REPLAN_WAIT_MS,
+  LIMIT_RETRY_FLOOR_MS,
+  TIMER_CHECK_MS,
   VIEW_LEASE_TTL_MS,
   defaultLeadGit,
   type ClosePreview,
@@ -60,7 +60,7 @@ import { StallTracker } from "./stall";
 import { LeadStore, ring, type LeadStoreIo } from "./store";
 import { restartedTaskIds, withStateBlock } from "./state-header";
 import { workerModeFor } from "./worker-mode";
-import { LEAD_EVENT, renderLeadEvent, TASK_DONE_REPLAN_TAIL, type EventTaskIds, type LeadEventName } from "./templates";
+import { LEAD_EVENT, isTaskDoneLine, renderLeadEvent, type EventTaskIds, type LeadEventName } from "./templates";
 import { turnOutcome, type TurnOutcome } from "./turn-outcome";
 import { buildLeadStateWire } from "./wire";
 import {
@@ -93,12 +93,11 @@ import {
   withdrawStoppedWorkerQuestions,
 } from "./commands/questions";
 import { fileUnreadAsDiscussion, makeTaskFrom, notThis } from "./commands/triage";
-import { cancelWake, fireDueWakes, clearWakesOffWorking, nextWakeAt } from "./commands/wake";
+import { cancelWake, fireDueWakes, clearWakesOffUnfinished, nextWakeAt } from "./commands/wake";
 import {
   addGoalAction,
   addToTask,
   assignSlots,
-  autoCloseFinished,
   cancelTask,
   closePreview,
   closeTask,
@@ -205,7 +204,7 @@ export interface LeadServiceDeps {
   now?: () => number;
   /** How long an idle Lead waits from the first queued event or report before it is handed the batch. */
   deliverySettleMs?: number;
-  autoCloseIntervalMs?: number;
+  tickIntervalMs?: number;
   leadToolStatus?(tool: string): LeadToolStatus;
   workerToolAvailable?(tool: string): boolean;
   /** The two checks above are synchronous, so whatever they read (which tools are installed) is refreshed here, before each call into the service and at boot. */
@@ -251,7 +250,8 @@ export interface LeadCtx {
   readonly questionRuns: Map<string, string>;
   /** Per worker, the `at` of each failed turn end that could raise the failed-agent card and is not yet decided. */
   readonly failingTurnEnds: Map<string, number[]>;
-  readonly noProofSeen: Map<string, string>;
+  /** Per goal, citation misses since the agent's last report. */
+  readonly noProofSeen: Map<string, { reportKey: string; misses: number }>;
   /** Workers whose last prompt was a decisions update: that turn is not the agent's own progress. */
   readonly decisionTurns: Set<string>;
   /** Tasks the Lead was told have nothing running; cleared as soon as something changes. */
@@ -303,6 +303,13 @@ const lockWait = new AsyncLocalStorage<{ ms: number }>();
 // Service
 // ---------------------------------------------------------------------------
 
+/** When a usage limit ends, if the vendor said so and nobody has woken the Lead since. */
+function unavailableUntil(state: LeadStoreState): number | undefined {
+  const u = state.lead?.unavailable;
+  if (!state.lead || state.lead.status === "closed" || u?.reason !== "usage_limit" || u.wokenAt !== undefined) return undefined;
+  return u.resetsAt;
+}
+
 export class LeadService implements LeadServiceHost {
   readonly projectId: string;
   private readonly deps: ResolvedDeps;
@@ -325,8 +332,8 @@ export class LeadService implements LeadServiceHost {
   sweeping: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
   private ioRetryTimer: ReturnType<typeof setInterval> | null = null;
+  private limitTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
-  private replanTimer: ReturnType<typeof setTimeout> | null = null;
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly ctx: LeadCtx;
 
@@ -474,10 +481,10 @@ export class LeadService implements LeadServiceHost {
       if (this.disposed) throw new LeadRefusal("INTERNAL", "The lead service was shut down.");
       const slot = lockWait.getStore();
       if (slot) slot.ms += Date.now() - asked;
-      // Every write passes the invariant: a task that is not working holds no wake.
+      // Every write passes the invariant: a task that is finished, closed or still a to-do item holds no wake.
       return this.store.mutate((d) => {
         const r = fn(d);
-        clearWakesOffWorking(d, this.nowMs);
+        clearWakesOffUnfinished(d, this.nowMs);
         // A held-task reason means nothing once the task is no longer paused.
         for (const t of d.tasks) if (t.state !== "paused") delete t.waitingOn;
         return r;
@@ -822,8 +829,10 @@ export class LeadService implements LeadServiceHost {
       // The line asking for the re-plan leaves the outbox once the Lead has been
       // handed it, and a task finished mid-turn queues that line behind the turn.
       // While it is still held the Lead has not read it, so the window stays open.
-      const replanUnread = this.ctx.outbox.lines.some((l) => l.text.includes(TASK_DONE_REPLAN_TAIL));
-      const hadReplan = finished && d.todos.replanPending !== undefined && !replanUnread;
+      // A stopped or failed turn that was handed the line ends the window too: nothing hands it over again.
+      const pending = d.todos.replanPending;
+      const replanUnread = pending !== undefined && this.ctx.outbox.lines.some((l) => isTaskDoneLine(l.text) && leadLineTaskIds(l).includes(pending.taskId));
+      const hadReplan = pending !== undefined && !replanUnread;
       if (hadReplan) delete d.todos.replanPending;
       const handed = handHeldQuestionsToUser(this.ctx, d, at, (n) => n.leadSeenAt !== undefined, reason).flatMap((id) => {
         const row = d.needsYou.find((n) => n.id === id);
@@ -862,16 +871,17 @@ export class LeadService implements LeadServiceHost {
     void this.mutate((d) => {
       const lead = d.lead;
       if (!lead || lead.status === "closed") return;
+      const resetsAt = outcome.resetsAt === undefined ? undefined : Math.max(outcome.resetsAt, at + LIMIT_RETRY_FLOOR_MS);
       lead.unavailable = {
         reason,
         since: at,
-        ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}),
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
         ...(outcome.excerpt ? { message: outcome.excerpt } : {}),
       };
       const detail: Record<string, string | number> = {
         reason,
         tool: (AGENTS as Record<string, { label?: string } | undefined>)[lead.tool]?.label ?? lead.tool,
-        ...(outcome.resetsAt !== undefined ? { resetsAt: outcome.resetsAt } : {}),
+        ...(resetsAt !== undefined ? { resetsAt } : {}),
         ...(outcome.excerpt ? { message: outcome.excerpt } : {}),
       };
       // In place, so a second failure does not ring the owner again.
@@ -879,7 +889,9 @@ export class LeadService implements LeadServiceHost {
       if (open) open.detail = detail;
       else raiseNeedsYou(d, at, { taskId: null, kind: "lead_unavailable", detail });
       handHeldQuestionsToUser(this.ctx, d, at, () => true, "lead_unavailable");
-    }).catch((err) => this.deps.reportError(err, "lead:becomeUnavailable"));
+      // No turn can end while the Lead is down, so nothing would ever clear the hold.
+      delete d.todos.replanPending;
+    }).then(() => this.armTimers()).catch((err) => this.deps.reportError(err, "lead:becomeUnavailable"));
   }
 
   onWorkerTurnEnd(sessionId: string, info: WorkerTurnEndInfo): void {
@@ -1113,14 +1125,16 @@ export class LeadService implements LeadServiceHost {
         await this.deps.sessions.start(lead.sessionId);
       }
     });
-    const every = this.deps.autoCloseIntervalMs ?? AUTO_CLOSE_CHECK_MS;
+    const every = this.deps.tickIntervalMs ?? TIMER_CHECK_MS;
     this.timer = setInterval(() => {
       if (this.shutdown || this.store.unreadable) return;
-      void autoCloseFinished(this.ctx).catch((err) => this.deps.reportError(err, "lead:autoClose"));
       void this.checkWakes();
+      void this.comeBackAfterLimit();
     }, every);
     this.timer.unref?.();
     // After recovery, so a wake that came due while the bridge was down fires now.
+    // No Lead turn is open after a restart, so a hold whose line is no longer queued has nothing left to wait for.
+    await step("releaseHold", () => this.releaseStaleHold());
     await step("assignSlots", () => assignSlots(this.ctx));
     this.armTimers();
     void this.checkWakes();
@@ -1156,8 +1170,8 @@ export class LeadService implements LeadServiceHost {
   private armTimers(): void {
     if (this.wakeTimer) clearTimeout(this.wakeTimer);
     this.wakeTimer = null;
-    if (this.replanTimer) clearTimeout(this.replanTimer);
-    this.replanTimer = null;
+    if (this.limitTimer) clearTimeout(this.limitTimer);
+    this.limitTimer = null;
     if (this.disposed || this.shutdown || this.store.unreadable) return;
     const state = this.store.state();
     const now = this.nowMs;
@@ -1168,11 +1182,10 @@ export class LeadService implements LeadServiceHost {
       this.wakeTimer = setTimeout(() => void this.checkWakes(), clamp(wakeAt - now));
       this.wakeTimer.unref?.();
     }
-    const pending = state.todos.replanPending;
-    if (pending) {
-      const since = pending.since;
-      this.replanTimer = setTimeout(() => void this.expireReplan(since), clamp(since + REPLAN_WAIT_MS - now));
-      this.replanTimer.unref?.();
+    const back = unavailableUntil(state);
+    if (back !== undefined) {
+      this.limitTimer = setTimeout(() => void this.comeBackAfterLimit(), clamp(back - now));
+      this.limitTimer.unref?.();
     }
   }
 
@@ -1186,19 +1199,47 @@ export class LeadService implements LeadServiceHost {
     this.armTimers();
   }
 
-  /** The Lead had its chance to re-plan after a finished task; a start that waited on it goes ahead. */
-  private async expireReplan(since: number): Promise<void> {
+  /** A usage limit with a known reset time ends by itself: nothing is answered, the Lead is simply available again. */
+  private async comeBackAfterLimit(): Promise<void> {
     if (this.shutdown || this.disposed || this.store.unreadable) return;
+    // The hourly tick lands here too; a write that changes nothing would still push a frame.
+    const due = unavailableUntil(this.store.state());
+    if (due === undefined) return;
+    // A timer that fired a hair early re-arms rather than waiting for the next tick.
+    if (due > this.nowMs) return this.armTimers();
     try {
-      const cleared = await this.mutate((d) => {
-        if (d.todos.replanPending?.since !== since) return false;
-        delete d.todos.replanPending;
+      const woke = await this.mutate((d) => {
+        const u = d.lead?.unavailable;
+        if (!d.lead || d.lead.status === "closed" || u?.reason !== "usage_limit" || u.wokenAt !== undefined) return false;
+        if (u.resetsAt === undefined || u.resetsAt > this.nowMs) return false;
+        const at = this.nowMs;
+        u.wokenAt = at;
+        // The card stays until the Lead's next finished turn, as after the user's wake; its Wake button would only be refused now.
+        const row = d.needsYou.find((n) => n.kind === "lead_unavailable" && n.resolvedAt === undefined);
+        if (row) row.detail = { ...(row.detail ?? {}), wokenAt: at };
         return true;
       });
-      if (cleared) await assignSlots(this.ctx);
+      if (woke) {
+        this.ctx.leadHeld = false;
+        this.ctx.leadFailures = 0;
+        this.ctx.event("lead_back", {}, []);
+        this.ctx.outbox.drainAll();
+        // Keep going waited while the Lead was down.
+        await assignSlots(this.ctx);
+      }
     } catch (err) {
-      this.deps.reportError(err, "lead:expireReplan");
+      this.deps.reportError(err, "lead:comeBackAfterLimit");
     }
+    this.armTimers();
+  }
+
+  private async releaseStaleHold(): Promise<void> {
+    const pending = this.store.state().todos.replanPending;
+    if (!pending) return;
+    if (this.ctx.outbox.lines.some((l) => isTaskDoneLine(l.text) && leadLineTaskIds(l).includes(pending.taskId))) return;
+    await this.mutate((d) => {
+      delete d.todos.replanPending;
+    });
   }
 
   /** Last, so recovery never waits on git. Runs outside the store lock because it spawns git; only the marker write takes it. */
@@ -1405,7 +1446,6 @@ export class LeadService implements LeadServiceHost {
     } catch (err) {
       this.deps.reportError(err, "lead:syncDecisions");
     }
-    await autoCloseFinished(this.ctx);
 
     if (resumed.length > 0 || failed.length > 0 || summary.withdrawn.length > 0) {
       this.ctx.event(
@@ -1446,8 +1486,8 @@ export class LeadService implements LeadServiceHost {
     this.timer = null;
     if (this.wakeTimer) clearTimeout(this.wakeTimer);
     this.wakeTimer = null;
-    if (this.replanTimer) clearTimeout(this.replanTimer);
-    this.replanTimer = null;
+    if (this.limitTimer) clearTimeout(this.limitTimer);
+    this.limitTimer = null;
     if (this.ioRetryTimer) clearInterval(this.ioRetryTimer);
     this.ioRetryTimer = null;
     this.store.dispose();

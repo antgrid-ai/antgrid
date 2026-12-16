@@ -13,6 +13,10 @@ type WakeInput =
 const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 const MS_PER_MINUTE = 60_000;
 
+/** A task that is running, queued or paused has something to check back on; a to-do item has not started. */
+const wakeable = (t: LeadStoreState["tasks"][number]): boolean =>
+  (t.state === "working" || t.state === "paused" || t.state === "queued") && t.closedAt === undefined;
+
 export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead can set a wake.");
   const note = i.op === "set" ? i.note.replace(/\s+/g, " ").trim() : "";
@@ -22,11 +26,8 @@ export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<
   const out = await ctx.mutate((d) => {
     const task = findTask(d, i.taskId);
     if (isFinished(task)) throw new LeadRefusal("TASK_FINISHED", "This task is finished.");
-    if (task.state !== "working") {
-      throw new LeadRefusal(
-        "TASK_NOT_ACTIVE",
-        "A paused, queued or draft task waits for the user; there is nothing to wake for.",
-      );
+    if (!wakeable(task)) {
+      throw new LeadRefusal("TASK_NOT_ACTIVE", "A task still in the to-do list has not started; there is nothing to wake for.");
     }
     const at = ctx.now();
     if (i.op === "clear") {
@@ -64,12 +65,13 @@ export async function cancelWake(ctx: LeadCtx, actor: Actor, i: { taskId: string
   return { cleared: gone !== null };
 }
 
-/** Pure, so the service can run it inside every write: any path that moves a
- *  task off `working` drops its wake without each command remembering to. */
-export function clearWakesOffWorking(d: LeadStoreState, now: number): void {
+/** Pure, so the service can run it inside every write: any path that finishes,
+ *  cancels or closes a task drops its wake without each command remembering to.
+ *  A pause keeps it: the Lead may be waiting on exactly what the user paused for. */
+export function clearWakesOffUnfinished(d: LeadStoreState, now: number): void {
   for (const t of d.tasks) {
     if (t.wake === undefined) continue;
-    if (t.state === "working" && t.closedAt === undefined) continue;
+    if (wakeable(t)) continue;
     delete t.wake;
     hist(t, now, "wake_cleared", "The lead's wake was cleared.");
   }
@@ -80,7 +82,7 @@ export function clearWakesOffWorking(d: LeadStoreState, now: number): void {
 export async function fireDueWakes(ctx: LeadCtx): Promise<void> {
   const at = ctx.now();
   const due = (t: LeadStoreState["tasks"][number]): boolean =>
-    t.state === "working" && t.closedAt === undefined && t.wake !== undefined && t.wake.dueAt <= at;
+    wakeable(t) && t.wake !== undefined && t.wake.dueAt <= at;
   // Every tick comes through here; a write that changes nothing would still push a frame.
   if (!ctx.read().tasks.some(due)) return;
   const fired = await ctx.mutate((d) => {
@@ -103,7 +105,7 @@ export function nextWakeAt(state: LeadStoreState): number | undefined {
   let next: number | undefined;
   for (const t of state.tasks) {
     // A wake that cannot fire would re-arm the timer at zero forever.
-    if (t.wake === undefined || t.state !== "working" || t.closedAt !== undefined) continue;
+    if (t.wake === undefined || !wakeable(t)) continue;
     if (next === undefined || t.wake.dueAt < next) next = t.wake.dueAt;
   }
   return next;

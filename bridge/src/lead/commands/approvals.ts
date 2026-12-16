@@ -11,7 +11,7 @@ import {
 } from "../contracts";
 import { leadLineDigest } from "../outbound-gate";
 import type { LeadCtx } from "../service";
-import { LEAD_EVENT, TASK_DONE_REPLAN_TAIL } from "../templates";
+import { LEAD_EVENT } from "../templates";
 import { answerWorkerPrompt, approvalForPrompt } from "../worker-approvals";
 import {
   assignSlots,
@@ -291,7 +291,7 @@ async function answerNeedsYouOnce(ctx: LeadCtx, actor: Actor, input: NeedsYouAns
       return r;
     }
     case "worker_exited:hand_to_fresh": {
-      const r = await handToFresh(ctx, ny.workerId ?? "");
+      const r = await handToFresh(ctx, ny.workerId ?? "", "user");
       await resolve();
       return r;
     }
@@ -344,7 +344,6 @@ async function stopTask(ctx: LeadCtx, ny: LeadNeedsYou): Promise<void> {
 }
 
 async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
-  let replan = false;
   const out = await ctx.mutate((d) => {
     const t = ny.taskId ? d.tasks.find((x) => x.id === ny.taskId) : undefined;
     const g = t?.goals.find((x) => x.id === ny.goalId);
@@ -361,16 +360,19 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
     hist(t, at, "goal_done", `Marked done without proof: ${g.title}`, g.id);
     resolveNeedsYou(d, at, (n) => n.id === ny.id);
     const live = t.goals.filter((x) => x.state !== "dropped");
+    let finished: Record<string, string | number> | undefined;
     if (live.every((x) => x.state === "done")) {
       t.state = "done";
       t.finishedAt = at;
       hist(t, at, "task_done", "Task done.");
-      replan = t.reopenedAfterDone ? false : onTaskFinishedForTodos(d, t, at);
+      finished = onTaskFinishedForTodos(d, t).args;
     }
-    return { g: g.title, title: t.title, taskId: t.id, noBranch: t.noBranch === true, finished: t.state === "done" };
+    return { g: g.title, taskId: t.id, finished };
   });
   ctx.event("done_anyway", { g: out.g }, [out.taskId]);
-  if (replan) ctx.eventLine(`${LEAD_EVENT.task_done({ t: out.title, ...(out.noBranch ? { noBranch: 1, id: out.taskId } : {}) })}${TASK_DONE_REPLAN_TAIL}`, [out.taskId]);
-  if (out.finished) await assignSlots(ctx);
+  if (out.finished) {
+    ctx.eventLine(LEAD_EVENT.task_done(out.finished), [out.taskId]);
+    await assignSlots(ctx);
+  }
   return {};
 }

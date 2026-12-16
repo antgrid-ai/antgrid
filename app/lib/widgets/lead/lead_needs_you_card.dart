@@ -327,7 +327,11 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         };
         body.add(
           line(
-            reason == 'sign_in' ? leadSignInBody(tool) : kLeadUnavailableBody,
+            reason == 'sign_in'
+                ? leadSignInBody(tool)
+                : reason == 'error' || resetsAt is! num
+                ? kLeadUnavailableBody
+                : kLeadUnavailableBackOnItsOwn,
           ),
         );
         final message = _detailString('message');

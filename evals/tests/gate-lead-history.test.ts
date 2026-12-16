@@ -30,7 +30,7 @@ function script(sinkDir: string): Record<string, unknown> {
         reply: "Read what the user told the agent.",
       },
       {
-        on: "returned control of the agent[\\s\\S]*Call read_agent_history with worker (\\S+) to see",
+        on: "returned control of the agent[\\s\\S]*read_agent_history with worker (\\S+) shows",
         capture: { wid: 1 },
         calls: [{ tool: "read_agent_history", args: { workerId: "${wid}" } }],
         reply: "Read what happened.",

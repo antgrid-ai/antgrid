@@ -89,7 +89,7 @@ class LeadApprovalCard extends ConsumerWidget {
     final phone = leadIsPhone(context);
     final goal = _goal;
     final onMerge = goal?.isMerge ?? false;
-    final goalTitle = goal == null ? null : (onMerge ? kLeadMerge : goal.title);
+    final goalTitle = goal == null ? null : (onMerge ? leadMergeLabel(goal.into) : goal.title);
     final since = leadSince(clockTime(leadTime(approval.createdAt)));
     final question = task == null
         ? kLeadApprovalLeadQuestion

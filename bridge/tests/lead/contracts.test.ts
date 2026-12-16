@@ -565,7 +565,7 @@ test("the tool descriptions state the no-branch and evidence rules", () => {
   const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
   expect(text("create_task")).toContain("noBranch");
   expect(text("create_task")).toContain("must change nothing");
-  expect(text("create_task")).toContain("never give such a task a merge or pull request goal");
+  expect(text("create_task")).toContain("takes no base, newBranch, merge goal or pull request goal");
   expect(text("mark_goal_done")).toContain("needsEvidence");
   expect(text("propose_todos")).toContain("tracker");
 });

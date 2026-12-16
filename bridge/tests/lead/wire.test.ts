@@ -27,6 +27,15 @@ function wire(state: LeadStoreState, over: Partial<Parameters<typeof buildLeadSt
 }
 
 describe("buildLeadStateWire", () => {
+  test("a merge goal on a started task carries its target so several can be told apart", () => {
+    const merge = goal({ id: "g2", title: "Merge", ref: "g2", proof: { kind: "merge", into: "release" }, state: "open" });
+    const t = task({ state: "working", goals: [goal({ id: "g1", state: "done" }), merge] });
+    const goals = (wire(store({ tasks: [t] })).tasks[0] as any).goals;
+    expect(goals[0].into).toBeUndefined();
+    expect(goals[1].into).toBe("release");
+    expect(frame(wire(store({ tasks: [t] }))).success).toBe(true);
+  });
+
   test("a started task is a summary without quotes, citations or safeguard bodies", () => {
     const m = message({ id: "m1", text: "make the dark mode toggle work in settings please and also" });
     const t = task({

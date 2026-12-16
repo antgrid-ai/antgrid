@@ -38,6 +38,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   String? _editingGoalId;
   bool _pickingBase = false;
   List<String>? _branches;
+  Map<String, ({String title, bool running})> _branchOwners = const {};
   bool _branchesLoading = false;
   bool _branchesFailed = false;
   int _basePicks = 0;
@@ -122,8 +123,29 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     setState(() {
       _branchesLoading = false;
       _branchesFailed = !ok;
-      if (ok) _branches = [for (final b in list) b as String];
+      if (ok) {
+        _branches = [for (final b in list) b as String];
+        _branchOwners = _agentBranchOwners(outcome.result['agentBranches']);
+      }
     });
+  }
+
+  /// Branch name to the task that owns it, and whether that task's agent is
+  /// still writing there (the bridge refuses such a branch as a base).
+  /// Anything malformed is skipped: the branch still lists, just without its
+  /// owner.
+  static Map<String, ({String title, bool running})> _agentBranchOwners(
+    Object? raw,
+  ) {
+    if (raw is! List) return const {};
+    return {
+      for (final e in raw)
+        if (e is Map && e['branch'] is String && e['title'] is String)
+          e['branch'] as String: (
+            title: e['title'] as String,
+            running: e['agentRunning'] == true,
+          ),
+    };
   }
 
   /// Merging tasks cannot start until the owner has picked where they merge.
@@ -190,7 +212,14 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           options: [
             if (current != null && !branches.contains(current))
               CarbonOption(value: current, label: current),
-            for (final b in branches) CarbonOption(value: b, label: b),
+            for (final b in branches)
+              CarbonOption(
+                value: b,
+                label: _branchOwners[b] == null
+                    ? b
+                    : leadAgentBranchLabel(b, _branchOwners[b]!.title),
+                enabled: b == current || _branchOwners[b]?.running != true,
+              ),
           ],
           loading: _branchesLoading,
           listErrorText: _branchesFailed ? kLeadBranchesUnavailable : null,
@@ -313,7 +342,9 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     final c = t.colors;
     final first = goals.isEmpty
         ? ''
-        : (goals.first.isMerge ? kLeadMerge : goals.first.title);
+        : (goals.first.isMerge
+              ? leadMergeLabel(goals.first.into)
+              : goals.first.title);
     final decisions =
         ref.watch(focusedLeadStateProvider)?.liveFor(widget.task.id) ??
         const <LeadDecisionModel>[];
@@ -522,7 +553,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         TextSpan(
           style: t.typography.body.copyWith(color: c.textPrimary),
           children: [
-            TextSpan(text: leadGoalRow(i, g.isMerge ? kLeadMerge : g.title, null)),
+            TextSpan(text: leadGoalRow(i, g.isMerge ? leadMergeLabel(g.into) : g.title, null)),
             if (quote != null)
               TextSpan(
                 text: quote,

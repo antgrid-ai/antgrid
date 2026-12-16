@@ -393,7 +393,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           }
           if (waiting == null && g.isMerge) {
             for (final o in liveGoals) {
-              if (o.id != g.id && o.state != LeadGoalState.done) {
+              if (o.id != g.id &&
+                  !o.isMerge &&
+                  o.state != LeadGoalState.done) {
                 waiting = o;
                 break;
               }
@@ -576,7 +578,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ),
               style: _body(t, color: c.textSecondary),
             ),
-          if (task.wake != null && task.state == LeadTaskState.working) ...[
+          if (task.wake != null && leadTaskActive(task)) ...[
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               spacing: CarbonSpacing.spacing04,
@@ -831,7 +833,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   ) {
     final g = a.goalId == null ? null : goals[a.goalId];
     if (g == null) return null;
-    return g.isMerge ? kLeadMerge : g.title;
+    return g.isMerge ? leadMergeLabel(g.into) : g.title;
   }
 }
 
@@ -859,7 +861,7 @@ class _DoneBranch extends StatelessWidget {
     final branch = _branch();
     final prUrl = task.pr?.url;
     final uri = prUrl == null ? null : Uri.tryParse(prUrl);
-    final openable = uri != null && uri.scheme == 'https';
+    final openable = uri != null && (uri.scheme == 'https' || uri.scheme == 'http');
     if (branch == null && !openable) return const SizedBox.shrink();
     final t = CarbonTheme.of(context);
     return Padding(

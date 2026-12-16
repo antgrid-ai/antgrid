@@ -639,7 +639,7 @@ void main() {
       expect(find.textContaining('Lead unavailable · resets '), findsOneWidget);
       expect(find.textContaining('14:05'), findsWidgets);
       expect(
-        find.text("Your tasks keep their place. Antgrid holds the lead's messages until you wake it."),
+        find.text("Your tasks keep their place. Antgrid holds the lead's messages. The lead comes back on its own when the limit resets, or you can wake it now."),
         findsOneWidget,
       );
       expect(_buttons(tester), ["See what's running", 'Wake the lead']);

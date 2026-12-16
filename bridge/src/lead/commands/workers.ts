@@ -57,6 +57,7 @@ import {
   openApproval,
   openNeedsYou,
   raiseNeedsYou,
+  refuseLiveWriter,
   requireUser,
   resolveNeedsYou,
   stopWorkerSessions,
@@ -71,7 +72,7 @@ import {
 export const WORKER_FAILED_AFTER = 2;
 
 const WORKER_FAILED_MESSAGE =
-  "This agent failed twice and the user was asked. Wait until Antgrid says it can try again, or start another agent for the task.";
+  "This agent failed twice and the user was asked. Nothing can be sent to it, restarted or handed on until the user retries it or stops the task.";
 
 /** Drops the failure count and closes the card that count raised. Only the
  *  user's answer, a finished turn, an exit or the task ending may call it: the
@@ -230,15 +231,19 @@ async function noteDecisionsSent(ctx: LeadCtx, workerId: string, ids: readonly s
   });
 }
 
+function assertWorkerTool(ctx: LeadCtx, tool: string): void {
+  if (!LEAD_WORKER_TOOLS.includes(tool) || ctx.deps.workerToolAvailable?.(tool) === false) {
+    throw new LeadRefusal("TOOL_NOT_WORKER_CAPABLE", `${tool} cannot be started as an agent here. Use one of: ${LEAD_WORKER_TOOLS.filter((id) => ctx.deps.workerToolAvailable?.(id) !== false).join(", ")}.`);
+  }
+}
+
 export async function startWorker(
   ctx: LeadCtx,
   actor: Actor,
   input: { taskId: string; tool: string; name: string; instruction: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts agents.");
-  if (!LEAD_WORKER_TOOLS.includes(input.tool) || ctx.deps.workerToolAvailable?.(input.tool) === false) {
-    throw new LeadRefusal("TOOL_NOT_WORKER_CAPABLE", `${input.tool} cannot be started as an agent here. Use one of: ${LEAD_WORKER_TOOLS.filter((id) => ctx.deps.workerToolAvailable?.(id) !== false).join(", ")}.`);
-  }
+  assertWorkerTool(ctx, input.tool);
   const state = ctx.read();
   const task = findTask(state, input.taskId);
   assertCanSend(ctx, task, "start");
@@ -273,7 +278,9 @@ export async function startWorker(
       const t = findTask(d, task.id);
       notBusy(t);
       if (t.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
-      t.busy = { op: "start_worker", attemptId, since: ctx.now() };
+      // The base may have been an agent's branch that is being written on again since the task was planned.
+      if (!inFolder && t.base) refuseLiveWriter(d, t.base.branch, t.id);
+      t.busy = { op: "start_worker", attemptId, since: ctx.now(), ...(branch !== null ? { branch } : {}) };
     },
     { durable: true },
   );
@@ -447,7 +454,7 @@ export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: 
   return { stopped: true };
 }
 
-export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string; fresh?: boolean | undefined }): Promise<Result> {
+export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string; fresh?: boolean | undefined; tool?: string | undefined }): Promise<Result> {
   const w = liveWorker(ctx, input.workerId);
   if (ctx.deps.sessions.isRunning(w.sessionId)) throw new LeadRefusal("WORKER_RUNNING", "That agent is still running. Stop it with stop_worker first.");
   if (input.fresh === true) {
@@ -456,8 +463,9 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
       assertNotFailed(ctx, w.sessionId);
       if (findTask(ctx.read(), w.taskId).state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "The task is not running.");
     }
-    return handToFresh(ctx, w.sessionId);
+    return handToFresh(ctx, w.sessionId, actor, input.tool);
   }
+  if (input.tool !== undefined) throw new LeadRefusal("INVALID_ARGUMENT", "A restarted agent keeps its conversation and its kind. tool goes with fresh: true.");
   if (actor === "lead" && ctx.read().workers.filter((x) => !x.gone && x.wantRunning && x.sessionId !== w.sessionId).length >= MAX_WORKERS_PER_LEAD) {
     throw new LeadRefusal("WORKER_LIMIT", "There are as many agents running as allowed. Stop one first.");
   }
@@ -506,8 +514,10 @@ export async function restartWorker(ctx: LeadCtx, actor: Actor, input: { workerI
 }
 
 /** The old row stays, stopped; a new row continues in the same copy and branch with an empty conversation. */
-export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Result> {
+export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, tool?: string): Promise<Result> {
   const old = liveWorker(ctx, workerId);
+  if (tool !== undefined) assertWorkerTool(ctx, tool);
+  const nextTool = tool ?? old.tool;
   const task = findTask(ctx.read(), old.taskId);
   unfinished(task);
   notBusy(task);
@@ -537,9 +547,9 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
     const entry = await ctx.deps.sessions.create(
       old.name,
       inFolder
-        ? { tool: old.tool, mode: "chat", isolation: "shared", approvalPolicy: "default", leadWorker: { taskId: task.id } }
+        ? { tool: nextTool, mode: "chat", isolation: "shared", approvalPolicy: "default", leadWorker: { taskId: task.id } }
         : {
-          tool: old.tool,
+          tool: nextTool,
           mode: "chat",
           isolation: "worktree",
           approvalPolicy: "default",
@@ -551,7 +561,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
       if (t?.busy?.attemptId === attemptId) delete t.busy;
       const at = ctx.now();
       ring.worker(d, {
-        sessionId: entry.id, taskId: task.id, tool: old.tool, name: old.name, branch: old.branch,
+        sessionId: entry.id, taskId: task.id, tool: nextTool, name: old.name, branch: old.branch,
         checkoutKind: old.checkoutKind, startedAt: at, wantRunning: true, profile: old.profile,
       });
       if (t) hist(t, at, "worker_replaced", `Handed to a fresh agent: ${old.name}`.slice(0, 200));
@@ -567,7 +577,8 @@ export async function handToFresh(ctx: LeadCtx, workerId: string): Promise<Resul
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status !== "refused") await noteDecisionsSent(ctx, entry.id, first.ids);
     if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);
-    ctx.event("user_restarted_worker", { t: task.title, restarted: 0 }, [task.id]);
+    // The Lead made its own call, so it is not told what it did.
+    if (by === "user") ctx.event("user_restarted_worker", { t: task.title, restarted: 0 }, [task.id]);
     return { workerId: entry.id, ...(outcome.status === "refused" ? { status: outcome.code } : {}) };
   } catch (err) {
     await ctx.mutate((d) => {
@@ -1003,6 +1014,9 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     ring.pastLead(d, d.lead.sessionId);
     d.lead.status = "closed";
     d.lead.closedAt = at;
+    delete d.todos.replanPending;
+    // The wake was a note to this Lead; a Lead opened later starts without it.
+    for (const t of d.tasks) delete t.wake;
     return running.map((w) => w.sessionId);
   });
   ctx.leadHeld = false;
@@ -1022,6 +1036,7 @@ export async function pauseLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     if (!d.lead || d.lead.status !== "running") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not running.");
     d.lead.status = "paused";
     d.lead.pausedAt = ctx.now();
+    delete d.todos.replanPending;
     handHeldQuestionsToUser(ctx, d, ctx.now(), () => true, "lead_unavailable");
   });
   ctx.event("lead_paused", {}, []);
@@ -1057,6 +1072,7 @@ export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
       d.lead.status = "paused";
       d.lead.pausedAt = at;
     }
+    delete d.todos.replanPending;
     handHeldQuestionsToUser(ctx, d, at, () => true, "lead_unavailable");
     for (const t of d.tasks) {
       if (t.state === "working") {

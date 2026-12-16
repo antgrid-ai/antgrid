@@ -485,7 +485,6 @@ export type LeadEventName =
   | "lead_paused"
   | "lead_resumed"
   | "restarted"
-  | "auto_closed"
   | "no_proof_asked"
   | "done_anyway"
   | "could_not_deliver"
@@ -515,7 +514,8 @@ export type LeadEventName =
   | "wake_due"
   | "wake_cancelled"
   | "nothing_running"
-  | "lead_woken";
+  | "lead_woken"
+  | "lead_back";
 
 /** Events that are not about one task. Every other event names at least one
  *  task, so its state block can never be silently empty. */
@@ -529,13 +529,30 @@ export type ProjectEventName =
   | "user_not_this"
   | "user_make_task"
   | "keep_going"
-  | "lead_woken";
+  | "lead_woken"
+  | "lead_back";
 
 export type EventTaskIds<N extends LeadEventName> = N extends ProjectEventName
   ? readonly string[]
   : readonly [string, ...string[]];
 
-export const TASK_DONE_REPLAN_TAIL = " Check the to-do list: call update_todos with finishedTaskId set to this task.";
+/** The outbox holds the finished-task line as text, so the bridge recognizes it by this phrase: keep it in every task_done variant. */
+export const TASK_DONE_PHRASE = "is done.";
+
+/** Anchored on the event's own shape, so an agent's "Alpha is done." in a batched report does not count. */
+export function isTaskDoneLine(text: string): boolean {
+  return /Task "[^"\n]*" is done\./.test(text);
+}
+
+/** The to-do list and ending facts around a finished task. */
+function taskDoneFacts(a: EventArgs): string {
+  const todos = Number(a.todos) || 0;
+  const waited = oneLine(a.waited, 400);
+  const ending = oneLine(a.ending, 80);
+  const list = `The to-do list has ${todos} confirmed item${todos === 1 ? "" : "s"}${waited ? `; waiting on this task: ${waited}` : ""}.`;
+  const hold = Number(a.hold) === 1 ? " If keep going is on, it does not start the next item until your turn ends." : "";
+  return ` ${list}${hold} Ending goals on this task: ${ending || "none"}.`;
+}
 
 const t = (a: EventArgs): string => name(String(a.t ?? ""));
 const g = (a: EventArgs): string => name(String(a.g ?? ""));
@@ -578,11 +595,9 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>
-    Number(a.noBranch) === 1
-      ? `Task "${t(a)}" is done. It ran in the project folder and changed nothing, so there is no ending to ask the user about. If its report found something to fix, propose it with update_todos suggest${oneLine(a.id, 64) ? ` (foundInTaskId ${oneLine(a.id, 64)})` : " (foundInTaskId set to this task)"} for the user to OK.`
-      : `Task "${t(a)}" is done. If the user's words already say how it ends (leave it on its branch, merge it into a branch, open a pull request), add that as a goal with add_goal quoting them (add_goal tells the agent). Leaving it on its branch is the default and needs no goal. Otherwise ask the user with ask_user and offer choices such as open a pull request, merge locally into a branch, or leave it on its branch.`,
+    `Task "${t(a)}" ${TASK_DONE_PHRASE}${Number(a.noBranch) === 1 ? " It ran in the project folder and changed nothing." : ""}${taskDoneFacts(a)}`,
   no_progress: (a) =>
-    `Task "${t(a)}" made no progress over the last 3 agent turns. Look at what its agent reports and give it what it is missing from the user's words or decisions, ask for a smaller part first, hand the work to a fresh agent (stop_worker, then restart_worker with fresh: true: ${Number(a.folder) === 1 ? "same folder" : "same copy and branch"}, empty conversation), or ask the user. Do not tell the agent how to build it.`,
+    `Task "${t(a)}" made no progress over the last 3 agent turns. Nothing is held: the agent can still be messaged, restarted or handed to a fresh agent in the ${Number(a.folder) === 1 ? "same folder" : "same copy and branch"}.`,
   user_stepped_in: (a) =>
     `The user took control of the agent on task "${t(a)}". Do not message it until the user returns.`,
   user_returned: (a) =>
@@ -592,13 +607,15 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
         : `Its branch moved from ${sha(a.headBefore)} to ${sha(a.headAfter)}.`
     } Your held messages are being delivered in order.${waitingTail(a)}${
       oneLine(a.workerId, 64)
-        ? ` Call read_agent_history with worker ${oneLine(a.workerId, 64)} to see what happened while the user had control.`
+        ? ` read_agent_history with worker ${oneLine(a.workerId, 64)} shows what happened while the user had control.`
         : ""
     }`,
   worker_exited: (a) =>
     `The agent on task "${t(a)}" stopped unexpectedly (exit ${a.code}${a.during ? ` during ${oneLine(a.during, 80)}` : ""}). Its work is kept. The user was asked.`,
   user_restarted_worker: (a) =>
-    `The user ${Number(a.restarted) === 1 ? "restarted the agent" : "handed the work to a fresh agent"} on task "${t(a)}". Send it its next instruction.`,
+    `The user ${Number(a.restarted) === 1 ? "restarted the agent" : "handed the work to a fresh agent"} on task "${t(a)}". ${
+      Number(a.restarted) === 1 ? "Antgrid sent it no new instruction." : "Antgrid sent it the task's open goals and nothing else."
+    }`,
   goal_added_by_user: (a) =>
     `The user added goal "${g(a)}" to task "${t(a)}".${
       Number(a.attached) === 1
@@ -618,18 +635,17 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   lead_resumed: () => "The user resumed work.",
   restarted: (a) =>
     `Antgrid restarted. Resumed: ${listOrNone(a.resumed)}. Withdrawn approvals: ${listOrNone(a.withdrawn)}; ask again if still needed. Interrupted: ${listOrNone(a.interrupted)}.`,
-  auto_closed: (a) => `Task "${t(a)}" was closed after 7 days. Unmerged work is kept.`,
   no_proof_asked: (a) =>
-    `The user asked for proof for goal "${g(a)}". Quote the agent's report, check its branch with git in your shell, or ask the agent for what the goal expects.`,
+    `The user asked for proof for goal "${g(a)}".`,
   done_anyway: (a) => `The user marked goal "${g(a)}" done without proof.`,
   could_not_deliver: (a) => `Antgrid could not deliver your message to the agent on task "${t(a)}".`,
   worker_question_withdrawn: (a) => `The agent on task "${t(a)}" withdrew its question to the user.`,
   worker_question_closed: (a) =>
     `The agent on task "${t(a)}" was stopped, so Antgrid withdrew its open question to the user.`,
   worker_failed: (a) =>
-    `Agent ${name(String(a.w ?? ""))} on task "${t(a)}" failed twice (${oneLine(a.reason, 20)}). Antgrid asked the user and holds your messages to it until the user retries. You may start another agent for the task.`,
+    `Agent ${name(String(a.w ?? ""))} on task "${t(a)}" failed twice (${oneLine(a.reason, 20)}). Antgrid asked the user. Until the user retries it or stops the task, messages to it are held, and restarting it, handing the work to a fresh agent or starting another agent for the task is refused. read_agent_history still works.`,
   worker_retry: (a) =>
-    `The user asked agent ${name(String(a.w ?? ""))} on task "${t(a)}" to try again. Send it its next instruction.`,
+    `The user asked agent ${name(String(a.w ?? ""))} on task "${t(a)}" to try again. Any line held for it is delivered now.`,
   question_to_user_unhandled: (a) =>
     `You ended your turn without answering or forwarding the question from the agent on task "${t(a)}", so it went to the user as asked. Do not answer it now.`,
   question_taken_by_user: (a) =>
@@ -639,12 +655,12 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
     (a.restored ? ` "${oneLine(a.restored, 120)}" applies again.` : ""),
   decision_scope: (a) => `The user made the decision "${oneLine(a.text, 120)}" apply to ${oneLine(a.scope, 80)}.`,
   decisions_not_sent: (a) =>
-    `Task "${t(a)}" has more decisions than fit in one message to its agent; ${a.count} older ones for every task were left out. Tell the user in one line.`,
+    `Task "${t(a)}" has more decisions than fit in one message to its agent; ${a.count} older ones for every task were left out.`,
   user_not_this: (a) =>
     `The user tapped Not this on message ${oneLine(a.id, 64)}. You had read it as ${oneLine(a.reading, 40)}${
       oneLine(a.t, 60) ? ` for task "${t(a)}"` : ""
-    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. Read it again.`,
-  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. Call create_task for it.`,
+    }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. The tap is the user's request for another reading.`,
+  user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. No task exists for it yet.`,
   todo_user_moved: (a) =>
     `The user moved "${t(a)}" to #${a.n} in the to-do list. Leave it there; if you think it should move, suggest it.`,
   todo_user_dropped: (a) => `The user dropped "${t(a)}" from the to-do list.`,
@@ -657,16 +673,17 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   todo_started: (a) => `"${t(a)}" started because keep going is on.`,
   next_up_declined: (a) => `The user said not now to starting "${t(a)}".`,
   todo_dep_gone: (a) =>
-    `"${t(a)}" waits on "${name(String(a.dep ?? ""))}", which was dropped. Remove that dependency with update_todos or ask the user.`,
+    `"${t(a)}" waits on "${name(String(a.dep ?? ""))}", which was dropped.`,
   pr_opened: (a) =>
-    `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}. Tell the user in one sentence.`,
+    `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}.`,
   wake_due: (a) =>
-    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". Call get_state, then take the next step or set another wake.`,
+    `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". The task may have changed since you set it.`,
   wake_cancelled: (a) =>
-    `The user cancelled your wake for task "${t(a)}". Your note was: "${oneLine(a.note, 200)}". The task keeps running; the user removed this wake themselves.`,
+    `The user cancelled your wake for task "${t(a)}". Your note was: "${oneLine(a.note, 200)}". The task itself is unchanged; the user removed this wake themselves.`,
   nothing_running: (a) =>
-    `Task "${t(a)}" has nothing running and no wake set. Give it a next step, set wake_me, or ask the user.${waitingTail(a)}`,
-  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}. Call get_state, then continue.`,
+    `Task "${t(a)}" has nothing running and no wake set.${waitingTail(a)}`,
+  lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}.`,
+  lead_back: () => "You are available again: the usage limit has reset.",
 };
 
 // ---------------------------------------------------------------------------

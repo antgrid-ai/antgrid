@@ -143,7 +143,7 @@ String _statusLine(
 
 String? _wakeLine(LeadTaskModel task, DateTime now) {
   final wake = task.wake;
-  if (wake == null || task.state != LeadTaskState.working) return null;
+  if (wake == null || !leadTaskActive(task)) return null;
   return leadWakeLine(dayAwareTime(leadTime(wake.dueAt), now: now));
 }
 
@@ -452,7 +452,7 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
     final summary = task.doneSummary;
     final prUrl = task.pr?.url;
     final prUri = prUrl == null ? null : Uri.tryParse(prUrl);
-    final prOpenable = prUri != null && prUri.scheme == 'https';
+    final prOpenable = prUri != null && (prUri.scheme == 'https' || prUri.scheme == 'http');
     final preview = ref
         .watch(
           leadClosePreviewProvider((

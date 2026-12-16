@@ -147,14 +147,16 @@ export const STORE_WRITE_RETRY_MS = 5_000;
 export const STORE_WRITE_WARN_MS = 50;
 export const STORE_WRITE_WARN_BYTES = 256 * 1024;
 export const ACTIVITY_PERSIST_MS = 60_000;
-export const DONE_AUTO_CLOSE_MS = 7 * 86_400_000;
 export const OUTBOX_WORKER_CAP = 8;
 export const OUTBOX_LEAD_CAP = 64;
 export const REQUEST_REPLAY_TTL_MS = 10 * 60_000;
 export const REQUEST_REPLAY_MAX = 512;
 export const LEAD_STATE_MAX_BYTES = 64 * 1024;
 export const TASK_WIRE_TARGET_BYTES = 2_048;
-export const AUTO_CLOSE_CHECK_MS = 3_600_000;
+export const TIMER_CHECK_MS = 3_600_000;
+
+/** The soonest the Lead retries after a usage limit: a vendor that reports a reset time already past would otherwise loop wake, limit, wake. */
+export const LIMIT_RETRY_FLOOR_MS = 60_000;
 export const READ_FILE_MAX_LINES = 2_000;
 export const READ_FILE_MAX_BYTES = 256 * 1024;
 export const SEARCH_MAX_MATCHES = 200;
@@ -211,7 +213,6 @@ export const MAX_LINK_IMPORTS_KEPT = MAX_OPEN_TODOS;
 export const MAX_LEAD_SUGGESTIONS = 3;
 export const MAX_PLAN_ITEMS = 30;
 export const MAX_TASK_DEPS = 10;
-export const REPLAN_WAIT_MS = 600_000;
 
 export const WAKE_MIN_MINUTES = 5;
 export const WAKE_MAX_MINUTES = 10_080;
@@ -585,7 +586,7 @@ export const HistoryEventSchema = z.object({
     "approval_opened", "approval_answered",
     "stall",
     "user_stepped_in", "user_returned",
-    "worker_resumed", "worker_adopted", "auto_closed",
+    "worker_resumed", "worker_adopted",
     "question_asked", "question_answered", "question_withdrawn", "worker_failed", "worker_retried",
     "question_answered_by_lead", "question_forwarded", "question_to_user",
     "lead_question_asked", "lead_question_answered", "lead_question_withdrawn",
@@ -741,6 +742,8 @@ export const LeadTaskSchema = z.object({
     .object({
       op: z.enum(["start_worker", "restart_worker", "close_task", "cancel_task"]),
       attemptId: Id,
+      /** The branch a starting agent was given, which exists before its worker row is written. */
+      branch: BranchNameSchema.optional(),
       since: Ms,
     })
     .optional(),
@@ -1194,7 +1197,7 @@ export const LEAD_TOOL_SPECS = [
     name: "create_task",
     area: "tasks",
     description:
-      "Proposes a task as a draft the user confirms with Start. Each goal quotes the user's own words and says in expects what the agent's report must show before you may mark it done. Pass base only when the user named the branch the work should start from: an existing local branch, with the quote of their words that names it. Without it Antgrid uses development if that branch exists, else the checked-out branch. base never merges anything; when the user wants the work merged somewhere, add a merge goal with into. A branch the user picked on the draft card always stays. Pass replaceDraftId to rewrite a draft that has not started. Pass newBranch instead of base when the user asks for a new branch: the task's agent works on a new branch of exactly this name, made from `from` when it starts; one task per new branch. Pass noBranch true only when the user wants research, a reproduction or a review that changes nothing: the agent then works in the user's own project folder, not a copy, sees their uncommitted changes and must change nothing. Never combine noBranch with base or newBranch, and never give such a task a merge or pull request goal. Set needsEvidence true on a goal only when the user's words ask for proof as a file (logs, screenshots, test output): the agent must then name the file by full path in its report, and you pass that path when you mark the goal done. To-do items change only through update_todos.",
+      "Proposes a task as a draft the user confirms with Start. Each goal quotes the user's own words and says in expects what the agent's report must show before you may mark it done. Pass base only when the user named the branch the work should start from: an existing local branch, with the quote of their words that names it. Without it Antgrid uses development if that branch exists, else the checked-out branch. base never merges anything; when the user wants the work merged somewhere, add a merge goal with into. A branch the user picked on the draft card always stays. Pass replaceDraftId to rewrite a draft that has not started. Pass newBranch instead of base when the user asks for a new branch: the task's agent works on a new branch of exactly this name, made from `from` when it starts; one task per new branch. Pass noBranch true for work that changes nothing, such as research, a reproduction or a review: the agent then works in the user's own project folder, not a copy, sees their uncommitted changes and must change nothing. It takes no base, newBranch, merge goal or pull request goal and is refused one. An agent branch (lead/ or antgrid-lead/) is a legal base, from or merge target like any other branch, and is refused only while another unfinished task has a live agent on it. A task may have several merge goals, each into its own branch. Set needsEvidence true on a goal only when the user's words ask for proof as a file (logs, screenshots, test output): the agent must then name the file by full path in its report, and you pass that path when you mark the goal done. To-do items change only through update_todos.",
     input: S({
       title: Str(1, TITLE_MAX),
       short: Str(1, SHORT_TITLE_MAX),
@@ -1242,7 +1245,7 @@ export const LEAD_TOOL_SPECS = [
     name: "add_goal",
     area: "tasks",
     description:
-      "Adds a goal to a task. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is the confirmation the agent's report must show. The goal goes to the task's agent and Antgrid tells it the user's words. A task that is done and not closed takes a goal too, such as a merge, a push or a pull request the user asked for: it works again and its agent is told. A task that works in the project folder without a branch takes no merge or pull request goal. Set needsEvidence true only when the user's words ask for proof as a file.",
+      "Adds a goal to a task. The quote must be a verbatim part of a user message that is on this task or not yet on any task the user chose; expects is the confirmation the agent's report must show. The goal goes to the task's agent and Antgrid tells it the user's words. A task that is done and not closed takes a goal too, such as a merge, a push or a pull request the user asked for: it works again and its agent is told. A task that works in the project folder without a branch takes no merge or pull request goal. A task may have several merge goals. Set needsEvidence true only when the user's words ask for proof as a file.",
     input: S({
       taskId: Id,
       title: Str(1, TITLE_MAX),
@@ -1305,7 +1308,7 @@ export const LEAD_TOOL_SPECS = [
     name: "ask_user",
     area: "tasks",
     description:
-      "Puts one card of one to three questions to the user when their message could mean different things. Each question has two to four options and exactly one is recommended. The card stays open until the user answers; silence is never an answer. Only the work that depends on the answer waits, and other work goes on. Where the user's answer leaves a choice to you, or they tell you to pick, take the recommended reading and say what you assumed. Use it when a task is done and the user's words did not say how it ends: pass the taskId and no message.",
+      "Puts one card of one to three questions to the user when their message could mean different things. Each question has two to four options and exactly one is recommended. The card stays open until the user answers; silence is never an answer. Only the work that depends on the answer waits, and other work goes on. Where the user's answer leaves a choice to you, or they tell you to pick, take the recommended reading and say what you assumed. With a taskId and no message it asks about a task itself, for example how a done task should end.",
     input: S({
       taskId: Id.nullable().optional(),
       aboutMessageIds: z.array(Id).min(0).max(5),
@@ -1370,7 +1373,7 @@ export const LEAD_TOOL_SPECS = [
     name: "update_todos",
     area: "tasks",
     description:
-      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together as one change set. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. When the user asks you to read a file again, pass fromFile on add or change_scope and quote that file in the goals. Pass link, an https issue link, on add or change_scope only for an item that comes from a tracker issue the user asked for. Pass finishedTaskId after a task finishes, with no changes when the to-do list still fits.",
+      "Changes the to-do list: move, add or remove an ordering dependency, reword, change scope, split, merge, drop, add or suggest an item. All changes apply together as one change set. Cite the user's asking message and a verbatim quote for what they asked; changes you propose without one wait for the user's OK. When the user asks you to read a file again, pass fromFile on add or change_scope and quote that file in the goals. Pass link, an https issue link, on add or change_scope only for an item that comes from a tracker issue the user asked for. finishedTaskId names the finished task this call answers: it lets keep going start the next item, and it needs no changes when the list still fits.",
     // A finish that needs no to-do change must still be able to end the re-plan wait, so finishedTaskId or nextUpTaskId alone is a call.
     input: S({
       finishedTaskId: Id.optional(),
@@ -1394,7 +1397,7 @@ export const LEAD_TOOL_SPECS = [
     name: "wake_me",
     area: "tasks",
     description:
-      "Ask Antgrid to tell you about a working task after afterMinutes (at least 5). One wake per task; a new one replaces the old, and clear removes it. Use it when nothing is running for the task and you are waiting for a known time, for example a usage-limit reset. The note is for you and comes back with the wake; it allows nothing.",
+      "Ask Antgrid to tell you about a task that has been started (running, queued or paused) after afterMinutes (at least 5). A draft is refused. One wake per task; a new one replaces the old, and clear removes it. A pause keeps it; it is cleared when it fires, or when the task finishes, is cancelled or closed. The note is for you and comes back with the wake; it allows nothing.",
     input: z.discriminatedUnion("op", [
       S({
         op: z.literal("set"),
@@ -1409,7 +1412,7 @@ export const LEAD_TOOL_SPECS = [
     name: "start_worker",
     area: "workers",
     description:
-      `Starts the task's one agent in its own copy of the project and sends it the instruction with every goal of the task and what each expects. A task has one agent at a time: later work goes to it with send_to_worker. To start over with an empty conversation in the same copy and branch, stop_worker the agent and call restart_worker with fresh: true. The task must be started and not on hold. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
+      `Starts the task's one agent in its own copy of the project and sends it the instruction with every goal of the task and what each expects. A task has one agent at a time and a second start is refused while one is not gone; send_to_worker reaches the running one, and stop_worker then restart_worker with fresh: true replaces it in the same copy and branch with an empty conversation. The task must be started and not on hold. tool is the kind of agent: one of ${LEAD_WORKER_TOOLS.join(", ")}.`,
     input: S({
       taskId: Id,
       tool: WorkerToolInput,
@@ -1434,8 +1437,8 @@ export const LEAD_TOOL_SPECS = [
     name: "restart_worker",
     area: "workers",
     description:
-      "Restarts a stopped worker in the same copy and conversation. With fresh: true it instead hands the task to a new agent in the same copy and branch with an empty conversation, which gets the open goals again. A running worker is refused either way, so call stop_worker first.",
-    input: S({ workerId: Id, fresh: z.boolean().optional() }),
+      "Restarts a stopped worker in the same copy and conversation. With fresh: true it instead hands the task to a new agent in the same copy and branch with an empty conversation, which gets the open goals again; tool picks that agent's kind (one of the installed kinds start_worker takes) and defaults to the old agent's. A running worker is refused either way, so call stop_worker first.",
+    input: S({ workerId: Id, fresh: z.boolean().optional(), tool: WorkerToolInput.optional() }),
   },
   {
     name: "answer_agent_question",
@@ -1482,12 +1485,13 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git in your shell. A pull request goal takes the https link. A goal marked needsEvidence also needs evidence: the file paths exactly as the agent's report wrote them, each a verbatim part of that report. Read the files yourself before you cite them (read_file with the agent's workerId for a file in its copy). Only files of known text, image and PDF types are kept, and not secrets.",
+      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git in your shell. A pull request goal takes the http or https link. A goal marked needsEvidence also needs evidence: the file paths exactly as the agent's report wrote them, each a verbatim part of that report. Read the files yourself before you cite them (read_file with the agent's workerId for a file in its copy). Only files of known text, image and PDF types are kept, and not secrets. A refusal reports the misses on the goal since the agent's last report and the closest report line. askUser: true, without a citation, puts the question of marking the goal done anyway to the user, who decides.",
     input: S({
       goalId: Id,
       summary: Str(1, 60),
       citation: Str(1, 2000).optional(),
       evidence: z.array(Str(1, 1000)).max(EVIDENCE_PER_GOAL_MAX).optional(),
+      askUser: z.literal(true).optional(),
     }),
   },
 ] as const;
@@ -1535,6 +1539,8 @@ export const LeadTaskWire = z.object({
         ref: z.string().min(1).max(GOAL_REF_MAX),
         state: GoalStateSchema,
         proofKind: z.enum(["report", "merge", "pull_request"]),
+        /** The branch a merge or pull request goal lands on, so several such goals can be told apart. */
+        into: Str(1, 200).optional(),
         expects: Str(1, 300),
         replacedBy: Id.optional(),
         replaces: Id.optional(),

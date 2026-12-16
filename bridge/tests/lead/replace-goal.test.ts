@@ -93,7 +93,7 @@ describe("replace_goal", () => {
     expect(code(await rig.call(id, "replace_goal", { ...base, proof: { kind: "report" }, expects: "the signup fix" }))).toBe("GOAL_FINISHED");
   });
 
-  test("a task has at most one merge goal, and a replacement may itself be the merge goal", async () => {
+  test("a task may hold several merge goals, and a replacement may itself be one", async () => {
     rig = makeRig();
     const { id, taskId } = await working(rig);
     const first = rig.svc.state().tasks[0]!.goals[0]!;
@@ -105,7 +105,7 @@ describe("replace_goal", () => {
     expect(extra.ok).toBe(true);
     expect(code(await rig.call(id, "replace_goal", {
       goalId: first.id, title: "Signup", quote: "fix the signup bug", userMessageId: fix, proof: merge, expects: "the merge commit",
-    }))).toBe("INVALID_ARGUMENT");
+    }))).toBe("ok");
   });
 
   test("refuses when the stored goals are at the cap, dropped ones included", async () => {

@@ -198,7 +198,7 @@ test("a failure inside recovery still arms the timer, starts the Lead and report
   let checks = 0;
   const again = restarted(rig, {
     leadToolStatus: () => { checks++; throw new Error("vendor table broke"); },
-    autoCloseIntervalMs: 5,
+    tickIntervalMs: 5,
   });
   await again.svc.start();
   expect(checks).toBeGreaterThan(0);

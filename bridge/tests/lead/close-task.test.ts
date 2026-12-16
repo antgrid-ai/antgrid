@@ -51,7 +51,6 @@ test("a cancelled task's clean merged copy is removed and an unmerged one is kep
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { DONE_AUTO_CLOSE_MS } from "../../src/lead/contracts";
 
 const clock = { t: 1_000_000 };
 const holds: { fail: string | null } = { fail: null };
@@ -144,17 +143,7 @@ test("a failed retry raises a new cleanup_held", async () => {
   expect(rig.svc.state().tasks.find((t) => t.id === taskId)!.busy).toBeUndefined();
 });
 
-test("a task finished seven days ago closes itself on the check", async () => {
-  const { taskId } = await cancelledWithWorker();
-  const autoClose = (rig.svc as unknown as { ctx: any }).ctx;
-  const { autoCloseFinished } = await import("../../src/lead/commands/tasks");
-  expect(await autoCloseFinished(autoClose)).toEqual([]);
-  clock.t += DONE_AUTO_CLOSE_MS + 1;
-  expect(await autoCloseFinished(autoClose)).toEqual([taskId]);
-  expect(rig.svc.state().tasks.find((t) => t.id === taskId)!.closedAt).toBeDefined();
-});
-
-test("the interval check closes a due task and skips a busy one", async () => {
+test("a finished task is never closed by time, however long it has been done", async () => {
   const { taskId } = await cancelledWithWorker();
   rig.svc.dispose();
   const again = new (rig.svc.constructor as typeof import("../../src/lead/service").LeadService)({
@@ -162,23 +151,20 @@ test("the interval check closes a due task and skips a busy one", async () => {
     sessions: { get: (i) => rig.rows.get(i), list: () => [...rig.rows.values()], create: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
     worktrees: { recordFor: async (_p, c) => rig.records.get(c), remove: async ({ checkoutId }) => { rig.removed.push(checkoutId); } },
     delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
-    leadToolStatus: () => "ok", now: () => clock.t, autoCloseIntervalMs: 10,
+    leadToolStatus: () => "ok", now: () => clock.t, tickIntervalMs: 10,
   });
   try {
     await again.start();
-    await mutateOf({ svc: again } as never)((d) => { d.tasks.find((t: any) => t.id === taskId).busy = { op: "close_task", attemptId: "x", since: 1 }; });
-    clock.t += DONE_AUTO_CLOSE_MS + 1;
+    clock.t += 90 * 86_400_000;
     await new Promise((r) => setTimeout(r, 80));
     expect(again.state().tasks.find((t) => t.id === taskId)!.closedAt).toBeUndefined();
-    await mutateOf({ svc: again } as never)((d) => { delete d.tasks.find((t: any) => t.id === taskId).busy; });
-    await new Promise((r) => setTimeout(r, 120));
-    expect(again.state().tasks.find((t) => t.id === taskId)!.closedAt).toBeDefined();
+    expect(rig.removed).toHaveLength(0);
   } finally {
     again.dispose();
   }
 });
 
-test("dispose clears the auto-close interval", async () => {
+test("dispose clears the timer", async () => {
   await cancelledWithWorker();
   rig.svc.dispose();
   const again = new (rig.svc.constructor as typeof import("../../src/lead/service").LeadService)({
@@ -186,7 +172,7 @@ test("dispose clears the auto-close interval", async () => {
     sessions: { get: () => undefined, list: () => [], create: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
     worktrees: { recordFor: async () => undefined, remove: async () => {} },
     delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
-    leadToolStatus: () => "ok", autoCloseIntervalMs: 10,
+    leadToolStatus: () => "ok", tickIntervalMs: 10,
   });
   await again.start();
   expect((again as unknown as { timer: unknown }).timer).not.toBeNull();

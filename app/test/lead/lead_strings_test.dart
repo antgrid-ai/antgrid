@@ -225,4 +225,10 @@ void main() {
     expect(note, contains('when its agent starts'));
     expect(note, isNot(contains('press OK')));
   });
+
+  test('merge goals name their target; agent branches name their task', () {
+    expect(leadMergeLabel(null), kLeadMerge);
+    expect(leadMergeLabel('main'), 'Merge into main');
+    expect(leadAgentBranchLabel('lead/a', 'Fix it'), 'lead/a · Fix it');
+  });
 }

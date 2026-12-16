@@ -51,15 +51,29 @@ describe("wake_me", () => {
     expect(task(rig).history.length).toBe(before);
   });
 
-  test("refuses a note with control characters, an unknown task and a paused task", async () => {
+  test("refuses a note with control characters, an unknown task and a to-do item", async () => {
     const { id, taskId } = await workingRig();
     const bad = await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "a\u202eb" });
     expect(bad.ok === false && bad.error.code).toBe("INVALID_ARGUMENT");
     const none = await rig.call(id, "wake_me", { op: "set", taskId: "nope", afterMinutes: 10, note: "x" });
     expect(none.ok).toBe(false);
+    await ctxOf(rig).mutate((d) => { d.tasks[0].state = "draft"; });
+    const draft = await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "x" });
+    expect(draft.ok === false && draft.error.code).toBe("TASK_NOT_ACTIVE");
+  });
+
+  test("a paused or queued task takes a wake, and the pause keeps it", async () => {
+    const { id, taskId } = await workingRig();
+    await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "until CI passes" });
     await rig.svc.request({ kind: "pause_task", taskId } as never, LOCAL);
-    const paused = await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "x" });
-    expect(paused.ok === false && paused.error.code).toBe("TASK_NOT_ACTIVE");
+    expect(task(rig).wake?.note).toBe("until CI passes");
+    const replaced = await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "still paused" });
+    expect(replaced.ok).toBe(true);
+    await ctxOf(rig).mutate((d) => { d.tasks[0].state = "queued"; });
+    expect((await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 10, note: "queued" })).ok).toBe(true);
+    clock += 10 * 60_000;
+    await fireDueWakes(ctxOf(rig));
+    expect(task(rig).wake).toBeUndefined();
   });
 
   test("only the lead can set one", async () => {
@@ -97,10 +111,10 @@ describe("a due wake", () => {
     expect(leadLines(rig).split("check the limit").length - 1).toBe(1);
   });
 
-  test("a task that stops working loses its wake", async () => {
+  test("a task that finishes or is cancelled loses its wake", async () => {
     const { id, taskId } = await workingRig();
     await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 5, note: "x" });
-    await rig.svc.request({ kind: "pause_task", taskId } as never, LOCAL);
+    await rig.svc.request({ kind: "cancel_task", taskId, confirmed: true } as never, LOCAL);
     expect(task(rig).wake).toBeUndefined();
     expect(task(rig).history.some((h) => h.kind === "wake_cleared")).toBe(true);
   });
@@ -127,11 +141,11 @@ describe("a due wake", () => {
     await until(() => again.injected.some((l) => l.text.includes("overdue")), "the wake line");
   });
 
-  test("stopping every task drops the wake", async () => {
+  test("stopping every task pauses them and keeps the wake", async () => {
     const { id, taskId } = await workingRig();
     await rig.call(id, "wake_me", { op: "set", taskId, afterMinutes: 5, note: "x" });
     await rig.svc.request({ kind: "stop_all" } as never, LOCAL);
-    expect(task(rig).wake).toBeUndefined();
+    expect(task(rig).wake?.note).toBe("x");
   });
 
   test("closing the Lead drops the wake", async () => {

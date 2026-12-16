@@ -514,7 +514,7 @@ void main() {
     expect(find.text('Lead checks back at Dec 13 09:30'), findsOneWidget);
   });
 
-  testWidgets('a paused task shows no wake line', (tester) async {
+  testWidgets('a paused task keeps its wake line', (tester) async {
     final s = leadStateFixture(
       tasks: [
         leadTaskJson('tw', state: 'paused', wake: leadWakeJson()),
@@ -525,7 +525,7 @@ void main() {
       _row(s, _task(s, 'tw'), LeadTaskRowKind.card),
       state: s,
     );
-    expect(find.textContaining('Lead checks back'), findsNothing);
+    expect(find.textContaining('Lead checks back'), findsOneWidget);
   });
 
   for (final phone in [false, true]) {

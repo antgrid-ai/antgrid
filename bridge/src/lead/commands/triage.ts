@@ -22,6 +22,7 @@ import {
   messageById,
   requireLeadOpen,
   requireUser,
+  unfinishedForGoal,
   type Actor,
   type Result,
 } from "./tasks";
@@ -168,7 +169,7 @@ export async function triageMessage(
     const tasks = taskIds.map((id) => findTask(d, id));
     if (needsTask) {
       for (const t of tasks) {
-        if (isFinished(t)) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
+        unfinishedForGoal(t);
       }
       for (const t of tasks) citeFor(m, t, (id) => d.tasks.find((x) => x.id === id)?.title);
     }

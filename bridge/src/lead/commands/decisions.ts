@@ -19,7 +19,7 @@ import { ring } from "../store";
 import type { LeadCtx } from "../service";
 import { renderWorkerDecisionsUpdate } from "../templates";
 import { sendThroughGate } from "./workers";
-import { findTask, messageById, quoteIn, requireUser, unfinished, type Actor, type Result } from "./tasks";
+import { findTask, messageById, quoteIn, requireUser, unfinishedForGoal, type Actor, type Result } from "./tasks";
 
 const log = logger.child({ component: "lead" });
 
@@ -108,7 +108,7 @@ export async function recordDecision(
     const taskId = scope === "task" ? i.taskId : null;
     if (taskId !== null) {
       const task = findTask(d, taskId);
-      unfinished(task);
+      unfinishedForGoal(task);
       if (m.taskId !== null && !citesTask(m, taskId)) {
         throw new LeadRefusal("MESSAGE_NOT_BOUND", "That message belongs to another task.");
       }
@@ -250,7 +250,7 @@ export async function setDecisionScope(
       decision.taskId = null;
     } else {
       if (a.taskId === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Name the task this decision is for.");
-      unfinished(findTask(d, a.taskId));
+      unfinishedForGoal(findTask(d, a.taskId));
       decision.scope = "task";
       decision.taskId = a.taskId;
     }

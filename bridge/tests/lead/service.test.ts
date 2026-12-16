@@ -382,7 +382,7 @@ describe("lead service: the user takes control and gives it back", () => {
     expect(delivered[0]).toContain("first step");
     expect(delivered[1]).toContain("second step");
     expect(leadEvents(rig)).toContain("returned control of the agent");
-    expect(leadEvents(rig)).toContain(`Call read_agent_history with worker ${workerId}`);
+    expect(leadEvents(rig)).toContain(`read_agent_history with worker ${workerId}`);
     expect(rig.svc.state().tasks[0]!.history.some((h) => h.kind === "user_returned")).toBe(true);
   });
 

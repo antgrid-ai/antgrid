@@ -142,13 +142,14 @@ test("the Lead hears that the task works in the project folder, and lines to its
   expect(line.text).toContain("in the project folder, changing nothing");
 });
 
-test("a task with no branch that finishes asks for no ending and names itself for a suggestion", async () => {
+test("a task with no branch that finishes says it changed nothing", async () => {
   const { id, taskId, workerId } = await madeFolderTask();
   rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "The cause is a shared fixture.\nNow: done", at: Date.now() });
   await until(() => rig.injected.some((l) => l.kind === "lead-report"), "the report");
   const goalId = rig.svc.state().tasks.find((t) => t.id === taskId)!.goals[0]!.id;
   const done = await rig.call(id, "mark_goal_done", { goalId, summary: "Cause found", citation: "The cause is a shared fixture." });
   expect(done.ok).toBe(true);
-  await until(() => eventWith(`foundInTaskId ${taskId}`) !== undefined, "the done event");
-  expect(eventWith(`foundInTaskId ${taskId}`)!.text).not.toContain("ask_user");
+  await until(() => eventWith("is done.") !== undefined, "the done event");
+  expect(eventWith("is done.")!.text).toContain("changed nothing");
+  expect(eventWith("is done.")!.text).not.toContain("ask_user");
 });

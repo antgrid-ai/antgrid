@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(3);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(4);
 });
 
 test("rejects an empty or malformed tool list", () => {
@@ -81,7 +81,7 @@ test("a task has one agent, replaced through restart or a fresh agent", () => {
   const text = buildLeadInstructions(["get_state"]);
   expect(text).toContain("A task has one agent.");
   expect(text).toContain("A second agent on one task is refused.");
-  expect(text).toContain("call restart_worker to continue it in the same copy and branch, or hand it to a fresh agent");
+  expect(text).toContain("restart_worker continues it in the same copy and branch, or with fresh: true hands the work to a new agent there");
   expect(text).toContain("pass newBranch with exactly the name they gave");
   expect(text).not.toContain("goalIds");
 });
@@ -100,7 +100,7 @@ test("the text covers questions, turn outcomes and the merge base", () => {
   expect(text).toContain("When an agent asks the user a question, Antgrid holds it for you first");
   expect(text).toContain("pass base with that branch and their words");
   expect(text).toContain("Leave the how to the agent.");
-  expect(text).toContain("call wake_me for that task with the minutes the report gives");
+  expect(text).toContain("use wake_me for that task with the minutes the report gives");
 });
 
 test("authority rules cover state blocks, history and the user's own answers", () => {
@@ -196,7 +196,7 @@ test("the lead re-reads state after compaction and on a wake", () => {
 
 test("more work on a done task is a goal on that task, never a new task", () => {
   const text = buildLeadInstructions(["get_state"]);
-  expect(text).toContain("never create a new task or start an agent for it");
+  expect(text).toContain("there is no need to create a new task or start an agent for it");
   expect(text).toContain("call add_goal on that task quoting the words that ask for it");
 });
 
@@ -245,7 +245,7 @@ test("folder tasks are for reading, and evidence comes from the user's words and
   expect(text).toContain("Mark a goal needsEvidence true only when the user's words ask for that kind of proof");
   expect(text).toContain("pass evidence with the paths exactly as the report wrote them");
   expect(text).toContain("Read the files yourself first, with your shell, or with read_file naming the agent");
-  expect(text).toContain("suggest it on the to-do list");
+  expect(text).toContain("suggest a fix on the to-do list");
 });
 
 test("a tracker is imported only when asked, and its update is the lead's one allowed write", () => {
@@ -269,4 +269,17 @@ test("open cards, held tasks, wake notes and reporting preferences are principle
   expect(text).toContain("pass waitingOn");
   expect(text).toContain("Write the note as what you will check and which result would make you tell the user");
   expect(text).toContain('Record it with scope "lead"');
+});
+
+test("the wording gives principles and tools, with endings and next steps as examples", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("these are examples, so offer what fits the task");
+  expect(text).toContain("Antgrid brings you back at the reset time");
+  expect(text).toContain("keep going starts nothing; it starts the next item when that turn ends");
+  expect(text).toContain("mark_goal_done with askUser true");
+  expect(text).toContain("A task the user asks for, in their words or with Make this a task, is the request itself: call create_task");
+  expect(text).not.toContain("Say nothing else about it");
+  expect(text).not.toContain("never a new task");
+  expect(text).not.toContain("After 7 days");
+  expect(text).not.toContain("at most one merge goal");
 });

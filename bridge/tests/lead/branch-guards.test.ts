@@ -90,32 +90,42 @@ describe("a task's own new branch", () => {
 });
 
 describe("where a merge or pull request lands", () => {
-  test("an agent's branch or an unusable name is refused on every way a goal comes in", async () => {
+  test("an agent's branch is a fair target until another task's agent is writing on it; an unusable name is always refused", async () => {
     rig = makeRig();
     const t = await provenTask(rig, { merge: false });
     const msg = await say("please merge it into somewhere");
     const mk = (into: string) => goal(msg, "merge it into somewhere", { kind: "merge", into });
-    const add = (into: string) => rig.call(t.id, "add_goal", { taskId: t.taskId, ...mk(into) });
-    expect(code(await add(t.branch))).toBe("INVALID_ARGUMENT");
-    expect(code(await add("antgrid/lead-x/1"))).toBe("INVALID_ARGUMENT");
-    expect(code(await add("--upload-pack=x"))).toBe("BRANCH_NAME_INVALID");
-    expect(code(await rig.call(t.id, "replace_goal", { goalId: t.goalId, ...mk(t.branch) }))).toBe("INVALID_ARGUMENT");
+    const made = await rig.call(t.id, "create_task", {
+      title: "Other", short: "O", areas: ["o"], userMessageIds: [msg], goals: [goal(msg, "merge it into somewhere")],
+    });
+    expect(made.ok).toBe(true);
+    const otherId = String((made as any).result.taskId);
+    const addOther = (into: string) => rig.call(t.id, "add_goal", { taskId: otherId, ...mk(into) });
+    expect(code(await addOther("--upload-pack=x"))).toBe("BRANCH_NAME_INVALID");
+    // The branch's own agent is still working: a second writer is a real conflict.
+    expect(code(await addOther(t.branch))).toBe("INVALID_ARGUMENT");
     expect(code(await rig.call(t.id, "create_task", {
-      title: "Other", short: "O", areas: ["o"], userMessageIds: [msg], goals: [mk(t.branch)],
+      title: "Third", short: "T", areas: ["o"], userMessageIds: [msg], goals: [mk(t.branch)],
     }))).toBe("INVALID_ARGUMENT");
-    expect(code(await add("development"))).toBe("ok");
+    // A branch name that no agent is writing on is fine, agent-style or not.
+    expect(code(await addOther("antgrid/lead-x/1"))).toBe("ok");
+    expect(code(await addOther("development"))).toBe("ok");
+    // Once the owning task is cancelled its branch can be targeted, and a task may hold several merge goals.
+    await rig.svc.request({ kind: "cancel_task", taskId: t.taskId, confirmed: true } as never, LOCAL);
+    expect(code(await addOther(t.branch))).toBe("ok");
+    expect(rig.svc.state().tasks.find((x) => x.id === otherId)!.goals.filter((g) => g.proof.kind === "merge")).toHaveLength(3);
   });
 
-  test("a plan item cannot land on an agent's branch", async () => {
+  test("a plan item may land on an agent-style branch no agent is writing on", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     writeFileSync(join(rig.repo, "TODO.md"), "- do thing 1\n");
-    const bad = { title: "m", quote: "do thing 1", proof: { kind: "pull_request", into: "lead/x/1" }, expects: "the link" };
+    const ok = { title: "m", quote: "do thing 1", proof: { kind: "pull_request", into: "lead/x/1" }, expects: "the link" };
     const r = await rig.call(id, "propose_todos", {
       source: { kind: "file", path: "TODO.md" }, intro: "Plan.", leftOut: [],
-      items: [{ title: "One", short: "1", orderNote: "", after: [], goals: [bad] }],
+      items: [{ title: "One", short: "1", orderNote: "", after: [], goals: [ok] }],
     });
-    expect(code(r)).toBe("INVALID_ARGUMENT");
+    expect(code(r)).toBe("ok");
   });
 
   test("work that sits only on the agent's own branch does not count as merged", async () => {
@@ -156,7 +166,7 @@ describe("a plan's new branches", () => {
     expect(ok.ok).toBe(true);
   });
 
-  test("confirming refuses a branch that starts from itself, or collides by prefix, or starts from an agent's", async () => {
+  test("confirming refuses a branch that starts from itself or collides by prefix, and may start from an agent's", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     let waiting: string | undefined;
@@ -172,7 +182,43 @@ describe("a plan's new branches", () => {
     git(rig.repo, "branch", "release/1.0");
     expect(await tryPlan({ newBranch: { name: "release" } })).toBe("BRANCH_EXISTS");
     git(rig.repo, "branch", "lead/old/1");
-    expect(await tryPlan({ newBranch: { name: "feat/b", from: "lead/old/1" } })).toBe("INVALID_ARGUMENT");
+    expect(await tryPlan({ newBranch: { name: "feat/b", from: "lead/old/1" } })).toBe("ok");
+  });
+
+  test("confirming refuses a base an agent is writing on, then accepts it once that task is cancelled", async () => {
+    rig = makeRig();
+    const t = await provenTask(rig, { merge: false });
+    const msg = String((await rig.svc.request({ kind: "say", text: `build the rest on ${t.branch}` } as never, LOCAL)).messageId);
+    let waiting: string | undefined;
+    const tryPlan = async (landsOn: unknown) => {
+      const p = await rig.call(t.id, "propose_todos", { ...plan(() => landsOn, 1), ...(waiting ? { replacesPlanId: waiting } : {}) });
+      expect(p.ok).toBe(true);
+      const planId = String((p as any).result.planId);
+      waiting = planId;
+      return rig.svc.request({ kind: "confirm_plan", planId } as never, LOCAL).then(() => "ok", (e: { code: string }) => e.code);
+    };
+    const base = { base: { branch: t.branch, quote: `on ${t.branch}`, userMessageId: msg } };
+    const from = { newBranch: { name: "feat/rest", from: t.branch } };
+    expect(await tryPlan(base)).toBe("INVALID_ARGUMENT");
+    expect(await tryPlan(from)).toBe("INVALID_ARGUMENT");
+    await rig.svc.request({ kind: "cancel_task", taskId: t.taskId, confirmed: true } as never, LOCAL);
+    expect(await tryPlan(from)).toBe("ok");
+  });
+
+  test("a branch an agent has been given is taken while it starts, before its worker row exists", async () => {
+    rig = makeRig();
+    const t = await provenTask(rig, { merge: false });
+    await ctxOf().mutate((d) => {
+      d.workers = [];
+      const task = d.tasks.find((x: any) => x.id === t.taskId);
+      task.busy = { op: "start_worker", attemptId: "a", since: 1, branch: t.branch };
+    });
+    const msg = String((await rig.svc.request({ kind: "say", text: `then merge into ${t.branch}` } as never, LOCAL)).messageId);
+    const r = await rig.call(t.id, "create_task", {
+      title: "Other", short: "Other", areas: ["o"], userMessageIds: [msg],
+      goals: [{ title: "Merge", quote: `merge into ${t.branch}`, userMessageId: msg, proof: { kind: "merge", into: t.branch }, expects: "the merge commit" }],
+    });
+    expect(code(r)).toBe("INVALID_ARGUMENT");
   });
 });
 

@@ -6,7 +6,6 @@ import { randomUUID } from "node:crypto";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
 import {
-  DONE_AUTO_CLOSE_MS,
   EVIDENCE_TASK_MAX_BYTES,
   LeadRefusal,
   MAX_GOALS_PER_TASK,
@@ -24,7 +23,6 @@ import {
   type LeadEvidence,
   type LeadGoal,
   type LeadNeedsYou,
-  REPLAN_WAIT_MS,
   type LeadStoreState,
   type LeadTask,
   type LeadTaskBase,
@@ -51,7 +49,7 @@ import { openUserWaits } from "../lead-advert";
 import { leadBranchStem, taskSlug } from "../branch-names";
 import { ring } from "../store";
 import { workerModeFor } from "../worker-mode";
-import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
+import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser } from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
 import { renderOkText, keepGoingPicks, onTaskFinishedForTodos } from "./todos";
@@ -118,7 +116,7 @@ export function unfinished(task: LeadTask): void {
 }
 
 /** A done task still takes a goal (how the work ends is decided after it is done); only a cancelled one is final. */
-function unfinishedForGoal(task: LeadTask): void {
+export function unfinishedForGoal(task: LeadTask): void {
   if (task.state === "cancelled" || task.closedAt !== undefined) throw new LeadRefusal("TASK_FINISHED", "This task is finished and closed.");
 }
 
@@ -226,15 +224,15 @@ export async function isLeadBranch(ctx: LeadCtx, state: LeadStoreState, name: st
   return name.startsWith(`${s}/`);
 }
 
-/** A merge or pull-request target is a bare git argument, and never an agent's branch: landing work there would make the worker's own copy look merged. */
-export function checkGoalTargets(d: Pick<LeadStoreState, "tasks" | "workers">, goals: readonly { proof: ProofSpec }[]): void {
+/** A merge or pull-request target is a bare git argument. An agent's branch is a fair target unless another task's agent is writing on it right now. */
+export function checkGoalTargets(d: Pick<LeadStoreState, "tasks" | "workers">, goals: readonly { proof: ProofSpec }[], exceptTaskId?: string): void {
   for (const g of goals) {
     const into = g.proof.kind === "report" ? undefined : g.proof.into;
     if (into === undefined) continue;
     if (!branchNameOk(into)) {
       throw new LeadRefusal("BRANCH_NAME_INVALID", `Git can't use "${into.slice(0, 60)}" as a branch name. Pick the branch the user named.`);
     }
-    if (isAgentBranchName(d, into)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
+    refuseLiveWriter(d, into, exceptTaskId);
   }
 }
 
@@ -243,6 +241,24 @@ function isAgentBranchName(d: Pick<LeadStoreState, "tasks" | "workers">, name: s
   const lower = name.toLowerCase();
   if (lower === "lead" || lower === "antgrid-lead" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-lead/") || lower.startsWith("lead/")) return true;
   return d.workers.some((w) => w.branch === name) && !isNamedNewBranch(d, name);
+}
+
+/** The unfinished task whose agent is still alive on this agent branch, if any. A branch the user named is theirs to stack work on, so it is not guarded. An agent still being started has no worker row yet, so the branch it was given is read from the task's claim. */
+export function liveWriterOn(d: Pick<LeadStoreState, "tasks" | "workers">, name: string, exceptTaskId?: string): LeadTask | undefined {
+  if (!isAgentBranchName(d, name)) return undefined;
+  const w = d.workers.find((x) => x.branch === name && !x.gone && x.taskId !== exceptTaskId);
+  const task = w ? d.tasks.find((t) => t.id === w.taskId) : undefined;
+  if (task && !isFinished(task) && task.closedAt === undefined) return task;
+  return d.tasks.find(
+    (t) => t.id !== exceptTaskId && t.busy?.op === "start_worker" && t.busy.branch === name && !isFinished(t) && t.closedAt === undefined,
+  );
+}
+
+export function refuseLiveWriter(d: Pick<LeadStoreState, "tasks" | "workers">, name: string, exceptTaskId?: string): void {
+  const task = liveWriterOn(d, name, exceptTaskId);
+  if (task) {
+    throw new LeadRefusal("INVALID_ARGUMENT", `The agent on task "${task.title.slice(0, 60)}" is still working on that branch. It can be a base or a merge target once that task is done or cancelled, or its agent is gone.`);
+  }
 }
 
 const isWordChar = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}]/u.test(c);
@@ -273,10 +289,8 @@ async function defaultBase(ctx: LeadCtx): Promise<string | null> {
   return head !== null && branchNameOk(head) ? head : null;
 }
 
-export const AGENT_BRANCH_TEXT = "That branch belongs to an agent. Pick the branch the work should land on.";
-
 const NO_BRANCH_TEXT =
-  "This task works in the user's own project folder and changes nothing, so it has no branch to merge or open a pull request from. Propose a new task for any fix.";
+  "A task without a branch changes nothing in git, so it takes no base, new branch, merge or pull request goal.";
 
 /** A worker in the user's own folder has no branch, so no goal may end in one. */
 export function refuseNoBranchEnding(task: Pick<LeadTask, "noBranch">, goals: readonly { proof: ProofSpec }[]): void {
@@ -367,10 +381,9 @@ function pickId(p: unknown): string | undefined {
   return typeof id === "string" ? id : undefined;
 }
 
-function keepGoingStillAllows(ctx: LeadCtx, d: LeadStoreState, t: LeadTask, at: number): boolean {
+function keepGoingStillAllows(ctx: LeadCtx, d: LeadStoreState, t: LeadTask): boolean {
   if (!d.todos.keepGoing || d.lead?.status !== "running" || !ctx.leadAvailable()) return false;
-  const pending = d.todos.replanPending;
-  if (pending && pending.since + REPLAN_WAIT_MS > at) return false;
+  if (d.todos.replanPending) return false;
   return keepGoingCandidates(d).some((x) => x.id === t.id);
 }
 
@@ -422,7 +435,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         if (!t || t.state !== "draft" || base === undefined) continue;
         if (base === null) continue;
         // The picks were made before git was awaited; the user or the Lead may have changed what keep going may start since.
-        if (!keepGoingStillAllows(ctx, d, t, at)) continue;
+        if (!keepGoingStillAllows(ctx, d, t)) continue;
         beginTask(d, t, at, { kind: "keep_going" });
         promoted.push({ id: t.id, title: t.title });
       }
@@ -565,7 +578,6 @@ async function checkNewBranch(
   if (!branchNameOk(from) || !(await localBranchExists(ctx, from))) {
     throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${from}. Ask the user which existing branch to start from.`);
   }
-  if (from !== dflt && (await isLeadBranch(ctx, ctx.read(), from))) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
   return { name, from, fromDefault: from === dflt };
 }
 
@@ -585,7 +597,6 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         `There is no local branch ${input.base.branch}. Ask the user which existing branch to merge into, or leave base out.`,
       );
     }
-    if (await isLeadBranch(ctx, ctx.read(), input.base.branch)) throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
   }
   const nb = input.newBranch ? await checkNewBranch(ctx, input.newBranch, input.replaceDraftId) : undefined;
   // Best effort: a failing git must not stop the proposal.
@@ -647,10 +658,9 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
       if (!m || !authorizes(m) || !quoteIn(input.base.quote, m.text) || !namesBranch(input.base.quote, input.base.branch)) {
         throw new LeadRefusal("QUOTE_NOT_FOUND", "base must quote the user's own words that name the branch.");
       }
-      if (d.workers.some((w) => !w.gone && w.branch === input.base!.branch) && !isNamedNewBranch(d, input.base.branch)) {
-        throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
-      }
+      refuseLiveWriter(d, input.base.branch, draftId);
     }
+    if (nb) refuseLiveWriter(d, nb.from, draftId);
     if (nb && !nb.fromDefault) {
       const spec = input.newBranch!;
       const m = spec.userMessageId !== undefined && ids.has(spec.userMessageId) ? messageById(d, spec.userMessageId) : undefined;
@@ -658,10 +668,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         throw new LeadRefusal("QUOTE_NOT_FOUND", "newBranch.from must quote the user's own words that name the branch.");
       }
     }
-    if (input.goals.filter((g) => g.proof.kind === "merge").length > 1) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
-    }
-    checkGoalTargets(d, input.goals);
+    checkGoalTargets(d, input.goals, draftId);
     input.goals.forEach((g, i) => {
       for (const dep of g.dependsOn ?? []) {
         if (dep >= i) throw new LeadRefusal("INVALID_ARGUMENT", "A goal can only depend on an earlier goal.");
@@ -781,14 +788,19 @@ export async function listBranches(ctx: LeadCtx): Promise<Result> {
     const all = await localBranches(ctx);
     if (all === null) return { branches: [], readFailed: true };
     const state = ctx.read();
-    const stem = await leadBranchStem(ctx.git, ctx.projectPath);
     const branches: string[] = [];
+    const agentBranches: { branch: string; taskId: string; title: string; agentRunning: boolean }[] = [];
     for (const b of all) {
-      if (!branchNameOk(b) || (await isLeadBranch(ctx, state, b, stem))) continue;
+      if (!branchNameOk(b)) continue;
       branches.push(b);
+      // A hand-off leaves the old row beside the live one on the same branch.
+      const w = state.workers.find((x) => x.branch === b && !x.gone) ?? state.workers.find((x) => x.branch === b);
+      const owner = w ? state.tasks.find((t) => t.id === w.taskId) : undefined;
+      // The same test the base and merge-target refusals use, so what reads as running is exactly what is refused.
+      if (w && owner) agentBranches.push({ branch: b, taskId: owner.id, title: owner.title.slice(0, 60), agentRunning: liveWriterOn(state, b) !== undefined });
       if (branches.length >= 300) break;
     }
-    return { branches };
+    return { branches, ...(agentBranches.length > 0 ? { agentBranches } : {}) };
   } catch {
     return { branches: [], readFailed: true };
   }
@@ -864,10 +876,7 @@ export async function addGoalTool(
     refuseNoBranchEnding(task, [input]);
     const m = quoteSource(d, task, input.userMessageId, input.quote);
     if (task.goals.length >= MAX_GOALS_PER_TASK) throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
-    if (input.proof.kind === "merge" && task.goals.some((g) => g.proof.kind === "merge" && g.state !== "dropped")) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
-    }
-    checkGoalTargets(d, [input]);
+    checkGoalTargets(d, [input], task.id);
     for (const dep of input.dependsOn ?? []) {
       if (!task.goals.some((g) => g.id === dep)) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${dep} on this task.`);
     }
@@ -969,14 +978,13 @@ export async function replaceGoal(
     const task = found.task;
     const old = found.goal;
     notBusy(task);
-    unfinished(task);
+    unfinishedForGoal(task);
     refuseNoBranchEnding(task, [input]);
-    if (old.state === "done" || old.state === "dropped") throw new LeadRefusal("GOAL_FINISHED", "That goal is already finished.");
+    // A done task holds only done goals, so the user changing their mind about one is the only way a goal on it can be replaced.
+    const reopens = task.state === "done" && old.state === "done";
+    if (old.state === "dropped" || (old.state === "done" && !reopens)) throw new LeadRefusal("GOAL_FINISHED", "That goal is already finished.");
     const m = quoteSource(d, task, input.userMessageId, input.quote);
-    if (input.proof.kind === "merge" && task.goals.some((g) => g.id !== old.id && g.proof.kind === "merge" && g.state !== "dropped")) {
-      throw new LeadRefusal("INVALID_ARGUMENT", "A task has at most one merge goal.");
-    }
-    checkGoalTargets(d, [input]);
+    checkGoalTargets(d, [input], task.id);
     // The replaced goal stays stored beside its replacement, so the cap counts every goal.
     if (task.goals.length >= MAX_GOALS_PER_TASK) {
       throw new LeadRefusal("TASK_FULL", "This task has as many goals as it can hold.");
@@ -1003,17 +1011,34 @@ export async function replaceGoal(
     old.replacedBy = goal.id;
     task.goals.push(goal);
     for (const g of task.goals) g.dependsOn = g.dependsOn.map((x) => (x === old.id ? goal.id : x));
+    if (reopens) reopenForEnding(task, goal, m.id, at);
+    const worker = currentWorker(d, task.id);
     setTriage(d, m, "new_goal", [task.id], undefined, at);
     ctx.idleTold.delete(task.id);
     hist(task, at, "goal_replaced", `Goal replaced: ${old.title}`, goal.id);
-    return { goalId: goal.id, taskId: task.id, working: task.state === "working", oldQuote: old.quote };
+    return {
+      goalId: goal.id,
+      taskId: task.id,
+      reopened: reopens,
+      working: task.state === "working",
+      oldQuote: old.quote,
+      restartWorkerId: reopens && worker !== undefined && (worker.stoppedAt !== undefined || !worker.wantRunning) ? worker.sessionId : undefined,
+    };
   });
+  if (swapped.reopened) await assignSlots(ctx);
+  if (swapped.restartWorkerId !== undefined) {
+    try {
+      await restartWorker(ctx, "lead", { workerId: swapped.restartWorkerId });
+    } catch (err) {
+      if (!(err instanceof LeadRefusal)) throw err;
+    }
+  }
   const told = swapped.working
     ? (await sendToTaskWorkers(ctx, swapped.taskId, renderGoalReplaced(swapped.oldQuote, input.quote, input.needsEvidence))).map(
         ({ workerId, status, code }) => ({ workerId, status, ...(code !== undefined ? { code } : {}) }),
       )
     : [];
-  return { newGoalId: swapped.goalId, told };
+  return { newGoalId: swapped.goalId, ...(swapped.reopened ? { reopened: true } : {}), told };
 }
 
 export async function changeTask(
@@ -1072,7 +1097,7 @@ export async function pauseTask(ctx: LeadCtx, actor: Actor, taskId: string, wait
   const r = await ctx.mutate((d) => {
     const task = findTask(d, taskId);
     notBusy(task);
-    if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a working task can be paused.");
+    if (task.state !== "working" && task.state !== "queued") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a working or queued task can be paused.");
     task.state = "paused";
     const reason = waitingOn?.replace(/\s+/g, " ").trim();
     if (reason) task.waitingOn = reason.slice(0, WAITING_ON_MAX);
@@ -1093,13 +1118,15 @@ export async function resumeTask(ctx: LeadCtx, actor: Actor, taskId: string): Pr
     const task = findTask(d, taskId);
     notBusy(task);
     if (task.state !== "paused") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a paused task can be resumed.");
-    task.state = "working";
+    // A task that never got a slot goes back to waiting for one; a started one has its agent and copy.
+    task.state = task.startedAt === undefined ? "queued" : "working";
     delete task.waitingOn;
     ctx.idleTold.delete(task.id);
     hist(task, ctx.now(), "task_resumed", "Task resumed.");
     return { id: task.id, title: task.title };
   });
   if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "resumed" }, [r.id]);
+  await assignSlots(ctx);
   ctx.outbox.drainAll();
   return {};
 }
@@ -1136,16 +1163,15 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     clearPrFor(task, goal.id);
     hist(task, at, "goal_dropped", `Goal dropped: ${goal.title}`, goal.id);
     // Dropping the last open goal leaves nothing to wait for, so the task is done.
-    let finished: { replan: boolean } | undefined;
+    let finished: { args: Record<string, string | number> } | undefined;
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
-      finished = { replan: task.reopenedAfterDone ? false : onTaskFinishedForTodos(d, task, at) };
+      finished = onTaskFinishedForTodos(d, task);
     }
-    return { id: task.id, title: task.title, noBranch: task.noBranch === true, goal: goal.title, finished };
+    return { id: task.id, title: task.title, goal: goal.title, finished };
   });
   if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "dropped a goal from" }, [r.id]);
   if (r.finished) {
-    const doneLine = LEAD_EVENT.task_done({ t: r.title, ...(r.noBranch ? { noBranch: 1, id: r.id } : {}) });
-    ctx.eventLine(r.finished.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [r.id]);
+    ctx.eventLine(LEAD_EVENT.task_done(r.finished.args), [r.id]);
     await assignSlots(ctx);
   }
   return {};
@@ -1266,15 +1292,15 @@ export async function stopWorkerSessions(
 // Proof (report and commands arms; the runner is separate)
 // ---------------------------------------------------------------------------
 
-const PR_LINK_TEXT = "Quote the pull request link from the agent's report.";
+const PR_LINK_TEXT = "Quote the pull request link (http or https) from the agent's report.";
 
-/** The first https link in the quoted report line, so a pull request task finishes only on a real one. */
+/** The first http or https link in the quoted report line, so a pull request task finishes only on a real one. Self-hosted forges may serve plain http. */
 function pullRequestUrl(citation: string): string {
   for (const word of citation.split(/\s+/)) {
     const raw = word.replace(/^[<(\[]+|[>)\].,;]+$/g, "");
     try {
       const u = new URL(raw);
-      if (u.protocol === "https:" && raw.length <= 500) return raw;
+      if ((u.protocol === "https:" || u.protocol === "http:") && raw.length <= 500) return raw;
     } catch {
       // not a link
     }
@@ -1293,10 +1319,25 @@ function finishIfAllDone(task: LeadTask, at: number, summary: string): boolean {
   return true;
 }
 
+/** The report line sharing the most words with the citation, so a copy that slipped can be fixed. */
+function closestReportLine(citation: string, reports: readonly string[]): string | undefined {
+  const words = new Set(normalizeForCitation(citation).split(/\s+/).filter((w) => w.length > 2));
+  let best: { line: string; score: number } | undefined;
+  for (const report of reports) {
+    for (const line of report.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed === "") continue;
+      const score = normalizeForCitation(trimmed).split(/\s+/).filter((w) => words.has(w)).length;
+      if (score > 0 && (!best || score > best.score)) best = { line: trimmed, score };
+    }
+  }
+  return best?.line.slice(0, 300);
+}
+
 export async function markGoalDone(
   ctx: LeadCtx,
   actor: Actor,
-  input: { goalId: string; summary: string; citation?: string; evidence?: string[] },
+  input: { goalId: string; summary: string; citation?: string; evidence?: string[]; askUser?: boolean },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead marks goals done.");
   const { task, goal } = findGoal(ctx.read(), input.goalId);
@@ -1313,22 +1354,26 @@ export async function markGoalDone(
     const last = [...rows].sort((a, b) => (b.lastReportAt ?? 0) - (a.lastReportAt ?? 0))[0];
     return last ? `${last.sessionId}:${last.lastReportAt ?? 0}` : "";
   })();
-  const missing = async (message: string, code: "CITATION_NOT_FOUND" | "EVIDENCE_REQUIRED" | "EVIDENCE_NOT_IN_REPORT" = "CITATION_NOT_FOUND"): Promise<never> => {
-    const repeat = ctx.noProofSeen.get(goal.id) === reportKey;
-    ctx.noProofSeen.set(goal.id, reportKey);
-    // The second miss with nothing new from the agent means the Lead cannot settle this alone.
-    if (repeat) {
-      await ctx.mutate((d) => {
-        if (!openNeedsYou(d, (n) => n.kind === "no_proof" && n.goalId === goal.id)) {
-          raiseNeedsYou(d, ctx.now(), { taskId: task.id, goalId: goal.id, kind: "no_proof" });
-        }
-      });
-    }
-    throw new LeadRefusal(code, message);
+  const hay = rows.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
+  // The Lead decides when the user is asked; the card only waits for the user's choice.
+  if (input.askUser === true) {
+    await ctx.mutate((d) => {
+      if (!openNeedsYou(d, (n) => n.kind === "no_proof" && n.goalId === goal.id)) {
+        raiseNeedsYou(d, ctx.now(), { taskId: task.id, goalId: goal.id, kind: "no_proof" });
+      }
+    });
+    return { asked: true };
+  }
+  const missing = (message: string, code: "CITATION_NOT_FOUND" | "EVIDENCE_REQUIRED" | "EVIDENCE_NOT_IN_REPORT" = "CITATION_NOT_FOUND"): never => {
+    const seen = ctx.noProofSeen.get(goal.id);
+    const misses = seen?.reportKey === reportKey ? seen.misses + 1 : 1;
+    ctx.noProofSeen.set(goal.id, { reportKey, misses });
+    const closest = input.citation ? closestReportLine(input.citation, hay) : undefined;
+    const facts = ` Misses on this goal since the agent's last report: ${misses}.${closest ? ` Closest line in the reports: "${closest}"` : ""}`;
+    throw new LeadRefusal(code, `${message}${facts}`, { misses, ...(closest ? { closestLine: closest } : {}) });
   };
   if (!input.citation) return missing("Quote the agent's own report in `citation`.");
   const prUrl = proof.kind === "pull_request" ? pullRequestUrl(input.citation) : undefined;
-  const hay = rows.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
   if (!checkCitation(input.citation, hay)) {
     return missing("The citation is not in any agent's report on this task. Quote it verbatim.");
   }
@@ -1392,9 +1437,8 @@ export async function markGoalDone(
     const opened = prUrl !== undefined ? (found.task.newBranch?.name ?? d.workers.find((w) => w.taskId === found.task.id && !w.gone)?.branch ?? "") : undefined;
     if (finishIfAllDone(found.task, at, input.summary)) {
       ctx.idleTold.delete(found.task.id);
-      // A task reopened for its ending already had its to-do list re-planned once.
-      const replan = found.task.reopenedAfterDone ? false : onTaskFinishedForTodos(d, found.task, at);
-      return { finished: found.task.title, id: found.task.id, noBranch: found.task.noBranch === true, replan, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
+      const { args } = onTaskFinishedForTodos(d, found.task);
+      return { finished: args, id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     }
     return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
   }).catch(async (err: unknown) => {
@@ -1403,8 +1447,7 @@ export async function markGoalDone(
   });
   ctx.noProofSeen.delete(goal.id);
   if (done.finished) {
-    const doneLine = LEAD_EVENT.task_done({ t: String(done.finished), ...(done.noBranch ? { noBranch: 1, id: done.id } : {}) });
-    ctx.eventLine(done.replan ? `${doneLine}${TASK_DONE_REPLAN_TAIL}` : doneLine, [done.id!]);
+    ctx.eventLine(LEAD_EVENT.task_done(done.finished), [done.id!]);
     await assignSlots(ctx);
   }
   if (done.prUrl) ctx.event("pr_opened", { branch: done.opened ?? "", url: done.prUrl }, [done.id!]);
@@ -1491,6 +1534,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       order: task.order,
       ...(task.busy ? { busy: task.busy.op } : {}),
       ...(task.reopenedAfterDone ? { reopenedAfterDone: true } : {}),
+      ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
       goals: task.goals.map((g) => ({
         id: g.id,
         title: g.title,
@@ -1805,23 +1849,19 @@ export async function editDraft(
   },
 ): Promise<Result> {
   requireUser(actor, "edit a draft");
-  let stem = "";
   if (input.base !== undefined) {
     if (ctx.read().tasks.find((t) => t.id === input.taskId)?.noBranch) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
     const planned = claimedNewBranches(ctx.read(), input.taskId).includes(input.base);
     if (!branchNameOk(input.base) || !(planned || (await localBranchExists(ctx, input.base)))) {
       throw new LeadRefusal("BASE_NOT_FOUND", `There is no local branch ${input.base}.`);
     }
-    stem = await leadBranchStem(ctx.git, ctx.projectPath);
   }
   await ctx.mutate((d) => {
     const t = findTask(d, input.taskId);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
     const at = ctx.now();
     if (input.base !== undefined) {
-      if ((d.workers.some((w) => !w.gone && w.branch === input.base) && !isNamedNewBranch(d, input.base)) || input.base.startsWith(`${stem}/`)) {
-        throw new LeadRefusal("INVALID_ARGUMENT", AGENT_BRANCH_TEXT);
-      }
+      refuseLiveWriter(d, input.base, t.id);
       // The owner's own act, so it needs no quote.
       t.base = { branch: input.base, by: "user", at };
     }
@@ -2100,7 +2140,6 @@ export async function closeTask(
   ctx: LeadCtx,
   actor: Actor,
   input: { taskId: string },
-  cause: "user" | "auto" = "user",
 ): Promise<Result> {
   requireUser(actor, "close a task");
   const attemptId = randomUUID();
@@ -2125,7 +2164,7 @@ export async function closeTask(
       const at = ctx.now();
       delete t.busy;
       t.closedAt = at;
-      hist(t, at, cause === "auto" ? "auto_closed" : "task_closed", cause === "auto" ? "Closed after 7 days." : "Task closed.");
+      hist(t, at, "task_closed", "Task closed.");
       withdrawApprovals(d, at, (a) => a.taskId === t.id);
       resolveNeedsYou(d, at, (n) => n.taskId === t.id && n.kind !== "cleanup_held");
       resolveLeadQuestionsFor(d, at, t.id);
@@ -2135,7 +2174,6 @@ export async function closeTask(
     // The inbox only holds what a worker saved for a citation that either was copied already or never will be.
     await removeEvidenceInbox(ctx.projectId, input.taskId);
     await sweepEvidenceNow(ctx);
-    if (cause === "auto") ctx.event("auto_closed", { t: claim.task.title }, [input.taskId]);
     return { removed: result.removed, kept: result.kept };
   } catch (err) {
     await ctx.mutate((d) => {
@@ -2144,21 +2182,4 @@ export async function closeTask(
     }).catch(() => undefined);
     throw err;
   }
-}
-
-export async function autoCloseFinished(ctx: LeadCtx): Promise<string[]> {
-  const now = ctx.now();
-  const due = ctx.read().tasks.filter(
-    (t) => t.closedAt === undefined && isFinished(t) && !t.busy && t.finishedAt !== undefined && now - t.finishedAt >= DONE_AUTO_CLOSE_MS,
-  );
-  const closed: string[] = [];
-  for (const t of due) {
-    try {
-      await closeTask(ctx, "user", { taskId: t.id }, "auto");
-      closed.push(t.id);
-    } catch (err) {
-      ctx.deps.reportError(err, "lead:autoClose");
-    }
-  }
-  return closed;
 }

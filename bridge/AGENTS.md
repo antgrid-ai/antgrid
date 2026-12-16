@@ -507,8 +507,14 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   done when its goals are proven. There are no hand-off cards or merge/PR buttons.
 - **One worker per task.** `startWorker` refuses a second non-gone row for a task; a stopped row
   must be restarted, or handed to a fresh agent with `stop_worker` then `restart_worker` with
-  `fresh: true` (same copy and branch, empty conversation). Parallel
+  `fresh: true` (same copy and branch, empty conversation, any installed `tool`). Parallel
   work is separate tasks. `MAX_WORKERS_PER_LEAD` stays as the cost guard.
+- **The Lead is given tools and facts, not flows.** A command refuses only for a kept guard (user-quoted
+  words, cited proof, the destructive floor, user-only actions, caps) or a real conflict such as two
+  live writers on one branch. A rule that would only suit one or two flows belongs in
+  `lead-instructions.ts` as guidance, and event and tool text states facts and what a tool refuses,
+  not the next call. No close or freeze runs on a clock; the Lead's own wakes and the return after a
+  usage limit with a known reset are the only timers.
 - **A worker stall is a notice, not a hold.** After several turn ends without progress the Lead is
   told (`no_progress`, again after every further run of turns without progress) and decides; nothing blocks it from messaging the worker. The only hold
   left is the user's `lead_stopped`.

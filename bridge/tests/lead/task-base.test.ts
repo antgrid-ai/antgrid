@@ -107,8 +107,9 @@ describe("task base", () => {
     expect(code((await propose(rig, id, "merge into -x please", { base: mk("-x", "into -x") })).res)).toBe("BASE_NOT_FOUND");
     expect(code((await propose(rig, id, "merge into lead/x/y", { base: mk("lead/x/y", "into lead/x/y") })).res)).toBe("BASE_NOT_FOUND");
 
+    // An agent-style branch no agent is writing on is an ordinary base.
     git(repo, "branch", "lead/t/w");
-    expect(code((await propose(rig, id, "merge into lead/t/w now", { base: mk("lead/t/w", "into lead/t/w") })).res)).toBe("INVALID_ARGUMENT");
+    expect(code((await propose(rig, id, "merge into lead/t/w now", { base: mk("lead/t/w", "into lead/t/w") })).res)).toBe("ok");
   });
 
   test("a worker's own branch cannot be a base", async () => {
@@ -247,7 +248,7 @@ describe("task base", () => {
     expect(code(r as never)).toBe("INVALID_ARGUMENT");
   });
 
-  test("list_branches leaves out agent branches, works for the phone, and reports a git failure", async () => {
+  test("list_branches marks agent branches with their task, works for the phone, and reports a git failure", async () => {
     const repo = makeRepo();
     withBranches(repo, "main", "lead/old/x");
     rig = makeRig({ repo });
@@ -256,11 +257,11 @@ describe("task base", () => {
     await start(taskId);
     await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "F", instruction: "Go." });
     const wb = rig.svc.state().workers[0]!.branch!;
-    const r = (await rig.svc.request({ kind: "list_branches" } as never, REMOTE)) as { branches: string[] };
+    const r = (await rig.svc.request({ kind: "list_branches" } as never, REMOTE)) as { branches: string[]; agentBranches?: { branch: string; taskId: string; agentRunning: boolean }[] };
     expect(r.branches).toContain("main");
     expect(r.branches).toContain("development");
-    expect(r.branches).not.toContain(wb);
-    expect(r.branches.some((b) => b.startsWith("lead/"))).toBe(false);
+    expect(r.branches).toContain(wb);
+    expect(r.agentBranches).toEqual([expect.objectContaining({ branch: wb, taskId, agentRunning: true })]);
     rig.cleanup();
 
     rig = makeRig({ git: async () => ({ exitCode: 128, stdout: "", stderr: "boom" }) as never });

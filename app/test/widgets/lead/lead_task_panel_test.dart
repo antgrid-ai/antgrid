@@ -598,12 +598,11 @@ void main() {
     });
   }
 
-  testWidgets('a paused task shows no wake', (tester) async {
+  testWidgets('a paused task keeps its wake', (tester) async {
     await _pump(
       tester,
       tasks: t1With({'state': 'paused', 'wake': leadWakeJson()}),
     );
-    expect(find.textContaining('Lead checks back'), findsNothing);
-    expect(find.text('check the deploy'), findsNothing);
+    expect(find.textContaining('Lead checks back'), findsOneWidget);
   });
 }

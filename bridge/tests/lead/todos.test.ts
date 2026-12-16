@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { confirmPlan, keepGoingPicks, namesItem, onTaskFinishedForTodos, renderOkText } from "../../src/lead/commands/todos";
-import { LeadStoreStateSchema, REPLAN_WAIT_MS, authorizes, taskBaseBranch, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
+import { LeadStoreStateSchema, authorizes, taskBaseBranch, type LeadStoreState, type LeadTask } from "../../src/lead/contracts";
 import { draftDigest } from "../../src/lead/draft-digest";
 import { LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
 
@@ -98,11 +98,11 @@ describe("propose and confirm", () => {
     expect(await rig.call(id, "propose_todos", filePlan([item(1, { after: [1] })]))).toMatchObject({ ok: false, error: { code: "BAD_DEPENDENCY" } });
   });
 
-  test("an item has at most one merge goal", async () => {
+  test("an item may carry several merge goals, each target checked on its own", async () => {
     const id = await setup();
     const merge = { title: "m", quote: "do thing 1", proof: { kind: "merge", into: "main" }, expects: "the merge commit" };
-    const twice = item(1, { goals: [merge, merge] });
-    expect(await rig.call(id, "propose_todos", filePlan([twice]))).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
+    const backport = { ...merge, title: "b", proof: { kind: "merge", into: "development" } };
+    expect((await rig.call(id, "propose_todos", filePlan([item(1, { goals: [merge, backport] })]))).ok).toBe(true);
   });
 
   test("a second plan must replace the waiting one, and only a waiting plan can be replaced", async () => {
@@ -751,11 +751,12 @@ describe("keepGoingPicks", () => {
     expect(await keepGoingPicks(ctxOf(s))).toEqual([]);
   });
 
-  test("holds during the re-plan window and lets go when it passes", async () => {
+  test("holds while the Lead has not ended the turn that was handed the finished task, however late the clock", async () => {
     const s = await snapshot();
     s.todos.replanPending = { taskId: task("Item 1").id, since: 1000 };
-    expect(await keepGoingPicks(ctxOf(s, 1000 + REPLAN_WAIT_MS - 1))).toEqual([]);
-    expect((await keepGoingPicks(ctxOf(s, 1000 + REPLAN_WAIT_MS))).length).toBe(2);
+    expect(await keepGoingPicks(ctxOf(s, 1000 + 30 * 86_400_000))).toEqual([]);
+    delete s.todos.replanPending;
+    expect((await keepGoingPicks(ctxOf(s))).length).toBe(2);
   });
 
   test("a card on another task does not hold it; a card on the item or what it waits for does", async () => {
@@ -779,17 +780,33 @@ describe("keepGoingPicks", () => {
 });
 
 describe("pure helpers", () => {
-  test("a finished task opens a re-plan window only while confirmed items wait", async () => {
+  test("a finished task holds keep going only while confirmed items wait, and states the list as facts", async () => {
     const id = await setup();
     await confirmed(id, 2);
     const s = structuredClone(state()) as LeadStoreState;
     const done = s.tasks.find((t) => t.title === "Item 1")!;
-    expect(onTaskFinishedForTodos(s, done, 5)).toBe(true);
+    done.finishedAt = 5;
+    const waiting = s.tasks.find((t) => t.title === "Item 2")!;
+    waiting.afterTaskIds = [done.id];
+    const first = onTaskFinishedForTodos(s, done);
     expect(s.todos.replanPending).toEqual({ taskId: done.id, since: 5 });
+    expect(first.args).toMatchObject({ t: "Item 1", hold: 1, waited: '"Item 2"' });
+    expect(Number(first.args.todos)).toBeGreaterThanOrEqual(1);
     delete s.todos.replanPending;
-    s.tasks = s.tasks.filter((t) => t.state !== "draft");
-    expect(onTaskFinishedForTodos(s, done, 6)).toBe(false);
+    // No turn of a paused or down Lead could end the hold, so none is set.
+    s.lead!.status = "paused";
+    expect(onTaskFinishedForTodos(s, done).args).toMatchObject({ hold: 0 });
     expect(s.todos.replanPending).toBeUndefined();
+    s.lead!.status = "running";
+    s.lead!.unavailable = { reason: "usage_limit", since: 1 };
+    expect(onTaskFinishedForTodos(s, done).args).toMatchObject({ hold: 0 });
+    expect(s.todos.replanPending).toBeUndefined();
+    delete s.lead!.unavailable;
+    s.tasks = s.tasks.filter((t) => t.state !== "draft");
+    const second = onTaskFinishedForTodos(s, done);
+    expect(second.args).toMatchObject({ todos: 0, hold: 0 });
+    expect(s.todos.replanPending).toBeUndefined();
+    done.reopenedAfterDone = { at: 1, goalId: "g", userMessageId: "m" };
     expect(LeadStoreStateSchema.safeParse(s).success).toBe(true);
     expect(id).toBeDefined();
   });

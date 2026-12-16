@@ -106,6 +106,7 @@ function startedTaskWire(
     m: live.length,
     goals: task.goals.map((g) => ({
       id: g.id, title: g.title, ref: g.ref, state: g.state, proofKind: g.proof.kind, expects: g.expects,
+      ...(g.proof.kind !== "report" ? { into: g.proof.into } : {}),
       ...(g.replacedBy ? { replacedBy: g.replacedBy } : {}),
       ...(g.replaces ? { replaces: g.replaces } : {}),
       ...(g.assumed ? { assumed: g.assumed } : {}),

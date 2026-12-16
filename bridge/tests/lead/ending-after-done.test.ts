@@ -84,16 +84,33 @@ describe("how a task ends is a goal the user asked for", () => {
     expect(line).not.toContain("todos");
   });
 
-  test("a second miss with nothing new from the agent raises a no_proof card", async () => {
+  test("misses never raise the card by themselves: the refusal counts them and the Lead raises it with askUser", async () => {
     const t = await finished();
     const added = await prGoal(t);
     const goalId = added.ok ? (added.result as { goalId: string }).goalId : "";
-    await report(t.workerId, "Still working on it.");
-    const call = () => rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", citation: "https://github.com/acme/app/pull/99" });
-    expect(code(await call())).toBe("CITATION_NOT_FOUND");
+    await report(t.workerId, "Opened https://github.com/acme/app/pull/98 for review.");
+    const call = () => rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", citation: "opened https://github.com/acme/app/pull/99" });
+    const first = await call();
+    expect(code(first)).toBe("CITATION_NOT_FOUND");
+    expect(!first.ok && first.error.message).toContain("Misses on this goal since the agent's last report: 1.");
+    expect(!first.ok && first.error.message).toContain("Opened https://github.com/acme/app/pull/98 for review.");
+    const second = await call();
+    expect(!second.ok && second.error.message).toContain("Misses on this goal since the agent's last report: 2.");
     expect(rig.svc.state().needsYou.some((n) => n.kind === "no_proof")).toBe(false);
-    expect(code(await call())).toBe("CITATION_NOT_FOUND");
-    expect(rig.svc.state().needsYou.filter((n) => n.kind === "no_proof" && n.goalId === goalId)).toHaveLength(1);
+    const asked = await rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", askUser: true });
+    expect(asked).toMatchObject({ ok: true, result: { asked: true } });
+    await rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", askUser: true });
+    expect(rig.svc.state().needsYou.filter((n) => n.kind === "no_proof" && n.goalId === goalId && !n.resolvedAt)).toHaveLength(1);
+    expect(rig.svc.state().tasks.find((x) => x.id === t.taskId)!.goals.find((g) => g.id === goalId)!.state).not.toBe("done");
+  });
+
+  test("a pull request link on plain http proves a pull request goal", async () => {
+    const t = await finished();
+    const added = await prGoal(t);
+    const goalId = added.ok ? (added.result as { goalId: string }).goalId : "";
+    await report(t.workerId, "Opened http://git.lan/acme/app/pulls/7.");
+    const r = await rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", citation: "http://git.lan/acme/app/pulls/7" });
+    expect(r.ok).toBe(true);
   });
 
   test("a closed task takes no ending", async () => {

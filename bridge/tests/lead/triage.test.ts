@@ -54,13 +54,17 @@ describe("triage_message", () => {
     expect(msg(m).taskId).toBe(taskId);
   });
 
-  test("a finished task and an unknown task are refused", async () => {
+  test("an unknown or cancelled task is refused; a done one still takes a follow-up", async () => {
     rig = makeRig();
     const { id, taskId } = await working(rig);
     const m = await say("keep it fast");
     expect(code(await rig.call(id, "triage_message", { userMessageId: m, outcome: "follow_up", taskIds: ["nope"] }))).toBe("UNKNOWN_TASK");
     await ctxOf().mutate((d) => {
       d.tasks.find((t: any) => t.id === taskId).state = "done";
+    });
+    expect(code(await rig.call(id, "triage_message", { userMessageId: m, outcome: "follow_up", taskIds: [taskId] }))).toBe("ok");
+    await ctxOf().mutate((d) => {
+      d.tasks.find((t: any) => t.id === taskId).state = "cancelled";
     });
     expect(code(await rig.call(id, "triage_message", { userMessageId: m, outcome: "follow_up", taskIds: [taskId] }))).toBe("TASK_FINISHED");
   });

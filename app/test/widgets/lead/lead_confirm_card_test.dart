@@ -102,11 +102,11 @@ void main() {
 
   testWidgets('merge goal reads Merge with no Edit or Remove', (tester) async {
     await _pump(tester);
-    expect(find.text('2 · Merge'), findsOneWidget);
+    expect(find.text('2 · Merge into development'), findsOneWidget);
     // Only the ordinary goal offers either action.
     expect(_link('Edit'), findsOneWidget);
     expect(_link('Remove'), findsOneWidget);
-    final merge = tester.getCenter(find.text('2 · Merge'));
+    final merge = tester.getCenter(find.text('2 · Merge into development'));
     expect(tester.getCenter(_link('Edit')).dy, lessThan(merge.dy));
   });
 
@@ -265,6 +265,49 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent.last, {'kind': 'edit_draft', 'taskId': 'd1', 'base': 'main'});
     expect(find.byType(CarbonDropdown<String>), findsNothing);
+  });
+
+  testWidgets('agent branches name their task, and one still being written '
+      'cannot be picked', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(
+      tester,
+      sent: sent,
+      reply: (a) => a['kind'] == 'list_branches'
+          ? const LeadOk({
+              'branches': ['development', 'lead/a/claude', 'lead/b/codex'],
+              'agentBranches': [
+                {
+                  'branch': 'lead/a/claude',
+                  'taskId': 't-a',
+                  'title': 'Fix login',
+                  'agentRunning': false,
+                },
+                {
+                  'branch': 'lead/b/codex',
+                  'taskId': 't-b',
+                  'title': 'Dark theme',
+                  'agentRunning': true,
+                },
+              ],
+            })
+          : const LeadOk({}),
+    );
+    await tester.tap(_link('Change'));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(find.byType(CarbonDropdown<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('lead/b/codex · Dark theme').last);
+    await tester.pumpAndSettle();
+    expect(sent.where((a) => a['kind'] == 'edit_draft'), isEmpty);
+    await tester.tap(find.text('lead/a/claude · Fix login').last);
+    await tester.pumpAndSettle();
+    expect(sent.last, {
+      'kind': 'edit_draft',
+      'taskId': 'd1',
+      'base': 'lead/a/claude',
+    });
   });
 
   testWidgets('Escape puts the base line back without editing', (
