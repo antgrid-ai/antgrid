@@ -1,4 +1,4 @@
-import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, positionOf, readyItems } from "./backlog-order";
+import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingWaits, positionOf, readyItems } from "./todo-order";
 import { draftDigest } from "./draft-digest";
 import {
   DECISION_WIRE_ENDED_MAX,
@@ -25,8 +25,8 @@ import {
   type UserMessage,
 } from "./contracts";
 
-type BacklogWire = LeadStateWire["backlog"];
-type ItemWire = BacklogWire["items"][number];
+type TodosWire = LeadStateWire["todos"];
+type ItemWire = TodosWire["items"][number];
 type DecisionWire = LeadStateWire["decisions"][number];
 
 const WIRE_APPROVALS_MAX = 50;
@@ -164,7 +164,7 @@ function endedAtOf(d: DecisionWire): number {
 /**
  * Last resort when the whole frame still overflows. What the owner reads last
  * goes first: answers the Lead already gave, then ended decisions, then
- * backlog history, and only then the goal rows and option lists of the tasks.
+ * to-do history, and only then the goal rows and option lists of the tasks.
  */
 function fitFrame(frame: LeadStateWire): LeadStateWire {
   const over = (f: LeadStateWire) => byteSize(f) > LEAD_STATE_MAX_BYTES;
@@ -195,17 +195,17 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
     }
   }
 
-  const backlog = (patch: Partial<BacklogWire>): LeadStateWire => ({ ...f, backlog: { ...f.backlog, ...patch } });
-  while (over(f) && f.backlog.dropped.length > 0) f = backlog({ dropped: f.backlog.dropped.slice(0, -1) });
-  while (over(f) && f.backlog.leftOut.length > 0) f = backlog({ leftOut: f.backlog.leftOut.slice(0, -1) });
-  while (over(f) && f.backlog.changeSets.length > 1) f = backlog({ changeSets: f.backlog.changeSets.slice(1) });
+  const todos = (patch: Partial<TodosWire>): LeadStateWire => ({ ...f, todos: { ...f.todos, ...patch } });
+  while (over(f) && f.todos.dropped.length > 0) f = todos({ dropped: f.todos.dropped.slice(0, -1) });
+  while (over(f) && f.todos.leftOut.length > 0) f = todos({ leftOut: f.todos.leftOut.slice(0, -1) });
+  while (over(f) && f.todos.changeSets.length > 1) f = todos({ changeSets: f.todos.changeSets.slice(1) });
   if (over(f)) {
-    const items = [...f.backlog.items];
+    const items = [...f.todos.items];
     for (let i = items.length - 1; i >= 0 && over(f); i--) {
       if (items[i]!.why === undefined) continue;
       const { why: _w, ...rest } = items[i]!;
       items[i] = rest;
-      f = backlog({ items });
+      f = todos({ items });
     }
   }
 
@@ -265,10 +265,10 @@ function fitFrame(frame: LeadStateWire): LeadStateWire {
 }
 
 function draftWire(task: LeadTask, state: LeadStoreState, needsYouIds: string[]): LeadDraftWire {
-  const { history: _h, historyDropped: _d, stall: _s, backlog, ...rest } = task;
+  const { history: _h, historyDropped: _d, stall: _s, todos, ...rest } = task;
   const first = state.userMessages.find((m) => m.id === task.firstMessageId);
-  const meta = backlog ? (({ changes: _c, pending: _p, ...kept }) => kept)(backlog) : undefined;
-  return { ...rest, ...(meta ? { backlog: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
+  const meta = todos ? (({ changes: _c, pending: _p, ...kept }) => kept)(todos) : undefined;
+  return { ...rest, ...(meta ? { todos: meta } : {}), state: "draft", firstWords: firstWords(first?.text ?? ""), needsYouIds, digest: draftDigest(task) };
 }
 
 function approvalWire(a: LeadApproval): LeadApprovalWire {
@@ -390,7 +390,7 @@ function leadAnswersWire(state: LeadStoreState, open: ReadonlySet<string>, now: 
 }
 
 function itemWire(t: LeadTask, state: LeadStoreState, titles: ReadonlyMap<string, string>): ItemWire {
-  const b = t.backlog!;
+  const b = t.todos!;
   const suggested = b.suggested !== undefined && b.confirmed === undefined;
   const waitsOn = firstUnfinishedDep(state, t)?.title;
   const foundIn = b.foundInTaskId ? titles.get(b.foundInTaskId) : undefined;
@@ -416,8 +416,8 @@ function itemWire(t: LeadTask, state: LeadStoreState, titles: ReadonlyMap<string
   };
 }
 
-function backlogWire(state: LeadStoreState, leadUp: boolean): BacklogWire {
-  const b = state.backlog;
+function todosWire(state: LeadStoreState, leadUp: boolean): TodosWire {
+  const b = state.todos;
   const titles = new Map(state.tasks.map((t) => [t.id, t.title]));
   const itemTasks = state.tasks.filter(isOpenItem).sort((a, b2) => a.order - b2.order);
   const items = itemTasks.map((t) => itemWire(t, state, titles));
@@ -434,12 +434,12 @@ function backlogWire(state: LeadStoreState, leadUp: boolean): BacklogWire {
   if (lastConfirmed) plans.push(lastConfirmed);
   const resolved = new Map(state.needsYou.map((n) => [n.id, n.resolvedAt !== undefined]));
 
-  const changeIndex = new Map<string, { task: LeadTask; change: NonNullable<LeadTask["backlog"]>["changes"][number] }>();
-  for (const t of state.tasks) for (const c of t.backlog?.changes ?? []) changeIndex.set(c.id, { task: t, change: c });
+  const changeIndex = new Map<string, { task: LeadTask; change: NonNullable<LeadTask["todos"]>["changes"][number] }>();
+  for (const t of state.tasks) for (const c of t.todos?.changes ?? []) changeIndex.set(c.id, { task: t, change: c });
 
   const dropped = state.tasks
-    .filter((t) => t.backlog?.dropped !== undefined)
-    .sort((a, b2) => b2.backlog!.dropped!.at - a.backlog!.dropped!.at);
+    .filter((t) => t.todos?.dropped !== undefined)
+    .sort((a, b2) => b2.todos!.dropped!.at - a.todos!.dropped!.at);
 
   return {
     keepGoing: b.keepGoing,
@@ -478,7 +478,7 @@ function backlogWire(state: LeadStoreState, leadUp: boolean): BacklogWire {
       }),
     })),
     dropped: dropped.slice(0, WIRE_DROPPED_MAX).map((t) => {
-      const d = t.backlog!.dropped!;
+      const d = t.todos!.dropped!;
       return {
         id: t.id,
         title: t.title,
@@ -508,7 +508,7 @@ export function buildLeadStateWire(input: {
       projectId, at: now, storeUnreadable: true, lead: null,
       tasks: [], approvals: [], needsYou: [], workers: [], userMessages: [], quiet,
       leadAnswers: [], decisions: [],
-      backlog: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
+      todos: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
     };
   }
 
@@ -531,7 +531,7 @@ export function buildLeadStateWire(input: {
 
   const visible = state.tasks.filter((t) => !isClosed(t)).sort((a, b) => a.order - b.order);
   const visibleIds = new Set(visible.map((t) => t.id));
-  // Confirmed drafts and suggestions live in backlog.items; only drafts still awaiting a confirm card stay here.
+  // Confirmed drafts and suggestions live in todos.items; only drafts still awaiting a confirm card stay here.
   const cards = visible.filter((t) => !isOpenItem(t));
   const tasks = cards.map((t) => {
     const ids = idsByTask.get(t.id) ?? [];
@@ -584,7 +584,7 @@ export function buildLeadStateWire(input: {
     quiet,
     leadAnswers: leadAnswersWire(state, visibleIds, now),
     decisions: decisionsWire(state, visibleIds),
-    backlog: backlogWire(state, leadUp),
+    todos: todosWire(state, leadUp),
   });
 }
 

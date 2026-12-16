@@ -9,7 +9,7 @@ import type { LeadCtx } from "./service";
 import { describeApproval } from "./commands/approvals";
 import { readAgentHistory } from "./commands/agent-reads";
 import { askUser, withdrawLeadQuestion } from "./commands/ask-user";
-import { proposeBacklog, startItems, updateBacklog } from "./commands/backlog";
+import { proposeTodos, startItems, updateTodos } from "./commands/todos";
 import { dropDecisionTool, recordDecision } from "./commands/decisions";
 import { answerAgentQuestionTool, forwardAgentQuestionTool } from "./commands/questions";
 import {
@@ -55,8 +55,8 @@ const HANDLERS: Handlers = {
   drop_decision: (ctx, i) => dropDecisionTool(ctx, "lead", i),
   ask_user: (ctx, i) => askUser(ctx, "lead", i),
   withdraw_question: (ctx, i) => withdrawLeadQuestion(ctx, "lead", i),
-  propose_backlog: (ctx, i) => proposeBacklog(ctx, roots(ctx), "lead", i),
-  update_backlog: (ctx, i) => updateBacklog(ctx, "lead", i),
+  propose_todos: (ctx, i) => proposeTodos(ctx, roots(ctx), "lead", i),
+  update_todos: (ctx, i) => updateTodos(ctx, "lead", i),
   start_items: (ctx, i) => startItems(ctx, "lead", i),
   wake_me: (ctx, i) => wakeMe(ctx, "lead", i),
   start_worker: (ctx, i) => startWorker(ctx, "lead", i),

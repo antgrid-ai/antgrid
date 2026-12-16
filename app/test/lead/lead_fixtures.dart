@@ -81,7 +81,7 @@ Map<String, dynamic> leadStateFrame(List<Map<String, dynamic>> tasks) => {
   'quiet': false,
   'leadAnswers': <Map<String, dynamic>>[],
   'decisions': <Map<String, dynamic>>[],
-  'backlog': leadBacklogJson(),
+  'todos': leadTodosJson(),
 };
 
 
@@ -367,7 +367,7 @@ LeadStateModel leadStateFixture({
   Map<String, Object?>? lead,
   List<Map<String, Object?>>? decisions,
   List<Map<String, Object?>>? leadAnswers,
-  Map<String, Object?>? backlog,
+  Map<String, Object?>? todos,
   bool hasLead = true,
   bool storeUnreadable = false,
   bool storeWriteFailing = false,
@@ -412,7 +412,7 @@ LeadStateModel leadStateFixture({
     'quiet': false,
     'leadAnswers': leadAnswers ?? const <Map<String, Object?>>[],
     'decisions': decisions ?? const <Map<String, Object?>>[],
-    'backlog': backlog ?? leadBacklogJson(),
+    'todos': todos ?? leadTodosJson(),
   };
   return LeadStateModel.fromJson(json)!;
 }
@@ -692,7 +692,7 @@ Map<String, Object?> leadAnswerJson({
   'agentQuestion': agentQuestion,
 };
 
-Map<String, Object?> leadBacklogItemJson(
+Map<String, Object?> leadTodoItemJson(
   String id, {
   String? title,
   String? short,
@@ -761,8 +761,8 @@ Map<String, Object?> leadChangeSetJson(
   'changes': changes,
 };
 
-/// The backlog block of a `lead:state` frame; empty by default.
-Map<String, Object?> leadBacklogJson({
+/// The to-do list block of a `lead:state` frame; empty by default.
+Map<String, Object?> leadTodosJson({
   bool keepGoing = false,
   bool keepGoingWaits = false,
   List<Map<String, Object?>> items = const [],

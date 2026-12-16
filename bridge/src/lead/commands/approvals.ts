@@ -32,7 +32,7 @@ import {
   type Result,
 } from "./tasks";
 import { answerLeadQuestion } from "./ask-user";
-import { onTaskFinishedForBacklog } from "./backlog";
+import { onTaskFinishedForTodos } from "./todos";
 import { answerWorkerQuestion, takeQuestion } from "./questions";
 import { clearWorkerFailed, handToFresh, restartLead, restartWorker, retryCleanup, sendThroughGate } from "./workers";
 
@@ -388,7 +388,7 @@ async function markDoneAnyway(ctx: LeadCtx, ny: LeadNeedsYou): Promise<Result> {
       t.state = "done";
       t.finishedAt = at;
       hist(t, at, "task_done", "Task done.");
-      replan = t.reopenedAfterDone ? false : onTaskFinishedForBacklog(d, t, at);
+      replan = t.reopenedAfterDone ? false : onTaskFinishedForTodos(d, t, at);
     }
     return { g: g.title, title: t.title, taskId: t.id, finished: t.state === "done" };
   });

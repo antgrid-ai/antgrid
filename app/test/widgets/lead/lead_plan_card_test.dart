@@ -39,13 +39,13 @@ Future<_Rig> _pump(
   final pending = completer ?? Completer<LeadPlanModel?>();
   final headerJson = header ?? leadPlanHeaderJson('p1', sourceLabel: 'Chat');
   final state = leadStateFixture(
-    backlog: leadBacklogJson(plans: [headerJson]),
+    todos: leadTodosJson(plans: [headerJson]),
     decisions: [
       leadDecisionJson('d1', taskId: null),
     ],
     needsYou: needsYou,
   );
-  final plan = state.backlog.plans.single;
+  final plan = state.todos.plans.single;
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
@@ -91,7 +91,7 @@ void main() {
   testWidgets('OK stays off until the whole plan has loaded', (tester) async {
     final rig = await _pump(tester);
 
-    expect(find.text('Backlog'), findsOneWidget);
+    expect(find.text('To-do'), findsOneWidget);
     expect(find.text('First item'), findsOneWidget);
     expect(find.text('Second item'), findsOneWidget);
     expect(find.textContaining('Goal:'), findsNothing);
@@ -255,7 +255,7 @@ void main() {
     });
   });
 
-  testWidgets('a confirmed plan folds to its heading and opens the backlog', (
+  testWidgets('a confirmed plan folds to its heading and opens the to-do list', (
     tester,
   ) async {
     final rig = await _pump(
@@ -271,16 +271,16 @@ void main() {
       },
     );
 
-    expect(find.text('Backlog from TODO.md · 2 items'), findsOneWidget);
+    expect(find.text('To-do from TODO.md · 2 items'), findsOneWidget);
     expect(
       find.text('You confirmed it at 09:12 · 1 question answered'),
       findsOneWidget,
     );
     expect(find.textContaining('OK, start'), findsNothing);
 
-    await tester.tap(find.text('Open backlog ▸'));
+    await tester.tap(find.text('Open to-do list ▸'));
     await tester.pump();
-    expect(rig.container.read(leadBacklogPanelProvider), 's-lead');
+    expect(rig.container.read(leadTodosPanelProvider), 's-lead');
   });
 
   testWidgets('a replaced plan is one quiet line', (tester) async {
@@ -289,8 +289,8 @@ void main() {
       header: leadPlanHeaderJson('p1', status: 'replaced', sourceLabel: 'Chat'),
     );
 
-    expect(find.text('Backlog · 2 items'), findsOneWidget);
-    expect(find.text('Open backlog ▸'), findsNothing);
+    expect(find.text('To-do · 2 items'), findsOneWidget);
+    expect(find.text('Open to-do list ▸'), findsNothing);
     expect(find.textContaining('OK, start'), findsNothing);
   });
 

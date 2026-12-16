@@ -48,9 +48,9 @@ import {
   USER_TEXT_BUDGET,
   authorizes,
   citesTask,
-  emptyLeadBacklog,
-  type BacklogChangeSet,
-  type BacklogPlan,
+  emptyLeadTodos,
+  type TodosChangeSet,
+  type TodosPlan,
   type HistoryEvent,
   type LeadApproval,
   type LeadDecision,
@@ -98,7 +98,7 @@ export function emptyLeadState(projectId: string): LeadStoreState {
     needsYou: [],
     workers: [],
     decisions: [],
-    backlog: emptyLeadBacklog(),
+    todos: emptyLeadTodos(),
   };
 }
 
@@ -223,8 +223,8 @@ function trimOverlong(raw: unknown): { field: string; dropped: number }[] {
         t.historyDropped = prior + (before - t.history.length);
       }
       trimArray(t, "safeguards", MAX_SAFEGUARDS_PER_TASK, `tasks[${i}].safeguards`);
-      if (t.backlog !== null && typeof t.backlog === "object") {
-        trimArray(t.backlog as Record<string, unknown>, "changes", MAX_CHANGES_PER_ITEM, `tasks[${i}].backlog.changes`);
+      if (t.todos !== null && typeof t.todos === "object") {
+        trimArray(t.todos as Record<string, unknown>, "changes", MAX_CHANGES_PER_ITEM, `tasks[${i}].todos.changes`);
       }
     });
   }
@@ -236,9 +236,9 @@ function trimOverlong(raw: unknown): { field: string; dropped: number }[] {
       trimArray(w, "decisionIdsSeen", MAX_DECISIONS_STORED, `workers[${i}].decisionIdsSeen`);
     });
   }
-  const backlog = root.backlog;
-  if (backlog !== null && typeof backlog === "object") {
-    const b = backlog as Record<string, unknown>;
+  const todos = root.todos;
+  if (todos !== null && typeof todos === "object") {
+    const b = todos as Record<string, unknown>;
     // A waiting plan is the card the owner is looking at, so it outlives older ones.
     if (Array.isArray(b.plans) && b.plans.length > MAX_PLANS_KEPT) {
       const plans = [...b.plans] as { status?: unknown }[];
@@ -246,12 +246,12 @@ function trimOverlong(raw: unknown): { field: string; dropped: number }[] {
         const idx = plans.findIndex((p) => p?.status !== "waiting");
         plans.splice(idx >= 0 ? idx : 0, 1);
       }
-      trimmed.push({ field: "backlog.plans", dropped: b.plans.length - plans.length });
+      trimmed.push({ field: "todos.plans", dropped: b.plans.length - plans.length });
       b.plans = plans;
     }
-    trimArray(b, "leftOut", MAX_LEFT_OUT_KEPT, "backlog.leftOut");
-    trimArray(b, "changeSets", MAX_CHANGE_SETS_KEPT, "backlog.changeSets");
-    trimArray(b, "imports", MAX_IMPORTS_KEPT, "backlog.imports");
+    trimArray(b, "leftOut", MAX_LEFT_OUT_KEPT, "todos.leftOut");
+    trimArray(b, "changeSets", MAX_CHANGE_SETS_KEPT, "todos.changeSets");
+    trimArray(b, "imports", MAX_IMPORTS_KEPT, "todos.imports");
   }
   return trimmed;
 }
@@ -419,19 +419,19 @@ export const ring = {
   },
 
   /** A waiting plan is never the one dropped while an older settled one exists. */
-  plan(state: LeadStoreState, p: BacklogPlan): void {
-    makeRoom(state.backlog.plans, MAX_PLANS_KEPT, (x) => x.status !== "waiting");
-    state.backlog.plans.push(p);
+  plan(state: LeadStoreState, p: TodosPlan): void {
+    makeRoom(state.todos.plans, MAX_PLANS_KEPT, (x) => x.status !== "waiting");
+    state.todos.plans.push(p);
   },
 
-  leftOut(state: LeadStoreState, row: LeadStoreState["backlog"]["leftOut"][number]): void {
-    makeRoom(state.backlog.leftOut, MAX_LEFT_OUT_KEPT);
-    state.backlog.leftOut.push(row);
+  leftOut(state: LeadStoreState, row: LeadStoreState["todos"]["leftOut"][number]): void {
+    makeRoom(state.todos.leftOut, MAX_LEFT_OUT_KEPT);
+    state.todos.leftOut.push(row);
   },
 
-  changeSet(state: LeadStoreState, c: BacklogChangeSet): void {
-    makeRoom(state.backlog.changeSets, MAX_CHANGE_SETS_KEPT);
-    state.backlog.changeSets.push(c);
+  changeSet(state: LeadStoreState, c: TodosChangeSet): void {
+    makeRoom(state.todos.changeSets, MAX_CHANGE_SETS_KEPT);
+    state.todos.changeSets.push(c);
   },
 };
 
@@ -456,7 +456,7 @@ function pruneFinishedTasks(state: LeadStoreState): void {
     const named = ids.filter((id): id is string => id !== undefined);
     return named.length > 0 && named.every((id) => drop.has(id));
   };
-  const b = state.backlog;
+  const b = state.todos;
   const prunedPlans = new Set(
     b.plans.filter((p) => p.status !== "waiting" && onlyPruned(p.taskIds ?? [])).map((p) => p.id),
   );

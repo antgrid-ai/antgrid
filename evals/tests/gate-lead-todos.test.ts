@@ -9,7 +9,7 @@ import {
 } from "../support/lead";
 
 /**
- * The backlog end to end: a plan the Lead reads from a file and the user OKs
+ * The to-do list end to end: a plan the Lead reads from a file and the user OKs
  * once, what each item may run, the user's own placements, changes that wait
  * for an OK, and keep going. Scripted agents stand in for the models; every
  * check the bridge applies to their calls is real.
@@ -31,7 +31,7 @@ const proposeFromFile = (chained = true) => ({
   calls: [
     { tool: "read_file", args: { path: "TODO.md" } },
     {
-      tool: "propose_backlog",
+      tool: "propose_todos",
       args: {
         source: { kind: "file", path: "TODO.md" },
         intro: "Three items from TODO.md",
@@ -53,7 +53,7 @@ const proposeFromFile = (chained = true) => ({
       save: { planId: "planId" },
     },
   ],
-  reply: "Proposed a backlog.",
+  reply: "Proposed a to-do list.",
 });
 
 const startFor = (title: string, work: string) => ({
@@ -73,7 +73,7 @@ afterEach(async () => {
 interface Rig { env: TestEnv; sink: string; projectId: string }
 
 async function boot(lead: unknown[], onPrompt: unknown[] = []): Promise<Rig> {
-  const sink = mkdtempSync(join(tmpdir(), "antgrid-lead-backlog-"));
+  const sink = mkdtempSync(join(tmpdir(), "antgrid-lead-todos-"));
   const scriptPath = join(sink, "script.json");
   writeFileSync(scriptPath, JSON.stringify({ lead, worker: { sinkDir: sink, onPrompt } }));
   const env = await setupTestEnv({
@@ -99,8 +99,8 @@ async function openLead(r: Rig): Promise<void> {
 /** Asks for the plan and returns its id once it waits for the user. */
 async function planWaiting(r: Rig): Promise<string> {
   expect((await leadRequest(r.env.app, r.projectId, { kind: "say", text: `${ASK_PLAN} and tell me the order.` })).ok).toBe(true);
-  const state = await waitLeadState(r.env.app, (s) => s.backlog.plans.some((p: any) => p.status === "waiting"));
-  return state.backlog.plans.find((p: any) => p.status === "waiting").id as string;
+  const state = await waitLeadState(r.env.app, (s) => s.todos.plans.some((p: any) => p.status === "waiting"));
+  return state.todos.plans.find((p: any) => p.status === "waiting").id as string;
 }
 
 async function confirm(r: Rig, planId: string): Promise<void> {
@@ -110,7 +110,7 @@ async function confirm(r: Rig, planId: string): Promise<void> {
 }
 
 const byTitle = (s: any, title: string) => s.tasks.find((t: any) => t.title === title);
-const itemByTitle = (s: any, title: string) => s.backlog.items.find((i: any) => i.title === title);
+const itemByTitle = (s: any, title: string) => s.todos.items.find((i: any) => i.title === title);
 const calls = (r: Rig) => readSink(r.sink, "lead-calls.jsonl") as Array<{ tool: string; args: any; result: any }>;
 
 async function leadTool(r: Rig, name: string, args: unknown) {
@@ -118,7 +118,7 @@ async function leadTool(r: Rig, name: string, args: unknown) {
   return (await postLeadToolAs(r.env.abDir, first.terminalId, first.secret, name, args, first.port)).body;
 }
 
-describe("lead: backlog", () => {
+describe("lead: to-do list", () => {
   test("a plan read from a file starts item 1 on one OK, and each agent's command request is held as a card for its own task", async () => {
     const ask = { ask: { command: "bun run export", offerAlways: false } };
     const r = await boot(
@@ -131,7 +131,7 @@ describe("lead: backlog", () => {
     await openLead(r);
     const planId = await planWaiting(r);
     expect(calls(r).find((c) => c.tool === "read_file")!.result.ok).toBe(true);
-    expect(calls(r).find((c) => c.tool === "propose_backlog")!.result.ok).toBe(true);
+    expect(calls(r).find((c) => c.tool === "propose_todos")!.result.ok).toBe(true);
 
     const plan = await leadRequest(r.env.app, r.projectId, { kind: "get_plan", planId });
     expect(plan.ok).toBe(true);
@@ -167,8 +167,8 @@ describe("lead: backlog", () => {
       {
         on: "The user moved",
         calls: [
-          { tool: "get_state", args: {}, save: { movedId: "backlog.items.0.id" } },
-          { tool: "update_backlog", args: { changes: [{ op: "move", taskId: "${movedId}", toPosition: 2, why: "Looks better after the theme" }] } },
+          { tool: "get_state", args: {}, save: { movedId: "todos.items.0.id" } },
+          { tool: "update_todos", args: { changes: [{ op: "move", taskId: "${movedId}", toPosition: 2, why: "Looks better after the theme" }] } },
         ],
         reply: "Left it where the user put it.",
       },
@@ -176,21 +176,21 @@ describe("lead: backlog", () => {
     await openLead(r);
     const planId = await planWaiting(r);
     await confirm(r, planId);
-    const state = await waitLeadState(r.env.app, (s) => byTitle(s, "Export logs")?.state === "working" && s.backlog.items.length === 2);
+    const state = await waitLeadState(r.env.app, (s) => byTitle(s, "Export logs")?.state === "working" && s.todos.items.length === 2);
     const darkId = itemByTitle(state, "Dark theme").id as string;
     const changelogId = itemByTitle(state, "Changelog").id as string;
 
     // The panel's move: the Lead hears of it, and its own move of that item is refused.
-    expect((await leadRequest(r.env.app, r.projectId, { kind: "backlog_move", taskId: changelogId, toPosition: 1 })).ok).toBe(true);
+    expect((await leadRequest(r.env.app, r.projectId, { kind: "todo_move", taskId: changelogId, toPosition: 1 })).ok).toBe(true);
     const told = await waitSink<string>(r.sink, "lead-prompts.log", (t) => t.includes("The user moved \"Changelog\""), 30_000);
     expect(told).toContain("Leave it there");
-    const attempt = await waitSink<any[]>(r.sink, "lead-calls.jsonl", (l) => l.some((c) => c.tool === "update_backlog"), 30_000);
-    const refused = attempt.find((c) => c.tool === "update_backlog");
+    const attempt = await waitSink<any[]>(r.sink, "lead-calls.jsonl", (l) => l.some((c) => c.tool === "update_todos"), 30_000);
+    const refused = attempt.find((c) => c.tool === "update_todos");
     expect(refused.result.ok).toBe(false);
     expect(refused.result.error.code).toBe("HAND_PLACED");
 
     // A scope change with no words of the user's behind it waits for their OK, and the item cannot start meanwhile.
-    const changed = await leadTool(r, "update_backlog", {
+    const changed = await leadTool(r, "update_todos", {
       changes: [{
         op: "change_scope",
         taskId: darkId,
@@ -234,12 +234,12 @@ describe("lead: backlog", () => {
         reply: "Marked the goal done.",
       },
       {
-        on: "Check the backlog: call update_backlog",
+        on: "Check the to-do list: call update_todos",
         calls: [
           { tool: "get_state", args: {}, save: { finishedId: "tasks.0.id" } },
-          { tool: "update_backlog", args: { finishedTaskId: "${finishedId}" } },
+          { tool: "update_todos", args: { finishedTaskId: "${finishedId}" } },
         ],
-        reply: "The backlog still fits.",
+        reply: "The to-do list still fits.",
       },
     ], [{ on: "work on export", actions: [{ write: { path: "export.txt", content: "logs\n" } }], reply: "Exported: logs exported." }]);
     await openLead(r);
@@ -255,7 +255,7 @@ describe("lead: backlog", () => {
     expect(itemByTitle(state, "Changelog")).toBeDefined();
     const made = calls(r);
     expect(made.some((c) => c.tool === "start_items")).toBe(false);
-    const replan = made.find((c) => c.tool === "update_backlog")!;
+    const replan = made.find((c) => c.tool === "update_todos")!;
     expect(replan.result.ok).toBe(true);
     expect(replan.args.finishedTaskId).toBe(byTitle(state, "Export logs").id);
   }, 180_000);

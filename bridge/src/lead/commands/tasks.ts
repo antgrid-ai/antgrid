@@ -31,7 +31,7 @@ import {
   type UserMessage,
 } from "../contracts";
 import { draftDigest } from "../draft-digest";
-import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingCandidates, keepGoingWaits, openBacklogItems, positionOf } from "../backlog-order";
+import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingCandidates, keepGoingWaits, openTodoItems, positionOf } from "../todo-order";
 import { liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
 import { leadBranchStem, taskSlug } from "../branch-names";
 import { ring } from "../store";
@@ -39,7 +39,7 @@ import { workerModeFor } from "../worker-mode";
 import { LEAD_EVENT, renderGoalAdded, renderGoalReplaced, renderLeadUser, TASK_DONE_REPLAN_TAIL } from "../templates";
 import { buildLeadTaskDetail } from "../wire";
 import type { LeadCtx } from "../service";
-import { renderOkText, keepGoingPicks, onTaskFinishedForBacklog } from "./backlog";
+import { renderOkText, keepGoingPicks, onTaskFinishedForTodos } from "./todos";
 import {
   adoptDecisions,
   followMessageDecisions,
@@ -310,13 +310,13 @@ export function appendChange(
   t: LeadTask,
   at: number,
   actor: "user_panel" | "user_chat" | "lead" | "bridge",
-  kind: NonNullable<LeadTask["backlog"]>["changes"][number]["kind"],
+  kind: NonNullable<LeadTask["todos"]>["changes"][number]["kind"],
   detail: string,
   extra: { userMessageId?: string; reason?: string } = {},
 ): void {
-  if (!t.backlog) return;
-  t.backlog.changes.push({ id: randomUUID(), at, actor, kind, detail: detail.slice(0, 120), ...extra });
-  if (t.backlog.changes.length > 30) t.backlog.changes.splice(0, t.backlog.changes.length - 30);
+  if (!t.todos) return;
+  t.todos.changes.push({ id: randomUUID(), at, actor, kind, detail: detail.slice(0, 120), ...extra });
+  if (t.todos.changes.length > 30) t.todos.changes.splice(0, t.todos.changes.length - 30);
 }
 
 /** One writer of "this task begins": slot assignment, the owner's Start and keep going all end here. */
@@ -327,8 +327,8 @@ function beginTask(
   by: { kind: "user" | "keep_going" | "message"; userMessageId?: string },
 ): void {
   t.state = "queued";
-  if (t.backlog) {
-    t.backlog.startedBy = { kind: by.kind, ...(by.userMessageId ? { userMessageId: by.userMessageId } : {}), at };
+  if (t.todos) {
+    t.todos.startedBy = { kind: by.kind, ...(by.userMessageId ? { userMessageId: by.userMessageId } : {}), at };
     appendChange(t, at, by.kind === "keep_going" ? "bridge" : "user_chat", "started", by.kind === "keep_going" ? "Started by keep going" : "Started", by.userMessageId ? { userMessageId: by.userMessageId } : {});
   }
 }
@@ -341,8 +341,8 @@ function pickId(p: unknown): string | undefined {
 }
 
 function keepGoingStillAllows(ctx: LeadCtx, d: LeadStoreState, t: LeadTask, at: number): boolean {
-  if (!d.backlog.keepGoing || d.lead?.status !== "running" || !ctx.leadAvailable()) return false;
-  const pending = d.backlog.replanPending;
+  if (!d.todos.keepGoing || d.lead?.status !== "running" || !ctx.leadAvailable()) return false;
+  const pending = d.todos.replanPending;
   if (pending && pending.since + REPLAN_WAIT_MS > at) return false;
   return keepGoingCandidates(d).some((x) => x.id === t.id);
 }
@@ -438,8 +438,8 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
     }
     return { started, promoted, orphaned };
   });
-  for (const t of out.promoted) ctx.event("backlog_started", { t: t.title }, [t.id]);
-  for (const t of out.orphaned) ctx.event("backlog_dep_gone", { t: t.title, dep: t.dep }, [t.id]);
+  for (const t of out.promoted) ctx.event("todo_started", { t: t.title }, [t.id]);
+  for (const t of out.orphaned) ctx.event("todo_dep_gone", { t: t.title, dep: t.dep }, [t.id]);
   for (const t of out.started) {
     ctx.event(
       "task_started",
@@ -559,8 +559,8 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
           "The task has started. Use add_goal for new goals.",
         );
       }
-      if (old.backlog?.confirmed !== undefined) {
-        throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this backlog item. Change it through update_backlog.");
+      if (old.todos?.confirmed !== undefined) {
+        throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this to-do item. Change it through update_todos.");
       }
       draftOrder = old.order;
       draftId = old.id;
@@ -680,7 +680,7 @@ export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskIn
         ...(g.assumed !== undefined ? { assumed: g.assumed } : {}),
       })),
       afterTaskIds,
-      backlog: { source: "user", handPlaced: false, changes: [] },
+      todos: { source: "user", handPlaced: false, changes: [] },
       ...(base ? { base } : {}),
       ...(nb ? { newBranch: { name: nb.name, at } } : {}),
       stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
@@ -966,7 +966,7 @@ export async function moveTask(ctx: LeadCtx, actor: Actor, taskId: string, befor
   const r = await ctx.mutate((d) => {
     const task = findTask(d, taskId);
     unfinished(task);
-    if (actor === "lead" && task.backlog?.handPlaced) {
+    if (actor === "lead" && task.todos?.handPlaced) {
       throw new LeadRefusal("HAND_PLACED", "The user placed this item by hand. Suggest a move instead.");
     }
     const rest = d.tasks.filter((t) => t.id !== taskId).sort((a, b) => a.order - b.order);
@@ -979,15 +979,15 @@ export async function moveTask(ctx: LeadCtx, actor: Actor, taskId: string, befor
     rest.forEach((t, i) => { t.order = i; });
     const at = ctx.now();
     hist(task, at, "task_moved", "The task moved in the queue.");
-    const draftMove = actor === "user" && task.state === "draft" && task.backlog !== undefined;
+    const draftMove = actor === "user" && task.state === "draft" && task.todos !== undefined;
     if (draftMove) {
-      task.backlog!.handPlaced = true;
+      task.todos!.handPlaced = true;
       appendChange(task, at, "user_panel", "moved", "Moved by the user");
     }
     return { id: task.id, title: task.title, n: rest.findIndex((t) => t.id === taskId) + 1, draftMove };
   });
   if (actor === "user") {
-    if (r.draftMove) ctx.event("backlog_user_moved", { t: r.title, n: r.n }, [r.id]);
+    if (r.draftMove) ctx.event("todo_user_moved", { t: r.title, n: r.n }, [r.id]);
     else ctx.event("user_changed_task", { t: r.title, verb: "moved" }, [r.id]);
   }
   await assignSlots(ctx);
@@ -1047,8 +1047,8 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     const { task, goal } = findGoal(d, goalId);
     if (taskId !== undefined && task.id !== taskId) throw new LeadRefusal("UNKNOWN_GOAL", `There is no goal ${goalId} on this task.`);
     unfinished(task);
-    if (actor === "lead" && task.state === "draft" && task.backlog?.confirmed !== undefined) {
-      throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this backlog item. Change it through update_backlog.");
+    if (actor === "lead" && task.state === "draft" && task.todos?.confirmed !== undefined) {
+      throw new LeadRefusal("ITEM_CONFIRMED", "The user confirmed this to-do item. Change it through update_todos.");
     }
     if (goal.state === "done") throw new LeadRefusal("GOAL_FINISHED", "A goal that is done cannot be dropped.");
     const at = ctx.now();
@@ -1058,7 +1058,7 @@ export async function dropGoal(ctx: LeadCtx, actor: Actor, goalId: string, taskI
     // Dropping the last open goal leaves nothing to wait for, so the task is done.
     let finished: { replan: boolean } | undefined;
     if (task.state === "working" && finishIfAllDone(task, at, "Remaining goals were dropped.")) {
-      finished = { replan: task.reopenedAfterDone ? false : onTaskFinishedForBacklog(d, task, at) };
+      finished = { replan: task.reopenedAfterDone ? false : onTaskFinishedForTodos(d, task, at) };
     }
     return { id: task.id, title: task.title, goal: goal.title, finished };
   });
@@ -1201,7 +1201,7 @@ function pullRequestUrl(citation: string): string {
   throw new LeadRefusal("PR_LINK_MISSING", PR_LINK_TEXT);
 }
 
-/** Marks the task done when every live goal is. The caller settles the backlog. */
+/** Marks the task done when every live goal is. The caller settles the to-do list. */
 function finishIfAllDone(task: LeadTask, at: number, summary: string): boolean {
   const live = task.goals.filter((g) => g.state !== "dropped");
   if (live.length === 0 || !live.every((g) => g.state === "done")) return false;
@@ -1266,8 +1266,8 @@ export async function markGoalDone(
     const opened = prUrl !== undefined ? (found.task.newBranch?.name ?? d.workers.find((w) => w.taskId === found.task.id && !w.gone)?.branch ?? "") : undefined;
     if (finishIfAllDone(found.task, at, input.summary)) {
       ctx.idleTold.delete(found.task.id);
-      // A task reopened for its ending already had its backlog re-planned once.
-      const replan = found.task.reopenedAfterDone ? false : onTaskFinishedForBacklog(d, found.task, at);
+      // A task reopened for its ending already had its to-do list re-planned once.
+      const replan = found.task.reopenedAfterDone ? false : onTaskFinishedForTodos(d, found.task, at);
       return { finished: found.task.title, id: found.task.id, replan, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
     }
     return { id: found.task.id, opened, prUrl, proofLine: found.goal.proofLine ?? "" };
@@ -1370,8 +1370,8 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
         .map((n) => ({ needsYouId: n.id, workerId: n.workerId, since: n.since, waitsOn: n.waitsOn ?? "user" })),
     });
   }
-  const items = openBacklogItems(state).map((t) => {
-    const b = t.backlog!;
+  const items = openTodoItems(state).map((t) => {
+    const b = t.todos!;
     const dep = firstUnfinishedDep(state, t);
     const itemState = b.suggested !== undefined && b.confirmed === undefined ? "suggested" : b.needsOk !== undefined ? "needs_ok" : "up_next";
     return {
@@ -1388,7 +1388,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       goals: t.goals.filter((g) => g.state !== "dropped").map((g) => ({ title: g.title })),
     };
   });
-  const bl = state.backlog;
+  const bl = state.todos;
   const lead = state.lead;
   return {
     nowMs: ctx.now(),
@@ -1408,7 +1408,7 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       .filter((m) => (m.via === "chat" || m.via === "add_to_task") && (m.triage === undefined || m.triage.notThisAt !== undefined))
       .slice(-30)
       .map((m) => ({ id: m.id, at: m.at, taskId: m.taskId, text: m.text })),
-    backlog: {
+    todos: {
       keepGoing: bl.keepGoing,
       keepGoingWaits: keepGoingWaits(state, ctx.leadAvailable()),
       ...(bl.replanPending ? { replanPendingFor: bl.replanPending.taskId } : {}),
@@ -1416,8 +1416,8 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       imports: bl.imports.map((i) => ({ path: i.path, at: i.at })),
       suggestionsWaiting: items.filter((i) => i.state === "suggested").length,
       recentlyDismissed: state.tasks
-        .filter((t) => t.backlog?.dropped !== undefined)
-        .sort((a, b) => b.backlog!.dropped!.at - a.backlog!.dropped!.at)
+        .filter((t) => t.todos?.dropped !== undefined)
+        .sort((a, b) => b.todos!.dropped!.at - a.todos!.dropped!.at)
         .slice(0, 10)
         .map((t) => t.title),
       items,
@@ -1520,11 +1520,11 @@ export async function rebindMessage(
       const t = d.tasks.find((x) => x.id === id);
       if (!t || t.id === to?.id || t.state !== "draft") continue;
       if (d.userMessages.some((x) => citesTask(x, t.id) && x.via !== "plan_ok")) continue;
-      if (t.backlog) {
+      if (t.todos) {
         t.state = "cancelled";
         t.finishedAt = at;
         t.closedAt = at;
-        t.backlog.dropped = { at, by: "bridge", reason: "Its message moved to another task" };
+        t.todos.dropped = { at, by: "bridge", reason: "Its message moved to another task" };
       } else {
         d.tasks = d.tasks.filter((x) => x.id !== t.id);
       }
@@ -1553,10 +1553,10 @@ export async function startTask(ctx: LeadCtx, actor: Actor, input: { taskId: str
 }
 
 function notWaitingOnOk(t: LeadTask, by: StartedBy): void {
-  if (t.backlog?.needsOk !== undefined) {
+  if (t.todos?.needsOk !== undefined) {
     throw new LeadRefusal("NEEDS_OK", "The user has to OK this item's change before it starts.");
   }
-  if (by.kind !== "user" && t.backlog?.confirmed === undefined) {
+  if (by.kind !== "user" && t.todos?.confirmed === undefined) {
     throw new LeadRefusal("NOT_CONFIRMED", "The user has not confirmed this item.");
   }
 }
@@ -1589,12 +1589,12 @@ export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by
     if ((t.base?.branch ?? null) !== (draft.base?.branch ?? null)) throw new LeadRefusal("TASK_BUSY", "The task changed while it was starting. Try again.");
     const at = ctx.now();
     let startedBy: StartedBy = by;
-    if (by.kind === "user" && t.backlog && t.backlog.confirmed === undefined) {
+    if (by.kind === "user" && t.todos && t.todos.confirmed === undefined) {
       // The tap OKs the card's text, so that OK is what authorizes the goals.
       const okId = recordPlanOk(d, at, renderOkText(t), t.id);
       for (const g of t.goals) g.sourceMessageId = okId;
-      t.backlog.confirmed = { at, by: "card", okMessageId: okId };
-      delete t.backlog.suggested;
+      t.todos.confirmed = { at, by: "card", okMessageId: okId };
+      delete t.todos.suggested;
       startedBy = { kind: "user", userMessageId: okId };
     }
     beginTask(d, t, at, startedBy);
@@ -1620,16 +1620,16 @@ export async function discardDraft(ctx: LeadCtx, actor: Actor, input: { taskId: 
     t.state = "cancelled";
     t.finishedAt = at;
     t.closedAt = at;
-    if (t.backlog) {
-      t.backlog.dropped = { at, by: "user", ...(t.backlog.pending?.drop ? { leadSuggested: t.backlog.pending.drop.why } : {}) };
+    if (t.todos) {
+      t.todos.dropped = { at, by: "user", ...(t.todos.pending?.drop ? { leadSuggested: t.todos.pending.drop.why } : {}) };
     }
     releaseTaskDecisions(d, t.id);
     resolveLeadQuestionsFor(d, at, t.id);
     resolveNeedsYou(d, at, (n) => n.taskId === t.id);
     ctx.idleTold.delete(t.id);
-    return { id: t.id, title: t.title, backlog: t.backlog !== undefined };
+    return { id: t.id, title: t.title, todos: t.todos !== undefined };
   });
-  ctx.event("backlog_user_dropped", { t: out.title }, [out.id]);
+  ctx.event("todo_user_dropped", { t: out.title }, [out.id]);
   await assignSlots(ctx);
   return {};
 }

@@ -78,7 +78,7 @@ void main() {
     expect(leadErrorText('UNKNOWN_QUESTION'), kLeadGone);
     expect(leadErrorText('PLAN_NOT_WAITING'), 'That plan changed. Look at the newest one.');
     expect(leadErrorText('PLAN_QUESTION_OPEN'), 'Answer the question first.');
-    expect(leadErrorText('BACKLOG_FULL'), 'The backlog is full. Drop some items first.');
+    expect(leadErrorText('TODOS_FULL'), 'The to-do list is full. Drop some to-dos first.');
     expect(leadErrorText('NEEDS_OK'), 'Review the change first.');
     expect(
       leadErrorText('DRAFT_CHANGED'),
@@ -120,23 +120,23 @@ void main() {
     expect(kLeadLandsOnLabel, 'Lands on');
   });
 
-  test('backlog sub line varies with file and form factor', () {
+  test('to-do sub line varies with file and form factor', () {
     expect(
-      leadBacklogSub(file: 'plan.md', time: 'today', running: 1, upNext: 2),
+      leadTodosSub(file: 'plan.md', time: 'today', running: 1, upNext: 2),
       'From plan.md, imported today · 1 running · 2 up next',
     );
     expect(
-      leadBacklogSub(file: 'plan.md', time: 'today', running: 1, upNext: 2, phone: true),
+      leadTodosSub(file: 'plan.md', time: 'today', running: 1, upNext: 2, phone: true),
       'From plan.md · 1 running · 2 up next',
     );
-    expect(leadBacklogSub(running: 0, upNext: 5), '0 running · 5 up next');
+    expect(leadTodosSub(running: 0, upNext: 5), '0 running · 5 up next');
     expect(leadUpNextHeading(2), 'Up next · 2 · drag to reorder');
     expect(leadUpNextHeading(2, phone: true), 'Up next · 2 · hold ⋮⋮ to reorder');
   });
 
   test('plan, dropped and next-up lines handle their optional parts', () {
-    expect(leadPlanHeading(null), 'Backlog');
-    expect(leadPlanHeading('plan.md'), 'Backlog from plan.md');
+    expect(leadPlanHeading(null), 'To-do');
+    expect(leadPlanHeading('plan.md'), 'To-do from plan.md');
     expect(leadPlanQuestions(1, 'A'), 'One question · A');
     expect(leadPlanQuestions(3, 'A'), '3 questions');
     expect(leadDroppedRow('T', '10:00'), 'T · dropped by you, 10:00');

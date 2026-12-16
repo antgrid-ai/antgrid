@@ -14,7 +14,7 @@ import {
   MAX_USER_MESSAGES,
   USER_TEXT_BUDGET,
   USER_TEXT_MAX,
-  type BacklogPlan,
+  type TodosPlan,
   type LeadApproval,
   type LeadDecision,
   type LeadNeedsYou,
@@ -472,7 +472,7 @@ function decision(over: Partial<LeadDecision> = {}): LeadDecision {
   };
 }
 
-function plan(status: BacklogPlan["status"]): BacklogPlan {
+function plan(status: TodosPlan["status"]): TodosPlan {
   return {
     id: uid(), at: 1, status, source: { kind: "chat", userMessageIds: ["m1"] }, intro: "", items: [{
       title: "T", short: "T", orderNote: "", after: [],
@@ -535,9 +535,9 @@ test("pruning finished tasks drops their decisions and the plans and change sets
     ring.decision(s, decision({ id: "dkeep", taskId: "keep" }));
     ring.decision(s, decision({ id: "dproject", scope: "project", taskId: null }));
     const settled = { ...plan("confirmed"), id: "p-old", taskIds: ["c0"] };
-    s.backlog.plans.push(settled, { ...plan("confirmed"), id: "p-live", taskIds: ["c1", "keep"] }, { ...plan("waiting"), id: "p-wait", taskIds: ["c0"] });
-    s.backlog.leftOut.push({ id: "lo1", text: "x", why: "y", planId: "p-old", at: 1 }, { id: "lo2", text: "x", why: "y", planId: "p-live", at: 1 });
-    s.backlog.changeSets.push({ id: "cs1", at: 1, finishedTaskId: "c0", changeIds: [], nextUp: "none" });
+    s.todos.plans.push(settled, { ...plan("confirmed"), id: "p-live", taskIds: ["c1", "keep"] }, { ...plan("waiting"), id: "p-wait", taskIds: ["c0"] });
+    s.todos.leftOut.push({ id: "lo1", text: "x", why: "y", planId: "p-old", at: 1 }, { id: "lo2", text: "x", why: "y", planId: "p-live", at: 1 });
+    s.todos.changeSets.push({ id: "cs1", at: 1, finishedTaskId: "c0", changeIds: [], nextUp: "none" });
   });
   expect(store.state().decisions.length).toBe(4);
   store.mutate((s) => {
@@ -546,9 +546,9 @@ test("pruning finished tasks drops their decisions and the plans and change sets
   const s = store.state();
   expect(s.tasks.some((t) => t.id === "c0")).toBe(false);
   expect(s.decisions.map((d) => d.id).sort()).toEqual(["dc1", "dkeep", "dproject"]);
-  expect(s.backlog.plans.map((p) => p.id).sort()).toEqual(["p-live", "p-wait"]);
-  expect(s.backlog.leftOut.map((l) => l.id)).toEqual(["lo2"]);
-  expect(s.backlog.changeSets).toEqual([]);
+  expect(s.todos.plans.map((p) => p.id).sort()).toEqual(["p-live", "p-wait"]);
+  expect(s.todos.leftOut.map((l) => l.id)).toEqual(["lo2"]);
+  expect(s.todos.changeSets).toEqual([]);
   store.dispose();
 });
 
@@ -600,24 +600,24 @@ test("a worker's over-long decision id lists on disk are trimmed on load, not re
 
 test("an over-long plans array on disk keeps the waiting plan", () => {
   const state = emptyLeadState(PID);
-  state.backlog.plans.push({ ...plan("waiting"), id: "waiting" });
-  for (let i = 0; i < 11; i++) state.backlog.plans.push({ ...plan("confirmed"), id: `p${i}` });
+  state.todos.plans.push({ ...plan("waiting"), id: "waiting" });
+  for (let i = 0; i < 11; i++) state.todos.plans.push({ ...plan("confirmed"), id: `p${i}` });
   seed(JSON.stringify(state));
   const load = loadLeadStore(dir, PID);
   expect(load.kind).toBe("ok");
   if (load.kind !== "ok") return;
-  expect(load.state.backlog.plans.length).toBe(10);
-  expect(load.state.backlog.plans.some((p) => p.id === "waiting")).toBe(true);
+  expect(load.state.todos.plans.length).toBe(10);
+  expect(load.state.todos.plans.some((p) => p.id === "waiting")).toBe(true);
 });
 
 test("ring.plan never drops a waiting plan while a settled one exists", () => {
   const s = emptyLeadState(PID);
-  s.backlog.plans.push({ ...plan("waiting"), id: "w" });
-  for (let i = 0; i < 9; i++) s.backlog.plans.push({ ...plan("replaced"), id: `r${i}` });
+  s.todos.plans.push({ ...plan("waiting"), id: "w" });
+  for (let i = 0; i < 9; i++) s.todos.plans.push({ ...plan("replaced"), id: `r${i}` });
   ring.plan(s, { ...plan("waiting"), id: "w2" });
-  expect(s.backlog.plans.length).toBe(10);
-  expect(s.backlog.plans.map((p) => p.id)).toContain("w");
-  expect(s.backlog.plans.map((p) => p.id)).not.toContain("r0");
+  expect(s.todos.plans.length).toBe(10);
+  expect(s.todos.plans.map((p) => p.id)).toContain("w");
+  expect(s.todos.plans.map((p) => p.id)).not.toContain("r0");
 });
 
 test("a message whose primary task is closed but whose extra task is open is neither evicted nor trimmed", () => {

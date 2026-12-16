@@ -4,7 +4,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_open_task.dart' show openLeadBacklog;
+import '../../lead/lead_open_task.dart' show openLeadTodos;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -16,7 +16,7 @@ import 'lead_question_choices.dart';
 /// The wire's label for a plan made from chat messages rather than a file.
 const String _chatSourceLabel = 'Chat';
 
-/// A backlog the lead proposes, in full, with the one OK that confirms it.
+/// A to-do list the lead proposes, in full, with the one OK that confirms it.
 ///
 /// The header in the state frame carries only titles; the goals the OK
 /// covers are read with `get_plan`, so the button stays off until the
@@ -131,9 +131,9 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
             if (sessionId != null) ...[
               const SizedBox(height: CarbonSpacing.spacing02),
               CarbonLink(
-                label: kLeadOpenBacklog,
+                label: kLeadOpenTodos,
                 button: true,
-                onPressed: () => openLeadBacklog(context, ref, sessionId),
+                onPressed: () => openLeadTodos(context, ref, sessionId),
               ),
             ],
           ],

@@ -407,7 +407,7 @@ test("worker preamble, lead trailer and goal replacement keep their text", () =>
   expect(renderGoalReplaced("old\nway", "new way")).toBe(
     'The user changed a goal. It was: "old way". It is now: "new way". Work to the new goal; drop work that only served the old one.',
   );
-  expect(TASK_DONE_REPLAN_TAIL).toBe(" Check the backlog: call update_backlog with finishedTaskId set to this task.");
+  expect(TASK_DONE_REPLAN_TAIL).toBe(" Check the to-do list: call update_todos with finishedTaskId set to this task.");
 });
 
 test("the report renderers start with the report prefix", () => {
@@ -453,8 +453,8 @@ test("the changed and new events match their text", () => {
   expect(LEAD_EVENT.wake_due({ t: "T", note: "look\nat it" })).toBe(
     'Your wake for task "T" is due. Your note: "look at it". Call get_state, then take the next step or set another wake.',
   );
-  expect(LEAD_EVENT.backlog_user_moved({ t: "T", n: 2 })).toBe(
-    'The user moved "T" to #2 in the backlog. Leave it there; if you think it should move, suggest it.',
+  expect(LEAD_EVENT.todo_user_moved({ t: "T", n: 2 })).toBe(
+    'The user moved "T" to #2 in the to-do list. Leave it there; if you think it should move, suggest it.',
   );
   expect(LEAD_EVENT.lead_woken({ reason: "a usage limit" })).toBe("The user woke you after a usage limit. Call get_state, then continue.");
   expect("user_prompted_worker" in LEAD_EVENT).toBe(false);

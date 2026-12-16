@@ -171,8 +171,8 @@ export class LeadPushPlanner {
 
   private taskTitle(w: LeadStateWire, taskId: string | null): string {
     if (taskId === null) return `The ${this.deps.projectLabel()} lead`;
-    // A question about a backlog item names it: items ride the backlog, not the task list.
-    return w.tasks.find((t) => t.id === taskId)?.title ?? w.backlog.items.find((i) => i.id === taskId)?.title ?? "A task";
+    // A question about a to-do item names it: items ride the to-do list, not the task list.
+    return w.tasks.find((t) => t.id === taskId)?.title ?? w.todos.items.find((i) => i.id === taskId)?.title ?? "A task";
   }
 
   private emitDone(w: LeadStateWire, t: WireTask): void {

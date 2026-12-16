@@ -72,10 +72,10 @@ abstract final class LeadActionKind {
   static const makeTaskFrom = 'make_task_from';
   static const confirmPlan = 'confirm_plan';
   static const getPlan = 'get_plan';
-  static const backlogMove = 'backlog_move';
-  static const backlogDrop = 'backlog_drop';
-  static const backlogOk = 'backlog_ok';
-  static const backlogKeep = 'backlog_keep';
+  static const todoMove = 'todo_move';
+  static const todoDrop = 'todo_drop';
+  static const todoOk = 'todo_ok';
+  static const todoKeep = 'todo_keep';
   static const suggestionAdd = 'suggestion_add';
   static const suggestionDismiss = 'suggestion_dismiss';
   static const setKeepGoing = 'set_keep_going';
@@ -121,10 +121,10 @@ abstract final class LeadActionKind {
     makeTaskFrom,
     confirmPlan,
     getPlan,
-    backlogMove,
-    backlogDrop,
-    backlogOk,
-    backlogKeep,
+    todoMove,
+    todoDrop,
+    todoOk,
+    todoKeep,
     suggestionAdd,
     suggestionDismiss,
     setKeepGoing,

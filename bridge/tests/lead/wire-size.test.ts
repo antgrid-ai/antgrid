@@ -189,15 +189,15 @@ test("a hundred messages with full triage fit the frame beside twenty full tasks
   expect(w.userMessages[99]!.triage).toBeDefined();
 });
 
-test("a full backlog with closed items, a waiting plan and twenty change sets fits beside twenty full tasks", () => {
+test("a full to-do list with closed items, a waiting plan and twenty change sets fits beside twenty full tasks", () => {
   const tasks = fullTasks();
   const items = Array.from({ length: 100 }, (_, i) => task({
     id: uuid("44444444", i), state: "draft", order: 100 + i, title: "I".repeat(TITLE_MAX), short: "S".repeat(SHORT_TITLE_MAX),
-    backlog: { source: "agent", handPlaced: false, why: "W".repeat(200), changes: [], suggested: { at: 1 } },
+    todos: { source: "agent", handPlaced: false, why: "W".repeat(200), changes: [], suggested: { at: 1 } },
   }));
   const dropped = Array.from({ length: 100 }, (_, i) => task({
     id: uuid("55555555", i), state: "cancelled", finishedAt: 2, closedAt: 2, title: "D".repeat(TITLE_MAX),
-    backlog: { source: "user", handPlaced: false, changes: [], dropped: { at: i + 1, by: "user", reason: "R".repeat(120), leadSuggested: "L".repeat(120) } },
+    todos: { source: "user", handPlaced: false, changes: [], dropped: { at: i + 1, by: "user", reason: "R".repeat(120), leadSuggested: "L".repeat(120) } },
   }));
   const plan = {
     id: "pl", at: 1, status: "waiting", source: { kind: "file", path: "p".repeat(260) }, intro: "i", questionIds: [], leftOut: [],
@@ -208,13 +208,13 @@ test("a full backlog with closed items, a waiting plan and twenty change sets fi
   };
   const w = build(store({
     tasks: [...tasks, ...items, ...dropped],
-    backlog: { keepGoing: true, imports: [], plans: [plan], leftOut: [], changeSets: [] },
+    todos: { keepGoing: true, imports: [], plans: [plan], leftOut: [], changeSets: [] },
   }));
   expect(bytes(w)).toBeLessThanOrEqual(MAX);
   expect(w.tasks).toHaveLength(20);
-  expect(w.backlog.items).toHaveLength(100);
-  expect(w.backlog.plans[0]!.itemTitles).toHaveLength(30);
-  expect(w.backlog.droppedCount).toBe(100);
+  expect(w.todos.items).toHaveLength(100);
+  expect(w.todos.plans[0]!.itemTitles).toHaveLength(30);
+  expect(w.todos.droppedCount).toBe(100);
 });
 
 test("worst-case decisions fit beside twenty full tasks", () => {
@@ -261,10 +261,10 @@ test("ended decisions go before live quotes are clipped, and both before any goa
   expect((all.tasks.find((x) => x.id === t.id) as any).goals).toHaveLength(1);
 });
 
-test("backlog history goes before any task data: dropped rows, left-out rows, then older change sets", () => {
+test("to-do history goes before any task data: dropped rows, left-out rows, then older change sets", () => {
   const owner = task({
     id: "00000000-0000-4000-8000-000000000001", state: "draft", order: 1, title: "O".repeat(TITLE_MAX),
-    backlog: {
+    todos: {
       source: "user", handPlaced: false, confirmed: { at: 1, by: "card", okMessageId: "ok" },
       changes: Array.from({ length: 30 }, (_, i) => ({ id: `c${i}`, at: i + 1, actor: "lead", kind: "moved", detail: "d", reason: "R".repeat(200) })),
     },
@@ -272,11 +272,11 @@ test("backlog history goes before any task data: dropped rows, left-out rows, th
   const started = task({ id: "00000000-0000-4000-8000-000000000002", order: 0, goals: [goal({ id: "22222222-2222-4222-8222-000000000001" })] });
   const items = Array.from({ length: 99 }, (_, i) => task({
     id: uuid("44444444", i), state: "draft", order: 10 + i, title: "I".repeat(TITLE_MAX),
-    backlog: { source: "user", handPlaced: false, confirmed: { at: 1, by: "card", okMessageId: "ok" }, why: "W".repeat(200), changes: [] },
+    todos: { source: "user", handPlaced: false, confirmed: { at: 1, by: "card", okMessageId: "ok" }, why: "W".repeat(200), changes: [] },
   }));
   const dropped = Array.from({ length: 20 }, (_, i) => task({
     id: uuid("55555555", i), state: "cancelled", finishedAt: 2, closedAt: 2, title: "D".repeat(TITLE_MAX),
-    backlog: { source: "user", handPlaced: false, changes: [], dropped: { at: i + 1, by: "user", reason: "R".repeat(120) } },
+    todos: { source: "user", handPlaced: false, changes: [], dropped: { at: i + 1, by: "user", reason: "R".repeat(120) } },
   }));
   const changeSets = Array.from({ length: 20 }, (_, i) => ({
     id: `cs${i}`, at: i + 1, nextUp: "none", changeIds: Array.from({ length: 20 }, (_, c) => `c${c}`),
@@ -284,14 +284,14 @@ test("backlog history goes before any task data: dropped rows, left-out rows, th
   const leftOut = Array.from({ length: 20 }, (_, i) => ({ id: `lo${i}`, text: "T".repeat(120), why: "W".repeat(80), planId: "pl", at: i + 1 }));
   const w = build(store({
     tasks: [owner, started, ...items, ...dropped],
-    backlog: { keepGoing: false, imports: [], plans: [], leftOut, changeSets },
+    todos: { keepGoing: false, imports: [], plans: [], leftOut, changeSets },
   }));
   expect(bytes(w)).toBeLessThanOrEqual(MAX);
-  expect(w.backlog.dropped).toHaveLength(0);
-  expect(w.backlog.leftOut).toHaveLength(0);
-  expect(w.backlog.changeSets.length).toBeLessThan(5);
-  expect(w.backlog.droppedCount).toBe(20);
-  expect(w.backlog.items).toHaveLength(100);
+  expect(w.todos.dropped).toHaveLength(0);
+  expect(w.todos.leftOut).toHaveLength(0);
+  expect(w.todos.changeSets.length).toBeLessThan(5);
+  expect(w.todos.droppedCount).toBe(20);
+  expect(w.todos.items).toHaveLength(100);
   expect((w.tasks[0] as any).goals).toHaveLength(1);
 });
 

@@ -123,10 +123,10 @@ final focusedLeadStateProvider = Provider<LeadStateModel?>((ref) {
   return ref.watch(leadStateProvider(entryId)).value;
 });
 
-/// A backlog item's full task. Items are not in the frame's task list, so the
+/// A to-do's full task. Items are not in the frame's task list, so the
 /// task providers cannot see them; the digest in the key refetches when the
 /// item changes under an open review.
-final leadBacklogItemDetailProvider = FutureProvider.autoDispose
+final leadTodoItemDetailProvider = FutureProvider.autoDispose
     .family<
       LeadTaskDetailModel?,
       ({String entryId, String taskId, String? digest})
@@ -145,13 +145,13 @@ final focusedLeadTaskDetailProvider = Provider.autoDispose
       }
       final itemDigest = ref.watch(
         focusedLeadStateProvider.select((s) {
-          final item = s?.backlog.items.firstWhereOrNull((i) => i.id == taskId);
+          final item = s?.todos.items.firstWhereOrNull((i) => i.id == taskId);
           return item == null ? null : (digest: item.digest);
         }),
       );
       if (itemDigest != null) {
         return ref.watch(
-          leadBacklogItemDetailProvider((
+          leadTodoItemDetailProvider((
             entryId: entryId,
             taskId: taskId,
             digest: itemDigest.digest,
@@ -462,23 +462,23 @@ class LeadActions {
     'planId': planId,
   }, toastOnFailure: false);
 
-  Future<LeadOutcome> backlogMove(String taskId, int toPosition) => send({
-    'kind': LeadActionKind.backlogMove,
+  Future<LeadOutcome> todoMove(String taskId, int toPosition) => send({
+    'kind': LeadActionKind.todoMove,
     'taskId': taskId,
     'toPosition': toPosition,
   });
 
-  Future<LeadOutcome> backlogDrop(String taskId) =>
-      send({'kind': LeadActionKind.backlogDrop, 'taskId': taskId});
+  Future<LeadOutcome> todoDrop(String taskId) =>
+      send({'kind': LeadActionKind.todoDrop, 'taskId': taskId});
 
-  Future<LeadOutcome> backlogOk(String taskId, {String? digest}) => send({
-    'kind': LeadActionKind.backlogOk,
+  Future<LeadOutcome> todoOk(String taskId, {String? digest}) => send({
+    'kind': LeadActionKind.todoOk,
     'taskId': taskId,
     'digest': ?digest,
   });
 
-  Future<LeadOutcome> backlogKeep(String taskId) =>
-      send({'kind': LeadActionKind.backlogKeep, 'taskId': taskId});
+  Future<LeadOutcome> todoKeep(String taskId) =>
+      send({'kind': LeadActionKind.todoKeep, 'taskId': taskId});
 
   Future<LeadOutcome> suggestionAdd(String taskId) =>
       send({'kind': LeadActionKind.suggestionAdd, 'taskId': taskId});
@@ -578,7 +578,7 @@ final NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>
 leadPanelTaskProvider =
     NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>(
       () => _ExclusivePanel<LeadPanelTarget>(
-        (ref) => ref.read(leadBacklogPanelProvider.notifier),
+        (ref) => ref.read(leadTodosPanelProvider.notifier),
       ),
     );
 
@@ -595,10 +595,10 @@ class _ExclusivePanel<T> extends ValueController<T?> {
   }
 }
 
-/// The Lead chat whose backlog panel is open on the desktop. Showing it and a
+/// The Lead chat whose to-do panel is open on the desktop. Showing it and a
 /// task panel are exclusive.
 final NotifierProvider<ValueController<String?>, String?>
-leadBacklogPanelProvider =
+leadTodosPanelProvider =
     NotifierProvider<ValueController<String?>, String?>(
       () => _ExclusivePanel<String>(
         (ref) => ref.read(leadPanelTaskProvider.notifier),

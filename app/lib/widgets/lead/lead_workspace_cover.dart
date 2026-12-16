@@ -3,10 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_ui_api.dart';
-import 'lead_backlog_panel.dart';
+import 'lead_todos_panel.dart';
 import 'lead_task_panel.dart';
 
-/// Puts the lead's task or backlog panel over the workspace tabs while one is
+/// Puts the lead's task or to-do panel over the workspace tabs while one is
 /// open.
 ///
 /// The tabs stay in the tree, offstage and with tickers off, so a terminal or
@@ -45,11 +45,11 @@ class LeadWorkspaceCover extends ConsumerWidget {
                 onAnswer: (id) =>
                     ref.read(leadRevealApprovalProvider.notifier).set(id),
               ),
-              LeadSlotBacklog(:final sessionId) => LeadBacklogPanel(
+              LeadSlotTodos(:final sessionId) => LeadTodosPanel(
                 sessionId: sessionId,
                 sheet: false,
                 onClose: () =>
-                    ref.read(leadBacklogPanelProvider.notifier).set(null),
+                    ref.read(leadTodosPanelProvider.notifier).set(null),
               ),
             },
           ),

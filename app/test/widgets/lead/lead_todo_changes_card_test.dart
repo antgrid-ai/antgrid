@@ -1,10 +1,10 @@
-// The backlog changes card: tags and reasons are read off the tree, buttons by
+// The to-do list changes card: tags and reasons are read off the tree, buttons by
 // the requests they send.
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
-import 'package:antgrid/widgets/lead/lead_backlog_changes_card.dart';
+import 'package:antgrid/widgets/lead/lead_todo_changes_card.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,24 +60,24 @@ Future<_Rig> _pump(
         ],
   );
   final state = leadStateFixture(
-    backlog: leadBacklogJson(
+    todos: leadTodosJson(
       keepGoing: keepGoing,
       items: [
-        leadBacklogItemJson(
+        leadTodoItemJson(
           'b1',
           title: 'Settings search',
           position: 1,
           afterTaskIds: const ['t5'],
           confirmedAt: leadAt(9, 12),
         ),
-        leadBacklogItemJson('b3', title: 'Toast overlap', position: 2),
-        leadBacklogItemJson(
+        leadTodoItemJson('b3', title: 'Toast overlap', position: 2),
+        leadTodoItemJson(
           'b2',
           title: 'Export logs',
           position: 3,
           needsOkReason: stillNeedsOk ? 'adds a command' : null,
         ),
-        leadBacklogItemJson(
+        leadTodoItemJson(
           's1',
           title: 'Add a theme test',
           suggested: true,
@@ -100,8 +100,8 @@ Future<_Rig> _pump(
                 alignment: Alignment.topLeft,
                 child: SizedBox(
                   width: phone ? 360 : 700,
-                  child: LeadBacklogChangesCard(
-                    changeSet: state.backlog.changeSets.single,
+                  child: LeadTodosChangesCard(
+                    changeSet: state.todos.changeSets.single,
                     state: state,
                   ),
                 ),
@@ -115,7 +115,7 @@ Future<_Rig> _pump(
   await tester.pump();
   return _Rig(
     sent,
-    ProviderScope.containerOf(tester.element(find.byType(LeadBacklogChangesCard))),
+    ProviderScope.containerOf(tester.element(find.byType(LeadTodosChangesCard))),
   );
 }
 
@@ -123,7 +123,7 @@ void main() {
   testWidgets('each change has its tag, title and reason', (tester) async {
     await _pump(tester);
 
-    expect(find.text('Backlog changes · 5'), findsOneWidget);
+    expect(find.text('To-do changes · 5'), findsOneWidget);
     expect(
       find.text('What finishing Review PR #371 changed, and why.'),
       findsOneWidget,
@@ -160,7 +160,7 @@ void main() {
 
     await tester.tap(find.text('Review'));
     await tester.pump();
-    expect(rig.container.read(leadBacklogPanelProvider), 's-lead');
+    expect(rig.container.read(leadTodosPanelProvider), 's-lead');
   });
 
   testWidgets('a proposal the owner already answered offers no Review', (
@@ -224,7 +224,7 @@ void main() {
     await _pump(tester, finished: false);
 
     expect(find.textContaining('What finishing'), findsNothing);
-    expect(find.text('Backlog changes · 5'), findsOneWidget);
+    expect(find.text('To-do changes · 5'), findsOneWidget);
   });
 
   testWidgets('phone: the buttons are full width and at least 44pt', (

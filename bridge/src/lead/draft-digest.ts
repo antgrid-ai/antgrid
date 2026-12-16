@@ -15,7 +15,7 @@ export function draftDigest(t: LeadTask): string {
     base: t.base ?? null,
     newBranch: t.newBranch ?? null,
     after: t.afterTaskIds ?? [],
-    pending: t.backlog?.pending ?? null,
+    pending: t.todos?.pending ?? null,
   };
   return createHash("sha256").update(JSON.stringify(seen)).digest("hex").slice(0, 16);
 }

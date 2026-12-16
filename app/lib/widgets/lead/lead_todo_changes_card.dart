@@ -4,18 +4,18 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_open_task.dart' show openLeadBacklog;
+import '../../lead/lead_open_task.dart' show openLeadTodos;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../util/relative_time.dart';
-import 'lead_backlog_panel.dart' show LeadNeedsOkTag;
+import 'lead_todos_panel.dart' show LeadNeedsOkTag;
 
-/// What finishing a task changed in the backlog, and why, with the next item
+/// What finishing a task changed in the to-do list, and why, with the next item
 /// offered to start.
-class LeadBacklogChangesCard extends ConsumerStatefulWidget {
-  const LeadBacklogChangesCard({
+class LeadTodosChangesCard extends ConsumerStatefulWidget {
+  const LeadTodosChangesCard({
     super.key,
     required this.changeSet,
     required this.state,
@@ -25,12 +25,12 @@ class LeadBacklogChangesCard extends ConsumerStatefulWidget {
   final LeadStateModel state;
 
   @override
-  ConsumerState<LeadBacklogChangesCard> createState() =>
-      _LeadBacklogChangesCardState();
+  ConsumerState<LeadTodosChangesCard> createState() =>
+      _LeadTodosChangesCardState();
 }
 
-class _LeadBacklogChangesCardState
-    extends ConsumerState<LeadBacklogChangesCard> {
+class _LeadTodosChangesCardState
+    extends ConsumerState<LeadTodosChangesCard> {
   bool _busy = false;
 
   Future<void> _run(Future<LeadOutcome> Function(LeadActions a) send) async {
@@ -53,8 +53,8 @@ class _LeadBacklogChangesCardState
     _ => false,
   };
 
-  LeadBacklogItemModel? _item(String taskId) {
-    for (final i in widget.state.backlog.items) {
+  LeadTodoItemModel? _item(String taskId) {
+    for (final i in widget.state.todos.items) {
       if (i.id == taskId) return i;
     }
     return null;
@@ -97,13 +97,13 @@ class _LeadBacklogChangesCardState
             Semantics(
               header: true,
               child: Text(
-                leadBacklogChanges(changes.length),
+                leadTodosChanges(changes.length),
                 style: t.typography.heading.copyWith(color: c.textPrimary),
               ),
             ),
             if (finished != null)
               Text(
-                leadBacklogChangesSub(finished),
+                leadTodosChangesSub(finished),
                 style: t.typography.body.copyWith(color: c.textSecondary),
               ),
             if (changes.isNotEmpty) const SizedBox(height: CarbonSpacing.spacing03),
@@ -202,7 +202,7 @@ class _LeadBacklogChangesCardState
                           size: CarbonLinkSize.small,
                           button: true,
                           onPressed: () =>
-                              openLeadBacklog(context, ref, sessionId),
+                              openLeadTodos(context, ref, sessionId),
                         ),
                     ],
                   ),
@@ -277,7 +277,7 @@ class _LeadBacklogChangesCardState
               runSpacing: CarbonSpacing.spacing03,
               children: [start, notNow],
             ),
-          if (!widget.state.backlog.keepGoing) ...[
+          if (!widget.state.todos.keepGoing) ...[
             const SizedBox(height: CarbonSpacing.spacing03),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,

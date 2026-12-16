@@ -107,7 +107,7 @@ describe("buildLeadStateWire", () => {
     expect(w).toEqual({
       projectId: "p1", at: 5_000, storeUnreadable: true, lead: null, tasks: [], approvals: [], needsYou: [],
       workers: [], userMessages: [], quiet: true, leadAnswers: [], decisions: [],
-      backlog: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
+      todos: { keepGoing: false, items: [], plans: [], leftOut: [], changeSets: [], dropped: [], droppedCount: 0 },
     });
   });
 
@@ -437,11 +437,11 @@ describe("the lead's wire additions", () => {
     expect(frame(w).success).toBe(true);
   });
 
-  test("backlog items are compact, plans are headers only, and compact items are not in tasks", () => {
-    const first = task({ id: "a", title: "Alpha", order: 1, state: "draft", backlog: meta({ confirmed, source: "user", fromFile: "TODO.md" }) });
-    const second = task({ id: "b", title: "Beta", order: 2, state: "draft", afterTaskIds: ["a"], backlog: meta({ confirmed, why: "needed first" }) });
-    const found = task({ id: "c", title: "Gamma", order: 3, state: "draft", backlog: meta({ source: "agent", foundInTaskId: "a", suggested: { at: 1 } }) });
-    const chat = draft({ id: "d", title: "Delta", order: 4, backlog: meta() });
+  test("to-do items are compact, plans are headers only, and compact items are not in tasks", () => {
+    const first = task({ id: "a", title: "Alpha", order: 1, state: "draft", todos: meta({ confirmed, source: "user", fromFile: "TODO.md" }) });
+    const second = task({ id: "b", title: "Beta", order: 2, state: "draft", afterTaskIds: ["a"], todos: meta({ confirmed, why: "needed first" }) });
+    const found = task({ id: "c", title: "Gamma", order: 3, state: "draft", todos: meta({ source: "agent", foundInTaskId: "a", suggested: { at: 1 } }) });
+    const chat = draft({ id: "d", title: "Delta", order: 4, todos: meta() });
     const bare = draft({ id: "e", title: "Echo", order: 5 });
     const started = task({ id: "s", title: "Started", order: 0 });
     const plan = {
@@ -454,32 +454,32 @@ describe("the lead's wire additions", () => {
     };
     const w = wire(store({
       tasks: [first, second, found, chat, bare, started],
-      backlog: {
+      todos: {
         keepGoing: true, imports: [], plans: [plan, { ...plan, id: "pl2", status: "replaced" }], leftOut: [{ id: "lo", text: "skip", why: "later", planId: "pl1", at: 1 }], changeSets: [],
       },
     }));
     expect(w.tasks.map((t) => t.id).sort()).toEqual(["d", "e", "s"]);
-    expect(w.backlog.items.map((i) => i.id)).toEqual(["a", "b", "c"]);
-    const [a, b, c] = w.backlog.items;
+    expect(w.todos.items.map((i) => i.id)).toEqual(["a", "b", "c"]);
+    const [a, b, c] = w.todos.items;
     expect(a).toMatchObject({ title: "Alpha", fromFile: "TODO.md", suggested: false, ready: true, position: 1 });
     expect(b).toMatchObject({ afterTaskIds: ["a"], waitsOn: "Alpha", ready: false, why: "needed first", position: 2 });
     expect(c).toMatchObject({ suggested: true, position: 0, foundInTitle: "Alpha", source: "agent" });
-    expect(w.backlog.nextReadyId).toBe("a");
-    expect(w.backlog.plans).toEqual([{
+    expect(w.todos.nextReadyId).toBe("a");
+    expect(w.todos.plans).toEqual([{
       id: "pl1", at: 1, status: "waiting", sourceLabel: "TODO.md", itemCount: 1, itemTitles: ["Alpha"], questionIds: [], answered: 0,
     }]);
-    expect(w.backlog.leftOut).toEqual([{ id: "lo", text: "skip", why: "later", at: 1 }]);
+    expect(w.todos.leftOut).toEqual([{ id: "lo", text: "skip", why: "later", at: 1 }]);
     const text = JSON.stringify(w);
     expect(text).not.toContain("GOAL-QUOTE");
     expect(frame(w).success).toBe(true);
   });
 
-  test("a draft card and a backlog item carry the digest of what they authorize", () => {
-    const card = draft({ id: "d", title: "Delta", order: 4, backlog: meta() });
-    const item = task({ id: "a", title: "Alpha", order: 1, state: "draft", backlog: meta({ confirmed, source: "user" }) });
+  test("a draft card and a to-do item carry the digest of what they authorize", () => {
+    const card = draft({ id: "d", title: "Delta", order: 4, todos: meta() });
+    const item = task({ id: "a", title: "Alpha", order: 1, state: "draft", todos: meta({ confirmed, source: "user" }) });
     const w = wire(store({ tasks: [card, item] }));
     expect((w.tasks[0] as any).digest).toBe(draftDigest(card));
-    expect(w.backlog.items[0]!.digest).toBe(draftDigest(item));
+    expect(w.todos.items[0]!.digest).toBe(draftDigest(item));
     const changed = { ...item, goals: [goal({ expects: "something else" })] } as LeadTask;
     expect(draftDigest(changed)).not.toBe(draftDigest(item));
   });
@@ -492,15 +492,15 @@ describe("the lead's wire additions", () => {
   });
 
   test("an item the Lead added is ranked with the confirmed ones, not at zero", () => {
-    const a = task({ id: "a", title: "A", order: 1, state: "draft", backlog: meta({ confirmed, source: "user" }) });
-    const added = task({ id: "n", title: "New", order: 2, state: "draft", backlog: meta({ source: "lead" }) });
-    const b = task({ id: "b", title: "B", order: 3, state: "draft", backlog: meta({ confirmed, source: "user" }) });
+    const a = task({ id: "a", title: "A", order: 1, state: "draft", todos: meta({ confirmed, source: "user" }) });
+    const added = task({ id: "n", title: "New", order: 2, state: "draft", todos: meta({ source: "lead" }) });
+    const b = task({ id: "b", title: "B", order: 3, state: "draft", todos: meta({ confirmed, source: "user" }) });
     const w = wire(store({ tasks: [a, added, b] }));
-    expect(w.backlog.items.map((i) => [i.id, i.position])).toEqual([["a", 1], ["n", 2], ["b", 3]]);
+    expect(w.todos.items.map((i) => [i.id, i.position])).toEqual([["a", 1], ["n", 2], ["b", 3]]);
   });
 
-  test("a draft card carries no backlog changes or pending proposal", () => {
-    const d = draft({ id: "d", backlog: meta({ changes: [{ id: "c1", at: 1, actor: "lead", kind: "added", detail: "CHANGE-DETAIL" }], pending: { title: "PENDING-TITLE" } }) });
+  test("a draft card carries no to-do changes or pending proposal", () => {
+    const d = draft({ id: "d", todos: meta({ changes: [{ id: "c1", at: 1, actor: "lead", kind: "added", detail: "CHANGE-DETAIL" }], pending: { title: "PENDING-TITLE" } }) });
     const text = JSON.stringify(wire(store({ tasks: [d] })));
     expect(text).not.toContain("CHANGE-DETAIL");
     expect(text).not.toContain("PENDING-TITLE");
@@ -509,50 +509,50 @@ describe("the lead's wire additions", () => {
   test("change sets resolve their changes and drops list the newest twenty with the full count", () => {
     const a = task({
       id: "a", title: "Alpha", state: "draft", order: 1,
-      backlog: meta({ confirmed, changes: [{ id: "c1", at: 5, actor: "lead", kind: "moved", detail: "to #1", reason: "unblocked" }] }),
+      todos: meta({ confirmed, changes: [{ id: "c1", at: 5, actor: "lead", kind: "moved", detail: "to #1", reason: "unblocked" }] }),
     });
     const dropped = Array.from({ length: 25 }, (_, i) => task({
       id: `x${i}`, title: `Gone ${i}`, state: "cancelled", finishedAt: 5, closedAt: 5,
-      backlog: meta({ dropped: { at: 100 + i, by: "user", reason: "no longer needed" } }),
+      todos: meta({ dropped: { at: 100 + i, by: "user", reason: "no longer needed" } }),
     }));
     const w = wire(store({
       tasks: [a, ...dropped],
-      backlog: { keepGoing: false, imports: [], plans: [], leftOut: [], changeSets: [{ id: "cs1", at: 6, finishedTaskId: "f", nextUpTaskId: "a", nextUp: "offered", changeIds: ["c1", "missing"] }] },
+      todos: { keepGoing: false, imports: [], plans: [], leftOut: [], changeSets: [{ id: "cs1", at: 6, finishedTaskId: "f", nextUpTaskId: "a", nextUp: "offered", changeIds: ["c1", "missing"] }] },
     }));
-    expect(w.backlog.changeSets).toEqual([{
+    expect(w.todos.changeSets).toEqual([{
       id: "cs1", at: 6, finishedTaskId: "f", nextUpTaskId: "a", nextUp: "offered",
       changes: [{ kind: "moved", title: "Alpha", why: "unblocked", actor: "lead", taskId: "a" }],
     }]);
-    expect(w.backlog.dropped).toHaveLength(20);
-    expect(w.backlog.dropped[0]!.id).toBe("x24");
-    expect(w.backlog.droppedCount).toBe(25);
+    expect(w.todos.dropped).toHaveLength(20);
+    expect(w.todos.dropped[0]!.id).toBe("x24");
+    expect(w.todos.droppedCount).toBe(25);
     expect(frame(w).success).toBe(true);
   });
 
   test("keep going waits for a card on the item or what it waits for, not on other work", () => {
-    const first = task({ id: "a", state: "draft", order: 1, backlog: meta({ confirmed }) });
-    const second = task({ id: "b", state: "draft", order: 2, afterTaskIds: ["c"], backlog: meta({ confirmed }) });
+    const first = task({ id: "a", state: "draft", order: 1, todos: meta({ confirmed }) });
+    const second = task({ id: "b", state: "draft", order: 2, afterTaskIds: ["c"], todos: meta({ confirmed }) });
     const other = task({ id: "o", order: 0 });
     const base = { keepGoing: true, imports: [], plans: [], leftOut: [], changeSets: [] };
     const cardOn = (taskId: string | null) => needsYou({ taskId, kind: taskId ? "no_proof" : "lead_stopped" });
-    const waits = (rows: unknown[]) => wire(store({ tasks: [first, second, other], needsYou: rows, backlog: base }), { running: () => true }).backlog.keepGoingWaits ?? false;
+    const waits = (rows: unknown[]) => wire(store({ tasks: [first, second, other], needsYou: rows, todos: base }), { running: () => true }).todos.keepGoingWaits ?? false;
     expect(waits([])).toBe(false);
     expect(waits([cardOn("o")])).toBe(false);
     expect(waits([cardOn(null)])).toBe(false);
     expect(waits([cardOn("a")])).toBe(true);
     const waitsOnDep = wire(store({
-      tasks: [task({ id: "c", order: 3 }), { ...second, order: 0 }], needsYou: [cardOn("c")], backlog: base,
+      tasks: [task({ id: "c", order: 3 }), { ...second, order: 0 }], needsYou: [cardOn("c")], todos: base,
     }), { running: () => true });
-    expect(waitsOnDep.backlog.keepGoingWaits).toBe(true);
+    expect(waitsOnDep.todos.keepGoingWaits).toBe(true);
     const laterFree = wire(store({
-      tasks: [task({ id: "c", order: 3 }), { ...second, order: 0 }, first], needsYou: [cardOn("c")], backlog: base,
+      tasks: [task({ id: "c", order: 3 }), { ...second, order: 0 }, first], needsYou: [cardOn("c")], todos: base,
     }), { running: () => true });
-    expect(laterFree.backlog.keepGoingWaits ?? false).toBe(false);
-    const nothingReady = wire(store({ tasks: [task({ id: "c", order: 3 }), second], backlog: base }), { running: () => true });
-    expect(nothingReady.backlog.keepGoingWaits ?? false).toBe(false);
-    const off = wire(store({ tasks: [first], needsYou: [cardOn("a")], backlog: { ...base, keepGoing: false } }), { running: () => true });
-    expect(off.backlog.keepGoingWaits ?? false).toBe(false);
-    const down = wire(store({ tasks: [first], backlog: base }), { running: () => false });
-    expect(down.backlog.keepGoingWaits).toBe(true);
+    expect(laterFree.todos.keepGoingWaits ?? false).toBe(false);
+    const nothingReady = wire(store({ tasks: [task({ id: "c", order: 3 }), second], todos: base }), { running: () => true });
+    expect(nothingReady.todos.keepGoingWaits ?? false).toBe(false);
+    const off = wire(store({ tasks: [first], needsYou: [cardOn("a")], todos: { ...base, keepGoing: false } }), { running: () => true });
+    expect(off.todos.keepGoingWaits ?? false).toBe(false);
+    const down = wire(store({ tasks: [first], todos: base }), { running: () => false });
+    expect(down.todos.keepGoingWaits).toBe(true);
   });
 });

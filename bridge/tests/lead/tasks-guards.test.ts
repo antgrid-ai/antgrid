@@ -98,7 +98,7 @@ describe("start_task while waiting on git", () => {
       if (!raced) {
         raced = true;
         await original((d) => {
-          d.tasks.find((t) => t.id === taskId)!.backlog!.needsOk = { at: Date.now(), reason: "Scope changed", changeId: "c1" };
+          d.tasks.find((t) => t.id === taskId)!.todos!.needsOk = { at: Date.now(), reason: "Scope changed", changeId: "c1" };
         });
       }
       return original(fn, opts);
@@ -120,13 +120,13 @@ describe("keep going between the pick and the start", () => {
     rig = makeRig();
     writeFileSync(join(rig.repo, FILE), "- do thing 1\n- do thing 2\n- do thing 3\n");
     const id = await openLeadRow(rig);
-    const r = await rig.call(id, "propose_backlog", {
+    const r = await rig.call(id, "propose_todos", {
       source: { kind: "file", path: FILE }, intro: "Plan.", items: [item(1), item(2), item(3)], leftOut: [],
     });
     const planId = String((r as unknown as { result: { planId: string } }).result.planId);
     await rig.svc.request({ kind: "confirm_plan", planId } as never, LOCAL);
     await ctxOf(rig).mutate((d) => {
-      d.backlog.keepGoing = true;
+      d.todos.keepGoing = true;
     });
   }
 
@@ -141,7 +141,7 @@ describe("keep going between the pick and the start", () => {
       if (!raced) {
         raced = true;
         await original((d) => {
-          d.backlog.keepGoing = false;
+          d.todos.keepGoing = false;
         });
       }
       return original(fn, opts);

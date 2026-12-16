@@ -1,4 +1,4 @@
-// The backlog: plans the Lead proposes and the owner confirms, the changes the
+// The to-do list: plans the Lead proposes and the owner confirms, the changes the
 // Lead may make on its own, and what the owner does from the panel. Nothing here
 // widens what a task may run: authority comes only from a plan_ok the owner
 // confirmed, or from the owner's own words in a message the Lead cites.
@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import {
   LeadRefusal,
-  MAX_BACKLOG_OPEN,
+  MAX_OPEN_TODOS,
   MAX_LEAD_SUGGESTIONS,
   MAX_TASK_DEPS,
   MAX_TASKS_STORED,
@@ -16,11 +16,11 @@ import {
   authorizes,
   citesTask,
   uncite,
-  type BacklogChange,
-  type BacklogChangeSet,
-  type BacklogPlan,
+  type TodosChange,
+  type TodosChangeSet,
+  type TodosPlan,
   type LandsOn,
-  type LeadBacklogMeta,
+  type LeadTodosMeta,
   type LeadGoal,
   type LeadNeedsYou,
   type LeadStoreState,
@@ -31,7 +31,7 @@ import {
   type ProofSpec,
   type UserMessage,
 } from "../contracts";
-import { itemReady, keepGoingCandidates, openBacklogItems, positionOf } from "../backlog-order";
+import { itemReady, keepGoingCandidates, openTodoItems, positionOf } from "../todo-order";
 import { taskSlug } from "../branch-names";
 import { draftDigest } from "../draft-digest";
 import { readLeadFile, type LeadReadRoots } from "../read-tools";
@@ -59,7 +59,7 @@ import {
 import { recordPlanOk } from "./user-text";
 
 type ToolInput<N extends LeadToolName> = z.infer<Extract<LeadToolSpec, { name: N }>["input"]>;
-type BacklogOp = ToolInput<"update_backlog">["changes"][number];
+type TodosOp = ToolInput<"update_todos">["changes"][number];
 type GoalIn = { title: string; quote: string; userMessageId?: string | undefined; proof: ProofSpec; expects: string };
 type ItemBody = { title: string; short: string; goals: readonly GoalIn[] };
 
@@ -73,8 +73,8 @@ function leadOnly(actor: Actor, what: string): void {
 }
 
 const nextOrder = (d: Pick<LeadStoreState, "tasks">): number => d.tasks.reduce((m, t) => Math.max(m, t.order), -1) + 1;
-const isSuggestion = (t: LeadTask): boolean => t.backlog?.suggested !== undefined && t.backlog.confirmed === undefined;
-const placedItems = (d: Pick<LeadStoreState, "tasks">): LeadTask[] => openBacklogItems(d).filter((t) => !isSuggestion(t));
+const isSuggestion = (t: LeadTask): boolean => t.todos?.suggested !== undefined && t.todos.confirmed === undefined;
+const placedItems = (d: Pick<LeadStoreState, "tasks">): LeadTask[] => openTodoItems(d).filter((t) => !isSuggestion(t));
 
 // ---------------------------------------------------------------------------
 // Pure helpers
@@ -112,8 +112,8 @@ export function namesItem(quote: string, item: Pick<LeadTask, "title" | "short">
 const boundTo = (m: UserMessage, t: LeadTask): boolean =>
   m.taskId === t.id && (m.binding === "explicit" || m.binding === "user_rebind");
 
-const leadChangedSince = (t: LeadTask, kinds: readonly BacklogChange["kind"][], at: number): boolean =>
-  (t.backlog?.changes ?? []).some((c) => c.actor === "lead" && c.at >= at && kinds.includes(c.kind));
+const leadChangedSince = (t: LeadTask, kinds: readonly TodosChange["kind"][], at: number): boolean =>
+  (t.todos?.changes ?? []).some((c) => c.actor === "lead" && c.at >= at && kinds.includes(c.kind));
 
 /** Names as the owner saw them when they wrote: a title the Lead reworded, or a
  *  position its own moves or drops shifted, since then cannot be what they meant. */
@@ -132,12 +132,12 @@ function importKey(path: string): string {
 function note(
   t: LeadTask,
   at: number,
-  actor: BacklogChange["actor"],
-  kind: BacklogChange["kind"],
+  actor: TodosChange["actor"],
+  kind: TodosChange["kind"],
   detail: string,
   extra: { userMessageId?: string | undefined; reason?: string | undefined } = {},
 ): string {
-  const meta = t.backlog;
+  const meta = t.todos;
   const id = randomUUID();
   if (!meta) return id;
   meta.changes.push({
@@ -153,10 +153,10 @@ function note(
   return id;
 }
 
-function backlogDraft(d: LeadStoreState, taskId: string): LeadTask {
+function todosDraft(d: LeadStoreState, taskId: string): LeadTask {
   const t = findTask(d, taskId);
-  if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has started. Backlog changes only apply to items that have not.");
-  if (!t.backlog) throw new LeadRefusal("INVALID_ARGUMENT", "That task is not a backlog item.");
+  if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has started. To-do changes only apply to items that have not.");
+  if (!t.todos) throw new LeadRefusal("INVALID_ARGUMENT", "That task is not a to-do item.");
   return t;
 }
 
@@ -189,7 +189,7 @@ function checkDependency(d: LeadStoreState, taskId: string, afterId: string): vo
 function placeAt(d: LeadStoreState, taskId: string, position: number): number {
   const list = placedItems(d);
   const from = list.findIndex((t) => t.id === taskId);
-  if (from < 0) throw new LeadRefusal("INVALID_ARGUMENT", "Only an item in the backlog can be moved.");
+  if (from < 0) throw new LeadRefusal("INVALID_ARGUMENT", "Only an item in the to-do list can be moved.");
   const slots = list.map((t) => t.order);
   const [moved] = list.splice(from, 1);
   const to = Math.min(Math.max(position, 1), list.length + 1) - 1;
@@ -232,7 +232,7 @@ function newDraft(
     firstMessageId: string;
     goals: LeadGoal[];
     afterTaskIds?: readonly string[];
-    backlog: LeadBacklogMeta;
+    todos: LeadTodosMeta;
     base?: LeadTaskBase | undefined;
   },
 ): LeadTask {
@@ -248,13 +248,13 @@ function newDraft(
     firstMessageId: a.firstMessageId,
     goals: a.goals,
     afterTaskIds: [...(a.afterTaskIds ?? [])],
-    backlog: a.backlog,
+    todos: a.todos,
     ...(a.base ? { base: a.base } : {}),
     stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
     history: [],
     safeguards: [],
   };
-  hist(task, at, "task_created", "Backlog item added.");
+  hist(task, at, "task_created", "To-do item added.");
   d.tasks.push(task);
   return task;
 }
@@ -265,8 +265,8 @@ function dropItem(
   t: LeadTask,
   at: number,
   o: {
-    actor: BacklogChange["actor"];
-    kind: BacklogChange["kind"];
+    actor: TodosChange["actor"];
+    kind: TodosChange["kind"];
     by: "user" | "bridge";
     userMessageId?: string | undefined;
     reason?: string | undefined;
@@ -276,22 +276,22 @@ function dropItem(
   t.state = "cancelled";
   t.finishedAt = at;
   t.closedAt = at;
-  if (t.backlog) {
-    t.backlog.dropped = {
+  if (t.todos) {
+    t.todos.dropped = {
       at,
       by: o.by,
       ...(o.userMessageId ? { userMessageId: o.userMessageId } : {}),
       ...(o.reason ? { reason: o.reason.slice(0, 120) } : {}),
       ...(o.leadSuggested ? { leadSuggested: o.leadSuggested.slice(0, 120) } : {}),
     };
-    delete t.backlog.pending;
-    delete t.backlog.needsOk;
+    delete t.todos.pending;
+    delete t.todos.needsOk;
   }
   for (const m of d.userMessages) {
     if (m.via !== "plan_ok" && citesTask(m, t.id)) uncite(m, t.id);
   }
   releaseTaskDecisions(d, t.id);
-  hist(t, at, "task_cancelled", "Dropped from the backlog.");
+  hist(t, at, "task_cancelled", "Dropped from the to-do list.");
   note(t, at, o.actor, o.kind, `Dropped ${t.title}`, { userMessageId: o.userMessageId, reason: o.reason });
 }
 
@@ -349,24 +349,24 @@ function newBranchNameOk(name: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// propose_backlog / confirm_plan / get_plan
+// propose_todos / confirm_plan / get_plan
 // ---------------------------------------------------------------------------
 
-export async function proposeBacklog(
+export async function proposeTodos(
   ctx: LeadCtx,
   roots: LeadReadRoots,
   actor: Actor,
-  i: ToolInput<"propose_backlog">,
+  i: ToolInput<"propose_todos">,
 ): Promise<Result> {
-  leadOnly(actor, "proposes a backlog");
+  leadOnly(actor, "proposes a to-do list");
   requireLeadOpen(ctx.read());
   let file: { path: string; text: string } | undefined;
   if (i.source.kind === "file") {
     file = await readWhole(roots, i.source.path);
-    if (ctx.read().backlog.imports.some((x) => importKey(x.path) === importKey(file!.path))) {
+    if (ctx.read().todos.imports.some((x) => importKey(x.path) === importKey(file!.path))) {
       throw new LeadRefusal(
         "ALREADY_IMPORTED",
-        `${file.path} was already imported. When the user asks for it to be read again, use update_backlog with fromFile.`,
+        `${file.path} was already imported. When the user asks for it to be read again, use update_todos with fromFile.`,
       );
     }
   }
@@ -374,12 +374,12 @@ export async function proposeBacklog(
   return ctx.mutate((d) => {
     requireLeadOpen(d);
     const at = ctx.now();
-    if (openBacklogItems(d).length + i.items.length > MAX_BACKLOG_OPEN || d.tasks.length + i.items.length > MAX_TASKS_STORED) {
-      throw new LeadRefusal("BACKLOG_FULL", "The backlog is full. Ask the user to drop or finish items first.");
+    if (openTodoItems(d).length + i.items.length > MAX_OPEN_TODOS || d.tasks.length + i.items.length > MAX_TASKS_STORED) {
+      throw new LeadRefusal("TODOS_FULL", "The to-do list is full. Ask the user to drop or finish items first.");
     }
-    const waiting = d.backlog.plans.filter((p) => p.status === "waiting");
+    const waiting = d.todos.plans.filter((p) => p.status === "waiting");
     if (i.replacesPlanId !== undefined) {
-      const old = d.backlog.plans.find((p) => p.id === i.replacesPlanId);
+      const old = d.todos.plans.find((p) => p.id === i.replacesPlanId);
       if (!old || old.status !== "waiting") throw new LeadRefusal("PLAN_NOT_WAITING", "That plan is not waiting for the user.");
     }
     if (waiting.some((p) => p.id !== i.replacesPlanId)) {
@@ -458,7 +458,7 @@ export async function proposeBacklog(
       itemOf.set(q.questionId, q.itemIndex);
     }
 
-    const replaced = i.replacesPlanId !== undefined ? d.backlog.plans.find((p) => p.id === i.replacesPlanId)! : undefined;
+    const replaced = i.replacesPlanId !== undefined ? d.todos.plans.find((p) => p.id === i.replacesPlanId)! : undefined;
     if (replaced) replaced.status = "replaced";
     // An index from a plan this one replaces would point into the wrong item list,
     // including on a card the new plan no longer lists.
@@ -469,7 +469,7 @@ export async function proposeBacklog(
       if (idx === undefined) delete ask.itemIndex;
       else ask.itemIndex = idx;
     }
-    const plan: BacklogPlan = {
+    const plan: TodosPlan = {
       id: randomUUID(),
       at,
       status: "waiting",
@@ -492,10 +492,10 @@ export async function proposeBacklog(
       leftOut: i.leftOut.map((l) => ({ text: l.text, why: l.why })),
       questionIds: [...(i.questionIds ?? [])],
     };
-    const plans = d.backlog.plans;
+    const plans = d.todos.plans;
     while (plans.length >= 10) {
       const gone = plans.findIndex((p) => p.status !== "waiting");
-      if (gone < 0) throw new LeadRefusal("BACKLOG_FULL", "Too many plans are waiting for the user.");
+      if (gone < 0) throw new LeadRefusal("TODOS_FULL", "Too many plans are waiting for the user.");
       plans.splice(gone, 1);
     }
     plans.push(plan);
@@ -505,7 +505,7 @@ export async function proposeBacklog(
 
 export function getPlan(ctx: LeadCtx, actor: Actor, input: { planId: string }): Result {
   requireUser(actor, "read a plan");
-  const plan = ctx.read().backlog.plans.find((p) => p.id === input.planId);
+  const plan = ctx.read().todos.plans.find((p) => p.id === input.planId);
   if (!plan) throw new LeadRefusal("PLAN_NOT_WAITING", "There is no such plan.");
   return { plan };
 }
@@ -520,10 +520,10 @@ export async function confirmPlan(
   requireUser(actor, "confirm a plan");
   const before = ctx.read();
   requireLeadOpen(before);
-  const waiting = before.backlog.plans.find((p) => p.id === input.planId);
+  const waiting = before.todos.plans.find((p) => p.id === input.planId);
   if (!waiting || waiting.status !== "waiting") throw new LeadRefusal("PLAN_NOT_WAITING", "That plan is no longer waiting.");
-  if (openBacklogItems(before).length + waiting.items.length > MAX_BACKLOG_OPEN || before.tasks.length + waiting.items.length > MAX_TASKS_STORED) {
-    throw new LeadRefusal("BACKLOG_FULL", "The backlog is full. Drop or finish items first.");
+  if (openTodoItems(before).length + waiting.items.length > MAX_OPEN_TODOS || before.tasks.length + waiting.items.length > MAX_TASKS_STORED) {
+    throw new LeadRefusal("TODOS_FULL", "The to-do list is full. Drop or finish items first.");
   }
 
   const rows = waiting.questionIds
@@ -583,7 +583,7 @@ export async function confirmPlan(
   const out = await ctx.mutate(
     (d) => {
       requireLeadOpen(d);
-      const plan = d.backlog.plans.find((p) => p.id === input.planId);
+      const plan = d.todos.plans.find((p) => p.id === input.planId);
       if (!plan || plan.status !== "waiting") throw new LeadRefusal("PLAN_NOT_WAITING", "That plan is no longer waiting.");
       const at = ctx.now();
       const ids: string[] = [];
@@ -616,7 +616,7 @@ export async function confirmPlan(
           goals: makeGoals(at, item.goals, okId),
           afterTaskIds: item.after.map((n) => ids[n - 1]).filter((x): x is string => x !== undefined),
           base,
-          backlog: {
+          todos: {
             source: "user",
             ...(fromFile ? { fromFile } : {}),
             ...(item.why ? { why: item.why } : {}),
@@ -665,11 +665,11 @@ export async function confirmPlan(
       plan.confirmedAt = at;
       plan.taskIds = ids;
       if (plan.source.kind === "file") {
-        d.backlog.imports.push({ path: plan.source.path, at, planId: plan.id });
-        if (d.backlog.imports.length > 20) d.backlog.imports.splice(0, d.backlog.imports.length - 20);
+        d.todos.imports.push({ path: plan.source.path, at, planId: plan.id });
+        if (d.todos.imports.length > 20) d.todos.imports.splice(0, d.todos.imports.length - 20);
       }
-      for (const l of plan.leftOut) d.backlog.leftOut.push({ id: randomUUID(), text: l.text, why: l.why, planId: plan.id, at });
-      if (d.backlog.leftOut.length > 50) d.backlog.leftOut.splice(0, d.backlog.leftOut.length - 50);
+      for (const l of plan.leftOut) d.todos.leftOut.push({ id: randomUUID(), text: l.text, why: l.why, planId: plan.id, at });
+      if (d.todos.leftOut.length > 50) d.todos.leftOut.splice(0, d.todos.leftOut.length - 50);
       return { ids, firstTitle: plan.items[0]!.title };
     },
     { durable: true },
@@ -688,7 +688,7 @@ export async function confirmPlan(
 }
 
 // ---------------------------------------------------------------------------
-// update_backlog
+// update_todos
 // ---------------------------------------------------------------------------
 
 interface Citation {
@@ -696,12 +696,12 @@ interface Citation {
   quote: string;
 }
 
-function resolveCitation(d: LeadStoreState, i: ToolInput<"update_backlog">): Citation | undefined {
+function resolveCitation(d: LeadStoreState, i: ToolInput<"update_todos">): Citation | undefined {
   if (i.userMessageId === undefined) return undefined;
   if (i.quote === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Pass the quote of the words that asked, with userMessageId.");
   const m = messageById(d, i.userMessageId);
   if (m.trimmed || (m.via !== "chat" && m.via !== "add_to_task")) {
-    throw new LeadRefusal("MESSAGE_NOT_ASKING", "Only a chat message the user typed can ask for a backlog change.");
+    throw new LeadRefusal("MESSAGE_NOT_ASKING", "Only a chat message the user typed can ask for a to-do change.");
   }
   if (!quoteIn(i.quote, m.text)) throw new LeadRefusal("QUOTE_NOT_FOUND", "The quote is not a verbatim part of that message.");
   return { message: m, quote: i.quote };
@@ -710,14 +710,14 @@ function resolveCitation(d: LeadStoreState, i: ToolInput<"update_backlog">): Cit
 /** A message asks for a change to a confirmed item only if it came after the owner confirmed it. */
 function citeFor(cite: Citation | undefined, t: LeadTask): Citation | undefined {
   if (!cite) return undefined;
-  const confirmedAt = t.backlog?.confirmed?.at;
+  const confirmedAt = t.todos?.confirmed?.at;
   if (confirmedAt !== undefined && cite.message.at <= confirmedAt) {
     throw new LeadRefusal("MESSAGE_NOT_ASKING", "That message is older than the user's OK for this item. Cite a newer one.");
   }
   return cite;
 }
 
-const guarded = (t: LeadTask): boolean => t.backlog?.confirmed !== undefined || t.backlog?.source === "user";
+const guarded = (t: LeadTask): boolean => t.todos?.confirmed !== undefined || t.todos?.source === "user";
 
 interface ScopeResult {
   title?: string;
@@ -748,16 +748,16 @@ function applyScope(t: LeadTask, at: number, scope: ScopeResult, sourceMessageId
   }
 }
 
-function propose(t: LeadTask, at: number, scope: ScopeResult, kind: BacklogChange["kind"], why: string): string {
-  const meta = t.backlog!;
+function propose(t: LeadTask, at: number, scope: ScopeResult, kind: TodosChange["kind"], why: string): string {
+  const meta = t.todos!;
   const id = note(t, at, "lead", kind, `Proposed a change to ${t.title}`, { reason: why });
   meta.pending = { ...scope };
   meta.needsOk = { at, reason: why.slice(0, 120), changeId: id };
   return id;
 }
 
-export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"update_backlog">): Promise<Result> {
-  leadOnly(actor, "changes the backlog");
+export async function updateTodos(ctx: LeadCtx, actor: Actor, i: ToolInput<"update_todos">): Promise<Result> {
+  leadOnly(actor, "changes the to-do list");
   requireLeadOpen(ctx.read());
 
   const roots = rootsOf(ctx);
@@ -777,7 +777,7 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
       const proposed = new Set<string>();
       let applied = 0;
 
-      const record = (t: LeadTask, actorOf: BacklogChange["actor"], kind: BacklogChange["kind"], detail: string, why: string | undefined, c?: Citation) => {
+      const record = (t: LeadTask, actorOf: TodosChange["actor"], kind: TodosChange["kind"], detail: string, why: string | undefined, c?: Citation) => {
         const id = note(t, at, actorOf, kind, detail, {
           reason: actorOf === "lead" ? why : undefined,
           userMessageId: actorOf === "user_chat" ? c?.message.id : undefined,
@@ -820,19 +820,19 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
       for (const op of i.changes) {
         switch (op.op) {
           case "move": {
-            const t = backlogDraft(d, op.taskId);
+            const t = todosDraft(d, op.taskId);
             const c = citeFor(cite, t);
-            if (t.backlog!.handPlaced && !c) {
+            if (t.todos!.handPlaced && !c) {
               throw new LeadRefusal("HAND_PLACED", "The user placed this item. Move it only when they ask, and cite their message.");
             }
             const pos = placeAt(d, t.id, op.toPosition);
-            if (c) t.backlog!.handPlaced = true;
+            if (c) t.todos!.handPlaced = true;
             record(t, c ? "user_chat" : "lead", "moved", `Moved to #${pos}`, op.why, c);
             break;
           }
           case "add_dep":
           case "remove_dep": {
-            const t = backlogDraft(d, op.taskId);
+            const t = todosDraft(d, op.taskId);
             if (op.op === "add_dep") {
               checkDependency(d, t.id, op.afterTaskId);
               if (t.afterTaskIds.includes(op.afterTaskId)) break;
@@ -847,7 +847,7 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             break;
           }
           case "reword": {
-            const t = backlogDraft(d, op.taskId);
+            const t = todosDraft(d, op.taskId);
             if (op.title === undefined && op.short === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Pass a title or a short title.");
             if (op.title !== undefined) t.title = op.title;
             if (op.short !== undefined) t.short = op.short;
@@ -855,12 +855,12 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             break;
           }
           case "change_scope": {
-            const t = backlogDraft(d, op.taskId);
+            const t = todosDraft(d, op.taskId);
             if (op.goals === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Pass goals.");
             const c = citeFor(cite, t);
             const fileText = fileFor(op.fromFile);
             const { scope, verbatim } = scopeFor(t, op.goals, fileText, c);
-            if (fileText) t.backlog!.fromFile = fileText.path;
+            if (fileText) t.todos!.fromFile = fileText.path;
             const asked = c !== undefined && askedAbout(d, c, t) ? c : undefined;
             if (!guarded(t) || (asked && verbatim)) {
               applyScope(t, at, scope, asked?.message.id ?? t.firstMessageId);
@@ -872,11 +872,11 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             break;
           }
           case "drop": {
-            const t = backlogDraft(d, op.taskId);
+            const t = todosDraft(d, op.taskId);
             const c = citeFor(cite, t);
             const asked = c !== undefined && askedAbout(d, c, t);
             if (!guarded(t) || asked) {
-              const leadSuggested = isSuggestion(t) ? (t.backlog!.why ?? t.title) : undefined;
+              const leadSuggested = isSuggestion(t) ? (t.todos!.why ?? t.title) : undefined;
               dropItem(d, t, at, {
                 actor: asked ? "user_chat" : "lead",
                 kind: "dropped",
@@ -885,7 +885,7 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
                 reason: op.why,
                 leadSuggested,
               });
-              changeIds.push(t.backlog!.changes.at(-1)!.id);
+              changeIds.push(t.todos!.changes.at(-1)!.id);
               applied++;
             } else {
               changeIds.push(propose(t, at, { drop: { why: op.why.slice(0, 120) } }, "drop_proposed", op.why));
@@ -894,7 +894,7 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             break;
           }
           case "split": {
-            const t = backlogDraft(d, op.taskId);
+            const t = todosDraft(d, op.taskId);
             const c = citeFor(cite, t);
             for (const b of op.into) checkBody(d, b);
             const parts = op.into.map((b) => scopeFor(undefined, b.goals, undefined, c));
@@ -912,12 +912,12 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
                   goals: makeGoals(at, b.goals, from),
                   afterTaskIds: t.afterTaskIds,
                   // A part keeps the source of its whole: a part of an item the owner has not OK'd
-                  // still needs their OK, and is placed in the backlog beside it.
-                  backlog: {
-                    source: t.backlog!.source,
-                    ...(t.backlog!.foundInTaskId ? { foundInTaskId: t.backlog!.foundInTaskId } : {}),
-                    ...(t.backlog!.fromFile ? { fromFile: t.backlog!.fromFile } : {}),
-                    ...(t.backlog!.confirmed ? { confirmed: { ...t.backlog!.confirmed } } : {}),
+                  // still needs their OK, and is placed in the to-do list beside it.
+                  todos: {
+                    source: t.todos!.source,
+                    ...(t.todos!.foundInTaskId ? { foundInTaskId: t.todos!.foundInTaskId } : {}),
+                    ...(t.todos!.fromFile ? { fromFile: t.todos!.fromFile } : {}),
+                    ...(t.todos!.confirmed ? { confirmed: { ...t.todos!.confirmed } } : {}),
                     handPlaced: false,
                     changes: [],
                   },
@@ -945,14 +945,14 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
                   after: [...t.afterTaskIds],
                   foundInTaskId: undefined,
                 });
-                changeIds.push(n.backlog!.changes.at(-1)!.id);
+                changeIds.push(n.todos!.changes.at(-1)!.id);
                 proposed.add(n.id);
               });
             }
             break;
           }
           case "merge": {
-            const tasks = op.taskIds.map((id) => backlogDraft(d, id));
+            const tasks = op.taskIds.map((id) => todosDraft(d, id));
             const lead = tasks[0]!;
             const c = cite;
             if (c) for (const t of tasks) citeFor(c, t);
@@ -991,7 +991,7 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
           }
           case "add": {
             if (!cite) throw new LeadRefusal("NOT_ASKED", "Add an item only when the user asks, and cite their message.");
-            if (openBacklogItems(d).length >= MAX_BACKLOG_OPEN) throw new LeadRefusal("BACKLOG_FULL", "The backlog is full.");
+            if (openTodoItems(d).length >= MAX_OPEN_TODOS) throw new LeadRefusal("TODOS_FULL", "The to-do list is full.");
             checkBody(d, op);
             const fileText = fileFor(op.fromFile);
             for (const g of op.goals) {
@@ -1013,7 +1013,7 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
               firstMessageId: cite.message.id,
               goals: makeGoals(at, op.goals, cite.message.id),
               afterTaskIds: [...new Set(op.after ?? [])],
-              backlog: {
+              todos: {
                 source: op.foundInTaskId ? "agent" : "lead",
                 ...(fileText ? { fromFile: fileText.path } : {}),
                 ...(op.foundInTaskId ? { foundInTaskId: op.foundInTaskId } : {}),
@@ -1029,7 +1029,7 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
             if (waitingSuggestions(d).length >= MAX_LEAD_SUGGESTIONS) {
               throw new LeadRefusal("SUGGESTIONS_FULL", "Three suggestions are already waiting for the user.");
             }
-            if (openBacklogItems(d).length >= MAX_BACKLOG_OPEN) throw new LeadRefusal("BACKLOG_FULL", "The backlog is full.");
+            if (openTodoItems(d).length >= MAX_OPEN_TODOS) throw new LeadRefusal("TODOS_FULL", "The to-do list is full.");
             if (dismissedTitles(d).has(op.title.trim().toLowerCase())) {
               throw new LeadRefusal("INVALID_ARGUMENT", "The user dismissed that suggestion. Do not suggest it again.");
             }
@@ -1038,26 +1038,26 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
               throw new LeadRefusal("UNKNOWN_TASK", `There is no task ${op.foundInTaskId}.`);
             }
             const n = suggestionDraft(d, at, op);
-            changeIds.push(n.backlog!.changes.at(-1)!.id);
+            changeIds.push(n.todos!.changes.at(-1)!.id);
             applied++;
             break;
           }
         }
       }
 
-      if (i.finishedTaskId !== undefined && d.backlog.replanPending?.taskId === i.finishedTaskId) delete d.backlog.replanPending;
+      if (i.finishedTaskId !== undefined && d.todos.replanPending?.taskId === i.finishedTaskId) delete d.todos.replanPending;
 
-      let nextUp: BacklogChangeSet["nextUp"] = "none";
+      let nextUp: TodosChangeSet["nextUp"] = "none";
       if (i.nextUpTaskId !== undefined) {
         const t = d.tasks.find((x) => x.id === i.nextUpTaskId && x.closedAt === undefined);
-        if (!t || t.state !== "draft" || !t.backlog) throw new LeadRefusal("TASK_NOT_DRAFT", "That item is not waiting in the backlog.");
-        if (t.backlog.confirmed === undefined) throw new LeadRefusal("NOT_CONFIRMED", "The user has not confirmed that item.");
-        if (t.backlog.needsOk) throw new LeadRefusal("NEEDS_OK", "A change to that item waits for the user's OK.");
+        if (!t || t.state !== "draft" || !t.todos) throw new LeadRefusal("TASK_NOT_DRAFT", "That item is not waiting in the to-do list.");
+        if (t.todos.confirmed === undefined) throw new LeadRefusal("NOT_CONFIRMED", "The user has not confirmed that item.");
+        if (t.todos.needsOk) throw new LeadRefusal("NEEDS_OK", "A change to that item waits for the user's OK.");
         if (!itemReady(d, t)) throw new LeadRefusal("INVALID_ARGUMENT", "That item still waits on another one.");
-        nextUp = d.backlog.keepGoing ? "started" : "offered";
+        nextUp = d.todos.keepGoing ? "started" : "offered";
       }
 
-      const set: BacklogChangeSet = {
+      const set: TodosChangeSet = {
         id: randomUUID(),
         at,
         ...(i.finishedTaskId ? { finishedTaskId: i.finishedTaskId } : {}),
@@ -1065,8 +1065,8 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
         ...(i.nextUpTaskId ? { nextUpTaskId: i.nextUpTaskId } : {}),
         nextUp,
       };
-      d.backlog.changeSets.push(set);
-      if (d.backlog.changeSets.length > MAX_CHANGE_SETS) d.backlog.changeSets.splice(0, d.backlog.changeSets.length - MAX_CHANGE_SETS);
+      d.todos.changeSets.push(set);
+      if (d.todos.changeSets.length > MAX_CHANGE_SETS) d.todos.changeSets.splice(0, d.todos.changeSets.length - MAX_CHANGE_SETS);
       return { changeSetId: set.id, applied, proposed: [...proposed], nextUp };
     },
     { durable: true },
@@ -1084,14 +1084,14 @@ export async function updateBacklog(ctx: LeadCtx, actor: Actor, i: ToolInput<"up
 }
 
 function waitingSuggestions(d: LeadStoreState): LeadTask[] {
-  return openBacklogItems(d).filter(isSuggestion);
+  return openTodoItems(d).filter(isSuggestion);
 }
 
 function dismissedTitles(d: LeadStoreState): Set<string> {
   return new Set(
     d.tasks
-      .filter((t) => t.backlog?.dropped?.leadSuggested !== undefined)
-      .sort((a, b) => (b.backlog!.dropped!.at ?? 0) - (a.backlog!.dropped!.at ?? 0))
+      .filter((t) => t.todos?.dropped?.leadSuggested !== undefined)
+      .sort((a, b) => (b.todos!.dropped!.at ?? 0) - (a.todos!.dropped!.at ?? 0))
       .slice(0, DISMISSED_WINDOW)
       .map((t) => t.title.trim().toLowerCase()),
   );
@@ -1117,7 +1117,7 @@ function suggestionDraft(
     firstMessageId: first,
     goals: makeGoals(at, s.goals.map((g) => ({ title: g.title, quote: g.text, proof: { kind: "report" }, expects: GOAL_EXPECTS_DEFAULT })), first),
     afterTaskIds: [...new Set(s.after ?? [])],
-    backlog: {
+    todos: {
       source: s.foundInTaskId ? "agent" : "lead",
       ...(s.foundInTaskId ? { foundInTaskId: s.foundInTaskId } : {}),
       why: s.why.slice(0, 200),
@@ -1135,7 +1135,7 @@ function suggestionDraft(
 // ---------------------------------------------------------------------------
 
 export async function startItems(ctx: LeadCtx, actor: Actor, i: ToolInput<"start_items">): Promise<Result> {
-  leadOnly(actor, "starts backlog items");
+  leadOnly(actor, "starts to-do items");
   const s = ctx.read();
   requireLeadOpen(s);
   const m = messageById(s, i.userMessageId);
@@ -1145,7 +1145,7 @@ export async function startItems(ctx: LeadCtx, actor: Actor, i: ToolInput<"start
   for (const id of new Set(i.taskIds)) {
     const t = findTask(s, id);
     if (t.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", `${t.title} has already started.`);
-    const b = t.backlog;
+    const b = t.todos;
     if (!b || b.confirmed === undefined) throw new LeadRefusal("NOT_CONFIRMED", `The user has not confirmed ${t.title}.`);
     if (b.needsOk) throw new LeadRefusal("NEEDS_OK", `A change to ${t.title} waits for the user's OK.`);
     if (m.at <= b.confirmed.at) throw new LeadRefusal("MESSAGE_NOT_ASKING", "That message is older than the user's OK for this item.");
@@ -1165,42 +1165,42 @@ export async function startItems(ctx: LeadCtx, actor: Actor, i: ToolInput<"start
 // Owner actions
 // ---------------------------------------------------------------------------
 
-export async function backlogMove(ctx: LeadCtx, actor: Actor, i: { taskId: string; toPosition: number }): Promise<Result> {
-  requireUser(actor, "move a backlog item");
+export async function todoMove(ctx: LeadCtx, actor: Actor, i: { taskId: string; toPosition: number }): Promise<Result> {
+  requireUser(actor, "move a to-do item");
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
-    const t = backlogDraft(d, i.taskId);
+    const t = todosDraft(d, i.taskId);
     const n = placeAt(d, t.id, i.toPosition);
-    t.backlog!.handPlaced = true;
+    t.todos!.handPlaced = true;
     note(t, ctx.now(), "user_panel", "moved", `Moved to #${n}`);
     return { title: t.title, n };
   });
-  ctx.event("backlog_user_moved", { t: out.title, n: out.n }, [i.taskId]);
+  ctx.event("todo_user_moved", { t: out.title, n: out.n }, [i.taskId]);
   return { position: out.n };
 }
 
-export async function backlogDrop(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
-  requireUser(actor, "drop a backlog item");
+export async function todoDrop(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
+  requireUser(actor, "drop a to-do item");
   const out = await ctx.mutate((d) => {
-    const t = backlogDraft(d, i.taskId);
-    const leadSuggested = isSuggestion(t) ? (t.backlog!.why ?? t.title) : undefined;
+    const t = todosDraft(d, i.taskId);
+    const leadSuggested = isSuggestion(t) ? (t.todos!.why ?? t.title) : undefined;
     dropItem(d, t, ctx.now(), { actor: "user_panel", kind: "dropped", by: "user", leadSuggested });
     return { title: t.title };
   });
-  ctx.event("backlog_user_dropped", { t: out.title }, [i.taskId]);
+  ctx.event("todo_user_dropped", { t: out.title }, [i.taskId]);
   await assignSlots(ctx);
   return {};
 }
 
-export async function backlogOk(ctx: LeadCtx, actor: Actor, i: { taskId: string; digest?: string }): Promise<Result> {
-  requireUser(actor, "OK a backlog item");
+export async function todoOk(ctx: LeadCtx, actor: Actor, i: { taskId: string; digest?: string }): Promise<Result> {
+  requireUser(actor, "OK a to-do item");
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
-    const t = backlogDraft(d, i.taskId);
+    const t = todosDraft(d, i.taskId);
     if (i.digest !== undefined && i.digest !== draftDigest(t)) {
       throw new LeadRefusal("DRAFT_CHANGED", "This changed since you looked. Review it again.");
     }
-    const b = t.backlog!;
+    const b = t.todos!;
     const at = ctx.now();
     if (isSuggestion(t)) throw new LeadRefusal("INVALID_ARGUMENT", "Use Add on a suggestion.");
     if (b.pending?.drop) {
@@ -1222,23 +1222,23 @@ export async function backlogOk(ctx: LeadCtx, actor: Actor, i: { taskId: string;
     note(t, at, "user_panel", "ok", "OK'd in the panel");
     return { title: t.title, dropped: false };
   });
-  ctx.event(out.dropped ? "backlog_user_dropped" : "backlog_user_ok", { t: out.title }, [i.taskId]);
+  ctx.event(out.dropped ? "todo_user_dropped" : "todo_user_ok", { t: out.title }, [i.taskId]);
   // An OK can make the item ready, so keep going may now start it.
   await assignSlots(ctx);
   return {};
 }
 
-export async function backlogKeep(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
-  requireUser(actor, "keep a backlog item as it was");
+export async function todoKeep(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
+  requireUser(actor, "keep a to-do item as it was");
   const title = await ctx.mutate((d) => {
-    const t = backlogDraft(d, i.taskId);
-    if (!t.backlog!.pending && !t.backlog!.needsOk) throw new LeadRefusal("INVALID_ARGUMENT", "There is no proposed change to turn down.");
-    delete t.backlog!.pending;
-    delete t.backlog!.needsOk;
+    const t = todosDraft(d, i.taskId);
+    if (!t.todos!.pending && !t.todos!.needsOk) throw new LeadRefusal("INVALID_ARGUMENT", "There is no proposed change to turn down.");
+    delete t.todos!.pending;
+    delete t.todos!.needsOk;
     note(t, ctx.now(), "user_panel", "ok", "Kept as it was");
     return t.title;
   });
-  ctx.event("backlog_user_kept", { t: title }, [i.taskId]);
+  ctx.event("todo_user_kept", { t: title }, [i.taskId]);
   await assignSlots(ctx);
   return {};
 }
@@ -1247,13 +1247,13 @@ export async function suggestionAdd(ctx: LeadCtx, actor: Actor, i: { taskId: str
   requireUser(actor, "add a suggestion");
   const title = await ctx.mutate((d) => {
     requireLeadOpen(d);
-    const t = backlogDraft(d, i.taskId);
+    const t = todosDraft(d, i.taskId);
     if (!isSuggestion(t)) throw new LeadRefusal("INVALID_ARGUMENT", "That item is not a suggestion.");
     const at = ctx.now();
     const ok = recordPlanOk(d, at, renderOkText({ title: t.title, goals: t.goals }), t.id);
     for (const g of t.goals) g.sourceMessageId = ok;
-    t.backlog!.confirmed = { at, by: "suggestion", okMessageId: ok };
-    note(t, at, "user_panel", "suggestion_added", "Added to the backlog");
+    t.todos!.confirmed = { at, by: "suggestion", okMessageId: ok };
+    note(t, at, "user_panel", "suggestion_added", "Added to the to-do list");
     return t.title;
   });
   ctx.event("suggestion_added", { t: title }, [i.taskId]);
@@ -1264,13 +1264,13 @@ export async function suggestionAdd(ctx: LeadCtx, actor: Actor, i: { taskId: str
 export async function suggestionDismiss(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
   requireUser(actor, "dismiss a suggestion");
   const title = await ctx.mutate((d) => {
-    const t = backlogDraft(d, i.taskId);
+    const t = todosDraft(d, i.taskId);
     if (!isSuggestion(t)) throw new LeadRefusal("INVALID_ARGUMENT", "That item is not a suggestion.");
     dropItem(d, t, ctx.now(), {
       actor: "user_panel",
       kind: "suggestion_dismissed",
       by: "user",
-      leadSuggested: t.backlog!.why ?? t.title,
+      leadSuggested: t.todos!.why ?? t.title,
     });
     return t.title;
   });
@@ -1282,8 +1282,8 @@ export async function setKeepGoing(ctx: LeadCtx, actor: Actor, i: { on: boolean 
   requireUser(actor, "turn keep going on or off");
   await ctx.mutate((d) => {
     requireLeadOpen(d);
-    d.backlog.keepGoing = i.on;
-    d.backlog.keepGoingAt = ctx.now();
+    d.todos.keepGoing = i.on;
+    d.todos.keepGoingAt = ctx.now();
   });
   ctx.event("keep_going", { on: i.on ? "on" : "off" }, []);
   if (i.on) await assignSlots(ctx);
@@ -1293,7 +1293,7 @@ export async function setKeepGoing(ctx: LeadCtx, actor: Actor, i: { on: boolean 
 export async function nextUpNotNow(ctx: LeadCtx, actor: Actor, i: { changeSetId: string }): Promise<Result> {
   requireUser(actor, "decline the next item");
   const out = await ctx.mutate((d) => {
-    const cs = d.backlog.changeSets.find((c) => c.id === i.changeSetId);
+    const cs = d.todos.changeSets.find((c) => c.id === i.changeSetId);
     if (!cs?.nextUpTaskId || cs.nextUp !== "offered") throw new LeadRefusal("INVALID_ARGUMENT", "There is no offered item to decline.");
     cs.nextUp = "declined";
     const t = d.tasks.find((x) => x.id === cs.nextUpTaskId);
@@ -1314,15 +1314,15 @@ export interface KeepGoingPick {
 /** Chooses, never starts: slot assignment starts the picks inside its own write. */
 export async function keepGoingPicks(ctx: LeadCtx): Promise<KeepGoingPick[]> {
   const s = ctx.read();
-  if (!s.backlog.keepGoing || !s.lead || s.lead.status !== "running" || !ctx.leadAvailable()) return [];
-  const pending = s.backlog.replanPending;
+  if (!s.todos.keepGoing || !s.lead || s.lead.status !== "running" || !ctx.leadAvailable()) return [];
+  const pending = s.todos.replanPending;
   if (pending && pending.since + REPLAN_WAIT_MS > ctx.now()) return [];
   return keepGoingCandidates(s).map((t) => ({ taskId: t.id }));
 }
 
 /** Runs inside the finishing task's write. The Lead gets a short window to re-plan before keep going moves on. */
-export function onTaskFinishedForBacklog(d: LeadStoreState, task: LeadTask, at: number): boolean {
-  if (!openBacklogItems(d).some((t) => t.backlog?.confirmed !== undefined)) return false;
-  d.backlog.replanPending = { taskId: task.id, since: at };
+export function onTaskFinishedForTodos(d: LeadStoreState, task: LeadTask, at: number): boolean {
+  if (!openTodoItems(d).some((t) => t.todos?.confirmed !== undefined)) return false;
+  d.todos.replanPending = { taskId: task.id, since: at };
   return true;
 }

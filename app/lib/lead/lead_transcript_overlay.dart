@@ -13,7 +13,7 @@ const kLeadRowLeadAnswered = 'lead.answered';
 const kLeadRowDecision = 'lead.decision';
 const kLeadRowAnswerTo = 'lead.answer_to';
 const kLeadRowPlan = 'lead.plan';
-const kLeadRowBacklogChanges = 'lead.backlog_changes';
+const kLeadRowTodosChanges = 'lead.todo_changes';
 const kLeadRowCancelConfirm = 'lead.cancel_confirm';
 const kLeadRowStoreUnreadable = 'lead.store_unreadable';
 
@@ -258,7 +258,7 @@ class LeadRowMerger {
 
     // Plan cards hang from the message that asked for the plan.
     final timedPlans = <LeadPlanHeaderModel>[];
-    for (final plan in state.backlog.plans) {
+    for (final plan in state.todos.plans) {
       final askedBy = plan.askedBy;
       final anchorIndex = askedBy == null ? null : ids[askedBy];
       if (anchorIndex == null) {
@@ -303,7 +303,7 @@ class LeadRowMerger {
     }
     final newestId = newest?.task.id;
     final fallbackFor =
-        state.backlog.changeSets.any((c) => c.finishedTaskId == newestId)
+        state.todos.changeSets.any((c) => c.finishedTaskId == newestId)
         ? null
         : newestId;
     for (final d in done) {
@@ -313,7 +313,7 @@ class LeadRowMerger {
           task: d.task,
           state: state,
           nextReadyId: d.task.id == fallbackFor
-              ? state.backlog.nextReadyId
+              ? state.todos.nextReadyId
               : null,
         ), key: d.task.id),
       ));
@@ -338,10 +338,10 @@ class LeadRowMerger {
         ), key: decision.id),
       ));
     }
-    for (final changeSet in state.backlog.changeSets) {
+    for (final changeSet in state.todos.changeSets) {
       timed.add((
         at: changeSet.at,
-        row: TranscriptRow.extension(kLeadRowBacklogChanges, (
+        row: TranscriptRow.extension(kLeadRowTodosChanges, (
           changeSet: changeSet,
           state: state,
         ), key: changeSet.id),

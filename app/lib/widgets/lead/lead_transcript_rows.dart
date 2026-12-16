@@ -21,7 +21,7 @@ import '../../providers/pending_lead_task.dart';
 import '../../services/app_settings_service.dart';
 import '../agent_transcript_view.dart';
 import '../transcript/composer_override.dart';
-import 'lead_backlog_changes_card.dart';
+import 'lead_todo_changes_card.dart';
 import 'lead_chat_rows.dart';
 import 'lead_composer_hook.dart';
 import 'lead_confirm_card.dart';
@@ -50,7 +50,7 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowAnswerTo, _answerToRow);
   registerTranscriptRowBuilder(kLeadRowDecision, _decisionRow);
   registerTranscriptRowBuilder(kLeadRowPlan, _planRow);
-  registerTranscriptRowBuilder(kLeadRowBacklogChanges, _backlogChangesRow);
+  registerTranscriptRowBuilder(kLeadRowTodosChanges, _todosChangesRow);
   registerTranscriptRowBuilder(kLeadRowCancelConfirm, _cancelConfirmRow);
   registerTranscriptRowBuilder(kLeadRowStoreUnreadable, _storeUnreadableRow);
   registerTranscriptExtras(_extras);
@@ -159,7 +159,7 @@ Widget _doneRow(BuildContext context, String sessionId, Object payload) {
   );
 }
 
-/// The offer under a finished task when no backlog change set made one.
+/// The offer under a finished task when no to-do list change set made one.
 class _NextUpLine extends ConsumerWidget {
   const _NextUpLine({required this.state, required this.itemId});
 
@@ -168,8 +168,8 @@ class _NextUpLine extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    LeadBacklogItemModel? item;
-    for (final i in state.backlog.items) {
+    LeadTodoItemModel? item;
+    for (final i in state.todos.items) {
       if (i.id == itemId) item = i;
     }
     if (item == null) return const SizedBox.shrink();
@@ -243,13 +243,13 @@ Widget _planRow(BuildContext context, String sessionId, Object payload) {
   return _band(LeadPlanCard(plan: p.plan, state: p.state));
 }
 
-Widget _backlogChangesRow(
+Widget _todosChangesRow(
   BuildContext context,
   String sessionId,
   Object payload,
 ) {
   final p = payload as ({LeadChangeSetModel changeSet, LeadStateModel state});
-  return _band(LeadBacklogChangesCard(changeSet: p.changeSet, state: p.state));
+  return _band(LeadTodosChangesCard(changeSet: p.changeSet, state: p.state));
 }
 
 Widget _cancelConfirmRow(
@@ -333,8 +333,8 @@ TranscriptSessionExtras? _extras(
     state: state,
     phone: phone,
     onOpenTask: openTask,
-    onOpenBacklog: () => openLeadBacklog(context, ref, sessionId),
-    backlogOpen: slot is LeadSlotBacklog && slot.sessionId == sessionId,
+    onOpenTodos: () => openLeadTodos(context, ref, sessionId),
+    todosOpen: slot is LeadSlotTodos && slot.sessionId == sessionId,
   );
   return TranscriptSessionExtras(
     rows: (base) => merger.merge(base, state, raw: raw),

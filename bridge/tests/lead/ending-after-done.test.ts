@@ -72,7 +72,7 @@ describe("how a task ends is a goal the user asked for", () => {
     await until(() => events().includes("https://github.com/acme/app/pull/42"), "the pr_opened event");
   });
 
-  test("finishing again does not ask the Lead to re-plan the backlog a second time", async () => {
+  test("finishing again does not ask the Lead to re-plan the to-do list a second time", async () => {
     const t = await finished();
     const added = await prGoal(t);
     const goalId = added.ok ? (added.result as { goalId: string }).goalId : "";
@@ -81,7 +81,7 @@ describe("how a task ends is a goal the user asked for", () => {
     await rig.call(t.id, "mark_goal_done", { goalId, summary: "opened", citation: "https://github.com/acme/app/pull/42" });
     await until(() => rig.injected.filter((l) => l.text.includes("is done")).length > before, "the done line");
     const line = rig.injected.filter((l) => l.text.includes("is done")).at(-1)!.text;
-    expect(line).not.toContain("backlog");
+    expect(line).not.toContain("todos");
   });
 
   test("a second miss with nothing new from the agent raises a no_proof card", async () => {

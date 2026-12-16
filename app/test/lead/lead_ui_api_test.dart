@@ -324,7 +324,7 @@ void main() {
     });
   });
 
-  testWidgets('decision, message and backlog actions send exact maps', (
+  testWidgets('decision, message and to-do actions send exact maps', (
     tester,
   ) async {
     final sent = <Map<String, Object?>>[];
@@ -339,10 +339,10 @@ void main() {
         (questionId: 'q1', optionId: 'a', text: null, needsYouId: 'ny1'),
       ]);
       await a.getPlan('p1');
-      await a.backlogMove('t1', 2);
-      await a.backlogDrop('t1');
-      await a.backlogOk('t1');
-      await a.backlogKeep('t1');
+      await a.todoMove('t1', 2);
+      await a.todoDrop('t1');
+      await a.todoOk('t1');
+      await a.todoKeep('t1');
       await a.suggestionAdd('t1');
       await a.suggestionDismiss('t1');
       await a.setKeepGoing(true);
@@ -368,10 +368,10 @@ void main() {
         ],
       },
       {'kind': 'get_plan', 'planId': 'p1'},
-      {'kind': 'backlog_move', 'taskId': 't1', 'toPosition': 2},
-      {'kind': 'backlog_drop', 'taskId': 't1'},
-      {'kind': 'backlog_ok', 'taskId': 't1'},
-      {'kind': 'backlog_keep', 'taskId': 't1'},
+      {'kind': 'todo_move', 'taskId': 't1', 'toPosition': 2},
+      {'kind': 'todo_drop', 'taskId': 't1'},
+      {'kind': 'todo_ok', 'taskId': 't1'},
+      {'kind': 'todo_keep', 'taskId': 't1'},
       {'kind': 'suggestion_add', 'taskId': 't1'},
       {'kind': 'suggestion_dismiss', 'taskId': 't1'},
       {'kind': 'set_keep_going', 'on': true},
@@ -379,7 +379,7 @@ void main() {
     ]);
   });
 
-  testWidgets('opening the backlog panel closes the task panel and back', (
+  testWidgets('opening the to-do list panel closes the task panel and back', (
     tester,
   ) async {
     final container = ProviderContainer();
@@ -388,14 +388,14 @@ void main() {
       sessionId: 's1',
       taskId: 't1',
     ));
-    container.read(leadBacklogPanelProvider.notifier).set('s1');
+    container.read(leadTodosPanelProvider.notifier).set('s1');
     expect(container.read(leadPanelTaskProvider), isNull);
-    expect(container.read(leadBacklogPanelProvider), 's1');
+    expect(container.read(leadTodosPanelProvider), 's1');
     container.read(leadPanelTaskProvider.notifier).set((
       sessionId: 's1',
       taskId: 't2',
     ));
-    expect(container.read(leadBacklogPanelProvider), isNull);
+    expect(container.read(leadTodosPanelProvider), isNull);
     container.read(leadPanelTaskProvider.notifier).set(null);
     expect(container.read(leadPanelTaskProvider), isNull);
   });

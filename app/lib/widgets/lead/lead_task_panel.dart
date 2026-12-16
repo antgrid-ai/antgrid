@@ -6,7 +6,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../lead/lead_open_task.dart' show openLeadBacklog;
+import '../../lead/lead_open_task.dart' show openLeadTodos;
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
@@ -645,7 +645,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                         onPressed: () {
                           final session = ref.read(activeSessionProvider);
                           if (session != null) {
-                            openLeadBacklog(context, ref, session.id);
+                            openLeadTodos(context, ref, session.id);
                           }
                         },
                       ),

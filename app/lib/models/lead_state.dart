@@ -289,16 +289,16 @@ enum LeadDecisionScope {
   );
 }
 
-enum LeadBacklogSource {
+enum LeadTodosSource {
   user('user'),
   agent('agent'),
   lead('lead'),
   unknown('unknown');
 
-  const LeadBacklogSource(this.wire);
+  const LeadTodosSource(this.wire);
   final String wire;
 
-  static LeadBacklogSource fromWire(String? s) => values.firstWhere(
+  static LeadTodosSource fromWire(String? s) => values.firstWhere(
     (v) => v.wire == s && v != unknown,
     orElse: () => unknown,
   );
@@ -1006,8 +1006,8 @@ class LeadWakeModel {
 }
 
 @immutable
-class LeadBacklogConfirmed {
-  const LeadBacklogConfirmed({
+class LeadTodosConfirmed {
+  const LeadTodosConfirmed({
     required this.at,
     required this.by,
     this.planId,
@@ -1021,12 +1021,12 @@ class LeadBacklogConfirmed {
   final String? planId;
   final String okMessageId;
 
-  static LeadBacklogConfirmed? fromJson(Map<String, dynamic> json) {
+  static LeadTodosConfirmed? fromJson(Map<String, dynamic> json) {
     final at = _int(json['at']);
     final by = json['by'];
     final okMessageId = json['okMessageId'];
     if (at == null || by is! String || okMessageId is! String) return null;
-    return LeadBacklogConfirmed(
+    return LeadTodosConfirmed(
       at: at,
       by: by,
       planId: _str(json['planId']),
@@ -1036,8 +1036,8 @@ class LeadBacklogConfirmed {
 }
 
 @immutable
-class LeadBacklogNeedsOk {
-  const LeadBacklogNeedsOk({
+class LeadTodosNeedsOk {
+  const LeadTodosNeedsOk({
     required this.at,
     required this.reason,
     required this.changeId,
@@ -1047,18 +1047,18 @@ class LeadBacklogNeedsOk {
   final String reason;
   final String changeId;
 
-  static LeadBacklogNeedsOk? fromJson(Map<String, dynamic> json) {
+  static LeadTodosNeedsOk? fromJson(Map<String, dynamic> json) {
     final at = _int(json['at']);
     final reason = json['reason'];
     final changeId = json['changeId'];
     if (at == null || reason is! String || changeId is! String) return null;
-    return LeadBacklogNeedsOk(at: at, reason: reason, changeId: changeId);
+    return LeadTodosNeedsOk(at: at, reason: reason, changeId: changeId);
   }
 }
 
 @immutable
-class LeadBacklogPendingGoal {
-  const LeadBacklogPendingGoal({
+class LeadTodosPendingGoal {
+  const LeadTodosPendingGoal({
     required this.title,
     this.ref,
     required this.text,
@@ -1072,12 +1072,12 @@ class LeadBacklogPendingGoal {
   final LeadProofKind proofKind;
   final String? expects;
 
-  static LeadBacklogPendingGoal? fromJson(Map<String, dynamic> json) {
+  static LeadTodosPendingGoal? fromJson(Map<String, dynamic> json) {
     final title = json['title'];
     final text = json['text'];
     final proof = json['proof'];
     if (title is! String || text is! String || proof is! Map) return null;
-    return LeadBacklogPendingGoal(
+    return LeadTodosPendingGoal(
       title: title,
       ref: _str(json['ref']),
       text: text,
@@ -1089,8 +1089,8 @@ class LeadBacklogPendingGoal {
 
 /// A Lead proposal the owner has not OK'd; it never touches live goals.
 @immutable
-class LeadBacklogPending {
-  const LeadBacklogPending({
+class LeadTodosPending {
+  const LeadTodosPending({
     this.title,
     this.short,
     this.goals,
@@ -1101,18 +1101,18 @@ class LeadBacklogPending {
   final String? short;
 
   /// Null when the proposal leaves the goals as they are; empty clears them.
-  final List<LeadBacklogPendingGoal>? goals;
+  final List<LeadTodosPendingGoal>? goals;
 
   /// Set when the proposal is to drop the item.
   final String? dropWhy;
 
-  static LeadBacklogPending? fromJson(Map<String, dynamic> json) {
+  static LeadTodosPending? fromJson(Map<String, dynamic> json) {
     final drop = json['drop'];
-    return LeadBacklogPending(
+    return LeadTodosPending(
       title: _str(json['title']),
       short: _str(json['short']),
       goals: json['goals'] is List
-          ? _list(json['goals'], LeadBacklogPendingGoal.fromJson)
+          ? _list(json['goals'], LeadTodosPendingGoal.fromJson)
           : null,
       dropWhy: drop is Map ? _str(drop['why']) : null,
     );
@@ -1120,8 +1120,8 @@ class LeadBacklogPending {
 }
 
 @immutable
-class LeadBacklogDropped {
-  const LeadBacklogDropped({
+class LeadTodosDropped {
+  const LeadTodosDropped({
     required this.at,
     required this.by,
     this.userMessageId,
@@ -1137,11 +1137,11 @@ class LeadBacklogDropped {
   final String? reason;
   final String? leadSuggested;
 
-  static LeadBacklogDropped? fromJson(Map<String, dynamic> json) {
+  static LeadTodosDropped? fromJson(Map<String, dynamic> json) {
     final at = _int(json['at']);
     final by = json['by'];
     if (at == null || by is! String) return null;
-    return LeadBacklogDropped(
+    return LeadTodosDropped(
       at: at,
       by: by,
       userMessageId: _str(json['userMessageId']),
@@ -1152,8 +1152,8 @@ class LeadBacklogDropped {
 }
 
 @immutable
-class LeadBacklogStartedBy {
-  const LeadBacklogStartedBy({
+class LeadTodosStartedBy {
+  const LeadTodosStartedBy({
     required this.kind,
     this.userMessageId,
     required this.at,
@@ -1164,11 +1164,11 @@ class LeadBacklogStartedBy {
   final String? userMessageId;
   final int at;
 
-  static LeadBacklogStartedBy? fromJson(Map<String, dynamic> json) {
+  static LeadTodosStartedBy? fromJson(Map<String, dynamic> json) {
     final kind = json['kind'];
     final at = _int(json['at']);
     if (kind is! String || at == null) return null;
-    return LeadBacklogStartedBy(
+    return LeadTodosStartedBy(
       kind: kind,
       userMessageId: _str(json['userMessageId']),
       at: at,
@@ -1177,8 +1177,8 @@ class LeadBacklogStartedBy {
 }
 
 @immutable
-class LeadBacklogChange {
-  const LeadBacklogChange({
+class LeadTodosChange {
+  const LeadTodosChange({
     required this.id,
     required this.at,
     required this.actor,
@@ -1198,7 +1198,7 @@ class LeadBacklogChange {
   final String detail;
   final String? reason;
 
-  static LeadBacklogChange? fromJson(Map<String, dynamic> json) {
+  static LeadTodosChange? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final at = _int(json['at']);
     final actor = json['actor'];
@@ -1211,7 +1211,7 @@ class LeadBacklogChange {
         kind == LeadChangeKind.unknown) {
       return null;
     }
-    return LeadBacklogChange(
+    return LeadTodosChange(
       id: id,
       at: at,
       actor: actor,
@@ -1223,12 +1223,12 @@ class LeadBacklogChange {
   }
 }
 
-/// What the backlog records about a task: where it came from, what it waits on
+/// What the to-do list records about a task: where it came from, what it waits on
 /// and what the owner has OK'd. A draft carries it without [changes] and
 /// [pending].
 @immutable
-class LeadBacklogMetaModel {
-  const LeadBacklogMetaModel({
+class LeadTodosMetaModel {
+  const LeadTodosMetaModel({
     required this.source,
     this.fromFile,
     this.foundInTaskId,
@@ -1246,34 +1246,34 @@ class LeadBacklogMetaModel {
     this.changes = const [],
   });
 
-  final LeadBacklogSource source;
+  final LeadTodosSource source;
   final String? fromFile;
   final String? foundInTaskId;
   final String? why;
   final bool whyQuoted;
   final String? whyMessageId;
-  final LeadBacklogConfirmed? confirmed;
+  final LeadTodosConfirmed? confirmed;
 
   /// Set while the item is a suggestion nobody added yet.
   final int? suggestedAt;
-  final LeadBacklogNeedsOk? needsOk;
-  final LeadBacklogPending? pending;
+  final LeadTodosNeedsOk? needsOk;
+  final LeadTodosPending? pending;
   final bool handPlaced;
   final String? orderNote;
-  final LeadBacklogDropped? dropped;
-  final LeadBacklogStartedBy? startedBy;
-  final List<LeadBacklogChange> changes;
+  final LeadTodosDropped? dropped;
+  final LeadTodosStartedBy? startedBy;
+  final List<LeadTodosChange> changes;
 
-  static LeadBacklogMetaModel? fromJson(Map<String, dynamic> json) {
-    final source = LeadBacklogSource.fromWire(_str(json['source']));
-    if (source == LeadBacklogSource.unknown) return null;
+  static LeadTodosMetaModel? fromJson(Map<String, dynamic> json) {
+    final source = LeadTodosSource.fromWire(_str(json['source']));
+    if (source == LeadTodosSource.unknown) return null;
     final confirmed = json['confirmed'];
     final suggested = json['suggested'];
     final needsOk = json['needsOk'];
     final pending = json['pending'];
     final dropped = json['dropped'];
     final startedBy = json['startedBy'];
-    return LeadBacklogMetaModel(
+    return LeadTodosMetaModel(
       source: source,
       fromFile: _str(json['fromFile']),
       foundInTaskId: _str(json['foundInTaskId']),
@@ -1281,32 +1281,32 @@ class LeadBacklogMetaModel {
       whyQuoted: _bool(json['whyQuoted']),
       whyMessageId: _str(json['whyMessageId']),
       confirmed: confirmed is Map<String, dynamic>
-          ? LeadBacklogConfirmed.fromJson(confirmed)
+          ? LeadTodosConfirmed.fromJson(confirmed)
           : null,
       suggestedAt: suggested is Map ? _int(suggested['at']) : null,
       needsOk: needsOk is Map<String, dynamic>
-          ? LeadBacklogNeedsOk.fromJson(needsOk)
+          ? LeadTodosNeedsOk.fromJson(needsOk)
           : null,
       pending: pending is Map<String, dynamic>
-          ? LeadBacklogPending.fromJson(pending)
+          ? LeadTodosPending.fromJson(pending)
           : null,
       handPlaced: _bool(json['handPlaced']),
       orderNote: _str(json['orderNote']),
       dropped: dropped is Map<String, dynamic>
-          ? LeadBacklogDropped.fromJson(dropped)
+          ? LeadTodosDropped.fromJson(dropped)
           : null,
       startedBy: startedBy is Map<String, dynamic>
-          ? LeadBacklogStartedBy.fromJson(startedBy)
+          ? LeadTodosStartedBy.fromJson(startedBy)
           : null,
-      changes: _list(json['changes'], LeadBacklogChange.fromJson),
+      changes: _list(json['changes'], LeadTodosChange.fromJson),
     );
   }
 }
 
-/// A compact backlog row of a `lead:state` frame.
+/// A compact to-do row of a `lead:state` frame.
 @immutable
-class LeadBacklogItemModel {
-  const LeadBacklogItemModel({
+class LeadTodoItemModel {
+  const LeadTodoItemModel({
     required this.id,
     required this.title,
     required this.short,
@@ -1337,7 +1337,7 @@ class LeadBacklogItemModel {
 
   /// Rank among the open items that are not suggestions; 0 for a suggestion.
   final int position;
-  final LeadBacklogSource source;
+  final LeadTodosSource source;
   final String? fromFile;
   final String? foundInTitle;
   final String? why;
@@ -1353,21 +1353,21 @@ class LeadBacklogItemModel {
   final String? orderNote;
   final String? firstMessageId;
 
-  static LeadBacklogItemModel? fromJson(Map<String, dynamic> json) {
+  static LeadTodoItemModel? fromJson(Map<String, dynamic> json) {
     final id = json['id'];
     final title = json['title'];
     final short = json['short'];
     final position = _int(json['position']);
-    final source = LeadBacklogSource.fromWire(_str(json['source']));
+    final source = LeadTodosSource.fromWire(_str(json['source']));
     if (id is! String ||
         title is! String ||
         short is! String ||
         position == null ||
-        source == LeadBacklogSource.unknown) {
+        source == LeadTodosSource.unknown) {
       return null;
     }
     final needsOk = json['needsOk'];
-    return LeadBacklogItemModel(
+    return LeadTodoItemModel(
       id: id,
       title: title,
       short: short,
@@ -1438,7 +1438,7 @@ class LeadPlanHeaderModel {
   }
 }
 
-/// One line of a change set: what changed in the backlog and why.
+/// One line of a change set: what changed in the to-do list and why.
 @immutable
 class LeadChangeLine {
   const LeadChangeLine({
@@ -1471,7 +1471,7 @@ class LeadChangeLine {
   }
 }
 
-/// The backlog changes made around one finished task, for the card that says
+/// The to-do list changes made around one finished task, for the card that says
 /// what moved.
 @immutable
 class LeadChangeSetModel {
@@ -1570,10 +1570,10 @@ class LeadLeftOutModel {
   }
 }
 
-/// The backlog block of a `lead:state` frame.
+/// The to-do list block of a `lead:state` frame.
 @immutable
-class LeadBacklogModel {
-  const LeadBacklogModel({
+class LeadTodosModel {
+  const LeadTodosModel({
     this.keepGoing = false,
     this.keepGoingWaits = false,
     this.items = const [],
@@ -1589,7 +1589,7 @@ class LeadBacklogModel {
 
   /// Keep going is on but waits on work that depends on an open card.
   final bool keepGoingWaits;
-  final List<LeadBacklogItemModel> items;
+  final List<LeadTodoItemModel> items;
   final List<LeadPlanHeaderModel> plans;
   final List<LeadLeftOutModel> leftOut;
   final List<LeadChangeSetModel> changeSets;
@@ -1598,12 +1598,12 @@ class LeadBacklogModel {
   final String? nextReadyId;
 
   /// Confirmed items in the order the owner will see them run.
-  List<LeadBacklogItemModel> get upNext => [
+  List<LeadTodoItemModel> get upNext => [
     for (final i in items)
       if (!i.suggested) i,
   ]..sort((a, b) => a.position.compareTo(b.position));
 
-  List<LeadBacklogItemModel> get suggestions => [
+  List<LeadTodoItemModel> get suggestions => [
     for (final i in items)
       if (i.suggested) i,
   ];
@@ -1618,11 +1618,11 @@ class LeadBacklogModel {
     return newest;
   }
 
-  static LeadBacklogModel? fromJson(Map<String, dynamic> json) {
-    return LeadBacklogModel(
+  static LeadTodosModel? fromJson(Map<String, dynamic> json) {
+    return LeadTodosModel(
       keepGoing: _bool(json['keepGoing']),
       keepGoingWaits: _bool(json['keepGoingWaits']),
-      items: _list(json['items'], LeadBacklogItemModel.fromJson),
+      items: _list(json['items'], LeadTodoItemModel.fromJson),
       plans: _list(json['plans'], LeadPlanHeaderModel.fromJson),
       leftOut: _list(json['leftOut'], LeadLeftOutModel.fromJson),
       changeSets: _list(json['changeSets'], LeadChangeSetModel.fromJson),
@@ -1913,7 +1913,7 @@ class LeadTaskDetailModel {
     this.now,
     this.lastActivityAt,
     this.afterTaskIds = const [],
-    this.backlog,
+    this.todos,
     this.wake,
     this.hold,
     this.busy = false,
@@ -1947,7 +1947,7 @@ class LeadTaskDetailModel {
 
   /// Tasks that must be done before this one starts.
   final List<String> afterTaskIds;
-  final LeadBacklogMetaModel? backlog;
+  final LeadTodosMetaModel? todos;
   final LeadWakeModel? wake;
 
   final LeadHoldModel? hold;
@@ -1997,7 +1997,7 @@ class LeadTaskDetailModel {
     final now = json['now'];
     final hold = json['hold'];
     final base = json['base'];
-    final backlog = json['backlog'];
+    final todos = json['todos'];
     final wake = json['wake'];
     return LeadTaskDetailModel(
       id: id,
@@ -2016,8 +2016,8 @@ class LeadTaskDetailModel {
       now: now is Map<String, dynamic> ? LeadNowModel.fromJson(now) : null,
       lastActivityAt: _int(json['lastActivityAt']),
       afterTaskIds: _strings(json['afterTaskIds']),
-      backlog: backlog is Map<String, dynamic>
-          ? LeadBacklogMetaModel.fromJson(backlog)
+      todos: todos is Map<String, dynamic>
+          ? LeadTodosMetaModel.fromJson(todos)
           : null,
       wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
       hold: hold is Map<String, dynamic> ? LeadHoldModel.fromJson(hold) : null,
@@ -2639,7 +2639,7 @@ class LeadStateModel {
     required this.quiet,
     this.leadAnswers = const [],
     this.decisions = const [],
-    this.backlog = const LeadBacklogModel(),
+    this.todos = const LeadTodosModel(),
   });
 
   final String projectId;
@@ -2657,7 +2657,7 @@ class LeadStateModel {
   /// Answers the Lead gave to agent questions, newest window only.
   final List<LeadAnswerSummary> leadAnswers;
   final List<LeadDecisionModel> decisions;
-  final LeadBacklogModel backlog;
+  final LeadTodosModel todos;
 
   bool get isOpen => lead != null && lead!.status != LeadRunStatus.closed;
 
@@ -2715,7 +2715,7 @@ class LeadStateModel {
       return null;
     }
     final lead = json['lead'];
-    final backlog = json['backlog'];
+    final todos = json['todos'];
     return LeadStateModel(
       projectId: projectId,
       at: at,
@@ -2730,9 +2730,9 @@ class LeadStateModel {
       quiet: quiet,
       leadAnswers: _list(json['leadAnswers'], LeadAnswerSummary.fromStateJson),
       decisions: _list(json['decisions'], LeadDecisionModel.fromJson),
-      backlog: backlog is Map<String, dynamic>
-          ? (LeadBacklogModel.fromJson(backlog) ?? const LeadBacklogModel())
-          : const LeadBacklogModel(),
+      todos: todos is Map<String, dynamic>
+          ? (LeadTodosModel.fromJson(todos) ?? const LeadTodosModel())
+          : const LeadTodosModel(),
     );
   }
 }

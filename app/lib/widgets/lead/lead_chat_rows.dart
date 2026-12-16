@@ -55,12 +55,12 @@ class LeadTriageLine extends ConsumerWidget {
           if (leadTaskActive(t) && t.id != currentTaskId) t,
       ]..sort((a, b) => a.order.compareTo(b.order));
 
-  /// A confirmed backlog item is cited by id like a task but travels only in
-  /// the backlog, so a name is looked up in both.
+  /// A confirmed to-do is cited by id like a task but travels only in
+  /// the to-do list, so a name is looked up in both.
   String? _name(String id) {
     final t = _task(id);
     if (t != null) return t.short.isEmpty ? t.title : t.short;
-    for (final i in state.backlog.items) {
+    for (final i in state.todos.items) {
       if (i.id == id) return i.short.isEmpty ? i.title : i.short;
     }
     return null;

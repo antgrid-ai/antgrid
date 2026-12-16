@@ -111,7 +111,7 @@ describe("where a merge or pull request lands", () => {
     const id = await openLeadRow(rig);
     writeFileSync(join(rig.repo, "TODO.md"), "- do thing 1\n");
     const bad = { title: "m", quote: "do thing 1", proof: { kind: "pull_request", into: "lead/x/1" }, expects: "the link" };
-    const r = await rig.call(id, "propose_backlog", {
+    const r = await rig.call(id, "propose_todos", {
       source: { kind: "file", path: "TODO.md" }, intro: "Plan.", leftOut: [],
       items: [{ title: "One", short: "1", orderNote: "", after: [], goals: [bad] }],
     });
@@ -149,10 +149,10 @@ describe("a plan's new branches", () => {
   test("two items cannot name the same new branch", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
-    const r = await rig.call(id, "propose_backlog", plan(() => ({ newBranch: { name: "feat/x" } })));
+    const r = await rig.call(id, "propose_todos", plan(() => ({ newBranch: { name: "feat/x" } })));
     expect(r).toMatchObject({ ok: false, error: { code: "INVALID_ARGUMENT" } });
     expect(!r.ok && r.error.message).toContain("feat/x");
-    const ok = await rig.call(id, "propose_backlog", plan((n) => ({ newBranch: { name: `feat/x${n}` } })));
+    const ok = await rig.call(id, "propose_todos", plan((n) => ({ newBranch: { name: `feat/x${n}` } })));
     expect(ok.ok).toBe(true);
   });
 
@@ -161,7 +161,7 @@ describe("a plan's new branches", () => {
     const id = await openLeadRow(rig);
     let waiting: string | undefined;
     const tryPlan = async (landsOn: unknown) => {
-      const p = await rig.call(id, "propose_backlog", { ...plan(() => landsOn, 1), ...(waiting ? { replacesPlanId: waiting } : {}) });
+      const p = await rig.call(id, "propose_todos", { ...plan(() => landsOn, 1), ...(waiting ? { replacesPlanId: waiting } : {}) });
       expect(p.ok).toBe(true);
       const planId = String((p as any).result.planId);
       const res = await rig.svc.request({ kind: "confirm_plan", planId } as never, LOCAL).then(() => "ok", (e: { code: string }) => e.code);

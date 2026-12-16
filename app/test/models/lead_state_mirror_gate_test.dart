@@ -215,14 +215,14 @@ void main() {
     _expectRead(_tsKeys('LeadAnswerBasisWire'), 'LeadAnswerBasis');
   });
 
-  test('the backlog and plan shapes are read in full', () {
-    _expectRead(_tsKeys('LeadBacklogWire'), 'LeadBacklogModel');
-    _expectRead(_tsKeys('LeadBacklogMetaSchema'), 'LeadBacklogMetaModel');
-    _expectRead(_tsKeys('LeadBacklogItemWire'), 'LeadBacklogItemModel');
+  test('the to-do list and plan shapes are read in full', () {
+    _expectRead(_tsKeys('LeadTodosWire'), 'LeadTodosModel');
+    _expectRead(_tsKeys('LeadTodosMetaSchema'), 'LeadTodosMetaModel');
+    _expectRead(_tsKeys('LeadTodoItemWire'), 'LeadTodoItemModel');
     _expectRead(_tsKeys('LeadPlanHeaderWire'), 'LeadPlanHeaderModel');
     _expectRead(_tsKeys('LeadChangeSetWire'), 'LeadChangeSetModel');
     _expectRead(_tsKeys('LeadDroppedWire'), 'LeadDroppedModel');
-    _expectRead(_tsKeys('BacklogPlanSchema'), 'LeadPlanModel');
+    _expectRead(_tsKeys('TodosPlanSchema'), 'LeadPlanModel');
   });
 
   test('LeadSafeguardSchema keys are all read by LeadSafeguardModel', () {
@@ -267,7 +267,7 @@ void main() {
     );
   });
 
-  test('the decision, question and backlog enums are mirrored', () {
+  test('the decision, question and to-do enums are mirrored', () {
     _expectEnum(
       _enumAfter('const LeadDecisionStateSchema'),
       LeadDecisionState.values.map((e) => e.wire),
@@ -304,22 +304,22 @@ void main() {
       'triage outcome',
     );
     _expectEnum(
-      _enumAfter('const LeadBacklogMetaSchema'),
-      LeadBacklogSource.values.map((e) => e.wire),
-      'backlog source',
+      _enumAfter('const LeadTodosMetaSchema'),
+      LeadTodosSource.values.map((e) => e.wire),
+      'to-do source',
     );
     _expectEnum(
-      _enumAfter('const BacklogChangeKindSchema'),
+      _enumAfter('const TodosChangeKindSchema'),
       LeadChangeKind.values.map((e) => e.wire),
-      'backlog change kind',
+      'to-do change kind',
     );
     _expectEnum(
-      _enumAfter('const BacklogPlanSchema'),
+      _enumAfter('const TodosPlanSchema'),
       LeadPlanStatus.values.map((e) => e.wire),
       'plan status',
     );
     _expectEnum(
-      _enumAfter('const BacklogChangeSetSchema'),
+      _enumAfter('const TodosChangeSetSchema'),
       LeadNextUp.values.map((e) => e.wire),
       'next up',
     );
@@ -402,7 +402,7 @@ void main() {
     expect(_tsKeys('LeadStateMessage'), containsAll(['projectId', 'quiet']));
     expect(
       _tsKeys('LeadStateMessage'),
-      containsAll(['decisions', 'backlog', 'leadAnswers']),
+      containsAll(['decisions', 'todos', 'leadAnswers']),
     );
     expect(_tsKeys('LeadDraftWire'), isNot(contains('history')));
     expect(_tsKeys('LeadDraftWire'), contains('needsYouIds'));

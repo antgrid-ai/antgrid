@@ -489,7 +489,7 @@ void main() {
     expect(link('Earlier \u00b7 1'), findsOneWidget);
   });
 
-  testWidgets('project decisions add a link that opens the backlog', (
+  testWidgets('project decisions add a link that opens the to-do list', (
     tester,
   ) async {
     await _pump(
@@ -519,7 +519,7 @@ void main() {
     final container = ProviderScope.containerOf(
       tester.element(find.byType(LeadTaskPanel)),
     );
-    expect(container.read(leadBacklogPanelProvider), 's-lead');
+    expect(container.read(leadTodosPanelProvider), 's-lead');
   });
 
   testWidgets('only project decisions show just the link', (tester) async {

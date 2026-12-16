@@ -21,7 +21,7 @@ const task = (id: string, over: Row = {}): Row => ({
 
 function store(over: Row = {}): LeadStoreState {
   return {
-    tasks: [], decisions: [], userMessages: [], needsYou: [], workers: [], backlog: { keepGoing: false }, ...over,
+    tasks: [], decisions: [], userMessages: [], needsYou: [], workers: [], todos: { keepGoing: false }, ...over,
   } as unknown as LeadStoreState;
 }
 
@@ -174,17 +174,17 @@ describe("the suffixes follow the store", () => {
     expect(head(need({ taskId: "other" }))).not.toContain("waits for the user");
   });
 
-  test("a closed task and its backlog place", () => {
+  test("a closed task and its to-do place", () => {
     const s = store({
       tasks: [
-        task("task-1", { state: "draft", closedAt: 5, backlog: { confirmed: { at: 1 }, needsOk: { at: 1 } } }),
-        task("task-2", { state: "draft", order: 1, backlog: { confirmed: { at: 1 } } }),
+        task("task-1", { state: "draft", closedAt: 5, todos: { confirmed: { at: 1 }, needsOk: { at: 1 } } }),
+        task("task-2", { state: "draft", order: 1, todos: { confirmed: { at: 1 } } }),
       ],
     });
     expect(head(s)).toContain(" · closed");
-    const out = render(store({ tasks: [task("task-2", { state: "draft", order: 1, backlog: { confirmed: { at: 1 }, needsOk: { at: 1 } } }), task("task-3", { state: "draft", order: 2, backlog: { confirmed: { at: 1 } } })] }), ["task-2"]);
-    expect(out).toContain("Backlog: 1 of 2 open · next: Task task-3 · needs the user's OK");
-    expect(out).toContain("Backlog: 0 running, 2 up next, 0 suggested by you, keep going off");
+    const out = render(store({ tasks: [task("task-2", { state: "draft", order: 1, todos: { confirmed: { at: 1 }, needsOk: { at: 1 } } }), task("task-3", { state: "draft", order: 2, todos: { confirmed: { at: 1 } } })] }), ["task-2"]);
+    expect(out).toContain("To-do: 1 of 2 open · next: Task task-3 · needs the user's OK");
+    expect(out).toContain("To-do: 0 running, 2 up next, 0 suggested by you, keep going off");
   });
 });
 

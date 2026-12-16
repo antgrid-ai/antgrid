@@ -63,9 +63,9 @@ void main() {
   ) async {
     final s = leadStateFixture(
       decisions: [leadDecisionJson('d1', taskId: 'b2')],
-      backlog: leadBacklogJson(
+      todos: leadTodosJson(
         items: [
-          leadBacklogItemJson(
+          leadTodoItemJson(
             'b2',
             title: 'Export logs',
             short: 'Logs',

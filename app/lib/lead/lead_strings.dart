@@ -61,7 +61,7 @@ String leadErrorText(String? code) => switch (code) {
   'UNKNOWN_DECISION' => kLeadDecisionGone,
   'PLAN_NOT_WAITING' => 'That plan changed. Look at the newest one.',
   'PLAN_QUESTION_OPEN' => 'Answer the question first.',
-  'BACKLOG_FULL' => 'The backlog is full. Drop some items first.',
+  'TODOS_FULL' => 'The to-do list is full. Drop some to-dos first.',
   'NEEDS_OK' => 'Review the change first.',
   'DRAFT_CHANGED' => 'This changed since you looked. Review it again.',
   'BRANCH_EXISTS' =>
@@ -623,15 +623,15 @@ const String kLeadAskNote =
 String leadAnswerTo(String q) => 'Answer to: $q';
 String leadReplacedBy(String t) => 'Replaced by $t';
 
-// ---- Backlog ---------------------------------------------------------------
+// ---- To-do ---------------------------------------------------------------
 
 String leadUpNextToggle(int n, {required bool open}) =>
     '$n up next ${open ? '▾' : '▸'}';
-const String kLeadBacklogTitle = 'Backlog';
+const String kLeadTodosTitle = 'To-do';
 
 /// With no [file] the source clause is left off; the phone also drops the
 /// import time.
-String leadBacklogSub({
+String leadTodosSub({
   String? file,
   String? time,
   required int running,
@@ -644,13 +644,13 @@ String leadBacklogSub({
   return 'From $file, imported $time · $counts';
 }
 
-const String kLeadCloseBacklogAria = 'Close backlog';
+const String kLeadCloseTodosAria = 'Close to-do list';
 const String kLeadKeepGoing = 'Keep going';
 const String kLeadKeepGoingHelp =
     'Start confirmed items in order. Stops when something needs you.';
 const String kLeadKeepGoingHelpPhone = 'Start confirmed items in order';
 const String kLeadKeepGoingWaits = 'Keep going waits for you';
-String leadBacklogRunning(int n) => 'Running · $n';
+String leadTodosRunning(int n) => 'Running · $n';
 String leadRunningPhone(String now) => 'Running · $now';
 const String kLeadOpenArrow = 'Open ▸';
 String leadUpNextHeading(int n, {bool phone = false}) => phone
@@ -696,13 +696,13 @@ String leadDroppedRow(
 
 String leadLeftOutAtImport(String text, String why) =>
     '$text · left out at import, $why';
-const String kLeadBacklogFooter =
+const String kLeadTodosFooter =
     'To split, rewrite or add items, ask the Lead in the chat.';
 
 // ---- Plan card -------------------------------------------------------------
 
 String leadPlanHeading(String? file) =>
-    file == null || file.isEmpty ? 'Backlog' : 'Backlog from $file';
+    file == null || file.isEmpty ? 'To-do' : 'To-do from $file';
 String leadPlanGoal(String q) => 'Goal: “$q”';
 String leadLeftOut(int n) => 'Left out · $n';
 String leadLeftOutRow(String t, String w) => '“$t” · $w';
@@ -714,18 +714,18 @@ String leadPlanOkButton(String first) => 'OK, start $first';
 const String kLeadPlanChangeHint = 'To change something, reply in the chat.';
 String leadPlanConfirmedHeading(String? file, int n) =>
     file == null || file.isEmpty
-    ? 'Backlog · $n items'
-    : 'Backlog from $file · $n items';
+    ? 'To-do · $n items'
+    : 'To-do from $file · $n items';
 String leadPlanConfirmed(String time, int q) =>
     'You confirmed it at $time · $q ${q == 1 ? 'question' : 'questions'} answered';
-const String kLeadOpenBacklog = 'Open backlog ▸';
+const String kLeadOpenTodos = 'Open to-do list ▸';
 String leadPlanNewBranchNote(int item, String name, String from) =>
     'Item #$item is worked on a new branch, $name, made from $from when its agent starts.';
 
-// ---- Backlog changes card --------------------------------------------------
+// ---- To-do changes card --------------------------------------------------
 
-String leadBacklogChanges(int n) => 'Backlog changes · $n';
-String leadBacklogChangesSub(String task) =>
+String leadTodosChanges(int n) => 'To-do changes · $n';
+String leadTodosChangesSub(String task) =>
     'What finishing $task changed, and why.';
 const String kLeadChangeReady = 'Ready';
 const String kLeadChangeMovedUp = 'Moved up';

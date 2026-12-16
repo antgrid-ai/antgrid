@@ -130,7 +130,7 @@ describe("lead tool refusals", () => {
     expect(draftId).not.toBe(started);
     await rig.svc.request({ kind: "rebind_message", userMessageId: msgId, taskId: started } as never, LOCAL);
     expect(rig.svc.state().tasks.filter((t) => t.closedAt === undefined).map((t) => t.id)).toEqual([started]);
-    expect(rig.svc.state().tasks.find((t) => t.id === draftId)?.backlog?.dropped?.reason).toBe("Its message moved to another task");
+    expect(rig.svc.state().tasks.find((t) => t.id === draftId)?.todos?.dropped?.reason).toBe("Its message moved to another task");
     expect(rig.svc.state().userMessages.find((x) => x.id === msgId)!.taskId).toBe(started);
   });
 
@@ -295,7 +295,7 @@ describe("lead tool refusals", () => {
       const s = r.result as any;
       expect(s.projectDecisions).toEqual([]);
       expect(s.unusedDecisions).toEqual([]);
-      expect(s.backlog.items).toEqual([]);
+      expect(s.todos.items).toEqual([]);
     }
   });
 });

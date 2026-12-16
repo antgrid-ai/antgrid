@@ -107,7 +107,7 @@ LeadStateModel _full(
   'quiet': false,
   'leadAnswers': leadAnswers,
   'decisions': decisions,
-  'backlog': {
+  'todos': {
     'keepGoing': false,
     'items': items,
     'plans': plans,
@@ -654,7 +654,7 @@ void main() {
           },
         ],
       );
-      expect(state.backlog.items.single.id, 'b1');
+      expect(state.todos.items.single.id, 'b1');
       final out = LeadRowMerger().merge(base, state, raw: false);
       expect(
         _labels(out).where((l) => l.startsWith('lead.confirm')),
@@ -711,7 +711,7 @@ void main() {
         ),
         raw: false,
       );
-      expect(_labels(out), ['u1', 'a1', 'lead.backlog_changes:c1', 'u2', 'a2']);
+      expect(_labels(out), ['u1', 'a1', 'lead.todo_changes:c1', 'u2', 'a2']);
     });
 
     test('the Done row carries nextReadyId unless a change set finished the '

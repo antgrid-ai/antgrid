@@ -1,10 +1,10 @@
-// The backlog panel: what it shows is read off the laid-out tree, and every
+// The to-do list panel: what it shows is read off the laid-out tree, and every
 // control is checked by the request it sends.
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/design/ab_theme.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
-import 'package:antgrid/widgets/lead/lead_backlog_panel.dart';
+import 'package:antgrid/widgets/lead/lead_todos_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,15 +12,15 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../lead/lead_fixtures.dart';
 
-LeadTaskDetailModel _detail(String id, {Map<String, Object?>? backlog}) {
-  final json = {...leadDraftJson(id: id, title: 'Export logs'), 'backlog': ?backlog};
+LeadTaskDetailModel _detail(String id, {Map<String, Object?>? todos}) {
+  final json = {...leadDraftJson(id: id, title: 'Export logs'), 'todos': ?todos};
   return LeadTaskDetailModel.fromJson(Map<String, dynamic>.from(json))!;
 }
 
-Map<String, Object?> _items() => leadBacklogJson(
+Map<String, Object?> _items() => leadTodosJson(
   keepGoing: true,
   items: [
-    leadBacklogItemJson(
+    leadTodoItemJson(
       'b1',
       title: 'Settings search',
       position: 1,
@@ -28,7 +28,7 @@ Map<String, Object?> _items() => leadBacklogJson(
       ready: false,
       waitsOn: 'Dark mode tokens',
     ),
-    leadBacklogItemJson(
+    leadTodoItemJson(
       'b2',
       title: 'Export logs',
       position: 2,
@@ -37,19 +37,19 @@ Map<String, Object?> _items() => leadBacklogJson(
       needsOkReason: 'adds a command',
       ready: false,
     ),
-    leadBacklogItemJson(
+    leadTodoItemJson(
       'b3',
       title: 'Toast overlap on phone',
       position: 3,
       confirmedAt: leadAt(9, 12),
     ),
-    leadBacklogItemJson(
+    leadTodoItemJson(
       'b4',
       title: 'Release notes page',
       position: 4,
       ready: false,
     ),
-    leadBacklogItemJson(
+    leadTodoItemJson(
       's1',
       title: 'Add a test for the theme switch',
       suggested: true,
@@ -76,7 +76,7 @@ Map<String, Object?> _items() => leadBacklogJson(
 Future<List<Map<String, Object?>>> _pump(
   WidgetTester tester, {
   bool phone = false,
-  Map<String, Object?>? backlog,
+  Map<String, Object?>? todos,
   List<Map<String, Object?>>? decisions,
   Map<String, LeadTaskDetailModel?>? details,
   VoidCallback? onClose,
@@ -86,7 +86,7 @@ Future<List<Map<String, Object?>>> _pump(
   addTearDown(tester.view.reset);
   final sent = <Map<String, Object?>>[];
   final state = leadStateFixture(
-    backlog: backlog ?? _items(),
+    todos: todos ?? _items(),
     decisions: decisions,
   );
   await tester.pumpWidget(
@@ -102,7 +102,7 @@ Future<List<Map<String, Object?>>> _pump(
               child: SizedBox(
                 width: phone ? 390 : 440,
                 height: 1700,
-                child: LeadBacklogPanel(
+                child: LeadTodosPanel(
                   sessionId: 's-lead',
                   sheet: phone,
                   onClose: onClose ?? () {},
@@ -129,7 +129,7 @@ void main() {
   testWidgets('shows every section with its heading', (tester) async {
     await _pump(tester);
 
-    expect(find.text('Backlog'), findsOneWidget);
+    expect(find.text('To-do'), findsOneWidget);
     expect(
       find.text('From TODO.md, imported 10:20 · 3 running · 4 up next'),
       findsOneWidget,
@@ -196,7 +196,7 @@ void main() {
   ) async {
     await _pump(
       tester,
-      backlog: leadBacklogJson(
+      todos: leadTodosJson(
         dropped: [
           {
             'id': 'x2',
@@ -221,15 +221,15 @@ void main() {
   ) async {
     final sent = await _pump(
       tester,
-      backlog: leadBacklogJson(
+      todos: leadTodosJson(
         items: [
-          leadBacklogItemJson(
+          leadTodoItemJson(
             'b3',
             title: 'Toast overlap',
             confirmedAt: leadAt(9, 12),
             digest: 'dg3',
           ),
-          leadBacklogItemJson(
+          leadTodoItemJson(
             'b2',
             position: 2,
             title: 'Export logs',
@@ -241,7 +241,7 @@ void main() {
           ),
         ],
       ),
-      details: {'b2': _detail('b2', backlog: {'source': 'agent'})},
+      details: {'b2': _detail('b2', todos: {'source': 'agent'})},
     );
     await _tap(tester, find.text('Start'));
     expect(sent.last, {
@@ -252,7 +252,7 @@ void main() {
     await _tap(tester, find.text('Review'));
     await _tap(tester, find.text('OK'));
     expect(sent.last, {
-      'kind': LeadActionKind.backlogOk,
+      'kind': LeadActionKind.todoOk,
       'taskId': 'b2',
       'digest': 'dg2',
     });
@@ -266,7 +266,7 @@ void main() {
       details: {
         'b2': _detail(
           'b2',
-          backlog: {
+          todos: {
             'source': 'agent',
             'why': 'logs are huge',
             'whyQuoted': true,
@@ -294,11 +294,11 @@ void main() {
     expect(find.text('Goal: “Zip the logs”'), findsOneWidget);
 
     await _tap(tester, find.text('Keep as it was'));
-    expect(sent.last, {'kind': LeadActionKind.backlogKeep, 'taskId': 'b2'});
+    expect(sent.last, {'kind': LeadActionKind.todoKeep, 'taskId': 'b2'});
 
     await _tap(tester, find.text('Review').at(0));
     await _tap(tester, find.text('OK'));
-    expect(sent.last, {'kind': LeadActionKind.backlogOk, 'taskId': 'b2'});
+    expect(sent.last, {'kind': LeadActionKind.todoOk, 'taskId': 'b2'});
   });
 
   testWidgets('a proposal that changes only the title leaves the goals alone', (
@@ -309,7 +309,7 @@ void main() {
       details: {
         'b2': _detail(
           'b2',
-          backlog: {
+          todos: {
             'source': 'agent',
             'needsOk': {'at': 1, 'reason': 'adds a command', 'changeId': 'c1'},
             'pending': {
@@ -341,9 +341,9 @@ void main() {
     await _pump(
       tester,
       phone: true,
-      backlog: leadBacklogJson(
+      todos: leadTodosJson(
         items: [
-          leadBacklogItemJson(
+          leadTodoItemJson(
             'b1',
             title: 'Settings search',
             position: 1,
@@ -351,21 +351,21 @@ void main() {
             ready: false,
             waitsOn: 'Dark mode tokens',
           ),
-          leadBacklogItemJson(
+          leadTodoItemJson(
             'b2',
             title: 'Export logs',
             position: 2,
             confirmedAt: leadAt(9, 12),
             needsOkReason: 'split in two',
           ),
-          leadBacklogItemJson(
+          leadTodoItemJson(
             'b3',
             title: 'Flaky git-sync test',
             position: 3,
             source: 'agent',
             confirmedAt: leadAt(9, 12),
           ),
-          leadBacklogItemJson(
+          leadTodoItemJson(
             'b4',
             title: 'Toast overlap on phone',
             position: 4,
@@ -408,24 +408,24 @@ void main() {
 
     await menu(1, 'Move up');
     expect(sent.last, {
-      'kind': LeadActionKind.backlogMove,
+      'kind': LeadActionKind.todoMove,
       'taskId': 'b2',
       'toPosition': 1,
     });
     await menu(1, 'Move down');
     expect(sent.last, {
-      'kind': LeadActionKind.backlogMove,
+      'kind': LeadActionKind.todoMove,
       'taskId': 'b2',
       'toPosition': 3,
     });
     await menu(2, 'Move to top');
     expect(sent.last, {
-      'kind': LeadActionKind.backlogMove,
+      'kind': LeadActionKind.todoMove,
       'taskId': 'b3',
       'toPosition': 1,
     });
     await menu(0, 'Drop');
-    expect(sent.last, {'kind': LeadActionKind.backlogDrop, 'taskId': 'b1'});
+    expect(sent.last, {'kind': LeadActionKind.todoDrop, 'taskId': 'b1'});
     semantics.dispose();
   });
 
@@ -442,7 +442,7 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
 
-    final move = sent.where((a) => a['kind'] == LeadActionKind.backlogMove);
+    final move = sent.where((a) => a['kind'] == LeadActionKind.todoMove);
     expect(move, hasLength(1));
     expect(move.single['taskId'], 'b1');
     expect(move.single['toPosition'], greaterThan(1));
@@ -549,7 +549,7 @@ void main() {
     await tester.tap(find.byType(CarbonButton).first);
     expect(closed, 1);
 
-    final panel = find.byType(LeadBacklogPanel);
+    final panel = find.byType(LeadTodosPanel);
     for (final type in [Material, Icon, InkWell, ListTile, Divider, Card]) {
       expect(
         find.descendant(of: panel, matching: find.byType(type)),
@@ -562,7 +562,7 @@ void main() {
   testWidgets('keep going waits shows its note', (tester) async {
     await _pump(
       tester,
-      backlog: leadBacklogJson(keepGoing: true, keepGoingWaits: true),
+      todos: leadTodosJson(keepGoing: true, keepGoingWaits: true),
     );
     expect(find.text('Keep going waits for you'), findsOneWidget);
   });

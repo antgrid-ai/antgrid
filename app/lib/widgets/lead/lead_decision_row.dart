@@ -65,13 +65,13 @@ class _LeadDecisionChatRowState extends ConsumerState<LeadDecisionChatRow> {
     if (d.scope == LeadDecisionScope.project) {
       return leadDecisionNotedProject(d.text);
     }
-    // A confirmed plan's items are in the backlog, not the task list, and
+    // A confirmed plan's items are in the to-do list, not the task list, and
     // their decisions are bound to them already.
     final id = d.taskId;
     final task = id == null ? null : widget.state.taskById(id);
     final item = id == null || task != null
         ? null
-        : widget.state.backlog.items.firstWhereOrNull((i) => i.id == id);
+        : widget.state.todos.items.firstWhereOrNull((i) => i.id == id);
     final name = task != null
         ? (task.short.isEmpty ? task.title : task.short)
         : item != null

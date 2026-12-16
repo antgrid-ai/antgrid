@@ -435,17 +435,17 @@ export type LeadEventName =
   | "decisions_not_sent"
   | "user_not_this"
   | "user_make_task"
-  | "backlog_user_moved"
-  | "backlog_user_dropped"
-  | "backlog_user_ok"
-  | "backlog_user_kept"
+  | "todo_user_moved"
+  | "todo_user_dropped"
+  | "todo_user_ok"
+  | "todo_user_kept"
   | "suggestion_added"
   | "suggestion_dismissed"
   | "keep_going"
   | "plan_confirmed"
-  | "backlog_started"
+  | "todo_started"
   | "next_up_declined"
-  | "backlog_dep_gone"
+  | "todo_dep_gone"
   | "pr_opened"
   | "wake_due"
   | "nothing_running"
@@ -469,7 +469,7 @@ export type EventTaskIds<N extends LeadEventName> = N extends ProjectEventName
   ? readonly string[]
   : readonly [string, ...string[]];
 
-export const TASK_DONE_REPLAN_TAIL = " Check the backlog: call update_backlog with finishedTaskId set to this task.";
+export const TASK_DONE_REPLAN_TAIL = " Check the to-do list: call update_todos with finishedTaskId set to this task.";
 
 const t = (a: EventArgs): string => name(String(a.t ?? ""));
 const g = (a: EventArgs): string => name(String(a.g ?? ""));
@@ -558,19 +558,19 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
       oneLine(a.t, 60) ? ` for task "${t(a)}"` : ""
     }${Number(a.passed) === 1 ? "; its words were passed to the agent" : ""}. Read it again.`,
   user_make_task: (a) => `The user asked to make message ${oneLine(a.id, 64)} a task. Call create_task for it.`,
-  backlog_user_moved: (a) =>
-    `The user moved "${t(a)}" to #${a.n} in the backlog. Leave it there; if you think it should move, suggest it.`,
-  backlog_user_dropped: (a) => `The user dropped "${t(a)}" from the backlog.`,
-  backlog_user_ok: (a) => `The user OK'd "${t(a)}". It can run.`,
-  backlog_user_kept: (a) => `The user kept "${t(a)}" as it was and turned down your proposed change.`,
-  suggestion_added: (a) => `The user added your suggestion "${t(a)}" to the backlog.`,
+  todo_user_moved: (a) =>
+    `The user moved "${t(a)}" to #${a.n} in the to-do list. Leave it there; if you think it should move, suggest it.`,
+  todo_user_dropped: (a) => `The user dropped "${t(a)}" from the to-do list.`,
+  todo_user_ok: (a) => `The user OK'd "${t(a)}". It can run.`,
+  todo_user_kept: (a) => `The user kept "${t(a)}" as it was and turned down your proposed change.`,
+  suggestion_added: (a) => `The user added your suggestion "${t(a)}" to the to-do list.`,
   suggestion_dismissed: (a) => `The user dismissed your suggestion "${t(a)}". Do not suggest it again.`,
   keep_going: (a) => `The user turned keep going ${oneLine(a.on, 3)}.`,
-  plan_confirmed: (a) => `The user confirmed the backlog plan: ${a.n} items. "${t(a)}" is starting.`,
-  backlog_started: (a) => `"${t(a)}" started because keep going is on.`,
+  plan_confirmed: (a) => `The user confirmed the to-do list plan: ${a.n} items. "${t(a)}" is starting.`,
+  todo_started: (a) => `"${t(a)}" started because keep going is on.`,
   next_up_declined: (a) => `The user said not now to starting "${t(a)}".`,
-  backlog_dep_gone: (a) =>
-    `"${t(a)}" waits on "${name(String(a.dep ?? ""))}", which was dropped. Remove that dependency with update_backlog or ask the user.`,
+  todo_dep_gone: (a) =>
+    `"${t(a)}" waits on "${name(String(a.dep ?? ""))}", which was dropped. Remove that dependency with update_todos or ask the user.`,
   pr_opened: (a) =>
     `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}. Tell the user in one sentence.`,
   wake_due: (a) =>
@@ -653,7 +653,7 @@ export interface LeadStateTaskView {
   droppedGoals: number;
   now?: { text: string; who: "Antgrid" | "the agent"; when: string };
   decisions: { text: string; source: "user" | "user's answer to the agent"; when: string }[];
-  backlog?: { position: number; open: number; next?: string; needsOk: boolean };
+  todos?: { position: number; open: number; next?: string; needsOk: boolean };
 }
 
 export interface LeadStateView {
@@ -661,7 +661,7 @@ export interface LeadStateView {
   asOf: string;
   projectDecisions: { text: string; when: string }[];
   projectDecisionsMore: number;
-  projectBacklog?: { running: number; upNext: number; suggestions: number; keepGoing: boolean };
+  projectTodos?: { running: number; upNext: number; suggestions: number; keepGoing: boolean };
   /** How freely agents run: auto and full leave the agent's own judgment in charge, default has the agent ask the user. */
   workerMode?: "auto" | "default" | "full";
   tasks: LeadStateTaskView[];
@@ -741,10 +741,10 @@ function stateTaskSection(v: LeadStateTaskView): string {
     const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
     lines.push(packLine("Decisions: ", items, STATE_SECTION_CHARS.decisions));
   }
-  if (v.backlog) {
-    const b = v.backlog;
+  if (v.todos) {
+    const b = v.todos;
     lines.push(
-      `Backlog: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
+      `To-do: ${b.position} of ${b.open} open${b.next ? `${STATE_SEP}next: ${clip(name(b.next), 40)}` : ""}${b.needsOk ? `${STATE_SEP}needs the user's OK` : ""}`,
     );
   }
   return lines.join("\n");
@@ -756,10 +756,10 @@ export function renderLeadStateBlock(v: LeadStateView): string {
     const items = v.projectDecisions.map((d) => `${clip(d.text, 120)} (user, ${d.when})`);
     project.push(packLine("Project decisions: ", items, STATE_SECTION_CHARS.projectDecisions, v.projectDecisionsMore));
   }
-  if (v.projectBacklog) {
-    const b = v.projectBacklog;
+  if (v.projectTodos) {
+    const b = v.projectTodos;
     project.push(
-      `Backlog: ${b.running} running, ${b.upNext} up next, ${b.suggestions} suggested by you, keep going ${b.keepGoing ? "on" : "off"}`,
+      `To-do: ${b.running} running, ${b.upNext} up next, ${b.suggestions} suggested by you, keep going ${b.keepGoing ? "on" : "off"}`,
     );
   }
   if (v.workerMode) project.push(`Agent mode: ${v.workerMode}`);

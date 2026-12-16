@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/sessions.dart';
-import '../widgets/lead/lead_backlog_panel.dart' show showLeadBacklogSheet;
+import '../widgets/lead/lead_todos_panel.dart' show showLeadTodosSheet;
 import '../widgets/lead/lead_task_panel.dart' show showLeadTaskSheet;
 import 'lead_ui_api.dart';
 
@@ -26,20 +26,20 @@ void openLeadTask(
   panel.set((sessionId: sessionId, taskId: taskId));
 }
 
-/// Shows the backlog: the phone's sheet, or the desktop panel in the same slot
+/// Shows the to-do list: the phone's sheet, or the desktop panel in the same slot
 /// a task panel uses.
-void openLeadBacklog(
+void openLeadTodos(
   BuildContext context,
   WidgetRef ref,
   String sessionId,
 ) {
   if (leadIsPhone(context)) {
-    showLeadBacklogSheet(context, sessionId: sessionId);
+    showLeadTodosSheet(context, sessionId: sessionId);
     return;
   }
   // Cleared first for the same reason as a task: an equal value would not
   // reveal a pane the user hid.
-  final panel = ref.read(leadBacklogPanelProvider.notifier);
+  final panel = ref.read(leadTodosPanelProvider.notifier);
   panel.set(null);
   panel.set(sessionId);
 }
@@ -54,8 +54,8 @@ final class LeadSlotTask extends LeadSlot {
   final LeadPanelTarget target;
 }
 
-final class LeadSlotBacklog extends LeadSlot {
-  const LeadSlotBacklog(this.sessionId);
+final class LeadSlotTodos extends LeadSlot {
+  const LeadSlotTodos(this.sessionId);
   final String sessionId;
 }
 
@@ -75,19 +75,19 @@ final leadTaskPanelShownProvider = Provider<LeadPanelTarget?>((ref) {
   return _chatIsShowing(ref, target.sessionId) ? target : null;
 });
 
-/// The Lead chat whose desktop backlog panel is on screen.
-final leadBacklogPanelShownProvider = Provider<String?>((ref) {
-  final sessionId = ref.watch(leadBacklogPanelProvider);
+/// The Lead chat whose desktop to-do panel is on screen.
+final leadTodosPanelShownProvider = Provider<String?>((ref) {
+  final sessionId = ref.watch(leadTodosPanelProvider);
   if (sessionId == null) return null;
   return _chatIsShowing(ref, sessionId) ? sessionId : null;
 });
 
-/// The single desktop panel slot: a task or the backlog, never both.
+/// The single desktop panel slot: a task or the to-do list, never both.
 final leadPanelSlotProvider = Provider<LeadSlot?>((ref) {
   final task = ref.watch(leadTaskPanelShownProvider);
   if (task != null) return LeadSlotTask(task);
-  final backlog = ref.watch(leadBacklogPanelShownProvider);
-  return backlog == null ? null : LeadSlotBacklog(backlog);
+  final todos = ref.watch(leadTodosPanelShownProvider);
+  return todos == null ? null : LeadSlotTodos(todos);
 });
 
 /// Whether a Lead panel is covering the workspace tabs.

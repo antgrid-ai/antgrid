@@ -1,43 +1,43 @@
 import { describe, expect, test } from "bun:test";
 import type { LeadStoreState } from "../../src/lead/contracts";
 import {
-  backlogItemView,
-  backlogSummary,
+  todoItemView,
+  todosSummary,
   depsDone,
   firstUnfinishedDep,
   heldByCard,
   itemReady,
   keepGoingCandidates,
   keepGoingWaits,
-  openBacklogItems,
+  openTodoItems,
   positionOf,
   readyItems,
-} from "../../src/lead/backlog-order";
+} from "../../src/lead/todo-order";
 
 type Row = Record<string, unknown>;
 
 const item = (id: string, order: number, over: Row = {}): Row => ({
-  id, title: `Item ${id}`, state: "draft", order, afterTaskIds: [], backlog: { confirmed: { at: 1 } }, ...over,
+  id, title: `Item ${id}`, state: "draft", order, afterTaskIds: [], todos: { confirmed: { at: 1 } }, ...over,
 });
 const suggestion = (id: string, order: number): Row =>
-  item(id, order, { backlog: { suggested: { at: 1 } } });
+  item(id, order, { todos: { suggested: { at: 1 } } });
 const running = (id: string, order: number, over: Row = {}): Row =>
   ({ id, title: `Running ${id}`, state: "working", order, afterTaskIds: [], ...over });
 
 const store = (tasks: Row[], keepGoing = false): LeadStoreState =>
-  ({ tasks, backlog: { keepGoing } }) as unknown as LeadStoreState;
+  ({ tasks, todos: { keepGoing } }) as unknown as LeadStoreState;
 
 describe("positions", () => {
-  const s = store([item("c", 3), suggestion("s", 5), item("a", 1), running("w", 0), item("b", 2, { backlog: { confirmed: { at: 1 }, needsOk: { at: 1 } } })]);
+  const s = store([item("c", 3), suggestion("s", 5), item("a", 1), running("w", 0), item("b", 2, { todos: { confirmed: { at: 1 }, needsOk: { at: 1 } } })]);
 
   test("open items are ordered and suggestions rank 0", () => {
-    expect(openBacklogItems(s).map((t) => t.id)).toEqual(["a", "b", "c", "s"]);
+    expect(openTodoItems(s).map((t) => t.id)).toEqual(["a", "b", "c", "s"]);
     expect(["a", "b", "c", "s", "w", "missing"].map((id) => positionOf(s, id))).toEqual([1, 2, 3, 0, 0, 0]);
   });
 
   test("a closed or started task is not an open item", () => {
     const closed = store([item("a", 1, { closedAt: 5 }), item("b", 2, { state: "queued" })]);
-    expect(openBacklogItems(closed)).toEqual([]);
+    expect(openTodoItems(closed)).toEqual([]);
   });
 });
 
@@ -65,7 +65,7 @@ describe("readiness", () => {
     const s = store([
       item("ok", 1),
       item("waits", 2, { afterTaskIds: ["w"] }),
-      item("needs", 3, { backlog: { confirmed: { at: 1 }, needsOk: { at: 1 } } }),
+      item("needs", 3, { todos: { confirmed: { at: 1 }, needsOk: { at: 1 } } }),
       suggestion("s", 4),
       running("w", 0),
     ]);
@@ -75,33 +75,33 @@ describe("readiness", () => {
   });
 
   test("a suggestion the owner added is ready and placed even if it keeps its suggested mark", () => {
-    const added = item("added", 1, { backlog: { suggested: { at: 1 }, confirmed: { at: 2, by: "suggestion" } } });
+    const added = item("added", 1, { todos: { suggested: { at: 1 }, confirmed: { at: 2, by: "suggestion" } } });
     const s = store([added]);
     expect(readyItems(s).map((t) => t.id)).toEqual(["added"]);
     expect(positionOf(s, "added")).toBe(1);
-    expect(backlogSummary(s)).toMatchObject({ upNext: 1, suggestions: 0 });
+    expect(todosSummary(s)).toMatchObject({ upNext: 1, suggestions: 0 });
   });
 });
 
 describe("summary and item view", () => {
-  const s = store([item("a", 1), item("b", 2, { backlog: { confirmed: { at: 1 }, needsOk: { at: 1 } } }), suggestion("s", 3), running("w", 0), running("w2", 0)], true);
+  const s = store([item("a", 1), item("b", 2, { todos: { confirmed: { at: 1 }, needsOk: { at: 1 } } }), suggestion("s", 3), running("w", 0), running("w2", 0)], true);
 
   test("counts running, up next and suggestions", () => {
-    expect(backlogSummary(s)).toEqual({ running: 2, upNext: 2, suggestions: 1, keepGoing: true });
+    expect(todosSummary(s)).toEqual({ running: 2, upNext: 2, suggestions: 1, keepGoing: true });
   });
 
   test("an item view gives its place, the open count and the next ready item", () => {
-    expect(backlogItemView(s, "b")).toEqual({ position: 2, open: 2, next: "Item a", needsOk: true });
-    expect(backlogItemView(s, "a")).toEqual({ position: 1, open: 2, needsOk: false });
-    expect(backlogItemView(s, "s")).toBeUndefined();
-    expect(backlogItemView(s, "w")).toBeUndefined();
+    expect(todoItemView(s, "b")).toEqual({ position: 2, open: 2, next: "Item a", needsOk: true });
+    expect(todoItemView(s, "a")).toEqual({ position: 1, open: 2, needsOk: false });
+    expect(todoItemView(s, "s")).toBeUndefined();
+    expect(todoItemView(s, "w")).toBeUndefined();
   });
 });
 
 describe("keep going and cards", () => {
   const card = (taskId: string | null, over: Row = {}): Row => ({ id: `n-${taskId}`, taskId, kind: "worker_failed", since: 1, ...over });
   const withCards = (tasks: Row[], needsYou: Row[], approvals: Row[] = []): LeadStoreState =>
-    ({ tasks, needsYou, approvals, backlog: { keepGoing: true } }) as unknown as LeadStoreState;
+    ({ tasks, needsYou, approvals, todos: { keepGoing: true } }) as unknown as LeadStoreState;
   const candidates = (s: LeadStoreState) => keepGoingCandidates(s).map((t) => t.id);
 
   test("only a card on the item or on work it waits for, at any depth, holds it", () => {
@@ -126,7 +126,7 @@ describe("keep going and cards", () => {
     ];
     for (const [tasks, rows] of cases) {
       const s = withCards(tasks, rows);
-      const anyHeld = openBacklogItems(s).some((t) => heldByCard(s, t));
+      const anyHeld = openTodoItems(s).some((t) => heldByCard(s, t));
       expect(keepGoingWaits(s, true)).toBe(candidates(s).length === 0 && anyHeld);
     }
     expect(candidates(withCards([item("a", 1), item("b", 2)], [card("a")]))).toEqual(["b"]);
@@ -134,7 +134,7 @@ describe("keep going and cards", () => {
   });
 
   test("an added suggestion that kept its mark counts as an item; an unanswered one does not", () => {
-    const added = item("added", 1, { backlog: { suggested: { at: 1 }, confirmed: { at: 2, by: "suggestion" } } });
+    const added = item("added", 1, { todos: { suggested: { at: 1 }, confirmed: { at: 2, by: "suggestion" } } });
     expect(keepGoingWaits(withCards([added], [card("added")]), true)).toBe(true);
     expect(candidates(withCards([added], []))).toEqual(["added"]);
     expect(keepGoingWaits(withCards([suggestion("s", 1)], [card("s")]), false)).toBe(false);
@@ -144,15 +144,15 @@ describe("keep going and cards", () => {
 describe("an item the Lead added that the owner has not confirmed", () => {
   test("is placed and ranked like the wire lists it", () => {
     const a = item("a", 1);
-    const lead = item("lead", 2, { backlog: { source: "lead" } });
+    const lead = item("lead", 2, { todos: { source: "lead" } });
     const b = item("b", 3);
     const s = store([a, lead, b]);
-    expect(openBacklogItems(s).map((t) => t.id)).toEqual(["a", "lead", "b"]);
+    expect(openTodoItems(s).map((t) => t.id)).toEqual(["a", "lead", "b"]);
     expect([a, lead, b].map((t) => positionOf(s, t.id as string))).toEqual([1, 2, 3]);
   });
 
   test("an item the owner typed and has not confirmed stays out", () => {
-    const own = item("own", 1, { backlog: { source: "user" } });
-    expect(openBacklogItems(store([own]))).toEqual([]);
+    const own = item("own", 1, { todos: { source: "user" } });
+    expect(openTodoItems(store([own]))).toEqual([]);
   });
 });

@@ -58,7 +58,7 @@ void main() {
     chat.requestFocus();
     await tester.pump();
 
-    show.value = 'backlog';
+    show.value = 'todos';
     await tester.pump();
     await tester.pump();
     expect(FocusManager.instance.primaryFocus?.debugLabel, 'panel');

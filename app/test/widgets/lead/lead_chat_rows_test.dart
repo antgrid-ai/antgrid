@@ -261,7 +261,7 @@ void main() {
       );
     });
 
-    testWidgets('a reading on a backlog item names the item', (tester) async {
+    testWidgets('a reading on a to-do names the item', (tester) async {
       await _mount(
         tester,
         _line(
@@ -272,8 +272,8 @@ void main() {
                 triage: leadTriageJson(outcome: 'follow_up', taskIds: ['b1']),
               ),
             ],
-            backlog: leadBacklogJson(
-              items: [leadBacklogItemJson('b1', short: 'Search')],
+            todos: leadTodosJson(
+              items: [leadTodoItemJson('b1', short: 'Search')],
             ),
           ),
         ),

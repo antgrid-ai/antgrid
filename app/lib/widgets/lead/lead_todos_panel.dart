@@ -19,7 +19,7 @@ import 'lead_decision_list.dart';
 import 'lead_panel_focus.dart';
 
 /// The widest the desktop column gets.
-const double kLeadBacklogColumnWidth = 440;
+const double kLeadTodosColumnWidth = 440;
 
 /// The wire's label for a plan made from chat messages rather than a file.
 const String _chatSourceLabel = 'Chat';
@@ -37,8 +37,8 @@ TextStyle _mono(CarbonThemeData t, {Color? color}) =>
 /// what the lead suggests, what was dropped, and the decisions that hold for
 /// every task. Desktop shows it over the workspace tabs; the phone presents
 /// it as a sheet.
-class LeadBacklogPanel extends ConsumerStatefulWidget {
-  const LeadBacklogPanel({
+class LeadTodosPanel extends ConsumerStatefulWidget {
+  const LeadTodosPanel({
     super.key,
     required this.sessionId,
     required this.sheet,
@@ -52,12 +52,12 @@ class LeadBacklogPanel extends ConsumerStatefulWidget {
   final VoidCallback onClose;
 
   @override
-  ConsumerState<LeadBacklogPanel> createState() => _LeadBacklogPanelState();
+  ConsumerState<LeadTodosPanel> createState() => _LeadTodosPanelState();
 }
 
-class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
+class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
   final FocusNode _panelFocus = FocusNode(
-    debugLabel: 'lead backlog panel',
+    debugLabel: 'lead to-do panel',
     skipTraversal: true,
   );
   final Set<String> _reviewing = {};
@@ -109,9 +109,9 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
       t.state == LeadTaskState.needsYou ||
       t.state == LeadTaskState.inControl;
 
-  LeadPlanHeaderModel? _importPlan(LeadBacklogModel backlog) {
+  LeadPlanHeaderModel? _importPlan(LeadTodosModel todos) {
     LeadPlanHeaderModel? newest;
-    for (final p in backlog.plans) {
+    for (final p in todos.plans) {
       if (p.status != LeadPlanStatus.confirmed) continue;
       if (newest == null || p.at >= newest.at) newest = p;
     }
@@ -131,19 +131,19 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
     final t = CarbonTheme.of(context);
     final c = t.colors;
     final phone = widget.sheet;
-    final backlog = state.backlog;
-    final upNext = backlog.upNext;
+    final todos = state.todos;
+    final upNext = todos.upNext;
     final running = [
       for (final task in state.tasks)
         if (_running(task)) task,
     ]..sort((a, b) => a.order.compareTo(b.order));
-    final plan = _importPlan(backlog);
+    final plan = _importPlan(todos);
     final planFile = plan == null || plan.sourceLabel == _chatSourceLabel
         ? null
         : plan.sourceLabel;
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
 
-    final sub = leadBacklogSub(
+    final sub = leadTodosSub(
       file: planFile,
       time: plan == null ? null : clockTime(leadTime(plan.at)),
       running: running.length,
@@ -151,8 +151,8 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
       phone: phone,
     );
 
-    final suggestions = backlog.suggestions;
-    final droppedCount = backlog.droppedCount + backlog.leftOut.length;
+    final suggestions = todos.suggestions;
+    final droppedCount = todos.droppedCount + todos.leftOut.length;
     final projectLive = state.projectLive;
     final unused = state.unused;
 
@@ -162,10 +162,10 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          _keepGoing(context, backlog, phone),
+          _keepGoing(context, todos, phone),
           if (running.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),
-            _heading(t, leadBacklogRunning(running.length)),
+            _heading(t, leadTodosRunning(running.length)),
             for (final task in running) _runningRow(context, task, now, phone),
           ],
           if (upNext.isNotEmpty) ...[
@@ -179,7 +179,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
           ],
           if (droppedCount > 0) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
-            _dropped(context, backlog, droppedCount),
+            _dropped(context, todos, droppedCount),
           ],
           const SizedBox(height: CarbonSpacing.spacing05),
           _heading(t, leadProjectDecisionsTitle(projectLive.length)),
@@ -197,14 +197,14 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
             LeadDecisionList(live: unused, mode: LeadDecisionListMode.unused),
           ],
           const SizedBox(height: CarbonSpacing.spacing05),
-          Text(kLeadBacklogFooter, style: _helper(t)),
+          Text(kLeadTodosFooter, style: _helper(t)),
         ],
       ),
     );
 
     final panel = Semantics(
       container: true,
-      label: kLeadBacklogTitle,
+      label: kLeadTodosTitle,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: phone ? MainAxisSize.min : MainAxisSize.max,
@@ -225,7 +225,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
           alignment: AlignmentDirectional.topStart,
           child: ConstrainedBox(
             constraints: const BoxConstraints(
-              maxWidth: kLeadBacklogColumnWidth,
+              maxWidth: kLeadTodosColumnWidth,
             ),
             child: panel,
           ),
@@ -267,7 +267,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
                   Semantics(
                     header: true,
                     child: Text(
-                      kLeadBacklogTitle,
+                      kLeadTodosTitle,
                       style: t.typography.heading.copyWith(
                         color: t.colors.textPrimary,
                       ),
@@ -280,7 +280,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
           ),
           CarbonButton.iconOnly(
             icon: const CarbonIcon(CarbonIcons.close),
-            semanticLabel: kLeadCloseBacklogAria,
+            semanticLabel: kLeadCloseTodosAria,
             kind: CarbonButtonKind.ghost,
             onPressed: widget.onClose,
           ),
@@ -291,7 +291,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
 
   Widget _keepGoing(
     BuildContext context,
-    LeadBacklogModel backlog,
+    LeadTodosModel todos,
     bool phone,
   ) {
     final t = CarbonTheme.of(context);
@@ -302,7 +302,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
         CarbonToggle(
           labelText: kLeadKeepGoing,
           hideStateText: true,
-          value: backlog.keepGoing,
+          value: todos.keepGoing,
           onChanged: (on) =>
               unawaited(LeadActions.of(context, ref).setKeepGoing(on)),
         ),
@@ -311,7 +311,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
           phone ? kLeadKeepGoingHelpPhone : kLeadKeepGoingHelp,
           style: _helper(t),
         ),
-        if (backlog.keepGoing && backlog.keepGoingWaits)
+        if (todos.keepGoing && todos.keepGoingWaits)
           Text(
             kLeadKeepGoingWaits,
             style: _body(t, color: t.colors.textSecondary),
@@ -373,7 +373,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
 
   Widget _upNextList(
     BuildContext context,
-    List<LeadBacklogItemModel> items,
+    List<LeadTodoItemModel> items,
     bool phone,
   ) {
     final t = CarbonTheme.of(context);
@@ -385,7 +385,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
       onReorderItem: (from, to) {
         if (to == from) return;
         unawaited(
-          LeadActions.of(context, ref).backlogMove(items[from].id, to + 1),
+          LeadActions.of(context, ref).todoMove(items[from].id, to + 1),
         );
       },
       proxyDecorator: (child, index, animation) => DecoratedBox(
@@ -410,7 +410,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
 
   Widget _suggestions(
     BuildContext context,
-    List<LeadBacklogItemModel> suggestions,
+    List<LeadTodoItemModel> suggestions,
     bool phone,
   ) {
     final t = CarbonTheme.of(context);
@@ -453,7 +453,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
     );
   }
 
-  Widget _dropped(BuildContext context, LeadBacklogModel backlog, int count) {
+  Widget _dropped(BuildContext context, LeadTodosModel todos, int count) {
     final t = CarbonTheme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -469,7 +469,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
           ),
         ),
         if (_droppedOpen) ...[
-          for (final d in backlog.dropped)
+          for (final d in todos.dropped)
             Padding(
               padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
               child: Text(
@@ -483,7 +483,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
                 style: _body(t, color: t.colors.textSecondary),
               ),
             ),
-          for (final l in backlog.leftOut)
+          for (final l in todos.leftOut)
             Padding(
               padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
               child: Text(
@@ -498,13 +498,13 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
 }
 
 /// What one source of an item reads as, and the tag colour that goes with it.
-({String label, CarbonTagColor color}) _sourceTag(LeadBacklogItemModel i) =>
+({String label, CarbonTagColor color}) _sourceTag(LeadTodoItemModel i) =>
     switch (i.source) {
-      LeadBacklogSource.agent => (
+      LeadTodosSource.agent => (
         label: kLeadSourceAgentFound,
         color: CarbonTagColor.teal,
       ),
-      LeadBacklogSource.lead => (
+      LeadTodosSource.lead => (
         label: kLeadSourceLeadSuggested,
         color: CarbonTagColor.purple,
       ),
@@ -518,7 +518,7 @@ class _LeadBacklogPanelState extends ConsumerState<LeadBacklogPanel> {
 
 /// The line under an item's title: its order note, what it waits on, where an
 /// agent found it, and why it needs the owner's OK.
-String _metaLine(LeadBacklogItemModel i) => [
+String _metaLine(LeadTodoItemModel i) => [
   if (i.needsOkReason != null && i.needsOkReason!.isNotEmpty)
     i.needsOkReason!,
   if (i.orderNote != null && i.orderNote!.isNotEmpty) i.orderNote!,
@@ -528,13 +528,13 @@ String _metaLine(LeadBacklogItemModel i) => [
 ].join(' · ');
 
 /// The phone has no room for a tag, so its one line names the source too.
-String _phoneMetaLine(LeadBacklogItemModel i) {
+String _phoneMetaLine(LeadTodoItemModel i) {
   String? present(String? s) => s == null || s.isEmpty ? null : s;
   final reason = i.needsOkReason;
   if (reason != null) return leadNeedsOkReason(reason);
   final waitsOn = present(i.waitsOn);
-  final agent = i.source == LeadBacklogSource.agent;
-  final lead = i.source == LeadBacklogSource.lead;
+  final agent = i.source == LeadTodosSource.agent;
+  final lead = i.source == LeadTodosSource.lead;
   if (!agent && !lead && waitsOn != null) return leadYouAfter(waitsOn);
   if (agent && i.ready && waitsOn == null && present(i.orderNote) == null) {
     return kLeadAgentFoundReady;
@@ -548,7 +548,7 @@ String _phoneMetaLine(LeadBacklogItemModel i) {
 }
 
 /// Needs the owner's OK: unconfirmed, or changed by the lead since.
-bool _needsReview(LeadBacklogItemModel i) =>
+bool _needsReview(LeadTodoItemModel i) =>
     i.needsOkReason != null || i.confirmedAt == null;
 
 /// A tag in the warning hue; Carbon's tag colours have no yellow.
@@ -590,7 +590,7 @@ class _UpNextRow extends ConsumerWidget {
     required this.onReviewDone,
   });
 
-  final LeadBacklogItemModel item;
+  final LeadTodoItemModel item;
   final int index;
   final int count;
   final bool phone;
@@ -604,7 +604,7 @@ class _UpNextRow extends ConsumerWidget {
     final at = box.localToGlobal(Offset(0, box.size.height));
     final actions = LeadActions.of(context, ref);
     void move(int position) =>
-        unawaited(actions.backlogMove(item.id, position));
+        unawaited(actions.todoMove(item.id, position));
     showCarbonMenuAt(context, at, [
       if (index > 0) ...[
         CarbonMenuItem(label: kLeadMoveToTop, onPressed: () => move(1)),
@@ -615,7 +615,7 @@ class _UpNextRow extends ConsumerWidget {
       CarbonMenuItem(
         label: kLeadDrop,
         kind: CarbonMenuItemKind.danger,
-        onPressed: () => unawaited(actions.backlogDrop(item.id)),
+        onPressed: () => unawaited(actions.todoDrop(item.id)),
       ),
     ], semanticLabel: leadMoreFor(item.title));
   }
@@ -802,7 +802,7 @@ class _UpNextRow extends ConsumerWidget {
                 right: CarbonSpacing.spacing03,
                 bottom: CarbonSpacing.spacing04,
               ),
-              child: LeadBacklogReview(item: item, onDone: onReviewDone),
+              child: LeadTodosReview(item: item, onDone: onReviewDone),
             ),
         ],
       ),
@@ -815,7 +815,7 @@ class _UpNextRow extends ConsumerWidget {
 class _SuggestionTile extends ConsumerWidget {
   const _SuggestionTile({required this.item, required this.phone});
 
-  final LeadBacklogItemModel item;
+  final LeadTodoItemModel item;
   final bool phone;
 
   @override
@@ -912,19 +912,19 @@ class _DashedBorderPainter extends CustomPainter {
 
 /// What an item looked like and what the lead wants to change it to, in full,
 /// so the owner's OK covers exactly what they read.
-class LeadBacklogReview extends ConsumerStatefulWidget {
-  const LeadBacklogReview({super.key, required this.item, this.onDone});
+class LeadTodosReview extends ConsumerStatefulWidget {
+  const LeadTodosReview({super.key, required this.item, this.onDone});
 
-  final LeadBacklogItemModel item;
+  final LeadTodoItemModel item;
 
   /// Called once an OK or keep went through.
   final VoidCallback? onDone;
 
   @override
-  ConsumerState<LeadBacklogReview> createState() => _LeadBacklogReviewState();
+  ConsumerState<LeadTodosReview> createState() => _LeadTodosReviewState();
 }
 
-class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
+class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
   bool _busy = false;
 
   Future<void> _run(Future<LeadOutcome> Function(LeadActions a) send) async {
@@ -952,14 +952,14 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
               child: CarbonLoading(size: CarbonLoadingSize.small),
             );
     }
-    final meta = detail.backlog;
+    final meta = detail.todos;
     final pending = meta?.pending;
     final why = meta?.why ?? item.why;
     final reason = meta?.needsOk?.reason ?? item.needsOkReason;
 
     final goalsChange = pending?.goals != null;
     final pendingTitles = {
-      for (final g in pending?.goals ?? const <LeadBacklogPendingGoal>[]) g.title,
+      for (final g in pending?.goals ?? const <LeadTodosPendingGoal>[]) g.title,
     };
     final newTitle = pending?.title;
     final retitled = newTitle != null && newTitle != item.title;
@@ -1018,7 +1018,7 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
             leadPlanGoal(g.title),
             struck: goalsChange && !pendingTitles.contains(g.title),
           ),
-        for (final g in pending?.goals ?? const <LeadBacklogPendingGoal>[])
+        for (final g in pending?.goals ?? const <LeadTodosPendingGoal>[])
           if (!currentGoals.any((o) => o.title == g.title))
             goalLine(leadPlanGoal(g.title)),
         const SizedBox(height: CarbonSpacing.spacing03),
@@ -1032,7 +1032,7 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
               size: CarbonButtonSize.small,
               onPressed: _busy
                   ? null
-                  : () => unawaited(_run((a) => a.backlogOk(item.id, digest: item.digest))),
+                  : () => unawaited(_run((a) => a.todoOk(item.id, digest: item.digest))),
             ),
             if (canKeep)
               CarbonButton(
@@ -1041,7 +1041,7 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
                 size: CarbonButtonSize.small,
                 onPressed: _busy
                     ? null
-                    : () => unawaited(_run((a) => a.backlogKeep(item.id))),
+                    : () => unawaited(_run((a) => a.todoKeep(item.id))),
               ),
             if (unconfirmed)
               CarbonButton(
@@ -1059,14 +1059,14 @@ class _LeadBacklogReviewState extends ConsumerState<LeadBacklogReview> {
   }
 }
 
-/// Presents the backlog as the phone's sheet.
-Future<void> showLeadBacklogSheet(
+/// Presents the to-do list as the phone's sheet.
+Future<void> showLeadTodosSheet(
   BuildContext context, {
   required String sessionId,
 }) => showCarbonModal<void>(
   context,
   presentation: const CarbonBottomSheetPresentation(),
-  builder: (sheetContext) => LeadBacklogPanel(
+  builder: (sheetContext) => LeadTodosPanel(
     sessionId: sessionId,
     sheet: true,
     onClose: () => Navigator.of(sheetContext).pop(),

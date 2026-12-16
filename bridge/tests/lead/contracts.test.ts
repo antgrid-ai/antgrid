@@ -18,7 +18,7 @@ import {
   LeadTaskSchema,
   LeadWorkerSchema,
   UserMessageSchema,
-  emptyLeadBacklog,
+  emptyLeadTodos,
   taskBaseBranch,
   uncite,
   type UserMessage,
@@ -114,7 +114,7 @@ test("LEAD_TOOL_SPECS names are unique and match LeadToolName", () => {
   expect(names).toEqual([
     "get_state", "read_file", "list_files", "search", "read_agent_history", "create_task",
     "triage_message", "add_goal", "replace_goal", "change_task", "record_decision", "drop_decision", "ask_user",
-    "withdraw_question", "propose_backlog", "update_backlog", "start_items", "wake_me", "start_worker",
+    "withdraw_question", "propose_todos", "update_todos", "start_items", "wake_me", "start_worker",
     "send_to_worker", "stop_worker", "restart_worker", "answer_agent_question", "forward_agent_question",
     "mark_goal_done", "describe_approval",
   ]);
@@ -203,7 +203,7 @@ test("create_task refuses a plan key, a research flag and a goal without expects
 test("create_task keeps the new-branch guidance in its description", () => {
   const d = LEAD_TOOL_SPECS.find((s) => s.name === "create_task")!.description;
   expect(d).toContain("Pass newBranch instead of base");
-  expect(d).toContain("Backlog items change only through update_backlog.");
+  expect(d).toContain("To-do items change only through update_todos.");
 });
 
 test("the removed tools are gone", () => {
@@ -254,7 +254,7 @@ test("an approval parses as a Lead's own prompt with no task, and a stored row w
 });
 
 test("a plan item carries up to twelve decisions, and a re-read file goes on add or change_scope", () => {
-  const propose = toolInput("propose_backlog");
+  const propose = toolInput("propose_todos");
   const item = (decisionIds?: string[]) => ({
     title: "T", short: "T", goals: [{ title: "G", quote: "q", userMessageId: "m1", proof: { kind: "report" }, expects: "the commit" }],
     ...(decisionIds ? { decisionIds } : {}),
@@ -264,7 +264,7 @@ test("a plan item carries up to twelve decisions, and a re-read file goes on add
   expect(propose.safeParse(plan(Array.from({ length: 12 }, (_, i) => `d${i}`))).success).toBe(true);
   expect(propose.safeParse(plan(Array.from({ length: 13 }, (_, i) => `d${i}`))).success).toBe(false);
 
-  const update = toolInput("update_backlog");
+  const update = toolInput("update_todos");
   const goals = [{ title: "G", quote: "from the file", proof: { kind: "report" }, expects: "the commit" }];
   const add = { op: "add", title: "T", short: "T", goals, why: "asked", fromFile: "TODO.md" };
   expect(update.safeParse({ userMessageId: "m1", quote: "read it again", changes: [add] }).success).toBe(true);
@@ -272,8 +272,8 @@ test("a plan item carries up to twelve decisions, and a re-read file goes on add
   expect(update.safeParse({ changes: [{ op: "move", taskId: "t", toPosition: 1, why: "w", fromFile: "TODO.md" }] }).success).toBe(false);
 });
 
-test("update_backlog may carry no change only when it answers a finish or names the next item", () => {
-  const update = toolInput("update_backlog");
+test("update_todos may carry no change only when it answers a finish or names the next item", () => {
+  const update = toolInput("update_todos");
   expect(update.safeParse({ finishedTaskId: "t1" }).success).toBe(true);
   expect(update.safeParse({ finishedTaskId: "t1", changes: [] }).success).toBe(true);
   expect(update.safeParse({ nextUpTaskId: "t2" }).success).toBe(true);
@@ -313,10 +313,10 @@ test("user actions: every kind parses and the retired buttons do not", () => {
     { kind: "make_task_from", userMessageId: "m" },
     { kind: "confirm_plan", planId: "p", answers: [{ questionId: "q1", optionId: "a" }] },
     { kind: "get_plan", planId: "p" },
-    { kind: "backlog_move", taskId: "t", toPosition: 1 },
-    { kind: "backlog_drop", taskId: "t" },
-    { kind: "backlog_ok", taskId: "t" },
-    { kind: "backlog_keep", taskId: "t" },
+    { kind: "todo_move", taskId: "t", toPosition: 1 },
+    { kind: "todo_drop", taskId: "t" },
+    { kind: "todo_ok", taskId: "t" },
+    { kind: "todo_keep", taskId: "t" },
     { kind: "suggestion_add", taskId: "t" },
     { kind: "suggestion_dismiss", taskId: "t" },
     { kind: "set_keep_going", on: true },
@@ -328,7 +328,7 @@ test("user actions: every kind parses and the retired buttons do not", () => {
   ]) {
     expect({ a, ok: LeadActionSchema.safeParse(a).success }).toEqual({ a, ok: true });
   }
-  expect(LeadActionSchema.safeParse({ kind: "backlog_move", taskId: "t", toPosition: 0 }).success).toBe(false);
+  expect(LeadActionSchema.safeParse({ kind: "todo_move", taskId: "t", toPosition: 0 }).success).toBe(false);
   expect(LeadActionSchema.safeParse({ kind: "undo_decision", decisionId: "d", extra: 1 }).success).toBe(false);
 });
 
@@ -398,10 +398,10 @@ test("new store fields round-trip through the schemas", () => {
     goals: [], stall: { noProgressTurnEnds: 0, recentProgressKeys: [] },
     history: [], safeguards: [], wake: { dueAt: 10, note: "later", setAt: 1 },
     now: { text: "working", at: 1, by: "worker" }, base: { branch: "main", by: "default", at: 1 },
-    backlog: { source: "user", changes: [] },
+    todos: { source: "user", changes: [] },
   });
   expect(task.afterTaskIds).toEqual([]);
-  expect(task.backlog?.handPlaced).toBe(false);
+  expect(task.todos?.handPlaced).toBe(false);
   expect(taskBaseBranch(task)).toBe("main");
   expect(LeadTaskSchema.safeParse({ ...task, now: { text: "x", at: 1, by: "lead" } }).success).toBe(false);
 
@@ -409,7 +409,7 @@ test("new store fields round-trip through the schemas", () => {
     version: 1, projectId: "p", lead: null, pastLeadSessionIds: [], tasks: [], userMessages: [], approvals: [],
     needsYou: [], workers: [], decisions: [decision],
   });
-  expect(state.backlog).toEqual(emptyLeadBacklog());
+  expect(state.todos).toEqual(emptyLeadTodos());
 });
 
 test("a needs-you row carries the question state and a held row reports when the Lead read it", () => {

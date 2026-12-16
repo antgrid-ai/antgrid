@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 /// Focus bookkeeping for the desktop lead panels, which share one slot: the
-/// backlog panel and the task panel replace each other there.
+/// to-do panel and the task panel replace each other there.
 ///
 /// A panel that replaces the other mounts first and the outgoing one is
 /// disposed after it, so the outgoing panel's "give focus back" callback would

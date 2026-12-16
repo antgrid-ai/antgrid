@@ -22,18 +22,18 @@ test("a turn that ends with the re-plan line still queued leaves the window open
   // Mid-turn: nothing reaches the Lead until its turn ends.
   rig.deliverable = new Set();
   await ctxOf(rig).mutate((d) => {
-    d.backlog.replanPending = { taskId, since: Date.now() };
+    d.todos.replanPending = { taskId, since: Date.now() };
   });
   ctxOf(rig).outbox.queue({ id: "done", sessionId: id, kind: "lead-event", text: `A task finished.${TASK_DONE_REPLAN_TAIL}`, taskIds: [taskId] } as never);
   endTurn(id);
   await new Promise((r) => setTimeout(r, 60));
-  expect(rig.svc.state().backlog.replanPending?.taskId).toBe(taskId);
+  expect(rig.svc.state().todos.replanPending?.taskId).toBe(taskId);
 
   rig.deliverable = "all";
   rig.svc.drainOutbox();
   expect(rig.injected.some((l) => l.id === "done")).toBe(true);
   endTurn(id);
-  await until(() => rig.svc.state().backlog.replanPending === undefined, "the window to close");
+  await until(() => rig.svc.state().todos.replanPending === undefined, "the window to close");
 });
 
 test("a turn opened by the line asking for the re-plan closes the window", async () => {
@@ -41,11 +41,11 @@ test("a turn opened by the line asking for the re-plan closes the window", async
   const id = await openLeadRow(rig);
   const taskId = "t-finished";
   await ctxOf(rig).mutate((d) => {
-    d.backlog.replanPending = { taskId, since: Date.now() };
+    d.todos.replanPending = { taskId, since: Date.now() };
   });
   ctxOf(rig).outbox.queue({ id: "done", sessionId: id, kind: "lead-event", text: `A task finished.${TASK_DONE_REPLAN_TAIL}`, taskIds: [taskId] } as never);
   rig.svc.deliveryEdges([], [id]);
   expect(ctxOf(rig).leadTurn?.line?.id).toBe("done");
   endTurn(id);
-  await until(() => rig.svc.state().backlog.replanPending === undefined, "the window to close");
+  await until(() => rig.svc.state().todos.replanPending === undefined, "the window to close");
 });

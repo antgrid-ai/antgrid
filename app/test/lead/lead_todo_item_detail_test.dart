@@ -1,4 +1,4 @@
-// A backlog item is not in the frame's task list, so its review reads the task
+// A to-do is not in the frame's task list, so its review reads the task
 // through the real provider chain rather than a stubbed detail.
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/project/project_session_registry.dart';
@@ -15,7 +15,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(useInMemoryPrefs);
 
-  test('focusedLeadTaskDetailProvider fetches a backlog item with get_task', () async {
+  test('focusedLeadTaskDetailProvider fetches a to-do with get_task', () async {
     final t = FakeAgentTransport();
     final c = ProviderContainer(
       overrides: [
@@ -32,8 +32,8 @@ void main() {
     c.listen(focusedLeadTaskDetailProvider('b1'), (_, _) {});
 
     final frame = leadStateFrame([]);
-    frame['backlog'] = leadBacklogJson(
-      items: [leadBacklogItemJson('b1', confirmedAt: 1, digest: 'dg1')],
+    frame['todos'] = leadTodosJson(
+      items: [leadTodoItemJson('b1', confirmedAt: 1, digest: 'dg1')],
     );
     t.emit('lead:state', frame);
     for (var i = 0; i < 5; i++) {
@@ -62,7 +62,7 @@ void main() {
     final detail = c.read(focusedLeadTaskDetailProvider('b1'));
     expect(detail.value?.id, 'b1');
     expect(
-      c.read(focusedLeadStateProvider)!.backlog.items.single.digest,
+      c.read(focusedLeadStateProvider)!.todos.items.single.digest,
       'dg1',
     );
   });

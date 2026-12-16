@@ -397,9 +397,9 @@ void main() {
     final s = LeadStateModel.fromJson(_frame())!;
     expect(s.decisions, isEmpty);
     expect(s.leadAnswers, isEmpty);
-    expect(s.backlog.items, isEmpty);
-    expect(s.backlog.keepGoing, isFalse);
-    expect(s.backlog.waitingPlan, isNull);
+    expect(s.todos.items, isEmpty);
+    expect(s.todos.keepGoing, isFalse);
+    expect(s.todos.waitingPlan, isNull);
   });
 
   test('a held worker question and the plain-terms rewrite parse', () {
@@ -583,34 +583,34 @@ void main() {
     expect(s.leadAnswers.single.agentQuestion, contains('toggle'));
   });
 
-  test('a draft and a backlog item carry the fingerprint the owner saw', () {
+  test('a draft and a to-do carry the fingerprint the owner saw', () {
     expect(
       LeadTaskModel.fromJson(leadDraftJson(digest: 'dg'))!.digest,
       'dg',
     );
     expect(LeadTaskModel.fromJson(leadDraftJson())!.digest, isNull);
-    final item = LeadBacklogItemModel.fromJson(
-      leadBacklogItemJson('b1', digest: 'dg2'),
+    final item = LeadTodoItemModel.fromJson(
+      leadTodoItemJson('b1', digest: 'dg2'),
     )!;
     expect(item.digest, 'dg2');
     expect(
-      LeadBacklogItemModel.fromJson(leadBacklogItemJson('b2'))!.digest,
+      LeadTodoItemModel.fromJson(leadTodoItemJson('b2'))!.digest,
       isNull,
     );
   });
 
-  test('the backlog block parses compact items, plan headers and change sets', () {
+  test('the to-do list block parses compact items, plan headers and change sets', () {
     final s = leadStateFixture(
       tasks: [leadTaskJson('t1')],
-      backlog: leadBacklogJson(
+      todos: leadTodosJson(
         keepGoing: true,
         keepGoingWaits: true,
         nextReadyId: 'b2',
         items: [
-          leadBacklogItemJson('b2', position: 2, afterTaskIds: ['b1']),
-          leadBacklogItemJson('b1', position: 1, waitsOn: 'Dark mode'),
-          leadBacklogItemJson('s1', suggested: true, source: 'lead', why: 'found it'),
-          leadBacklogItemJson('b3', position: 3, needsOkReason: 'moves the scope'),
+          leadTodoItemJson('b2', position: 2, afterTaskIds: ['b1']),
+          leadTodoItemJson('b1', position: 1, waitsOn: 'Dark mode'),
+          leadTodoItemJson('s1', suggested: true, source: 'lead', why: 'found it'),
+          leadTodoItemJson('b3', position: 3, needsOkReason: 'moves the scope'),
         ],
         plans: [
           leadPlanHeaderJson('p1', at: 5),
@@ -637,13 +637,13 @@ void main() {
         ],
       ),
     );
-    final b = s.backlog;
+    final b = s.todos;
     expect(b.keepGoing, isTrue);
     expect(b.keepGoingWaits, isTrue);
     expect(b.nextReadyId, 'b2');
     expect([for (final i in b.upNext) i.id], ['b1', 'b2', 'b3']);
     expect([for (final i in b.suggestions) i.id], ['s1']);
-    expect(b.suggestions.single.source, LeadBacklogSource.lead);
+    expect(b.suggestions.single.source, LeadTodosSource.lead);
     expect(b.upNext.first.waitsOn, 'Dark mode');
     expect(b.upNext[1].afterTaskIds, ['b1']);
     expect(b.upNext.last.needsOkReason, 'moves the scope');
@@ -659,20 +659,20 @@ void main() {
     expect(set.changes.single.kind, LeadChangeKind.moved);
   });
 
-  test('an unknown backlog source or change kind is dropped without throwing', () {
+  test('an unknown to-do source or change kind is dropped without throwing', () {
     final s = LeadStateModel.fromJson(
       _frame(extra: {
-        'backlog': leadBacklogJson(
+        'todos': leadTodosJson(
           items: [
-            leadBacklogItemJson('a', source: 'robot'),
-            leadBacklogItemJson('b'),
+            leadTodoItemJson('a', source: 'robot'),
+            leadTodoItemJson('b'),
           ],
         ),
       }),
     )!;
-    expect([for (final i in s.backlog.items) i.id], ['b']);
+    expect([for (final i in s.todos.items) i.id], ['b']);
 
-    final meta = LeadBacklogMetaModel.fromJson({
+    final meta = LeadTodosMetaModel.fromJson({
       'source': 'agent',
       'handPlaced': false,
       'changes': [
@@ -682,7 +682,7 @@ void main() {
       ],
     })!;
     expect([for (final c in meta.changes) c.id], ['c1']);
-    expect(LeadBacklogMetaModel.fromJson({'source': 'robot', 'changes': []}), isNull);
+    expect(LeadTodosMetaModel.fromJson({'source': 'robot', 'changes': []}), isNull);
   });
 
   test('a pull_request goal reads its proof kind', () {
@@ -695,12 +695,12 @@ void main() {
     expect(t.goals.single.proofKind, LeadProofKind.pullRequest);
   });
 
-  test('the backlog meta of a draft reads where it came from and what it waits on', () {
+  test('the to-do list meta of a draft reads where it came from and what it waits on', () {
     final t = LeadTaskModel.fromJson({
       ...leadDraftJson(),
       'afterTaskIds': ['t2', 't3'],
       'wake': leadWakeJson(dueAt: 99, note: 'look again'),
-      'backlog': {
+      'todos': {
         'source': 'agent',
         'foundInTaskId': 't2',
         'why': 'spotted while working',
@@ -724,8 +724,8 @@ void main() {
     expect(t.newBranch, 'feat/a');
     expect(t.pr!.url, 'https://example.com/pr/1');
     expect(t.pr!.at, 7);
-    final meta = t.draft!.backlog!;
-    expect(meta.source, LeadBacklogSource.agent);
+    final meta = t.draft!.todos!;
+    expect(meta.source, LeadTodosSource.agent);
     expect(meta.foundInTaskId, 't2');
     expect(meta.whyQuoted, isTrue);
     expect(meta.confirmed!.by, 'card');
@@ -861,10 +861,10 @@ void main() {
     expect(s.needsYou[0].detail, {'a': 'x', 'b': 2, 'c': true});
   });
 
-  test('a backlog proposal tells unchanged from cleared', () {
-    final unchanged = LeadBacklogPending.fromJson({'title': 'New title'})!;
+  test('a to-do list proposal tells unchanged from cleared', () {
+    final unchanged = LeadTodosPending.fromJson({'title': 'New title'})!;
     expect(unchanged.goals, isNull);
-    final cleared = LeadBacklogPending.fromJson({'goals': <Object>[]})!;
+    final cleared = LeadTodosPending.fromJson({'goals': <Object>[]})!;
     expect(cleared.goals, isEmpty);
     expect(cleared.title, isNull);
   });

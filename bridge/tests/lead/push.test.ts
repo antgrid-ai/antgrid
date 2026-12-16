@@ -24,12 +24,12 @@ interface FakeWire {
   tasks: Record<string, unknown>[];
   approvals: Record<string, unknown>[];
   needsYou: Record<string, unknown>[];
-  backlog: { items: Record<string, unknown>[] };
+  todos: { items: Record<string, unknown>[] };
   at: number;
 }
 
 function rig(projectLabel = "antgrid") {
-  const wire: FakeWire = { quiet: false, lead: { sessionId: "LEAD" }, tasks: [], approvals: [], needsYou: [], backlog: { items: [] }, at: new Date(2030, 0, 1, 8, 0).getTime() };
+  const wire: FakeWire = { quiet: false, lead: { sessionId: "LEAD" }, tasks: [], approvals: [], needsYou: [], todos: { items: [] }, at: new Date(2030, 0, 1, 8, 0).getTime() };
   let listener: (() => void) | null = null;
   const sent: { c: ComposedPush; suffix: string }[] = [];
   let wireThrows = false;
@@ -275,9 +275,9 @@ describe("lead push planner", () => {
     expect(r.sent[0]!.c).toMatchObject({ body: "Tap to open.", leadEvent: "done" });
   });
 
-  test("a question about a backlog item names the item", async () => {
+  test("a question about a to-do item names the item", async () => {
     const r = rig();
-    r.wire.backlog.items.push({ id: "item-1", title: "Export to CSV" });
+    r.wire.todos.items.push({ id: "item-1", title: "Export to CSV" });
     r.planner.seed();
     r.need("n1", "lead_question", "item-1", { ask: { questions: [{ id: "q1", text: "Which columns?", options: [] }] } });
     await r.fire();

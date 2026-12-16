@@ -51,7 +51,7 @@ import {
 } from "./contracts";
 import { sweepHandlerData } from "./handler-sweep";
 import { UNREADABLE_LEAD_ADVERT, leadAdvertSummary } from "./lead-advert";
-import { positionOf } from "./backlog-order";
+import { positionOf } from "./todo-order";
 import { workersToSync } from "./decisions";
 import { createLeadOutbox, leadLineNeedsYouIds, leadLineTaskIds, type LeadQueuedLine } from "./outbox";
 import { withoutQuestionReports } from "./withdrawn-reports";
@@ -72,17 +72,17 @@ import {
 } from "./commands/approvals";
 import { runIdleCheck } from "./commands/idle-check";
 import {
-  backlogDrop,
-  backlogKeep,
-  backlogMove,
-  backlogOk,
+  todoDrop,
+  todoKeep,
+  todoMove,
+  todoOk,
   confirmPlan,
   getPlan,
   nextUpNotNow,
   setKeepGoing,
   suggestionAdd,
   suggestionDismiss,
-} from "./commands/backlog";
+} from "./commands/todos";
 import { setDecisionScope, syncWorkerDecisions, undoDecision } from "./commands/decisions";
 import {
   handHeldQuestionsToUser,
@@ -706,10 +706,10 @@ export class LeadService implements LeadServiceHost {
       case "make_task_from": return makeTaskFrom(c, u, a);
       case "confirm_plan": return confirmPlan(c, u, a);
       case "get_plan": return getPlan(c, u, a);
-      case "backlog_move": return backlogMove(c, u, a);
-      case "backlog_drop": return backlogDrop(c, u, a);
-      case "backlog_ok": return backlogOk(c, u, a);
-      case "backlog_keep": return backlogKeep(c, u, a);
+      case "todo_move": return todoMove(c, u, a);
+      case "todo_drop": return todoDrop(c, u, a);
+      case "todo_ok": return todoOk(c, u, a);
+      case "todo_keep": return todoKeep(c, u, a);
       case "suggestion_add": return suggestionAdd(c, u, a);
       case "suggestion_dismiss": return suggestionDismiss(c, u, a);
       case "set_keep_going": return setKeepGoing(c, u, a);
@@ -721,7 +721,7 @@ export class LeadService implements LeadServiceHost {
     const task = this.store.state().tasks.find((t) => t.id === taskId);
     const position = task?.state === "draft" ? positionOf(this.store.state(), taskId) : 0;
     if (position > 0) {
-      return backlogMove(this.ctx, "user", { taskId, toPosition: Math.max(1, position - 1) });
+      return todoMove(this.ctx, "user", { taskId, toPosition: Math.max(1, position - 1) });
     }
     const open = this.store.state().tasks.filter((t) => t.closedAt === undefined).sort((a, b) => a.order - b.order);
     const idx = open.findIndex((t) => t.id === taskId);
@@ -802,7 +802,7 @@ export class LeadService implements LeadServiceHost {
   private passHeldQuestions(at: number, finished: boolean, reason: "lead_passed" | "lead_unavailable" = "lead_passed"): void {
     const s = this.store.state();
     const heldRows = s.needsYou.some((n) => n.resolvedAt === undefined && n.waitsOn === "lead");
-    if (!s.lead?.unavailable && s.backlog.replanPending === undefined && !heldRows) {
+    if (!s.lead?.unavailable && s.todos.replanPending === undefined && !heldRows) {
       if (finished) runIdleCheck(this.ctx);
       return;
     }
@@ -815,8 +815,8 @@ export class LeadService implements LeadServiceHost {
       // handed it, and a task finished mid-turn queues that line behind the turn.
       // While it is still held the Lead has not read it, so the window stays open.
       const replanUnread = this.ctx.outbox.lines.some((l) => l.text.includes(TASK_DONE_REPLAN_TAIL));
-      const hadReplan = finished && d.backlog.replanPending !== undefined && !replanUnread;
-      if (hadReplan) delete d.backlog.replanPending;
+      const hadReplan = finished && d.todos.replanPending !== undefined && !replanUnread;
+      if (hadReplan) delete d.todos.replanPending;
       const handed = handHeldQuestionsToUser(this.ctx, d, at, (n) => n.leadSeenAt !== undefined, reason).flatMap((id) => {
         const row = d.needsYou.find((n) => n.id === id);
         const task = row?.taskId ? d.tasks.find((t) => t.id === row.taskId) : undefined;
@@ -1138,7 +1138,7 @@ export class LeadService implements LeadServiceHost {
       this.wakeTimer = setTimeout(() => void this.checkWakes(), clamp(wakeAt - now));
       this.wakeTimer.unref?.();
     }
-    const pending = state.backlog.replanPending;
+    const pending = state.todos.replanPending;
     if (pending) {
       const since = pending.since;
       this.replanTimer = setTimeout(() => void this.expireReplan(since), clamp(since + REPLAN_WAIT_MS - now));
@@ -1161,8 +1161,8 @@ export class LeadService implements LeadServiceHost {
     if (this.shutdown || this.disposed || this.store.unreadable) return;
     try {
       const cleared = await this.mutate((d) => {
-        if (d.backlog.replanPending?.since !== since) return false;
-        delete d.backlog.replanPending;
+        if (d.todos.replanPending?.since !== since) return false;
+        delete d.todos.replanPending;
         return true;
       });
       if (cleared) await assignSlots(this.ctx);
