@@ -142,6 +142,7 @@ import {
   restartLead,
   resumeLead,
   returnToLead,
+  switchLeadTool,
   setConcurrency,
   stepIn,
   stopAll,
@@ -167,6 +168,8 @@ export interface LeadSessionsPort {
   get(id: string): LeadSessionRow | undefined;
   list(): LeadSessionRow[];
   create(name: string, spec: SessionLaunchSpec): LeadSessionRow | Promise<LeadSessionRow>;
+  /** A new Lead row of `tool` whose first start hands it `sourceId`'s conversation as files. */
+  forkLead(sourceId: string, tool: string): Promise<LeadSessionRow>;
   start(id: string, initialPrompt?: string): void | Promise<void>;
   stop(id: string): void | Promise<void>;
   archive(id: string): void;
@@ -686,6 +689,7 @@ export class LeadService implements LeadServiceHost {
       case "resume_lead": return resumeLead(c, u);
       case "stop_all": return stopAll(c, u);
       case "restart_lead": return restartLead(c, u);
+      case "switch_tool": return switchLeadTool(c, u, a);
       case "set_concurrency": return setConcurrency(c, u, a);
       case "set_worker_mode": return setWorkerMode(c, u, a);
       case "set_quiet_pushes": return setQuietPushes(c, u, a);

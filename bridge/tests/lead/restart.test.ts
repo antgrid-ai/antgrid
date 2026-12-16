@@ -124,7 +124,7 @@ test("a worker that fails to resume is stopped, raised to the user and listed as
   stopEverything(rig);
   const again = restarted(rig, {
     sessions: {
-      get: (i) => rig.rows.get(i), list: () => [...rig.rows.values()], create: () => { throw new Error("no"); },
+      get: (i) => rig.rows.get(i), list: () => [...rig.rows.values()], create: () => { throw new Error("no"); }, forkLead: () => { throw new Error("no"); },
       start: (i) => { if (i === workerId) throw new Error("will not start"); rig.rows.get(i)!.running = true; },
       stop: () => {}, archive: () => {}, delete: () => true,
       isRunning: (i) => rig.rows.get(i)?.running === true, isLiveRun: () => false,

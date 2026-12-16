@@ -1057,6 +1057,10 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
             if (!sessions) throw new Error("Project sessions are not ready");
             return sessions.create(name, spec);
           },
+          forkLead: (sourceId, tool) => {
+            if (!sessions) throw new Error("Project sessions are not ready");
+            return sessions.forkLead(sourceId, tool);
+          },
           start: (id, initialPrompt) => sessions?.start(id, initialPrompt),
           stop: (id) => {
             expectedStops.add(id);

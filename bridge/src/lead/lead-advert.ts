@@ -187,7 +187,7 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
   return {
     open: lead !== null && lead.status !== "closed",
     status: lead?.status ?? "closed",
-    ...(lead ? { sessionId: lead.sessionId } : {}),
+    ...(lead ? { sessionId: lead.sessionId, tool: lead.tool } : {}),
     tasks: counted.length,
     drafts: state.tasks.filter((t) => t.closedAt === undefined && t.state === "draft").length,
     unfinished: counted.filter((t) => t.state !== "done" && t.state !== "cancelled").length,

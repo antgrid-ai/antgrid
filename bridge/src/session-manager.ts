@@ -55,6 +55,7 @@ import {
   EXCERPT_FILE, materializeHandoff, readPlacedHandoff, readPredecessorTask, removeHandoff, stageHandoff, stageLegacyText, sweepHandoffs,
 } from "./handoff/handoff-dir";
 import { handoffPrompt } from "./handoff/handoff-prompt";
+import { renderLeadHandoffPrompt } from "./lead/templates";
 import { LeadRefusal, PersistedLeadRoleSchema, PersistedLeadTaskIdSchema, type LeadErrorCode } from "./lead/contracts";
 
 export interface AgentSpec {
@@ -1256,10 +1257,21 @@ export class SessionManager {
   }
 
   /** Create a fresh registry-agent conversation from bridge-owned context. */
-  async fork(sourceSessionId: string, workspace: ForkWorkspace, targetTool?: string): Promise<SessionEntry> {
+  fork(sourceSessionId: string, workspace: ForkWorkspace, targetTool?: string): Promise<SessionEntry> {
+    return this.forkStaged(sourceSessionId, workspace, targetTool, false);
+  }
+
+  /** A new Lead row of `targetTool` that opens on the Lead `sourceSessionId`'s
+   *  conversation as a file handoff. The source row is left as it is: the Lead
+   *  service retires it once its own store names the new row. */
+  forkLead(sourceSessionId: string, targetTool: string): Promise<SessionEntry> {
+    return this.forkStaged(sourceSessionId, "current", targetTool, true);
+  }
+
+  private async forkStaged(sourceSessionId: string, workspace: ForkWorkspace, targetTool: string | undefined, asLead: boolean): Promise<SessionEntry> {
     const staged: { id?: string } = {};
     try {
-      return await this.forkCore(sourceSessionId, workspace, staged, targetTool);
+      return await this.forkCore(sourceSessionId, workspace, staged, targetTool, asLead);
     } catch (error) {
       // A fork that refuses must leave nothing behind, and the staging dir is
       // the one durable thing it may already have written.
@@ -1270,10 +1282,11 @@ export class SessionManager {
     }
   }
 
-  private async forkCore(sourceSessionId: string, workspace: ForkWorkspace, staged: { id?: string }, targetTool?: string): Promise<SessionEntry> {
+  private async forkCore(sourceSessionId: string, workspace: ForkWorkspace, staged: { id?: string }, targetTool: string | undefined, asLead: boolean): Promise<SessionEntry> {
     const source = this.entries.get(sourceSessionId);
     if (!source) throw new Error(`session not found: ${sourceSessionId}`);
     if (source.command) throw new Error("Custom-command sessions cannot be forked.");
+    if (asLead && source.role !== "lead") throw new Error("Only a Lead session can hand its conversation to a new Lead.");
     const capturedSourceId = source.agentSessionId;
     const sourcePath = await this.checkoutPathForFork(source);
     const sourceAgentSpec = source.checkoutId === "main"
@@ -1287,12 +1300,14 @@ export class SessionManager {
     // Before any staging, so an unknown key leaves nothing durable.
     if (!runtime.get(target)) throw new Error(`Antgrid does not know the agent ${target}.`);
     // A native fork resumes the source agent's own store, which no other agent can read.
-    const nativeSource = target === tool && source.mode === "terminal" && capturedSourceId && adapter.fork.kind === "native-fork"
+    const nativeSource = !asLead && target === tool && source.mode === "terminal" && capturedSourceId && adapter.fork.kind === "native-fork"
       && (workspace === "current" || !adapter.fork.nativeForkKeepsWorkspace)
       ? capturedSourceId : undefined;
+    // A Lead exists only as a chat session; the Lead service checks the tool can lead before asking.
+    if (asLead && !runtime.isChatCapable(target)) throw new Error(`${target} has no chat mode to lead in.`);
     // A chat conversation cannot continue in an agent with no chat surface.
-    const mode = source.mode === "chat" && runtime.isChatCapable(target) ? "chat" : "terminal";
-    let approvalPolicy = source.approvalPolicy;
+    const mode = asLead || (source.mode === "chat" && runtime.isChatCapable(target)) ? "chat" : "terminal";
+    let approvalPolicy: ApprovalPolicy = asLead ? "default" : source.approvalPolicy;
     try {
       runtime.resolveApprovalPolicy(target, mode, approvalPolicy);
       // A target whose bypass also drops the sandbox is wider than a source
@@ -1306,7 +1321,10 @@ export class SessionManager {
       approvalPolicy = "default";
     }
     // Never inherit raw command/args. A fork launches the registry default.
-    const entry = this.buildEntry(undefined, { tool: target, mode, approvalPolicy });
+    // A Lead keeps the name the Lead service gives every Lead row.
+    const entry = asLead
+      ? this.buildEntry("Lead", { tool: target, mode, approvalPolicy, leadRole: "lead" })
+      : this.buildEntry(undefined, { tool: target, mode, approvalPolicy });
     // Named after its source rather than left as the next "Session N": what a
     // fork is FOR is that it came from somewhere, and the drawer row is where
     // the user reads that. Assigned instead of passed to buildEntry so
@@ -1315,7 +1333,7 @@ export class SessionManager {
     // Taken at the commit, with no await before the row lands: staging can run
     // for a minute, and two forks of one source staged together would
     // otherwise both claim "<name> fork".
-    const nameFork = () => { entry.name = this.forkName(source.name); };
+    const nameFork = () => { if (!asLead) entry.name = this.forkName(source.name); };
     entry.forkedFromSessionId = source.id;
     entry.conversationStart = "fork";
     entry.forkSourceSessionId = nativeSource;
@@ -3168,7 +3186,8 @@ export class SessionManager {
       : undefined;
     if (!placed) throw new Error("This fork's handoff files are missing. Create a new fork from its source.");
     const sourceTool = entry.forkHandoff.sourceTool;
-    return handoffPrompt({
+    // The role is persisted, so a Lead that first starts after a bridge restart still opens as a Lead.
+    return (entry.role === "lead" ? renderLeadHandoffPrompt : handoffPrompt)({
       sourceLabel: (this.opts.agentRuntime ?? agentRuntime).get(sourceTool)?.label ?? sourceTool,
       excerptPath: join(placed.dir, EXCERPT_FILE),
       rawPath: join(placed.dir, placed.primary),

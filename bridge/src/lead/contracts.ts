@@ -23,6 +23,7 @@ export const LEAD_ERRORS = {
   LEAD_ALREADY_OPEN: 409,
   LEAD_NOT_CAPABLE: 422,
   LEAD_VENDOR_UNKNOWN: 422,
+  LEAD_SAME_TOOL: 409,
   LEAD_CONFIG_UNREADABLE: 503,
   LEAD_CONFIG_CONFLICT: 409,
   LEAD_SANDBOX_NOT_READ_ONLY: 503,
@@ -1792,6 +1793,8 @@ export const LeadAdvertSummarySchema = z.object({
   open: z.boolean(),
   status: z.enum(["running", "paused", "stopped", "closed"]),
   sessionId: z.string().optional(),
+  /** The tool id of the store's Lead, open or not. */
+  tool: z.string().min(1).max(64).optional(),
   tasks: z.number().int().nonnegative(),
   /** Tasks proposed but not started. */
   drafts: z.number().int().nonnegative(),
@@ -1840,6 +1843,7 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("resume_lead") }),
   z.object({ kind: z.literal("stop_all") }),
   z.object({ kind: z.literal("restart_lead") }),
+  S({ kind: z.literal("switch_tool"), tool: Str(1, 64) }),
   z.object({ kind: z.literal("set_concurrency"), concurrency: z.number().int().min(1).max(5) }),
   S({ kind: z.literal("set_worker_mode"), mode: LeadWorkerModeSchema }),
   z.object({ kind: z.literal("say"), text: Str(1, USER_TEXT_MAX), targetTaskId: Id.optional(), replyToTaskId: Id.optional() }),

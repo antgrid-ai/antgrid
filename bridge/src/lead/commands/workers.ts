@@ -25,6 +25,7 @@ import { gateOutbound, normalizeOutboundText, type GateOutcome } from "../outbou
 import { liveDecisionsFor } from "../decisions";
 import { waitingArg } from "../lead-advert";
 import { nowFromPlan, nowFromReport, workerNowText } from "../now-line";
+import { leadLineNeedsYouIds } from "../outbox";
 import { WorktreeError } from "../../worktrees/worktree-manager";
 import { classifyDestructive } from "../../safety/destructive-floor";
 import { MAX_LINE_CHARS } from "../../safety/reply-shape";
@@ -1127,6 +1128,78 @@ export async function restartLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
   ctx.event("restarted", { resumed: "", withdrawn: "", interrupted: "" }, []);
   ctx.outbox.drainAll();
   return {};
+}
+
+/** Hands the Lead to another tool. Workers, tasks, held questions, wakes and the
+ *  re-plan flag belong to the project rather than to one Lead session, so they
+ *  all stay, and lines waiting for the old Lead wait for the new one. Only the
+ *  old run's own permission cards go with it. */
+export async function switchLeadTool(ctx: LeadCtx, actor: Actor, input: { tool: string }): Promise<Result> {
+  requireUser(actor, "switch the lead to another tool");
+  const lead = ctx.read().lead;
+  if (!lead || lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+  const status = ctx.deps.leadToolStatus(input.tool);
+  if (status === "unknown") throw new LeadRefusal("LEAD_VENDOR_UNKNOWN", `${input.tool} is not a tool this computer knows.`);
+  if (status === "not_capable") throw new LeadRefusal("LEAD_NOT_CAPABLE", `${input.tool} cannot be the lead on this computer.`);
+  if (input.tool === lead.tool) throw new LeadRefusal("LEAD_SAME_TOOL", `${input.tool} is already the lead.`);
+  const oldId = lead.sessionId;
+  const entry = await ctx.deps.sessions.forkLead(oldId, input.tool);
+  let paused: boolean;
+  try {
+    // Written before the new row starts, as in openLead: a crash in between
+    // leaves a Lead the store knows, never a running agent with no record.
+    paused = await ctx.mutate((d) => {
+      if (!d.lead || d.lead.status === "closed" || d.lead.sessionId !== oldId) {
+        throw new LeadRefusal("LEAD_NOT_OPEN", "The lead changed while it was being switched.");
+      }
+      const at = ctx.now();
+      withdrawLeadPromptRows(ctx, d, at);
+      ring.pastLead(d, oldId);
+      const wasPaused = d.lead.status === "paused";
+      d.lead.sessionId = entry.id;
+      d.lead.tool = input.tool;
+      d.lead.openedAt = at;
+      if (!wasPaused) d.lead.status = "running";
+      delete d.lead.stoppedAt;
+      // A usage limit or a failed sign-in belonged to the old tool.
+      delete d.lead.unavailable;
+      for (const t of d.tasks) if (t.hold?.kind === "lead_stopped") delete t.hold;
+      resolveNeedsYou(d, at, (n) => n.kind === "lead_stopped" || n.kind === "lead_unavailable");
+      return wasPaused;
+    });
+  } catch (err) {
+    // Never recorded, so nothing would ever start or retire it.
+    try { await ctx.deps.sessions.delete(entry.id); } catch (e) { ctx.deps.reportError(e, "lead:switchLeadTool"); }
+    throw err;
+  }
+  // The old Lead's open turn will never end, so its line is read again by the
+  // new Lead unless that turn already changed something, as after a failed turn.
+  const cut = ctx.leadTurn;
+  ctx.leadTurn = undefined;
+  ctx.outbox.moveSession(oldId, entry.id);
+  const retry = cut?.line !== undefined && cut.changes === 0 ? cut.line : undefined;
+  if (retry) {
+    ctx.outbox.requeueFront(entry.id, retry);
+    const named = leadLineNeedsYouIds(retry);
+    // Seen by a Lead that is gone: the new one has not read them yet.
+    await ctx.mutate((d) => {
+      for (const n of d.needsYou) {
+        if (n.resolvedAt === undefined && n.waitsOn === "lead" && (named.includes(n.id) || retry.text.includes(n.id))) delete n.leadSeenAt;
+      }
+    });
+  }
+  ctx.leadHeld = false;
+  ctx.leadFailures = 0;
+  ctx.idleTold.clear();
+  ctx.bridgeStopped.add(oldId);
+  try { await ctx.deps.sessions.stop(oldId); } catch (err) { ctx.deps.reportError(err, "lead:switchLeadTool"); }
+  ctx.event("lead_switched", { from: lead.tool, to: input.tool }, []);
+  // A paused Lead's row is started by resumeLead, which starts any Lead row that is not running.
+  if (!paused) {
+    await ctx.deps.sessions.start(entry.id);
+    ctx.outbox.drainAll();
+  }
+  return { sessionId: entry.id };
 }
 
 export async function setConcurrency(ctx: LeadCtx, actor: Actor, input: { concurrency: number }): Promise<Result> {

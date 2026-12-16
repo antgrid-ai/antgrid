@@ -414,6 +414,19 @@ export class SessionBusDeliveryQueue {
     if (next !== this.state) this.commit(next);
   }
 
+  /** Hands every line held for [from] to [to], in order and ahead of anything
+   *  [to] already holds. Unsent and with attempts reset, like `requeueFront`:
+   *  [to] is a different agent that has read none of them. One commit, so a
+   *  crash never leaves the lines split between the two. No drain follows. */
+  moveSession(from: string, to: string): void {
+    const moved = linesFor(this.state, from).map(({ sentAt: _sentAt, ...l }): QueuedLine => ({ ...l, sessionId: to, attempts: 0 }));
+    if (moved.length === 0 || from === to) return;
+    const lines = this.state.lines.filter((l) => l.sessionId !== from);
+    const at = lines.findIndex((l) => l.sessionId === to);
+    lines.splice(at === -1 ? lines.length : at, 0, ...moved);
+    this.commit({ lines });
+  }
+
   /** Drop every pending confirmation. The queue itself is on disk; what would
    *  otherwise outlive the project is a timer holding the torn-down core it
    *  would submit through. */

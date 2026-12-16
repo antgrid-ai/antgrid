@@ -71,6 +71,14 @@ test("the advert names the current lead row", () => {
   expect(noLead).toMatchObject({ open: false, status: "closed" });
 });
 
+test("the advert names the leading tool whenever the store has a lead, closed or not", () => {
+  expect(leadAdvertSummary(store())!.tool).toBe("claude-code");
+  const closed = store();
+  closed.lead = { ...closed.lead!, tool: "codex", status: "closed", closedAt: 2 };
+  expect(leadAdvertSummary(closed)).toMatchObject({ open: false, status: "closed", tool: "codex" });
+  expect("tool" in leadAdvertSummary(store({ lead: null, needsYou: [needsYou()] }))!).toBe(false);
+});
+
 test("needsYouQuestion uses the card titles", () => {
   const g = goal({ title: "Wire the thing" });
   const t = task({ title: "Dark mode", goals: [g] });

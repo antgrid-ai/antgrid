@@ -148,7 +148,7 @@ test("a finished task is never closed by time, however long it has been done", a
   rig.svc.dispose();
   const again = new (rig.svc.constructor as typeof import("../../src/lead/service").LeadService)({
     projectId: "p", projectPath: rig.repo, abDir: rig.abDir,
-    sessions: { get: (i) => rig.rows.get(i), list: () => [...rig.rows.values()], create: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
+    sessions: { get: (i) => rig.rows.get(i), list: () => [...rig.rows.values()], create: () => { throw new Error("no"); }, forkLead: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
     worktrees: { recordFor: async (_p, c) => rig.records.get(c), remove: async ({ checkoutId }) => { rig.removed.push(checkoutId); } },
     delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
     leadToolStatus: () => "ok", now: () => clock.t, tickIntervalMs: 10,
@@ -169,7 +169,7 @@ test("dispose clears the timer", async () => {
   rig.svc.dispose();
   const again = new (rig.svc.constructor as typeof import("../../src/lead/service").LeadService)({
     projectId: "p", projectPath: rig.repo, abDir: rig.abDir,
-    sessions: { get: () => undefined, list: () => [], create: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
+    sessions: { get: () => undefined, list: () => [], create: () => { throw new Error("no"); }, forkLead: () => { throw new Error("no"); }, start: () => {}, stop: () => {}, archive: () => {}, delete: () => true, isRunning: () => false, isLiveRun: () => false },
     worktrees: { recordFor: async () => undefined, remove: async () => {} },
     delivery: { busDeliverable: () => true }, inject: () => "submitted" as never, answerPermission: () => {}, answerQuestion: () => {},
     leadToolStatus: () => "ok", tickIntervalMs: 10,

@@ -461,7 +461,7 @@ describe("lead push planner over a real service", () => {
     const a = restartedService(rig2, {
       onStoreLoaded: () => planner?.seed(),
       sessions: {
-        get: (i) => rig2.rows.get(i), list: () => [...rig2.rows.values()], create: () => { throw new Error("no"); },
+        get: (i) => rig2.rows.get(i), list: () => [...rig2.rows.values()], create: () => { throw new Error("no"); }, forkLead: () => { throw new Error("no"); },
         start: (i) => { if (i === workerId) throw new Error("will not start"); rig2.rows.get(i)!.running = true; },
         stop: () => {}, archive: () => {}, delete: () => true,
         isRunning: (i) => rig2.rows.get(i)?.running === true, isLiveRun: () => false,

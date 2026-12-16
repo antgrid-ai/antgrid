@@ -28,7 +28,7 @@ export interface Rig {
   svc: LeadService;
   repo: string;
   abDir: string;
-  rows: Map<string, LeadSessionRow & { running?: boolean; checkoutPath?: string }>;
+  rows: Map<string, LeadSessionRow & { running?: boolean; checkoutPath?: string; forkedFrom?: string }>;
   injected: QueuedLine[];
   started: string[];
   stopped: string[];
@@ -81,6 +81,13 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
         }
       }
       rows.set(id, row);
+      return row;
+    },
+    forkLead: async (sourceId, tool) => {
+      if (rows.get(sourceId)?.role !== "lead") throw new Error("not a lead row");
+      n += 1;
+      const row = { id: `s${n}`, name: "Lead", tool, role: "lead" as const, forkedFrom: sourceId };
+      rows.set(row.id, row);
       return row;
     },
     start: (id) => {
@@ -195,6 +202,7 @@ export function restartedService(r: Rig, over: Partial<LeadServiceDeps> = {}, tr
     projectId: "p", projectPath: r.repo, abDir: r.abDir,
     sessions: {
       get: (i) => r.rows.get(i), list: () => [...r.rows.values()], create: () => { throw new Error("no"); },
+      forkLead: () => { throw new Error("no"); },
       start: (i) => { out.started.push(i); const row = r.rows.get(i); if (row) row.running = true; },
       stop: () => {}, archive: () => {}, delete: () => true,
       isRunning: (i) => r.rows.get(i)?.running === true, isLiveRun: (i) => r.rows.get(i)?.running === true,

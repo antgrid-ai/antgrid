@@ -23,6 +23,7 @@ function fixture(events?: HandoffEventsFn) {
   const requests: TerminalLaunchRequest[] = [];
   const submitted: Array<{ id: string; text: string }> = [];
   const spawns: any[] = [];
+  const chats: Array<{ sessionId: string; tool: string; initialPrompt?: string }> = [];
   const runtime = {
     ...agentRuntime,
     // Every agent gets the fixture snapshot, so no test can reach a real store.
@@ -52,11 +53,11 @@ function fixture(events?: HandoffEventsFn) {
   const manager = new SessionManager({
     projectId: "project", projectPath: directory, storeDir: directory,
     agentSpec: { name: "codex", command: "codex" }, terminalManager: terminal as any,
-    agentRuntime: runtime as any, sendMessage() {}, onStartChat() {},
+    agentRuntime: runtime as any, sendMessage() {}, onStartChat(o) { chats.push(o); },
   });
   managers.push(manager);
   const staging = (id: string) => join(directory, "agents", "project", "handoff", id);
-  return { directory, manager, rows, snapshotTools, requests, submitted, spawns, staging, sessionsPath };
+  return { directory, manager, rows, snapshotTools, requests, submitted, spawns, staging, sessionsPath, chats };
 }
 
 test("codex to claude-code takes the file handoff even though both support native fork", async () => {
@@ -169,4 +170,34 @@ test("handoffSupported mirrors forkSupported, carries agentKey, and is false for
     expect(row.handoffSupported).toBe(false);
     expect(row.agentKey).toBeUndefined();
   }
+});
+
+test("forkLead makes a chat Lead row of the target tool that opens on the Lead handoff prompt", async () => {
+  const f = fixture();
+  const source = f.manager.create("Lead", { tool: "claude-code", mode: "chat", leadRole: "lead" });
+  const lead = await f.manager.forkLead(source.id, "codex");
+  const row = f.rows().find((r) => r.id === lead.id);
+  expect(row).toMatchObject({ role: "lead", name: "Lead", tool: "codex", mode: "chat", approvalPolicy: "default", forkedFromSessionId: source.id });
+  expect(row.forkHandoff).toEqual({ state: "staged", sourceTool: "claude-code" });
+  expect(f.snapshotTools).toEqual(["claude-code"]);
+  expect(f.rows().find((r) => r.id === source.id).role).toBe("lead");
+
+  await f.manager.start(lead.id);
+  const placed = join(f.directory, ".antgrid", "handoff", lead.id);
+  expect(existsSync(join(placed, "excerpt.md"))).toBe(true);
+  const prompt = f.chats.find((c) => c.sessionId === lead.id)?.initialPrompt ?? "";
+  expect(prompt.startsWith(`You are taking over as this project's lead from ${agentRuntime.get("claude-code")!.label}.`)).toBe(true);
+  expect(prompt).toContain(join(placed, "excerpt.md"));
+  expect(prompt).toContain("get_state");
+  expect(prompt).not.toContain("git status");
+});
+
+test("forkLead refuses a source that is not a Lead and a target with no chat mode, leaving nothing behind", async () => {
+  const f = fixture();
+  const plain = f.manager.create("Plain", { tool: "claude-code", mode: "chat" });
+  await expect(f.manager.forkLead(plain.id, "codex")).rejects.toThrow("Only a Lead session");
+  const lead = f.manager.create("Lead", { tool: "claude-code", mode: "chat", leadRole: "lead" });
+  await expect(f.manager.forkLead(lead.id, "kimi")).rejects.toThrow("no chat mode");
+  expect(f.manager.list()).toHaveLength(2);
+  expect(f.snapshotTools).toEqual([]);
 });
