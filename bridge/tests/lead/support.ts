@@ -133,7 +133,8 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
       svc.tool({ terminalId: leadId, secret: svc.toolSecret(leadId)?.secret }, name, args),
     cleanup: () => {
       svc.dispose();
-      rmSync(abDir, { recursive: true, force: true });
+      // Windows can hold the folder for a moment after the last write; rm retries EBUSY itself.
+      rmSync(abDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
       rmSync(repo, { recursive: true, force: true });
     },
   });
