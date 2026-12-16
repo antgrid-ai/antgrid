@@ -1288,7 +1288,7 @@ export const LEAD_TOOL_SPECS = [
     name: "record_decision",
     area: "tasks",
     description:
-      "Records a choice the user made in their own words, so every agent working under it is told once. The quote must be verbatim from the user's message and text must say what the quote says. Use scope project only when the same message says it holds for every task, with that quote as scopeQuote. Use scope lead, with taskId null, when the user says what they do or do not want to hear from you, with the reason if they gave one; it is never sent to an agent, and you apply it to your own lines to the user.",
+      "Records a choice the user made in their own words, so every agent working under it is told once. The quote must be verbatim from the user's message and text must say what the quote says. Use scope project only when the same message says it holds for every task, with that quote as scopeQuote. Use scope lead, with taskId null, when the user says what they do or do not want to hear from you, with the reason if they gave one; it is never sent to an agent, and you apply it to your own lines to the user. Superseding a task's decision changes only that task's copy: otherCopies lists the same rule on other tasks.",
     input: S({
       taskId: Id.nullable(),
       text: Str(1, DECISION_TEXT_MAX),
@@ -1304,7 +1304,7 @@ export const LEAD_TOOL_SPECS = [
     name: "drop_decision",
     area: "tasks",
     description:
-      "Drops a decision when the user said to forget it. The quote must be verbatim from that message. Nothing it replaced comes back.",
+      "Drops a decision when the user said to forget it. The quote must be verbatim from that message. Nothing it replaced comes back. Dropping a task's decision ends only that task's copy: otherCopies lists the same rule on other tasks.",
     input: S({ decisionId: Id, quote: Str(1, 500), userMessageId: Id }),
   },
   {

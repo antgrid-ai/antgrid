@@ -146,3 +146,33 @@ test("making one copy hold for every task ends the other tasks' copies, so each 
   expect(live[0]!.scope).toBe("project");
   for (const t of [one, two]) expect(liveDecisionsFor(rig.svc.state(), t).filter((x) => x.quote === RULE)).toHaveLength(1);
 });
+
+test("replacing or dropping one task's copy names the copies other tasks still hold", async () => {
+  rig = makeRig();
+  const id = await openLeadRow(rig);
+  const { did } = await unusedRule(id);
+  const one = await createWith(id, 1, [did]);
+  const two = await createWith(id, 2, [did]);
+  const three = await createWith(id, 3, [did]);
+  const copyOn = (t: string) => liveDecisionsFor(rig.svc.state(), t)[0]!.id;
+  const [c2, c3] = [copyOn(two), copyOn(three)];
+
+  const later = await say("Push the fix for bug 1 after all.");
+  const replaced = await rig.call(id, "record_decision", {
+    taskId: one, text: "Push the fix for bug 1", quote: "Push the fix for bug 1", userMessageId: later, supersedes: copyOn(one),
+  });
+  expect(replaced.ok).toBe(true);
+  const others = (replaced as unknown as { result: { otherCopies: Array<{ decisionId: string; taskId: string; task: string }> } }).result.otherCopies;
+  expect(others).toEqual([
+    { decisionId: c2, taskId: two, task: "Fix bug 2" },
+    { decisionId: c3, taskId: three, task: "Fix bug 3" },
+  ]);
+
+  const forget = await say("Forget the branch rule for bug 2.");
+  const dropped = await rig.call(id, "drop_decision", { decisionId: c2, quote: "Forget the branch rule", userMessageId: forget });
+  expect((dropped as unknown as { result: { otherCopies: unknown } }).result.otherCopies).toEqual([{ decisionId: c3, taskId: three, task: "Fix bug 3" }]);
+
+  const last = await say("Forget the branch rule for bug 3 too.");
+  const lastDrop = await rig.call(id, "drop_decision", { decisionId: c3, quote: "Forget the branch rule", userMessageId: last });
+  expect((lastDrop as unknown as { result: Record<string, unknown> }).result).not.toHaveProperty("otherCopies");
+});

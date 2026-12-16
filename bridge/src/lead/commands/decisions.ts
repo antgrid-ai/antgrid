@@ -57,6 +57,17 @@ function scopeLabel(state: LeadStoreState, d: Pick<LeadDecision, "scope" | "task
 /** The tasks a change to this decision reaches, for the state block of the event. */
 const reachedTaskIds = (d: Pick<LeadDecision, "scope" | "taskId">): string[] => (d.scope === "task" && d.taskId ? [d.taskId] : []);
 
+/** The same rule held by other tasks: one task's copy changing leaves these as they were. */
+function otherCopies(d: LeadStoreState, of: LeadDecision): Array<{ decisionId: string; taskId: string; task: string }> {
+  if (of.scope !== "task") return [];
+  return d.decisions.flatMap((x) =>
+    x !== of && x.state === "live" && x.scope === "task" && x.taskId !== null && x.taskId !== of.taskId &&
+    x.sourceMessageId === of.sourceMessageId && x.quote === of.quote
+      ? [{ decisionId: x.id, taskId: x.taskId, task: d.tasks.find((t) => t.id === x.taskId)?.title ?? "" }]
+      : [],
+  );
+}
+
 function endDecision(d: LeadDecision, state: LeadDecision["state"], at: number, by: "lead" | "user"): void {
   d.state = state;
   d.endedAt = at;
@@ -116,7 +127,7 @@ export async function recordDecision(
 
     const duplicate = findLiveDuplicate(d, { sourceMessageId: m.id, quote: i.quote, scope, taskId });
     if (duplicate) {
-      return { decision: duplicate, replaced: undefined, workers: [] as string[], duplicate: true };
+      return { decision: duplicate, replaced: undefined, workers: [] as string[], duplicate: true, others: [] as ReturnType<typeof otherCopies> };
     }
 
     let old: LeadDecision | undefined;
@@ -156,7 +167,7 @@ export async function recordDecision(
     }
     ring.decision(d, decision);
     const workers = workersToSync(d, scope === "project" ? "all" : taskId === null ? [] : [taskId]).map((w) => w.sessionId);
-    return { decision, replaced: old?.id, workers, duplicate: false };
+    return { decision, replaced: old?.id, workers, duplicate: false, others: old ? otherCopies(d, old) : [] };
   });
 
   if (out.workers.length > 0) await syncWorkerDecisions(ctx, out.workers);
@@ -170,6 +181,7 @@ export async function recordDecision(
     ...(out.replaced ? { replaced: out.replaced } : {}),
     ...(out.duplicate ? { existing: true } : {}),
     workersToUpdate: out.workers.length,
+    ...(out.others.length > 0 ? { otherCopies: out.others } : {}),
   };
 }
 
@@ -179,7 +191,7 @@ export async function dropDecisionTool(
   i: { decisionId: string; quote: string; userMessageId: string },
 ): Promise<Result> {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead drops decisions.");
-  const workers = await ctx.mutate((d) => {
+  const out = await ctx.mutate((d) => {
     const m = decisionMessage(d, i.userMessageId);
     if (!quoteIn(i.quote, m.text)) {
       throw new LeadRefusal("QUOTE_NOT_FOUND", "That quote is not in the user's message. Copy it verbatim.");
@@ -189,10 +201,13 @@ export async function dropDecisionTool(
     if (decision.state !== "live") throw new LeadRefusal("ALREADY_ANSWERED", "That decision is no longer in force.");
     if (!saidAfterSource(d, m, decision)) throw new LeadRefusal("MESSAGE_NOT_ASKING", NOT_NEWER);
     endDecision(decision, "dropped", ctx.now(), "lead");
-    return workersToSync(d, decision.scope === "project" ? "all" : reachedTaskIds(decision)).map((w) => w.sessionId);
+    return {
+      workers: workersToSync(d, decision.scope === "project" ? "all" : reachedTaskIds(decision)).map((w) => w.sessionId),
+      others: otherCopies(d, decision),
+    };
   });
-  if (workers.length > 0) await syncWorkerDecisions(ctx, workers);
-  return { dropped: true, workersToUpdate: workers.length };
+  if (out.workers.length > 0) await syncWorkerDecisions(ctx, out.workers);
+  return { dropped: true, workersToUpdate: out.workers.length, ...(out.others.length > 0 ? { otherCopies: out.others } : {}) };
 }
 
 // ---------------------------------------------------------------------------

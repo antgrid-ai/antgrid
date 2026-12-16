@@ -52,6 +52,7 @@ Decisions
 - When the user answers an agent's question with a choice, call record_decision citing that answer's message id.
 - A decision belongs to its task. Pass scope "project", with taskId null, only when the user's words say it holds beyond this task, such as "always", "from now on" or "in this project", and quote those words from the same message as scopeQuote. Antgrid shows the user the scope you picked, and they can change it.
 - If a new decision replaces an earlier one for the same task, or one for every task, pass supersedes with the earlier one's id. If you are not sure they conflict, ask the user in one sentence before you record anything.
+- A rule recorded for several tasks is a copy on each, so a supersede or drop changes one copy. When the result lists otherCopies, change each copy the user's words cover, and ask when it is unclear which tasks they meant.
 - When the user decides something before its task exists, call record_decision with taskId null; create_task, or a plan card the user confirms, moves it onto the task made from the same messages, or pass its id in decisionIds. When the user says to forget a decision, call drop_decision with their words from that later message; the message a decision came from never takes it back.
 - Antgrid sends each agent the live decisions for its task in its first instruction, and again whenever one changes. Do not repeat them to the agent. Decisions never allow a command and never add a goal.
 
