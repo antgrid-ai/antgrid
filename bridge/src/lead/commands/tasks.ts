@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { logger } from "../../logger";
 import { checkCitation, normalizeForCitation } from "../../safety/evidence";
+import { reportForCitation } from "../report-clip";
 import {
   EVIDENCE_TASK_MAX_BYTES,
   LeadRefusal,
@@ -1365,7 +1366,7 @@ export async function markGoalDone(
     const last = [...rows].sort((a, b) => (b.lastReportAt ?? 0) - (a.lastReportAt ?? 0))[0];
     return last ? `${last.sessionId}:${last.lastReportAt ?? 0}` : "";
   })();
-  const hay = rows.flatMap((w) => ctx.reports.get(w.sessionId) ?? []);
+  const hay = rows.flatMap((w) => ctx.reports.get(w.sessionId) ?? []).map(reportForCitation);
   // The Lead decides when the user is asked; the card only waits for the user's choice.
   if (input.askUser === true) {
     await ctx.mutate((d) => {
@@ -1723,7 +1724,7 @@ export async function rebindMessage(
     m.taskId = to?.id ?? null;
     m.binding = "user_rebind";
     delete m.alsoTaskIds;
-    followMessageDecisions(d, m.id, to?.id ?? null);
+    followMessageDecisions(d, m.id, before, to?.id ?? null, at);
     const touched = new Set<string>(before);
     if (to) touched.add(to.id);
     // A draft nothing cites any more has nothing left to start once the

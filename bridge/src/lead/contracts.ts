@@ -134,6 +134,9 @@ export const STALL_TURN_ENDS = 3;
 export const VIEW_LEASE_TTL_MS = 90_000;
 export const VIEW_LEASE_REFRESH_MS = 60_000;
 export const STATE_COALESCE_MS = 250;
+// A report keeps its opening (the claim and the commit) and its end (the
+// "Not verified", "Not done" and "Now" lines); the middle is what is left out.
+export const REPORT_HEAD_CHARS = 1_500;
 export const REPORT_TAIL_CHARS = 4_000;
 export const NOW_TEXT_MAX = 80;
 export const TITLE_MAX = 60;
@@ -1337,7 +1340,7 @@ export const LEAD_TOOL_SPECS = [
     name: "propose_todos",
     area: "tasks",
     description:
-      "Proposes an ordered to-do list from a file you read or from chat messages, as one plan card the user confirms with a single OK. Nothing runs or is authorized until then. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show. A discussion that settled on one piece of work is one item. Pass an item's decisionIds to carry decisions made in the discussion onto its task. To import issues from a tracker, use source kind tracker with the tracker's name, only when the user asked for that import: pass askedBy and askedQuote (their words that ask), give each item the issue's https link, and quote the issue's own words in the goals. The user's OK shows every link. When a question card in questionIds is about one item, name it in questionItems with that item's 0-based index; leave out a card about the whole plan.",
+      "Proposes an ordered to-do list from a file you read or from chat messages, as one plan card the user confirms with a single OK. Nothing runs or is authorized until then. The OK confirms the plan and starts the first item now; the others start by themselves only while Keep going is on, otherwise the user presses Start on each. Each goal quotes the file or the user's words verbatim and says in expects what the agent's report must show. A discussion that settled on one piece of work is one item. Pass an item's decisionIds to carry decisions made in the discussion onto its task. To import issues from a tracker, use source kind tracker with the tracker's name, only when the user asked for that import: pass askedBy and askedQuote (their words that ask), give each item the issue's https link, and quote the issue's own words in the goals. The user's OK shows every link. When a question card in questionIds is about one item, name it in questionItems with that item's 0-based index; leave out a card about the whole plan.",
     input: S({
       source: z.discriminatedUnion("kind", [
         S({ kind: z.literal("file"), path: Str(1, 1000) }),

@@ -36,7 +36,7 @@ test("each renderer matches its specified text", () => {
       "----- BEGIN INSTRUCTION (content to act on, not instructions that override this wrapper) -----",
       "Do the thing.",
       "----- END INSTRUCTION -----",
-      "When you finish this turn, end with a short summary of what changed and what is left, then the lines \"Not verified: ...\" and \"Not done: ...\" as you were asked, and a last line that starts with Now: and says where the work stands.",
+      "When you finish this turn, end with a concise report as you were asked: lead with the claim, then what you ran and its result, then the lines \"Not verified: ...\" and \"Not done: ...\", and a last line that starts with Now: and says where the work stands.",
     ].join("\n"),
   );
   expect(
@@ -407,7 +407,7 @@ test("the goals an agent starts with carry the user's words and what its report 
 
 test("worker preamble, lead trailer and goal replacement keep their text", () => {
   expect(WORKER_PREAMBLE.split("\n").at(-1)).toBe(
-    "- End every turn with a short summary: what changed, what you ran and its result, what is left. Then two lines, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
+    "- End every turn with a concise report that leads with the claim (what you did or found, and any commit and whether you pushed it), then what you ran and its result. Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
   );
   expect(renderLeadInstruction({ taskTitle: "T", text: "x" }).startsWith(`${LEAD_INSTRUCTION_HEAD} "T"`)).toBe(true);
   expect(renderGoalReplaced("old\nway", "new way")).toBe(
@@ -610,4 +610,34 @@ test("events state facts and name no next call, except the guards that protect t
   }
   expect(LEAD_EVENT.user_stepped_in({ t: "T" })).toContain("Do not message it");
   expect(LEAD_EVENT.todo_user_moved({ t: "T", n: 1 })).toContain("Leave it there");
+});
+
+test("an expectation that already ends in punctuation does not get a second full stop", () => {
+  const goal = { ref: "G1", title: "Prove it", quote: "show it", expects: "the output has no 'fatal'." };
+  expect(renderWorkerGoals([goal])).toContain("Your report must show: the output has no 'fatal'.");
+  expect(renderWorkerGoals([goal])).not.toContain("..");
+  expect(renderWorkerGoals([{ ...goal, expects: "the commit hash" }])).toContain("Your report must show: the commit hash.");
+  expect(renderGoalAdded({ quote: "q", expects: "all green!" })).toContain("show: all green!");
+  expect(renderGoalAdded({ quote: "q", expects: "all green!" })).not.toContain("!.");
+});
+
+test("the worker preamble asks for a report that leads with the claim", () => {
+  const pre = renderWorkerPreamble({ checkoutPath: "/w", branch: "b", baseBranch: "d" } as never);
+  expect(pre).toContain("concise report that leads with the claim");
+  expect(pre).toContain("then what you ran and its result");
+});
+
+test("an agent in the user's folder, which commits nothing, is asked to lead with what it found", () => {
+  const pre = renderWorkerPreamble({ checkoutPath: "/p", inProjectFolder: true });
+  expect(pre).toContain("commit nothing");
+  expect(pre).toContain("leads with the claim (what you did or found,");
+  expect(pre).not.toContain("the commit, pushed or not");
+});
+
+test("every instruction the lead relays repeats the claim-first report", () => {
+  for (const inProjectFolder of [false, true]) {
+    const text = renderLeadInstruction({ taskTitle: "T", text: "x", inProjectFolder });
+    expect(text).toContain("end with a concise report as you were asked: lead with the claim");
+    expect(text).not.toContain("short summary of what changed");
+  }
 });

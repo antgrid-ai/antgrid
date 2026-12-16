@@ -256,6 +256,14 @@ export async function setDecisionScope(
     }
     decision.scopeBy = "user";
     delete decision.scopeQuote;
+    // Other tasks' copies of the same words would list the rule twice once it holds for every task.
+    if (decision.scope === "project") {
+      for (const x of d.decisions) {
+        if (x === decision || x.state !== "live" || x.scope !== "task") continue;
+        if (x.sourceMessageId !== decision.sourceMessageId || x.quote !== decision.quote) continue;
+        endDecision(x, "dropped", ctx.now(), "user");
+      }
+    }
     const after = reachedTaskIds(decision);
     const reached = wasProject || decision.scope === "project" ? ("all" as const) : [...new Set([...before, ...after])];
     return {
@@ -275,8 +283,10 @@ export async function setDecisionScope(
 // ---------------------------------------------------------------------------
 
 /** Task-scope decisions that belong to no task yet become the task's: those
- *  recorded from the messages it cites, and any the caller names. Returns the
- *  ids adopted, never more than the task may hold. */
+ *  recorded from the messages it cites, and any the caller names. A decision the
+ *  caller names that another task already holds is copied, not moved: the
+ *  user's one rule applies to every task it is listed for. Returns the ids the
+ *  task now holds from this call, never more than it may hold. */
 export function adoptDecisions(
   d: LeadStoreState,
   taskId: string,
@@ -287,12 +297,23 @@ export function adoptDecisions(
   const named = new Set(decisionIds ?? []);
   const adopted: string[] = [];
   let room = MAX_LIVE_DECISIONS_PER_SCOPE - liveIn(d, "task", taskId).length;
-  for (const x of d.decisions) {
+  const same = (x: LeadDecision, holder: string | null) =>
+    findLiveDuplicate(d, { sourceMessageId: x.sourceMessageId, quote: x.quote, scope: "task", taskId: holder });
+  for (const x of [...d.decisions]) {
     if (room <= 0) break;
-    if (x.state !== "live" || x.scope !== "task" || x.taskId !== null) continue;
-    if (!messages.has(x.sourceMessageId) && !named.has(x.id)) continue;
-    x.taskId = taskId;
-    adopted.push(x.id);
+    if (x.state !== "live" || x.scope !== "task" || x.taskId === taskId) continue;
+    const wanted = named.has(x.id) || (x.taskId === null && messages.has(x.sourceMessageId));
+    if (!wanted || same(x, taskId)) continue;
+    // A copy a dropped draft let go is taken before another is made, so the rule is never listed twice.
+    let own = x.taskId === null ? x : same(x, null);
+    if (!own) {
+      own = { ...x, id: randomUUID(), taskId };
+      delete own.replaces;
+      delete own.replacedBy;
+      ring.decision(d, own);
+    }
+    own.taskId = taskId;
+    adopted.push(own.id);
     room--;
   }
   return adopted;
@@ -309,11 +330,26 @@ export function releaseTaskDecisions(d: LeadStoreState, taskId: string, onlyLead
   }
 }
 
-/** A message moved to another task takes along the decisions the Lead scoped from it. */
-export function followMessageDecisions(d: LeadStoreState, messageId: string, toTaskId: string | null): void {
+/** A message moved to another task takes along the decisions the Lead scoped
+ *  from it, off the tasks it leaves. A task that holds its own copy only because
+ *  the Lead named it there keeps it, and a copy that would arrive where the same
+ *  rule already is ends instead, so the rule is never listed twice. */
+export function followMessageDecisions(
+  d: LeadStoreState,
+  messageId: string,
+  fromTaskIds: readonly string[],
+  toTaskId: string | null,
+  at: number,
+): void {
+  const from = new Set(fromTaskIds);
   for (const x of d.decisions) {
     if (x.state !== "live" || x.scope !== "task" || x.scopeBy !== "lead" || x.sourceMessageId !== messageId) continue;
-    x.taskId = toTaskId;
+    if (x.taskId === toTaskId || (x.taskId !== null && !from.has(x.taskId))) continue;
+    if (findLiveDuplicate(d, { sourceMessageId: x.sourceMessageId, quote: x.quote, scope: "task", taskId: toTaskId })) {
+      endDecision(x, "dropped", at, "user");
+    } else {
+      x.taskId = toTaskId;
+    }
   }
 }
 

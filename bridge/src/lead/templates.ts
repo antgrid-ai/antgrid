@@ -46,6 +46,11 @@ function oneLine(raw: string | number | undefined, max = COMMAND_MAX): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
+/** `text` as the end of a sentence: a goal's expectation may already carry its own full stop. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
 const TRUNCATION_NOUN: Record<FenceKind, string> = {
   MESSAGE: "message",
   INSTRUCTION: "instruction",
@@ -98,7 +103,7 @@ const WORKER_PREAMBLE_LINES = [
   MERGE_LINE,
   "- The lead marks a goal done only from your end-of-turn report: for each goal, include what it asks you to show (test output, the commit on a branch, a link). If you cannot, say what is missing. Your shell already starts in this folder. If your tool asks the user to allow something, wait for the answer.",
   "- Your end-of-turn summary is how your results reach the lead. Do not message other sessions about this task.",
-  "- End every turn with a short summary: what changed, what you ran and its result, what is left. Then two lines, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
+  "- End every turn with a concise report that leads with the claim (what you did or found, and any commit and whether you pushed it), then what you ran and its result. Put two lines last, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
 ];
 
 export const WORKER_PREAMBLE = WORKER_PREAMBLE_LINES.join("\n");
@@ -169,7 +174,7 @@ export function renderLeadInstruction(a: { taskTitle: string; text: string; inPr
     ],
     body: a.text,
     trailer: [
-      "When you finish this turn, end with a short summary of what changed and what is left, then the lines \"Not verified: ...\" and \"Not done: ...\" as you were asked, and a last line that starts with Now: and says where the work stands.",
+      "When you finish this turn, end with a concise report as you were asked: lead with the claim, then what you ran and its result, then the lines \"Not verified: ...\" and \"Not done: ...\", and a last line that starts with Now: and says where the work stands.",
     ],
   });
 }
@@ -215,7 +220,7 @@ export function renderWorkerGoals(
 ): string {
   const lines = goals.map(
     (g) =>
-      `- ${oneLine(g.ref, 40)}: ${name(g.title)}. ${quoteLabel(g, item)}: "${oneLine(g.quote, 300)}". Your report must show: ${oneLine(g.expects, 300)}.${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`,
+      `- ${oneLine(g.ref, 40)}: ${name(g.title)}. ${quoteLabel(g, item)}: "${oneLine(g.quote, 300)}". Your report must show: ${sentence(oneLine(g.expects, 300))}${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`,
   );
   const issue = renderIssueLine(item?.link);
   return issue ? [issue, ...lines].join("\n") : lines.join("\n");
@@ -224,7 +229,7 @@ export function renderWorkerGoals(
 /** The line an agent gets when a goal is given to it after it started: the
  *  user's words and what its end-of-turn report must show. */
 export function renderGoalAdded(a: { quote: string; expects: string; needsEvidence?: true | undefined }): string {
-  return `The user added a goal to your task: "${oneLine(a.quote, 300)}". It is yours. When you report, show: ${oneLine(a.expects, 300)}.${a.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
+  return `The user added a goal to your task: "${oneLine(a.quote, 300)}". It is yours. When you report, show: ${sentence(oneLine(a.expects, 300))}${a.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`;
 }
 
 export function renderGoalReplaced(oldQuote: string, newQuote: string, needsEvidence?: true): string {

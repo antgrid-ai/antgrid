@@ -24,3 +24,9 @@ test("the prompt tells the Lead to give more work on a done task to its agent as
   expect(text).toContain("call add_goal on that task quoting the words that ask for it");
   expect(text).not.toContain("read_git");
 });
+
+test("the prompt tells the Lead not to prove a branch goal while it asks the agent for more changes there", () => {
+  const text = leadInstructions();
+  expect(text).toContain("While you are asking an agent for more changes on its branch, do not mark a goal about that branch, its commits or its test results done");
+  expect(text).toContain("Wait for the follow-up report and prove the goal from that.");
+});

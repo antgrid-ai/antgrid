@@ -1,7 +1,6 @@
 import { createMessage, type AbMessage } from "../protocol";
 import { renderSnapshotText } from "../session-inject/structured-adapter";
 import {
-  REPORT_TAIL_CHARS,
   REQUEST_REPLAY_MAX,
   REQUEST_REPLAY_TTL_MS,
   STATE_COALESCE_MS,
@@ -205,7 +204,7 @@ export function runningTransitions(
 
 const ASSISTANT_PREFIX = "assistant: ";
 
-/** The text of the last assistant message in a transcript snapshot, cut to the report budget. */
+/** The text of the last assistant message in a transcript snapshot, whole; the Lead's worker handling clips it (report-clip.ts). */
 export function lastAssistantReport(frames: readonly AbMessage[]): string {
   let last: AbMessage | undefined;
   const walk = (frame: Record<string, unknown>) => {
@@ -222,5 +221,5 @@ export function lastAssistantReport(frames: readonly AbMessage[]): string {
   for (const f of frames) walk(f as unknown as Record<string, unknown>);
   if (!last) return "";
   const text = renderSnapshotText([last], Number.MAX_SAFE_INTEGER);
-  return (text.startsWith(ASSISTANT_PREFIX) ? text.slice(ASSISTANT_PREFIX.length) : text).slice(-REPORT_TAIL_CHARS);
+  return (text.startsWith(ASSISTANT_PREFIX) ? text.slice(ASSISTANT_PREFIX.length) : text);
 }

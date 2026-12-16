@@ -76,6 +76,10 @@ const MAX_CHANGES_KEPT = 30;
 const MAX_CHANGE_SETS = 20;
 const DISMISSED_WINDOW = 20;
 
+/** Given to the Lead with every plan so it never promises more than the OK does. */
+const PLAN_OK_FACT =
+  "The user's OK confirms the plan and starts the first item now. The others start by themselves only while Keep going is on; otherwise the user presses Start on each, or asks you in chat to start it.";
+
 function leadOnly(actor: Actor, what: string): void {
   if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", `Only the Lead ${what}.`);
 }
@@ -467,8 +471,13 @@ export async function proposeTodos(
       for (const id of i.source.userMessageIds) sources.set(id, messageById(d, id));
     }
     // Stored on the plan so the confirm binds the message and carries its decisions.
-    const goalSource = (g: { userMessageId?: string | undefined }): string | undefined =>
-      file || tracker ? undefined : (g.userMessageId ?? (sources.size === 1 ? [...sources.keys()][0] : undefined));
+    // An issue's words are unchecked, but a goal quoting the user's own message keeps that message so it is told as theirs.
+    const userQuote = (g: { quote: string; userMessageId?: string | undefined }): string | undefined => {
+      const m = g.userMessageId === undefined ? undefined : d.userMessages.find((x) => x.id === g.userMessageId);
+      return m && authorizes(m) && quoteIn(g.quote, m.text) ? m.id : undefined;
+    };
+    const goalSource = (g: { quote: string; userMessageId?: string | undefined }): string | undefined =>
+      file ? undefined : tracker ? userQuote(g) : (g.userMessageId ?? (sources.size === 1 ? [...sources.keys()][0] : undefined));
 
     i.items.forEach((item, idx) => {
       for (const n of item.after) {
@@ -589,7 +598,7 @@ export async function proposeTodos(
       plans.splice(gone, 1);
     }
     plans.push(plan);
-    return { planId: plan.id };
+    return { planId: plan.id, whatOkDoes: PLAN_OK_FACT, keepGoing: d.todos.keepGoing };
   });
 }
 
@@ -707,7 +716,17 @@ export async function confirmPlan(
           title: item.title,
           short: item.short,
           firstMessageId: okId,
-          goals: makeGoals(at, plan.source.kind === "tracker" ? item.goals.map((g) => ({ ...g, fromIssue: true as const })) : item.goals, okId),
+          // A quote the bridge can find in the user's own message is theirs; only the rest is taken to be the issue's.
+          goals: makeGoals(
+            at,
+            plan.source.kind === "tracker"
+              ? item.goals.map((g) => {
+                const m = g.userMessageId === undefined ? undefined : d.userMessages.find((x) => x.id === g.userMessageId);
+                return m && authorizes(m) && quoteIn(g.quote, m.text) ? g : { ...g, fromIssue: true as const };
+              })
+              : item.goals,
+            okId,
+          ),
           afterTaskIds: item.after.map((n) => ids[n - 1]).filter((x): x is string => x !== undefined),
           base,
           todos: {

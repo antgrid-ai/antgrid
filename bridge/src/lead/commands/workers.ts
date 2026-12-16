@@ -13,7 +13,6 @@ import {
   LEAD_WORKER_TOOLS,
   LeadRefusal,
   MAX_WORKERS_PER_LEAD,
-  REPORT_TAIL_CHARS,
   type LeadClientInfo,
   type LeadStoreState,
   type LeadTask,
@@ -42,6 +41,7 @@ import {
   renderWorkerPreamble,
 } from "../templates";
 import { leadWorkerProfile } from "../worker-profile";
+import { clipReport } from "../report-clip";
 import { resolveLeadQuestionsFor } from "./ask-user";
 import { syncWorkerDecisions } from "./decisions";
 import { handHeldQuestionsToUser, withdrawStoppedWorkerQuestions, withdrawWorkerQuestionRows } from "./questions";
@@ -764,7 +764,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
   if (!worker || !task || worker.gone) return;
 
   const outcome = turnOutcome(info);
-  const tail = stripAnsi(info.reportTail).slice(-REPORT_TAIL_CHARS);
+  const tail = clipReport(stripAnsi(info.reportTail));
   // A failed turn's tail is stale text from an earlier turn, so it is neither cited nor reported.
   if (!outcome.failed) {
     const ringBuf = ctx.reports.get(sessionId) ?? [];

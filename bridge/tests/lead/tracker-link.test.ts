@@ -349,3 +349,33 @@ describe("the done push of a task without a branch", () => {
     expect(sent[0]!.body).toBe("3 findings. Tap to read them.");
   });
 });
+
+describe("a quote the user's own message holds", () => {
+  test("an imported goal quoting the user's message is told as theirs, the issue's other goals stay the issue's", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const said = await chat("import my Linear issue, and make sure it also logs the order id");
+    const r = await rig.call(id, "propose_todos", trackerPlan([item(1, {
+      goals: [
+        { title: "Log it", quote: "it also logs the order id", userMessageId: said, proof: { kind: "report" }, expects: "the report shows the order id logged" },
+        { title: "Fix it", quote: "the issue says fix 1", proof: { kind: "report" }, expects: "the report says it is fixed" },
+      ],
+    })], { askedBy: said, askedQuote: "import my Linear issue" }));
+    expect(r.ok).toBe(true);
+    await confirm(String(((r as any).result as { planId: string }).planId));
+    const t = task("Issue 1");
+    expect(t.goals.map((g) => g.fromIssue)).toEqual([undefined, true]);
+  });
+
+  test("a userMessageId whose message does not hold the quote does not make it the user's", async () => {
+    rig = makeRig();
+    const id = await openLeadRow(rig);
+    const said = await chat("import my Linear issue");
+    const r = await rig.call(id, "propose_todos", trackerPlan([item(1, {
+      goals: [{ title: "Fix it", quote: "words only the issue holds", userMessageId: said, proof: { kind: "report" }, expects: "the report says it is fixed" }],
+    })], { askedBy: said, askedQuote: "import my Linear issue" }));
+    expect(r.ok).toBe(true);
+    await confirm(String(((r as any).result as { planId: string }).planId));
+    expect(task("Issue 1").goals[0]!.fromIssue).toBe(true);
+  });
+});
