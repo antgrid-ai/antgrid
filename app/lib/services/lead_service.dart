@@ -84,6 +84,7 @@ abstract final class LeadActionKind {
   static const cancelWake = 'cancel_wake';
   static const setQuietPushes = 'set_quiet_pushes';
   static const getEvidence = 'get_evidence';
+  static const switchTool = 'switch_tool';
 
   static const all = <String>{
     open,
@@ -136,6 +137,7 @@ abstract final class LeadActionKind {
     cancelWake,
     setQuietPushes,
     getEvidence,
+    switchTool,
   };
 }
 

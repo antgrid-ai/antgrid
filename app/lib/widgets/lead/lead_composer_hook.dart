@@ -11,6 +11,7 @@ import '../../models/agent_event.dart';
 import '../../models/lead_state.dart';
 import '../../util/detached.dart';
 import '../transcript/composer_override.dart';
+import '../../screens/leads_screen.dart' show kLeadDefaultConcurrency, kLeadMaxConcurrency;
 import 'lead_composer_target.dart';
 
 const String _kOn = 'on';
@@ -131,6 +132,26 @@ class LeadComposerOverride extends ComposerOverride {
             'LeadComposer',
             'set worker mode failed',
             () => actions.setWorkerMode(picked),
+          );
+        },
+      ),
+      ComposerExtraSetting(
+        field: 'concurrency',
+        label: kLeadConcurrencyField,
+        value: '${run.concurrency}',
+        quietValue: '$kLeadDefaultConcurrency',
+        options: [
+          for (var n = 1; n <= kLeadMaxConcurrency; n++)
+            ComposerExtraOption(value: '$n', label: '$n'),
+        ],
+        onChanged: (value) {
+          final n = int.tryParse(value);
+          if (n == null) return;
+          final actions = LeadActions.of(context, _ref);
+          detached(
+            'LeadComposer',
+            'set concurrency failed',
+            () => actions.setConcurrency(n),
           );
         },
       ),

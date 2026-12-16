@@ -102,7 +102,12 @@ Future<_FakeLead> _open(WidgetTester tester, List<LeadKeptTask> kept) async {
     ),
   );
   final container = ProviderScope.containerOf(ctx);
-  unawaited(showLeadCloseFlow(ctx, container, _row));
+  unawaited(showLeadCloseFlow(
+    ctx,
+    container,
+    entryId: _row.entryId,
+    projectName: _row.projectName,
+  ));
   await tester.pumpAndSettle();
   return lead;
 }

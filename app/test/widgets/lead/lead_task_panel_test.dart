@@ -4,6 +4,7 @@ import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/widgets/lead/lead_decision_list.dart';
 import 'package:antgrid/widgets/lead/lead_task_panel.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -104,26 +105,25 @@ void main() {
     double y(Finder f) => tester.getTopLeft(f.first).dy;
     final order = [
       y(find.text('Rate limit on relay hello')),
-      y(find.textContaining('“add per-IP')),
-      y(find.textContaining('of 4')),
       y(find.text('Toggle in app settings')),
       y(find.text('Add to this task…')),
-      y(find.text('More ▸ Proof · Safeguards')),
     ];
     final sorted = [...order]..sort();
     expect(order, sorted);
+    // The goals already carry the user's words and the progress; the ledger
+    // lives under Show how it's done.
+    expect(find.textContaining('“add per-IP'), findsNothing);
+    expect(find.textContaining('Working · '), findsNothing);
+    expect(find.text('More ▸ Proof · Safeguards'), findsNothing);
   });
 
   testWidgets('goal rows show proof, working, waits on and added after start',
       (tester) async {
     await _pump(tester);
     expect(find.text('bun test passed at a41d7e0'), findsOneWidget);
-    expect(find.text('Working'), findsOneWidget);
+    expect(find.text('Working'), findsNothing);
     expect(find.text('Waits on the toggle'), findsWidgets);
-    expect(
-      find.text('Added 10:34 from your words · after the merge'),
-      findsWidgets,
-    );
+    expect(find.textContaining('from your words'), findsNothing);
   });
 
   testWidgets('goal rows show summary titles while the detail loads',
@@ -257,7 +257,7 @@ void main() {
           phone: phone,
           needsYou: [question(resolvedAt: leadAt(11, 31))],
         );
-        expect(find.text('Working'), findsOneWidget);
+        expect(find.text('Working'), findsNothing);
         expect(find.text('Waiting for your answer'), findsNothing);
         if (phone) {
           expect(find.text('Step in on your computer.'), findsOneWidget);
@@ -284,7 +284,7 @@ void main() {
       ],
       detailPatch: {'state': 'done'},
     );
-    expect(find.text('The work is on feat/rate'), findsOneWidget);
+    expect(find.textContaining('The work is on feat/rate'), findsOneWidget);
     expect(find.text('Open pull request'), findsOneWidget);
   });
 
@@ -448,17 +448,19 @@ void main() {
         leadDecisionJson('d2', taskId: 't1', text: 'No new packages'),
       ],
     );
-    expect(find.text('Decisions \u00b7 2'), findsOneWidget);
+    const closed = 'Decisions \u00b7 2 here \u25b8';
+    expect(link(closed), findsOneWidget);
     expect(decisionsSection(), findsOneWidget);
     double y(Finder f) => tester.getTopLeft(f.first).dy;
     expect(
       y(find.text('Update the relay README')),
-      lessThan(y(find.text('Decisions \u00b7 2'))),
+      lessThan(y(link(closed))),
     );
-    expect(
-      y(find.text('Decisions \u00b7 2')),
-      lessThan(y(find.text('Add to this task\u2026'))),
-    );
+    expect(y(link(closed)), lessThan(y(find.text('Add to this task\u2026'))));
+    expect(find.text('Use the existing token set'), findsNothing);
+    await tester.tap(link(closed));
+    await tester.pump();
+    expect(link('Decisions \u00b7 2 here \u25be'), findsOneWidget);
     expect(find.text('Use the existing token set'), findsOneWidget);
     expect(find.text('No new packages'), findsOneWidget);
   });
@@ -485,6 +487,8 @@ void main() {
         leadDecisionJson('d2', taskId: 't1', text: 'Use tabs', state: 'undone'),
       ],
     );
+    await tester.tap(link('Decisions \u00b7 1 here \u25b8'));
+    await tester.pump();
     expect(find.text('Use tabs'), findsNothing);
     expect(link('Earlier \u00b7 1'), findsOneWidget);
   });
@@ -513,6 +517,10 @@ void main() {
         ),
       ],
     );
+    await tester.tap(
+      link('Decisions \u00b7 1 here, 2 from the project \u25b8'),
+    );
+    await tester.pump();
     expect(link('From the project \u00b7 2'), findsOneWidget);
     await tester.tap(link('From the project \u00b7 2'));
     await tester.pump();
@@ -527,7 +535,10 @@ void main() {
       tester,
       decisions: [leadDecisionJson('p1', scope: 'project', taskId: null)],
     );
-    expect(find.textContaining('Decisions \u00b7'), findsNothing);
+    expect(find.byType(LeadDecisionList), findsNothing);
+    await tester.tap(link('Decisions \u00b7 1 from the project \u25b8'));
+    await tester.pump();
+    expect(find.byType(LeadDecisionList), findsNothing);
     expect(link('From the project \u00b7 1'), findsOneWidget);
   });
 

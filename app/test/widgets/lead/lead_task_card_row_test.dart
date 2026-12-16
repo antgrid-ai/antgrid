@@ -272,7 +272,7 @@ void main() {
     expect(find.text('Rate limit on relay hello is done.'), findsOneWidget);
     expect(find.text('Lead \u00b7 11:02'), findsOneWidget);
     expect(find.text('5 risks listed'), findsOneWidget);
-    expect(find.text('The work is on feat/rate'), findsOneWidget);
+    expect(find.text('The work is on feat/rate · relay · app'), findsOneWidget);
     expect(find.text('Open pull request'), findsNothing);
   });
 
@@ -281,7 +281,10 @@ void main() {
       workers: [leadWorkerJson(taskId: 'tx', branch: 'lead/rate-limit')],
     );
     await _pump(tester, _done(s), state: s);
-    expect(find.text('The work is on lead/rate-limit'), findsOneWidget);
+    expect(
+      find.text('The work is on lead/rate-limit · relay · app'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('done card with no branch says nothing about one', (tester) async {
@@ -333,10 +336,11 @@ void main() {
     expect(find.textContaining('not pushed'), findsNothing);
   });
 
-  testWidgets("done card Changed line lists the task's areas", (tester) async {
+  testWidgets("done card lists the task's areas without a label", (tester) async {
     final s = _doneState();
     await _pump(tester, _done(s), state: s);
-    expect(find.text('Changed: relay · app'), findsOneWidget);
+    expect(find.text('relay · app'), findsOneWidget);
+    expect(find.textContaining('Changed:'), findsNothing);
   });
 
   testWidgets('done card Review is left of Close task', (tester) async {

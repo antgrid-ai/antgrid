@@ -41,6 +41,7 @@ final _kLeadFirstApprovalSeen = scopedStorageKey(
 final _kShowLeadRawTranscript = scopedStorageKey(
   'antgrid.show_lead_raw_transcript.v1',
 );
+final _kLastLeadTool = scopedStorageKey('antgrid.last_lead_tool.v1');
 
 /// Every key AppSettings persists. The WithCache instance backing app settings
 /// must allow exactly these — reads/writes of any other key throw.
@@ -62,6 +63,7 @@ final appSettingsPrefsKeys = <String>{
   _kLeadFirstApprovalSeen,
   _kShowLeadRawTranscript,
   _kShowLeadSessions,
+  _kLastLeadTool,
 };
 
 /// How the session sidebar and the phone home arrange sessions.
@@ -84,6 +86,7 @@ class AppSettings {
     this.leadFirstApprovalSeen = false,
     this.showLeadRawTranscript = false,
     this.showLeadSessions = false,
+    this.lastLeadTool,
   });
 
   final String? defaultRelayUrl;
@@ -130,6 +133,11 @@ class AppSettings {
   /// Lists lead-made sessions in the session lists, which hide them by default.
   final bool showLeadSessions;
 
+  /// The tool the user last started a Lead with, which the Leads screen's
+  /// Start button offers first. App-wide: it is a preference about vendors,
+  /// not about one project or machine.
+  final String? lastLeadTool;
+
   static const defaults = AppSettings();
 
   AppSettings copyWith({
@@ -148,6 +156,7 @@ class AppSettings {
     bool? leadFirstApprovalSeen,
     bool? showLeadRawTranscript,
     bool? showLeadSessions,
+    String? lastLeadTool,
   }) {
     return AppSettings(
       defaultRelayUrl: clearDefaultRelayUrl
@@ -169,6 +178,7 @@ class AppSettings {
       showLeadRawTranscript:
           showLeadRawTranscript ?? this.showLeadRawTranscript,
       showLeadSessions: showLeadSessions ?? this.showLeadSessions,
+      lastLeadTool: lastLeadTool ?? this.lastLeadTool,
     );
   }
 
@@ -203,6 +213,7 @@ class AppSettings {
           prefs.getBool(_kShowLeadRawTranscript) ?? d.showLeadRawTranscript,
       showLeadSessions:
           prefs.getBool(_kShowLeadSessions) ?? d.showLeadSessions,
+      lastLeadTool: prefs.getString(_kLastLeadTool),
     );
   }
 }
@@ -328,6 +339,11 @@ class AppSettingsService extends Notifier<AppSettings> {
     await _prefs.setBool(_kShowLeadSessions, value);
   }
 
+  Future<void> setLastLeadTool(String tool) async {
+    state = state.copyWith(lastLeadTool: tool);
+    await _prefs.setString(_kLastLeadTool, tool);
+  }
+
   /// Restores what the Appearance section shows — theme and accent — and
   /// nothing else. A button inside that section that also reached privacy or
   /// connection settings would silently undo an analytics opt-out for someone
@@ -366,6 +382,7 @@ class AppSettingsService extends Notifier<AppSettings> {
       _prefs.remove(_kLeadFirstApprovalSeen),
       _prefs.remove(_kShowLeadRawTranscript),
       _prefs.remove(_kShowLeadSessions),
+      _prefs.remove(_kLastLeadTool),
     ]);
   }
 }

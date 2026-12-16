@@ -63,6 +63,7 @@ class LeadAdvertSummary {
     required this.open,
     required this.status,
     this.sessionId,
+    this.tool,
     required this.tasks,
     this.drafts = 0,
     required this.unfinished,
@@ -76,6 +77,9 @@ class LeadAdvertSummary {
 
   /// The current Lead's session row, which the session lists keep out.
   final String? sessionId;
+
+  /// The tool id of the project's current or last Lead.
+  final String? tool;
   final int tasks;
 
   /// Tasks the user has not started yet; the bridge keeps them out of [tasks].
@@ -99,12 +103,14 @@ class LeadAdvertSummary {
     if (open is! bool || tasks is! num) return null;
     final status = json['status'];
     final sessionId = json['sessionId'];
+    final tool = json['tool'];
     final items = json['needsYouItems'];
     final storeUnreadable = json['storeUnreadable'];
     return LeadAdvertSummary(
       open: open,
       status: LeadRunStatus.fromWire(status is String ? status : null),
       sessionId: sessionId is String && sessionId.isNotEmpty ? sessionId : null,
+      tool: tool is String && tool.isNotEmpty ? tool : null,
       tasks: _count(tasks),
       drafts: _count(json['drafts']),
       unfinished: _count(json['unfinished']),
@@ -126,6 +132,7 @@ class LeadAdvertSummary {
       other.open == open &&
       other.status == status &&
       other.sessionId == sessionId &&
+      other.tool == tool &&
       other.tasks == tasks &&
       other.drafts == drafts &&
       other.unfinished == unfinished &&
@@ -138,6 +145,7 @@ class LeadAdvertSummary {
     open,
     status,
     sessionId,
+    tool,
     tasks,
     drafts,
     unfinished,

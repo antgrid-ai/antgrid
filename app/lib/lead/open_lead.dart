@@ -5,21 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../design/app_toast.dart';
 import '../models/lead_state.dart';
 import '../navigation/root_navigator.dart';
+import '../providers/account_machines.dart' show machinePickProvider;
 import '../providers/lead_summary.dart';
-import '../providers/new_session_picker.dart';
 import '../providers/open_target_session.dart';
 import '../providers/open_checkout.dart';
 import '../providers/pending_lead_task.dart';
-import '../providers/project_composer.dart';
 import '../providers/project_index.dart' show ProjectView;
 import '../providers/providers.dart';
 import '../providers/recent_sessions.dart';
-import '../providers/value_controller.dart';
+import '../screens/leads_screen.dart' show openLeadsScreen;
 import 'lead_strings.dart';
-
-/// Whether the new-session surface shows its Lead tab. Session = false.
-final newSessionLeadTabProvider =
-    NotifierProvider<ValueController<bool>, bool>(() => ValueController(false));
 
 /// Seam for tests; production navigates by id through
 /// [openTargetAndFocusSession].
@@ -128,9 +123,9 @@ Future<String?> _leadSessionId(
   return state?.lead?.sessionId;
 }
 
-/// "Open lead": the chat when the project has an open Lead, else the
-/// new-session surface on the Lead tab pointed at [view].
-Future<void> openLeadOrFirstRun(
+/// "Open lead": the chat when the project has an open Lead, else the Leads
+/// screen on [view]'s machine, where the project's row starts one.
+Future<void> openLeadOrLeadsScreen(
   BuildContext context,
   ProviderContainer container,
   ProjectView view, {
@@ -140,9 +135,12 @@ Future<void> openLeadOrFirstRun(
     await openLeadChat(context, container, entryId: entryId);
     return;
   }
-  pointComposerAtProject(container, view);
-  container.read(newSessionLeadTabProvider.notifier).set(true);
-  enterNewSession(container);
+  for (final m in view.members) {
+    if (m.entryId == entryId) {
+      container.read(machinePickProvider.notifier).set(m.machineId);
+    }
+  }
+  openLeadsScreen(container);
 }
 
 /// Whether [entryId]'s project lives on this machine. Step in and Return are

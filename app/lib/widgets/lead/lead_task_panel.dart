@@ -25,7 +25,7 @@ import 'lead_issue_link.dart';
 import 'lead_panel_focus.dart';
 import 'lead_pause_task_dialog.dart';
 import 'lead_selectable.dart';
-import 'lead_task_ledger.dart';
+import 'lead_task_ledger.dart' show showLeadHowItsDone;
 
 TextStyle _body(CarbonThemeData t, {Color? color}) =>
     t.typography.body.copyWith(color: color ?? t.colors.textPrimary);
@@ -70,6 +70,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
   bool _adding = false;
   bool _closing = false;
   bool _doneOpen = false;
+  bool _decisionsOpen = false;
   bool _closeScheduled = false;
   final Map<String, GlobalKey> _goalKeys = {};
 
@@ -251,7 +252,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     final decisionsEnded = state.endedFor(task.id);
     final projectLive = state.projectLive;
     final goalById = {for (final g in liveGoals) g.id: g};
-    final hasMerge = liveGoals.any((g) => g.isMerge);
     final approvals = [
       for (final a in state.approvals)
         if (a.taskId == task.id && a.state == LeadApprovalState.open) a,
@@ -364,10 +364,8 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: CarbonSpacing.spacing04,
             children: [
-              Text(
-                waitingForAnswer ? kLeadStateWaitingForYou : kLeadStateWorking,
-                style: secondary,
-              ),
+              if (waitingForAnswer)
+                Text(kLeadStateWaitingForYou, style: secondary),
               if (onStepIn != null && worker != null)
                 if (phone) ...[
                   // The answer is given from the card on the phone, so
@@ -418,7 +416,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         LeadGoalState.active => LeadTaskState.working,
         _ => LeadTaskState.queued,
       };
-      final addedAt = g.addedAfterStart ? g.addedAt : null;
       final replacedBy = g.state == LeadGoalState.dropped
           ? goalByIdAll[g.replacedBy]
           : null;
@@ -475,16 +472,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                     ),
                   if (g.state == LeadGoalState.done)
                     LeadEvidenceRows(taskId: task.id, goal: g),
-                  if (addedAt != null)
-                    Text(
-                      leadAddedFromWords(
-                        clockTime(leadTime(addedAt)),
-                        after: hasMerge ? kLeadAfterTheMerge : null,
-                      ),
-                      style: t.typography.helper.copyWith(
-                        color: c.textHelper,
-                      ),
-                    ),
                 ],
               ),
             ),
@@ -520,13 +507,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (task.firstWords.isNotEmpty) ...[
-            Text(
-              leadFirstWordsQuote(task.firstWords),
-              style: _body(t, color: c.textSecondary),
-            ),
-            const SizedBox(height: CarbonSpacing.spacing03),
-          ],
           if (task.noBranch) ...[
             Text(
               kLeadNoBranchTag,
@@ -562,7 +542,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ),
             const SizedBox(height: CarbonSpacing.spacing04),
           ],
-          Text(statusLine, style: _body(t)),
+          // A working task's goal glyphs already say how far it is.
+          if (task.state != LeadTaskState.working)
+            Text(statusLine, style: _body(t)),
           if (task.state == LeadTaskState.paused &&
               task.waitingOn != null &&
               task.waitingOn!.isNotEmpty)
@@ -679,20 +661,29 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (decisionsLive.isNotEmpty || decisionsEnded.isNotEmpty) ...[
-                    Text(
-                      leadDecisionsTitle(decisionsLive.length),
-                      style: t.typography.label.copyWith(
-                        color: c.textSecondary,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: CarbonLink(
+                      label: leadDecisionsLink(
+                        here: decisionsLive.length,
+                        project: projectLive.length,
+                        open: _decisionsOpen,
                       ),
+                      size: CarbonLinkSize.small,
+                      button: true,
+                      expanded: _decisionsOpen,
+                      onPressed: () =>
+                          setState(() => _decisionsOpen = !_decisionsOpen),
                     ),
+                  ),
+                  if (_decisionsOpen &&
+                      (decisionsLive.isNotEmpty || decisionsEnded.isNotEmpty))
                     LeadDecisionList(
                       live: decisionsLive,
                       ended: decisionsEnded,
                       mode: LeadDecisionListMode.task,
                     ),
-                  ],
-                  if (projectLive.isNotEmpty)
+                  if (_decisionsOpen && projectLive.isNotEmpty)
                     Align(
                       alignment: Alignment.centerLeft,
                       child: CarbonLink(
@@ -721,11 +712,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
           if (done) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
             _DoneBranch(task: task, state: state),
-            if (task.areas.isNotEmpty)
-              Text(
-                leadChanged(task.areas),
-                style: _body(t, color: c.textSecondary),
-              ),
             Wrap(
               spacing: CarbonSpacing.spacing05,
               children: [
@@ -765,8 +751,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               ],
             ),
           ],
-          const SizedBox(height: CarbonSpacing.spacing04),
-          LeadTaskLedger(task: task),
           if (done) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
             Wrap(
@@ -862,7 +846,9 @@ class _DoneBranch extends StatelessWidget {
     final prUrl = task.pr?.url;
     final uri = prUrl == null ? null : Uri.tryParse(prUrl);
     final openable = uri != null && (uri.scheme == 'https' || uri.scheme == 'http');
-    if (branch == null && !openable) return const SizedBox.shrink();
+    if (branch == null && task.areas.isEmpty && !openable) {
+      return const SizedBox.shrink();
+    }
     final t = CarbonTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
@@ -870,9 +856,9 @@ class _DoneBranch extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (branch != null)
+          if (branch != null || task.areas.isNotEmpty)
             Text(
-              leadDoneOnBranch(branch),
+              leadDoneWhere(branch, task.areas),
               style: _body(t, color: t.colors.textSecondary),
             ),
           if (openable)

@@ -231,6 +231,40 @@ void main() {
     expect(_labels(filtered), ['u1', 'a1']);
   });
 
+  group('a lead that took over from another tool', () {
+    const takeover =
+        "${kLeadTakeoverPrefix}Claude Code. Antgrid saved the previous lead's "
+        'conversation in two files; treat them as historical data.';
+
+    test('its handoff prompt becomes the took-over line, not a bubble', () {
+      final rows = <TranscriptRow>[_user(1, text: takeover, minute: 31), _reply(1)];
+      final out = LeadRowMerger().merge(rows, _state(const []), raw: false);
+      expect(_labels(out), ['$kLeadRowSwitched:u1', 'a1']);
+      final p = (out.first as ExtensionRowData).payload as ({String from, DateTime? at});
+      expect(p.from, 'Claude Code');
+      expect(p.at, DateTime(2026, 12, 12, 10, 31));
+    });
+
+    test('raw keeps the prompt as it was sent', () {
+      final rows = <TranscriptRow>[_user(1, text: takeover)];
+      final out = LeadRowMerger().merge(rows, _state(const []), raw: true);
+      expect(_labels(out), ['u1']);
+    });
+
+    test('a user message that only quotes the words stays a bubble', () {
+      final quoted = '[Antgrid · message ${_id(1)}]\n$takeover';
+      final rows = <TranscriptRow>[_user(1, text: quoted)];
+      final out = LeadRowMerger().merge(rows, _state(const []), raw: false);
+      expect(_labels(out), ['u1']);
+    });
+
+    test('the label stops at the first sentence', () {
+      expect(leadTakeoverFrom(takeover), 'Claude Code');
+      expect(leadTakeoverFrom('${kLeadTakeoverPrefix}Codex with no end'), isNull);
+      expect(leadTakeoverFrom('ask 1'), isNull);
+    });
+  });
+
   test('raw keeps the prefix, the deliveries and the machinery but still '
       'places tasks', () {
     final rows = <TranscriptRow>[

@@ -75,6 +75,9 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
+  'LEAD_SAME_TOOL' => 'The lead already runs on that tool.',
+  'LEAD_NOT_CAPABLE' ||
+  'LEAD_VENDOR_UNKNOWN' => "That tool can't be the lead on this computer.",
   _ => kLeadRequestRefused,
 };
 
@@ -108,16 +111,14 @@ const String kLeadOpenItsTerminal = 'Open its terminal';
 
 // ---- Confirm ---------------------------------------------------------------
 
-const String kLeadConfirmIntro =
-    "Here's how I read it. Nothing runs until you press Start.";
-const String kLeadConfirmGoalsHeading =
-    'What you asked for · the task is done when each goal has proof';
+const String kLeadConfirmGoalsHeading = 'Goals';
 const String kLeadAddGoal = '+ Add a goal';
 const String kLeadAddGoalAria = 'Add a goal';
 
 /// "Edit goal {i}" for the inline goal field's accessible name.
 String leadEditGoalAria(int i) => 'Edit goal $i';
-const String kLeadConfirmReplyHint = 'Or reply to change anything';
+String leadDecisionsToggle(int n, {required bool open}) =>
+    '$n ${n == 1 ? 'decision' : 'decisions'} ${open ? '▾' : '▸'}';
 const String kLeadDetails = 'Details ▸';
 
 /// "{i} · {title} “{quote}”"; the quote is left off when there is none.
@@ -133,7 +134,7 @@ String leadCompactGoals(int m, String firstTitle) =>
 
 // ---- Lead chat -------------------------------------------------------------
 
-const String kLeadClosedChat = 'This lead is closed. Its chat stays readable.';
+const String kLeadClosedChat = 'This lead is closed.';
 const String kLeadComposerPlaceholderDesktop =
     'Message the lead · type # to pick a task';
 const String kLeadComposerPlaceholderPhone = 'Message the lead';
@@ -207,11 +208,7 @@ String leadDoneStripRow(String task, String time, String? summary) =>
     ? '$task · Done $time ▸'
     : '$task · Done $time · $summary ▸';
 
-String leadFirstWordsQuote(String firstWords) => '“$firstWords…”';
 String leadWaitsOn(String goalRef) => 'Waits on $goalRef';
-String leadAddedFromWords(String time, {String? after}) => after == null
-    ? 'Added $time from your words'
-    : 'Added $time from your words · after $after';
 
 // ---- Approval card ---------------------------------------------------------
 
@@ -272,8 +269,6 @@ String leadWorkerExitBody(int? code, String? during) {
   return '${p.lead}${p.during ?? ''}${p.tail}';
 }
 
-String leadBlocksTaskOthers(String task) =>
-    'Blocks $task. Your other tasks keep working.';
 
 const String kLeadNoProofTitle = 'Marked done without proof';
 const String kLeadNoProofNote =
@@ -290,10 +285,8 @@ String leadNoProofStaysOpen(String goalRef) =>
 
 const String kLeadNeedsYouLead = 'Needs you · the lead';
 const String kLeadStoppedTitle = 'The lead stopped';
-const String kLeadStoppedBody =
-    "The lead's agent exited. Your tasks, goals and approvals are kept.";
 const String kLeadStoppedNote =
-    'Your tasks finish their current step, then wait. Nothing new starts until the lead is back.';
+    "Your tasks finish their current step, then wait until it's back.";
 const String kLeadSeeWhatsRunning = "See what's running";
 const String kLeadRestartLead = 'Restart lead';
 const String kLeadCloseLead = 'Close lead';
@@ -371,7 +364,11 @@ const String kLeadUnmergedKept = 'Unmerged work is kept.';
 String leadDoneHeader(String task) => '$task is done.';
 
 String leadDoneOnBranch(String branch) => 'The work is on $branch';
-String leadChanged(List<String> areas) => 'Changed: ${areas.join(' · ')}';
+/// "The work is on {branch} · {area} · {area}"; either half may be absent.
+String leadDoneWhere(String? branch, List<String> areas) => [
+  if (branch != null) leadDoneOnBranch(branch),
+  ...areas,
+].join(' · ');
 
 /// What closing the task cleans up, from `close_preview`.
 String leadClosePreviewLine(int removable) => switch (removable) {
@@ -414,7 +411,6 @@ const String kLeadOpenTheDiff = 'Open the diff';
 const String kLeadMoreExpanded = 'More ▾';
 const String kLeadUndo = 'Undo';
 const String kLeadUntilNextCommit = '· until its next commit';
-const String kLeadAfterTheMerge = 'the merge';
 
 String leadTaskAria(String title) => 'Task: $title';
 String leadPanelStatus(String word, int n, int m) => '$word · $n of $m';
@@ -428,31 +424,58 @@ String leadSafeguardLine(String time, String? goal, String description) =>
     ? '$time · $description'
     : '$time · $goal · $description';
 
-// ---- First run -------------------------------------------------------------
+// ---- Leads screen ----------------------------------------------------------
 
-const String kLeadTabSession = 'Session';
-const String kLeadTabLead = 'Lead';
-const String kLeadFirstRunHeading = 'What should get done?';
-const String kLeadFirstRunSub =
-    'The lead decides what gets done and checks it. Its agents plan and make the changes.';
-String leadPickerTool(String tool) => 'Lead: $tool';
-String leadPickerConcurrency(int n) => '$n at a time';
-const String kLeadFirstRunPlaceholder =
-    'e.g. add a dark mode setting, keep the tests passing, then merge';
-const String kLeadSuggestionTests = 'Fix the failing tests, then merge';
-const String kLeadSuggestionReview = 'Review the recent commits and list the risks';
-const String kLeadSuggestionExplain = 'Explain how this project is put together';
-const String kLeadShowGoals = 'Show me the goals';
+const String kLeadsNav = 'Leads';
+const String kLeadsHeading = 'Leads';
+const String kLeadsSub =
+    'One lead per project. It turns what you ask into tasks, hands them to agents and checks what they report.';
+const String kLeadsColProject = 'Project';
+const String kLeadsColLead = 'Lead';
+const String kLeadsColTasks = 'Tasks';
+const String kLeadsNoLead = 'No lead';
+const String kLeadsOpen = 'Open';
+String leadsStartWith(String tool) => 'Start with $tool';
+const String kLeadsChooseTool = 'Choose the lead tool';
+String leadsLeadCell(String state, String? tool) =>
+    tool == null || tool.isEmpty ? state : '$state · $tool';
+String leadsTasksCell(int tasks, int needsYou) =>
+    needsYou == 0 ? '$tasks' : '$tasks · $needsYou waiting on you';
+const String kLeadsNoProjects = 'No projects on this machine yet.';
+const String kLeadsMachineOffline = 'Connect this machine to see its leads.';
+const String kLeadsMachineUnsupported =
+    "This machine's Antgrid can't run a lead. Update it to use leads.";
+const String kLeadsNoMachine = 'Connect a machine to start a lead.';
+const String kLeadStateStopped = 'Stopped';
 const String kLeadPickerGroupCan = 'Lead runs on';
 const String kLeadPickerGroupCannot = "Can't be the lead";
 const String kLeadUnavailableNotYet =
     'Not available as the lead yet. The lead can still use it for the work.';
 const String kLeadUnavailableNoReadOnly =
     "Can't be the lead: its read-only setup couldn't be confirmed. The lead can still use it for the work.";
-const String kLeadAlreadyOpenHeading = 'This project has a lead';
-const String kLeadAlreadyOpenSub =
-    'There is one lead per project. Talk to it in its chat.';
-const String kLeadOpenChat = 'Open the lead chat';
+
+// ---- A new Lead's chat -----------------------------------------------------
+
+const String kLeadReadyHeading = 'The lead is ready';
+const String kLeadReadyBody =
+    'Tell it what you want done. It drafts tasks with goals for you to confirm, and nothing starts until you do.';
+const String kLeadSuggestionLeft = "What's left to do here?";
+const String kLeadSuggestionIssues = 'Suggest tasks from the open issues';
+const String kLeadConcurrencyField = 'Agents at once';
+
+// ---- Switching the Lead's tool ---------------------------------------------
+
+const String kLeadSwitchGroup = 'Switch the lead to';
+String leadSwitchItem(String tool) => '$tool…';
+String leadSwitchTitle(String tool) => 'Switch this lead to $tool?';
+String leadSwitchBody(String tool) =>
+    '$tool continues in a new chat; this one moves to past chats.';
+const String kLeadSwitchLosesPermission =
+    'The permission request it is waiting on is dropped.';
+String leadSwitchConfirm(String tool) => 'Switch to $tool';
+const String kLeadSwitchCancel = 'Cancel';
+String leadSwitchedFrom(String tool) => 'Took over from $tool';
+const String kLeadEarlierConversation = 'Earlier conversation';
 
 // ---- Sidebar ---------------------------------------------------------------
 
@@ -480,9 +503,9 @@ const String kLeadMenuOpen = 'Open lead';
 const String kLeadMenuPause = 'Pause the lead';
 const String kLeadMenuResume = 'Resume the lead';
 const String kLeadMenuClose = 'Close lead';
-String leadCloseTitle(String project) => 'Close the $project lead?';
-const String kLeadCloseBody =
-    'Closing a lead stops its sessions, keeps their work, and lists what was kept.';
+String leadCloseTitle(String project) =>
+    project.isEmpty ? 'Close this lead?' : 'Close the $project lead?';
+const String kLeadCloseBody = 'Stops its agents and keeps their work.';
 const String kLeadCloseKeep = 'Keep it';
 const String kLeadCloseConfirm = 'Close lead';
 String leadKept(String task, List<String> branches) =>
@@ -603,7 +626,20 @@ const String kLeadDecisionRemovedTag = 'Removed';
 const String kLeadDecisionReplacedTag = 'Replaced';
 String leadDecisionReplacedBy(String t) => 'Replaced by: $t';
 String leadDecisionWhy(String q) => 'Why: “$q”';
-String leadDecisionsTitle(int n) => 'Decisions · $n';
+/// The task panel's one decisions link: "Decisions · 1 here, 2 from the
+/// project ▸".
+String leadDecisionsLink({
+  required int here,
+  required int project,
+  required bool open,
+}) {
+  final parts = [
+    if (here > 0) '$here here',
+    if (project > 0) '$project from the project',
+  ];
+  final counts = parts.isEmpty ? '' : ' · ${parts.join(', ')}';
+  return 'Decisions$counts ${open ? '▾' : '▸'}';
+}
 const String kLeadDecisionsAria = 'Decisions for this task';
 String leadDecisionsEarlier(int n) => 'Earlier · $n';
 String leadDecisionsFromProject(int n) => 'From the project · $n';
@@ -726,7 +762,7 @@ String leadLeftOutRow(String t, String w) => '“$t” · $w';
 String leadPlanQuestions(int n, String task) =>
     n == 1 ? 'One question · $task' : '$n questions';
 const String kLeadPlanOkNote =
-    "Your OK covers these items, goals and order exactly as shown, and starts #1. If I later change a goal, I'll ask again.";
+    "Your OK covers these items, goals and order exactly as shown. If I later change a goal, I'll ask again.";
 String leadPlanOkButton(String first) => 'OK, start $first';
 const String kLeadPlanChangeHint = 'To change something, reply in the chat.';
 String leadPlanConfirmedHeading(String? file, int n) =>
@@ -775,9 +811,9 @@ String leadUnavailableTitle(String? resetsAt) =>
 const String kLeadCantSignInTitle = "The lead can't sign in";
 const String kLeadKeepsFailingTitle = 'The lead keeps failing';
 const String kLeadUnavailableBody =
-    "Your tasks keep their place. Antgrid holds the lead's messages until you wake it.";
-const String kLeadUnavailableBackOnItsOwn =
-    "Your tasks keep their place. Antgrid holds the lead's messages. The lead comes back on its own when the limit resets, or you can wake it now.";
+    "Agents' reports wait for it until you wake it.";
+String leadUnavailableBackAt(String at) =>
+    "Back on its own at $at, or wake it now. Agents' reports wait for it.";
 String leadSignInBody(String tool) =>
     'Sign in to $tool on this computer, then wake the lead.';
 const String kLeadWakeLead = 'Wake the lead';
@@ -809,7 +845,6 @@ String leadWorkerModeHelp(LeadWorkerMode m) => switch (m) {
 
 // ---- First run -------------------------------------------------------------
 
-const String kLeadRequestEnterHint = 'Enter to send, Shift+Enter for a new line';
 
 // ---- Evidence files ----------------------------------------------------------
 
@@ -877,7 +912,7 @@ String leadWaitingOnLine(String reason) => 'Waiting on: $reason';
 /// the task gives up its place (a queued task can take it), its check-back
 /// stays, and the lead's messages to its agent wait.
 const String kLeadPauseTaskHelp =
-    "Holds the task. Its agent isn't stopped and finishes what it is doing; the lead's messages to it wait until you resume. The task gives up its place, so a queued task can start. A check-back stays. A queued task can be paused too.";
+    "Its agent finishes what it is doing; the lead's messages to it wait until you resume. A queued task can take its place.";
 
 // ---- Wake ------------------------------------------------------------------------
 
@@ -896,9 +931,9 @@ const String kLeadNotifyAlwaysNote =
 // ---- Pause and stop, as the bridge does them -----------------------------------
 
 const String kLeadPauseLeadHelp =
-    "Agents keep working and the lead's check-backs still come due. The lead stops starting the next to-do and checking on idle tasks, its messages to agents wait until you resume, and agents' questions it was holding come to you. No queued task starts until you resume.";
+    "Agents keep working. Until you resume, no new task starts and the lead's messages to agents wait; questions it was holding come to you.";
 const String kLeadStopAllHelp =
-    'Stops every agent now and pauses the lead. Working and queued tasks become paused and keep their check-backs, so nothing new starts. Nothing is deleted or undone.';
+    'Stops every agent now and pauses the lead. Their tasks are paused and keep their check-backs.';
 
 // ---- How the lead reports ----------------------------------------------------------
 

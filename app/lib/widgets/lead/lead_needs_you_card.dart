@@ -41,14 +41,12 @@ class LeadNeedsYouCard extends ConsumerStatefulWidget {
     required this.item,
     required this.state,
     required this.onOpenTask,
-    required this.onSeeWhatsRunning,
     this.onCloseLead,
   });
 
   final LeadNeedsYouModel item;
   final LeadStateModel state;
   final void Function(String taskId) onOpenTask;
-  final VoidCallback onSeeWhatsRunning;
 
   /// Null: no Close lead control.
   final VoidCallback? onCloseLead;
@@ -183,7 +181,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             ),
           ),
         );
-        body.add(line(leadBlocksTaskOthers(taskTitle)));
         buttons = [
           if (_item.workerId != null)
             _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
@@ -205,15 +202,12 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
       case LeadNeedsYouKind.leadStopped:
         title = kLeadStoppedTitle;
         final reasonBody = leadStoppedReasonBody(_detailString('reason'), tool);
-        body.add(line(reasonBody ?? kLeadStoppedBody));
+        if (reasonBody != null) body.add(line(reasonBody));
         body.add(line(kLeadStoppedNote));
         final close = widget.onCloseLead;
         buttons = [
-          _Btn(kLeadSeeWhatsRunning, widget.onSeeWhatsRunning),
-          if (reasonBody == null)
-            _Btn(kLeadRestartLead, _act(_kRestartLead))
-          else if (close != null)
-            _Btn(kLeadCloseLead, close),
+          if (close != null) _Btn(kLeadCloseLead, close),
+          if (reasonBody == null) _Btn(kLeadRestartLead, _act(_kRestartLead)),
         ];
       case LeadNeedsYouKind.cleanupHeld:
         title = leadCleanupHeldTitle(taskTitle);
@@ -275,7 +269,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
           );
         }
         body.add(line(leadWorkerFailedNote(reason)));
-        body.add(line(leadBlocksTaskOthers(taskTitle)));
         buttons = [
           if (_item.workerId != null)
             _Btn(kLeadOpenItsTerminal, _openWorker(_item.workerId)),
@@ -319,11 +312,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         title = switch (reason) {
           'sign_in' => kLeadCantSignInTitle,
           'error' => kLeadKeepsFailingTitle,
-          _ => leadUnavailableTitle(
-            resetsAt is num
-                ? dayAwareTime(leadTime(resetsAt))
-                : null,
-          ),
+          _ => leadUnavailableTitle(null),
         };
         body.add(
           line(
@@ -331,7 +320,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
                 ? leadSignInBody(tool)
                 : reason == 'error' || resetsAt is! num
                 ? kLeadUnavailableBody
-                : kLeadUnavailableBackOnItsOwn,
+                : leadUnavailableBackAt(dayAwareTime(leadTime(resetsAt))),
           ),
         );
         final message = _detailString('message');
@@ -345,7 +334,6 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
         }
         final waking = _item.detail['wokenAt'] != null;
         buttons = [
-          _Btn(kLeadSeeWhatsRunning, widget.onSeeWhatsRunning),
           _Btn(
             waking ? kLeadWaking : kLeadWakeLead,
             waking ? null : _act(_kWakeLead),
@@ -741,14 +729,12 @@ class LeadPinnedStack extends ConsumerWidget {
     super.key,
     required this.state,
     required this.onOpenTask,
-    required this.onSeeWhatsRunning,
     required this.approvalKeys,
     this.onCloseLead,
   });
 
   final LeadStateModel state;
   final void Function(String taskId) onOpenTask;
-  final VoidCallback onSeeWhatsRunning;
 
   /// Owned by the caller so "Answer it" can scroll an approval into view.
   final Map<String, GlobalKey> approvalKeys;
@@ -805,7 +791,6 @@ class LeadPinnedStack extends ConsumerWidget {
               item: n,
               state: state,
               onOpenTask: onOpenTask,
-              onSeeWhatsRunning: onSeeWhatsRunning,
               onCloseLead: onCloseLead,
             ),
           ),

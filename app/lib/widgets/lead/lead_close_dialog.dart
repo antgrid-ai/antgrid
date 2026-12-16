@@ -7,7 +7,6 @@ import '../../design/app_toast.dart';
 import '../../lead/lead_request_ui.dart';
 import '../../lead/lead_strings.dart';
 import '../../models/lead_state.dart';
-import '../../providers/lead_sidebar.dart';
 import '../../providers/providers.dart' show warmServiceFor;
 import '../../services/lead_service.dart';
 import '../carbon_confirm.dart';
@@ -18,12 +17,13 @@ const Duration _kClosedNoticeWait = Duration(seconds: 10);
 /// was kept. Nothing is sent unless the user confirms.
 Future<void> showLeadCloseFlow(
   BuildContext context,
-  ProviderContainer container,
-  LeadSidebarRow row,
-) async {
+  ProviderContainer container, {
+  required String entryId,
+  required String projectName,
+}) async {
   final ok = await showCarbonConfirm(
     context,
-    title: leadCloseTitle(row.projectName),
+    title: leadCloseTitle(projectName),
     body: kLeadCloseBody,
     confirmLabel: kLeadCloseConfirm,
     cancelLabel: kLeadCloseKeep,
@@ -33,7 +33,7 @@ Future<void> showLeadCloseFlow(
 
   final service = await warmServiceFor(
     container,
-    row.entryId,
+    entryId,
     (s) => s.leadService,
   );
   if (!context.mounted) return;

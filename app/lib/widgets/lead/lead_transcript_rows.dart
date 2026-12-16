@@ -15,21 +15,25 @@ import '../../providers/agent_catalog.dart' show agentCatalogProvider;
 import '../../providers/agent_transport.dart'
     show selectedRegistrationIdProvider;
 import '../../providers/lead.dart' show leadStateProvider;
-import '../../providers/lead_sidebar.dart' show leadSupportedForEntryProvider;
+import '../../providers/lead_sidebar.dart'
+    show leadProjectNameForEntry, leadSupportedForEntryProvider;
+import '../../providers/project_index.dart' show projectGroupsProvider;
 import '../../providers/sessions.dart' show freshSessionsStateProvider;
 import '../../providers/pending_lead_task.dart';
 import '../../services/app_settings_service.dart';
 import '../agent_transcript_view.dart';
 import '../transcript/composer_override.dart';
+import '../transcript/transcript_rows.dart';
 import 'lead_todo_changes_card.dart';
 import 'lead_chat_rows.dart';
+import 'lead_close_dialog.dart' show showLeadCloseFlow;
 import 'lead_composer_hook.dart';
 import 'lead_confirm_card.dart';
 import 'lead_decision_row.dart';
 import 'lead_needs_you_card.dart';
 import 'lead_plan_card.dart';
+import 'lead_ready_card.dart';
 import 'lead_task_card_row.dart';
-import 'lead_task_ledger.dart' show showLeadHowItsDone;
 import 'lead_step_in_bar.dart';
 import 'lead_task_strip.dart';
 import 'lead_waiting_on_you.dart';
@@ -58,6 +62,8 @@ void registerLeadTranscript() {
   registerTranscriptRowBuilder(kLeadRowTodosChanges, _todosChangesRow);
   registerTranscriptRowBuilder(kLeadRowCancelConfirm, _cancelConfirmRow);
   registerTranscriptRowBuilder(kLeadRowStoreUnreadable, _storeUnreadableRow);
+  registerTranscriptRowBuilder(kLeadRowReady, _readyRow);
+  registerTranscriptRowBuilder(kLeadRowSwitched, _switchedRow);
   registerTranscriptExtras(_extras);
   registerComposerOverride((ref, sessionId) {
     final mode = ref.watch(leadChatModeProvider(sessionId));
@@ -104,6 +110,7 @@ void registerLeadTranscript() {
 void debugResetLeadTranscript() {
   _registered = false;
   _mergers.clear();
+  _readyLed.clear();
 }
 
 // ---- Rows ------------------------------------------------------------------
@@ -284,6 +291,46 @@ Widget _storeUnreadableRow(
   Object payload,
 ) => const LeadStoreUnreadableCard();
 
+Widget _readyRow(BuildContext context, String sessionId, Object payload) =>
+    const LeadReadyCard();
+
+Widget _switchedRow(BuildContext context, String sessionId, Object payload) {
+  final p = payload as ({String from, DateTime? at});
+  return _band(LeadSwitchedCaption(from: p.from, at: p.at));
+}
+
+/// Per session: the last merged rows and the same rows led by the ready card,
+/// so an unchanged chat hands the view the same list.
+final _readyLed = <String, (List<TranscriptRow>, List<TranscriptRow>)>{};
+
+/// Leads the chat with the ready card until the Lead has been told anything.
+List<TranscriptRow> _withReady(
+  String sessionId,
+  List<TranscriptRow> merged,
+  LeadStateModel state,
+) {
+  final fresh =
+      state.tasks.isEmpty &&
+      state.userMessages.isEmpty &&
+      !merged.any(
+        (r) =>
+            r is MessageRowData ||
+            (r is ExtensionRowData && r.kind == kLeadRowSwitched),
+      );
+  if (!fresh) {
+    _readyLed.remove(sessionId);
+    return merged;
+  }
+  final cached = _readyLed[sessionId];
+  if (cached != null && identical(cached.$1, merged)) return cached.$2;
+  final led = List<TranscriptRow>.unmodifiable([
+    TranscriptRow.extension(kLeadRowReady, sessionId, key: 'ready'),
+    ...merged,
+  ]);
+  _readyLed[sessionId] = (merged, led);
+  return led;
+}
+
 // ---- Extras ----------------------------------------------------------------
 
 TranscriptSessionExtras? _extras(
@@ -337,12 +384,28 @@ TranscriptSessionExtras? _extras(
   void openTask(String id) =>
       openLeadTask(context, ref, sessionId: sessionId, taskId: id);
   final phone = leadIsPhone(context);
+  final entryId = ref.watch(selectedRegistrationIdProvider);
+  final container = ref.container;
   final pinned = Builder(
     builder: (context) => LeadPinnedStack(
       state: state,
       onOpenTask: openTask,
-      onSeeWhatsRunning: () => showLeadHowItsDone(context, taskIds: const []),
       approvalKeys: _ApprovalKeys.of(context),
+      onCloseLead: entryId == null
+          ? null
+          : () => unawaited(
+              showLeadCloseFlow(
+                context,
+                container,
+                entryId: entryId,
+                projectName:
+                    leadProjectNameForEntry(
+                      container.read(projectGroupsProvider),
+                      entryId,
+                    ) ??
+                    '',
+              ),
+            ),
     ),
   );
   final slot = ref.watch(leadPanelSlotProvider);
@@ -354,7 +417,8 @@ TranscriptSessionExtras? _extras(
     todosOpen: slot is LeadSlotTodos && slot.sessionId == sessionId,
   );
   return TranscriptSessionExtras(
-    rows: (base) => merger.merge(base, state, raw: raw),
+    rows: (base) =>
+        _withReady(sessionId, merger.merge(base, state, raw: raw), state),
     top: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

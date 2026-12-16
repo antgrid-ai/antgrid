@@ -508,17 +508,10 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                   const SizedBox(height: CarbonSpacing.spacing03),
                   Text(summary, style: _body(t)),
                 ],
-                if (task.areas.isNotEmpty) ...[
-                  const SizedBox(height: CarbonSpacing.spacing02),
-                  Text(
-                    leadChanged(task.areas),
-                    style: _body(t, color: c.textSecondary),
-                  ),
-                ],
-                if (branch != null) ...[
+                if (branch != null || task.areas.isNotEmpty) ...[
                   const SizedBox(height: CarbonSpacing.spacing03),
                   Text(
-                    leadDoneOnBranch(branch),
+                    leadDoneWhere(branch, task.areas),
                     style: _body(t, color: c.textSecondary),
                   ),
                 ],

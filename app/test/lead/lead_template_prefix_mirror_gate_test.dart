@@ -34,6 +34,14 @@ void main() {
     );
   });
 
+  test('the takeover prompt starts with kLeadTakeoverPrefix', () {
+    expect(
+      source.contains('`$kLeadTakeoverPrefix\${label}. Antgrid saved'),
+      isTrue,
+      reason: '$_path: no template literal starts with $kLeadTakeoverPrefix',
+    );
+  });
+
   test('the event template starts with kLeadEventPrefix', () {
     expect(
       source.contains('"$kLeadEventPrefix'),

@@ -1,5 +1,6 @@
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/services/agent_session_service.dart' show AgentSessionState;
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
@@ -79,6 +80,51 @@ void main() {
     expect(card, lessThan(user2));
     expect(find.textContaining('[Antgrid'), findsNothing);
     await unmountLeadChat(tester);
+  });
+
+  group('a new lead', () {
+    LeadStateModel fresh() => leadStateFixture(tasks: const [], approvals: const [], needsYou: const [], userMessages: const []);
+
+    testWidgets('opens on the ready card, and a suggestion says it', (
+      tester,
+    ) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: const AgentSessionState(),
+        state: fresh(),
+      );
+      expect(find.text(kLeadReadyHeading), findsOneWidget);
+      expect(find.text(kLeadReadyBody), findsOneWidget);
+      await tester.tap(find.text(kLeadSuggestionLeft));
+      await tester.pumpAndSettle();
+      expect(
+        rig.sent.where((a) => a['kind'] == 'say').map((a) => a['text']),
+        [kLeadSuggestionLeft],
+      );
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('the ready card goes once the chat has a message', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: fresh(),
+      );
+      expect(find.text(kLeadReadyHeading), findsNothing);
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('the ready card goes once there is a task', (tester) async {
+      await pumpLeadChat(
+        tester,
+        transcript: const AgentSessionState(),
+        state: leadStateFixture(userMessages: const []),
+      );
+      expect(find.text(kLeadReadyHeading), findsNothing);
+      await unmountLeadChat(tester);
+    });
   });
 
   testWidgets('pinned stack sits between list and composer and strip under '

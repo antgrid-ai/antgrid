@@ -7,6 +7,7 @@ import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/models/project_catalog.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
+import 'package:antgrid/providers/account_machines.dart' show machinePickProvider;
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/pending_lead_task.dart';
@@ -224,7 +225,7 @@ void main() {
   });
 
   testWidgets(
-    'openLeadOrFirstRun points the composer and selects the Lead tab when no lead is open',
+    'openLeadOrLeadsScreen opens the Leads screen on the project machine when no lead is open',
     (tester) async {
       const member = ProjectMember(
         machineId: kLocalMachineKey,
@@ -267,12 +268,11 @@ void main() {
           ),
         ]),
       ]);
-      await openLeadOrFirstRun(h.context, h.container, view, entryId: 'p');
-      expect(h.container.read(selectedTargetProjectProvider)?.id, 'p');
-      expect(h.container.read(newSessionLeadTabProvider), isTrue);
+      await openLeadOrLeadsScreen(h.context, h.container, view, entryId: 'p');
+      expect(h.container.read(machinePickProvider), kLocalMachineKey);
       expect(
         h.container.read(workbenchSurfaceProvider),
-        WorkbenchSurface.newSession,
+        WorkbenchSurface.leads,
       );
     },
   );

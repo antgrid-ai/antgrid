@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../constants/breakpoints.dart';
 import '../design/app_toast.dart';
+import '../models/agent_descriptor.dart';
 import '../models/lead_state.dart';
 import '../models/project_catalog.dart' show kLocalMachineKey;
 import '../models/session_target.dart';
@@ -125,6 +126,13 @@ final focusedLeadSupportedProvider = Provider<bool>((ref) {
   final key = _focusedMachineKey(ref.watch(selectedTargetProvider));
   if (key == null) return false;
   return leadSupportedOn(ref.watch(machineLeadSupportProvider), key);
+});
+
+/// The agents the focused project's machine offers, for picking a Lead tool.
+final focusedMachineAgentsProvider = Provider<List<AgentDescriptor>>((ref) {
+  final key = _focusedMachineKey(ref.watch(selectedTargetProvider));
+  if (key == null) return const [];
+  return ref.watch(machineAgentDescriptorsProvider)[key] ?? const [];
 });
 
 /// The focused project's lead state; null while none has arrived or the
@@ -530,6 +538,12 @@ class LeadActions {
 
   Future<LeadOutcome> setWorkerMode(LeadWorkerMode mode) =>
       send({'kind': LeadActionKind.setWorkerMode, 'mode': mode.wire});
+
+  Future<LeadOutcome> switchTool(String tool) =>
+      send({'kind': LeadActionKind.switchTool, 'tool': tool});
+
+  Future<LeadOutcome> setConcurrency(int n) =>
+      send({'kind': LeadActionKind.setConcurrency, 'concurrency': n});
 }
 
 List<Map<String, Object?>> _answersWire(

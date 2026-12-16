@@ -6,10 +6,15 @@ import 'package:antgrid/util/relative_time.dart' show clockTime;
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
+import 'package:antgrid/providers/sessions.dart' show activeSessionProvider;
 import 'package:antgrid/widgets/lead/lead_chat_rows.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../helpers/toast_host.dart';
@@ -19,6 +24,7 @@ Future<List<Map<String, Object?>>> _mount(
   WidgetTester tester,
   Widget child, {
   bool phone = false,
+  List<Override> overrides = const [],
 }) async {
   final sent = <Map<String, Object?>>[];
   tester.view.physicalSize = phone ? const Size(390, 844) : const Size(800, 900);
@@ -33,6 +39,7 @@ Future<List<Map<String, Object?>>> _mount(
             return const LeadOk({});
           };
         }),
+        ...overrides,
       ],
       child: MaterialApp(
         theme: buildAbTheme(),
@@ -582,5 +589,48 @@ void main() {
       find.text(leadCancelConfirmBody(2, ['lead/a', 'lead/b'], base: 'main')),
       findsOneWidget,
     );
+  });
+
+  group('took over from another tool', () {
+    final at = DateTime(2026, 12, 12, 10, 31);
+    List<Override> forkedFrom(String? earlier) => [
+      selectedRegistrationIdProvider.overrideWithValue('p1'),
+      activeSessionProvider.overrideWithValue(
+        SessionEntry(
+          id: 's-lead',
+          name: 's-lead',
+          createdAt: 0,
+          lastUsedAt: 0,
+          archived: false,
+          running: true,
+          role: 'lead',
+          forkedFromSessionId: earlier,
+        ),
+      ),
+    ];
+
+    testWidgets('names the old tool and the time, and links the earlier chat', (
+      tester,
+    ) async {
+      await _mount(
+        tester,
+        LeadSwitchedCaption(from: 'Claude Code', at: at),
+        overrides: forkedFrom('s-old'),
+      );
+      expect(
+        find.text('${leadSwitchedFrom('Claude Code')} · ${clockTime(at)}'),
+        findsOneWidget,
+      );
+      expect(find.text(kLeadEarlierConversation), findsOneWidget);
+    });
+
+    testWidgets('no link while the earlier chat is unknown', (tester) async {
+      await _mount(
+        tester,
+        LeadSwitchedCaption(from: 'Claude Code', at: at),
+        overrides: forkedFrom(null),
+      );
+      expect(find.text(kLeadEarlierConversation), findsNothing);
+    });
   });
 }

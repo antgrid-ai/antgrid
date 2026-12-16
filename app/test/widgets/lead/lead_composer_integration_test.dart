@@ -194,6 +194,35 @@ void main() {
       await unmountLeadChat(tester);
     });
 
+    testWidgets('Agents at once sends set_concurrency for a pick', (
+      tester,
+    ) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: withMode('auto'),
+      );
+      await openSheet(tester);
+      final setting = find.byKey(const ValueKey('composer-setting-concurrency'));
+      expect(setting, findsOneWidget);
+      await tester.tap(setting);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('5').last);
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final a in rig.sent)
+            if (a['kind'] == LeadActionKind.setConcurrency) a,
+        ],
+        [
+          {'kind': 'set_concurrency', 'concurrency': 5},
+        ],
+      );
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await unmountLeadChat(tester);
+    });
+
     testWidgets('is hidden without a mode or once the lead is closed', (
       tester,
     ) async {

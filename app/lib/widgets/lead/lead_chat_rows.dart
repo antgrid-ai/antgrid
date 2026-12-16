@@ -7,7 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
+import '../../lead/open_lead.dart' show openLeadChat;
 import '../../models/lead_state.dart';
+import '../../providers/agent_transport.dart'
+    show selectedRegistrationIdProvider;
+import '../../providers/sessions.dart' show activeSessionProvider;
 import '../../util/relative_time.dart' show clockTime;
 
 /// What sits under an owner message: how the Lead read it, and the ways to
@@ -328,6 +332,49 @@ class LeadAnswerCaption extends StatelessWidget {
     return Text(
       leadAnswerTo(question),
       style: t.typography.body.copyWith(color: t.colors.textSecondary),
+    );
+  }
+}
+
+/// Opens a chat that took over from another tool's Lead. The earlier chat is
+/// the session this one was forked from; it is offered only while the app
+/// knows that session.
+class LeadSwitchedCaption extends ConsumerWidget {
+  const LeadSwitchedCaption({super.key, required this.from, this.at});
+
+  final String from;
+  final DateTime? at;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final earlier = ref.watch(
+      activeSessionProvider.select((s) => s?.forkedFromSessionId),
+    );
+    final entryId = ref.watch(selectedRegistrationIdProvider);
+    final at = this.at;
+    final words = [leadSwitchedFrom(from), if (at != null) clockTime(at)];
+    final style = t.typography.body.copyWith(color: t.colors.textSecondary);
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(words.join(' · '), style: style),
+        if (earlier != null && entryId != null) ...[
+          Text(' · ', style: style),
+          CarbonLink(
+            label: kLeadEarlierConversation,
+            button: true,
+            onPressed: () => unawaited(
+              openLeadChat(
+                context,
+                ref.container,
+                entryId: entryId,
+                sessionId: earlier,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

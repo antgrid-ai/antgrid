@@ -81,19 +81,22 @@ Finder _link(String label) =>
     find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
 
 void main() {
-  testWidgets('full card lists goals with quotes and Start right of Cancel', (
+  testWidgets('full card lists goals, keeps quotes to hover, Start right of Cancel', (
     tester,
   ) async {
     await _pump(tester);
+    expect(find.text('Goals'), findsOneWidget);
+    expect(find.text('1 · Add the toggle'), findsOneWidget);
+    expect(find.textContaining('“add a settings toggle”'), findsNothing);
     expect(
-      find.text('1 · Add the toggle “add a settings toggle”'),
+      find.byWidgetPredicate(
+        (w) => w is CarbonTooltip && w.message == '“add a settings toggle”',
+      ),
       findsOneWidget,
     );
     expect(find.text('Only after goals 1 are done'), findsOneWidget);
-    expect(
-      find.text("Here's how I read it. Nothing runs until you press Start."),
-      findsOneWidget,
-    );
+    expect(find.textContaining("Here's how I read it"), findsNothing);
+    expect(find.text('Or reply to change anything'), findsNothing);
     expect(
       tester.getTopLeft(_button('Start')).dx,
       greaterThan(tester.getTopLeft(_button('Cancel')).dx),
@@ -189,10 +192,10 @@ void main() {
   testWidgets('compact card expands in place on Details', (tester) async {
     await _pump(tester, full: false);
     expect(find.text('2 goals · Add the toggle'), findsOneWidget);
-    expect(find.text('Or reply to change anything'), findsNothing);
+    expect(find.text('Goals'), findsNothing);
     await tester.tap(_link('Details ▸'));
     await tester.pump();
-    expect(find.text('Or reply to change anything'), findsOneWidget);
+    expect(find.text('Goals'), findsOneWidget);
     expect(find.text('2 goals · Add the toggle'), findsNothing);
   });
 
@@ -506,7 +509,10 @@ void main() {
         leadDecisionJson('d-x', taskId: 't9', text: 'Other task'),
       ],
     );
-    expect(find.text('Decisions'), findsOneWidget);
+    expect(find.text('Use the existing token set'), findsNothing);
+    await tester.tap(_link('2 decisions ▸'));
+    await tester.pump();
+    expect(_link('2 decisions ▾'), findsOneWidget);
     expect(find.text('Use the existing token set'), findsOneWidget);
     expect(find.text('No new packages'), findsOneWidget);
     expect(find.text('Other task'), findsNothing);
@@ -515,11 +521,11 @@ void main() {
     expect(find.textContaining('Start approves'), findsNothing);
   });
 
-  testWidgets('full card with no decisions has no Decisions heading', (
+  testWidgets('full card with no decisions has no decisions link', (
     tester,
   ) async {
     await _pump(tester);
-    expect(find.text('Decisions'), findsNothing);
+    expect(find.textContaining('decision'), findsNothing);
   });
 
   testWidgets('compact card counts the decisions', (tester) async {

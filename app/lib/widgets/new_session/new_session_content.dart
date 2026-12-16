@@ -11,17 +11,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../design/ab_carbon.dart';
 import '../../design/app_toast.dart';
-import '../../lead/lead_strings.dart';
-import '../../lead/open_lead.dart';
-import '../../models/project_catalog.dart' show kLocalMachineKey;
-import '../../providers/lead.dart';
 import '../../providers/new_session_picker.dart';
 import '../../providers/new_session_start.dart';
 import '../../providers/project_index.dart';
 import '../../providers/projects.dart';
 import '../../providers/recent_sessions.dart';
 import '../docked_column.dart';
-import '../lead/lead_first_run.dart';
 import '../machine_scope_sheet.dart';
 import '../mobile_home.dart';
 import '../needs_you_card.dart';
@@ -55,51 +50,11 @@ const double _kLaunchPadMaxWidth = CarbonSpacing.spacing08 * 20;
 const double _kComposerNominalExtent =
     CarbonSpacing.spacing13 + CarbonSpacing.spacing09;
 
-/// Height of the Session/Lead tab strip. Carbon sizes a tab to the larger of
-/// 40 and the density's minimum target; the launch pad subtracts it from the
-/// space above the header so the strip never moves what sits below it.
-double leadTabsExtent(CarbonThemeData t) => math.max(
-  t.isTouch ? t.touchTarget : CarbonSpacing.spacing08,
-  t.minTarget,
-);
-
-/// Whether the visible target machine supports the Lead (`on`), and whether
-/// the Lead tab is the one showing (`tab`).
-({bool on, bool tab}) _leadTabState(WidgetRef ref) {
-  final source = ref.watch(visiblePickerSourceProvider);
-  final key = source == null
-      ? null
-      : (source.isLocal ? kLocalMachineKey : source.machineUuid);
-  final on =
-      key != null && leadSupportedOn(ref.watch(machineLeadSupportProvider), key);
-  return (on: on, tab: on && ref.watch(newSessionLeadTabProvider));
-}
-
-class _LeadTabs extends ConsumerWidget {
-  const _LeadTabs({required this.value});
-
-  final bool value;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return CarbonTabs<bool>(
-      tabs: const [
-        CarbonOption(value: false, label: kLeadTabSession),
-        CarbonOption(value: true, label: kLeadTabLead),
-      ],
-      value: value,
-      onChanged: (v) => ref.read(newSessionLeadTabProvider.notifier).set(v),
-    );
-  }
-}
-
 /// Canvas for the New Session page. A phone-width canvas keeps recent
 /// sessions above a bottom-anchored composer; anything wider is the launch
 /// pad: a heading and state line, the composer at a fixed height, and the
 /// sessions that need the user below it. The composer is the start affordance
-/// — there is no separate Start button. The one tab strip, Session and Lead,
-/// appears only when the target machine supports the Lead; the Lead tab swaps
-/// the composer for the Lead's first-run form.
+/// — there is no separate Start button.
 ///
 /// [onOpenDrawer] is wired on mobile AND any touch platform (a tablet takes
 /// the same branch, any width) so the canvas can surface a hamburger that
@@ -217,7 +172,6 @@ class NewSessionContent extends ConsumerWidget {
     WidgetRef ref,
     CarbonThemeData t,
   ) {
-    final lead = _leadTabState(ref);
     return DockedColumn(
       header: const Column(
         mainAxisSize: MainAxisSize.min,
@@ -254,18 +208,11 @@ class NewSessionContent extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (lead.on) _LeadTabs(value: lead.tab),
               const NewSessionRemoteStatus(),
-              if (lead.tab)
-                LeadFirstRun(
-                  compact: true,
-                  onOpenFolder: () => _addProject(context, ref),
-                )
-              else
-                NewSessionComposer(
-                  compact: true,
-                  onOpenFolder: () => _addProject(context, ref),
-                ),
+              NewSessionComposer(
+                compact: true,
+                onOpenFolder: () => _addProject(context, ref),
+              ),
             ],
           ),
         ),
@@ -282,15 +229,13 @@ class NewSessionContent extends ConsumerWidget {
   ) {
     final scaler = MediaQuery.textScalerOf(context);
     final headerExtent = launchPadHeaderExtent(t, textScaler: scaler);
-    final lead = _leadTabState(ref);
-    final tabsExtent = lead.on ? leadTabsExtent(t) : 0.0;
     return LayoutBuilder(
       builder: (context, canvas) {
         // From the canvas height and the header alone, never from the cards,
         // the nudges or the composer's own height.
         final composerTop = math.max(
           canvas.maxHeight * kLaunchPadComposerTopFraction,
-          headerExtent + CarbonSpacing.spacing07 + tabsExtent,
+          headerExtent + CarbonSpacing.spacing07,
         );
         // The fixed-y guarantee holds only while the window has room for it;
         // below that the whole column scrolls instead of overflowing.
@@ -303,43 +248,24 @@ class NewSessionContent extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(
             horizontal: CarbonSpacing.spacing05,
           ),
-          child: lead.tab
-              ? LeadFirstRun(onOpenFolder: () => _addProject(context, ref))
-              : NewSessionComposer(
-                  onOpenFolder: () => _addProject(context, ref),
-                ),
+          child: NewSessionComposer(
+            onOpenFolder: () => _addProject(context, ref),
+          ),
         );
         final column = Column(
           mainAxisSize: short ? MainAxisSize.min : MainAxisSize.max,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
-              height:
-                  composerTop -
-                  headerExtent -
-                  CarbonSpacing.spacing05 -
-                  tabsExtent,
+              height: composerTop - headerExtent - CarbonSpacing.spacing05,
             ),
-            if (lead.on)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CarbonSpacing.spacing05,
-                ),
-                child: SizedBox(
-                  height: tabsExtent,
-                  child: _LeadTabs(value: lead.tab),
-                ),
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: CarbonSpacing.spacing05,
               ),
-            // The first-run form carries its own heading in this slot.
-            if (!lead.tab) ...[
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: CarbonSpacing.spacing05,
-                ),
-                child: LaunchPadHeader(needsYouCount: items.length),
-              ),
-              const SizedBox(height: CarbonSpacing.spacing05),
-            ],
+              child: LaunchPadHeader(needsYouCount: items.length),
+            ),
+            const SizedBox(height: CarbonSpacing.spacing05),
             if (short) ...[
               composer,
               region,
@@ -352,12 +278,7 @@ class NewSessionContent extends ConsumerWidget {
                 constraints: BoxConstraints(
                   maxHeight: math.max(
                     0,
-                    canvas.maxHeight -
-                        composerTop -
-                        _kMinRegionExtent +
-                        (lead.tab
-                            ? headerExtent + CarbonSpacing.spacing05
-                            : 0),
+                    canvas.maxHeight - composerTop - _kMinRegionExtent,
                   ),
                 ),
                 child: SingleChildScrollView(child: composer),

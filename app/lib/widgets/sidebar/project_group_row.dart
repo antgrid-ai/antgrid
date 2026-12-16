@@ -98,7 +98,6 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
           label: kLeadProjectMenuNewSession,
           onPressed: () {
             pointComposerAtProject(container, view);
-            container.read(newSessionLeadTabProvider.notifier).set(false);
             enterNewSession(container);
           },
         ),
@@ -108,7 +107,7 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
             onPressed: () => detached(
               'ProjectGroupRow',
               'open lead failed',
-              () => openLeadOrFirstRun(
+              () => openLeadOrLeadsScreen(
                 context,
                 container,
                 view,

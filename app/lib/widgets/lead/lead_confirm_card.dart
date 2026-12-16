@@ -35,6 +35,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   bool _busy = false;
   bool _renaming = false;
   bool _addingGoal = false;
+  bool _decisionsOpen = false;
   String? _editingGoalId;
   bool _pickingBase = false;
   List<String>? _branches;
@@ -275,11 +276,6 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
             leadByline(draft.createdAt),
             style: t.typography.label.copyWith(color: c.linkVisited),
           ),
-          const SizedBox(height: CarbonSpacing.spacing02),
-          Text(
-            kLeadConfirmIntro,
-            style: t.typography.body.copyWith(color: c.textPrimary),
-          ),
           const SizedBox(height: CarbonSpacing.spacing03),
         ],
         DecoratedBox(
@@ -468,24 +464,28 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           ),
         if (decisions.isNotEmpty) ...[
           const SizedBox(height: CarbonSpacing.spacing04),
-          Text(
-            kLeadDecisionsOnDraft,
-            style: t.typography.label.copyWith(color: c.textSecondary),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: CarbonLink(
+              label: leadDecisionsToggle(
+                decisions.length,
+                open: _decisionsOpen,
+              ),
+              onPressed: () =>
+                  setState(() => _decisionsOpen = !_decisionsOpen),
+            ),
           ),
-          const SizedBox(height: CarbonSpacing.spacing02),
-          LeadDecisionList(
-            live: decisions,
-            mode: LeadDecisionListMode.readOnly,
-          ),
+          if (_decisionsOpen) ...[
+            const SizedBox(height: CarbonSpacing.spacing02),
+            LeadDecisionList(
+              live: decisions,
+              mode: LeadDecisionListMode.readOnly,
+            ),
+          ],
         ],
         const SizedBox(height: CarbonSpacing.spacing04),
         _baseRow(context, draft),
         const SizedBox(height: CarbonSpacing.spacing04),
-        Text(
-          kLeadConfirmReplyHint,
-          style: t.typography.helper.copyWith(color: c.textHelper),
-        ),
-        const SizedBox(height: CarbonSpacing.spacing03),
         SizedBox(
           width: double.infinity,
           child: Wrap(
@@ -535,9 +535,10 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
       for (final d in g.dependsOn)
         if (indexOf[d] != null) '${indexOf[d]}',
     ];
+    // The user's own words stay one hover away rather than on every row.
     final quote = g.isMerge || g.quote == null || g.quote!.isEmpty
         ? null
-        : ' “${g.quote}”';
+        : '“${g.quote}”';
 
     final Widget text;
     if (_editingGoalId == g.id) {
@@ -549,19 +550,11 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         onCancel: () => setState(() => _editingGoalId = null),
       );
     } else {
-      text = Text.rich(
-        TextSpan(
-          style: t.typography.body.copyWith(color: c.textPrimary),
-          children: [
-            TextSpan(text: leadGoalRow(i, g.isMerge ? leadMergeLabel(g.into) : g.title, null)),
-            if (quote != null)
-              TextSpan(
-                text: quote,
-                style: TextStyle(color: c.textSecondary),
-              ),
-          ],
-        ),
+      final row = Text(
+        leadGoalRow(i, g.isMerge ? leadMergeLabel(g.into) : g.title, null),
+        style: t.typography.body.copyWith(color: c.textPrimary),
       );
+      text = quote == null ? row : CarbonTooltip(message: quote, child: row);
     }
 
     return Padding(

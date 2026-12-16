@@ -16,12 +16,27 @@ const kLeadRowPlan = 'lead.plan';
 const kLeadRowTodosChanges = 'lead.todo_changes';
 const kLeadRowCancelConfirm = 'lead.cancel_confirm';
 const kLeadRowStoreUnreadable = 'lead.store_unreadable';
+const kLeadRowReady = 'lead.ready';
+const kLeadRowSwitched = 'lead.switched';
 
 /// How the bridge's report, event and question deliveries begin; the gate test
 /// reads the bridge templates and fails when one drifts.
 const kLeadReportPrefix = 'Antgrid report for task "';
 const kLeadEventPrefix = 'Antgrid events for this project';
 const kLeadQuestionPrefix = 'Antgrid question from task "';
+
+/// How the opening prompt of a Lead that took over from another tool begins,
+/// up to the old tool's label; the same gate test watches it.
+const kLeadTakeoverPrefix = "You are taking over as this project's lead from ";
+const _kTakeoverLabelEnd = '. Antgrid saved';
+
+/// The old tool's label in a takeover prompt, or null for any other text.
+String? leadTakeoverFrom(String text) {
+  if (!text.startsWith(kLeadTakeoverPrefix)) return null;
+  final end = text.indexOf(_kTakeoverLabelEnd, kLeadTakeoverPrefix.length);
+  if (end < 0) return null;
+  return text.substring(kLeadTakeoverPrefix.length, end);
+}
 
 // Within one insertion point: a link right after the reply it belongs to, then
 // task rows, then the time-placed rows, so a later row never jumps a card. The
@@ -89,6 +104,18 @@ class LeadRowMerger {
         final text = row.item.text ?? '';
         final id = leadUserMessageIdOf(text);
         if (!raw && _isDelivery(text)) continue;
+        // The handoff prompt is the bridge's words, not the user's: it shows
+        // as the line that says who the Lead took over from.
+        final from = raw ? null : leadTakeoverFrom(text);
+        if (from != null) {
+          out.add(
+            TranscriptRow.extension(kLeadRowSwitched, (
+              from: from,
+              at: row.timestamp,
+            ), key: row.item.itemId),
+          );
+          continue;
+        }
         // A requeued line is injected again under the same prefix.
         if (!raw && id != null && !seen.add(id)) continue;
         if (id != null) ids?.putIfAbsent(id, () => out.length);

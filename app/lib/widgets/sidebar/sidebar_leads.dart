@@ -247,7 +247,12 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
                 onPressed: () => detached(
                   'SidebarLeads',
                   'close lead failed',
-                  () => showLeadCloseFlow(context, container, row),
+                  () => showLeadCloseFlow(
+                    context,
+                    container,
+                    entryId: row.entryId,
+                    projectName: row.projectName,
+                  ),
                 ),
               ),
           ],

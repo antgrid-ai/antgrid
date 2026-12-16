@@ -83,7 +83,8 @@ const _migrated = <String>[
   'lib/widgets/lead/lead_close_dialog.dart',
   'lib/widgets/lead/lead_pause_menu.dart',
   'lib/widgets/lead/lead_step_in_bar.dart',
-  'lib/widgets/lead/lead_first_run.dart',
+  'lib/screens/leads_screen.dart',
+  'lib/widgets/lead/lead_ready_card.dart',
 ];
 
 // Design files a migrated surface may still import, by file. The terminal grid

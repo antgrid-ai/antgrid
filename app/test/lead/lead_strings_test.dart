@@ -167,11 +167,20 @@ void main() {
     );
   });
 
-  test('first-run copy', () {
+  test('Leads screen and switch copy', () {
+    expect(leadErrorText('LEAD_SAME_TOOL'), 'The lead already runs on that tool.');
+    expect(leadErrorText('LEAD_NOT_CAPABLE'), "That tool can't be the lead on this computer.");
+    expect(leadsStartWith('Claude'), 'Start with Claude');
+    expect(leadsLeadCell('Working', 'Codex'), 'Working · Codex');
+    expect(leadsLeadCell('No lead', null), 'No lead');
+    expect(leadsTasksCell(3, 0), '3');
+    expect(leadsTasksCell(3, 1), '3 · 1 waiting on you');
     expect(
-      kLeadFirstRunSub,
-      'The lead decides what gets done and checks it. Its agents plan and make the changes.',
+      leadSwitchBody('Codex'),
+      'Codex continues in a new chat; this one moves to past chats.',
     );
+    expect(leadSwitchTitle('Codex'), 'Switch this lead to Codex?');
+    expect(leadSwitchConfirm('Codex'), 'Switch to Codex');
   });
 
   test('leadRowCount joins tasks and drafts', () {

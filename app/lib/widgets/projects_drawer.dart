@@ -9,6 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../design/ab_carbon.dart';
 import 'docked_column.dart';
 import 'drawer/drawer_metrics.dart';
+import '../screens/leads_screen.dart' show leadsNeedingYouCountProvider, openLeadsScreen;
+import '../lead/lead_strings.dart' show kLeadsNav;
+import '../providers/lead.dart' show machineLeadSupportProvider;
 import '../screens/memory_screen.dart' show openMemoryScreen;
 import '../navigation/nav_controller.dart';
 import '../navigation/nav_location.dart';
@@ -239,6 +242,15 @@ class _NavActions extends ConsumerWidget {
           )
         : null;
 
+    // Shown once any machine in the account can run a Lead, so an install
+    // whose machines never can keeps the sidebar it had.
+    final showsLeads = ref.watch(
+      machineLeadSupportProvider.select((m) => m.values.any((v) => v)),
+    );
+    final leadsNeedingYou = showsLeads
+        ? ref.watch(leadsNeedingYouCountProvider)
+        : 0;
+
     return Padding(
       padding: const EdgeInsets.only(top: CarbonSpacing.spacing03),
       child: Column(
@@ -269,6 +281,23 @@ class _NavActions extends ConsumerWidget {
                 ),
             ],
           ),
+          if (showsLeads)
+            CarbonSideNavLink(
+              label: kLeadsNav,
+              icon: CarbonIcons.user,
+              current: surface == WorkbenchSurface.leads,
+              onPressed: () {
+                openLeadsScreen(ref.container);
+                closeDrawerIfOverlay(context);
+              },
+              trailing: [
+                if (leadsNeedingYou > 0)
+                  CarbonTag(
+                    label: '$leadsNeedingYou',
+                    size: CarbonTagSize.small,
+                  ),
+              ],
+            ),
         ],
       ),
     );

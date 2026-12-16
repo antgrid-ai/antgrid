@@ -1,6 +1,7 @@
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
@@ -16,6 +17,9 @@ Future<List<Map<String, Object?>>> _pump(
   LeadChatMode mode = LeadChatMode.current,
   String status = 'running',
   String? active = 's-lead',
+  List<AgentDescriptor> agents = const [],
+  List<Map<String, Object?>> approvals = const [],
+  LeadOutcome Function(Map<String, Object?> action)? reply,
 }) async {
   tester.view.physicalSize = const Size(1280, 800);
   tester.view.devicePixelRatio = 1;
@@ -27,6 +31,7 @@ Future<List<Map<String, Object?>>> _pump(
       overrides: [
         ...leadTestOverrides(
           state: leadStateFixture(
+            approvals: approvals,
             lead: {
               'sessionId': 's-lead',
               'tool': 'claude',
@@ -35,7 +40,9 @@ Future<List<Map<String, Object?>>> _pump(
             },
           ),
           sentLog: sent,
+          reply: reply,
         ),
+        focusedMachineAgentsProvider.overrideWithValue(agents),
         activeSessionIdProvider.overrideWith(() => ValueController(active)),
         leadChatModeProvider.overrideWith((ref, id) => mode),
       ],
@@ -92,8 +99,7 @@ void main() {
   testWidgets('the trigger label carries no literal chevron', (tester) async {
     await _pump(tester);
     expect(kLeadPauseMenu, isNot(contains('▾')));
-    expect(leadPickerTool('Claude Code'), isNot(contains('▾')));
-    expect(leadPickerConcurrency(3), isNot(contains('▾')));
+    expect(leadsStartWith('Claude Code'), isNot(contains('▾')));
   });
 
   testWidgets('Stop all work says what it does, then sends stop_all', (
@@ -134,5 +140,104 @@ void main() {
     expect(sent, [
       {'kind': LeadActionKind.pauseLead},
     ]);
+  });
+
+  group('Switch the lead to', () {
+    const codex = AgentDescriptor(
+      tool: 'codex',
+      label: 'Codex',
+      chatCapable: true,
+      leadCapable: true,
+    );
+    const claude = AgentDescriptor(
+      tool: 'claude',
+      label: 'Claude',
+      chatCapable: true,
+      leadCapable: true,
+    );
+    const gemini = AgentDescriptor(
+      tool: 'gemini',
+      label: 'Gemini',
+      chatCapable: true,
+      leadCapable: false,
+      leadUnavailable: 'not_yet',
+    );
+
+    testWidgets('lists the other capable tools, never the current one', (
+      tester,
+    ) async {
+      await _pump(tester, agents: const [claude, codex, gemini]);
+      await tester.tap(find.text(kLeadPauseMenu));
+      await tester.pumpAndSettle();
+      expect(find.text(kLeadSwitchGroup), findsOneWidget);
+      expect(find.text(leadSwitchItem('Codex')), findsOneWidget);
+      expect(find.text(leadSwitchItem('Claude')), findsNothing);
+      expect(find.text('Gemini'), findsOneWidget);
+    });
+
+    testWidgets('no other tool leaves no switch group', (tester) async {
+      await _pump(tester, agents: const [claude]);
+      await tester.tap(find.text(kLeadPauseMenu));
+      await tester.pumpAndSettle();
+      expect(find.text(kLeadSwitchGroup), findsNothing);
+    });
+
+    testWidgets('confirm is one line, and Cancel sends nothing', (
+      tester,
+    ) async {
+      final sent = await _pump(tester, agents: const [claude, codex]);
+      await tester.tap(find.text(kLeadPauseMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(leadSwitchItem('Codex')));
+      await tester.pumpAndSettle();
+      expect(find.text(leadSwitchTitle('Codex')), findsOneWidget);
+      expect(find.text(leadSwitchBody('Codex')), findsOneWidget);
+      await tester.tap(find.text(kLeadSwitchCancel));
+      await tester.pumpAndSettle();
+      expect(sent, isEmpty);
+
+      await tester.tap(find.text(kLeadPauseMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(leadSwitchItem('Codex')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(leadSwitchConfirm('Codex')));
+      await tester.pumpAndSettle();
+      expect(sent, [
+        {'kind': LeadActionKind.switchTool, 'tool': 'codex'},
+      ]);
+    });
+
+    testWidgets("an open request of the lead's own is named as lost", (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        agents: const [claude, codex],
+        approvals: [leadApprovalJson(kind: 'lead_prompt', taskId: null)],
+      );
+      await tester.tap(find.text(kLeadPauseMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(leadSwitchItem('Codex')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('${leadSwitchBody('Codex')} $kLeadSwitchLosesPermission'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets("a worker's open request does not count as lost", (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        agents: const [claude, codex],
+        approvals: [leadApprovalJson()],
+      );
+      await tester.tap(find.text(kLeadPauseMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(leadSwitchItem('Codex')));
+      await tester.pumpAndSettle();
+      expect(find.text(leadSwitchBody('Codex')), findsOneWidget);
+    });
   });
 }

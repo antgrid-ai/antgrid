@@ -2072,7 +2072,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     void close() => closeAppSettings(ref.container);
 
     return switch (surface) {
-      WorkbenchSurface.scheduler || WorkbenchSurface.memory => null,
+      WorkbenchSurface.scheduler ||
+      WorkbenchSurface.memory ||
+      WorkbenchSurface.leads => null,
       WorkbenchSurface.appSettings => AppSettingsScreen(onClose: close),
       // No longer a surface of its own: the device roster lives in the title
       // bar's RemoteAccessPanel. Kept only so a lingering `devices` deep link

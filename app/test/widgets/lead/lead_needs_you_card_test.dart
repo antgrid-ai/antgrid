@@ -52,7 +52,6 @@ Future<void> _card(
   Map<String, Object?> item, {
   List<Map<String, Object?>>? sent,
   VoidCallback? onCloseLead,
-  VoidCallback? onSee,
   Size size = const Size(1000, 800),
 }) async {
   final state = leadStateFixture(needsYou: [item]);
@@ -64,7 +63,6 @@ Future<void> _card(
         item: s.needsYou.single,
         state: s,
         onOpenTask: (_) {},
-        onSeeWhatsRunning: onSee ?? () {},
         onCloseLead: onCloseLead,
       ),
     ),
@@ -114,10 +112,18 @@ void main() {
   });
 
   testWidgets('lead_stopped card', (tester) async {
-    await _card(tester, _ny('lead_stopped', taskId: null, goalId: null));
+    await _card(
+      tester,
+      _ny('lead_stopped', taskId: null, goalId: null),
+      onCloseLead: () {},
+    );
     expect(find.text('Needs you · the lead'), findsOneWidget);
     expect(find.text('The lead stopped'), findsOneWidget);
-    expect(_buttons(tester), ["See what's running", 'Restart lead']);
+    expect(
+      find.text("Your tasks finish their current step, then wait until it's back."),
+      findsOneWidget,
+    );
+    expect(_buttons(tester), ['Close lead', 'Restart lead']);
   });
 
   testWidgets('lead stopped Restart lead answers restart_lead', (tester) async {
@@ -165,7 +171,6 @@ void main() {
       (s) => LeadPinnedStack(
         state: s,
         onOpenTask: (_) {},
-        onSeeWhatsRunning: () {},
         approvalKeys: {},
       ),
     );
@@ -196,7 +201,6 @@ void main() {
       (s) => LeadPinnedStack(
         state: s,
         onOpenTask: (_) {},
-        onSeeWhatsRunning: () {},
         approvalKeys: {},
       ),
     );
@@ -218,7 +222,7 @@ void main() {
       (s) => Column(
         children: [
           const Spacer(),
-          LeadPinnedStack(state: s, onOpenTask: (_) {}, onSeeWhatsRunning: () {}, approvalKeys: {}),
+          LeadPinnedStack(state: s, onOpenTask: (_) {}, approvalKeys: {}),
         ],
       ),
     );
@@ -236,7 +240,7 @@ void main() {
     await _mount(
       tester,
       state,
-      (s) => LeadPinnedStack(state: s, onOpenTask: (_) {}, onSeeWhatsRunning: () {}, approvalKeys: {}),
+      (s) => LeadPinnedStack(state: s, onOpenTask: (_) {}, approvalKeys: {}),
     );
     final warn = tester.getTopLeft(find.text("Couldn't save the lead's tasks. Retrying.")).dy;
     final card = tester.getTopLeft(find.text("Couldn't clean up Rate limit on relay hello")).dy;
@@ -408,7 +412,7 @@ void main() {
         final ty = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography;
         expect(mono.style?.fontFamily, ty.code.fontFamily);
         expect(find.text('The lead sends it nothing until you press Retry.'), findsOneWidget);
-        expect(find.textContaining('Your other tasks keep working.'), findsOneWidget);
+        expect(find.textContaining('Your other tasks keep working.'), findsNothing);
         expect(_buttons(tester), ['Open its terminal', 'Stop task', 'Retry']);
         await tester.tap(find.text('Retry'));
         await tester.pump();
@@ -643,13 +647,12 @@ void main() {
     testWidgets('usage limit with a reset time', (tester) async {
       final at = DateTime(2026, 12, 12, 14, 5).millisecondsSinceEpoch;
       await _card(tester, unavailable({'reason': 'usage_limit', 'resetsAt': at}));
-      expect(find.textContaining('Lead unavailable · resets '), findsOneWidget);
-      expect(find.textContaining('14:05'), findsWidgets);
+      expect(find.text('Lead unavailable'), findsOneWidget);
       expect(
-        find.text("Your tasks keep their place. Antgrid holds the lead's messages. The lead comes back on its own when the limit resets, or you can wake it now."),
+        find.textContaining(RegExp(r"^Back on its own at .*14:05, or wake it now\. Agents' reports wait for it\.$")),
         findsOneWidget,
       );
-      expect(_buttons(tester), ["See what's running", 'Wake the lead']);
+      expect(_buttons(tester), ['Wake the lead']);
     });
 
     testWidgets('usage limit without a reset time', (tester) async {
