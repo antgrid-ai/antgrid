@@ -1301,6 +1301,32 @@ describe("ClaudeDriver early context usage", () => {
     expect(frames[1].last.totalTokens).toBe(30000);
   });
 
+  it("refreshes the context meter after a turn without touching the per-turn footer frame", async () => {
+    const fake = makeFakeQuery({
+      getContextUsage: async () => ({ totalTokens: 92000, maxTokens: 200000 }),
+    });
+    const { driver, sent } = makeDriver({ fake });
+    await driver.start();
+    await flush();
+    await flush();
+    await driver.prompt("hi");
+    fake.emit({ type: "result", subtype: "success", is_error: false, session_id: "sess-1",
+      total_cost_usd: 0.5,
+      usage: { input_tokens: 16, output_tokens: 803, cache_read_input_tokens: 461_300 },
+      modelUsage: { "claude-opus-4-8": { contextWindow: 200_000 } } });
+    await flush();
+    await flush();
+    const frames = sent.filter((m: any) => m.type === "agent:usage") as any[];
+    const turn = frames.find((f) => f.turnId);
+    expect(turn.last.totalTokens).toBe(819);
+    expect(turn.last.cacheReadTokens).toBe(461_300);
+    const meter = frames[frames.length - 1];
+    expect(meter.turnId).toBeUndefined();
+    expect(meter.last.totalTokens).toBe(92000);
+    expect(meter.contextWindow).toBe(200000);
+    expect(meter.total.costUsd).toBe(0.5);
+  });
+
   it("fail-soft: a rejecting getContextUsage emits nothing and does not crash", async () => {
     const fake = makeFakeQuery({ getContextUsage: async () => { throw new Error("not supported"); } });
     const { driver, sent } = makeDriver({ fake });

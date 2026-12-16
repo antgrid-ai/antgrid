@@ -205,6 +205,8 @@ export class ClaudeDriver extends ChatSession {
   // the newest response may seed the meter; an older pre-compaction response
   // must not overwrite the post-compaction occupancy.
   private contextUsageGeneration = 0;
+  // Re-sent with each context refresh: that frame replaces `total` wholesale in the app.
+  private costUsd: number | undefined;
 
   // In-memory transcript for getTranscriptSnapshot() — the SDK exposes no
   // transcript-read API (probe-verified), so this driver keeps its own
@@ -965,7 +967,7 @@ export class ClaudeDriver extends ChatSession {
       const totalTokens = usage?.totalTokens;
       const maxTokens = usage?.maxTokens;
       if (typeof totalTokens !== "number" || typeof maxTokens !== "number" || maxTokens <= 0) return;
-      this.emitUsage({ total: { ...this.usageTotal }, last: { totalTokens }, contextWindow: maxTokens });
+      this.emitUsage({ total: { ...this.usageTotal, ...(this.costUsd !== undefined ? { costUsd: this.costUsd } : {}) }, last: { totalTokens }, contextWindow: maxTokens });
     } catch {
       // Best effort; see method doc.
     }
@@ -982,6 +984,7 @@ export class ClaudeDriver extends ChatSession {
     if (c?.usage) {
       const last = mapUsage(c.usage);
       addUsage(this.usageTotal, last);
+      if (typeof c?.total_cost_usd === "number") this.costUsd = c.total_cost_usd;
       const modelUsage = this.resolvedModel ? c?.modelUsage?.[this.resolvedModel] : undefined;
       const contextWindow = modelUsage?.contextWindow;
       this.emitUsage({
@@ -1000,6 +1003,12 @@ export class ClaudeDriver extends ChatSession {
     });
     // Do NOT end the prompt stream here: one persistent query serves the whole
     // session, so stdin stays open across turns; end() happens only in dispose().
+
+    // The frame above anchors the per-turn footer and its `last` excludes cached
+    // input, so with prompt caching it reads near zero as context occupancy. The
+    // SDK's breakdown is the authoritative figure; this unanchored frame moves
+    // only the context meter and leaves the footer's per-turn numbers alone.
+    if (c?.usage) void this.emitContextUsage();
   }
 
   protected async interrupt(_turnId: string): Promise<void> {
