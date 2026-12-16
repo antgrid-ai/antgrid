@@ -146,6 +146,7 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
         }
         if (!mounted) return;
       }
+      String? leadSessionId = state?.isOpen == true ? state!.lead!.sessionId : null;
       if (state?.isOpen != true) {
         final opened = await leadRequestOrToast(
           context,
@@ -154,6 +155,7 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
           {'tool': toolId, 'concurrency': concurrency},
         );
         if (opened == null || !mounted) return;
+        leadSessionId = opened.result?['sessionId'] as String?;
       } else if (concurrency != state!.lead!.concurrency) {
         final changed = await leadRequestOrToast(
           context,
@@ -169,9 +171,15 @@ class _LeadFirstRunState extends ConsumerState<LeadFirstRun> {
         LeadActionKind.say,
         {'text': text},
       );
-      if (said == null || !mounted) return;
-      _text.clear();
-      await openLeadChat(context, container, entryId: entryId);
+      if (said == null) return;
+      if (mounted) _text.clear();
+      // The Lead is told; the chat opens even if this form has left the tree.
+      await openLeadChat(
+        mounted ? context : null,
+        container,
+        entryId: entryId,
+        sessionId: leadSessionId,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }

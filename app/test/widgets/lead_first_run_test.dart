@@ -17,6 +17,7 @@ import 'package:antgrid/providers/lead.dart';
 import 'package:antgrid/providers/lead_summary.dart';
 import 'package:antgrid/providers/new_session_picker.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
+import 'package:antgrid/providers/sessions.dart' show activeSessionIdProvider;
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:antgrid/services/lead_service.dart';
 import 'package:antgrid/widgets/lead/lead_first_run.dart';
@@ -55,6 +56,9 @@ class _FakeLead implements LeadService {
   /// Holds a say until completed.
   Completer<void>? sayGate;
 
+  /// The open reply names the new Lead, but no state listing it has arrived.
+  bool staleAfterOpen = false;
+
   final sent = <({String kind, Map<String, Object?> fields})>[];
 
   @override
@@ -67,8 +71,13 @@ class _FakeLead implements LeadService {
   ]) async {
     sent.add((kind: kind, fields: fields));
     if (kind == LeadActionKind.open) {
-      _state = leadStateFixture();
+      if (!staleAfterOpen) _state = leadStateFixture();
       onOpened?.call();
+      return const LeadResultMessage(
+        requestId: 'r',
+        ok: true,
+        result: {'sessionId': 's-new'},
+      );
     }
     if (kind == LeadActionKind.say) await sayGate?.future;
     return const LeadResultMessage(requestId: 'r', ok: true, result: {});
@@ -274,6 +283,28 @@ void main() {
     expect(lead.sent[0].fields, {'tool': 'claude-code', 'concurrency': 3});
     expect(lead.sent[1].fields, {'text': 'ship it'});
     expect(tester.widget<EditableText>(find.byType(EditableText)).controller.text, '');
+  });
+
+  testWidgets('Show me the goals opens the new Lead\'s chat before any state lists it',
+      (tester) async {
+    final lead = _FakeLead(null)..staleAfterOpen = true;
+    final container = await pump(
+      tester,
+      const SingleChildScrollView(child: LeadFirstRun()),
+      lead: lead,
+    );
+    await tester.enterText(find.byType(EditableText), 'ship it');
+    await tester.pump();
+    await tester.tap(find.text(kLeadShowGoals));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pump(const Duration(seconds: 6));
+    expect([for (final s in lead.sent) s.kind], [
+      LeadActionKind.open,
+      LeadActionKind.say,
+    ]);
+    expect(container.read(activeSessionIdProvider), 's-new');
   });
 
   testWidgets('with a lead already open the tab offers its chat, not a new one',

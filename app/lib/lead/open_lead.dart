@@ -46,6 +46,7 @@ Future<bool> openLeadChat(
   ProviderContainer container, {
   required String entryId,
   String? taskId,
+  String? sessionId,
   OpenLeadSession openSession = openTargetAndFocusSession,
 }) async {
   BuildContext? liveContext() {
@@ -58,35 +59,17 @@ Future<bool> openLeadChat(
     if (c != null) showAppToast(c, text, kind: ToastKind.error);
   }
 
-  final service = await warmServiceFor(
-    container,
-    entryId,
-    (s) => s.leadService,
-  );
-  if (service == null) {
-    toast(kLeadCouldNotReach);
-    return false;
-  }
-
-  LeadStateModel? state = service.currentState;
-  if (state == null) {
-    final Future<LeadStateModel?> first = service.stateStream.first;
-    try {
-      state = await first.timeout(_kStateWait, onTimeout: () => null);
-    } catch (_) {
-      state = null;
-    }
-  }
-  final lead = state?.lead;
-  // A closed Lead still has its row; it opens as a past chat.
-  if (state == null || lead == null) return false;
+  // A Lead this app just opened is named by its open reply, which can arrive
+  // before the state that lists it.
+  final leadSessionId = sessionId ?? await _leadSessionId(container, entryId, toast);
+  if (leadSessionId == null) return false;
 
   final OpenSessionOutcome outcome;
   try {
     outcome = await openSession(
       container,
       registrationId: entryId,
-      sessionId: lead.sessionId,
+      sessionId: leadSessionId,
     );
   } catch (_) {
     toast(kLeadCouldNotReach);
@@ -98,7 +81,7 @@ Future<bool> openLeadChat(
   }
   // Unreachable still focuses the project: the surface is empty rather than
   // wrong, and the toast says why.
-  showSessionInWorkspace(container, lead.sessionId);
+  showSessionInWorkspace(container, leadSessionId);
   if (outcome == OpenSessionOutcome.unreachable) {
     toast(kLeadCouldNotReach);
     return false;
@@ -110,12 +93,39 @@ Future<bool> openLeadChat(
         .set(
           PendingLeadTask(
             entryId: entryId,
-            sessionId: lead.sessionId,
+            sessionId: leadSessionId,
             taskId: taskId,
           ),
         );
   }
   return true;
+}
+
+Future<String?> _leadSessionId(
+  ProviderContainer container,
+  String entryId,
+  void Function(String) toast,
+) async {
+  final service = await warmServiceFor(
+    container,
+    entryId,
+    (s) => s.leadService,
+  );
+  if (service == null) {
+    toast(kLeadCouldNotReach);
+    return null;
+  }
+  LeadStateModel? state = service.currentState;
+  if (state == null) {
+    final Future<LeadStateModel?> first = service.stateStream.first;
+    try {
+      state = await first.timeout(_kStateWait, onTimeout: () => null);
+    } catch (_) {
+      state = null;
+    }
+  }
+  // A closed Lead still has its row; it opens as a past chat.
+  return state?.lead?.sessionId;
 }
 
 /// "Open lead": the chat when the project has an open Lead, else the
