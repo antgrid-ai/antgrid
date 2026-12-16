@@ -181,7 +181,7 @@ describe("buildLeadStateWire", () => {
     });
     const w = wire(s);
     expect((w.tasks[0] as any).lastActivityAt).toBe(123);
-    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, workerMode: "auto", since: 77 });
+    expect(w.lead).toEqual({ sessionId: "lead1", tool: "claude-code", status: "paused", concurrency: 2, workerMode: "auto", quietPushes: [], since: 77 });
   });
 });
 

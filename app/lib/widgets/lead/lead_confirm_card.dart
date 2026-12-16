@@ -128,11 +128,21 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
 
   /// Merging tasks cannot start until the owner has picked where they merge.
   bool _needsBase(LeadTaskDetailModel draft) =>
-      !widget.task.reportOnly && draft.base == null;
+      !_inFolder(draft) && !widget.task.reportOnly && draft.base == null;
+
+  /// A task in the project folder has no branch to pick or merge into.
+  bool _inFolder(LeadTaskDetailModel draft) =>
+      widget.task.noBranch || draft.noBranch;
 
   Widget _baseLine(BuildContext context, LeadTaskDetailModel draft) {
     final t = CarbonTheme.of(context);
     final c = t.colors;
+    if (_inFolder(draft)) {
+      return Text(
+        kLeadNoBranchDraft,
+        style: t.typography.body.copyWith(color: c.textSecondary),
+      );
+    }
     final branch = draft.base?.branch;
     if (branch == null) {
       return Text(
@@ -201,6 +211,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
   }
 
   Widget _baseRow(BuildContext context, LeadTaskDetailModel draft) {
+    if (_inFolder(draft)) return _baseLine(context, draft);
     if (_pickingBase) return _basePicker(context, draft);
     return Row(
       children: [
@@ -564,6 +575,11 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           if (after.isNotEmpty)
             Text(
               leadOnlyAfterGoals(leadJoinAnd(after)),
+              style: t.typography.helper.copyWith(color: c.textHelper),
+            ),
+          if (g.needsEvidence)
+            Text(
+              kLeadNeedsFile,
               style: t.typography.helper.copyWith(color: c.textHelper),
             ),
         ],

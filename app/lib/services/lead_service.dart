@@ -81,6 +81,9 @@ abstract final class LeadActionKind {
   static const setKeepGoing = 'set_keep_going';
   static const nextUpNotNow = 'next_up_not_now';
   static const setWorkerMode = 'set_worker_mode';
+  static const cancelWake = 'cancel_wake';
+  static const setQuietPushes = 'set_quiet_pushes';
+  static const getEvidence = 'get_evidence';
 
   static const all = <String>{
     open,
@@ -130,6 +133,9 @@ abstract final class LeadActionKind {
     setKeepGoing,
     nextUpNotNow,
     setWorkerMode,
+    cancelWake,
+    setQuietPushes,
+    getEvidence,
   };
 }
 

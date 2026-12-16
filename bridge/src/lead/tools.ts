@@ -6,7 +6,6 @@ import type { z } from "zod";
 import { listLeadFiles, readLeadFile, searchLead } from "./read-tools";
 import { LEAD_TOOL_SPECS, LeadRefusal, type LeadToolName } from "./contracts";
 import type { LeadCtx } from "./service";
-import { describeApproval } from "./commands/approvals";
 import { readAgentHistory } from "./commands/agent-reads";
 import { askUser, withdrawLeadQuestion } from "./commands/ask-user";
 import { proposeTodos, startItems, updateTodos } from "./commands/todos";
@@ -66,7 +65,6 @@ const HANDLERS: Handlers = {
   answer_agent_question: (ctx, i) => answerAgentQuestionTool(ctx, "lead", i),
   forward_agent_question: (ctx, i) => forwardAgentQuestionTool(ctx, "lead", i),
   mark_goal_done: (ctx, i) => markGoalDone(ctx, "lead", i),
-  describe_approval: (ctx, i) => describeApproval(ctx, "lead", i),
 };
 
 export interface LeadTool {

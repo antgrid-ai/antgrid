@@ -16,13 +16,11 @@ import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import 'lead_decision_list.dart';
+import 'lead_issue_link.dart';
 import 'lead_panel_focus.dart';
 
 /// The widest the desktop column gets.
 const double kLeadTodosColumnWidth = 440;
-
-/// The wire's label for a plan made from chat messages rather than a file.
-const String _chatSourceLabel = 'Chat';
 
 TextStyle _body(CarbonThemeData t, {Color? color}) =>
     t.typography.body.copyWith(color: color ?? t.colors.textPrimary);
@@ -138,9 +136,7 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
         if (_running(task)) task,
     ]..sort((a, b) => a.order.compareTo(b.order));
     final plan = _importPlan(todos);
-    final planFile = plan == null || plan.sourceLabel == _chatSourceLabel
-        ? null
-        : plan.sourceLabel;
+    final planFile = plan == null ? null : leadPlanSourceName(plan);
     final now = ref.watch(nowMinuteProvider).value ?? DateTime.now();
 
     final sub = leadTodosSub(
@@ -190,6 +186,19 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
               live: projectLive,
               ended: state.projectEnded,
               mode: LeadDecisionListMode.project,
+            ),
+          const SizedBox(height: CarbonSpacing.spacing05),
+          _heading(t, leadReportingDecisionsTitle(state.leadLive.length)),
+          if (state.leadLive.isEmpty && state.leadEnded.isEmpty)
+            Text(
+              kLeadReportingDecisionsEmpty,
+              style: _body(t, color: c.textSecondary),
+            )
+          else
+            LeadDecisionList(
+              live: state.leadLive,
+              ended: state.leadEnded,
+              mode: LeadDecisionListMode.lead,
             ),
           if (unused.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing04),
@@ -709,10 +718,18 @@ class _UpNextRow extends ConsumerWidget {
                   color: tag.color,
                   size: CarbonTagSize.small,
                 ),
+              if (item.link != null)
+                const CarbonTag(
+                  label: kLeadFromTracker,
+                  color: CarbonTagColor.gray,
+                  size: CarbonTagSize.small,
+                ),
               if (meta.isNotEmpty)
                 Text(meta, style: _body(t, color: c.textSecondary)),
             ],
           ),
+        if (item.link != null)
+          LeadIssueLink(link: item.link!, showTag: phone),
       ],
     );
 
@@ -994,6 +1011,14 @@ class _LeadTodosReviewState extends ConsumerState<LeadTodosReview> {
             child: Text(
               meta?.whyQuoted == true ? '“$why”' : why,
               style: _body(t, color: c.textSecondary),
+            ),
+          ),
+        if ((meta?.link ?? item.link) case final link?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: CarbonSpacing.spacing03),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: LeadIssueLink(link: link),
             ),
           ),
         if (reason != null && reason.isNotEmpty)

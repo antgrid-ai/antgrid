@@ -43,6 +43,8 @@ export const LeadEvalScriptSchema = z.object({
       actions: z.array(z.union([
         z.object({ write: z.object({ path: z.string(), content: z.string() }) }).strict(),
         z.object({ git: z.array(z.string()) }).strict(),
+        /** Saves a file where the agent was told evidence goes; `${evidenceFile}` in the reply is its full path. */
+        z.object({ saveEvidence: z.object({ name: z.string(), content: z.string() }).strict() }).strict(),
         z.object({
           ask: z.object({
             command: z.string(),
@@ -314,8 +316,10 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     const rule = this.script.worker.onPrompt.find((r) => new RegExp(r.on).test(text));
     let reply = "OK.";
     if (rule) {
-      reply = rule.reply;
-      for (const action of rule.actions) await this.act(action, turnId);
+      // The paths a run mints are unknown to a script, so a reply names them by variable.
+      const vars: Record<string, string> = { checkout: this.checkoutPath };
+      for (const action of rule.actions) Object.assign(vars, await this.act(action, turnId, text));
+      reply = String(substitute(rule.reply, vars));
     }
     const itemId = `${turnId}-reply`;
     this.send(createMessage("agent:item-added", {
@@ -325,7 +329,20 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     this.send(createMessage("agent:turn-end", { sessionId: this.sessionId, turnId, stopReason: "end_turn" }));
   }
 
-  private async act(action: LeadEvalScript["worker"]["onPrompt"][number]["actions"][number], turnId: string): Promise<void> {
+  private async act(
+    action: LeadEvalScript["worker"]["onPrompt"][number]["actions"][number],
+    turnId: string,
+    prompt: string,
+  ): Promise<Record<string, string>> {
+    if ("saveEvidence" in action) {
+      // Read from the prompt the agent received, the way a real agent finds the folder it was given.
+      const dir = /save it in (.+?) (?:or keep it|\(the one place)/.exec(prompt)?.[1];
+      if (!dir) throw new Error("scripted saveEvidence: the prompt names no evidence folder");
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, action.saveEvidence.name);
+      writeFileSync(file, action.saveEvidence.content);
+      return { evidenceFile: file };
+    }
     if ("plan" in action) {
       const itemId = `plan:${turnId}`;
       this.send(createMessage("agent:item-updated", {
@@ -345,6 +362,7 @@ export class ScriptedWorkerDriver extends ScriptedBase {
     } else {
       await this.ask(action.ask);
     }
+    return {};
   }
 
   private async askQuestion(q: { prompt: string; kind: "text" | "single_select" | "multi_select"; options?: string[] }): Promise<void> {

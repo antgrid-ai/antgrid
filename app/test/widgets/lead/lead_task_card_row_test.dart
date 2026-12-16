@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/lead/lead_ui_api.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/providers/now_ticker.dart';
@@ -142,7 +143,7 @@ void main() {
       _row(s, _task(s, 't1'), LeadTaskRowKind.card),
       state: s,
     );
-    expect(find.text('Needs you: Run a database migration?'), findsOneWidget);
+    expect(find.text('Needs you: $kLeadApprovalDefaultQuestion'), findsOneWidget);
   });
 
   testWidgets('queued card names its dependency', (tester) async {

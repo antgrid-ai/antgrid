@@ -65,6 +65,7 @@ class _LeadDecisionChatRowState extends ConsumerState<LeadDecisionChatRow> {
     if (d.scope == LeadDecisionScope.project) {
       return leadDecisionNotedProject(d.text);
     }
+    if (d.scope == LeadDecisionScope.lead) return leadDecisionNotedLead(d.text);
     // A confirmed plan's items are in the to-do list, not the task list, and
     // their decisions are bound to them already.
     final id = d.taskId;
@@ -128,17 +129,18 @@ class _LeadDecisionChatRowState extends ConsumerState<LeadDecisionChatRow> {
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: CarbonSpacing.spacing05,
         children: [
-          _TapTarget(
-            key: _flipKey,
-            child: CarbonLink(
-              label: taskScoped
-                  ? kLeadDecisionMakeProject
-                  : kLeadDecisionPickTask,
-              size: CarbonLinkSize.small,
-              button: true,
-              onPressed: _flip,
+          if (d.scope != LeadDecisionScope.lead)
+            _TapTarget(
+              key: _flipKey,
+              child: CarbonLink(
+                label: taskScoped
+                    ? kLeadDecisionMakeProject
+                    : kLeadDecisionPickTask,
+                size: CarbonLinkSize.small,
+                button: true,
+                onPressed: _flip,
+              ),
             ),
-          ),
           _TapTarget(
             child: CarbonLink(
               label: kLeadDecisionUndo,

@@ -19,8 +19,11 @@ import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
 import 'lead_approval_card.dart';
 import 'lead_decision_list.dart';
+import 'lead_evidence_rows.dart';
 import 'lead_glyph.dart';
+import 'lead_issue_link.dart';
 import 'lead_panel_focus.dart';
+import 'lead_pause_task_dialog.dart';
 import 'lead_selectable.dart';
 import 'lead_task_ledger.dart';
 
@@ -160,6 +163,21 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
     await actions.cancelTask(task.id, confirmed: true);
   }
 
+  /// Pausing asks for an optional reason first; resuming needs nothing.
+  Future<void> _pauseOrResume(LeadTaskModel task) async {
+    final actions = LeadActions.of(context, ref);
+    if (task.state == LeadTaskState.paused) {
+      await actions.resumeTask(task.id);
+      return;
+    }
+    final choice = await showLeadPauseTaskDialog(
+      context,
+      taskTitle: task.title,
+    );
+    if (choice == null || !mounted) return;
+    await actions.pauseTask(task.id, waitingOn: choice.waitingOn);
+  }
+
   Future<void> _addToTask(LeadTaskModel task) async {
     final text = _add.text.trim();
     if (text.isEmpty || _adding) return;
@@ -253,14 +271,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
         _rename.text = task.title;
         setState(() => _renaming = true);
       },
-      onPauseResume: () {
-        final actions = LeadActions.of(context, ref);
-        unawaited(
-          task.state == LeadTaskState.paused
-              ? actions.resumeTask(task.id)
-              : actions.pauseTask(task.id),
-        );
-      },
+      onPauseResume: () => unawaited(_pauseOrResume(task)),
       onMoveUp: () =>
           unawaited(LeadActions.of(context, ref).moveUp(task.id)),
       onHowItsDone: () => unawaited(
@@ -451,6 +462,17 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                       ),
                     ),
                   goalTrailing(g),
+                  if (g.needsEvidence &&
+                      (g.state == LeadGoalState.open ||
+                          g.state == LeadGoalState.active))
+                    Text(
+                      kLeadNeedsFile,
+                      style: t.typography.helper.copyWith(
+                        color: c.textHelper,
+                      ),
+                    ),
+                  if (g.state == LeadGoalState.done)
+                    LeadEvidenceRows(taskId: task.id, goal: g),
                   if (addedAt != null)
                     Text(
                       leadAddedFromWords(
@@ -503,6 +525,17 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             ),
             const SizedBox(height: CarbonSpacing.spacing03),
           ],
+          if (task.noBranch) ...[
+            Text(
+              kLeadNoBranchTag,
+              style: t.typography.helper.copyWith(color: c.textHelper),
+            ),
+            const SizedBox(height: CarbonSpacing.spacing02),
+          ],
+          if (task.link != null) ...[
+            LeadIssueLink(link: task.link!),
+            const SizedBox(height: CarbonSpacing.spacing03),
+          ],
           if (askedLabel != null || task.areas.isNotEmpty) ...[
             if (phone)
               Text(
@@ -528,6 +561,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             const SizedBox(height: CarbonSpacing.spacing04),
           ],
           Text(statusLine, style: _body(t)),
+          if (task.state == LeadTaskState.paused &&
+              task.waitingOn != null &&
+              task.waitingOn!.isNotEmpty)
+            Text(
+              leadWaitingOnLine(task.waitingOn!),
+              style: _body(t, color: c.textSecondary),
+            ),
           if (!done && !finished && task.now != null)
             Text(
               leadNowLine(
@@ -537,11 +577,26 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
               style: _body(t, color: c.textSecondary),
             ),
           if (task.wake != null && task.state == LeadTaskState.working) ...[
-            Text(
-              leadWakeLine(
-                dayAwareTime(leadTime(task.wake!.dueAt), now: now),
-              ),
-              style: _body(t, color: c.textSecondary),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: CarbonSpacing.spacing04,
+              children: [
+                Text(
+                  leadWakeLine(
+                    dayAwareTime(leadTime(task.wake!.dueAt), now: now),
+                  ),
+                  style: _body(t, color: c.textSecondary),
+                ),
+                CarbonLink(
+                  label: kLeadCancelWake,
+                  semanticLabel: kLeadCancelWakeAria,
+                  size: CarbonLinkSize.small,
+                  button: true,
+                  onPressed: () => unawaited(
+                    LeadActions.of(context, ref).cancelWake(task.id),
+                  ),
+                ),
+              ],
             ),
             if (task.wake!.note.isNotEmpty)
               LeadSelectable(
@@ -571,7 +626,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                             child: Text(
                               leadPanelApprovalLine(
                                 _approvalGoal(a, goalById),
-                                a.question ?? kLeadApprovalDefaultQuestion,
+                                kLeadApprovalDefaultQuestion,
                               ),
                               style: _body(t),
                             ),
@@ -672,11 +727,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
             Wrap(
               spacing: CarbonSpacing.spacing05,
               children: [
-                CarbonLink(
-                  label: kLeadOpenTheDiff,
-                  size: CarbonLinkSize.small,
-                  onPressed: () => openLeadTaskDiff(ref, state, task.id),
-                ),
+                // A project-folder task leaves no branch of its own, so
+                // there is no diff to open.
+                if (!task.noBranch)
+                  CarbonLink(
+                    label: kLeadOpenTheDiff,
+                    size: CarbonLinkSize.small,
+                    onPressed: () => openLeadTaskDiff(ref, state, task.id),
+                  ),
               ],
             ),
           ],

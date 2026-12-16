@@ -26,7 +26,20 @@ import 'lead_strings.dart';
 
 // The enums are the models' own; re-exported so widgets import one file.
 export '../models/lead_state.dart'
-    show LeadTaskState, LeadNeedsYouKind, LeadProofKind, LeadGoalState;
+    show
+        LeadTaskState,
+        LeadNeedsYouKind,
+        LeadProofKind,
+        LeadGoalState,
+        LeadQuietPushKind;
+
+/// What the user typed as a task's "waiting on" reason, ready to send: spaces
+/// collapsed, cut to what the bridge keeps, null when nothing is left.
+String? leadWaitingOnText(String? raw) {
+  final t = raw?.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (t == null || t.isEmpty) return null;
+  return t.length <= kLeadWaitingOnMax ? t : t.substring(0, kLeadWaitingOnMax).trimRight();
+}
 
 /// A task that is done or cancelled.
 bool leadTaskFinished(LeadTaskModel t) =>
@@ -318,8 +331,29 @@ class LeadActions {
   Future<LeadOutcome> moveUp(String taskId) =>
       send({'kind': LeadActionKind.moveUp, 'taskId': taskId});
 
-  Future<LeadOutcome> pauseTask(String taskId) =>
-      send({'kind': LeadActionKind.pauseTask, 'taskId': taskId});
+  /// [waitingOn] is what the user is holding the task for. The bridge keeps at
+  /// most [kLeadWaitingOnMax] characters, so a longer line is cut here rather
+  /// than refused, and a blank one is left out.
+  Future<LeadOutcome> pauseTask(String taskId, {String? waitingOn}) {
+    final reason = leadWaitingOnText(waitingOn);
+    return send({
+      'kind': LeadActionKind.pauseTask,
+      'taskId': taskId,
+      'waitingOn': ?reason,
+    });
+  }
+
+  Future<LeadOutcome> cancelWake(String taskId) =>
+      send({'kind': LeadActionKind.cancelWake, 'taskId': taskId});
+
+  /// The whole set of muted notices; an empty set unmutes both.
+  Future<LeadOutcome> setQuietPushes(Set<LeadQuietPushKind> kinds) => send({
+    'kind': LeadActionKind.setQuietPushes,
+    'kinds': [
+      for (final k in LeadQuietPushKind.values)
+        if (kinds.contains(k)) k.wire,
+    ],
+  });
 
   Future<LeadOutcome> resumeTask(String taskId) =>
       send({'kind': LeadActionKind.resumeTask, 'taskId': taskId});
@@ -624,6 +658,13 @@ final leadPlanProvider = FutureProvider.autoDispose
       if (plan == null) keep.close();
       return plan;
     });
+
+/// Set by a row of the waiting-on-you list (a [LeadOpenCard.key]); the Lead
+/// chat scrolls that card into view and focuses it, then clears it.
+final leadRevealCardProvider =
+    NotifierProvider<ValueController<String?>, String?>(
+      () => ValueController(null),
+    );
 
 /// Set by "Answer it"; the Lead chat scrolls the pinned card into view, then
 /// clears it.

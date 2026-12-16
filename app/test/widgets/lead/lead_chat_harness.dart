@@ -85,7 +85,7 @@ Future<LeadChatRig> pumpLeadChat(
   LeadOutcome Function(Map<String, Object?> action)? reply,
 }) async {
   final prefs = await openAppSettingsPrefs();
-  tester.view.physicalSize = phone ? const Size(390, 844) : const Size(1280, 800);
+  tester.view.physicalSize = phone ? const Size(390, 1000) : const Size(1280, 1000);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
 

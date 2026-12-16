@@ -11,7 +11,7 @@ import 'lead_decision_row.dart' show showLeadDecisionTaskMenu;
 
 /// What a list of decisions can do. [readOnly] shows them on a draft card,
 /// where nothing is approved or changed by the list.
-enum LeadDecisionListMode { task, project, unused, readOnly }
+enum LeadDecisionListMode { task, project, unused, readOnly, lead }
 
 /// Decisions as a block of items: the words, the quote they rest on and why,
 /// with a menu per live item and a fold for the ones that ended.
@@ -127,16 +127,19 @@ class _ItemState extends ConsumerState<_Item> {
       _ => kLeadDecisionMoveToTask,
     };
     showCarbonMenuAt(context, at, [
-      CarbonMenuItem(
-        label: flipLabel,
-        onPressed: () {
-          if (taskScoped) {
-            unawaited(actions.setDecisionScope(d.id, 'project'));
-          } else if (mounted) {
-            showLeadDecisionTaskMenu(context, at, actions, state, d.id);
-          }
-        },
-      ),
+      // A decision about how the lead reports belongs to no task and is never
+      // sent to an agent, so it has nowhere to move to.
+      if (widget.mode != LeadDecisionListMode.lead)
+        CarbonMenuItem(
+          label: flipLabel,
+          onPressed: () {
+            if (taskScoped) {
+              unawaited(actions.setDecisionScope(d.id, 'project'));
+            } else if (mounted) {
+              showLeadDecisionTaskMenu(context, at, actions, state, d.id);
+            }
+          },
+        ),
       CarbonMenuItem(
         label: kLeadDecisionUndo,
         onPressed: () => unawaited(actions.undoDecision(d.id)),

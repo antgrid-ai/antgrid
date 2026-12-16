@@ -13,6 +13,7 @@ import {
   MAX_TASK_DEPS,
   NOW_TEXT_MAX,
   TITLE_MAX,
+  WAITING_ON_MAX,
   authorizes,
   citesTask,
   shortTitle,
@@ -28,6 +29,7 @@ import {
   type LeadTask,
   type LeadTaskBase,
   type LeadWorker,
+  type LeadQuietPushKind,
   type LeadWorkerMode,
   type ProofSpec,
   type UserMessage,
@@ -44,7 +46,8 @@ import {
   sweepEvidence,
 } from "../evidence";
 import { firstUnfinishedDep, isOpenItem, itemReady, keepGoingCandidates, keepGoingWaits, openTodoItems, positionOf } from "../todo-order";
-import { liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
+import { leadReportingDecisions, liveDecisionsFor, projectDecisions, unusedDecisions, workersToSync } from "../decisions";
+import { openUserWaits } from "../lead-advert";
 import { leadBranchStem, taskSlug } from "../branch-names";
 import { ring } from "../store";
 import { workerModeFor } from "../worker-mode";
@@ -919,6 +922,18 @@ export async function addGoalTool(
   };
 }
 
+/** Which pushes the user turned off for this project. Only kinds that are not a request for their answer can be listed: the schema has no value for the rest. */
+export async function setQuietPushes(ctx: LeadCtx, actor: Actor, input: { kinds: LeadQuietPushKind[] }): Promise<Result> {
+  requireUser(actor, "change which notifications are sent");
+  const kinds = [...new Set(input.kinds)];
+  await ctx.mutate((d) => {
+    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+    if (kinds.length > 0) d.lead.quietPushes = kinds;
+    else delete d.lead.quietPushes;
+  });
+  return {};
+}
+
 /** Records the user's choice of how much workers may do without asking and moves the running agents to it at once. It wakes nobody. */
 export async function setWorkerMode(ctx: LeadCtx, actor: Actor, input: { mode: LeadWorkerMode }): Promise<Result> {
   requireUser(actor, "change what agents may do");
@@ -1006,13 +1021,14 @@ export async function changeTask(
   actor: Actor,
   input:
     | { taskId: string; op: "move"; beforeTaskId: string | null }
-    | { taskId: string; op: "pause" | "resume" | "cancel" }
+    | { taskId: string; op: "pause"; waitingOn?: string }
+    | { taskId: string; op: "resume" | "cancel" }
     | { taskId: string; op: "rename"; title: string; short?: string }
     | { taskId: string; op: "drop_goal"; goalId: string },
 ): Promise<Result> {
   switch (input.op) {
     case "move": return moveTask(ctx, actor, input.taskId, input.beforeTaskId);
-    case "pause": return pauseTask(ctx, actor, input.taskId);
+    case "pause": return pauseTask(ctx, actor, input.taskId, input.waitingOn);
     case "resume": return resumeTask(ctx, actor, input.taskId);
     case "cancel": return cancelTask(ctx, actor, { taskId: input.taskId, confirmed: false });
     case "rename": return renameTask(ctx, actor, input.taskId, input.title, input.short);
@@ -1052,17 +1068,22 @@ export async function moveTask(ctx: LeadCtx, actor: Actor, taskId: string, befor
   return {};
 }
 
-export async function pauseTask(ctx: LeadCtx, actor: Actor, taskId: string): Promise<Result> {
+export async function pauseTask(ctx: LeadCtx, actor: Actor, taskId: string, waitingOn?: string): Promise<Result> {
   const r = await ctx.mutate((d) => {
     const task = findTask(d, taskId);
     notBusy(task);
     if (task.state !== "working") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a working task can be paused.");
     task.state = "paused";
+    const reason = waitingOn?.replace(/\s+/g, " ").trim();
+    if (reason) task.waitingOn = reason.slice(0, WAITING_ON_MAX);
+    else delete task.waitingOn;
     ctx.idleTold.delete(task.id);
-    hist(task, ctx.now(), "task_paused", "Task paused.");
-    return { id: task.id, title: task.title };
+    hist(task, ctx.now(), "task_paused", task.waitingOn ? `Task paused, waiting on: ${task.waitingOn}`.slice(0, 200) : "Task paused.");
+    return { id: task.id, title: task.title, waitingOn: task.waitingOn };
   });
-  if (actor === "user") ctx.event("user_changed_task", { t: r.title, verb: "paused" }, [r.id]);
+  if (actor === "user") {
+    ctx.event("user_changed_task", { t: r.title, verb: "paused", ...(r.waitingOn ? { waitingOn: r.waitingOn } : {}) }, [r.id]);
+  }
   await assignSlots(ctx);
   return {};
 }
@@ -1073,6 +1094,7 @@ export async function resumeTask(ctx: LeadCtx, actor: Actor, taskId: string): Pr
     notBusy(task);
     if (task.state !== "paused") throw new LeadRefusal("TASK_NOT_ACTIVE", "Only a paused task can be resumed.");
     task.state = "working";
+    delete task.waitingOn;
     ctx.idleTold.delete(task.id);
     hist(task, ctx.now(), "task_resumed", "Task resumed.");
     return { id: task.id, title: task.title };
@@ -1456,6 +1478,7 @@ async function workerFacts(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, 
 
 export async function getState(ctx: LeadCtx): Promise<Result> {
   const state = ctx.read();
+  const waits = openUserWaits(state);
   const tasks = [];
   for (const task of state.tasks.filter((t) => t.closedAt === undefined && !isOpenItem(t)).sort((a, b) => a.order - b.order)) {
     const facts = await Promise.all(
@@ -1486,6 +1509,8 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       decisions: liveDecisionsFor(state, task.id).map(decisionView),
       leadQuestions: leadCards(state, task.id),
       ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
+      ...(task.waitingOn !== undefined ? { waitingOn: task.waitingOn } : {}),
+      waitingOnUser: waits.filter((w) => w.taskId === task.id).map((w) => w.label),
       afterTaskIds: task.afterTaskIds,
       workers: facts.map((f) => f.worker),
       openApprovals: state.approvals
@@ -1527,12 +1552,14 @@ export async function getState(ctx: LeadCtx): Promise<Result> {
       ? {
           concurrency: lead.concurrency,
           workerMode: lead.workerMode,
+          quietPushes: lead.quietPushes ?? [],
           status: lead.status,
           ...(lead.unavailable ? { unavailable: { reason: lead.unavailable.reason, resetsAt: lead.unavailable.resetsAt ?? null } } : {}),
         }
       : null,
     tasks,
     projectDecisions: projectDecisions(state).map(decisionView),
+    reportingDecisions: leadReportingDecisions(state).map(decisionView),
     unusedDecisions: unusedDecisions(state).map(decisionView),
     chatQuestions: leadCards(state, null),
     untriagedMessages: state.userMessages

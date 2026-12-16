@@ -12,6 +12,7 @@ import '../../providers/now_ticker.dart';
 import '../../util/external_url.dart';
 import '../../util/relative_time.dart';
 import 'lead_glyph.dart';
+import 'lead_issue_link.dart';
 
 /// "Lead · HH:mm": the byline of a row the lead writes into its own chat.
 String leadByline(int? at) =>
@@ -103,7 +104,7 @@ String _needsYouLine(LeadTaskModel task, LeadStateModel state) {
     if (approval == null || a.createdAt < approval.createdAt) approval = a;
   }
   if (approval != null) {
-    return leadNeedsYouCard(approval.question ?? kLeadApprovalDefaultQuestion);
+    return leadNeedsYouCard(kLeadApprovalDefaultQuestion);
   }
   LeadNeedsYouModel? item;
   for (final n in state.needsYou) {
@@ -276,13 +277,40 @@ class _CardTile extends ConsumerWidget {
               overflow: TextOverflow.ellipsis,
               style: _body(t, color: c.textSecondary),
             ),
-            if (wake != null) ...[
+            if (task.state == LeadTaskState.paused &&
+                task.waitingOn != null &&
+                task.waitingOn!.isNotEmpty) ...[
               const SizedBox(height: CarbonSpacing.spacing02),
               Text(
-                wake,
-                maxLines: 1,
+                leadWaitingOnLine(task.waitingOn!),
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: _body(t, color: c.textSecondary),
+              ),
+            ],
+            if (wake != null) ...[
+              const SizedBox(height: CarbonSpacing.spacing02),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      wake,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: _body(t, color: c.textSecondary),
+                    ),
+                  ),
+                  const SizedBox(width: CarbonSpacing.spacing03),
+                  CarbonLink(
+                    label: kLeadCancelWake,
+                    semanticLabel: kLeadCancelWakeAria,
+                    size: CarbonLinkSize.small,
+                    button: true,
+                    onPressed: () => unawaited(
+                      LeadActions.of(context, ref).cancelWake(task.id),
+                    ),
+                  ),
+                ],
               ),
             ],
             if (note != null) ...[
@@ -493,6 +521,17 @@ class _LeadDoneCardState extends ConsumerState<LeadDoneCard> {
                     leadDoneOnBranch(branch),
                     style: _body(t, color: c.textSecondary),
                   ),
+                ],
+                if (task.noBranch) ...[
+                  const SizedBox(height: CarbonSpacing.spacing03),
+                  Text(
+                    kLeadNoBranchTag,
+                    style: t.typography.helper.copyWith(color: c.textHelper),
+                  ),
+                ],
+                if (task.link != null) ...[
+                  const SizedBox(height: CarbonSpacing.spacing03),
+                  LeadIssueLink(link: task.link!, open: widget.openUrl),
                 ],
                 if (prOpenable) ...[
                   const SizedBox(height: CarbonSpacing.spacing02),

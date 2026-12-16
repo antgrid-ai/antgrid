@@ -1,4 +1,5 @@
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/widgets/lead/lead_decision_row.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -85,6 +86,23 @@ void main() {
     final s = _state([leadDecisionJson('d1', scope: 'project', taskId: null)]);
     await _pump(tester, s, 'd1');
     expect(find.text('Noted for every task: Use the existing token set'), findsOneWidget);
+  });
+
+  testWidgets('a decision about how the lead reports offers only Undo', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    final s = _state([leadDecisionJson('d1', scope: 'lead', taskId: null)]);
+    await _pump(tester, s, 'd1', sent: sent);
+    expect(
+      find.text(leadDecisionNotedLead('Use the existing token set')),
+      findsOneWidget,
+    );
+    expect(_link('For every task'), findsNothing);
+    expect(_link('Only for a task…'), findsNothing);
+    await tester.tap(_link('Undo'));
+    await tester.pump();
+    expect(sent.single, {'kind': 'undo_decision', 'decisionId': 'd1'});
   });
 
   testWidgets('a decision no task has taken yet reads plain Noted', (tester) async {

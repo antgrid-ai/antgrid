@@ -172,7 +172,7 @@ void main() {
     expect(find.byType(LeadNeedsYouCard), findsNWidgets(2));
     double y(Finder f) => tester.getTopLeft(f).dy;
     final exited = y(find.text('Rate limit on relay hello stopped unexpectedly'));
-    final approval = y(find.text('Run a database migration?'));
+    final approval = y(find.text(kLeadApprovalDefaultQuestion));
     final cleanup = y(find.text("Couldn't clean up Rate limit on relay hello"));
     expect(exited, lessThan(approval));
     expect(approval, lessThan(cleanup));
@@ -187,7 +187,6 @@ void main() {
           taskId: null,
           goalId: null,
           kind: 'lead_prompt',
-          question: 'Let the lead read outside the project?',
         ),
       ],
     );
@@ -201,7 +200,7 @@ void main() {
         approvalKeys: {},
       ),
     );
-    expect(find.text('Let the lead read outside the project?'), findsOneWidget);
+    expect(find.text(kLeadApprovalLeadQuestion), findsOneWidget);
     expect(find.text(kLeadNeedsYouLead), findsOneWidget);
   });
 

@@ -154,7 +154,7 @@ export class LeadPushPlanner {
         w,
         "needs_you",
         a.taskId,
-        a.question?.trim() || (a.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command."),
+        a.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command.",
       );
     }
 
@@ -243,6 +243,11 @@ export class LeadPushPlanner {
     // in between must let this one through, and a suppressed event is gone for good.
     if (this.deps.api.wire().quiet) {
       log.info("lead push %s suppressed: a local client is viewing", event);
+      return;
+    }
+    // Only done and worker-exit are mutable (a worker-exit card still waits in the app); every other kind that asks for an answer has no setting.
+    if ((event === "done" || event === "worker_exited") && this.deps.api.wire().lead?.quietPushes?.includes(event)) {
+      log.info("lead push %s muted by the user", event);
       return;
     }
     const composed: ComposedPush = {

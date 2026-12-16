@@ -58,12 +58,15 @@ Map<String, Object?> _items() => leadTodosJson(
     ),
   ],
   plans: [
-    leadPlanHeaderJson(
-      'p1',
-      status: 'confirmed',
-      sourceLabel: 'TODO.md',
-      itemTitles: const ['a', 'b'],
-    ),
+    {
+      ...leadPlanHeaderJson(
+        'p1',
+        status: 'confirmed',
+        sourceLabel: 'TODO.md',
+        itemTitles: const ['a', 'b'],
+      ),
+      'sourceKind': 'file',
+    },
   ],
   dropped: [
     {'id': 'x1', 'title': 'Old sidebar tweaks', 'at': leadAt(10, 7), 'by': 'user'},

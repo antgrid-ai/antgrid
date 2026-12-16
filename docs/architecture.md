@@ -137,10 +137,7 @@ Each project can have one Lead: an agent session (Claude Code or Codex) that pla
 starts worker sessions and reports to the user, but never edits files. The bridge's Lead
 service (`bridge/src/lead/`) owns the task store (`lead.json` beside `sessions.json`) and every
 decision with consequences: workers run in managed worktrees on `lead/<task>/<worker>` branches;
-a goal counts as done only with evidence the bridge produced itself (an allowed command rerun in
-the worker's copy at the branch tip) or with a citation from the worker's own report; when the
-Lead asks to integrate, the bridge fast-forwards the base (`development` when it exists) and
-reruns the task's commands in a detached copy of the merged commit. The app sees all of it
+a goal counts as done only with a citation from the worker's own report (a task that needs a file as proof also names it, and the bridge copies it into the task's storage); the bridge never runs a proof, merges or pushes, workers do. A task can run without a branch in the user's own folder, read-only by instruction. The tracker is touched only on the user's words. Quiet pushes can mute only done and worker-exit pushes. The app sees all of it
 through project-scoped `lead:state` replays and `lead:request` actions; the Lead reaches the
 service only through its own tool server, bound to its terminal and a per-run secret. Lead
 pushes are a separate push kind, one per event that needs the user. Containment relies on the

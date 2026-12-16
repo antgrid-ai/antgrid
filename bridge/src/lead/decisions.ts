@@ -18,6 +18,11 @@ export function projectDecisions(state: Decisions): LeadDecision[] {
   return newestFirst(state.decisions.filter((d) => live(d) && d.scope === "project"));
 }
 
+/** Live decisions about how the Lead reports to the user. They are never sent to an agent. */
+export function leadReportingDecisions(state: Decisions): LeadDecision[] {
+  return newestFirst(state.decisions.filter((d) => live(d) && d.scope === "lead"));
+}
+
 /** Live task-scope decisions that no task holds yet. */
 export function unusedDecisions(state: Decisions): LeadDecision[] {
   return newestFirst(state.decisions.filter((d) => live(d) && d.scope === "task" && d.taskId === null));

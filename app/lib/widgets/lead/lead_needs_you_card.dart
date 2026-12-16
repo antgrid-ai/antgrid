@@ -767,12 +767,17 @@ class LeadPinnedStack extends ConsumerWidget {
       entries.add((
         at: a.createdAt,
         approval: true,
-        build: (first) => KeyedSubtree(
-          key: approvalKeys.putIfAbsent(a.id, GlobalKey.new),
-          child: LeadApprovalCard(
-            approval: a,
-            task: owner,
-            showFirstApprovalLine: first,
+        // The focus node sits above the keyed subtree so a reveal can move
+        // focus to the card from the key's context.
+        build: (first) => Focus(
+          skipTraversal: true,
+          child: KeyedSubtree(
+            key: approvalKeys.putIfAbsent(a.id, GlobalKey.new),
+            child: LeadApprovalCard(
+              approval: a,
+              task: owner,
+              showFirstApprovalLine: first,
+            ),
           ),
         ),
       ));
@@ -787,13 +792,19 @@ class LeadPinnedStack extends ConsumerWidget {
       entries.add((
         at: n.since,
         approval: false,
-        build: (_) => LeadNeedsYouCard(
-          key: ValueKey(n.id),
-          item: n,
-          state: state,
-          onOpenTask: onOpenTask,
-          onSeeWhatsRunning: onSeeWhatsRunning,
-          onCloseLead: onCloseLead,
+        build: (_) => Focus(
+          skipTraversal: true,
+          child: KeyedSubtree(
+            key: approvalKeys.putIfAbsent('needs_you:${n.id}', GlobalKey.new),
+            child: LeadNeedsYouCard(
+              key: ValueKey(n.id),
+              item: n,
+              state: state,
+              onOpenTask: onOpenTask,
+              onSeeWhatsRunning: onSeeWhatsRunning,
+              onCloseLead: onCloseLead,
+            ),
+          ),
         ),
       ));
     }

@@ -190,7 +190,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(rig.container.read(leadRevealApprovalProvider), isNull);
-    expect(find.text('Run a database migration?'), findsWidgets);
+    expect(find.text(kLeadApprovalDefaultQuestion), findsWidgets);
     await unmountLeadChat(tester);
   });
 

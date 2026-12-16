@@ -37,30 +37,6 @@ import { answerWorkerQuestion, takeQuestion } from "./questions";
 import { clearWorkerFailed, handToFresh, restartLead, restartWorker, retryCleanup, sendThroughGate } from "./workers";
 
 // ---------------------------------------------------------------------------
-// Lead tools
-// ---------------------------------------------------------------------------
-
-export async function describeApproval(
-  ctx: LeadCtx,
-  actor: Actor,
-  input: { approvalId: string; question: string; touches?: string; blocksText?: string },
-): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead describes approvals.");
-  return ctx.mutate((d) => {
-    const a = d.approvals.find((x) => x.id === input.approvalId);
-    if (!a) throw new LeadRefusal("UNKNOWN_APPROVAL", `There is no approval ${input.approvalId}.`);
-    // The user often answers before the Lead's turn runs; that is not an error worth a reply.
-    if (a.state !== "open") return { described: false, reason: "already_answered" };
-    // The Lead's own request is shown as the vendor raised it; the Lead has no say in its wording.
-    if (a.kind === "lead_prompt") throw new LeadRefusal("INVALID_ARGUMENT", "That approval is your own request; the user sees it as it was raised.");
-    a.question = input.question;
-    if (input.touches !== undefined) a.touches = input.touches;
-    if (input.blocksText !== undefined) a.blocksText = input.blocksText;
-    return {};
-  });
-}
-
-// ---------------------------------------------------------------------------
 // Answering an approval
 // ---------------------------------------------------------------------------
 

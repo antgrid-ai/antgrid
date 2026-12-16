@@ -432,22 +432,6 @@ describe("lead turn economy: what wakes the Lead", () => {
     await settle();
     expect(leadText()).toBe(base);
   });
-  test("describe_approval on a closed approval does nothing, and an unknown id is refused", async () => {
-    rig = makeRig();
-    const id = await openLeadRow(rig);
-    const { workerId } = await withWorker(id);
-    prompt(workerId, "p1", "Run the migration");
-    await settle();
-    const approvalId = open()[0]!.id;
-    await rig.svc.request({ kind: "answer_approval", approvalId, decision: "deny" } as never, LOCAL);
-    const late = await rig.call(id, "describe_approval", { approvalId, question: "Runs the migration." });
-    expect(late.ok).toBe(true);
-    if (late.ok) expect(late.result).toEqual({ described: false, reason: "already_answered" });
-    expect(rig.svc.state().approvals.find((a) => a.id === approvalId)!.question).not.toBe("Runs the migration.");
-
-    expect(code(await rig.call(id, "describe_approval", { approvalId: "nope", question: "x" }))).toBe("UNKNOWN_APPROVAL");
-  });
-
   test("a soft-warned send reports the saved copy in its own result and queues no event", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);

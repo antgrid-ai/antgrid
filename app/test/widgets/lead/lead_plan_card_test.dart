@@ -268,6 +268,7 @@ void main() {
           answered: 1,
         ),
         'confirmedAt': leadAt(9, 12),
+        'sourceKind': 'file',
       },
     );
 

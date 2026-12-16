@@ -91,10 +91,9 @@ class LeadApprovalCard extends ConsumerWidget {
     final onMerge = goal?.isMerge ?? false;
     final goalTitle = goal == null ? null : (onMerge ? kLeadMerge : goal.title);
     final since = leadSince(clockTime(leadTime(approval.createdAt)));
-    final question = approval.question ??
-        (task == null
-            ? kLeadApprovalLeadQuestion
-            : kLeadApprovalDefaultQuestion);
+    final question = task == null
+        ? kLeadApprovalLeadQuestion
+        : kLeadApprovalDefaultQuestion;
 
     final owner = task;
     final header = inPanel
@@ -105,17 +104,16 @@ class LeadApprovalCard extends ConsumerWidget {
         ? '$kLeadStateNeedsYou · ${owner.title}'
         : leadApprovalHeader(owner.title, goalTitle);
 
-    final String? blocks = approval.blocksText != null
-        ? leadBlocksText(approval.blocksText!)
-        : owner == null
+    final String? blocks = owner == null
         ? null
         : onMerge
         ? kLeadBlocksMerge
         : leadBlocksTask(owner.title);
-    final touches = approval.touches;
-    final where = touches == null || touches.isEmpty
-        ? (owner == null ? kLeadApprovalWhereLead : kLeadApprovalWhere)
-        : leadApprovalWhereTouches(touches);
+    final where = owner == null
+        ? kLeadApprovalWhereLead
+        : owner.noBranch
+        ? kLeadNoBranchApproval
+        : kLeadApprovalWhere;
 
     final secondary = ty.body.copyWith(color: c.textSecondary);
 

@@ -93,7 +93,7 @@ import {
   withdrawStoppedWorkerQuestions,
 } from "./commands/questions";
 import { fileUnreadAsDiscussion, makeTaskFrom, notThis } from "./commands/triage";
-import { fireDueWakes, clearWakesOffWorking, nextWakeAt } from "./commands/wake";
+import { cancelWake, fireDueWakes, clearWakesOffWorking, nextWakeAt } from "./commands/wake";
 import {
   addGoalAction,
   addToTask,
@@ -117,6 +117,7 @@ import {
   resetStore,
   resumeTask,
   say,
+  setQuietPushes,
   setWorkerMode,
   startTask,
   undoSafeguard,
@@ -477,6 +478,8 @@ export class LeadService implements LeadServiceHost {
       return this.store.mutate((d) => {
         const r = fn(d);
         clearWakesOffWorking(d, this.nowMs);
+        // A held-task reason means nothing once the task is no longer paused.
+        for (const t of d.tasks) if (t.state !== "paused") delete t.waitingOn;
         return r;
       }, opts.durable ? { durable: true } : {});
     });
@@ -677,6 +680,8 @@ export class LeadService implements LeadServiceHost {
       case "restart_lead": return restartLead(c, u);
       case "set_concurrency": return setConcurrency(c, u, a);
       case "set_worker_mode": return setWorkerMode(c, u, a);
+      case "set_quiet_pushes": return setQuietPushes(c, u, a);
+      case "cancel_wake": return cancelWake(c, u, a);
       case "say": return say(c, u, a);
       case "rebind_message": return rebindMessage(c, u, a);
       case "start_task": return startTask(c, u, a);
@@ -686,7 +691,7 @@ export class LeadService implements LeadServiceHost {
       case "add_to_task": return addToTask(c, u, a);
       case "rename_task": return renameTask(c, u, a.taskId, a.title);
       case "move_up": return this.moveUp(a.taskId);
-      case "pause_task": return pauseTask(c, u, a.taskId);
+      case "pause_task": return pauseTask(c, u, a.taskId, a.waitingOn);
       case "resume_task": return resumeTask(c, u, a.taskId);
       case "cancel_task": return cancelTask(c, u, a);
       case "close_task": return this.thenSweepEvidence(await closeTask(c, u, a));

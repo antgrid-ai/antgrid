@@ -184,7 +184,7 @@ describe("lead: triage", () => {
     expect(asks[0].result.ok).toBe(true);
     expect(asks[1].result.ok).toBe(false);
     expect(asks[1].result.error.code).toBe("ALREADY_ASKED");
-    expect(asks[1].result.error.message).toContain("You already asked");
+    expect(asks[1].result.error.message).toContain("Your question about this message is still open");
 
     const deadline = Date.now() + 20_000;
     while (r.env.relay.pushDeliveries().length < 1 && Date.now() < deadline) await Bun.sleep(100);

@@ -21,7 +21,7 @@ const task = (id: string, over: Row = {}): Row => ({
 
 function store(over: Row = {}): LeadStoreState {
   return {
-    tasks: [], decisions: [], userMessages: [], needsYou: [], workers: [], todos: { keepGoing: false }, ...over,
+    tasks: [], decisions: [], userMessages: [], needsYou: [], approvals: [], workers: [], todos: { keepGoing: false }, ...over,
   } as unknown as LeadStoreState;
 }
 

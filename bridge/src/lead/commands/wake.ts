@@ -4,7 +4,7 @@
 
 import { LeadRefusal, type LeadStoreState } from "../contracts";
 import type { LeadCtx } from "../service";
-import { findTask, hist, isFinished, type Actor, type Result } from "./tasks";
+import { findTask, hist, isFinished, requireUser, type Actor, type Result } from "./tasks";
 
 type WakeInput =
   | { op: "set"; taskId: string; afterMinutes: number; note: string }
@@ -45,6 +45,23 @@ export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<
   });
   ctx.idleTold.delete(i.taskId);
   return out;
+}
+
+/** The user's way to stop a pending wake; the Lead's own is `wake_me` with op clear. */
+export async function cancelWake(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
+  requireUser(actor, "cancel the lead's wake");
+  const gone = await ctx.mutate((d) => {
+    const task = findTask(d, i.taskId);
+    if (task.wake === undefined) return null;
+    const note = task.wake.note;
+    delete task.wake;
+    hist(task, ctx.now(), "wake_cleared", "The user cancelled the lead's wake.");
+    return { title: task.title, note };
+  });
+  ctx.idleTold.delete(i.taskId);
+  // The Lead learns the wake was removed on purpose, so a missing wake is not read as lost.
+  if (gone) ctx.event("wake_cancelled", { t: gone.title, note: gone.note }, [i.taskId]);
+  return { cleared: gone !== null };
 }
 
 /** Pure, so the service can run it inside every write: any path that moves a

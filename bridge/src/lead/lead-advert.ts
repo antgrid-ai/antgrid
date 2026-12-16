@@ -1,3 +1,4 @@
+import { sanitizeProvenanceLabel } from "../session-bus/delivery";
 import {
   TITLE_MAX,
   type LeadAdvertSummary,
@@ -44,8 +45,7 @@ export function needsYouQuestion(
   switch (item.kind) {
     case "approval": {
       const a = item.approvalId ? state.approvals.find((x) => x.id === item.approvalId) : undefined;
-      const q = a?.question?.trim();
-      text = q ? q : a?.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command.";
+      text = a?.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command.";
       break;
     }
     case "worker_exited": {
@@ -94,26 +94,44 @@ export function needsYouQuestion(
   return text.slice(0, QUESTION_MAX);
 }
 
-/** The sidebar's view of the Lead, built only from a running core's state: a
- *  project that is not warm sends none, so there is no cold-read path. */
-export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | undefined {
-  const lead = state.lead;
-  const byId = new Map(state.tasks.map((t) => [t.id, t]));
-  // Stored state is enough: the wire derivation only refines "working", and
-  // none of the counts below tell those refinements apart.
-  const counted = state.tasks.filter((t) => t.closedAt === undefined && t.state !== "draft");
-  const alive = (taskId: string | null) => taskId === null || byId.get(taskId)?.closedAt === undefined;
+export interface OpenUserWait {
+  taskId: string | null;
+  title: string;
+  question: string;
+  /** What the card holds up, in words the bridge wrote. An agent's own words never reach the Lead outside a fence, so the question text is not used here. */
+  label: string;
+  since: number;
+}
 
-  const items: { taskId: string | null; title: string; question: string; since: number }[] = [];
+const WAIT_LABEL: Record<LeadNeedsYouKind, string> = {
+  approval: "an approval for a command",
+  worker_exited: "an agent that stopped unexpectedly",
+  no_proof: "a goal marked done without proof",
+  lead_stopped: "the lead being stopped",
+  cleanup_held: "a cleanup that was held",
+  cancel_confirm: "a cancel waiting to be confirmed",
+  worker_question: "a question from an agent",
+  lead_question: "your question to the user",
+  lead_unavailable: "the lead being unavailable",
+  worker_failed: "an agent that keeps failing",
+};
+
+/** Every card the user has not answered, newest first: the Lead's questions,
+ *  agents' questions and approvals, and the rows that need the user's decision.
+ *  A held question is the Lead's to read first; it counts only once it is the user's. */
+export function openUserWaits(state: LeadStoreState): OpenUserWait[] {
+  const byId = new Map(state.tasks.map((t) => [t.id, t]));
+  const alive = (taskId: string | null) => taskId === null || byId.get(taskId)?.closedAt === undefined;
+  const items: OpenUserWait[] = [];
   const mirrored = new Set<string>();
   for (const n of state.needsYou) {
-    // A held question is the Lead's to read first; it counts only once it is the user's.
     if (n.resolvedAt !== undefined || n.waitsOn === "lead" || !alive(n.taskId)) continue;
     if (n.approvalId) mirrored.add(n.approvalId);
     items.push({
       taskId: n.taskId,
       title: n.taskId ? (byId.get(n.taskId)?.title ?? "") : "",
       question: needsYouQuestion(n, state),
+      label: WAIT_LABEL[n.kind],
       since: n.since,
     });
   }
@@ -123,11 +141,48 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
       taskId: a.taskId,
       title: a.taskId ? (byId.get(a.taskId)?.title ?? "") : "",
       question: needsYouQuestion({ kind: "approval", taskId: a.taskId, approvalId: a.id }, state),
+      label: WAIT_LABEL.approval,
       since: a.createdAt,
     });
   }
+  return items.sort((a, b) => b.since - a.since);
+}
+
+const WAITING_TASKS_SHOWN = 5;
+
+/** A fact for the Lead's event lines: which tasks wait on an answer from the
+ *  user and what each question is. Empty when nothing waits. */
+export function waitingOnUserText(state: LeadStoreState): string {
+  const byTask = new Map<string, string[]>();
+  for (const w of openUserWaits(state)) {
+    const key = w.taskId ?? "";
+    const list = byTask.get(key) ?? [];
+    list.push(w.label);
+    byTask.set(key, list);
+  }
+  const parts = [...byTask.entries()].map(([id, qs]) => {
+    const title = id === "" ? "the chat" : `task "${sanitizeProvenanceLabel(state.tasks.find((t) => t.id === id)?.title) ?? "untitled"}"`;
+    return `${title}: ${qs.join("; ")}`;
+  });
+  const shown = parts.slice(0, WAITING_TASKS_SHOWN).join(" | ");
+  return parts.length > WAITING_TASKS_SHOWN ? `${shown} | +${parts.length - WAITING_TASKS_SHOWN} more` : shown;
+}
+
+/** Event arguments naming what waits on the user; empty when nothing does. */
+export function waitingArg(state: LeadStoreState): { waiting?: string } {
+  const waiting = waitingOnUserText(state);
+  return waiting ? { waiting } : {};
+}
+
+/** The sidebar's view of the Lead, built only from a running core's state: a
+ *  project that is not warm sends none, so there is no cold-read path. */
+export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | undefined {
+  const lead = state.lead;
+  // Stored state is enough: the wire derivation only refines "working", and
+  // none of the counts below tell those refinements apart.
+  const counted = state.tasks.filter((t) => t.closedAt === undefined && t.state !== "draft");
+  const items = openUserWaits(state);
   if (!lead && counted.length === 0 && items.length === 0) return undefined;
-  items.sort((a, b) => b.since - a.since);
 
   return {
     open: lead !== null && lead.status !== "closed",
@@ -137,6 +192,8 @@ export function leadAdvertSummary(state: LeadStoreState): LeadAdvertSummary | un
     drafts: state.tasks.filter((t) => t.closedAt === undefined && t.state === "draft").length,
     unfinished: counted.filter((t) => t.state !== "done" && t.state !== "cancelled").length,
     needsYou: items.length,
-    needsYouItems: items.slice(0, ITEMS_MAX).map((i) => ({ ...i, title: i.title.slice(0, TITLE_MAX) })),
+    needsYouItems: items
+      .slice(0, ITEMS_MAX)
+      .map((i) => ({ taskId: i.taskId, title: i.title.slice(0, TITLE_MAX), question: i.question, since: i.since })),
   };
 }

@@ -98,7 +98,7 @@ const WORKER_PREAMBLE_LINES = [
   MERGE_LINE,
   "- The lead marks a goal done only from your end-of-turn report: for each goal, include what it asks you to show (test output, the commit on a branch, a link). If you cannot, say what is missing. Your shell already starts in this folder. If your tool asks the user to allow something, wait for the answer.",
   "- Your end-of-turn summary is how your results reach the lead. Do not message other sessions about this task.",
-  "- End every turn with a short summary: what changed, what you ran and its result, what is left. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
+  "- End every turn with a short summary: what changed, what you ran and its result, what is left. Then two lines, \"Not verified: <what you could not check, or none>\" and \"Not done: <what is left and why, or none>\"; name the real blocker (needs the user's approval, a sign-in, a usage limit and when it resets, missing access) rather than saying you cannot. Make its last line Now: and a few words on where the work stands, for example Now: adding the settings row.",
 ];
 
 export const WORKER_PREAMBLE = WORKER_PREAMBLE_LINES.join("\n");
@@ -169,7 +169,7 @@ export function renderLeadInstruction(a: { taskTitle: string; text: string; inPr
     ],
     body: a.text,
     trailer: [
-      "When you finish this turn, end with a short summary of what changed and what is left, and a last line that starts with Now: and says where the work stands.",
+      "When you finish this turn, end with a short summary of what changed and what is left, then the lines \"Not verified: ...\" and \"Not done: ...\" as you were asked, and a last line that starts with Now: and says where the work stands.",
     ],
   });
 }
@@ -513,6 +513,7 @@ export type LeadEventName =
   | "todo_dep_gone"
   | "pr_opened"
   | "wake_due"
+  | "wake_cancelled"
   | "nothing_running"
   | "lead_woken";
 
@@ -540,6 +541,12 @@ const t = (a: EventArgs): string => name(String(a.t ?? ""));
 const g = (a: EventArgs): string => name(String(a.g ?? ""));
 const sha = (v: string | number | undefined): string => oneLine(v, 40);
 const listOrNone = (v: string | number | undefined): string => oneLine(v, 400) || "none";
+
+/** Cards the user has not answered, as a fact the Lead can weigh. */
+function waitingTail(a: EventArgs): string {
+  const w = oneLine(a.waiting, 700);
+  return w ? ` Waiting on the user: ${w}.` : "";
+}
 
 /** Where a started task's agent will work, said once for the Lead. */
 function startedWhere(a: EventArgs): string {
@@ -583,7 +590,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
       Number(a.folder) === 1
         ? "It works in the project folder, which others may have changed while the user had control."
         : `Its branch moved from ${sha(a.headBefore)} to ${sha(a.headAfter)}.`
-    } Your held messages are being delivered in order.${
+    } Your held messages are being delivered in order.${waitingTail(a)}${
       oneLine(a.workerId, 64)
         ? ` Call read_agent_history with worker ${oneLine(a.workerId, 64)} to see what happened while the user had control.`
         : ""
@@ -605,7 +612,8 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
     const to = sanitizeProvenanceLabel(String(a.t ?? ""));
     return `The user moved their message from ${from ? `task "${from}"` : "the chat"} to ${to ? `task "${to}"` : "a new task"}.`;
   },
-  user_changed_task: (a) => `The user ${oneLine(a.verb, 20)} task "${t(a)}".`,
+  user_changed_task: (a) =>
+    `The user ${oneLine(a.verb, 20)} task "${t(a)}".${oneLine(a.waitingOn, 120) ? ` Waiting on: ${name(oneLine(a.waitingOn, 120))}.` : ""}`,
   lead_paused: () => "The user paused all work. Do not start agents or send messages until resumed.",
   lead_resumed: () => "The user resumed work.",
   restarted: (a) =>
@@ -654,8 +662,10 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
     `The pull request for "${oneLine(a.branch, 200)}" is open: ${oneLine(a.url, 500)}. Tell the user in one sentence.`,
   wake_due: (a) =>
     `Your wake for task "${t(a)}" is due. Your note: "${oneLine(a.note, 200)}". Call get_state, then take the next step or set another wake.`,
+  wake_cancelled: (a) =>
+    `The user cancelled your wake for task "${t(a)}". Your note was: "${oneLine(a.note, 200)}". The task keeps running; the user removed this wake themselves.`,
   nothing_running: (a) =>
-    `Task "${t(a)}" has nothing running and no wake set. Give it a next step, set wake_me, or ask the user.`,
+    `Task "${t(a)}" has nothing running and no wake set. Give it a next step, set wake_me, or ask the user.${waitingTail(a)}`,
   lead_woken: (a) => `The user woke you after ${oneLine(a.reason, 40)}. Call get_state, then continue.`,
 };
 
@@ -730,6 +740,10 @@ export interface LeadStateTaskView {
   noBranch?: boolean;
   waitsFor?: string;
   waitsForUser: boolean;
+  /** What each unanswered card on this task asks, so the Lead can see what the user still holds up. */
+  openCards?: string[];
+  /** Why the user holds the task, in their words, while it is paused. */
+  pausedWaitingOn?: string;
   goals: LeadStateGoalView[];
   droppedGoals: number;
   now?: { text: string; who: "Antgrid" | "the agent"; when: string };
@@ -742,6 +756,8 @@ export interface LeadStateView {
   asOf: string;
   projectDecisions: { text: string; when: string }[];
   projectDecisionsMore: number;
+  /** What the user asked about how the Lead reports to them. */
+  reportingDecisions?: { text: string; when: string }[];
   projectTodos?: { running: number; upNext: number; suggestions: number; keepGoing: boolean };
   /** How freely agents run: auto and full leave the agent's own judgment in charge, default has the agent ask the user. */
   workerMode?: "auto" | "default" | "full";
@@ -792,9 +808,10 @@ function stateHead(v: LeadStateTaskView): string {
   if (v.userInControl) optional.push({ at: 2, text: `${STATE_SEP}the user has control of its agent` });
   if (v.waitsFor) optional.push({ at: 3, text: `${STATE_SEP}waits for ${clip(name(v.waitsFor), 40)}` });
   if (v.waitsForUser) optional.push({ at: 4, text: `${STATE_SEP}waits for the user` });
+  if (v.pausedWaitingOn) optional.push({ at: 5, text: `${STATE_SEP}paused, waiting on: ${clip(name(v.pausedWaitingOn), 120)}` });
   // What blocks the task is added before where it lands, so a long title or
   // branch costs the base branch first when the head is full.
-  const priority = [...optional].sort((a, b) => (a.at === 0 ? 5 : a.at) - (b.at === 0 ? 5 : b.at));
+  const priority = [...optional].sort((a, b) => (a.at === 0 ? 9 : a.at) - (b.at === 0 ? 9 : b.at));
   const room = STATE_SECTION_CHARS.head - core.length;
   let used = 0;
   const chosen = new Set<number>();
@@ -819,6 +836,10 @@ function stateTaskSection(v: LeadStateTaskView): string {
         : packLine("Goals: ", items, STATE_SECTION_CHARS.goals, 0, dropped),
     );
   }
+  if (v.openCards && v.openCards.length > 0) {
+    const items = v.openCards.map((c) => clip(name(c), 100));
+    lines.push(packLine("Waiting on the user: ", items, STATE_SECTION_CHARS.goals));
+  }
   if (v.now) lines.push(`Now: ${clip(v.now.text, 80)} (${v.now.who}, ${v.now.when})`);
   if (v.decisions.length > 0) {
     const items = v.decisions.map((d) => `${clip(d.text, 120)} (${d.source}, ${d.when})`);
@@ -838,6 +859,10 @@ export function renderLeadStateBlock(v: LeadStateView): string {
   if (v.projectDecisions.length > 0 || v.projectDecisionsMore > 0) {
     const items = v.projectDecisions.map((d) => `${clip(d.text, 120)} (user, ${d.when})`);
     project.push(packLine("Project decisions: ", items, STATE_SECTION_CHARS.projectDecisions, v.projectDecisionsMore));
+  }
+  if (v.reportingDecisions && v.reportingDecisions.length > 0) {
+    const items = v.reportingDecisions.map((d) => `${clip(d.text, 120)} (user, ${d.when})`);
+    project.push(packLine("How the user wants you to report: ", items, STATE_SECTION_CHARS.projectDecisions));
   }
   if (v.projectTodos) {
     const b = v.projectTodos;

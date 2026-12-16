@@ -55,15 +55,14 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
       if (task.state === "cancelled" || task.closedAt !== undefined) throw new LeadRefusal("TASK_FINISHED", "That task is finished.");
     }
 
+    // Only an open card blocks a repeat: once the user has answered, a further
+    // question about the same message may be exactly what the answer left unclear.
     for (const n of d.needsYou) {
-      if (!isLeadCard(n)) continue;
-      const hit = about.some((m) => n.ask!.aboutMessageIds.includes(m.id));
-      if (!hit) continue;
+      if (!isLeadCard(n) || n.resolvedAt !== undefined) continue;
+      if (!about.some((m) => n.ask!.aboutMessageIds.includes(m.id))) continue;
       throw new LeadRefusal(
         "ALREADY_ASKED",
-        n.resolvedAt === undefined
-          ? "You already asked; wait for the answer and keep other work going."
-          : "You already asked about this message. Take the recommended reading, pass it as assumed, and tell the user in one sentence what you assumed.",
+        "Your question about this message is still open. Wait for the answer; work that does not depend on it can go on.",
       );
     }
     const open = d.needsYou.filter((n) => n.resolvedAt === undefined && isLeadCard(n));

@@ -223,4 +223,52 @@ void main() {
       await unmountLeadChat(tester);
     });
   });
+  group('notification settings', () {
+    final summary = find.byKey(const Key('composer-settings-summary'));
+    final exitPicker = find.byKey(
+      const ValueKey('composer-setting-notify-worker_exited'),
+    );
+
+    LeadStateModel muting(List<String> kinds) => leadStateFixture(
+      lead: {
+        'sessionId': 's-lead',
+        'tool': 'claude',
+        'status': 'running',
+        'concurrency': 3,
+        'workerMode': 'auto',
+        'quietPushes': kinds,
+      },
+    );
+
+    List<Map<String, Object?>> quietRequests(LeadChatRig rig) => [
+      for (final a in rig.sent)
+        if (a['kind'] == LeadActionKind.setQuietPushes) a,
+    ];
+
+    testWidgets('turning one notice off keeps the other as it was', (
+      tester,
+    ) async {
+      final rig = await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: muting(['done']),
+      );
+      await tester.tap(summary);
+      await tester.pumpAndSettle();
+      expect(exitPicker, findsOneWidget);
+      await tester.tap(exitPicker);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(kLeadSettingOff).last);
+      await tester.pumpAndSettle();
+      expect(quietRequests(rig), [
+        {
+          'kind': 'set_quiet_pushes',
+          'kinds': ['done', 'worker_exited'],
+        },
+      ]);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      await unmountLeadChat(tester);
+    });
+  });
 }

@@ -56,8 +56,8 @@ function rig(projectLabel = "antgrid") {
   const need = (id: string, kind: string, taskId: string | null, extra: Record<string, unknown> = {}) => {
     wire.needsYou.push({ id, kind, taskId, since: 1, ...extra });
   };
-  const approval = (id: string, taskId: string, question?: string) => {
-    wire.approvals.push({ id, taskId, state: "open", createdAt: 1, ...(question ? { question } : {}) });
+  const approval = (id: string, taskId: string) => {
+    wire.approvals.push({ id, taskId, state: "open", createdAt: 1 });
   };
   return { wire, planner, sent, fire, task, need, approval, setThrows: (v: boolean) => { wireThrows = v; } };
 }
@@ -69,12 +69,12 @@ describe("lead push planner", () => {
     r.task("T2", "Review PR #371");
     r.planner.seed();
     r.need("n1", "approval", "T1", { approvalId: "A1" });
-    r.approval("A1", "T1", "Run a database migration?");
+    r.approval("A1", "T1");
     await r.fire();
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]!.c).toMatchObject({
       title: "Rate limit on relay hello needs you",
-      body: "Run a database migration? Tap to open.",
+      body: "An agent wants to run a command. Tap to open.",
       leadEvent: "needs_you",
       kind: "lead",
       taskId: "T1",
@@ -306,7 +306,7 @@ describe("lead push planner", () => {
     const r = rig();
     r.task("T1", "T");
     r.planner.seed();
-    r.approval("A1", "T1", "Run it?");
+    r.approval("A1", "T1");
     r.need("n1", "approval", "T1", { approvalId: "A1" });
     await r.fire();
     expect(r.sent).toHaveLength(1);

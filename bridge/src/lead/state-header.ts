@@ -7,7 +7,8 @@ import { z } from "zod";
 import { logger } from "../logger";
 import { todoItemView, todosSummary, firstUnfinishedDep } from "./todo-order";
 import { LEAD_LINE_TASK_IDS_MAX, STATE_TASKS_MAX, taskBaseBranch, type LeadStoreState, type LeadTask, type LeadWorkerMode } from "./contracts";
-import { liveDecisionsFor, projectDecisions } from "./decisions";
+import { leadReportingDecisions, liveDecisionsFor, projectDecisions } from "./decisions";
+import { openUserWaits } from "./lead-advert";
 import type { LeadQueuedLine } from "./outbox";
 import {
   renderLeadStateBlock,
@@ -46,6 +47,7 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
   const dep = firstUnfinishedDep(state, task);
   const base = taskBaseBranch(task);
   const todos = todoItemView(state, task.id);
+  const openCards = openUserWaits(state).filter((w) => w.taskId === task.id).map((w) => w.label);
   const answers = new Set(state.userMessages.filter((m) => m.via === "answer").map((m) => m.id));
   return {
     id: task.id,
@@ -58,6 +60,8 @@ function taskView(state: LeadStoreState, task: LeadTask, now: number): LeadState
     ...(base !== undefined && !task.noBranch ? { base } : {}),
     ...(task.newBranch ? { newBranch: task.newBranch.name } : {}),
     ...(dep ? { waitsFor: dep.title } : {}),
+    ...(openCards.length > 0 ? { openCards } : {}),
+    ...(task.state === "paused" && task.waitingOn !== undefined ? { pausedWaitingOn: task.waitingOn } : {}),
     waitsForUser: state.needsYou.some(
       (r) => r.taskId === task.id && r.resolvedAt === undefined && r.waitsOn !== "lead",
     ),
@@ -100,6 +104,7 @@ export function leadStateView(
   if (tasks.length === 0) return null;
 
   const project = projectDecisions(state);
+  const reporting = leadReportingDecisions(state);
   const summary = todosSummary(state);
   const showTodos = summary.upNext + summary.suggestions > 0 || summary.keepGoing;
   return {
@@ -109,6 +114,7 @@ export function leadStateView(
       .slice(0, PROJECT_DECISIONS_SHOWN)
       .map((d) => ({ text: d.text, when: clockLabel(d.at, now) })),
     projectDecisionsMore: Math.max(0, project.length - PROJECT_DECISIONS_SHOWN),
+    ...(reporting.length > 0 ? { reportingDecisions: reporting.slice(0, PROJECT_DECISIONS_SHOWN).map((d) => ({ text: d.text, when: clockLabel(d.at, now) })) } : {}),
     ...(showTodos ? { projectTodos: summary } : {}),
     tasks: tasks.slice(0, STATE_TASKS_MAX).map((t) => taskView(state, t, now)),
     omitted: Math.max(0, tasks.length - STATE_TASKS_MAX),

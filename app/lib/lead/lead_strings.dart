@@ -1,6 +1,8 @@
 // Every user-facing Lead string. Canvas wording is verbatim; change it only
 // with the design canvas. The app never shows a bridge error `message`: codes map here.
 
+import '../models/device_stats.dart' show formatBytes;
+import '../models/lead_open_cards.dart';
 import '../models/lead_state.dart';
 
 const String kLeadStateQueued = 'Queued';
@@ -67,6 +69,12 @@ String leadErrorText(String? code) => switch (code) {
   'BRANCH_EXISTS' =>
     'A branch with that name already exists. Pick it under Change, or ask for another name.',
   'BRANCH_NAME_INVALID' => "Git can't use that branch name. Ask for another.",
+  'EVIDENCE_REQUIRED' => kLeadEvidenceRequired,
+  'EVIDENCE_NOT_IN_REPORT' => kLeadEvidenceNotInReport,
+  'EVIDENCE_NOT_ALLOWED' => kLeadEvidenceNotAllowed,
+  'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
+  'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
+  'NO_BRANCH_TASK' => kLeadNoBranchTask,
   _ => kLeadRequestRefused,
 };
 
@@ -217,9 +225,6 @@ const String kLeadApprovalLock =
 String leadApprovalHeader(String task, String goalTitle) =>
     'Needs you · $task › $goalTitle';
 String leadSince(String time) => 'since $time';
-String leadApprovalWhereTouches(String touches) =>
-    "Runs in this task's own copy · $touches";
-String leadBlocksText(String text) => 'Blocks $text.';
 String leadBlocksTask(String task) => 'Blocks $task.';
 
 // ---- Needs-you cards -------------------------------------------------------
@@ -505,6 +510,8 @@ String leadInControl(String goal) =>
 const String kLeadReturn = 'Return to lead';
 const String kLeadStepIn = 'Step in';
 String leadStepInPlaceholder(String tool) => 'Message $tool in this copy';
+String leadStepInFolderPlaceholder(String tool) =>
+    'Message $tool in your project folder';
 
 // ---- Worker questions ------------------------------------------------------
 
@@ -791,3 +798,139 @@ String leadWorkerModeHelp(LeadWorkerMode m) => switch (m) {
 // ---- First run -------------------------------------------------------------
 
 const String kLeadRequestEnterHint = 'Enter to send, Shift+Enter for a new line';
+
+// ---- Evidence files ----------------------------------------------------------
+
+const String kLeadEvidenceRequired =
+    'This goal needs a file that shows it is done. Ask the agent to name one in its report.';
+const String kLeadEvidenceNotInReport =
+    "That file isn't named in the agent's report.";
+const String kLeadEvidenceNotAllowed =
+    "That kind of file can't be kept as evidence.";
+const String kLeadEvidenceNotFound = "That file isn't kept any more.";
+const String kLeadEvidenceTooLarge =
+    'That file is too large to keep. Ask the agent for a smaller one.';
+const String kLeadNeedsFile = 'Needs a file';
+
+/// "{name} · {size}" for a kept file under a done goal.
+String leadEvidenceRow(LeadEvidenceModel e) =>
+    '${e.name} · ${formatBytes(e.bytes, binary: true)}';
+
+String leadEvidenceCount(int n) => n == 1 ? '1 file' : '$n files';
+const String kLeadEvidenceHeading = 'Evidence';
+const String kLeadEvidenceLoading = 'Opening the file…';
+
+// ---- Tasks in the project folder ---------------------------------------------
+
+/// The draft card's line in place of the base branch and its picker.
+const String kLeadNoBranchDraft =
+    'Works in your project folder · sees your uncommitted changes · changes nothing';
+const String kLeadNoBranchTag = 'Project folder';
+const String kLeadNoBranchApproval = 'In your project folder';
+const String kLeadNoBranchStepIn = 'Working in your project folder';
+const String kLeadNoBranchTask =
+    "A task in your project folder can't change code, take a branch or end in a merge or pull request.";
+
+// ---- Tracker to-dos ----------------------------------------------------------
+
+/// The plan heading for where a plan was read from: a file or a tracker is
+/// named, chat is not.
+String? leadPlanSourceName(LeadPlanHeaderModel plan) =>
+    switch (plan.sourceKind) {
+      LeadPlanSourceKind.file || LeadPlanSourceKind.tracker =>
+        plan.sourceLabel.isEmpty ? null : plan.sourceLabel,
+      LeadPlanSourceKind.chat || LeadPlanSourceKind.unknown => null,
+    };
+
+const String kLeadFromTracker = 'from tracker';
+const String kLeadOpenIssue = 'Open the issue';
+const String kLeadOpenIssueAria = 'Open the issue in your browser';
+
+/// What a link row reads: the tracker's own label, else the address's host.
+String leadTodoLinkText(LeadTodoLink link) {
+  final label = link.label?.trim();
+  if (label != null && label.isNotEmpty) return label;
+  return Uri.tryParse(link.url)?.host ?? link.url;
+}
+
+// ---- Held tasks ----------------------------------------------------------------
+
+/// The longest "waiting on" reason the bridge keeps.
+const int kLeadWaitingOnMax = 120;
+const String kLeadWaitingOnHint = 'Waiting on…';
+const String kLeadWaitingOnOptional = 'Waiting on (optional)';
+String leadWaitingOnLine(String reason) => 'Waiting on: $reason';
+
+/// What pausing a task does, in the code's own terms: the agent is not stopped,
+/// the task gives up its place (a queued task can take it), its check-back is
+/// cleared, and the lead's messages to its agent wait.
+const String kLeadPauseTaskHelp =
+    "Holds the task. Its agent isn't stopped and finishes what it is doing; the lead's messages to it wait until you resume. The task gives up its place, so a queued task can start, and its check-back is cleared.";
+
+// ---- Wake ------------------------------------------------------------------------
+
+const String kLeadCancelWake = 'Cancel';
+const String kLeadCancelWakeAria = "Cancel the lead's check-back";
+
+// ---- Notifications ---------------------------------------------------------------
+
+const String kLeadNotifyDone = 'Notify when a task is done';
+const String kLeadNotifyAgentExit = 'Notify when an agent exits';
+const String kLeadSettingOn = 'On';
+const String kLeadSettingOff = 'Off';
+const String kLeadNotifyAlwaysNote =
+    'Approvals and questions always notify you.';
+
+// ---- Pause and stop, as the bridge does them -----------------------------------
+
+const String kLeadPauseLeadHelp =
+    "Agents keep working and the lead's check-backs still come due. The lead stops starting the next to-do and checking on idle tasks, its messages to agents wait until you resume, and agents' questions it was holding come to you. Queued tasks can still start when a place is free.";
+const String kLeadStopAllHelp =
+    'Stops every agent now and pauses the lead. Working tasks become paused and their check-backs are cleared. Nothing is deleted or undone. Queued tasks are not stopped: one can start when a place is free.';
+
+// ---- How the lead reports ----------------------------------------------------------
+
+String leadReportingDecisionsTitle(int n) => 'How the lead reports to you · $n';
+const String kLeadReportingDecisionsEmpty =
+    'None yet. Tell the lead what you do and don\'t want to hear about.';
+String leadDecisionNotedLead(String t) => 'Noted for how I report: $t';
+const String kLeadDecisionLeadScopeTag = 'How the lead reports';
+
+// ---- Waiting on you ------------------------------------------------------------------
+
+String leadWaitingOnYouTitle(int n) => 'Waiting on you · $n';
+const String kLeadWaitingOnYouAria = 'Cards waiting on you';
+
+/// A group's heading: the task's title, or the lead for its own cards.
+String leadOpenGroupTitle(LeadOpenCardGroup g) =>
+    g.taskId == null ? 'The lead' : (g.title.isEmpty ? 'A task' : g.title);
+
+/// What the card says, in its own words when it has them.
+String leadOpenCardPrompt(LeadOpenCard c) {
+  final own = c.prompt;
+  if (own != null) return own;
+  return switch (c.needsYouKind) {
+    LeadNeedsYouKind.approval => 'An agent wants to run a command.',
+    LeadNeedsYouKind.workerQuestion => 'An agent has a question.',
+    LeadNeedsYouKind.leadQuestion => 'The lead has a question.',
+    LeadNeedsYouKind.workerExited => 'An agent stopped unexpectedly.',
+    LeadNeedsYouKind.noProof => 'A goal was marked done without proof.',
+    LeadNeedsYouKind.leadStopped => 'The lead stopped.',
+    LeadNeedsYouKind.cancelConfirm => 'A cancel is waiting for your OK.',
+    LeadNeedsYouKind.cleanupHeld => "A cleanup couldn't finish.",
+    LeadNeedsYouKind.workerFailed => 'An agent keeps failing.',
+    LeadNeedsYouKind.leadUnavailable => 'The lead is unavailable.',
+    _ => c.kind == LeadOpenCardKind.approval
+        ? 'An agent wants to run a command.'
+        : 'This needs your decision.',
+  };
+}
+
+/// One line on what the card holds up.
+String leadOpenCardHolds(LeadOpenCard c) {
+  return switch (c.holds) {
+    LeadHolds.goal => 'Holds up the goal “${c.goalTitle}”',
+    LeadHolds.task => 'Holds up this task',
+    LeadHolds.lead => 'Holds up the lead',
+  };
+}

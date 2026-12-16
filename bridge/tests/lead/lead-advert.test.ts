@@ -38,9 +38,9 @@ test("an approval and its mirror needs-you count once", () => {
   expect(leadAdvertSummary(s)!.needsYou).toBe(2);
 });
 
-test("needsYouItems are newest first, capped at five, with the approval question", () => {
+test("needsYouItems are newest first, capped at five, with the approval fallback line", () => {
   const t = task({ title: "Dark mode" });
-  const ap = approval({ taskId: t.id, question: "Run the migration?", createdAt: 100 });
+  const ap = approval({ taskId: t.id, createdAt: 100 });
   const s = store({
     tasks: [t],
     approvals: [ap],
@@ -49,7 +49,7 @@ test("needsYouItems are newest first, capped at five, with the approval question
   const a = leadAdvertSummary(s)!;
   expect(a.needsYou).toBe(7);
   expect(a.needsYouItems).toHaveLength(5);
-  expect(a.needsYouItems[0]).toEqual({ taskId: t.id, title: "Dark mode", question: "Run the migration?", since: 100 });
+  expect(a.needsYouItems[0]).toEqual({ taskId: t.id, title: "Dark mode", question: "An agent wants to run a command.", since: 100 });
   expect(a.needsYouItems.map((i) => i.since)).toEqual([100, 15, 14, 13, 12]);
 });
 
@@ -74,11 +74,11 @@ test("the advert names the current lead row", () => {
 test("needsYouQuestion uses the card titles", () => {
   const g = goal({ title: "Wire the thing" });
   const t = task({ title: "Dark mode", goals: [g] });
-  const ap = approval({ taskId: t.id, question: "Run it?" });
+  const ap = approval({ taskId: t.id });
   const s = store({ tasks: [t], approvals: [ap] });
   const q = (kind: LeadNeedsYouKind, extra: Record<string, unknown> = {}) =>
     needsYouQuestion({ kind, taskId: t.id, ...extra } as never, s);
-  expect(q("approval", { approvalId: ap.id })).toBe("Run it?");
+  expect(q("approval", { approvalId: ap.id })).toBe("An agent wants to run a command.");
   expect(q("approval")).toBe("An agent wants to run a command.");
   expect(q("worker_exited", { goalId: g.id })).toBe("Wire the thing stopped unexpectedly");
   expect(q("worker_exited")).toBe("Dark mode stopped unexpectedly");

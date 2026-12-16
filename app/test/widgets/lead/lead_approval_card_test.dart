@@ -77,7 +77,6 @@ void main() {
         taskId: null,
         goalId: null,
         kind: 'lead_prompt',
-        touches: null,
       ),
     );
     expect(find.text(kLeadNeedsYouLead), findsOneWidget);
@@ -87,14 +86,14 @@ void main() {
     expect(find.text('Approve once'), findsOneWidget);
   });
 
-  testWidgets('a lead request without a question gets the lead default', (
+  testWidgets('a lead request gets the lead question', (
     tester,
   ) async {
     final json = leadApprovalJson(
       taskId: null,
       goalId: null,
       kind: 'lead_prompt',
-    )..remove('question');
+    );
     await _pump(tester, approval: json);
     expect(find.text(kLeadApprovalLeadQuestion), findsOneWidget);
   });
@@ -145,7 +144,7 @@ void main() {
   testWidgets('first-approval line sits between question and command',
       (tester) async {
     await _pump(tester, first: true);
-    final q = tester.getTopLeft(find.text('Run a database migration?')).dy;
+    final q = tester.getTopLeft(find.text(kLeadApprovalDefaultQuestion)).dy;
     final l = tester
         .getTopLeft(find.text(kLeadFirstApprovalLine))
         .dy;
@@ -184,7 +183,7 @@ void main() {
     await _pump(tester, phone: true);
     expect(
       find.text(
-        "Runs in this task's own copy · touches your local dev database. Blocks the merge.",
+        '$kLeadApprovalWhere. $kLeadBlocksMerge',
       ),
       findsOneWidget,
     );

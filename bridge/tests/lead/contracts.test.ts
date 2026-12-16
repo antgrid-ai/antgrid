@@ -128,14 +128,13 @@ test("LEAD_TOOL_SPECS names are unique and match LeadToolName", () => {
     "triage_message", "add_goal", "replace_goal", "change_task", "record_decision", "drop_decision", "ask_user",
     "withdraw_question", "propose_todos", "update_todos", "start_items", "wake_me", "start_worker",
     "send_to_worker", "stop_worker", "restart_worker", "answer_agent_question", "forward_agent_question",
-    "mark_goal_done", "describe_approval",
+    "mark_goal_done",
   ]);
   const areas = (from: number, to: number) => LEAD_TOOL_SPECS.slice(from, to).map((s) => s.area);
   expect(new Set(areas(0, 5))).toEqual(new Set(["read"]));
   expect(new Set(areas(5, 18))).toEqual(new Set(["tasks"]));
   expect(new Set(areas(18, 24))).toEqual(new Set(["workers"]));
   expect(new Set(areas(24, 25))).toEqual(new Set(["proof"]));
-  expect(new Set(areas(25, 26))).toEqual(new Set(["approvals"]));
   for (const s of LEAD_TOOL_SPECS) expect(s.description.length).toBeGreaterThan(20);
 });
 
@@ -463,11 +462,11 @@ test("isReadOnlyLeadTool is true for exactly the read tools", () => {
   expect(isReadOnlyLeadTool("nope")).toBe(false);
 });
 
-test("the triage_message and describe_approval descriptions state when to use them", () => {
+test("the triage_message description states when to use it", () => {
   const text = (n: string) => LEAD_TOOL_SPECS.find((t) => t.name === n)!.description;
   expect(text("triage_message")).toContain("Use only for a follow-up to a task");
   expect(text("triage_message")).toContain("recorded as discussion when your turn ends");
-  expect(text("describe_approval")).toContain("Only for an approval Antgrid asked you to describe.");
+  expect(LEAD_TOOL_SPECS.some((t) => t.name === ("describe_approval" as string))).toBe(false);
 });
 
 test("the evidence and no-branch contract: codes, limits and extensions", () => {

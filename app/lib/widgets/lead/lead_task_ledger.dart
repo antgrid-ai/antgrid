@@ -171,6 +171,13 @@ class _ProofSection extends StatelessWidget {
             color: g.state == LeadGoalState.done ? null : c.textSecondary,
           ),
         ),
+        if (g.needsEvidence)
+          Text(
+            g.state == LeadGoalState.done && g.evidenceCount > 0
+                ? leadEvidenceCount(g.evidenceCount)
+                : kLeadNeedsFile,
+            style: t.typography.helper.copyWith(color: c.textHelper),
+          ),
       ];
       rows.add(
         Padding(
@@ -345,7 +352,12 @@ class _HowItsDone extends ConsumerWidget {
               style: t.typography.heading.copyWith(color: c.textPrimary),
             ),
             if (task != null) Text(task.title, style: _body(t)),
-            if (w.branch != null)
+            if (task?.noBranch ?? false)
+              Text(
+                kLeadNoBranchApproval,
+                style: _body(t, color: c.textSecondary),
+              )
+            else if (w.branch != null)
               Text(
                 leadOwnCopy(w.branch!),
                 style: _mono(t, color: c.textSecondary),

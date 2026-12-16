@@ -32,8 +32,13 @@ import 'lead_task_card_row.dart';
 import 'lead_task_ledger.dart' show showLeadHowItsDone;
 import 'lead_step_in_bar.dart';
 import 'lead_task_strip.dart';
+import 'lead_waiting_on_you.dart';
 
 bool _registered = false;
+
+/// How an approval card key starts in a `LeadOpenCard.key`; the pinned stack
+/// files approvals under their bare id and other cards under their full key.
+const String _approvalKeyPrefix = 'approval:';
 
 final _mergers = <String, LeadRowMerger>{};
 
@@ -67,6 +72,7 @@ void registerLeadTranscript() {
     final id = worker?.tool ?? w.session.tool ?? '';
     return LeadWorkerComposerOverride(
       tool: ref.watch(agentCatalogProvider)[id]?.label ?? id,
+      inProjectFolder: worker?.checkoutKind == 'project',
     );
   });
 }
@@ -258,7 +264,18 @@ Widget _cancelConfirmRow(
   Object payload,
 ) {
   final p = payload as ({LeadNeedsYouModel needsYou, LeadTaskModel task});
-  return _band(LeadCancelConfirmCard(needsYou: p.needsYou, task: p.task));
+  // Keyed like the pinned cards so a tap on its waiting row can scroll to it.
+  return _band(
+    Focus(
+      skipTraversal: true,
+      child: KeyedSubtree(
+        key: _ApprovalKeys.of(
+          context,
+        ).putIfAbsent('needs_you:${p.needsYou.id}', GlobalKey.new),
+        child: LeadCancelConfirmCard(needsYou: p.needsYou, task: p.task),
+      ),
+    ),
+  );
 }
 
 Widget _storeUnreadableRow(
@@ -338,7 +355,11 @@ TranscriptSessionExtras? _extras(
   );
   return TranscriptSessionExtras(
     rows: (base) => merger.merge(base, state, raw: raw),
-    top: phone ? strip : null,
+    top: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [LeadWaitingOnYou(state: state), if (phone) strip],
+    ),
     beforeComposer: phone
         ? pinned
         : Column(
@@ -437,9 +458,28 @@ class _LeadChatFrameState extends ConsumerState<LeadChatFrame> {
     ref.read(leadRevealApprovalProvider.notifier).set(null);
   }
 
+  /// A card named by a row of the waiting-on-you list: scrolled into view and
+  /// given focus so a keyboard user lands on its buttons. A card that is not
+  /// on screen (a cancel confirmation is a chat row, and a long chat builds
+  /// only the rows near the viewport) has no context to scroll to, and the
+  /// request is dropped.
+  void _revealCard(String? key) {
+    if (key == null) return;
+    final id = key.startsWith(_approvalKeyPrefix)
+        ? key.substring(_approvalKeyPrefix.length)
+        : key;
+    final target = _approvalKeys[id]?.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(target);
+      Focus.maybeOf(target)?.requestFocus();
+    }
+    ref.read(leadRevealCardProvider.notifier).set(null);
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen(leadRevealApprovalProvider, (_, next) => _reveal(next));
+    ref.listen(leadRevealCardProvider, (_, next) => _revealCard(next));
     ref.listen(pendingLeadTaskProvider, (_, next) {
       if (next != null) _drainPending();
     });

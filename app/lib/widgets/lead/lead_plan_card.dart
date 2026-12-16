@@ -11,10 +11,8 @@ import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../util/relative_time.dart';
 import 'lead_decision_list.dart';
+import 'lead_issue_link.dart';
 import 'lead_question_choices.dart';
-
-/// The wire's label for a plan made from chat messages rather than a file.
-const String _chatSourceLabel = 'Chat';
 
 /// A to-do list the lead proposes, in full, with the one OK that confirms it.
 ///
@@ -35,10 +33,7 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
   List<LeadChoiceAnswer>? _answers;
   bool _busy = false;
 
-  String? get _file => widget.plan.sourceLabel.isEmpty ||
-          widget.plan.sourceLabel == _chatSourceLabel
-      ? null
-      : widget.plan.sourceLabel;
+  String? get _file => leadPlanSourceName(widget.plan);
 
   Future<void> _confirm() async {
     if (_busy) return;
@@ -186,12 +181,26 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Semantics(
-          header: true,
-          child: Text(
-            leadPlanHeading(_file),
-            style: t.typography.heading.copyWith(color: c.textPrimary),
-          ),
+        Row(
+          children: [
+            Flexible(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  leadPlanHeading(_file),
+                  style: t.typography.heading.copyWith(color: c.textPrimary),
+                ),
+              ),
+            ),
+            if (plan.sourceKind == LeadPlanSourceKind.tracker) ...[
+              const SizedBox(width: CarbonSpacing.spacing03),
+              const CarbonTag(
+                label: kLeadFromTracker,
+                size: CarbonTagSize.small,
+                color: CarbonTagColor.gray,
+              ),
+            ],
+          ],
         ),
         if (model != null && model.intro.isNotEmpty) ...[
           const SizedBox(height: CarbonSpacing.spacing02),
@@ -355,6 +364,11 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
                 Text(item.why!, style: body),
               for (final g in item.goals)
                 Text(leadPlanGoal(g.quote), style: body),
+              if (item.link != null)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: LeadIssueLink(link: item.link!, showTag: false),
+                ),
               if (item.landsOn != null && !item.landsOn!.isNewBranch)
                 Text.rich(
                   TextSpan(

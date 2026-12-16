@@ -216,6 +216,7 @@ export const REPLAN_WAIT_MS = 600_000;
 export const WAKE_MIN_MINUTES = 5;
 export const WAKE_MAX_MINUTES = 10_080;
 export const WAKE_NOTE_MAX = 200;
+export const WAITING_ON_MAX = 120;
 
 export const AGENT_HISTORY_TURNS_DEFAULT = 3;
 export const AGENT_HISTORY_TURNS_MAX = 10;
@@ -411,9 +412,6 @@ export const LeadApprovalSchema = z.object({
   command: Cmd,
   hard: z.boolean(),
   risk: z.string().max(200).optional(),
-  question: z.string().max(120).optional(),
-  touches: z.string().max(80).optional(),
-  blocksText: z.string().max(60).optional(),
   workerId: Id.optional(),
   permission: z
     .object({
@@ -729,6 +727,8 @@ export const LeadTaskSchema = z.object({
   afterTaskIds: z.array(Id).max(MAX_TASK_DEPS).default([]),
   todos: LeadTodosMetaSchema.optional(),
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX), setAt: Ms }).optional(),
+  /** Why the user holds a paused task, in their words; cleared on resume. It is a fact for the Lead to weigh and suppresses nothing. */
+  waitingOn: Str(1, WAITING_ON_MAX).optional(),
   /** The one worker runs in the user's own project folder and changes nothing. */
   noBranch: z.literal(true).optional(),
   /** The branch the task's work starts from. */
@@ -829,7 +829,8 @@ export type LeadWorker = z.infer<typeof LeadWorkerSchema>;
 // ---------------------------------------------------------------------------
 
 export const LeadDecisionStateSchema = z.enum(["live", "replaced", "undone", "dropped"]);
-export const LeadDecisionScopeSchema = z.enum(["task", "project"]);
+/** `lead` is how the Lead reports to the user; it is never sent to an agent. */
+export const LeadDecisionScopeSchema = z.enum(["task", "project", "lead"]);
 
 export const LeadDecisionSchema = z.object({
   id: Id,
@@ -953,6 +954,11 @@ export const LEAD_WORKER_MODES = ["auto", "default", "full"] as const;
 export const LeadWorkerModeSchema = z.enum(LEAD_WORKER_MODES);
 export type LeadWorkerMode = z.infer<typeof LeadWorkerModeSchema>;
 
+/** The only push kinds the user may mute: everything else is a request for their answer or a Lead outage. */
+export const LEAD_QUIET_PUSH_KINDS = ["done", "worker_exited"] as const;
+export const LeadQuietPushKindSchema = z.enum(LEAD_QUIET_PUSH_KINDS);
+export type LeadQuietPushKind = z.infer<typeof LeadQuietPushKindSchema>;
+
 export const LeadStoreStateSchema = z.object({
   version: z.literal(LEAD_STORE_VERSION),
   projectId: z.string(),
@@ -962,6 +968,8 @@ export const LeadStoreStateSchema = z.object({
       tool: z.string().min(1).max(64),
       concurrency: z.number().int().min(1).max(5),
       workerMode: LeadWorkerModeSchema.default("auto"),
+      /** Push kinds the user turned off; approvals, questions, needs-you rows and Lead outages are never listed. */
+      quietPushes: z.array(LeadQuietPushKindSchema).max(2).optional(),
       status: z.enum(["running", "paused", "stopped", "closed"]),
       pausedAt: Ms.optional(),
       stoppedAt: Ms.optional(),
@@ -1068,7 +1076,7 @@ const TodoItemBody = S({
 
 const ChangeTaskInput = z.discriminatedUnion("op", [
   S({ taskId: Id, op: z.literal("move"), beforeTaskId: Id.nullable() }),
-  S({ taskId: Id, op: z.literal("pause") }),
+  S({ taskId: Id, op: z.literal("pause"), waitingOn: Str(1, WAITING_ON_MAX).optional() }),
   S({ taskId: Id, op: z.literal("resume") }),
   S({ taskId: Id, op: z.literal("cancel") }),
   S({ taskId: Id, op: z.literal("rename"), title: Str(1, TITLE_MAX), short: Str(1, SHORT_TITLE_MAX).optional() }),
@@ -1274,7 +1282,7 @@ export const LEAD_TOOL_SPECS = [
     name: "record_decision",
     area: "tasks",
     description:
-      "Records a choice the user made in their own words, so every agent working under it is told once. The quote must be verbatim from the user's message and text must say what the quote says. Use scope project only when the same message says it holds for every task, with that quote as scopeQuote.",
+      "Records a choice the user made in their own words, so every agent working under it is told once. The quote must be verbatim from the user's message and text must say what the quote says. Use scope project only when the same message says it holds for every task, with that quote as scopeQuote. Use scope lead, with taskId null, when the user says what they do or do not want to hear from you, with the reason if they gave one; it is never sent to an agent, and you apply it to your own lines to the user.",
     input: S({
       taskId: Id.nullable(),
       text: Str(1, DECISION_TEXT_MAX),
@@ -1297,7 +1305,7 @@ export const LEAD_TOOL_SPECS = [
     name: "ask_user",
     area: "tasks",
     description:
-      "Puts one card of one to three questions to the user when their message could mean different things. Each question has two to four options and exactly one is recommended. Only the work that depends on the answer waits. After the answer, or when nobody answers, take the recommended reading and say what you assumed. Use it when a task is done and the user's words did not say how it ends: pass the taskId and no message.",
+      "Puts one card of one to three questions to the user when their message could mean different things. Each question has two to four options and exactly one is recommended. The card stays open until the user answers; silence is never an answer. Only the work that depends on the answer waits, and other work goes on. Where the user's answer leaves a choice to you, or they tell you to pick, take the recommended reading and say what you assumed. Use it when a task is done and the user's words did not say how it ends: pass the taskId and no message.",
     input: S({
       taskId: Id.nullable().optional(),
       aboutMessageIds: z.array(Id).min(0).max(5),
@@ -1474,20 +1482,13 @@ export const LEAD_TOOL_SPECS = [
     name: "mark_goal_done",
     area: "proof",
     description:
-      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git in your shell. A pull request goal takes the https link. A goal marked needsEvidence also needs evidence: the file paths exactly as the agent's report wrote them, each a verbatim part of that report. Read the files yourself before you cite them. Only files of known text, image and PDF types are kept, and not secrets.",
+      "Marks a goal done. Quote, verbatim, the part of the agent's report that gives the confirmation the goal expects. If the report lacks it or gives only part, do not mark it: ask the agent to check and report back. For a merge goal, also check git in your shell. A pull request goal takes the https link. A goal marked needsEvidence also needs evidence: the file paths exactly as the agent's report wrote them, each a verbatim part of that report. Read the files yourself before you cite them (read_file with the agent's workerId for a file in its copy). Only files of known text, image and PDF types are kept, and not secrets.",
     input: S({
       goalId: Id,
       summary: Str(1, 60),
       citation: Str(1, 2000).optional(),
       evidence: z.array(Str(1, 1000)).max(EVIDENCE_PER_GOAL_MAX).optional(),
     }),
-  },
-  {
-    name: "describe_approval",
-    area: "approvals",
-    description:
-      "Adds a plain-language question to an open approval raised by a worker or a held message. The command shown to the user stays the verbatim one. Only for an approval Antgrid asked you to describe. It cannot reword your own card, the one the vendor raises when something you ran needs the user; that card shows as the vendor raised it. If it was already answered, the call does nothing; say nothing about it.",
-    input: S({ approvalId: Id, question: Str(1, 120), touches: Str(1, 80).optional(), blocksText: Str(1, 60).optional() }),
   },
 ] as const;
 
@@ -1562,6 +1563,8 @@ export const LeadTaskWire = z.object({
   /** The newest held agent question: with the Lead, not yet with the user. */
   questionWithLead: z.object({ id: Id, since: Ms, workerId: Id.optional(), goalId: Id.optional() }).nullable().optional(),
   wake: z.object({ dueAt: Ms, note: z.string().max(WAKE_NOTE_MAX) }).optional(),
+  /** Why the user holds this paused task. */
+  waitingOn: z.string().max(WAITING_ON_MAX).optional(),
   needsYouIds: z.array(Id).max(MAX_NEEDS_YOU_KEPT),
   safeguardCount: z.number().int().nonnegative(),
   routineCount: z.number().int().nonnegative(),
@@ -1744,6 +1747,7 @@ export const LeadStateWireSchema = z.object({
       status: z.enum(["starting", "running", "paused", "stopped", "closed"]),
       concurrency: z.number().int().min(1).max(5),
       workerMode: LeadWorkerModeSchema,
+      quietPushes: z.array(LeadQuietPushKindSchema).max(2),
       since: z.number().optional(),
     })
     .nullable(),
@@ -1847,7 +1851,9 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("add_to_task"), taskId: Id, text: Str(1, USER_TEXT_MAX) }),
   z.object({ kind: z.literal("rename_task"), taskId: Id, title: Str(1, TITLE_MAX) }),
   z.object({ kind: z.literal("move_up"), taskId: Id }),
-  z.object({ kind: z.literal("pause_task"), taskId: Id }),
+  S({ kind: z.literal("pause_task"), taskId: Id, waitingOn: Str(1, WAITING_ON_MAX).optional() }),
+  S({ kind: z.literal("cancel_wake"), taskId: Id }),
+  S({ kind: z.literal("set_quiet_pushes"), kinds: z.array(LeadQuietPushKindSchema).max(2) }),
   z.object({ kind: z.literal("resume_task"), taskId: Id }),
   z.object({ kind: z.literal("cancel_task"), taskId: Id, confirmed: z.boolean() }),
   z.object({ kind: z.literal("close_task"), taskId: Id }),

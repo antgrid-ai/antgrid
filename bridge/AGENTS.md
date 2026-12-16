@@ -444,7 +444,7 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   command its Auto judgment or Codex's reviewer leaves to a person, or any call outside the
   allowlist in Default) becomes an approval of kind `lead_prompt`: `taskId` null, `workerId` the
   Lead's session id. The user answers it through `answer_approval`, unjudged, exactly like a worker
-  prompt; the Lead cannot reword it (`describe_approval` refuses it) and is not woken for it.
+  prompt; the Lead cannot reword it and is not woken for it.
   A request without an allow-once and reject pair is rejected at once, and a Codex Lead's MCP form
   or link elicitation is declined: neither becomes a card.
 - **Loopback routes refuse the Lead.** The scheduler (`resolveSchedulerCaller`,
@@ -478,6 +478,27 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   same way, with git in the Lead's own shell as its look at the branches. A task whose worker merges into
   a base checked out in the user's folder writes outside its copy; a Codex sandbox may block that or
   ask the user. That is a vendor limit, not something Antgrid works around.
+- **A folder task shares the user's folder.** A task made with `noBranch` runs its one worker in the
+  project folder itself (checkout kind `project`, no gitRoots, no worktree). Nothing but the
+  worker's instruction and the vendor mode keeps it from writing there, so it is a documented limit
+  like the rest of containment; the bridge refuses only a base, a new branch or a merge or pull
+  request goal on it (`NO_BRANCH_TASK`), and closing it never removes the folder.
+- **Evidence is a path the report named, copied by the bridge.** `mark_goal_done` evidence passes
+  only when each cited string occurs verbatim in a report of the task and resolves, without
+  symlinks, inside a worker's folder or the task's evidence inbox (`src/lead/evidence.ts`). The app
+  reads the copy by evidence id through `get_evidence`; a path never crosses the wire and the reply
+  is never cached by the request replay.
+- **A tracker is written only on the user's words.** `propose_todos` with a tracker source needs
+  `askedBy` and `askedQuote` from an authorizing user message (`NOT_ASKED` otherwise); an update to
+  the tracker is a worker goal, or the Lead's own call through the user's connectors when the user
+  asked. A link shown to the user opens through the disclosed hyperlink path.
+- **Quiet pushes never cover what needs the user.** `lead.quietPushes` can name only the done and
+  worker-exit kinds, and `eventForKind` in `push.ts` maps the worker-exit needs-you card to the
+  mutable one: that card stays in the app, only its push is the user's to drop. `push.ts` always
+  sends approvals, questions, every other needs-you kind and Lead stopped or unavailable.
+- **An unanswered question waits.** `ask_user` has no timeout and no assumed answer: the card stays
+  open, a second question on the same message is refused while it is open, and only the work that
+  depends on it waits.
 - **No imposed ending.** How a task ends comes from the user's words as goals the Lead writes (stay
   on the worker's branch, merge into a named branch, push, open a pull request). When a task is
   done the Lead is woken: if the user already said how it ends it adds that goal (`add_goal` reopens

@@ -124,6 +124,7 @@ function startedTaskWire(
     ...(task.pr ? { pr: { url: task.pr.url, at: task.pr.at } } : {}),
     afterTaskIds: task.afterTaskIds,
     ...(task.wake ? { wake: { dueAt: task.wake.dueAt, note: task.wake.note } } : {}),
+    ...(task.waitingOn !== undefined ? { waitingOn: task.waitingOn } : {}),
     questionWithLead: held
       ? { id: held.id, since: held.since, ...(held.workerId ? { workerId: held.workerId } : {}), ...(held.goalId ? { goalId: held.goalId } : {}) }
       : null,
@@ -589,6 +590,7 @@ export function buildLeadStateWire(input: {
       ? {
           sessionId: lead.sessionId, tool: lead.tool, status: lead.status, concurrency: lead.concurrency,
           workerMode: lead.workerMode,
+          quietPushes: lead.quietPushes ?? [],
           ...(since !== undefined ? { since } : {}),
         }
       : null,

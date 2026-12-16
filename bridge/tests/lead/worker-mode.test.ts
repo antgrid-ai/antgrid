@@ -144,7 +144,7 @@ test("the set-config guard accepts the vendor mode of the worker's current mode 
 });
 
 test("the state view tells the Lead the mode", async () => {
-  const s = { lead: { workerMode: "default" }, tasks: [{ id: "t1", title: "T", state: "working", goals: [], afterTaskIds: [] }], decisions: [], userMessages: [], needsYou: [], workers: [], todos: { keepGoing: false } } as never;
+  const s = { lead: { workerMode: "default" }, tasks: [{ id: "t1", title: "T", state: "working", goals: [], afterTaskIds: [] }], decisions: [], userMessages: [], needsYou: [], approvals: [], workers: [], todos: { keepGoing: false } } as never;
   expect(leadStateView(s, ["t1"], Date.now())!.workerMode).toBe("default");
 });
 

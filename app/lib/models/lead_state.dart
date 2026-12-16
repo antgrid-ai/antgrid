@@ -278,12 +278,46 @@ enum LeadDecisionState {
 enum LeadDecisionScope {
   task('task'),
   project('project'),
+  lead('lead'),
   unknown('unknown');
 
   const LeadDecisionScope(this.wire);
   final String wire;
 
   static LeadDecisionScope fromWire(String? s) => values.firstWhere(
+    (v) => v.wire == s && v != unknown,
+    orElse: () => unknown,
+  );
+}
+
+/// The notices a project can mute. Approvals, questions, needs-you rows and a
+/// stopped Lead have no value here because the bridge never mutes them.
+enum LeadQuietPushKind {
+  done('done'),
+  workerExited('worker_exited');
+
+  const LeadQuietPushKind(this.wire);
+  final String wire;
+
+  static LeadQuietPushKind? fromWire(Object? s) {
+    for (final v in values) {
+      if (v.wire == s) return v;
+    }
+    return null;
+  }
+}
+
+/// Where a to-do plan was read from.
+enum LeadPlanSourceKind {
+  file('file'),
+  chat('chat'),
+  tracker('tracker'),
+  unknown('unknown');
+
+  const LeadPlanSourceKind(this.wire);
+  final String wire;
+
+  static LeadPlanSourceKind fromWire(String? s) => values.firstWhere(
     (v) => v.wire == s && v != unknown,
     orElse: () => unknown,
   );
@@ -383,6 +417,12 @@ enum LeadMessageVia {
   );
 }
 
+Set<LeadQuietPushKind> _quietPushes(Object? raw) => {
+  if (raw is List)
+    for (final k in raw)
+      if (LeadQuietPushKind.fromWire(k) case final LeadQuietPushKind kind) kind,
+};
+
 @immutable
 class LeadRunModel {
   const LeadRunModel({
@@ -392,6 +432,7 @@ class LeadRunModel {
     required this.concurrency,
     this.since,
     this.workerMode,
+    this.quietPushes = const {},
   });
 
   final String sessionId;
@@ -403,6 +444,13 @@ class LeadRunModel {
   /// Null when the bridge sent nothing or a value this app does not know, so
   /// the picker hides rather than guesses.
   final LeadWorkerMode? workerMode;
+
+  /// Notices the user muted for this project; empty when none or when an older
+  /// bridge sent none.
+  final Set<LeadQuietPushKind> quietPushes;
+
+  /// Whether the user still wants [kind] as a notification.
+  bool notifies(LeadQuietPushKind kind) => !quietPushes.contains(kind);
 
   static LeadRunModel? fromJson(Map<String, dynamic> json) {
     final sessionId = json['sessionId'];
@@ -423,6 +471,7 @@ class LeadRunModel {
       concurrency: concurrency.toInt().clamp(1, 5),
       since: _int(json['since']),
       workerMode: LeadWorkerMode.fromWire(json['workerMode']),
+      quietPushes: _quietPushes(json['quietPushes']),
     );
   }
 }
@@ -461,6 +510,65 @@ class LeadHoldModel {
   }
 }
 
+/// A link back to the issue a to-do came from. The bridge accepts only https
+/// without credentials; opening it still goes through the disclosed link path.
+@immutable
+class LeadTodoLink {
+  const LeadTodoLink({required this.url, this.label});
+
+  final String url;
+  final String? label;
+
+  static LeadTodoLink? parse(Object? raw) {
+    if (raw is! Map) return null;
+    final url = raw['url'];
+    if (url is! String || url.isEmpty) return null;
+    return LeadTodoLink(url: url, label: _str(raw['label']));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is LeadTodoLink && other.url == url && other.label == label;
+
+  @override
+  int get hashCode => Object.hash(url, label);
+}
+
+/// A file the bridge kept as proof for a goal. The bytes are fetched by [id];
+/// [cited] is only the path as the worker's report wrote it.
+@immutable
+class LeadEvidenceModel {
+  const LeadEvidenceModel({
+    required this.id,
+    required this.name,
+    this.cited = '',
+    this.bytes = 0,
+    this.mediaType = '',
+    this.at = 0,
+  });
+
+  final String id;
+  final String name;
+  final String cited;
+  final int bytes;
+  final String mediaType;
+  final int at;
+
+  static LeadEvidenceModel? fromJson(Map<String, dynamic> json) {
+    final id = json['id'];
+    final name = json['name'];
+    if (id is! String || name is! String) return null;
+    return LeadEvidenceModel(
+      id: id,
+      name: name,
+      cited: _str(json['cited']) ?? '',
+      bytes: _int(json['bytes']) ?? 0,
+      mediaType: _str(json['mediaType']) ?? '',
+      at: _int(json['at']) ?? 0,
+    );
+  }
+}
+
 /// One goal, in either wire shape: the summary a started task carries in a
 /// `lead:state` frame (`proofKind`, `expects`) or the full goal of a draft and
 /// of a `get_task` result (`proof`, quote, citation, and so on).
@@ -487,7 +595,11 @@ class LeadGoalModel {
     this.replacedBy,
     this.replaces,
     this.assumed,
-  });
+    this.needsEvidence = false,
+    this.fromIssue = false,
+    this.evidence = const [],
+    int? evidenceCount,
+  }) : _evidenceCount = evidenceCount;
 
   final String id;
   final String title;
@@ -515,6 +627,22 @@ class LeadGoalModel {
 
   /// How the Lead read an unclear ask; display only.
   final String? assumed;
+
+  /// The user's words ask for a file that shows this goal is done.
+  final bool needsEvidence;
+
+  /// The quote is a linked issue's text, not the user's own words.
+  final bool fromIssue;
+
+  /// The kept files; filled by `get_task`, empty in a state frame.
+  final List<LeadEvidenceModel> evidence;
+  final int? _evidenceCount;
+
+  /// How many files are kept, from the frame's count or the fetched list.
+  int get evidenceCount =>
+      evidence.length > (_evidenceCount ?? 0)
+      ? evidence.length
+      : (_evidenceCount ?? 0);
 
   bool get isMerge => proofKind == LeadProofKind.merge;
 
@@ -552,6 +680,10 @@ class LeadGoalModel {
       replacedBy: _str(json['replacedBy']),
       replaces: _str(json['replaces']),
       assumed: _str(json['assumed']),
+      needsEvidence: _bool(json['needsEvidence']),
+      fromIssue: _bool(json['fromIssue']),
+      evidence: _list(json['evidence'], LeadEvidenceModel.fromJson),
+      evidenceCount: _int(json['evidenceCount']),
     );
   }
 }
@@ -1231,6 +1363,7 @@ class LeadTodosMetaModel {
   const LeadTodosMetaModel({
     required this.source,
     this.fromFile,
+    this.link,
     this.foundInTaskId,
     this.why,
     this.whyQuoted = false,
@@ -1248,6 +1381,9 @@ class LeadTodosMetaModel {
 
   final LeadTodosSource source;
   final String? fromFile;
+
+  /// The issue the item came from, when it was imported from a tracker.
+  final LeadTodoLink? link;
   final String? foundInTaskId;
   final String? why;
   final bool whyQuoted;
@@ -1276,6 +1412,7 @@ class LeadTodosMetaModel {
     return LeadTodosMetaModel(
       source: source,
       fromFile: _str(json['fromFile']),
+      link: LeadTodoLink.parse(json['link']),
       foundInTaskId: _str(json['foundInTaskId']),
       why: _str(json['why']),
       whyQuoted: _bool(json['whyQuoted']),
@@ -1313,6 +1450,7 @@ class LeadTodoItemModel {
     required this.position,
     required this.source,
     this.fromFile,
+    this.link,
     this.foundInTitle,
     this.why,
     this.afterTaskIds = const [],
@@ -1339,6 +1477,7 @@ class LeadTodoItemModel {
   final int position;
   final LeadTodosSource source;
   final String? fromFile;
+  final LeadTodoLink? link;
   final String? foundInTitle;
   final String? why;
   final List<String> afterTaskIds;
@@ -1374,6 +1513,7 @@ class LeadTodoItemModel {
       position: position,
       source: source,
       fromFile: _str(json['fromFile']),
+      link: LeadTodoLink.parse(json['link']),
       foundInTitle: _str(json['foundInTitle']),
       why: _str(json['why']),
       afterTaskIds: _strings(json['afterTaskIds']),
@@ -1398,6 +1538,7 @@ class LeadPlanHeaderModel {
     required this.at,
     required this.status,
     this.sourceLabel = '',
+    this.sourceKind = LeadPlanSourceKind.unknown,
     this.itemCount = 0,
     this.itemTitles = const [],
     this.questionIds = const [],
@@ -1410,6 +1551,10 @@ class LeadPlanHeaderModel {
   final int at;
   final LeadPlanStatus status;
   final String sourceLabel;
+
+  /// Where the plan was read from; the heading names a tracker by
+  /// [sourceLabel] and never infers the kind from the label's text.
+  final LeadPlanSourceKind sourceKind;
   final int itemCount;
   final List<String> itemTitles;
   final List<String> questionIds;
@@ -1428,6 +1573,7 @@ class LeadPlanHeaderModel {
       at: at,
       status: LeadPlanStatus.fromWire(_str(json['status'])),
       sourceLabel: _str(json['sourceLabel']) ?? '',
+      sourceKind: LeadPlanSourceKind.fromWire(_str(json['sourceKind'])),
       itemCount: _int(json['itemCount']) ?? 0,
       itemTitles: _strings(json['itemTitles']),
       questionIds: _strings(json['questionIds']),
@@ -1723,11 +1869,15 @@ class LeadPlanItem {
     this.goals = const [],
     this.landsOn,
     this.decisionIds = const [],
+    this.link,
   });
 
   final String title;
   final String short;
   final String? why;
+
+  /// The tracker issue this item comes from.
+  final LeadTodoLink? link;
   final String orderNote;
 
   /// 1-based positions of the plan items this one waits for.
@@ -1756,6 +1906,7 @@ class LeadPlanItem {
       goals: _list(json['goals'], LeadPlanGoal.fromJson),
       landsOn: LeadLandsOn.parse(json['landsOn']),
       decisionIds: _strings(json['decisionIds']),
+      link: LeadTodoLink.parse(json['link']),
     );
   }
 }
@@ -1767,19 +1918,37 @@ class LeadPlanSource {
     required this.isFile,
     this.path,
     this.userMessageIds = const [],
+    this.kind = LeadPlanSourceKind.unknown,
+    this.trackerName,
   });
 
   final bool isFile;
   final String? path;
   final List<String> userMessageIds;
+  final LeadPlanSourceKind kind;
+
+  /// The tracker's name when [kind] is a tracker.
+  final String? trackerName;
+
+  bool get isTracker => kind == LeadPlanSourceKind.tracker;
 
   static LeadPlanSource? parse(Object? raw) {
     if (raw is! Map) return null;
     return switch (raw['kind']) {
-      'file' => LeadPlanSource(isFile: true, path: _str(raw['path'])),
+      'file' => LeadPlanSource(
+        isFile: true,
+        path: _str(raw['path']),
+        kind: LeadPlanSourceKind.file,
+      ),
       'chat' => LeadPlanSource(
         isFile: false,
         userMessageIds: _strings(raw['userMessageIds']),
+        kind: LeadPlanSourceKind.chat,
+      ),
+      'tracker' => LeadPlanSource(
+        isFile: false,
+        kind: LeadPlanSourceKind.tracker,
+        trackerName: _str(raw['name']),
       ),
       _ => null,
     };
@@ -1927,6 +2096,8 @@ class LeadTaskDetailModel {
     this.safeguards = const [],
     this.firstWords,
     this.needsYouIds = const [],
+    this.noBranch = false,
+    this.waitingOn,
   });
 
   final String id;
@@ -1972,6 +2143,15 @@ class LeadTaskDetailModel {
   final List<LeadSafeguardModel> safeguards;
   final String? firstWords;
   final List<String> needsYouIds;
+
+  /// The agent works in the user's own project folder, not a copy.
+  final bool noBranch;
+
+  /// Why the user holds this task while it is paused.
+  final String? waitingOn;
+
+  /// The issue the task's to-do came from.
+  LeadTodoLink? get link => todos?.link;
 
   String? get baseBranch => base?.branch;
 
@@ -2034,6 +2214,8 @@ class LeadTaskDetailModel {
       safeguards: _list(json['safeguards'], LeadSafeguardModel.fromJson),
       firstWords: _str(json['firstWords']),
       needsYouIds: _strings(json['needsYouIds']),
+      noBranch: json['noBranch'] == true,
+      waitingOn: _str(json['waitingOn']),
     );
   }
 }
@@ -2067,6 +2249,9 @@ class LeadTaskModel {
     this.newBranch,
     this.pr,
     this.wake,
+    this.noBranch = false,
+    this.link,
+    this.waitingOn,
     this.needsYouIds = const [],
     this.safeguardCount = 0,
     this.routineCount = 0,
@@ -2116,6 +2301,15 @@ class LeadTaskModel {
   /// Set once the Lead proved the agent opened a pull request.
   final LeadTaskPr? pr;
   final LeadWakeModel? wake;
+
+  /// The agent works in the user's own project folder and changes nothing.
+  final bool noBranch;
+
+  /// The issue the task's to-do came from.
+  final LeadTodoLink? link;
+
+  /// Why the user holds this task, present only while it is paused.
+  final String? waitingOn;
   final List<String> needsYouIds;
   final int safeguardCount;
   final int routineCount;
@@ -2185,6 +2379,9 @@ class LeadTaskModel {
         newBranch: draft.newBranch,
         pr: draft.pr,
         wake: draft.wake,
+        noBranch: draft.noBranch,
+        link: draft.link,
+        waitingOn: draft.waitingOn,
         needsYouIds: needsYouIds,
         reportOnly:
             live.isNotEmpty &&
@@ -2228,6 +2425,9 @@ class LeadTaskModel {
       newBranch: _newBranchName(json['newBranch']),
       pr: LeadTaskPr.parse(json['pr']),
       wake: wake is Map<String, dynamic> ? LeadWakeModel.fromJson(wake) : null,
+      noBranch: json['noBranch'] == true,
+      link: LeadTodoLink.parse(json['link']),
+      waitingOn: _str(json['waitingOn']),
       needsYouIds: needsYouIds,
       safeguardCount: _int(json['safeguardCount']) ?? 0,
       routineCount: _int(json['routineCount']) ?? 0,
@@ -2247,9 +2447,6 @@ class LeadApprovalModel {
     required this.command,
     this.hard = false,
     this.risk,
-    this.question,
-    this.touches,
-    this.blocksText,
     this.workerId,
     required this.createdAt,
     required this.state,
@@ -2266,9 +2463,6 @@ class LeadApprovalModel {
   final String command;
   final bool hard;
   final String? risk;
-  final String? question;
-  final String? touches;
-  final String? blocksText;
   final String? workerId;
   final int createdAt;
   final LeadApprovalState state;
@@ -2300,9 +2494,6 @@ class LeadApprovalModel {
       command: command,
       hard: json['hard'] == true,
       risk: _str(json['risk']),
-      question: _str(json['question']),
-      touches: _str(json['touches']),
-      blocksText: _str(json['blocksText']),
       workerId: _str(json['workerId']),
       createdAt: createdAt,
       state: LeadApprovalState.fromWire(state),
@@ -2681,6 +2872,17 @@ class LeadStateModel {
   List<LeadDecisionModel> endedFor(String taskId) => [
     for (final d in decisions)
       if (d.scope == LeadDecisionScope.task && d.taskId == taskId && !d.isLive) d,
+  ];
+
+  /// Live decisions about how the Lead reports to the user.
+  List<LeadDecisionModel> get leadLive => [
+    for (final d in decisions)
+      if (d.scope == LeadDecisionScope.lead && d.isLive) d,
+  ];
+
+  List<LeadDecisionModel> get leadEnded => [
+    for (final d in decisions)
+      if (d.scope == LeadDecisionScope.lead && !d.isLive) d,
   ];
 
   List<LeadDecisionModel> get projectLive => [

@@ -48,18 +48,18 @@ describe("ask_user", () => {
     expect(rig.svc.state().userMessages.find((x) => x.id === m)!.triage?.outcome).toBe("unclear");
   });
 
-  test("a second ask about the same message says to wait, then says to assume", async () => {
+  test("a second ask about the same message says to wait while it is open, and is allowed once it is answered", async () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     const m = await say("fix the login");
     await rig.call(id, "ask_user", ask([m]));
     const again = await rig.call(id, "ask_user", ask([m]));
     expect(code(again)).toBe("ALREADY_ASKED");
-    expect(!again.ok && again.error.message).toContain("wait for the answer");
+    expect(!again.ok && again.error.message).toContain("Your question about this message is still open. Wait for the answer; work that does not depend on it can go on.");
     await answerLeadQuestion(ctxOf(), "user", { needsYouId: rows()[0]!.id, answers: [{ questionId: "q1", optionId: "a" }] });
     const after = await rig.call(id, "ask_user", ask([m]));
-    expect(code(after)).toBe("ALREADY_ASKED");
-    expect(!after.ok && after.error.message).toContain("Take the recommended reading");
+    expect(after.ok).toBe(true);
+    expect(rows().filter((r) => r.resolvedAt === undefined)).toHaveLength(1);
   });
 
   test("a task may have several open cards, a done task included, but only three open chat cards", async () => {

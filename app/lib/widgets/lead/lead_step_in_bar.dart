@@ -20,12 +20,20 @@ import '../transcript/composer_override.dart';
 /// placeholder changes: the normal send path, attachments and slash commands
 /// stay, because typing to a worker steps in on the bridge by itself.
 class LeadWorkerComposerOverride extends ComposerOverride {
-  const LeadWorkerComposerOverride({required this.tool});
+  const LeadWorkerComposerOverride({
+    required this.tool,
+    this.inProjectFolder = false,
+  });
 
   final String tool;
 
+  /// The worker of a task without a branch, typing into the user's own folder.
+  final bool inProjectFolder;
+
   @override
-  String hintText(BuildContext context) => leadStepInPlaceholder(tool);
+  String hintText(BuildContext context) => inProjectFolder
+      ? leadStepInFolderPlaceholder(tool)
+      : leadStepInPlaceholder(tool);
 
   @override
   bool get replacesSubmit => false;
@@ -138,7 +146,10 @@ class _LeadSessionStripState extends ConsumerState<LeadSessionStrip> {
               : () => unawaited(_send(LeadActionKind.returnToLead)),
         );
       } else if (local) {
-        line = leadStepInOwnCopy(catalog[worker.tool]?.label ?? worker.tool);
+        final label = catalog[worker.tool]?.label ?? worker.tool;
+        line = task?.noBranch ?? false
+            ? '$label · $kLeadNoBranchStepIn'
+            : leadStepInOwnCopy(label);
         button = CarbonButton(
           label: kLeadStepIn,
           kind: CarbonButtonKind.ghost,

@@ -494,7 +494,7 @@ export async function answerAgentQuestionTool(
       basisText = `from goal "${goal.title}"`;
     } else {
       const dec = state.decisions.find(
-        (x) => x.id === b.decisionId && x.state === "live" && (x.scope === "project" || x.taskId === row.taskId),
+        (x) => x.id === b.decisionId && x.state === "live" && (x.scope === "project" || (x.scope === "task" && x.taskId === row.taskId)),
       );
       if (!dec) throw new LeadRefusal("NOT_SETTLED", "That decision is not in force for this task, so it does not settle the question.");
       basis = { kind: "decision", at: dec.at };

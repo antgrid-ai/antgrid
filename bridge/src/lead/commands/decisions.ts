@@ -45,10 +45,11 @@ function saidAfterSource(d: LeadStoreState, m: UserMessage, decision: LeadDecisi
 const NOT_NEWER = "That message is not newer than the one the decision came from. Cite what the user said after it.";
 
 const liveIn = (state: Pick<LeadStoreState, "decisions">, scope: LeadDecision["scope"], taskId: string | null): LeadDecision[] =>
-  state.decisions.filter((d) => d.state === "live" && d.scope === scope && (scope === "project" || d.taskId === taskId));
+  state.decisions.filter((d) => d.state === "live" && d.scope === scope && (scope !== "task" || d.taskId === taskId));
 
 function scopeLabel(state: LeadStoreState, d: Pick<LeadDecision, "scope" | "taskId">): string {
   if (d.scope === "project") return "every task";
+  if (d.scope === "lead") return "how you report to the user";
   const task = d.taskId ? state.tasks.find((t) => t.id === d.taskId) : undefined;
   return task ? `task "${task.title}"` : "no task yet";
 }
@@ -75,7 +76,7 @@ export async function recordDecision(
     quote: string;
     userMessageId: string;
     why?: { quote: string; userMessageId: string };
-    scope?: "task" | "project";
+    scope?: "task" | "project" | "lead";
     scopeQuote?: string;
     supersedes?: string;
   },
@@ -97,12 +98,14 @@ export async function recordDecision(
         throw new LeadRefusal("INVALID_ARGUMENT", "A decision for every task needs scopeQuote: the user's words, in the same message, that say so.");
       }
     }
+    // How the Lead reports is the Lead's own conduct: it reaches no agent, so it needs no scope quote.
+    if (scope === "lead" && i.taskId !== null) throw new LeadRefusal("INVALID_ARGUMENT", "A decision about how you report names no task.");
     if (i.scopeQuote !== undefined && !quoteIn(i.scopeQuote, m.text)) {
       throw new LeadRefusal("QUOTE_NOT_FOUND", "The scope quote is not in the user's message. Copy it verbatim.");
     }
     if (!groundedIn(i.text, i.quote)) throw new LeadRefusal("QUOTE_NOT_FOUND", UNGROUNDED);
 
-    const taskId = scope === "project" ? null : i.taskId;
+    const taskId = scope === "task" ? i.taskId : null;
     if (taskId !== null) {
       const task = findTask(d, taskId);
       unfinished(task);
@@ -233,7 +236,7 @@ export async function undoDecision(ctx: LeadCtx, actor: Actor, a: { decisionId: 
 export async function setDecisionScope(
   ctx: LeadCtx,
   actor: Actor,
-  a: { decisionId: string; scope: "task" | "project"; taskId?: string },
+  a: { decisionId: string; scope: "task" | "project" | "lead"; taskId?: string },
 ): Promise<Result> {
   requireUser(actor, "change a decision's scope");
   const out = await ctx.mutate((d) => {
@@ -241,9 +244,9 @@ export async function setDecisionScope(
     if (!decision || decision.state !== "live") throw new LeadRefusal("UNKNOWN_DECISION", "That decision is no longer there.");
     const before = reachedTaskIds(decision);
     const wasProject = decision.scope === "project";
-    if (a.scope === "project") {
-      if (a.taskId !== undefined) throw new LeadRefusal("INVALID_ARGUMENT", "A decision for every task names no task.");
-      decision.scope = "project";
+    if (a.scope === "project" || a.scope === "lead") {
+      if (a.taskId !== undefined) throw new LeadRefusal("INVALID_ARGUMENT", "A decision that names no task cannot name one.");
+      decision.scope = a.scope;
       decision.taskId = null;
     } else {
       if (a.taskId === undefined) throw new LeadRefusal("INVALID_ARGUMENT", "Name the task this decision is for.");

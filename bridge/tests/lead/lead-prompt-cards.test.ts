@@ -134,16 +134,6 @@ test("closing the Lead withdraws its open cards", async () => {
   expect(rig.svc.state().needsYou.filter((n) => n.resolvedAt === undefined && n.kind === "approval")).toEqual([]);
 });
 
-test("the Lead cannot describe its own request", async () => {
-  rig = makeRig();
-  const id = await openLeadRow(rig);
-  ask(id, "p1");
-  await sleep(30);
-  const r = await rig.call(id, "describe_approval", { approvalId: open()[0]!.id, question: "Is this fine?" });
-  expect(r.ok).toBe(false);
-  expect(open()[0]!.question).toBeUndefined();
-});
-
 test("a taskless card is counted in the advert and does not hold any task", async () => {
   rig = makeRig();
   const id = await openLeadRow(rig);

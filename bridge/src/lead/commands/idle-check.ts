@@ -5,6 +5,7 @@
 
 import type { LeadStoreState, LeadTask } from "../contracts";
 import type { LeadCtx } from "../service";
+import { waitingArg } from "../lead-advert";
 
 function coveredByWorker(ctx: LeadCtx, state: LeadStoreState, task: LeadTask, queuedFor: ReadonlySet<string>): boolean {
   return state.workers.some((w) => {
@@ -41,6 +42,6 @@ export function runIdleCheck(ctx: LeadCtx): void {
     if (task.state !== "working" || task.closedAt !== undefined || task.hold) continue;
     if (ctx.idleTold.has(task.id) || isCovered(ctx, state, task, queuedFor)) continue;
     ctx.idleTold.add(task.id);
-    ctx.event("nothing_running", { t: task.title }, [task.id]);
+    ctx.event("nothing_running", { t: task.title, ...waitingArg(state) }, [task.id]);
   }
 }

@@ -96,14 +96,43 @@ void main() {
     expect(leadPickerConcurrency(3), isNot(contains('▾')));
   });
 
-  testWidgets('Stop all work sends stop_all', (tester) async {
+  testWidgets('Stop all work says what it does, then sends stop_all', (
+    tester,
+  ) async {
     final sent = await _pump(tester);
     await tester.tap(find.text(kLeadPauseMenu));
     await tester.pumpAndSettle();
     await tester.tap(find.text(kLeadStopAll));
     await tester.pumpAndSettle();
+    expect(find.text(kLeadStopAllHelp), findsOneWidget);
+    expect(sent, isEmpty);
+    await tester.tap(find.text(kLeadStopAll).last);
+    await tester.pumpAndSettle();
     expect(sent, [
       {'kind': LeadActionKind.stopAll},
+    ]);
+  });
+
+  testWidgets('Pause the lead says what keeps running, and Cancel sends nothing',
+      (tester) async {
+    final sent = await _pump(tester);
+    await tester.tap(find.text(kLeadPauseMenu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(kLeadMenuPause));
+    await tester.pumpAndSettle();
+    expect(find.text(kLeadPauseLeadHelp), findsOneWidget);
+    await tester.tap(find.text(kLeadCancel));
+    await tester.pumpAndSettle();
+    expect(sent, isEmpty);
+
+    await tester.tap(find.text(kLeadPauseMenu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(kLeadMenuPause));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(kLeadMenuPause).last);
+    await tester.pumpAndSettle();
+    expect(sent, [
+      {'kind': LeadActionKind.pauseLead},
     ]);
   });
 }

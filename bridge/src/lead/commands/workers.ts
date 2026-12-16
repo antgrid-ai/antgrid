@@ -24,6 +24,7 @@ import { nextLeadBranch } from "../branch-names";
 import { ensureEvidenceInbox } from "../evidence";
 import { gateOutbound, normalizeOutboundText, type GateOutcome } from "../outbound-gate";
 import { liveDecisionsFor } from "../decisions";
+import { waitingArg } from "../lead-advert";
 import { nowFromPlan, nowFromReport, workerNowText } from "../now-line";
 import { WorktreeError } from "../../worktrees/worktree-manager";
 import { classifyDestructive } from "../../safety/destructive-floor";
@@ -637,7 +638,7 @@ export async function returnToLead(ctx: LeadCtx, actor: Actor, input: { sessionI
       hist(t, ctx.now(), "user_returned", "The user gave the agent back.");
     }
   });
-  ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter, ...(w.checkoutKind === "project" ? { folder: 1 } : {}) }, [task.id]);
+  ctx.event("user_returned", { t: task.title, w: w.name, workerId: w.sessionId, headBefore, headAfter, ...(w.checkoutKind === "project" ? { folder: 1 } : {}), ...waitingArg(ctx.read()) }, [task.id]);
   ctx.outbox.drain(w.sessionId);
   return {};
 }
