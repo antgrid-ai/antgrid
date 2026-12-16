@@ -257,11 +257,15 @@ test("question renders start with the fixed prefix and keep the fence closed", (
 
 test("the question, failure and wording events match their exact text", () => {
   expect(LEAD_EVENT.worker_question_withdrawn({ t: "Dark mode" })).toBe('The agent on task "Dark mode" withdrew its question to the user.');
-  const failed = LEAD_EVENT.worker_failed({ t: "Dark mode", w: "Claude 1", reason: "unknown" });
-  expect(failed).toContain('Agent Claude 1 on task "Dark mode" failed twice (unknown).');
+  const failed = LEAD_EVENT.worker_failed({ t: "Dark mode", w: "Claude 1", reason: "sign-in" });
+  expect(failed).toContain('Agent Claude 1 on task "Dark mode" failed twice to sign in.');
   // Starting another agent is refused while the failed one is not gone, so the text must not offer it.
   expect(failed).not.toContain("You may start another agent");
   expect(failed).toContain("refused");
+  const errored = LEAD_EVENT.worker_failed({ t: "Dark mode", w: "Claude 1", reason: "an error" });
+  expect(errored).toContain('Agent Claude 1 on task "Dark mode" failed twice in a row with an error.');
+  expect(errored).toContain("Nothing is held");
+  expect(errored).not.toContain("refused");
   expect(LEAD_EVENT.worker_retry({ t: "Dark mode", w: "Claude 1" })).toBe(
     'The user asked agent Claude 1 on task "Dark mode" to try again. Any line held for it is delivered now.',
   );

@@ -416,6 +416,13 @@ void main() {
       });
     }
 
+    testWidgets('an error card says the lead may act, not that it is held', (tester) async {
+      await _card(tester, failed(detail: {'agent': 'Codex', 'reason': 'unknown'}));
+      expect(find.text('Codex keeps failing'), findsOneWidget);
+      expect(find.text('The lead may try again or hand the task to a fresh agent.'), findsOneWidget);
+      expect(find.text('The lead sends it nothing until you press Retry.'), findsNothing);
+    });
+
     testWidgets('without detail the title is generic and no mono line shows', (tester) async {
       await _card(tester, failed());
       expect(find.text('The agent keeps failing'), findsOneWidget);

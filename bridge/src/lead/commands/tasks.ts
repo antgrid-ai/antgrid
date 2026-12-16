@@ -162,6 +162,15 @@ export function openNeedsYou(state: LeadStoreState, pred: (n: LeadNeedsYou) => b
   return state.needsYou.find((n) => n.resolvedAt === undefined && pred(n));
 }
 
+/** Only a sign-in failure holds an agent: the user alone can sign in. After an
+ *  unknown error the card still shows, but the Lead may resend, restart or hand on. */
+export function heldForSignIn(state: LeadStoreState, workerId: string): boolean {
+  return openNeedsYou(
+    state,
+    (n) => n.kind === "worker_failed" && n.workerId === workerId && n.detail?.reason === "sign_in",
+  ) !== undefined;
+}
+
 export function withdrawApprovals(state: LeadStoreState, at: number, pred: (a: LeadApproval) => boolean): string[] {
   const ids: string[] = [];
   for (const a of state.approvals) {

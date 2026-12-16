@@ -50,6 +50,7 @@ import {
   claimedNewBranches,
   cleanupCopies,
   findTask,
+  heldForSignIn,
   gitOut,
   hist,
   isFinished,
@@ -72,11 +73,12 @@ import {
 export const WORKER_FAILED_AFTER = 2;
 
 const WORKER_FAILED_MESSAGE =
-  "This agent failed twice and the user was asked. Nothing can be sent to it, restarted or handed on until the user retries it or stops the task.";
+  "This agent failed twice to sign in and the user was asked to sign in. Nothing can be sent to it, restarted or handed on until the user retries it or stops the task.";
 
 /** Drops the failure count and closes the card that count raised. Only the
- *  user's answer, a finished turn, an exit or the task ending may call it: the
- *  Lead stopping the agent must not, or it could restart it past the card. */
+ *  user's answer, a finished turn, an exit, a hand-off or the task ending may
+ *  call it: the Lead stopping the agent must not, or it could restart it past a
+ *  sign-in card. */
 export function clearWorkerFailed(d: LeadStoreState, at: number, sessionId: string): void {
   const row = d.workers.find((x) => x.sessionId === sessionId);
   if (row) delete row.failedTurns;
@@ -407,9 +409,7 @@ async function putAway(ctx: LeadCtx, sessionId: string): Promise<void> {
 }
 
 function assertNotFailed(ctx: LeadCtx, workerId: string): void {
-  if (openNeedsYou(ctx.read(), (n) => n.kind === "worker_failed" && n.workerId === workerId)) {
-    throw new LeadRefusal("WORKER_FAILED", WORKER_FAILED_MESSAGE);
-  }
+  if (heldForSignIn(ctx.read(), workerId)) throw new LeadRefusal("WORKER_FAILED", WORKER_FAILED_MESSAGE);
 }
 
 /** The refusals every delivery shares: a task that is not running, held, busy or waiting on a new plan. */
@@ -539,6 +539,8 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
         row.wantRunning = false;
         row.stoppedAt = ctx.now();
       }
+      // The card names the agent being replaced, so it has nothing left to retry.
+      clearWorkerFailed(d, ctx.now(), old.sessionId);
     },
     { durable: true },
   );
@@ -715,7 +717,8 @@ export function onWorkerPlan(
 /** Runs before the turn end is forwarded: forwarding it as work status can
  *  drain the outbox before {@link workerTurnEnd} has decided on the card. */
 export function noteWorkerTurnEnding(ctx: LeadCtx, sessionId: string, info: Omit<WorkerTurnEndInfo, "reportTail">): void {
-  if (!escalatesToUser(turnOutcome({ ...info, reportTail: "" }))) return;
+  // Only a sign-in failure can hold lines, so only it is undecided.
+  if (turnOutcome({ ...info, reportTail: "" }).kind !== "sign_in") return;
   if (!ctx.read().workers.some((w) => w.sessionId === sessionId && !w.gone)) return;
   const pending = ctx.failingTurnEnds.get(sessionId) ?? [];
   pending.push(info.at);
@@ -828,14 +831,15 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
         at,
         ...(excerpt ? { message: excerpt } : {}),
       };
-      if (w.failedTurns.count >= WORKER_FAILED_AFTER && !openNeedsYou(d, (n) => n.kind === "worker_failed" && n.workerId === sessionId)) {
+      const card = openNeedsYou(d, (n) => n.kind === "worker_failed" && n.workerId === sessionId);
+      const detail = { agent: (AGENTS as Record<string, { label?: string } | undefined>)[w.tool]?.label ?? w.tool, reason: outcome.kind, ...(excerpt ? { message: excerpt } : {}) };
+      if (w.failedTurns.count >= WORKER_FAILED_AFTER && !card) {
         hist(t, at, "worker_failed", `Agent failed twice: ${w.name}`);
-        raiseNeedsYou(d, at, {
-          taskId: t.id,
-          kind: "worker_failed",
-          workerId: sessionId,
-          detail: { agent: (AGENTS as Record<string, { label?: string } | undefined>)[w.tool]?.label ?? w.tool, reason: outcome.kind, ...(excerpt ? { message: excerpt } : {}) },
-        });
+        raiseNeedsYou(d, at, { taskId: t.id, kind: "worker_failed", workerId: sessionId, detail });
+        raised = true;
+      } else if (card && outcome.kind === "sign_in" && card.detail?.reason !== "sign_in") {
+        // An error card the Lead was free to act on now needs the user to sign in.
+        card.detail = detail;
         raised = true;
       }
     }

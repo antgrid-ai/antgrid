@@ -47,7 +47,7 @@ test("a second sign-in failure raises one card, and a third raises no second", a
   expect(items).toHaveLength(1);
   expect(items[0]!.detail).toEqual({ agent: "Claude Code", reason: "sign_in", message: "OAuth token has expired" });
   expect(state().tasks[0]!.history.some((h) => h.kind === "worker_failed")).toBe(true);
-  expect(leadEvents(rig)).toContain("failed twice (sign-in)");
+  expect(leadEvents(rig)).toContain("failed twice to sign in");
   await failTimes(workerId, 1);
   await until(() => (state().workers[0]!.failedTurns?.count ?? 0) >= 3, "third failure");
   expect(open("worker_failed")).toHaveLength(1);
@@ -206,4 +206,67 @@ test("a second retry on a card already answered is refused and the lead hears on
   expect(second.status === "rejected" && (second.reason as { code?: string }).code).toBe("ALREADY_ANSWERED");
   expect(queuedForLead().split("to try again").length - 1).toBe(1);
   expect(state().tasks[0]!.history.filter((h) => h.kind === "worker_retried")).toHaveLength(1);
+});
+
+const ERROR = { message: "socket hang up" };
+
+async function failWithError(workerId: string, n: number): Promise<void> {
+  for (let i = 1; i <= n; i += 1) {
+    const before = state().workers.find((w) => w.sessionId === workerId)?.failedTurns?.count ?? 0;
+    fail(workerId, ERROR);
+    await until(() => (state().workers.find((w) => w.sessionId === workerId)?.failedTurns?.count ?? 0) > before, `error ${i}`);
+  }
+}
+
+test("two errors raise the card but hold nothing: the lead may message, restart or hand the task on", async () => {
+  rig = makeRig();
+  const { id, workerId } = await working(rig);
+  await failWithError(workerId, 2);
+  const card = open("worker_failed");
+  expect(card).toHaveLength(1);
+  expect(card[0]!.detail?.reason).toBe("unknown");
+  await until(() => queuedForLead().includes("failed twice in a row with an error"), "error event");
+  expect(queuedForLead()).toContain("Nothing is held");
+
+  const sent = await rig.call(id, "send_to_worker", { workerId, text: "try a smaller step" });
+  expect(sent.ok).toBe(true);
+  await until(() => toWorker(workerId).includes("try a smaller step"), "line delivered with the card open");
+
+  const stopped = await rig.call(id, "stop_worker", { workerId });
+  expect(stopped.ok).toBe(true);
+  const restarted = await rig.call(id, "restart_worker", { workerId });
+  expect(restarted.ok).toBe(true);
+  expect(open("worker_failed")).toHaveLength(1);
+
+  await rig.call(id, "stop_worker", { workerId });
+  const fresh = await rig.call(id, "restart_worker", { workerId, fresh: true });
+  expect(fresh.ok).toBe(true);
+  // The card named the agent that was replaced.
+  expect(open("worker_failed")).toHaveLength(0);
+});
+
+test("a line queued while a second error turn runs is not held", async () => {
+  rig = makeRig();
+  const { id, workerId } = await working(rig);
+  await failWithError(workerId, 1);
+  rig.deliverable = new Set();
+  const sent = await rig.call(id, "send_to_worker", { workerId, text: "queued during the error turn" });
+  expect(sent.ok).toBe(true);
+  endTurnAsTheCoreDoes(workerId, { stopReason: "error", error: ERROR, at: Date.now() });
+  expect(toWorker(workerId)).toContain("queued during the error turn");
+  await until(() => open("worker_failed").length === 1, "the error card");
+});
+
+test("an error card turns into a held sign-in card when the next failure is sign-in", async () => {
+  rig = makeRig();
+  const { id, workerId } = await working(rig);
+  await failWithError(workerId, 2);
+  expect(open("worker_failed")[0]!.detail?.reason).toBe("unknown");
+  await failWithError(workerId, 1);
+  fail(workerId, AUTH);
+  await until(() => open("worker_failed")[0]?.detail?.reason === "sign_in", "card now asks for a sign-in");
+  expect(open("worker_failed")).toHaveLength(1);
+  await until(() => queuedForLead().includes("failed twice to sign in"), "sign-in event");
+  const refused = await rig.call(id, "send_to_worker", { workerId, text: "after" });
+  expect(refused.ok === false && refused.error.code).toBe("WORKER_FAILED");
 });

@@ -120,6 +120,7 @@ import {
   setWorkerMode,
   startTask,
   undoSafeguard,
+  heldForSignIn,
   openNeedsYou,
   raiseNeedsYou,
   resolveNeedsYou,
@@ -510,8 +511,8 @@ export class LeadService implements LeadServiceHost {
     if (state.lead?.status !== "running") return false;
     const task = state.tasks.find((t) => t.id === worker.taskId);
     if (!task || task.state !== "working" || task.hold) return false;
-    // Lines queued before a second failure wait here; the retry answer drains them.
-    if (openNeedsYou(state, (n) => n.kind === "worker_failed" && n.workerId === id)) return false;
+    // Lines queued before a second sign-in failure wait here; the retry answer drains them.
+    if (heldForSignIn(state, id)) return false;
     // The turn end is delivered as work status before its card can be decided
     // (that waits on git), so a failure that would reach the card holds lines already.
     const undecided = this.ctx.failingTurnEnds.get(id)?.length ?? 0;

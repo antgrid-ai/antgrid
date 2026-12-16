@@ -17,6 +17,7 @@ import { resolveLeadQuestionsFor } from "./ask-user";
 import { sendThroughGate } from "./workers";
 import {
   findTask,
+  heldForSignIn,
   hist,
   isFinished,
   messageById,
@@ -88,9 +89,7 @@ function notSendable(ctx: LeadCtx, task: LeadTask, workerId: string): string | u
   if (task.state !== "working") return "TASK_NOT_ACTIVE";
   if (task.hold) return "TASK_HELD";
   if (w.inControl !== undefined) return "WORKER_BUSY_USER";
-  if (state.needsYou.some((n) => n.resolvedAt === undefined && n.kind === "worker_failed" && n.workerId === w.sessionId)) {
-    return "WORKER_FAILED";
-  }
+  if (heldForSignIn(state, w.sessionId)) return "WORKER_FAILED";
   return undefined;
 }
 

@@ -643,7 +643,9 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   worker_question_closed: (a) =>
     `The agent on task "${t(a)}" was stopped, so Antgrid withdrew its open question to the user.`,
   worker_failed: (a) =>
-    `Agent ${name(String(a.w ?? ""))} on task "${t(a)}" failed twice (${oneLine(a.reason, 20)}). Antgrid asked the user. Until the user retries it or stops the task, messages to it are held, and restarting it, handing the work to a fresh agent or starting another agent for the task is refused. read_agent_history still works.`,
+    a.reason === "sign-in"
+      ? `Agent ${name(String(a.w ?? ""))} on task "${t(a)}" failed twice to sign in. Antgrid asked the user to sign in. Until the user retries it or stops the task, messages to it are held, and restarting it, handing the work to a fresh agent or starting another agent for the task is refused. read_agent_history still works.`
+      : `Agent ${name(String(a.w ?? ""))} on task "${t(a)}" failed twice in a row with an error. Antgrid showed the user a card with Retry and Stop task. Nothing is held: you may send it a different instruction, restart it, or hand the task to a fresh agent, of another kind if you choose. Its reports give the errors and read_agent_history has more. The card closes when one of its turns finishes.`,
   worker_retry: (a) =>
     `The user asked agent ${name(String(a.w ?? ""))} on task "${t(a)}" to try again. Any line held for it is delivered now.`,
   question_to_user_unhandled: (a) =>

@@ -274,7 +274,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
             ),
           );
         }
-        body.add(line(kLeadWorkerFailedNote));
+        body.add(line(leadWorkerFailedNote(reason)));
         body.add(line(leadBlocksTaskOthers(taskTitle)));
         buttons = [
           if (_item.workerId != null)

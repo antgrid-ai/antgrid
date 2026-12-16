@@ -560,8 +560,9 @@ String leadWorkerFailedTitle(String agent, String? reason) => reason == 'sign_in
 String leadWorkerFailedBody(String agent, String? reason) => reason == 'sign_in'
     ? 'Its last two turns failed to sign in. Sign in to $agent on your computer, then press Retry.'
     : 'Its last two turns ended with an error. Open its terminal to see more, then press Retry.';
-const String kLeadWorkerFailedNote =
-    'The lead sends it nothing until you press Retry.';
+String leadWorkerFailedNote(String? reason) => reason == 'sign_in'
+    ? 'The lead sends it nothing until you press Retry.'
+    : 'The lead may try again or hand the task to a fresh agent.';
 const String kLeadAnAgent = 'The agent';
 
 // ---- Base branch -----------------------------------------------------------

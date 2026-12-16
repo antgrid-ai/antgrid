@@ -113,7 +113,7 @@ const WAIT_LABEL: Record<LeadNeedsYouKind, string> = {
   worker_question: "a question from an agent",
   lead_question: "your question to the user",
   lead_unavailable: "the lead being unavailable",
-  worker_failed: "an agent that keeps failing",
+  worker_failed: "an agent that keeps failing (nothing is held)",
 };
 
 /** Every card the user has not answered, newest first: the Lead's questions,
@@ -131,7 +131,7 @@ export function openUserWaits(state: LeadStoreState): OpenUserWait[] {
       taskId: n.taskId,
       title: n.taskId ? (byId.get(n.taskId)?.title ?? "") : "",
       question: needsYouQuestion(n, state),
-      label: WAIT_LABEL[n.kind],
+      label: n.kind === "worker_failed" && n.detail?.reason === "sign_in" ? "an agent that can't sign in" : WAIT_LABEL[n.kind],
       since: n.since,
     });
   }
