@@ -134,7 +134,7 @@ void main() {
 
     expect(find.text('To-do'), findsOneWidget);
     expect(
-      find.text('From TODO.md, imported 10:20 · 3 running · 4 up next'),
+      find.text('From TODO.md, imported 10:20'),
       findsOneWidget,
     );
     expect(find.text('Keep going'), findsOneWidget);
@@ -143,23 +143,25 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Running · 3'), findsOneWidget);
-    expect(find.text('Up next · 4 · drag to reorder'), findsOneWidget);
+    expect(find.text('Up next · 4'), findsOneWidget);
     expect(find.text('Settings search'), findsOneWidget);
     expect(find.text('After Dark mode tokens'), findsOneWidget);
-    expect(find.text('You · TODO.md'), findsNWidgets(0));
+    expect(find.text('You'), findsNothing);
+    expect(find.text('You · TODO.md'), findsNothing);
     expect(find.text('Agent found'), findsNothing, reason: 'needs OK wins');
     expect(find.text('Needs your OK'), findsOneWidget);
     expect(find.text('adds a command'), findsOneWidget);
-    expect(find.text('Lead suggests · 1 of 3'), findsOneWidget);
+    expect(find.text('Lead suggests · 1'), findsOneWidget);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
     expect(find.text('Dropped · 2 ▸'), findsOneWidget);
     expect(
       find.text('To split, rewrite or add items, ask the Lead in the chat.'),
-      findsOneWidget,
+      findsNothing,
     );
     expect(
       find.text('None yet. Tell the lead what should hold for every task.'),
-      findsOneWidget,
+      findsNothing,
+      reason: 'decisions have their own panel',
     );
   });
 
@@ -379,10 +381,10 @@ void main() {
       ),
     );
 
-    expect(find.text('You · after Dark mode tokens'), findsOneWidget);
+    expect(find.text('After Dark mode tokens'), findsOneWidget);
     expect(find.text('Needs your OK · split in two'), findsOneWidget);
     expect(find.text('Agent found · ready'), findsOneWidget);
-    expect(find.text('You · can run alongside'), findsOneWidget);
+    expect(find.text('can run alongside'), findsOneWidget);
     expect(find.byType(CarbonTag), findsNothing);
     expect(find.bySemanticsLabel('More for Export logs'), findsOneWidget);
     semantics.dispose();
@@ -465,7 +467,7 @@ void main() {
 
     await _pump(tester, phone: true);
     expect(find.byType(ReorderableDelayedDragStartListener), findsNWidgets(4));
-    expect(find.text('Up next · 4 · hold ⋮⋮ to reorder'), findsOneWidget);
+    expect(find.text('Up next · 4'), findsOneWidget);
   });
 
   testWidgets('phone targets are at least 44pt and suggestions fold', (
@@ -506,41 +508,15 @@ void main() {
     expect(sent.last['kind'], LeadActionKind.startTask);
   });
 
-  testWidgets('project decisions list live ones and fold the replaced', (
-    tester,
-  ) async {
+  testWidgets('decisions stay out of the to-do panel', (tester) async {
     await _pump(
       tester,
       decisions: [
-        leadDecisionJson(
-          'd1',
-          text: 'Use tabs',
-          scope: 'project',
-          taskId: null,
-          state: 'replaced',
-          replacedBy: 'd2',
-        ),
-        leadDecisionJson(
-          'd2',
-          text: 'Use spaces',
-          scope: 'project',
-          taskId: null,
-          replaces: 'd1',
-        ),
-        leadDecisionJson('d3', text: 'Keep the toast', taskId: null),
+        leadDecisionJson('d2', text: 'Use spaces', scope: 'project', taskId: null),
       ],
     );
-
-    expect(find.text('Project decisions · 1'), findsOneWidget);
-    expect(find.text('Use spaces'), findsOneWidget);
-    expect(find.text('Not on a task yet · 1'), findsOneWidget);
-    expect(find.text('Keep the toast'), findsOneWidget);
-    expect(find.text('Use tabs'), findsNothing);
-
-    await _tap(tester, find.text('Earlier · 1'));
-    final tabs = tester.widget<Text>(find.text('Use tabs'));
-    expect(tabs.style?.decoration, TextDecoration.lineThrough);
-    expect(find.text('Replaced by: Use spaces'), findsOneWidget);
+    expect(find.text('Use spaces'), findsNothing);
+    expect(find.textContaining('Project decisions'), findsNothing);
   });
 
   testWidgets('the close button calls onClose and nothing is Material', (

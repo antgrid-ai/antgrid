@@ -8,11 +8,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-    'first approval seen and raw transcript persist and default to false',
+    'raw transcript persists and defaults to false',
     () async {
       useInMemoryPrefs();
       final prefs = await openAppSettingsPrefs();
-      expect(AppSettings.fromPrefs(prefs).leadFirstApprovalSeen, isFalse);
       expect(AppSettings.fromPrefs(prefs).showLeadRawTranscript, isFalse);
 
       final container = ProviderContainer(
@@ -25,18 +24,12 @@ void main() {
       addTearDown(container.dispose);
       final service = container.read(appSettingsServiceProvider.notifier);
 
-      await service.setLeadFirstApprovalSeen();
       await service.setShowLeadRawTranscript(true);
 
-      expect(container.read(appSettingsServiceProvider).leadFirstApprovalSeen,
-          isTrue);
-      final reloaded = AppSettings.fromPrefs(prefs);
-      expect(reloaded.leadFirstApprovalSeen, isTrue);
-      expect(reloaded.showLeadRawTranscript, isTrue);
+      expect(AppSettings.fromPrefs(prefs).showLeadRawTranscript, isTrue);
 
       await service.setShowLeadRawTranscript(false);
       expect(AppSettings.fromPrefs(prefs).showLeadRawTranscript, isFalse);
-      expect(AppSettings.fromPrefs(prefs).leadFirstApprovalSeen, isTrue);
     },
   );
 

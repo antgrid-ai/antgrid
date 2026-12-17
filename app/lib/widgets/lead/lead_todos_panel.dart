@@ -15,7 +15,6 @@ import '../../models/lead_state.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
-import 'lead_decision_list.dart';
 import 'lead_issue_link.dart';
 import 'lead_panel_focus.dart';
 
@@ -32,8 +31,7 @@ TextStyle _mono(CarbonThemeData t, {Color? color}) =>
     t.typography.code.copyWith(color: color ?? t.colors.textPrimary);
 
 /// Running work and the queue behind it: what is up next and in what order,
-/// what the lead suggests, what was dropped, and the decisions that hold for
-/// every task. Desktop shows it over the workspace tabs; the phone presents
+/// what the lead suggests, and what was dropped. Desktop shows it over the workspace tabs; the phone presents
 /// it as a sheet.
 class LeadTodosPanel extends ConsumerStatefulWidget {
   const LeadTodosPanel({
@@ -142,15 +140,11 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
     final sub = leadTodosSub(
       file: planFile,
       time: plan == null ? null : clockTime(leadTime(plan.at)),
-      running: running.length,
-      upNext: upNext.length,
       phone: phone,
     );
 
     final suggestions = todos.suggestions;
     final droppedCount = todos.droppedCount + todos.leftOut.length;
-    final projectLive = state.projectLive;
-    final unused = state.unused;
 
     final body = Padding(
       padding: const EdgeInsets.all(CarbonSpacing.spacing05),
@@ -166,7 +160,7 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
           ],
           if (upNext.isNotEmpty) ...[
             const SizedBox(height: CarbonSpacing.spacing05),
-            _heading(t, leadUpNextHeading(upNext.length, phone: phone)),
+            _heading(t, leadUpNextHeading(upNext.length)),
             _upNextList(context, upNext, phone),
           ],
           if (suggestions.isNotEmpty) ...[
@@ -177,36 +171,6 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
             const SizedBox(height: CarbonSpacing.spacing04),
             _dropped(context, todos, droppedCount),
           ],
-          const SizedBox(height: CarbonSpacing.spacing05),
-          _heading(t, leadProjectDecisionsTitle(projectLive.length)),
-          if (projectLive.isEmpty && state.projectEnded.isEmpty)
-            Text(kLeadProjectDecisionsEmpty, style: _body(t, color: c.textSecondary))
-          else
-            LeadDecisionList(
-              live: projectLive,
-              ended: state.projectEnded,
-              mode: LeadDecisionListMode.project,
-            ),
-          const SizedBox(height: CarbonSpacing.spacing05),
-          _heading(t, leadReportingDecisionsTitle(state.leadLive.length)),
-          if (state.leadLive.isEmpty && state.leadEnded.isEmpty)
-            Text(
-              kLeadReportingDecisionsEmpty,
-              style: _body(t, color: c.textSecondary),
-            )
-          else
-            LeadDecisionList(
-              live: state.leadLive,
-              ended: state.leadEnded,
-              mode: LeadDecisionListMode.lead,
-            ),
-          if (unused.isNotEmpty) ...[
-            const SizedBox(height: CarbonSpacing.spacing04),
-            _heading(t, leadUnusedDecisionsTitle(unused.length)),
-            LeadDecisionList(live: unused, mode: LeadDecisionListMode.unused),
-          ],
-          const SizedBox(height: CarbonSpacing.spacing05),
-          Text(kLeadTodosFooter, style: _helper(t)),
         ],
       ),
     );
@@ -254,7 +218,7 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
     ),
   );
 
-  Widget _header(BuildContext context, String sub, bool phone) {
+  Widget _header(BuildContext context, String? sub, bool phone) {
     final t = CarbonTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(
@@ -282,7 +246,8 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
                       ),
                     ),
                   ),
-                  Text(sub, style: _body(t, color: t.colors.textSecondary)),
+                  if (sub != null)
+                    Text(sub, style: _body(t, color: t.colors.textSecondary)),
                 ],
               ),
             ),
@@ -506,8 +471,8 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
   }
 }
 
-/// What one source of an item reads as, and the tag colour that goes with it.
-({String label, CarbonTagColor color}) _sourceTag(LeadTodoItemModel i) =>
+/// The tag for an item someone else added; the owner's own items carry none.
+({String label, CarbonTagColor color})? _sourceTag(LeadTodoItemModel i) =>
     switch (i.source) {
       LeadTodosSource.agent => (
         label: kLeadSourceAgentFound,
@@ -517,12 +482,7 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
         label: kLeadSourceLeadSuggested,
         color: CarbonTagColor.purple,
       ),
-      _ => (
-        label: i.fromFile == null || i.fromFile!.isEmpty
-            ? kLeadSourceYou
-            : leadSourceYouFile(i.fromFile!),
-        color: CarbonTagColor.gray,
-      ),
+      _ => null,
     };
 
 /// The line under an item's title: its order note, what it waits on, where an
@@ -543,13 +503,11 @@ String _phoneMetaLine(LeadTodoItemModel i) {
   if (reason != null) return leadNeedsOkReason(reason);
   final waitsOn = present(i.waitsOn);
   final agent = i.source == LeadTodosSource.agent;
-  final lead = i.source == LeadTodosSource.lead;
-  if (!agent && !lead && waitsOn != null) return leadYouAfter(waitsOn);
   if (agent && i.ready && waitsOn == null && present(i.orderNote) == null) {
     return kLeadAgentFoundReady;
   }
   return [
-    agent || lead ? _sourceTag(i).label : kLeadSourceYou,
+    ?_sourceTag(i)?.label,
     ?present(i.orderNote),
     if (waitsOn != null) leadAfterTask(waitsOn),
     if (present(i.foundInTitle) case final found?) leadFoundIn(found),
@@ -691,43 +649,45 @@ class _UpNextRow extends ConsumerWidget {
       ),
     );
 
+    final desktopMeta = <Widget>[
+      if (needsOk)
+        const LeadNeedsOkTag()
+      else if (tag != null)
+        CarbonTag(
+          label: tag.label,
+          color: tag.color,
+          size: CarbonTagSize.small,
+        ),
+      if (item.link != null)
+        const CarbonTag(
+          label: kLeadFromTracker,
+          color: CarbonTagColor.gray,
+          size: CarbonTagSize.small,
+        ),
+      if (meta.isNotEmpty) Text(meta, style: _body(t, color: c.textSecondary)),
+    ];
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(item.title, style: _body(t)),
-        const SizedBox(height: CarbonSpacing.spacing02),
-        if (phone)
+        if (phone && meta.isNotEmpty) ...[
+          const SizedBox(height: CarbonSpacing.spacing02),
           Text(
             meta,
             style: _helper(
               t,
             ).copyWith(color: needsOk ? c.textPrimary : c.textSecondary),
-          )
-        else
+          ),
+        ] else if (!phone && desktopMeta.isNotEmpty) ...[
+          const SizedBox(height: CarbonSpacing.spacing02),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: CarbonSpacing.spacing03,
             runSpacing: CarbonSpacing.spacing02,
-            children: [
-              if (needsOk)
-                const LeadNeedsOkTag()
-              else
-                CarbonTag(
-                  label: tag.label,
-                  color: tag.color,
-                  size: CarbonTagSize.small,
-                ),
-              if (item.link != null)
-                const CarbonTag(
-                  label: kLeadFromTracker,
-                  color: CarbonTagColor.gray,
-                  size: CarbonTagSize.small,
-                ),
-              if (meta.isNotEmpty)
-                Text(meta, style: _body(t, color: c.textSecondary)),
-            ],
+            children: desktopMeta,
           ),
+        ],
         if (item.link != null)
           LeadIssueLink(link: item.link!, showTag: phone),
       ],

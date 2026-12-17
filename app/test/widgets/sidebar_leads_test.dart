@@ -87,6 +87,8 @@ void main() {
     SidebarGroupBy mode = SidebarGroupBy.date,
     bool needsYou = false,
     CarbonDensity? density,
+    List<String> quietPushes = const [],
+    bool stateLoaded = true,
   }) async {
     final s = summary ?? _summary();
     final List<Override> o = [
@@ -110,12 +112,22 @@ void main() {
       ]),
       leadStateProvider('p1').overrideWith(
         (ref) => Stream.value(
-          leadStateFixture(
-            tasks: [
-              leadTaskJson('t2', title: 'Second task', order: 2),
-              leadTaskJson('t1', title: 'First task', order: 1),
-            ],
-          ),
+          stateLoaded
+              ? leadStateFixture(
+                  tasks: [
+                    leadTaskJson('t2', title: 'Second task', order: 2),
+                    leadTaskJson('t1', title: 'First task', order: 1),
+                  ],
+                  lead: {
+                    'sessionId': 's-lead',
+                    'tool': 'claude',
+                    'status': 'running',
+                    'concurrency': 3,
+                    'workerMode': 'auto',
+                    'quietPushes': quietPushes,
+                  },
+                )
+              : null,
         ),
       ),
     ];
@@ -310,5 +322,66 @@ void main() {
       findsOneWidget,
     );
     handle.dispose();
+  });
+
+  testWidgets('the row menu ticks what the lead notifies, between Pause and '
+      'Close', (tester) async {
+    await pump(tester, quietPushes: const ['worker_exited']);
+    await openMenu(tester);
+
+    final menu = tester.widget<CarbonOverflowMenu>(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CarbonOverflowMenu &&
+            w.semanticLabel == 'Actions for antgrid lead',
+      ),
+    );
+    final ticks = {
+      for (final g in menu.entries.whereType<CarbonMenuGroup>())
+        for (final i in g.children.whereType<CarbonMenuCheckItem>())
+          i.label: i.checked,
+    };
+    expect(ticks, {kLeadNotifyDone: true, kLeadNotifyAgentExit: false});
+    expect(find.text(kLeadNotifyMe), findsOneWidget);
+    expect(find.text(kLeadNotifyDone), findsOneWidget);
+    expect(find.text(kLeadNotifyAgentExit), findsOneWidget);
+    expect(find.text(kLeadNotifyAlwaysNote), findsOneWidget);
+    expect(top(tester, kLeadMenuPause), lessThan(top(tester, kLeadNotifyMe)));
+    expect(
+      top(tester, kLeadNotifyAlwaysNote),
+      lessThan(top(tester, kLeadMenuClose)),
+    );
+  });
+
+  testWidgets('opening the row menu warms the project for its ticks', (
+    tester,
+  ) async {
+    await pump(tester, stateLoaded: false);
+    expect(warmed, 0);
+    await openMenu(tester);
+    expect(warmed, 1);
+    expect(find.text(kLeadNotifyMe), findsNothing);
+    expect(find.text(kLeadMenuClose), findsOneWidget);
+  });
+
+  test('a tick changes its own kind and keeps the other', () {
+    const both = (done: true, exited: true);
+    expect(leadQuietKindsAfter(both, LeadQuietPushKind.done, false), ['done']);
+    expect(
+      leadQuietKindsAfter(
+        (done: false, exited: true),
+        LeadQuietPushKind.workerExited,
+        false,
+      ),
+      ['done', 'worker_exited'],
+    );
+    expect(
+      leadQuietKindsAfter(
+        (done: false, exited: false),
+        LeadQuietPushKind.done,
+        true,
+      ),
+      ['worker_exited'],
+    );
   });
 }

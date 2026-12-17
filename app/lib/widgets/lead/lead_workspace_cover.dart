@@ -3,11 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../lead/lead_open_task.dart';
 import '../../lead/lead_ui_api.dart';
+import 'lead_decisions_panel.dart';
 import 'lead_todos_panel.dart';
 import 'lead_task_panel.dart';
 
-/// Puts the lead's task or to-do panel over the workspace tabs while one is
-/// open.
+/// Puts the lead's task, to-do or Decisions panel over the workspace tabs
+/// while one is open.
 ///
 /// The tabs stay in the tree, offstage and with tickers off, so a terminal or
 /// the preview webview is not torn down just because a task was opened.
@@ -50,6 +51,11 @@ class LeadWorkspaceCover extends ConsumerWidget {
                 sheet: false,
                 onClose: () =>
                     ref.read(leadTodosPanelProvider.notifier).set(null),
+              ),
+              LeadSlotDecisions() => LeadDecisionsPanel(
+                sheet: false,
+                onClose: () =>
+                    ref.read(leadDecisionsPanelProvider.notifier).set(null),
               ),
             },
           ),

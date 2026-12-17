@@ -7,6 +7,8 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../util/relative_time.dart';
+import 'lead_decisions_panel.dart'
+    show leadHasPanelDecisions, leadPanelDecisionCount;
 import 'lead_glyph.dart';
 
 /// Active tasks at which the desktop strip stops drawing one chip each.
@@ -23,6 +25,8 @@ class LeadTaskStrip extends ConsumerStatefulWidget {
     required this.onOpenTask,
     required this.onOpenTodos,
     this.todosOpen = false,
+    required this.onOpenDecisions,
+    this.decisionsOpen = false,
   });
 
   final LeadStateModel state;
@@ -35,6 +39,12 @@ class LeadTaskStrip extends ConsumerStatefulWidget {
   /// The desktop to-do panel is showing, so its pill reads as pressed.
   final bool todosOpen;
 
+  /// Opens the project's decisions: the desktop panel or the phone's sheet.
+  final VoidCallback onOpenDecisions;
+
+  /// The desktop Decisions panel is showing, so its pill reads as pressed.
+  final bool decisionsOpen;
+
   @override
   ConsumerState<LeadTaskStrip> createState() => _LeadTaskStripState();
 }
@@ -42,6 +52,10 @@ class LeadTaskStrip extends ConsumerStatefulWidget {
 class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
   bool _listOpen = false;
   bool _doneOpen = false;
+
+  /// How many decisions the Decisions entry counts, or null when there are
+  /// none to show; set at the top of each build.
+  int? _decisions;
 
   static int _rank(LeadTaskState s) => switch (s) {
     LeadTaskState.needsYou => 0,
@@ -76,7 +90,9 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         upNext > 0 ||
         todos.suggestions.isNotEmpty ||
         todos.waitingPlan != null;
-    if (active.isEmpty && finished.isEmpty && !hasTodos) {
+    final hasDecisions = leadHasPanelDecisions(widget.state);
+    _decisions = hasDecisions ? leadPanelDecisionCount(widget.state) : null;
+    if (active.isEmpty && finished.isEmpty && !hasTodos && !hasDecisions) {
       return const SizedBox.shrink();
     }
 
@@ -123,9 +139,18 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     bool hasTodos,
   ) {
     final t = CarbonTheme.of(context);
-    // With no tasks the list would hold only the to-do list row, so the header is
-    // that row.
-    if (total == 0) return _todosRow(context, upNext);
+    // With no tasks the list would hold only the to-do and decisions rows, so
+    // those are the header.
+    if (total == 0) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (hasTodos) _todosRow(context, upNext),
+          ?_decisionsRow(context),
+        ],
+      );
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -145,6 +170,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
             for (final task in [...active, ...finished])
               _listRow(context, task),
             if (hasTodos) _todosRow(context, upNext),
+            ?_decisionsRow(context),
           ]),
       ],
     );
@@ -190,6 +216,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
               for (final task in [...active, ...finished])
                 _listRow(context, task),
               if (hasTodos) _todosRow(context, upNext),
+              ?_decisionsRow(context),
             ]),
         ],
       );
@@ -214,6 +241,13 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
                   pressed: widget.todosOpen,
                   onPressed: _toggleTodos,
                 ),
+              if (_decisions case final n?)
+                _pill(
+                  context,
+                  leadDecisionsRow(n, open: widget.decisionsOpen),
+                  pressed: widget.decisionsOpen,
+                  onPressed: _toggleDecisions,
+                ),
               if (finished.isNotEmpty)
                 _pill(
                   context,
@@ -236,6 +270,14 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       ref.read(leadTodosPanelProvider.notifier).set(null);
     } else {
       widget.onOpenTodos();
+    }
+  }
+
+  void _toggleDecisions() {
+    if (widget.decisionsOpen) {
+      ref.read(leadDecisionsPanelProvider.notifier).set(null);
+    } else {
+      widget.onOpenDecisions();
     }
   }
 
@@ -323,6 +365,17 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
           textWidth(
             TextSpan(
               text: leadUpNextToggle(upNext, open: true),
+              style: _chipStyle(t),
+            ),
+          ) +
+          _gap;
+    }
+    if (_decisions case final n?) {
+      sum +=
+          _padX * 2 +
+          textWidth(
+            TextSpan(
+              text: leadDecisionsRow(n, open: true),
               style: _chipStyle(t),
             ),
           ) +
@@ -430,12 +483,20 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
 
   /// The to-do list is reached from the task list where the desktop pill and the
   /// phone header have no room for a second target.
-  Widget _todosRow(BuildContext context, int upNext) {
+  Widget _todosRow(BuildContext context, int upNext) =>
+      _openRow(context, leadUpNextToggle(upNext, open: false), widget.onOpenTodos);
+
+  /// Under the to-do row, for the same reason; null with no decisions.
+  Widget? _decisionsRow(BuildContext context) => switch (_decisions) {
+    final n? => _openRow(context, leadDecisionsRow(n), widget.onOpenDecisions),
+    null => null,
+  };
+
+  Widget _openRow(BuildContext context, String label, VoidCallback onPressed) {
     final t = CarbonTheme.of(context);
-    final label = leadUpNextToggle(upNext, open: false);
     return CarbonInteraction(
       label: label,
-      onPressed: widget.onOpenTodos,
+      onPressed: onPressed,
       builder: (context, s, _) => CarbonFocusRing(
         visible: s.focusVisible,
         child: ConstrainedBox(

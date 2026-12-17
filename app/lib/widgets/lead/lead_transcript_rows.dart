@@ -415,6 +415,8 @@ TranscriptSessionExtras? _extras(
     onOpenTask: openTask,
     onOpenTodos: () => openLeadTodos(context, ref, sessionId),
     todosOpen: slot is LeadSlotTodos && slot.sessionId == sessionId,
+    onOpenDecisions: () => openLeadDecisions(context, ref, sessionId),
+    decisionsOpen: slot is LeadSlotDecisions && slot.sessionId == sessionId,
   );
   return TranscriptSessionExtras(
     rows: (base) =>

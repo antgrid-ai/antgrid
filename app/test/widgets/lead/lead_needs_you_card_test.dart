@@ -181,7 +181,6 @@ void main() {
     final cleanup = y(find.text("Couldn't clean up Rate limit on relay hello"));
     expect(exited, lessThan(approval));
     expect(approval, lessThan(cleanup));
-    expect(find.text(kLeadFirstApprovalLine), findsOneWidget);
   });
 
   testWidgets('pinned stack shows a lead prompt that has no task', (tester) async {

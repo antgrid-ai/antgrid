@@ -214,14 +214,9 @@ String leadWaitsOn(String goalRef) => 'Waits on $goalRef';
 
 const String kLeadApproveOnce = 'Approve once';
 const String kLeadApprovalDefaultQuestion = 'An agent is asking to go ahead.';
-const String kLeadFirstApprovalLine =
-    'Your agent stopped to ask before it goes ahead.';
 const String kLeadApprovalLeadQuestion = 'The lead is asking to go ahead.';
 const String kLeadApprovalWhereLead = 'Runs in the project folder';
-const String kLeadApprovalWhere = "Runs in this task's own copy";
 const String kLeadBlocksMerge = 'Blocks the merge.';
-const String kLeadApprovalLock =
-    "Only these buttons approve it. A chat message can't.";
 
 String leadApprovalHeader(String task, String goalTitle) =>
     'Needs you · $task › $goalTitle';
@@ -649,6 +644,13 @@ String leadProjectDecisionsTitle(int n) => 'Project decisions · $n';
 const String kLeadProjectDecisionsEmpty =
     'None yet. Tell the lead what should hold for every task.';
 String leadUnusedDecisionsTitle(int n) => 'Not on a task yet · $n';
+const String kLeadDecisionsTitle = 'Decisions';
+const String kLeadCloseDecisionsAria = 'Close decisions';
+
+/// The task strip's way into the Decisions panel; the count is the live
+/// decisions the panel lists.
+String leadDecisionsRow(int n, {bool open = false}) =>
+    '${n == 0 ? 'Decisions' : 'Decisions · $n'} ${open ? '▾' : '▸'}';
 const String kLeadDecisionMenuAria = 'Decision options';
 const String kLeadDecisionGone = 'That decision is no longer there.';
 
@@ -682,19 +684,12 @@ String leadUpNextToggle(int n, {required bool open}) =>
     '$n up next ${open ? '▾' : '▸'}';
 const String kLeadTodosTitle = 'To-do';
 
-/// With no [file] the source clause is left off; the phone also drops the
-/// import time.
-String leadTodosSub({
-  String? file,
-  String? time,
-  required int running,
-  required int upNext,
-  bool phone = false,
-}) {
-  final counts = '$running running · $upNext up next';
-  if (file == null || file.isEmpty) return counts;
-  if (phone || time == null) return 'From $file · $counts';
-  return 'From $file, imported $time · $counts';
+/// Null with no [file]: the section headings already carry the counts. The
+/// phone also drops the import time.
+String? leadTodosSub({String? file, String? time, bool phone = false}) {
+  if (file == null || file.isEmpty) return null;
+  if (phone || time == null) return 'From $file';
+  return 'From $file, imported $time';
 }
 
 const String kLeadCloseTodosAria = 'Close to-do list';
@@ -706,17 +701,12 @@ const String kLeadKeepGoingWaits = 'Keep going waits for you';
 String leadTodosRunning(int n) => 'Running · $n';
 String leadRunningPhone(String now) => 'Running · $now';
 const String kLeadOpenArrow = 'Open ▸';
-String leadUpNextHeading(int n, {bool phone = false}) => phone
-    ? 'Up next · $n · hold ⋮⋮ to reorder'
-    : 'Up next · $n · drag to reorder';
-String leadSourceYouFile(String f) => 'You · $f';
-const String kLeadSourceYou = 'You';
+String leadUpNextHeading(int n) => 'Up next · $n';
 const String kLeadSourceAgentFound = 'Agent found';
 const String kLeadSourceLeadSuggested = 'Lead suggested';
 const String kLeadSourceNeedsOk = 'Needs your OK';
 String leadAfterTask(String t) => 'After $t';
 String leadFoundIn(String t) => 'Found in $t';
-String leadYouAfter(String t) => 'You · after $t';
 String leadNeedsOkReason(String r) => 'Needs your OK · $r';
 const String kLeadAgentFoundReady = 'Agent found · ready';
 const String kLeadOk = 'OK';
@@ -725,7 +715,7 @@ String leadMoreFor(String t) => 'More for $t';
 const String kLeadMoveToTop = 'Move to top';
 const String kLeadMoveDown = 'Move down';
 const String kLeadDrop = 'Drop';
-String leadSuggestsHeading(int n) => 'Lead suggests · $n of 3';
+String leadSuggestsHeading(int n) => 'Lead suggests · $n';
 String leadSuggestsCollapsed(int n) => 'Lead suggests · $n ▸';
 const String kLeadAdd = 'Add';
 const String kLeadDismiss = 'Dismiss';
@@ -749,8 +739,6 @@ String leadDroppedRow(
 
 String leadLeftOutAtImport(String text, String why) =>
     '$text · left out at import, $why';
-const String kLeadTodosFooter =
-    'To split, rewrite or add items, ask the Lead in the chat.';
 
 // ---- Plan card -------------------------------------------------------------
 
@@ -921,10 +909,9 @@ const String kLeadCancelWakeAria = "Cancel the lead's check-back";
 
 // ---- Notifications ---------------------------------------------------------------
 
-const String kLeadNotifyDone = 'Notify when a task is done';
-const String kLeadNotifyAgentExit = 'Notify when an agent exits';
-const String kLeadSettingOn = 'On';
-const String kLeadSettingOff = 'Off';
+const String kLeadNotifyMe = 'Notify me';
+const String kLeadNotifyDone = 'When a task is done';
+const String kLeadNotifyAgentExit = 'When an agent exits';
 const String kLeadNotifyAlwaysNote =
     'Approvals and questions always notify you.';
 

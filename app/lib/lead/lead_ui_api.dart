@@ -626,30 +626,50 @@ final NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>
 leadPanelTaskProvider =
     NotifierProvider<ValueController<LeadPanelTarget?>, LeadPanelTarget?>(
       () => _ExclusivePanel<LeadPanelTarget>(
-        (ref) => ref.read(leadTodosPanelProvider.notifier),
+        (ref) => [
+          ref.read(leadTodosPanelProvider.notifier),
+          ref.read(leadDecisionsPanelProvider.notifier),
+        ],
       ),
     );
 
-/// A panel selection that closes the other desktop panel when it opens, since
-/// the two share one slot.
+/// A panel selection that closes the other desktop panels when it opens, since
+/// they share one slot.
 class _ExclusivePanel<T> extends ValueController<T?> {
-  _ExclusivePanel(this._other) : super(null);
-  final ValueController<Object?> Function(Ref ref) _other;
+  _ExclusivePanel(this._others) : super(null);
+  final List<ValueController<Object?>> Function(Ref ref) _others;
 
   @override
   void set(T? value) {
     super.set(value);
-    if (value != null) _other(ref).set(null);
+    if (value == null) return;
+    for (final other in _others(ref)) {
+      other.set(null);
+    }
   }
 }
 
-/// The Lead chat whose to-do panel is open on the desktop. Showing it and a
-/// task panel are exclusive.
+/// The Lead chat whose to-do panel is open on the desktop.
 final NotifierProvider<ValueController<String?>, String?>
 leadTodosPanelProvider =
     NotifierProvider<ValueController<String?>, String?>(
       () => _ExclusivePanel<String>(
-        (ref) => ref.read(leadPanelTaskProvider.notifier),
+        (ref) => [
+          ref.read(leadPanelTaskProvider.notifier),
+          ref.read(leadDecisionsPanelProvider.notifier),
+        ],
+      ),
+    );
+
+/// The Lead chat whose Decisions panel is open on the desktop.
+final NotifierProvider<ValueController<String?>, String?>
+leadDecisionsPanelProvider =
+    NotifierProvider<ValueController<String?>, String?>(
+      () => _ExclusivePanel<String>(
+        (ref) => [
+          ref.read(leadPanelTaskProvider.notifier),
+          ref.read(leadTodosPanelProvider.notifier),
+        ],
       ),
     );
 

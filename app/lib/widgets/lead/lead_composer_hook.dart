@@ -14,9 +14,6 @@ import '../transcript/composer_override.dart';
 import '../../screens/leads_screen.dart' show kLeadDefaultConcurrency, kLeadMaxConcurrency;
 import 'lead_composer_target.dart';
 
-const String _kOn = 'on';
-const String _kOff = 'off';
-
 typedef _PickerState = ({int index, int? dismissedStart});
 
 class _PickerController extends Notifier<_PickerState> {
@@ -73,43 +70,6 @@ class LeadComposerOverride extends ComposerOverride {
     if (run == null || run.status == LeadRunStatus.closed || mode == null) {
       return const [];
     }
-    // No optimistic value: the label moves when the bridge echoes the change.
-    ComposerExtraSetting notice(LeadQuietPushKind kind, String label) {
-      final on = run.notifies(kind);
-      return ComposerExtraSetting(
-        field: 'notify-${kind.wire}',
-        label: label,
-        value: on ? _kOn : _kOff,
-        quietValue: _kOn,
-        options: const [
-          ComposerExtraOption(
-            value: _kOn,
-            label: kLeadSettingOn,
-            description: kLeadNotifyAlwaysNote,
-          ),
-          ComposerExtraOption(
-            value: _kOff,
-            label: kLeadSettingOff,
-            description: kLeadNotifyAlwaysNote,
-          ),
-        ],
-        onChanged: (value) {
-          // The whole muted set goes in one request, so the other kind's
-          // current state is carried over rather than reset.
-          final muted = {
-            for (final k in LeadQuietPushKind.values)
-              if (k == kind ? value == _kOff : !run.notifies(k)) k,
-          };
-          final actions = LeadActions.of(context, _ref);
-          detached(
-            'LeadComposer',
-            'set quiet pushes failed',
-            () => actions.setQuietPushes(muted),
-          );
-        },
-      );
-    }
-
     return [
       ComposerExtraSetting(
         field: 'workerMode',
@@ -155,8 +115,6 @@ class LeadComposerOverride extends ComposerOverride {
           );
         },
       ),
-      notice(LeadQuietPushKind.done, kLeadNotifyDone),
-      notice(LeadQuietPushKind.workerExited, kLeadNotifyAgentExit),
     ];
   }
 

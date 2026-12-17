@@ -8,7 +8,6 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
-import '../../services/app_settings_service.dart';
 import '../../util/relative_time.dart';
 import 'lead_approval_card.dart';
 import 'lead_question_choices.dart';
@@ -742,11 +741,7 @@ class LeadPinnedStack extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final seen = ref.watch(
-      appSettingsServiceProvider.select((s) => s.leadFirstApprovalSeen),
-    );
-
-    final entries = <({int at, Widget Function(bool first) build, bool approval})>[];
+    final entries = <({int at, Widget Function() build})>[];
     for (final a in state.approvals) {
       if (a.state != LeadApprovalState.open) continue;
       LeadTaskModel? owner;
@@ -756,18 +751,13 @@ class LeadPinnedStack extends ConsumerWidget {
       if (owner == null && a.kind != LeadApprovalKind.leadPrompt) continue;
       entries.add((
         at: a.createdAt,
-        approval: true,
         // The focus node sits above the keyed subtree so a reveal can move
         // focus to the card from the key's context.
-        build: (first) => Focus(
+        build: () => Focus(
           skipTraversal: true,
           child: KeyedSubtree(
             key: approvalKeys.putIfAbsent(a.id, GlobalKey.new),
-            child: LeadApprovalCard(
-              approval: a,
-              task: owner,
-              showFirstApprovalLine: first,
-            ),
+            child: LeadApprovalCard(approval: a, task: owner),
           ),
         ),
       ));
@@ -781,8 +771,7 @@ class LeadPinnedStack extends ConsumerWidget {
       }
       entries.add((
         at: n.since,
-        approval: false,
-        build: (_) => Focus(
+        build: () => Focus(
           skipTraversal: true,
           child: KeyedSubtree(
             key: approvalKeys.putIfAbsent('needs_you:${n.id}', GlobalKey.new),
@@ -802,15 +791,12 @@ class LeadPinnedStack extends ConsumerWidget {
     final writeFailing = state.storeWriteFailing;
     if (entries.isEmpty && !writeFailing) return const SizedBox.shrink();
 
-    var firstApprovalSeenInList = false;
     final cards = <Widget>[];
     for (final e in entries) {
-      final first = e.approval && !seen && !firstApprovalSeenInList;
-      if (e.approval) firstApprovalSeenInList = true;
       if (cards.isNotEmpty) {
         cards.add(const SizedBox(height: CarbonSpacing.spacing03));
       }
-      cards.add(e.build(first));
+      cards.add(e.build());
     }
 
     // A share of what is left above the on-screen keyboard: a hint typed into

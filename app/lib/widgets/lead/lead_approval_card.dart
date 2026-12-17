@@ -8,7 +8,6 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
-import '../../services/app_settings_service.dart';
 import '../../util/relative_time.dart';
 import 'lead_selectable.dart';
 
@@ -36,22 +35,18 @@ class LeadCardTile extends StatelessWidget {
 
 /// A request to run a command, from a worker or from the Lead itself, pinned
 /// above the composer. Only its buttons answer it: the bridge ignores any chat
-/// message as an approval, so the card says so next to the lock.
+/// message as an approval.
 class LeadApprovalCard extends ConsumerWidget {
   const LeadApprovalCard({
     super.key,
     required this.approval,
     required this.task,
-    required this.showFirstApprovalLine,
     this.inPanel = false,
   });
 
   final LeadApprovalModel approval;
   /// Null for the Lead's own request, which belongs to no task.
   final LeadTaskModel? task;
-
-  /// Only the first approval card the app ever shows carries the extra line.
-  final bool showFirstApprovalLine;
 
   /// Inside the task panel the task is already known, so the header drops it.
   final bool inPanel;
@@ -61,14 +56,7 @@ class LeadApprovalCard extends ConsumerWidget {
     WidgetRef ref,
     LeadApprovalDecision decision,
   ) async {
-    final actions = LeadActions.of(context, ref);
-    final settings = ref.read(appSettingsServiceProvider.notifier);
-    final first = showFirstApprovalLine;
-    final outcome = await actions.answerApproval(approval.id, decision);
-    final answered =
-        outcome is LeadOk ||
-        (outcome is LeadRefused && outcome.code == 'ALREADY_ANSWERED');
-    if (answered && first) unawaited(settings.setLeadFirstApprovalSeen());
+    await LeadActions.of(context, ref).answerApproval(approval.id, decision);
   }
 
   LeadGoalModel? get _goal {
@@ -109,11 +97,13 @@ class LeadApprovalCard extends ConsumerWidget {
         : onMerge
         ? kLeadBlocksMerge
         : leadBlocksTask(owner.title);
-    final where = owner == null
+    // A task's own copy is the usual place, so only the others are named.
+    final String? where = owner == null
         ? kLeadApprovalWhereLead
         : owner.noBranch
         ? kLeadNoBranchApproval
-        : kLeadApprovalWhere;
+        : null;
+    final place = [?where, ?blocks].join(phone ? '. ' : '\n');
 
     final secondary = ty.body.copyWith(color: c.textSecondary);
 
@@ -153,18 +143,6 @@ class LeadApprovalCard extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: CarbonSpacing.spacing03),
-                CarbonTooltip(
-                  message: kLeadApprovalLock,
-                  showOnTap: phone,
-                  child: Semantics(
-                    label: kLeadApprovalLock,
-                    child: CarbonIcon(
-                      CarbonIcons.locked,
-                      color: c.iconSecondary,
-                    ),
-                  ),
-                ),
                 if (!inPanel) ...[
                   const SizedBox(width: CarbonSpacing.spacing03),
                   Text(since, style: ty.label.copyWith(color: c.textSecondary)),
@@ -173,10 +151,6 @@ class LeadApprovalCard extends ConsumerWidget {
             ),
             const SizedBox(height: CarbonSpacing.spacing03),
             Text(question, style: ty.heading.copyWith(color: c.textPrimary)),
-            if (showFirstApprovalLine) ...[
-              const SizedBox(height: CarbonSpacing.spacing02),
-              Text(kLeadFirstApprovalLine, style: secondary),
-            ],
             const SizedBox(height: CarbonSpacing.spacing03),
             LeadSelectable(
               child: DecoratedBox(
@@ -200,12 +174,9 @@ class LeadApprovalCard extends ConsumerWidget {
                 style: ty.body.copyWith(color: c.textError),
               ),
             ],
-            const SizedBox(height: CarbonSpacing.spacing03),
-            if (phone)
-              Text(blocks == null ? where : '$where. $blocks', style: secondary)
-            else ...[
-              Text(where, style: secondary),
-              if (blocks != null) Text(blocks, style: secondary),
+            if (place.isNotEmpty) ...[
+              const SizedBox(height: CarbonSpacing.spacing03),
+              Text(place, style: secondary),
             ],
             const SizedBox(height: CarbonSpacing.spacing04),
             if (phone)

@@ -12,12 +12,11 @@ import 'package:flutter_test/flutter_test.dart';
 import '../../helpers/prefs_test_mock.dart';
 import '../../lead/lead_fixtures.dart';
 
-late ProviderContainer _container;
 
 Future<void> _pump(
   WidgetTester tester, {
   Map<String, Object?>? approval,
-  bool first = false,
+  bool noBranch = false,
   bool phone = false,
   bool inPanel = false,
   List<Map<String, Object?>>? sent,
@@ -28,7 +27,14 @@ Future<void> _pump(
   tester.view.physicalSize = phone ? const Size(390, 844) : const Size(1000, 800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final state = leadStateFixture();
+  final state = noBranch
+      ? leadStateFixture(
+          tasks: [
+            for (final t in leadStoryTasks())
+              t['id'] == 't1' ? {...t, 'noBranch': true} : t,
+          ],
+        )
+      : leadStateFixture();
   final a = LeadApprovalModel.fromJson(
     Map<String, dynamic>.from(approval ?? leadApprovalJson()),
   )!;
@@ -48,12 +54,10 @@ Future<void> _pump(
             density: phone ? CarbonDensity.touch : CarbonDensity.compact,
             child: Consumer(
               builder: (context, ref, _) {
-                _container = ProviderScope.containerOf(context);
                 return SingleChildScrollView(
                   child: LeadApprovalCard(
                     approval: a,
                     task: task,
-                    showFirstApprovalLine: first,
                     inPanel: inPanel,
                   ),
                 );
@@ -141,52 +145,26 @@ void main() {
     expect(find.text('Approve once'), findsOneWidget);
   });
 
-  testWidgets('first-approval line sits between question and command',
-      (tester) async {
-    await _pump(tester, first: true);
-    final q = tester.getTopLeft(find.text(kLeadApprovalDefaultQuestion)).dy;
-    final l = tester
-        .getTopLeft(find.text(kLeadFirstApprovalLine))
-        .dy;
-    final c = tester
-        .getTopLeft(find.text('bun run --filter antgrid-relay migrate'))
-        .dy;
-    expect(q, lessThan(l));
-    expect(l, lessThan(c));
-  });
-
-  testWidgets('answering the first approval sets leadFirstApprovalSeen',
-      (tester) async {
-    await _pump(tester, first: true);
-    expect(_container.read(appSettingsServiceProvider).leadFirstApprovalSeen,
-        isFalse);
-    await tester.tap(find.text('Deny'));
-    await tester.pump();
-    await tester.pump();
-    expect(_container.read(appSettingsServiceProvider).leadFirstApprovalSeen,
-        isTrue);
-  });
-
-  testWidgets('lock tooltip carries the verbatim sentence', (tester) async {
-    final semantics = tester.ensureSemantics();
+  testWidgets("a task's own copy goes unnamed and the card has no lock", (
+    tester,
+  ) async {
     await _pump(tester);
-    expect(
-      find.bySemanticsLabel("Only these buttons approve it. A chat message can't."),
-      findsWidgets,
-    );
-    final tip = tester.widget<CarbonTooltip>(find.byType(CarbonTooltip).first);
-    expect(tip.message, "Only these buttons approve it. A chat message can't.");
-    semantics.dispose();
+    expect(find.text(kLeadBlocksMerge), findsOneWidget);
+    expect(find.text(kLeadApprovalWhereLead), findsNothing);
+    expect(find.text(kLeadNoBranchApproval), findsNothing);
+    expect(find.byType(CarbonTooltip), findsNothing);
+  });
+
+  testWidgets('a no-branch task names the project folder above what it blocks', (
+    tester,
+  ) async {
+    await _pump(tester, noBranch: true);
+    expect(find.text('$kLeadNoBranchApproval\n$kLeadBlocksMerge'), findsOneWidget);
   });
 
   testWidgets('phone puts where and blocks on one line', (tester) async {
-    await _pump(tester, phone: true);
-    expect(
-      find.text(
-        '$kLeadApprovalWhere. $kLeadBlocksMerge',
-      ),
-      findsOneWidget,
-    );
+    await _pump(tester, phone: true, noBranch: true);
+    expect(find.text('$kLeadNoBranchApproval. $kLeadBlocksMerge'), findsOneWidget);
   });
 
   testWidgets('phone buttons are at least 44 tall', (tester) async {
@@ -211,8 +189,8 @@ void main() {
         .getBottomLeft(find.text('bun run --filter antgrid-relay migrate'))
         .dy;
     final risk = tester.getTopLeft(find.text('Deletes files outside the project.')).dy;
-    final where = tester.getTopLeft(find.textContaining('Runs in this task')).dy;
+    final blocks = tester.getTopLeft(find.text(kLeadBlocksMerge)).dy;
     expect(risk, greaterThan(cmd));
-    expect(risk, lessThan(where));
+    expect(risk, lessThan(blocks));
   });
 }

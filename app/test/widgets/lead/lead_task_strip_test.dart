@@ -1,7 +1,8 @@
 // The task strip: what it shows is read off the laid-out tree (text found,
 // rects measured), not off constructor arguments.
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/lead/lead_ui_api.dart' show leadTodosPanelProvider;
+import 'package:antgrid/lead/lead_ui_api.dart'
+    show leadDecisionsPanelProvider, leadTodosPanelProvider;
 import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/widgets/lead/lead_task_strip.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
@@ -13,6 +14,7 @@ import '../../lead/lead_fixtures.dart';
 
 void main() {
   var todoTaps = 0;
+  var decisionTaps = 0;
 
   Future<List<String>> pump(
     WidgetTester tester,
@@ -20,12 +22,14 @@ void main() {
     bool phone = false,
     double width = 1800,
     bool todosOpen = false,
+    bool decisionsOpen = false,
   }) async {
     tester.view.physicalSize = Size(width, 600);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final opened = <String>[];
     todoTaps = 0;
+    decisionTaps = 0;
     await tester.pumpWidget(
       ProviderScope(
         child: MaterialApp(
@@ -40,6 +44,8 @@ void main() {
                   onOpenTask: opened.add,
                   onOpenTodos: () => todoTaps++,
                   todosOpen: todosOpen,
+                  onOpenDecisions: () => decisionTaps++,
+                  decisionsOpen: decisionsOpen,
                 ),
               ),
             ),
@@ -264,5 +270,114 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('0 up next ▸'));
     expect(todoTaps, 1);
+  });
+
+  LeadStateModel withDecisions({
+    List<Map<String, Object?>>? tasks,
+    List<Map<String, Object?>>? decisions,
+  }) => leadStateFixture(
+    tasks: tasks,
+    decisions:
+        decisions ??
+        [
+          leadDecisionJson('d1', text: 'Use spaces', scope: 'project', taskId: null),
+          leadDecisionJson('d2', text: 'Keep the toast', taskId: null),
+          // A task's own decision stays in its task panel and is not counted.
+          leadDecisionJson('d3', text: 'Own decision'),
+        ],
+  );
+
+  testWidgets('the decisions pill opens the panel and shows its state', (
+    tester,
+  ) async {
+    await pump(tester, withDecisions());
+
+    expect(find.text('Decisions · 2 ▸'), findsOneWidget);
+    await tester.tap(find.text('Decisions · 2 ▸'));
+    expect(decisionTaps, 1);
+    expect(todoTaps, 0);
+
+    await pump(tester, withDecisions(), decisionsOpen: true);
+    expect(find.text('Decisions · 2 ▾'), findsOneWidget);
+  });
+
+  testWidgets('pressing the decisions pill while the panel shows closes it', (
+    tester,
+  ) async {
+    await pump(tester, withDecisions(), decisionsOpen: true);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(LeadTaskStrip)),
+    );
+    container.read(leadDecisionsPanelProvider.notifier).set('s-lead');
+
+    await tester.tap(find.text('Decisions · 2 ▾'));
+    await tester.pump();
+
+    expect(container.read(leadDecisionsPanelProvider), isNull);
+    expect(decisionTaps, 0);
+  });
+
+  testWidgets('no decisions, no decisions entry', (tester) async {
+    await pump(tester, withDecisions(decisions: [leadDecisionJson('d3')]));
+    expect(find.textContaining('Decisions'), findsNothing);
+  });
+
+  testWidgets('ended decisions alone still offer the way in, uncounted', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      withDecisions(
+        decisions: [
+          leadDecisionJson(
+            'd1',
+            scope: 'project',
+            taskId: null,
+            state: 'undone',
+            endedAt: leadAt(10, 40),
+          ),
+        ],
+      ),
+    );
+    expect(find.text('Decisions ▸'), findsOneWidget);
+  });
+
+  testWidgets('the phone lists the decisions row under the tasks', (
+    tester,
+  ) async {
+    await pump(tester, withDecisions(), phone: true, width: 390);
+
+    await tester.tap(find.text('5 tasks · 1 needs you ▾'));
+    await tester.pump();
+    final row = find.text('Decisions · 2 ▸');
+    final lastTask = tester.getTopLeft(find.text('Review PR #371')).dy;
+    expect(tester.getTopLeft(row).dy, greaterThan(lastTask));
+    expect(
+      tester
+          .getSize(
+            find.ancestor(of: row, matching: find.byType(CarbonInteraction)),
+          )
+          .height,
+      greaterThanOrEqualTo(44),
+    );
+    await tester.ensureVisible(row);
+    await tester.pump();
+    await tester.tap(row);
+    expect(decisionTaps, 1);
+  });
+
+  testWidgets('decisions with no tasks or to-dos still show the strip', (
+    tester,
+  ) async {
+    final state = withDecisions(tasks: const []);
+
+    await pump(tester, state);
+    await tester.tap(find.text('Decisions · 2 ▸'));
+    expect(decisionTaps, 1);
+
+    await pump(tester, state, phone: true, width: 390);
+    expect(find.textContaining('up next'), findsNothing);
+    await tester.tap(find.text('Decisions · 2 ▸'));
+    expect(decisionTaps, 1);
   });
 }

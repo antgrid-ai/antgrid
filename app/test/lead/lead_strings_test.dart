@@ -120,18 +120,21 @@ void main() {
     expect(kLeadLandsOnLabel, 'Lands on');
   });
 
-  test('to-do sub line varies with file and form factor', () {
+  test('to-do sub line names only the imported file', () {
     expect(
-      leadTodosSub(file: 'plan.md', time: 'today', running: 1, upNext: 2),
-      'From plan.md, imported today · 1 running · 2 up next',
+      leadTodosSub(file: 'plan.md', time: 'today'),
+      'From plan.md, imported today',
     );
-    expect(
-      leadTodosSub(file: 'plan.md', time: 'today', running: 1, upNext: 2, phone: true),
-      'From plan.md · 1 running · 2 up next',
-    );
-    expect(leadTodosSub(running: 0, upNext: 5), '0 running · 5 up next');
-    expect(leadUpNextHeading(2), 'Up next · 2 · drag to reorder');
-    expect(leadUpNextHeading(2, phone: true), 'Up next · 2 · hold ⋮⋮ to reorder');
+    expect(leadTodosSub(file: 'plan.md', time: 'today', phone: true), 'From plan.md');
+    expect(leadTodosSub(), isNull);
+    expect(leadUpNextHeading(2), 'Up next · 2');
+    expect(leadSuggestsHeading(1), 'Lead suggests · 1');
+  });
+
+  test('the decisions entry counts live decisions and shows its state', () {
+    expect(leadDecisionsRow(0), 'Decisions ▸');
+    expect(leadDecisionsRow(3), 'Decisions · 3 ▸');
+    expect(leadDecisionsRow(3, open: true), 'Decisions · 3 ▾');
   });
 
   test('plan, dropped and next-up lines handle their optional parts', () {

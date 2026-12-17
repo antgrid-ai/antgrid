@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/sessions.dart';
+import '../widgets/lead/lead_decisions_panel.dart' show showLeadDecisionsSheet;
 import '../widgets/lead/lead_todos_panel.dart' show showLeadTodosSheet;
 import '../widgets/lead/lead_task_panel.dart' show showLeadTaskSheet;
 import 'lead_ui_api.dart';
@@ -44,6 +45,22 @@ void openLeadTodos(
   panel.set(sessionId);
 }
 
+/// Shows the project's decisions: the phone's sheet, or the desktop panel in
+/// the same slot a task panel uses.
+void openLeadDecisions(
+  BuildContext context,
+  WidgetRef ref,
+  String sessionId,
+) {
+  if (leadIsPhone(context)) {
+    showLeadDecisionsSheet(context);
+    return;
+  }
+  final panel = ref.read(leadDecisionsPanelProvider.notifier);
+  panel.set(null);
+  panel.set(sessionId);
+}
+
 /// What the desktop slot over the workspace tabs holds.
 sealed class LeadSlot {
   const LeadSlot();
@@ -56,6 +73,11 @@ final class LeadSlotTask extends LeadSlot {
 
 final class LeadSlotTodos extends LeadSlot {
   const LeadSlotTodos(this.sessionId);
+  final String sessionId;
+}
+
+final class LeadSlotDecisions extends LeadSlot {
+  const LeadSlotDecisions(this.sessionId);
   final String sessionId;
 }
 
@@ -82,12 +104,22 @@ final leadTodosPanelShownProvider = Provider<String?>((ref) {
   return _chatIsShowing(ref, sessionId) ? sessionId : null;
 });
 
-/// The single desktop panel slot: a task or the to-do list, never both.
+/// The Lead chat whose desktop Decisions panel is on screen.
+final leadDecisionsPanelShownProvider = Provider<String?>((ref) {
+  final sessionId = ref.watch(leadDecisionsPanelProvider);
+  if (sessionId == null) return null;
+  return _chatIsShowing(ref, sessionId) ? sessionId : null;
+});
+
+/// The single desktop panel slot: a task, the to-do list or the decisions,
+/// one at a time.
 final leadPanelSlotProvider = Provider<LeadSlot?>((ref) {
   final task = ref.watch(leadTaskPanelShownProvider);
   if (task != null) return LeadSlotTask(task);
   final todos = ref.watch(leadTodosPanelShownProvider);
-  return todos == null ? null : LeadSlotTodos(todos);
+  if (todos != null) return LeadSlotTodos(todos);
+  final decisions = ref.watch(leadDecisionsPanelShownProvider);
+  return decisions == null ? null : LeadSlotDecisions(decisions);
 });
 
 /// Whether a Lead panel is covering the workspace tabs.

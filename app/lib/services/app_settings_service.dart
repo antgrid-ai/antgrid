@@ -35,9 +35,6 @@ final _kHideGitIgnoredFiles = scopedStorageKey(
 final _kShowLeadSessions = scopedStorageKey(
   'antgrid.show_lead_sessions.v1',
 );
-final _kLeadFirstApprovalSeen = scopedStorageKey(
-  'antgrid.lead_first_approval_seen.v1',
-);
 final _kShowLeadRawTranscript = scopedStorageKey(
   'antgrid.show_lead_raw_transcript.v1',
 );
@@ -60,7 +57,6 @@ final appSettingsPrefsKeys = <String>{
   _kSidebarHidden,
   _kSidebarGroupBy,
   _kHideGitIgnoredFiles,
-  _kLeadFirstApprovalSeen,
   _kShowLeadRawTranscript,
   _kShowLeadSessions,
   _kLastLeadTool,
@@ -83,7 +79,6 @@ class AppSettings {
     this.sidebarHidden = false,
     this.sidebarGroupBy = SidebarGroupBy.date,
     this.hideGitIgnoredFiles = false,
-    this.leadFirstApprovalSeen = false,
     this.showLeadRawTranscript = false,
     this.showLeadSessions = false,
     this.lastLeadTool,
@@ -122,10 +117,6 @@ class AppSettings {
   /// until focus lands on it.
   final bool hideGitIgnoredFiles;
 
-  /// Whether the one-time "it wants to run a command you haven't allowed" line
-  /// has already been shown on an approval card. One-way: it is never cleared.
-  final bool leadFirstApprovalSeen;
-
   /// Developer toggle: shows the lead's chat untouched (prefix lines,
   /// deliveries and work machinery included) for diagnosing it.
   final bool showLeadRawTranscript;
@@ -153,7 +144,6 @@ class AppSettings {
     bool? sidebarHidden,
     SidebarGroupBy? sidebarGroupBy,
     bool? hideGitIgnoredFiles,
-    bool? leadFirstApprovalSeen,
     bool? showLeadRawTranscript,
     bool? showLeadSessions,
     String? lastLeadTool,
@@ -173,8 +163,6 @@ class AppSettings {
       sidebarHidden: sidebarHidden ?? this.sidebarHidden,
       sidebarGroupBy: sidebarGroupBy ?? this.sidebarGroupBy,
       hideGitIgnoredFiles: hideGitIgnoredFiles ?? this.hideGitIgnoredFiles,
-      leadFirstApprovalSeen:
-          leadFirstApprovalSeen ?? this.leadFirstApprovalSeen,
       showLeadRawTranscript:
           showLeadRawTranscript ?? this.showLeadRawTranscript,
       showLeadSessions: showLeadSessions ?? this.showLeadSessions,
@@ -207,8 +195,6 @@ class AppSettings {
       ),
       hideGitIgnoredFiles:
           prefs.getBool(_kHideGitIgnoredFiles) ?? d.hideGitIgnoredFiles,
-      leadFirstApprovalSeen:
-          prefs.getBool(_kLeadFirstApprovalSeen) ?? d.leadFirstApprovalSeen,
       showLeadRawTranscript:
           prefs.getBool(_kShowLeadRawTranscript) ?? d.showLeadRawTranscript,
       showLeadSessions:
@@ -323,12 +309,6 @@ class AppSettingsService extends Notifier<AppSettings> {
     await _prefs.setBool(_kHideGitIgnoredFiles, hidden);
   }
 
-  Future<void> setLeadFirstApprovalSeen() async {
-    if (state.leadFirstApprovalSeen) return;
-    state = state.copyWith(leadFirstApprovalSeen: true);
-    await _prefs.setBool(_kLeadFirstApprovalSeen, true);
-  }
-
   Future<void> setShowLeadRawTranscript(bool on) async {
     state = state.copyWith(showLeadRawTranscript: on);
     await _prefs.setBool(_kShowLeadRawTranscript, on);
@@ -379,7 +359,6 @@ class AppSettingsService extends Notifier<AppSettings> {
       _prefs.remove(_kSidebarHidden),
       _prefs.remove(_kSidebarGroupBy),
       _prefs.remove(_kHideGitIgnoredFiles),
-      _prefs.remove(_kLeadFirstApprovalSeen),
       _prefs.remove(_kShowLeadRawTranscript),
       _prefs.remove(_kShowLeadSessions),
       _prefs.remove(_kLastLeadTool),

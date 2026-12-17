@@ -601,7 +601,6 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                     ? LeadApprovalCard(
                         approval: a,
                         task: task,
-                        showFirstApprovalLine: false,
                         inPanel: true,
                       )
                     : Row(

@@ -29,6 +29,28 @@ final _leadRowExpansionProvider =
       _LeadRowExpansion.new,
     );
 
+typedef _Notify = ({bool done, bool exited});
+
+/// The muted kinds, as wire names, once [kind] is set to notify or not and
+/// the other kind keeps its current state.
+@visibleForTesting
+List<String> leadQuietKindsAfter(
+  ({bool done, bool exited}) now,
+  LeadQuietPushKind kind,
+  bool on,
+) {
+  bool notifies(LeadQuietPushKind k) => k == kind
+      ? on
+      : switch (k) {
+          LeadQuietPushKind.done => now.done,
+          LeadQuietPushKind.workerExited => now.exited,
+        };
+  return [
+    for (final k in LeadQuietPushKind.values)
+      if (!notifies(k)) k.wire,
+  ];
+}
+
 class _LeadRowExpansion extends Notifier<Map<String, bool>> {
   @override
   Map<String, bool> build() => const {};
@@ -100,6 +122,47 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
     await leadRequestOrToast(context, service, kind);
   }
 
+  /// The bridge takes the whole muted set. No optimistic tick: it moves when
+  /// the bridge echoes the change.
+  Future<void> _setNotify(
+    BuildContext context,
+    ProviderContainer container,
+    _Notify now,
+    LeadQuietPushKind kind,
+    bool on,
+  ) async {
+    final service = await warmServiceFor(
+      container,
+      widget.row.entryId,
+      (s) => s.leadService,
+    );
+    if (!context.mounted) return;
+    if (service == null) {
+      showAppToast(context, kLeadCouldNotReach, kind: ToastKind.error);
+      return;
+    }
+    await leadRequestOrToast(context, service, LeadActionKind.setQuietPushes, {
+      'kinds': leadQuietKindsAfter(now, kind, on),
+    });
+  }
+
+  void _menuOpenChanged(bool open) {
+    _setLatched(open);
+    // The notify ticks need this Lead's state, which a project the app has
+    // not opened never sends; opening the menu is the cue to connect.
+    if (open) {
+      detached(
+        'SidebarLeads',
+        'warm lead project failed',
+        () => warmServiceFor(
+          ref.container,
+          widget.row.entryId,
+          (s) => s.leadService,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final row = widget.row;
@@ -121,6 +184,17 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
     final paused = summary.status == LeadRunStatus.paused;
     final running = summary.status == LeadRunStatus.running;
     final container = ref.container;
+    final notify = ref.watch(
+      leadStateProvider(row.entryId).select((s) {
+        final lead = s.value?.lead;
+        return lead == null
+            ? null
+            : (
+                done: lead.notifies(LeadQuietPushKind.done),
+                exited: lead.notifies(LeadQuietPushKind.workerExited),
+              );
+      }),
+    );
 
     final spoken = [
       name,
@@ -214,7 +288,7 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
         CarbonOverflowMenu(
           size: CarbonButtonSize.extraSmall,
           semanticLabel: 'Actions for ${row.projectName} lead',
-          onOpenChanged: _setLatched,
+          onOpenChanged: _menuOpenChanged,
           entries: [
             CarbonMenuItem(
               label: kLeadMenuOpen,
@@ -240,6 +314,35 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
                 ),
               ),
             if (summary.open) const CarbonMenuDivider(),
+            if (summary.open && notify != null) ...[
+              CarbonMenuGroup(
+                label: kLeadNotifyMe,
+                children: [
+                  for (final (kind, label, checked) in [
+                    (LeadQuietPushKind.done, kLeadNotifyDone, notify.done),
+                    (
+                      LeadQuietPushKind.workerExited,
+                      kLeadNotifyAgentExit,
+                      notify.exited,
+                    ),
+                  ])
+                    CarbonMenuCheckItem(
+                      label: label,
+                      checked: checked,
+                      onChanged: (on) => detached(
+                        'SidebarLeads',
+                        'set quiet pushes failed',
+                        () => _setNotify(context, container, notify, kind, on),
+                      ),
+                    ),
+                ],
+              ),
+              const CarbonMenuGroup(
+                label: kLeadNotifyAlwaysNote,
+                children: [],
+              ),
+              const CarbonMenuDivider(),
+            ],
             if (summary.open)
               CarbonMenuItem(
                 label: kLeadMenuClose,
