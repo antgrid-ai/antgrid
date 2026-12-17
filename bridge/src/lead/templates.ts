@@ -218,10 +218,11 @@ export function renderIssueLine(link: WorkerItemMeta["link"]): string {
 export function renderWorkerGoals(
   goals: readonly { ref: string; title: string; quote: string; expects: string; needsEvidence?: true | undefined; fromIssue?: true | undefined }[],
   item?: WorkerItemMeta,
+  quoteMax = 300,
 ): string {
   const lines = goals.map(
     (g) =>
-      `- ${oneLine(g.ref, 40)}: ${name(g.title)}. ${quoteLabel(g, item)}: "${oneLine(g.quote, 300)}". Your report must show: ${sentence(oneLine(g.expects, 300))}${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`,
+      `- ${oneLine(g.ref, 40)}: ${name(g.title)}.${quoteMax > 0 ? ` ${quoteLabel(g, item)}: "${oneLine(g.quote, quoteMax)}".` : ""} Your report must show: ${sentence(oneLine(g.expects, 300))}${g.needsEvidence ? ` ${FILE_EVIDENCE_ASK}` : ""}`,
   );
   const issue = renderIssueLine(item?.link);
   return issue ? [issue, ...lines].join("\n") : lines.join("\n");
@@ -284,7 +285,8 @@ export function renderWorkerDecisionsUpdate(
   live: readonly DecisionLine[],
   ended: readonly Pick<DecisionLine, "quote">[],
 ): { text: string; omitted: number } {
-  const head = "The user changed the decisions for this task. From now on follow these, in the user's words:";
+  // Not "changed": an agent whose first message had no room for its decisions hears them here first.
+  const head = "The decisions for this task, in the user's words. From now on follow these:";
   const none = "There are no decisions for this task now.";
   const lines = live.map(decisionLine);
   const endedLine =

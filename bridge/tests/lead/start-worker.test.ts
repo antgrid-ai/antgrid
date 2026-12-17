@@ -114,7 +114,7 @@ test("without decisions the first message has no decisions block", async () => {
 test("recording or undoing a decision tells each running agent once, and no one else", async () => {
   const { id, taskId, start } = await startedTask();
   expect((await start()).ok).toBe(true);
-  const updates = () => instructionTexts().filter((t) => t.includes("The user changed the decisions for this task"));
+  const updates = () => instructionTexts().filter((t) => t.includes("The decisions for this task, in the user"));
   await decide(id, taskId, "Bug number one first", "fix bug number 1");
   await new Promise((r) => setTimeout(r, 100));
   expect(updates()).toHaveLength(1);
@@ -132,7 +132,7 @@ test("a draft task with a decision sends no update", async () => {
   const { taskId } = await draftTask(rig, id);
   await decide(id, taskId, "Bug number one first", "fix bug number 1");
   await new Promise((r) => setTimeout(r, 100));
-  expect(instructionTexts().filter((t) => t.includes("changed the decisions"))).toHaveLength(0);
+  expect(instructionTexts().filter((t) => t.includes("The decisions for this task, in the user"))).toHaveLength(0);
 });
 
 const settle = () => new Promise((r) => setTimeout(r, 100));
@@ -140,7 +140,7 @@ const updatesTo = (workerId: string) =>
   rig.injected
     .filter((l) => l.kind === "lead-instruction" && l.sessionId === workerId)
     .map((l) => l.text)
-    .filter((t) => t.includes("The user changed the decisions for this task"));
+    .filter((t) => t.includes("The decisions for this task, in the user"));
 
 test("restarting an agent tells it only of decisions that changed while it was stopped", async () => {
   const { id, taskId, start } = await startedTask();
@@ -190,6 +190,48 @@ test("an instruction near the limit cuts the decisions block to its tail, and th
   await settle();
   expect(updatesTo(workerId)).toHaveLength(1);
   expect(updatesTo(workerId)[0]).toContain(quote);
+});
+
+test("long goal quotes are cut before the user's decisions leave the first message", async () => {
+  rig = makeRig();
+  const id = await openLeadRow(rig);
+  const words = "keep every setting where it is today ".repeat(8).trim();
+  const twin = async (n: string) => {
+    const said = await rig.svc.request({ kind: "say", text: `please ${words}` } as never, LOCAL);
+    const msg = String(said.messageId);
+    const made = await rig.call(id, "create_task", {
+      title: `Twin ${n}`, short: `Twin ${n}`, areas: [`area-${n}`], userMessageIds: [msg],
+      goals: [{ title: "Keep it", quote: words, userMessageId: msg, proof: { kind: "report" }, expects: "the commit" }],
+    });
+    const taskId = String((made as unknown as { result: { taskId: string } }).result.taskId);
+    await rig.svc.request({ kind: "start_task", taskId } as never, LOCAL);
+    return { taskId, msg };
+  };
+  const a = await twin("A");
+  const b = await twin("B");
+  const startOn = async (taskId: string, instruction: string) => {
+    const r = await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Keeper", instruction });
+    expect(r.ok).toBe(true);
+    const workerId = String((r as unknown as { result: { workerId: string } }).result.workerId);
+    return { workerId, first: rig.injected.find((l) => l.kind === "lead-instruction" && l.sessionId === workerId)!.text };
+  };
+  const plain = (await startOn(a.taskId, "x")).first;
+  const fixed = plain.slice(plain.indexOf("You are working on one part"), plain.indexOf("\n----- END INSTRUCTION")).length - 1;
+
+  const decision = "no push and no pull request";
+  const said = await rig.svc.request({ kind: "say", text: `for twin B: ${decision}` } as never, LOCAL);
+  const decided = await rig.call(id, "record_decision", { taskId: b.taskId, text: "No push", quote: decision, userMessageId: String(said.messageId) });
+  expect(decided.ok).toBe(true);
+  await settle();
+  // With the whole quote there is no room even for the block's header; cut to 120 characters there is.
+  const { workerId, first } = await startOn(b.taskId, "x".repeat(4096 - fixed - 60));
+  expect(first).toContain("Decisions the user made, in their words.");
+  expect(first).toContain(`- "${decision}"`);
+  expect(first).not.toContain(words);
+  expect(first).toContain(words.slice(0, 100));
+  await settle();
+  expect(updatesTo(workerId)).toHaveLength(0);
+  expect(rig.svc.state().workers.find((w) => w.sessionId === workerId)!.decisionIdsSent).toHaveLength(1);
 });
 
 test("a fresh agent handed the work gets the decisions block too", async () => {

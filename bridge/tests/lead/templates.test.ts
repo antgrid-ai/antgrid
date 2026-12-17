@@ -336,7 +336,7 @@ test("renderWorkerDecisionsUpdate names the live and the ended decisions", () =>
   );
   expect(u.text).toBe(
     [
-      "The user changed the decisions for this task. From now on follow these, in the user's words:",
+      "The decisions for this task, in the user's words. From now on follow these:",
       '- "use Redis"',
       `No longer in force: "use 'SQLite'"; "no cache"`,
       "If work you already did goes against a decision, say so in your summary.",

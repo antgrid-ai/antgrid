@@ -230,7 +230,7 @@ test("an update cut to fit is sent once, and the agent is up to date afterwards"
   });
   // A message with room for three of the five, as a long list would be cut.
   const cut: typeof renderWorkerDecisionsUpdate = (list, ended) => ({ text: renderWorkerDecisionsUpdate(list.slice(0, 3), ended).text, omitted: list.length - 3 });
-  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The user changed the decisions"));
+  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The decisions for this task, in the user"));
   await syncWorkerDecisions(ctxOf(rig), [workerId], cut);
   await until_(() => updates().length === 1, "the update");
   expect(workersToSync(rig.svc.state(), "all")).toEqual([]);
@@ -249,7 +249,7 @@ test("a decision named as ended is not named again in the next update", async ()
         scope: "task", taskId, scopeBy: "lead", state: "live", at,
       });
     });
-  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The user changed the decisions"));
+  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The decisions for this task, in the user"));
   await push("a", 1);
   await syncWorkerDecisions(ctxOf(rig), [workerId]);
   await until_(() => updates().length === 1, "the first update");
@@ -302,7 +302,7 @@ test("a decision dropped while its update was on the way is named as ended in th
   const { taskId, workerId, msg } = await started();
   const ctx = ctxOf(rig);
   const original = ctx.mutate;
-  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The user changed the decisions"));
+  const updates = () => rig.injected.filter((l) => l.sessionId === workerId && l.text.includes("The decisions for this task, in the user"));
   await original((d) => {
     d.decisions.push(extraDecision(taskId, msg, 1));
   });

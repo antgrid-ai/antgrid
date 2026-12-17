@@ -210,25 +210,49 @@ function liveWorker(ctx: LeadCtx, workerId: string): LeadWorker {
 // ---------------------------------------------------------------------------
 
 /** The goals an agent is told, with where their words came from and which ask for a file. */
-function goalsText(task: LeadTask, goals: readonly LeadTask["goals"][number][]): string {
+function goalsText(task: LeadTask, goals: readonly LeadTask["goals"][number][], quoteMax?: number): string {
   return renderWorkerGoals(
     goals.map((g) => ({ ref: g.ref, title: g.title, quote: g.quote, expects: g.expects, needsEvidence: g.needsEvidence, fromIssue: g.fromIssue })),
     { fromFile: task.todos?.fromFile, link: task.todos?.link },
+    quoteMax,
   );
 }
 
+/** Each goal's quoted words are cut to the first of these that leaves room for the decisions. */
+const GOAL_QUOTE_STEPS = [300, 120, 60, 0] as const;
+
 /** What a fresh agent is told first: the rules, then the decisions in force, then the work.
- *  Without decisions it is exactly the rules and the work. */
-function firstMessage(ctx: LeadCtx, taskId: string, preamble: string, instruction?: string): { text: string; ids: string[]; omitted: number } {
-  const budget = MAX_LINE_CHARS - preamble.length - (instruction?.length ?? 0) - 4;
-  const block = renderWorkerDecisions(liveDecisionsFor(ctx.read(), taskId), budget);
-  // A block that cannot fit even its header is left to the follow-up message.
-  const fits = block.text.length > 0 && block.text.length <= budget;
-  const parts = [preamble, ...(fits ? [block.text] : []), ...(instruction !== undefined ? [instruction] : [])];
+ *  Without decisions it is exactly the rules and the work. The user's decisions outrank the
+ *  goals' quoted words: anything left for a later message waits until the agent's first turn
+ *  ends, by which time it may already have done what a decision forbids. */
+function firstMessage(
+  ctx: LeadCtx,
+  taskId: string,
+  preamble: string,
+  instruction: (goalQuoteMax: number) => string,
+): { text: string; ids: string[]; omitted: number } {
+  const live = liveDecisionsFor(ctx.read(), taskId);
+  const compose = (quoteMax: number) => {
+    const work = instruction(quoteMax);
+    const budget = MAX_LINE_CHARS - preamble.length - work.length - 4;
+    const block = renderWorkerDecisions(live, budget);
+    // A block that cannot fit even its header is left to the follow-up message.
+    const fits = block.text.length > 0 && block.text.length <= budget;
+    return { work, block, fits };
+  };
+  const shown = (c: ReturnType<typeof compose>) => (c.fits ? c.block.ids.length : 0);
+  // Quotes are cut only as far as it gets more decisions in.
+  let pick = compose(GOAL_QUOTE_STEPS[0]);
+  for (const step of GOAL_QUOTE_STEPS.slice(1)) {
+    if (shown(pick) === live.length) break;
+    const next = compose(step);
+    if (shown(next) > shown(pick)) pick = next;
+  }
+  const { work, block, fits } = pick;
   return {
-    text: parts.join("\n\n"),
+    text: [preamble, ...(fits ? [block.text] : []), work].join("\n\n"),
     ids: fits ? block.ids : [],
-    omitted: fits ? block.omitted : liveDecisionsFor(ctx.read(), taskId).length,
+    omitted: fits ? block.omitted : live.length,
   };
 }
 
@@ -281,7 +305,7 @@ export async function startWorker(
     throw new LeadRefusal("BRANCH_EXISTS", branchTakenText(task.newBranch.name));
   }
   const liveGoals = task.goals.filter((g) => g.state === "open" || g.state === "active");
-  const instruction = `${input.instruction}\n\n${goalsText(task, liveGoals)}`;
+  const instruction = (quoteMax: number) => `${input.instruction}\n\n${goalsText(task, liveGoals, quoteMax)}`;
 
   const branch = inFolder ? null : task.newBranch?.name ?? (await nextLeadBranch(ctx.git, ctx.projectPath, task.slug, input.name));
   const attemptId = randomUUID();
@@ -585,7 +609,7 @@ export async function handToFresh(ctx: LeadCtx, workerId: string, by: Actor, too
       evidenceDir,
     });
     const goals = task.goals.filter((g) => g.state === "open" || g.state === "active");
-    const first = firstMessage(ctx, task.id, preamble, goalsText(task, goals));
+    const first = firstMessage(ctx, task.id, preamble, (quoteMax) => goalsText(task, goals, quoteMax));
     const outcome = await sendThroughGate(ctx, task.id, entry.id, first.text);
     if (outcome.status !== "refused") await noteDecisionsSent(ctx, entry.id, first.ids);
     if (outcome.status !== "refused" && first.omitted > 0) void syncWorkerDecisions(ctx, [entry.id]);

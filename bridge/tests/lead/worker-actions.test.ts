@@ -75,7 +75,7 @@ test("a turn that only read a decisions update is not counted as no progress, an
   const msg = rig.svc.state().userMessages.find((m) => m.via === "chat")!;
   const made = await rig.call(id, "record_decision", { taskId, text: "Bug number one first", quote: "fix bug number 1", userMessageId: msg.id });
   expect(made.ok).toBe(true);
-  await until(() => rig.injected.some((l) => l.text.includes("The user changed the decisions for this task")), "the update");
+  await until(() => rig.injected.some((l) => l.text.includes("The decisions for this task, in the user")), "the update");
   await new Promise((r) => setTimeout(r, 5));
   const second = Date.now();
   rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: "Noted.", at: second });
