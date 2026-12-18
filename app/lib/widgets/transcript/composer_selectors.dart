@@ -55,8 +55,8 @@ class ComposerSelectors extends StatelessWidget {
     // control strip, which owns the insets.
     if (t.isTouch) {
       if (loading) return placeholder;
-      final hasContext = usage != null && ContextMeter.shows(usage);
-      if (settingCaps == null && !hasContext) return const SizedBox.shrink();
+      final hasReading = usage != null && _hasContextReading(usage);
+      if (settingCaps == null && !hasReading) return const SizedBox.shrink();
       return Align(
         alignment: AlignmentDirectional.centerStart,
         widthFactor: 1,
@@ -116,20 +116,23 @@ class ComposerSettingsSummary extends StatefulWidget {
   final AgentUsage? usage;
   final void Function(String key, String value) onSetConfig;
 
-  /// The button's text for [caps]. The capabilities carry no explicit default
-  /// mode, so the first advertised mode counts as the default and is left out
-  /// of the label.
+  /// The button's text for [caps], listing only settings that have a value. A
+  /// placeholder such as "Effort" reads as a value the agent never reported,
+  /// and the agent's own default applies until the user picks one. The
+  /// capabilities carry no explicit default mode, so the first advertised mode
+  /// counts as the default and is left out of the label.
   static String labelFor(AgentCapabilities caps) {
     final parts = <String>[];
-    if (caps.models.isNotEmpty) parts.add(caps.currentModel?.name ?? 'Model');
-    if (_efforts(caps).isNotEmpty) parts.add(_effortLabel(caps));
-    if (caps.modes.isNotEmpty) {
-      final mode = _currentMode(caps);
-      final isDefault = mode != null && mode.id == caps.modes.first.id;
-      // A mode-only agent still needs something to read, default or not.
-      if (parts.isEmpty || (mode != null && !isDefault)) {
-        parts.add(_modeLabel(caps));
-      }
+    final model = caps.currentModel;
+    if (model != null) parts.add(model.name);
+    final effort = _currentEffort(caps);
+    if (effort != null && _efforts(caps).isNotEmpty) {
+      parts.add(_displayLabel(effort));
+    }
+    final mode = _currentMode(caps);
+    // A mode-only agent still needs something to read, default or not.
+    if (mode != null && (parts.isEmpty || mode.id != caps.modes.first.id)) {
+      parts.add(_displayLabel(mode.name));
     }
     return parts.join(' · ');
   }
@@ -147,6 +150,8 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
   // only shows once the bridge echoes it back, and that arrives here.
   late final _sheetState = ValueNotifier<_SheetState>(_current);
   bool _sheetOpen = false;
+
+  static const _fallbackLabel = 'Settings';
 
   _SheetState get _current =>
       (capabilities: widget.capabilities, usage: widget.usage);
@@ -203,7 +208,11 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
     final caps = widget.capabilities;
     final usage = widget.usage;
     final label = caps == null ? '' : ComposerSettingsSummary.labelFor(caps);
-    final contextLine = usage == null ? null : ContextMeter.describe(usage);
+    final reading = usage != null && _hasContextReading(usage);
+    final contextLine = reading ? ContextMeter.describe(usage!) : null;
+    // Capabilities can exist with no value to show and nothing measured; the
+    // button still needs a word so the 44pt target is never empty.
+    final visible = label.isEmpty && !reading ? _fallbackLabel : label;
     final style = ComposerSummaryButton.textStyle(t);
     return ComposerSummaryButton(
       key: const Key('composer-settings-summary'),
@@ -216,18 +225,18 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (label.isNotEmpty)
+          if (visible.isNotEmpty)
             Flexible(
               child: Text(
-                label,
+                visible,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: style,
               ),
             ),
-          if (label.isNotEmpty && contextLine != null)
+          if (visible.isNotEmpty && reading)
             Text(' · ', style: style.copyWith(color: t.colors.textHelper)),
-          if (contextLine != null) ContextMeter(usage: usage!, bare: true),
+          if (reading) ContextMeter(usage: usage!, bare: true),
         ],
       ),
     );
@@ -263,8 +272,10 @@ class ComposerSettingsSheet extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ContextMeter(usage: usage!, bare: true),
-              const SizedBox(width: CarbonSpacing.spacing03),
+              if (usage != null && _hasContextReading(usage)) ...[
+                ContextMeter(usage: usage, bare: true),
+                const SizedBox(width: CarbonSpacing.spacing03),
+              ],
               Flexible(
                 child: Text(
                   tokens,
@@ -343,6 +354,13 @@ List<(String, Widget)> composerSettingPickers(
       ('Mode', picker('Mode', _modeLabel(caps), _modeGroup(caps, onSetConfig))),
   ];
 }
+
+// A context window always holds the system prompt, so a zero or absent count
+// means "not reported", not "empty"; printing a percent nobody measured is the
+// false zero this hides.
+bool _hasContextReading(AgentUsage usage) =>
+    ContextMeter.shows(usage) &&
+    (ContextMeter.activeOf(usage).totalTokens ?? 0) > 0;
 
 bool _hasAnySetting(AgentCapabilities caps) =>
     caps.models.isNotEmpty || _efforts(caps).isNotEmpty || caps.modes.isNotEmpty;
