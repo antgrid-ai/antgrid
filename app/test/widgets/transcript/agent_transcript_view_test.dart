@@ -28,6 +28,7 @@ import 'package:antgrid/widgets/transcript/pending_prompt_panel.dart';
 import 'package:antgrid/widgets/transcript/rows/message_row.dart';
 import 'package:antgrid/widgets/transcript/rows/tool_call_card.dart';
 import 'package:antgrid/widgets/transcript/rows/turn_fold_row.dart';
+import 'package:antgrid/widgets/transcript/rows/usage_footer_row.dart';
 import 'package:antgrid/widgets/transcript/rows/working_row.dart';
 import 'package:antgrid/widgets/transcript/slash_suggestions.dart';
 import 'package:antgrid/services/file_service.dart';
@@ -1328,6 +1329,37 @@ void main() {
             tester.getTopLeft(find.byType(ListView)).dx,
         closeTo(16, 1),
       );
+
+      await _disposeTree(tester);
+    }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+  });
+
+  group('usage for a turn with no reply', () {
+    AgentSessionState toolOnlyTurn() => AgentSessionState(
+      turns: [
+        AgentTurn(
+          turnId: 't1',
+          stopReason: 'end_turn',
+          items: [_item('c1', 'tool_call')],
+        ),
+      ],
+      usageByTurn: {'t1': const AgentTokenUsage(totalTokens: 1200)},
+    );
+
+    testWidgets('is hidden on touch', (tester) async {
+      await _pump(tester, toolOnlyTurn());
+      await tester.pump();
+
+      expect(find.byType(UsageFooterRow), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('shows on desktop', (tester) async {
+      await _pump(tester, toolOnlyTurn());
+      await tester.pump();
+
+      expect(find.byType(UsageFooterRow), findsOneWidget);
 
       await _disposeTree(tester);
     }, variant: const TargetPlatformVariant({TargetPlatform.windows}));

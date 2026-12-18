@@ -560,8 +560,8 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
               // selection rects across mixed font sizes. Until then the painted
               // highlight is hardcoded to BoxHeightStyle.tight (per-glyph metrics),
               // so inline code / headings highlight at different heights than body
-              // text. Inline code is size-matched to body only on desktop; on
-              // touch it takes the code role's size, so its highlight is shorter.
+              // text. Inline code sits a step below the prose on both densities,
+              // so its highlight is shorter.
               // Ctrl/Cmd+C hits SelectableRegion's built-in copy action, which
               // writes text/plain only and never reaches our resolver. That
               // action is registered via Action.overridable, so overriding
@@ -924,14 +924,20 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       data: r,
       onTap: _focusPendingPanel,
     ),
-    UsageRowData r => Padding(
-      padding: const EdgeInsets.only(
-        left: CarbonSpacing.spacing03,
-        right: CarbonSpacing.spacing03,
-        top: CarbonSpacing.spacing01,
-        bottom: CarbonSpacing.spacing03,
-      ),
-      child: UsageFooterRow(usage: r.usage),
+    // Phones show no per-message token usage, so a turn with no reply to
+    // carry it shows none either.
+    UsageRowData r => Builder(
+      builder: (context) => CarbonTheme.of(context).isTouch
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(
+                left: CarbonSpacing.spacing03,
+                right: CarbonSpacing.spacing03,
+                top: CarbonSpacing.spacing01,
+                bottom: CarbonSpacing.spacing03,
+              ),
+              child: UsageFooterRow(usage: r.usage),
+            ),
     ),
   };
 }

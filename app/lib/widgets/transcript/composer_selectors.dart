@@ -209,7 +209,7 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
     final usage = widget.usage;
     final label = caps == null ? '' : ComposerSettingsSummary.labelFor(caps);
     final reading = usage != null && _hasContextReading(usage);
-    final contextLine = reading ? ContextMeter.describe(usage!) : null;
+    final contextLine = reading ? ContextMeter.describe(usage) : null;
     // Capabilities can exist with no value to show and nothing measured; the
     // button still needs a word so the 44pt target is never empty.
     final visible = label.isEmpty && !reading ? _fallbackLabel : label;
@@ -236,7 +236,7 @@ class _ComposerSettingsSummaryState extends State<ComposerSettingsSummary> {
             ),
           if (visible.isNotEmpty && reading)
             Text(' · ', style: style.copyWith(color: t.colors.textHelper)),
-          if (reading) ContextMeter(usage: usage!, bare: true),
+          if (reading) ContextMeter(usage: usage, bare: true),
         ],
       ),
     );
