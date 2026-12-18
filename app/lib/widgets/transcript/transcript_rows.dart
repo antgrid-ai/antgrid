@@ -17,12 +17,17 @@ class MessageRowData extends TranscriptRow {
   // real source time the bridge stamped. Null when unknown.
   final DateTime? timestamp;
   final AgentTokenUsage? usage;
+
+  /// The settled turn's closing assistant message; it carries the turn's Copy
+  /// action.
+  final bool isReply;
   const MessageRowData(
     this.item, {
     this.turnId = '',
     required this.isUser,
     this.timestamp,
     this.usage,
+    this.isReply = false,
   });
   @override
   String get rowKey => 'msg:${item.itemId}';
@@ -434,6 +439,26 @@ _TurnRows _deriveTurn(
         );
       } else {
         turnRows.add(UsageRowData(anchorKey: turn.turnId, usage: turnUsage));
+      }
+    }
+  }
+
+  // Last, so the usage rebuilds above cannot drop the flag. Only a settled
+  // turn: a streaming turn's last message changes under the reader, and a Copy
+  // button appearing and vanishing would jump the list.
+  if (settled) {
+    final i = turnRows.lastIndexWhere((r) => r is MessageRowData);
+    if (i >= 0) {
+      final row = turnRows[i] as MessageRowData;
+      if (!row.isUser) {
+        turnRows[i] = MessageRowData(
+          row.item,
+          turnId: row.turnId,
+          isUser: false,
+          timestamp: row.timestamp,
+          usage: row.usage,
+          isReply: true,
+        );
       }
     }
   }
