@@ -22,7 +22,7 @@ test("the text is the contract text", () => {
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");
   expect(text).not.toContain("${");
-  expect(LEAD_INSTRUCTIONS_VERSION).toBe(4);
+  expect(LEAD_INSTRUCTIONS_VERSION).toBe(5);
 });
 
 test("rejects an empty or malformed tool list", () => {
@@ -282,4 +282,12 @@ test("the wording gives principles and tools, with endings and next steps as exa
   expect(text).not.toContain("never a new task");
   expect(text).not.toContain("After 7 days");
   expect(text).not.toContain("at most one merge goal");
+});
+
+test("the orchestrator looks only as far as a choice needs, and looks up earlier work the user points to", () => {
+  const text = buildLeadInstructions(["get_state"]);
+  expect(text).toContain("On a report or an event, look only as far as you need to choose");
+  expect(text).toContain("looking further is work for an agent");
+  expect(text).toContain("When the user points to earlier work");
+  expect(text).toContain("Goals still quote the user's own words, not what you found.");
 });
