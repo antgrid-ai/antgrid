@@ -601,7 +601,7 @@ export const LEAD_EVENT: { [K in LeadEventName]: (args: EventArgs) => string } =
   task_queued: (a) => `Task "${t(a)}" is queued: ${oneLine(a.reason, 200)}.`,
   slot_freed: (a) => `Task "${t(a)}" may start now.`,
   approval_answered: (a) =>
-    `The user ${oneLine(a.decision, 40)} your held message to the agent on task "${t(a)}": "${oneLine(a.command, 200)}".`,
+    `The user ${oneLine(a.decision, 40)} your held message to the agent on task "${t(a)}": "${oneLine(a.command, 200)}".${a.reason ? ` They said: "${oneLine(a.reason, 2000)}".` : ""}`,
   hard_line_held: (a) =>
     `Your message to the agent on task "${t(a)}" was held: it contains "${oneLine(a.matched, 200)}", which needs the user's approval (approval ${oneLine(a.approvalId, 64)}).`,
   task_done: (a) =>

@@ -233,6 +233,24 @@ test("a lead tool call off the allow list becomes a once-or-reject card and neve
   await h.driver.dispose();
 });
 
+test("a deny carries the user's reason to Claude, and a reason given with an allow is dropped", async () => {
+  const h = leadDriver();
+  await h.driver.start();
+  h.fake.emit(init({ tools: ["Read", "Bash"], mcp_servers: LEAD_SERVER, permissionMode: "auto" }));
+  await tick();
+  const cards = () => h.sent.filter((m) => m.type === "agent:permission-request");
+  const denied = h.canUseTool()("Bash", { command: "rm -r out" }, { toolUseID: "t1", signal: new AbortController().signal });
+  h.driver.resolvePermission(cards()[0].permissionId, "reject", "  use git clean -n first  ");
+  expect(await denied).toEqual({ behavior: "deny", message: "The user denied this and said: use git clean -n first" });
+  const plain = h.canUseTool()("Bash", { command: "ls" }, { toolUseID: "t2", signal: new AbortController().signal });
+  h.driver.resolvePermission(cards()[1].permissionId, "reject");
+  expect(await plain).toEqual({ behavior: "deny", message: "denied by user" });
+  const allowed = h.canUseTool()("Bash", { command: "ls" }, { toolUseID: "t3", signal: new AbortController().signal });
+  h.driver.resolvePermission(cards()[2].permissionId, "once", "ignored");
+  expect(await allowed).toEqual({ behavior: "allow", updatedInput: { command: "ls" } });
+  await h.driver.dispose();
+});
+
 test("a lead call to a file-changing, bus or browser tool is denied without a card", async () => {
   const h = leadDriver();
   await h.driver.start();

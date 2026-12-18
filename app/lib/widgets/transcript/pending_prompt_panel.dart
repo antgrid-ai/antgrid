@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../models/agent_event.dart';
+import 'deny_reason_form.dart';
 import 'transcript_carbon_kit.dart';
 
 /// Orders permission options by kind so the "safe" action (allow once) always
@@ -33,7 +34,12 @@ const double _promptMaxHeightFraction = 0.3;
 class PendingPromptPanel extends StatefulWidget {
   final List<AgentPermissionRequest> permissions;
   final List<AgentQuestion> questions;
-  final void Function(AgentPermissionRequest request, String optionId)
+  /// [note] is the user's reason, given only with a reject option.
+  final void Function(
+    AgentPermissionRequest request,
+    String optionId, {
+    String? note,
+  })
   onPermission;
   final void Function(AgentQuestion question, Object answer) onQuestion;
 
@@ -58,9 +64,16 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
   final Map<String, TextEditingController> _textControllers = {};
   final Map<String, Set<String>> _multiSelectPicks = {};
 
+  /// The permission whose Deny was tapped, now asking for a reason.
+  String? _denying;
+
   @override
   void didUpdateWidget(PendingPromptPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_denying != null &&
+        !widget.permissions.any((p) => p.permissionId == _denying)) {
+      _denying = null;
+    }
     // Drop per-question bookkeeping once a question is resolved or retracted
     // (no longer in the pending list). Otherwise every question ever asked
     // leaves an undisposed TextEditingController behind for the panel's life.
@@ -215,6 +228,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     final primaryIndex = options.indexWhere((o) => o.kind != 'reject');
 
     final detail = request.detail;
+    final denying = _denying == request.permissionId;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -237,20 +251,33 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
           ),
         ),
         const SizedBox(height: CarbonSpacing.spacing05),
-        _buttons([
-          for (var i = 0; i < options.length; i++)
-            CarbonButton(
-              label: options[i].label,
-              kind: options[i].kind == 'reject'
-                  ? CarbonButtonKind.dangerTertiary
-                  : i == primaryIndex
-                  ? CarbonButtonKind.primary
-                  : CarbonButtonKind.tertiary,
-              expand: stacked,
-              onPressed: () =>
-                  widget.onPermission(request, options[i].optionId),
+        if (denying)
+          DenyReasonForm(
+            key: ValueKey('deny:${request.permissionId}'),
+            stacked: stacked,
+            onCancel: () => setState(() => _denying = null),
+            onDeny: (note) => widget.onPermission(
+              request,
+              options.firstWhere((o) => o.kind == 'reject').optionId,
+              note: note,
             ),
-        ], stacked),
+          )
+        else
+          _buttons([
+            for (var i = 0; i < options.length; i++)
+              CarbonButton(
+                label: options[i].label,
+                kind: options[i].kind == 'reject'
+                    ? CarbonButtonKind.dangerTertiary
+                    : i == primaryIndex
+                    ? CarbonButtonKind.primary
+                    : CarbonButtonKind.tertiary,
+                expand: stacked,
+                onPressed: options[i].kind == 'reject'
+                    ? () => setState(() => _denying = request.permissionId)
+                    : () => widget.onPermission(request, options[i].optionId),
+              ),
+          ], stacked),
       ],
     );
   }

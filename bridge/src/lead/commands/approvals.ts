@@ -43,7 +43,7 @@ import { clearWorkerFailed, handToFresh, restartLead, restartWorker, retryCleanu
 export async function answerApproval(
   ctx: LeadCtx,
   actor: Actor,
-  input: { approvalId: string; decision: "deny" | "approve_once" },
+  input: { approvalId: string; decision: "deny" | "approve_once"; note?: string },
 ): Promise<Result> {
   requireUser(actor, "answer an approval");
   const before = ctx.read().approvals.find((a) => a.id === input.approvalId);
@@ -51,6 +51,7 @@ export async function answerApproval(
   if (before.state !== "open") {
     throw new LeadRefusal("ALREADY_ANSWERED", "That was already answered.", { state: before.state });
   }
+  const reason = input.decision === "deny" ? input.note?.trim() || undefined : undefined;
   let option: { optionId: string } | undefined;
   if (before.kind === "worker_prompt" || before.kind === "lead_prompt") {
     const options = ctx.promptOptions.get(before.id);
@@ -81,11 +82,14 @@ export async function answerApproval(
   const prompt = decided.kind === "worker_prompt" || decided.kind === "lead_prompt";
   if (!prompt && decided.taskId) {
     const phrase = input.decision === "deny" ? "denied" : "approved once";
-    ctx.event("approval_answered", { t: decided.taskTitle, command: decided.command, decision: phrase }, [decided.taskId]);
+    ctx.event("approval_answered", {
+      t: decided.taskTitle, command: decided.command, decision: phrase,
+      ...(reason ? { reason } : {}),
+    }, [decided.taskId]);
   }
 
   if (prompt && option && before.permission && decided.workerId) {
-    ctx.deps.answerPermission(decided.workerId, before.permission.permissionId, option.optionId);
+    ctx.deps.answerPermission(decided.workerId, before.permission.permissionId, option.optionId, reason);
     ctx.promptOptions.delete(before.id);
   }
   if (decided.kind === "hard_line" && input.decision !== "deny" && decided.lineText && decided.workerId && decided.taskId) {

@@ -533,6 +533,9 @@ test("event and preamble texts say what the Lead and worker can actually do", ()
   const held = LEAD_EVENT.approval_answered({ t: "Fix", command: "git push -f", decision: "denied" });
   expect(held).toContain("your held message");
   expect(held).toContain("git push -f");
+  expect(held).not.toContain("They said");
+  expect(LEAD_EVENT.approval_answered({ t: "Fix", command: "git push -f", decision: "denied", reason: "push without force" }))
+    .toContain('They said: "push without force".');
   const done = LEAD_EVENT.task_done({ t: "Fix" });
   expect(done).not.toContain("tell the agent");
   expect(LEAD_EVENT.no_progress({ t: "Fix" })).toContain("Nothing is held");

@@ -799,11 +799,12 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                     : const [],
                 questions: effectiveState.pendingQuestions,
                 inputFocusNode: _panelFocus,
-                onPermission: (request, optionId) =>
+                onPermission: (request, optionId, {note}) =>
                     _service()?.resolvePermission(
                       request.sessionId,
                       request.permissionId,
                       optionId,
+                      note: note,
                     ),
                 onQuestion: (question, answer) => _service()?.resolveQuestion(
                   question.sessionId,

@@ -39,6 +39,21 @@ test("allowing once answers the agent's own allow_once option; denying answers i
   expect(answered).toEqual([["p1", "once"], ["p2", "no"]]);
 });
 
+test("a deny passes the user's reason to the agent; an allow never carries one", async () => {
+  const answered: Array<[string, string, string | undefined]> = [];
+  rig = makeRig({ answerPermission: (_w, permissionId, optionId, note) => void answered.push([permissionId, optionId, note]) });
+  await working(rig);
+  ask("p1", "git push");
+  ask("p2", "make lint");
+  ask("p3", "make test");
+  await sleep(30);
+  const [first, second, third] = rig.svc.state().approvals.filter((a) => a.state === "open");
+  await rig.svc.request({ kind: "answer_approval", approvalId: first!.id, decision: "deny", note: " open a pull request instead " } as never, LOCAL);
+  await rig.svc.request({ kind: "answer_approval", approvalId: second!.id, decision: "approve_once", note: "ignored" } as never, LOCAL);
+  await rig.svc.request({ kind: "answer_approval", approvalId: third!.id, decision: "deny", note: "   " } as never, LOCAL);
+  expect(answered).toEqual([["p1", "no", "open a pull request instead"], ["p2", "once", undefined], ["p3", "no", undefined]]);
+});
+
 test("allowing a worker prompt once does not pre-approve the next identical one", async () => {
   rig = makeRig();
   await working(rig);

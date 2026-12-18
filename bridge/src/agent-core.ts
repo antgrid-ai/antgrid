@@ -1074,12 +1074,12 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         worktrees: worktreeManager,
         delivery: { busDeliverable: (id) => opts.leadCanDeliver?.(id) ?? false },
         inject: (line) => injectBusLine(line.sessionId, line.text),
-        answerPermission: (sessionId, permissionId, optionId) => {
+        answerPermission: (sessionId, permissionId, optionId, note) => {
           // A bridge-made answer still has to unblock the work-status reduction
           // the way an app-sent resolve does.
           opts.onAnswer?.(sessionId, permissionId);
           void structured?.handleAgentMessage(
-            createMessage("agent:permission-resolve", { sessionId, permissionId, optionId }),
+            createMessage("agent:permission-resolve", { sessionId, permissionId, optionId, ...(note ? { note } : {}) }),
           );
         },
         answerQuestion: (sessionId, questionId, answer) => {

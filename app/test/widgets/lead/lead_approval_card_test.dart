@@ -137,6 +137,40 @@ void main() {
     expect(sent.single['decision'], 'approve_once');
   });
 
+  testWidgets('Deny asks for an optional reason and sends it with the deny', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, sent: sent);
+    await tester.tap(find.text('Deny'));
+    await tester.pump();
+    expect(sent, isEmpty);
+    expect(find.text('Approve once'), findsNothing);
+    await tester.enterText(find.byType(EditableText), 'open a pull request instead');
+    await tester.tap(find.text('Deny'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(sent.single['decision'], 'deny');
+    expect(sent.single['note'], 'open a pull request instead');
+  });
+
+  testWidgets('Deny with an empty reason sends no note, and Cancel brings the buttons back', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, sent: sent);
+    await tester.tap(find.text('Deny'));
+    await tester.pump();
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(find.text('Approve once'), findsOneWidget);
+    await tester.tap(find.text('Deny'));
+    await tester.pump();
+    await tester.tap(find.text('Deny'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(sent.single['decision'], 'deny');
+    expect(sent.single.containsKey('note'), isFalse);
+  });
+
   testWidgets('a hard line shows a single Approve once', (tester) async {
     await _pump(
       tester,

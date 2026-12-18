@@ -36,7 +36,7 @@ export interface OpencodeClientLike {
   prompt(sessionId: string, text: string, opts?: OpencodePromptOpts): Promise<void>;
   abort(sessionId: string): Promise<void>;
   summarize(sessionId: string): Promise<void>;
-  replyPermission(sessionId: string, permissionId: string, response: "once" | "always" | "reject"): Promise<void>;
+  replyPermission(sessionId: string, permissionId: string, response: "once" | "always" | "reject", message?: string): Promise<void>;
   // null cancels the form.
   replyForm(sessionId: string, formId: string, content: McpElicitationContent | null): Promise<void>;
   listCommands(): Promise<any[]>;
@@ -618,10 +618,10 @@ export class OpencodeDriver extends ChatSession {
         { optionId: "always", label: "Always allow", kind: "allow_always" },
         { optionId: "reject", label: "Deny", kind: "reject" },
       ],
-    }, (optionId) => {
+    }, (optionId, note) => {
       if (optionId === null) return;
       const response = optionId === "once" || optionId === "always" ? optionId : "reject";
-      void this.client.replyPermission(sid, permissionId, response).catch(() => {});
+      void this.client.replyPermission(sid, permissionId, response, note).catch(() => {});
     });
   }
 

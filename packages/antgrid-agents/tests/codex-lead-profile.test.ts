@@ -325,6 +325,30 @@ describe("codex lead", () => {
     const url = await handler("mcpServer/elicitation/request")({ serverName: "dart", message: "Sign in", mode: "url", url: "https://x" }, 5);
     expect(url).toEqual({ action: "decline" });
   });
+
+  it("a deny reason joins the running turn as the user's words; a deny without one sends nothing", async () => {
+    const t = leadDriver();
+    await t.driver.start();
+    t.fire("turn/started", { turn: { id: "turn-1" } });
+    const handler = t.handlers.get("req:item/commandExecution/requestApproval")![0]! as unknown as (p: any, rpcId: number) => Promise<any>;
+    const cards = () => t.sent.filter((m) => m.type === "agent:permission-request");
+    const steers = () => t.calls.filter((c) => c.method === "turn/steer");
+
+    const plain = handler({ itemId: "i", command: "git push", cwd: "/p" }, 1);
+    t.driver.resolvePermission(cards()[0].permissionId, "no");
+    expect(await plain).toEqual({ decision: "decline" });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(steers()).toEqual([]);
+
+    const denied = handler({ itemId: "j", command: "git push", cwd: "/p" }, 2);
+    t.driver.resolvePermission(cards()[1].permissionId, "no", "open a pull request instead");
+    expect(await denied).toEqual({ decision: "decline" });
+    await new Promise((r) => setTimeout(r, 5));
+    expect(steers().map((c) => c.params)).toEqual([{
+      threadId: "th", expectedTurnId: "turn-1",
+      input: [{ type: "text", text: "I denied that request. open a pull request instead" }],
+    }]);
+  });
 });
 
 describe("codex worker and ordinary sessions", () => {

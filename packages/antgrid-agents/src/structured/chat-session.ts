@@ -69,7 +69,8 @@ class PromptGroupImpl implements PromptGroup {
 }
 
 interface Pending<V> {
-  answer: (value: V | null) => void;
+  /** `note` is the user's reason with a permission reject; never set for a question. */
+  answer: (value: V | null, note?: string) => void;
   /** The prompt as it went to the app, re-served by [liveFrames] to a client
    *  that was away when it was raised. */
   frame: AbMessage;
@@ -369,13 +370,16 @@ export abstract class ChatSession implements StructuredDriver {
   // is gone, and every other client — plus a reconnect snapshot read before
   // the answer landed — would otherwise keep a card nothing clears. Sent before
   // the backend hears the answer, so the card leaves ahead of what follows it.
-  resolvePermission(permissionId: string, optionId: string): void {
+  resolvePermission(permissionId: string, optionId: string, note?: string): void {
     const pending = this.pendingApprovals.get(permissionId);
     if (!pending) return;
     this.pendingApprovals.delete(permissionId);
     this.settleGroup(permissionId, pending.group);
     this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, permissionId }));
-    pending.answer(optionId);
+    const options = (pending.frame as { options?: ReadonlyArray<{ optionId: string; kind: string }> }).options ?? [];
+    const rejects = options.find((o) => o.optionId === optionId)?.kind === "reject";
+    const reason = rejects ? note?.trim() : undefined;
+    pending.answer(optionId, reason ? reason : undefined);
   }
 
   resolveQuestion(questionId: string, answer: string | string[]): void {
@@ -596,7 +600,7 @@ export abstract class ChatSession implements StructuredDriver {
    *  backend whose provider names the prompt itself (opencode); the rest mint. */
   protected askPermission(
     req: PermissionRequest,
-    answer: (optionId: string | null) => void,
+    answer: (optionId: string | null, note?: string) => void,
     group?: PromptGroup,
   ): string {
     const permissionId = req.permissionId ?? `perm-${this.approvalCounter++}`;

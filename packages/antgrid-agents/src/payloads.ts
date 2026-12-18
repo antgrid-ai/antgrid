@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { PERMISSION_COMMAND_MAX, PERMISSION_CWD_MAX } from "./structured/permission-command";
+import { PERMISSION_COMMAND_MAX, PERMISSION_CWD_MAX, PERMISSION_NOTE_MAX } from "./structured/permission-command";
 
 export const AgentErrorSchema = z.object({
   category: z.enum([
@@ -345,6 +345,8 @@ export const AgentPermissionResolveMessage = z.object({
   sessionId: z.string(),
   permissionId: z.string(),
   optionId: z.string(),
+  /** What the user wants instead, given with a reject option; ignored with any other. */
+  note: z.string().min(1).max(PERMISSION_NOTE_MAX).optional(),
 });
 
 export const AgentQuestionResolveMessage = z.object({

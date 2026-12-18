@@ -15,7 +15,7 @@ import {
 import { CLAUDE_IN_CHROME_SERVER, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, leadViolation } from "../lead-profile";
 import { BUS_MCP_SERVER } from "../mcp-commands";
 import { agentError } from "../../structured/agent-error";
-import { shellCommandText } from "../../structured/permission-command";
+import { denyMessage, shellCommandText } from "../../structured/permission-command";
 import { adoptLiveTurn, claudeResumeReplay } from "./resume-replay";
 import { readClaudeTranscript } from "./transcript-read";
 import { logger } from "../../host";
@@ -1126,9 +1126,9 @@ export class ClaudeDriver extends ChatSession {
             ...(suggestions.length ? [{ optionId: "always", label: "Always allow", kind: "allow_always" as const }] : []),
             { optionId: "reject", label: "Deny", kind: "reject" as const },
           ],
-        }, (optionId) => {
+        }, (optionId, note) => {
           if (optionId === "reject" || optionId == null) {
-            resolve({ behavior: "deny", message: "denied by user", ...(optionId == null ? { interrupt: true } : {}) });
+            resolve({ behavior: "deny", message: denyMessage(note), ...(optionId == null ? { interrupt: true } : {}) });
           } else {
             resolve({
               behavior: "allow", updatedInput: input,

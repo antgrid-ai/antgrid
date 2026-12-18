@@ -198,8 +198,8 @@ export interface LeadServiceDeps {
   worktrees: LeadWorktreesPort;
   delivery: { busDeliverable(sessionId: string): boolean };
   inject(line: QueuedLine): BusInjectOutcome;
-  /** Answers a worker's open permission prompt with one of its own options. */
-  answerPermission(sessionId: string, permissionId: string, optionId: string): void;
+  /** Answers a worker's open permission prompt with one of its own options; `note` is the user's reason for a deny. */
+  answerPermission(sessionId: string, permissionId: string, optionId: string, note?: string): void;
   /** Answers a worker's open question; a list for a multi-select. */
   answerQuestion(sessionId: string, questionId: string, answer: string | string[]): void;
   reportError?(err: unknown, context: string): void;

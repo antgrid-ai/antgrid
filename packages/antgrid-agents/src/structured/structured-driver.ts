@@ -38,7 +38,8 @@ export interface StructuredDriver {
   // requests and questions, and the latest session usage. The full set, so a
   // client replaces its prompts with it — one missing is one answered elsewhere.
   liveFrames?(): AbMessage[];
-  resolvePermission(permissionId: string, optionId: string): void;
+  /** `note` is the user's reason, sent only with a reject option. */
+  resolvePermission(permissionId: string, optionId: string, note?: string): void;
   resolveQuestion(questionId: string, answer: string | string[]): void;
   // Stop one background task (agent:task-stop). Optional for the same reason as
   // getTranscriptSnapshot above: presence IS the capability, so there is no

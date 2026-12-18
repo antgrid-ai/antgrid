@@ -384,13 +384,16 @@ class LeadActions {
   Future<LeadOutcome> reopenGoal(String goalId) =>
       send({'kind': LeadActionKind.reopenGoal, 'goalId': goalId});
 
+  /// [note] is the user's reason for a deny, passed to whoever asked.
   Future<LeadOutcome> answerApproval(
     String approvalId,
-    LeadApprovalDecision decision,
-  ) => send({
+    LeadApprovalDecision decision, {
+    String? note,
+  }) => send({
     'kind': LeadActionKind.answerApproval,
     'approvalId': approvalId,
     'decision': decision.wire,
+    'note': ?note,
   });
 
   /// Answers a worker's question with the picked [optionIds], the owner's own

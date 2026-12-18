@@ -6,6 +6,7 @@
 import { z } from "zod";
 import type { DriverWorkerProfile as AgentsDriverWorkerProfile } from "antgrid-agents/contracts";
 import { AGENTS } from "antgrid-agents/builtins";
+import { PERMISSION_NOTE_MAX } from "antgrid-agents/structured/permission-command";
 import type { GitRun } from "../git-spawn";
 import { MAX_LINE_CHARS } from "../safety/reply-shape";
 import { runGit } from "../worktrees/project-resolver";
@@ -1872,7 +1873,8 @@ export const LeadActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("close_task"), taskId: Id }),
   z.object({ kind: z.literal("close_preview"), taskId: Id }),
   z.object({ kind: z.literal("reopen_goal"), goalId: Id }),
-  z.object({ kind: z.literal("answer_approval"), approvalId: Id, decision: z.enum(["deny", "approve_once"]) }),
+  z.object({ kind: z.literal("answer_approval"), approvalId: Id, decision: z.enum(["deny", "approve_once"]),
+    note: Str(1, PERMISSION_NOTE_MAX).optional() }),
   z.object({ kind: z.literal("answer_needs_you"), needsYouId: Id, choice: NeedsYouChoice,
     text: Str(1, 1000).optional(),
     optionIds: z.array(Str(1, QUESTION_OPTION_ID_MAX)).min(1).max(QUESTION_OPTIONS_MAX).optional(),

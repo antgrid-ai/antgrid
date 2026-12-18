@@ -9,6 +9,7 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../util/relative_time.dart';
+import '../transcript/deny_reason_form.dart';
 import 'lead_selectable.dart';
 
 /// The surface every pinned Lead card sits on.
@@ -36,7 +37,7 @@ class LeadCardTile extends StatelessWidget {
 /// A request to run a command, from a worker or from the Lead itself, pinned
 /// above the composer. Only its buttons answer it: the bridge ignores any chat
 /// message as an approval.
-class LeadApprovalCard extends ConsumerWidget {
+class LeadApprovalCard extends ConsumerStatefulWidget {
   const LeadApprovalCard({
     super.key,
     required this.approval,
@@ -51,12 +52,30 @@ class LeadApprovalCard extends ConsumerWidget {
   /// Inside the task panel the task is already known, so the header drops it.
   final bool inPanel;
 
+  @override
+  ConsumerState<LeadApprovalCard> createState() => _LeadApprovalCardState();
+}
+
+class _LeadApprovalCardState extends ConsumerState<LeadApprovalCard> {
+  /// Deny was tapped; the card asks for an optional reason.
+  bool _denying = false;
+
+  LeadApprovalModel get approval => widget.approval;
+  LeadTaskModel? get task => widget.task;
+  bool get inPanel => widget.inPanel;
+
+  @override
+  void didUpdateWidget(LeadApprovalCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.approval.id != widget.approval.id) _denying = false;
+  }
+
   Future<void> _answer(
-    BuildContext context,
-    WidgetRef ref,
-    LeadApprovalDecision decision,
-  ) async {
-    await LeadActions.of(context, ref).answerApproval(approval.id, decision);
+    LeadApprovalDecision decision, {
+    String? note,
+  }) async {
+    await LeadActions.of(context, ref)
+        .answerApproval(approval.id, decision, note: note);
   }
 
   LeadGoalModel? get _goal {
@@ -70,7 +89,7 @@ class LeadApprovalCard extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
     final c = theme.colors;
     final ty = theme.typography;
@@ -111,17 +130,13 @@ class LeadApprovalCard extends ConsumerWidget {
       label: kLeadDeny,
       kind: CarbonButtonKind.secondary,
       expand: phone,
-      onPressed: () => unawaited(
-        _answer(context, ref, LeadApprovalDecision.deny),
-      ),
+      onPressed: () => setState(() => _denying = true),
     );
     final approve = CarbonButton(
       label: kLeadApproveOnce,
       kind: CarbonButtonKind.primary,
       expand: phone,
-      onPressed: () => unawaited(
-        _answer(context, ref, LeadApprovalDecision.approveOnce),
-      ),
+      onPressed: () => unawaited(_answer(LeadApprovalDecision.approveOnce)),
     );
 
     return Semantics(
@@ -179,7 +194,15 @@ class LeadApprovalCard extends ConsumerWidget {
               Text(place, style: secondary),
             ],
             const SizedBox(height: CarbonSpacing.spacing04),
-            if (phone)
+            if (_denying)
+              DenyReasonForm(
+                stacked: phone,
+                onCancel: () => setState(() => _denying = false),
+                onDeny: (note) => unawaited(
+                  _answer(LeadApprovalDecision.deny, note: note),
+                ),
+              )
+            else if (phone)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

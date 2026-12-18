@@ -408,7 +408,7 @@ export class StructuredAgentManager {
           break;
         }
         case "agent:permission-resolve":
-          this.drivers.get(msg.sessionId)?.resolvePermission(msg.permissionId, msg.optionId);
+          this.drivers.get(msg.sessionId)?.resolvePermission(msg.permissionId, msg.optionId, msg.note);
           break;
         case "agent:question-resolve":
           this.drivers.get(msg.sessionId)?.resolveQuestion(msg.questionId, msg.answer);

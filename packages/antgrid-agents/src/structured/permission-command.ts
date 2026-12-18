@@ -4,6 +4,13 @@
 export const PERMISSION_COMMAND_MAX = 500;
 /** The payload schema caps `cwd` at this. */
 export const PERMISSION_CWD_MAX = 1000;
+/** The longest reason the user may give with a Deny. */
+export const PERMISSION_NOTE_MAX = 2000;
+
+/** The refusal a vendor that takes text with a deny hands its model. */
+export function denyMessage(note?: string): string {
+  return note ? `The user denied this and said: ${note}` : "denied by user";
+}
 
 /** False for CR, LF and every other control character except TAB: a multi-line command
  *  never counts as one command. The bridge re-exports this as isSingleLineCommand. */

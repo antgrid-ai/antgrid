@@ -1133,11 +1133,27 @@ export class CodexDriver extends ChatSession {
         ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
         // The Lead is asked once per call; a remembered answer would outlive the call it was given for.
         options: this.lead ? opts.options.filter((o) => o.kind !== "allow_always") : opts.options,
-      }, (o) => {
+      }, (o, note) => {
         this.retractors.delete(key);
         resolve(opts.reply(o));
+        if (note) this.steerDenyNote(note);
       }, group);
     });
+  }
+
+  // A codex decision carries no text, so the user's reason joins the running
+  // turn as their own words. After the decline, so the model reads it as the
+  // answer to the request it just lost; a turn that already ended drops it.
+  private steerDenyNote(note: string): void {
+    const turnId = this.activeTurnId;
+    if (!this.threadId || !turnId) return;
+    setTimeout(() => {
+      this.ep.request("turn/steer", {
+        threadId: this.threadId,
+        expectedTurnId: turnId,
+        input: [{ type: "text", text: `I denied that request. ${note}` }],
+      }).catch((err: unknown) => log.warn({ err }, "codex turn/steer with a deny reason failed"));
+    }, 0);
   }
 
   private fileChangeTitle(itemId: unknown): string {
