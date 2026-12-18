@@ -11,6 +11,7 @@ import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import 'lead_decision_list.dart';
 import 'lead_task_card_row.dart' show leadByline;
+import 'lead_worker_settings.dart';
 
 /// The draft task as the lead read it: what it will do, with every goal the
 /// user can still change before pressing Start.
@@ -294,6 +295,19 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
     );
   }
 
+  /// Until the Lead's first task starts, the draft is where the workers'
+  /// settings are decided; afterwards they sit beside the task strip.
+  Widget? _workerSettings() {
+    final started = ref.watch(
+      focusedLeadStateProvider.select((s) => s == null || leadHasStartedTask(s)),
+    );
+    if (started) return null;
+    return const Padding(
+      padding: EdgeInsets.only(top: CarbonSpacing.spacing03),
+      child: LeadWorkerSettings(),
+    );
+  }
+
   Widget _newTaskHeader(BuildContext context) {
     final t = CarbonTheme.of(context);
     return Row(
@@ -367,6 +381,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         ),
         const SizedBox(height: CarbonSpacing.spacing02),
         _baseLine(context, draft),
+        ?_workerSettings(),
         const SizedBox(height: CarbonSpacing.spacing03),
         Row(
           children: [
@@ -485,6 +500,7 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         ],
         const SizedBox(height: CarbonSpacing.spacing04),
         _baseRow(context, draft),
+        ?_workerSettings(),
         const SizedBox(height: CarbonSpacing.spacing04),
         SizedBox(
           width: double.infinity,

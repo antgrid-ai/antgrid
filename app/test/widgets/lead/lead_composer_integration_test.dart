@@ -4,6 +4,8 @@ import 'package:antgrid/models/lead_state.dart';
 import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
 import 'package:antgrid/widgets/composer/carbon_prompt_parts.dart';
 import 'package:antgrid/widgets/lead/lead_composer_target.dart';
+import 'package:antgrid/widgets/lead/lead_confirm_card.dart';
+import 'package:antgrid/widgets/lead/lead_task_strip.dart';
 import 'package:antgrid/widgets/lead/lead_transcript_rows.dart';
 import 'package:antgrid/widgets/agent_transcript_view.dart';
 import 'package:antgrid/widgets/transcript/composer/rich_composer.dart';
@@ -64,7 +66,7 @@ void main() {
 
   testWidgets('Enter sends say not agent:prompt', (tester) async {
     final rig = await pumpLeadChat(tester, transcript: harnessTranscript(1));
-    expect(find.text(kLeadComposerPlaceholderDesktop), findsOneWidget);
+    expect(find.text(kLeadComposerPlaceholderTasks), findsOneWidget);
     await _type(tester, 'hello lead');
     await _press(tester);
     expect(_says(rig).single['text'], 'hello lead');
@@ -142,33 +144,57 @@ void main() {
     await unmountLeadChat(tester);
   });
 
-  group('worker mode picker', () {
-    final picker = find.byKey(const ValueKey('composer-setting-workerMode'));
-    final summary = find.byKey(const Key('composer-settings-summary'));
+  testWidgets('with no task to point at, the placeholder offers no #', (
+    tester,
+  ) async {
+    await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(tasks: [leadDraftJson()]),
+    );
+    expect(find.text(kLeadComposerPlaceholder), findsOneWidget);
+    expect(find.text(kLeadComposerPlaceholderTasks), findsNothing);
+    await unmountLeadChat(tester);
+  });
 
-    // The phone form: the sheet holds the picker.
-    Future<void> openSheet(WidgetTester tester) async {
-      await tester.tap(summary);
-      await tester.pumpAndSettle();
-    }
+  testWidgets('#42 names an issue: no picker, and Enter sends it', (
+    tester,
+  ) async {
+    final rig = await pumpLeadChat(
+      tester,
+      transcript: harnessTranscript(1),
+      state: leadStateFixture(
+        tasks: [leadTaskJson('t42', title: 'Fix crash 42')],
+      ),
+    );
+    await _type(tester, 'look at #42');
+    expect(find.byType(LeadTaskPickerPanel), findsNothing);
+    await _press(tester);
+    expect(_says(rig).single['text'], 'look at #42');
+    expect(_says(rig).single.containsKey('targetTaskId'), isFalse);
+    await unmountLeadChat(tester);
+  });
 
-    LeadStateModel withMode(String? mode, {String status = 'running'}) =>
-        leadStateFixture(
-          lead: {
-            'sessionId': 's-lead',
-            'tool': 'claude',
-            'status': status,
-            'concurrency': 3,
-            'workerMode': ?mode,
-          },
-        );
+  group('worker settings', () {
+    final mode = find.byKey(const ValueKey('lead-worker-mode'));
+    final count = find.byKey(const ValueKey('lead-concurrency'));
 
-    List<Map<String, Object?>> modeRequests(LeadChatRig rig) => [
-      for (final a in rig.sent)
-        if (a['kind'] == LeadActionKind.setWorkerMode) a,
-    ];
+    LeadStateModel withMode(
+      String? workerMode, {
+      String status = 'running',
+      List<Map<String, Object?>>? tasks,
+    }) => leadStateFixture(
+      tasks: tasks,
+      lead: {
+        'sessionId': 's-lead',
+        'tool': 'claude',
+        'status': status,
+        'concurrency': 3,
+        'workerMode': ?workerMode,
+      },
+    );
 
-    testWidgets('shows Auto and sends set_worker_mode once for a pick', (
+    testWidgets('sit beside the task strip once a task has started', (
       tester,
     ) async {
       final rig = await pumpLeadChat(
@@ -176,25 +202,27 @@ void main() {
         transcript: harnessTranscript(1),
         state: withMode('auto'),
       );
-      expect(find.text('$kLeadWorkerModeField: $kLeadWorkerModeAuto'), findsOneWidget);
-      await openSheet(tester);
-      expect(picker, findsOneWidget);
-      expect(find.text(kLeadWorkerModeAuto), findsOneWidget);
-      await tester.tap(picker);
+      expect(find.text(leadWorkerModeTrigger(kLeadWorkerModeAuto)), findsOneWidget);
+      expect(find.text(leadAtOnce(3)), findsOneWidget);
+      await tester.tap(mode);
       await tester.pumpAndSettle();
       await tester.tap(find.text(kLeadWorkerModeDefault));
       await tester.pumpAndSettle();
-      expect(modeRequests(rig), [
-        {'kind': 'set_worker_mode', 'mode': 'default'},
-      ]);
+      expect(
+        [
+          for (final a in rig.sent)
+            if (a['kind'] == LeadActionKind.setWorkerMode) a,
+        ],
+        [
+          {'kind': 'set_worker_mode', 'mode': 'default'},
+        ],
+      );
       // The label follows the bridge's echo, not the tap.
-      expect(find.text(kLeadWorkerModeAuto), findsOneWidget);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
+      expect(find.text(leadWorkerModeTrigger(kLeadWorkerModeAuto)), findsOneWidget);
       await unmountLeadChat(tester);
     });
 
-    testWidgets('Agents at once sends set_concurrency for a pick', (
+    testWidgets('agents at once sends set_concurrency for a pick', (
       tester,
     ) async {
       final rig = await pumpLeadChat(
@@ -202,12 +230,9 @@ void main() {
         transcript: harnessTranscript(1),
         state: withMode('auto'),
       );
-      await openSheet(tester);
-      final setting = find.byKey(const ValueKey('composer-setting-concurrency'));
-      expect(setting, findsOneWidget);
-      await tester.tap(setting);
+      await tester.tap(count);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('5').last);
+      await tester.tap(find.text(leadAtOnce(5)).last);
       await tester.pumpAndSettle();
       expect(
         [
@@ -218,12 +243,26 @@ void main() {
           {'kind': 'set_concurrency', 'concurrency': 5},
         ],
       );
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
       await unmountLeadChat(tester);
     });
 
-    testWidgets('is hidden without a mode or once the lead is closed', (
+    testWidgets('before any task starts they are on the draft, not the strip', (
+      tester,
+    ) async {
+      await pumpLeadChat(
+        tester,
+        transcript: harnessTranscript(1),
+        state: withMode('auto', tasks: [leadDraftJson()]),
+      );
+      expect(mode, findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(LeadConfirmCard), matching: mode),
+        findsOneWidget,
+      );
+      await unmountLeadChat(tester);
+    });
+
+    testWidgets('are hidden without a mode or once the lead is closed', (
       tester,
     ) async {
       await pumpLeadChat(
@@ -231,57 +270,34 @@ void main() {
         transcript: harnessTranscript(1),
         state: withMode(null),
       );
-      expect(find.textContaining(kLeadWorkerModeField), findsNothing);
+      expect(mode, findsNothing);
       await unmountLeadChat(tester);
       await pumpLeadChat(
         tester,
         transcript: harnessTranscript(1),
         state: withMode('auto', status: 'closed'),
       );
-      expect(find.textContaining(kLeadWorkerModeField), findsNothing);
+      expect(mode, findsNothing);
       await unmountLeadChat(tester);
     });
 
-    testWidgets('never offers the lead its own mode', (tester) async {
+    testWidgets("the composer keeps only the lead's model and effort", (
+      tester,
+    ) async {
       await pumpLeadChat(
         tester,
         transcript: harnessTranscript(1),
         state: withMode('auto'),
       );
+      // With no model list from the agent there is nothing left to set here.
+      expect(find.byKey(const Key('composer-settings-summary')), findsNothing);
       expect(find.byKey(const ValueKey('composer-setting-Mode')), findsNothing);
+      expect(mode, findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(LeadTaskStrip), matching: mode),
+        findsOneWidget,
+      );
       await unmountLeadChat(tester);
     });
-  });
-  testWidgets("the composer's settings leave notifications to the lead menu", (
-    tester,
-  ) async {
-    await pumpLeadChat(
-      tester,
-      transcript: harnessTranscript(1),
-      state: leadStateFixture(
-        lead: {
-          'sessionId': 's-lead',
-          'tool': 'claude',
-          'status': 'running',
-          'concurrency': 3,
-          'workerMode': 'auto',
-        },
-      ),
-    );
-    await tester.tap(find.byKey(const Key('composer-settings-summary')));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('composer-setting-workerMode')),
-      findsOneWidget,
-    );
-    for (final kind in LeadQuietPushKind.values) {
-      expect(
-        find.byKey(ValueKey('composer-setting-notify-${kind.wire}')),
-        findsNothing,
-      );
-    }
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
-    await unmountLeadChat(tester);
   });
 }

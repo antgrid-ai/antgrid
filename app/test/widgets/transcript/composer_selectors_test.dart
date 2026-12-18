@@ -2,7 +2,6 @@ import 'dart:ui' show CheckedState;
 
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
-import 'package:antgrid/widgets/transcript/composer_override.dart';
 import 'package:antgrid/widgets/transcript/composer_selectors.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -51,109 +50,7 @@ Future<void> _pump(
   ),
 );
 
-ComposerExtraSetting _extra({
-  String value = 'auto',
-  ValueChanged<String>? onChanged,
-}) => ComposerExtraSetting(
-  field: 'workerMode',
-  label: 'Workers',
-  value: value,
-  quietValue: 'auto',
-  options: const [
-    ComposerExtraOption(value: 'ask', label: 'Ask', description: 'Asks'),
-    ComposerExtraOption(value: 'auto', label: 'Auto', description: 'Decides'),
-    ComposerExtraOption(value: 'full', label: 'Full access'),
-  ],
-  onChanged: onChanged ?? (_) {},
-);
-
 void main() {
-  group('extra settings', () {
-    final key = find.byKey(const ValueKey('composer-setting-workerMode'));
-
-    testWidgets('desktop: renders after Model and Effort and fires onChanged', (
-      tester,
-    ) async {
-      final picked = <String>[];
-      await _pump(
-        tester,
-        ComposerSelectors(
-          capabilities: _caps,
-          extras: [_extra(onChanged: picked.add)],
-          onSetConfig: (_, _) {},
-        ),
-      );
-      expect(find.byType(CarbonMenuButton), findsNWidgets(4));
-      expect(key, findsOneWidget);
-      expect(
-        tester.getTopLeft(key).dx,
-        greaterThan(
-          tester
-              .getTopLeft(find.byKey(const ValueKey('composer-setting-Effort')))
-              .dx,
-        ),
-      );
-      await tester.tap(key);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Full access'));
-      await tester.pumpAndSettle();
-      expect(picked, ['full']);
-    });
-
-    testWidgets('desktop: renders with no capabilities', (tester) async {
-      await _pump(
-        tester,
-        ComposerSelectors(extras: [_extra()], onSetConfig: (_, _) {}),
-      );
-      expect(key, findsOneWidget);
-      expect(find.text('Auto'), findsOneWidget);
-    });
-
-    test('summary label omits the quiet value and names any other', () {
-      expect(
-        ComposerSettingsSummary.labelFor(_caps, extras: [_extra()]),
-        'GPT-5.2 · High',
-      );
-      expect(
-        ComposerSettingsSummary.labelFor(_caps, extras: [_extra(value: 'full')]),
-        'GPT-5.2 · High · Workers: Full access',
-      );
-      // Alone, a quiet value is still what the button has to say.
-      expect(
-        ComposerSettingsSummary.labelFor(null, extras: [_extra()]),
-        'Workers: Auto',
-      );
-    });
-
-    testWidgets('touch: the sheet has a Workers row that follows the value', (
-      tester,
-    ) async {
-      final picked = <String>[];
-      final value = ValueNotifier('auto');
-      await _pump(
-        tester,
-        ValueListenableBuilder<String>(
-          valueListenable: value,
-          builder: (_, v, _) => ComposerSelectors(
-            capabilities: _caps,
-            extras: [_extra(value: v, onChanged: picked.add)],
-            onSetConfig: (_, _) {},
-          ),
-        ),
-        density: CarbonDensity.touch,
-        width: 320,
-      );
-      await tester.tap(find.byKey(const Key('composer-settings-summary')));
-      await tester.pumpAndSettle();
-      expect(find.text('Workers'), findsOneWidget);
-      expect(find.text('Auto'), findsOneWidget);
-      value.value = 'ask';
-      await tester.pumpAndSettle();
-      expect(find.text('Ask'), findsOneWidget);
-      expect(find.text('Auto'), findsNothing);
-    });
-  });
-
   group('compact density', () {
     testWidgets('renders MODEL, EFFORT and MODE ghost menu triggers', (
       tester,

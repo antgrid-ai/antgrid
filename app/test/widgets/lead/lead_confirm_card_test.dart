@@ -24,6 +24,8 @@ Future<LeadTaskModel> _pump(
   String? newBranch,
   Map<String, Object?>? base,
   String? digest,
+  Map<String, Object?>? lead,
+  List<Map<String, Object?>> otherTasks = const [],
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = phone
@@ -44,10 +46,11 @@ Future<LeadTaskModel> _pump(
     json['newBranch'] = {'name': newBranch, 'at': leadAt(11, 40)};
   }
   final state = leadStateFixture(
-    tasks: [json],
+    tasks: [json, ...otherTasks],
     decisions: decisions,
+    lead: lead,
   );
-  final task = state.tasks.single;
+  final task = state.tasks.firstWhere((t) => t.id == json['id']);
   await tester.pumpWidget(
     ProviderScope(
       overrides: leadTestOverrides(state: state, sentLog: sent, reply: reply),
@@ -80,7 +83,43 @@ Finder _button(String label) => find.byWidgetPredicate(
 Finder _link(String label) =>
     find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
 
+const _leadWithMode = {
+  'sessionId': 's-lead',
+  'tool': 'claude',
+  'status': 'running',
+  'concurrency': 3,
+  'workerMode': 'auto',
+};
+
 void main() {
+  group('worker settings', () {
+    final mode = find.byKey(const ValueKey('lead-worker-mode'));
+
+    for (final full in [true, false]) {
+      testWidgets('show above Start until the first task starts (full: $full)', (
+        tester,
+      ) async {
+        await _pump(tester, full: full, lead: _leadWithMode);
+        expect(mode, findsOneWidget);
+        expect(find.text('Workers: Auto'), findsOneWidget);
+        expect(find.text('3 at once'), findsOneWidget);
+        expect(
+          tester.getTopLeft(mode).dy,
+          lessThan(tester.getTopLeft(_button('Start')).dy),
+        );
+      });
+    }
+
+    testWidgets('leave the draft once any task has started', (tester) async {
+      await _pump(
+        tester,
+        lead: _leadWithMode,
+        otherTasks: [leadTaskJson('t1', state: 'done')],
+      );
+      expect(mode, findsNothing);
+    });
+  });
+
   testWidgets('full card lists goals, keeps quotes to hover, Start right of Cancel', (
     tester,
   ) async {

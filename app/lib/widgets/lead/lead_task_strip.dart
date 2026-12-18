@@ -10,6 +10,7 @@ import '../../util/relative_time.dart';
 import 'lead_decisions_panel.dart'
     show leadHasPanelDecisions, leadPanelDecisionCount;
 import 'lead_glyph.dart';
+import 'lead_worker_settings.dart';
 
 /// Active tasks at which the desktop strip stops drawing one chip each.
 const int kLeadStripCollapseAt = 5;
@@ -114,16 +115,18 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
               upNext,
               hasTodos,
             )
-          : LayoutBuilder(
-              builder: (context, box) => _desktop(
-                context,
-                box.maxWidth,
-                active,
-                finished,
-                total,
-                needsYou,
-                upNext,
-                hasTodos,
+          : _withSettings(
+              LayoutBuilder(
+                builder: (context, box) => _desktop(
+                  context,
+                  box.maxWidth,
+                  active,
+                  finished,
+                  total,
+                  needsYou,
+                  upNext,
+                  hasTodos,
+                ),
               ),
             ),
     );
@@ -171,7 +174,26 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
               _listRow(context, task),
             if (hasTodos) _todosRow(context, upNext),
             ?_decisionsRow(context),
+            if (leadHasStartedTask(widget.state))
+              const Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: LeadWorkerSettings(),
+              ),
           ]),
+      ],
+    );
+  }
+
+  /// The workers' settings close the strip's line once a task has started;
+  /// before that they sit on the drafts. The chips measure what is left.
+  Widget _withSettings(Widget strip) {
+    if (!leadHasStartedTask(widget.state)) return strip;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: strip),
+        const SizedBox(width: _gap),
+        const LeadWorkerSettings(),
       ],
     );
   }

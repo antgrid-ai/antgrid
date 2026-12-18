@@ -9,12 +9,12 @@ import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/agent_event.dart';
 import '../../models/lead_state.dart';
-import '../../util/detached.dart';
 import '../transcript/composer_override.dart';
-import '../../screens/leads_screen.dart' show kLeadDefaultConcurrency, kLeadMaxConcurrency;
 import 'lead_composer_target.dart';
 
 typedef _PickerState = ({int index, int? dismissedStart});
+
+final _issueNumber = RegExp(r'^\d+$');
 
 class _PickerController extends Notifier<_PickerState> {
   @override
@@ -43,10 +43,16 @@ class LeadComposerOverride extends ComposerOverride {
   final WidgetRef _ref;
   final String sessionId;
 
+  // The phone has no room for the `#` hint.
   @override
-  String hintText(BuildContext context) => leadIsPhone(context)
-      ? kLeadComposerPlaceholderPhone
-      : kLeadComposerPlaceholderDesktop;
+  String hintText(BuildContext context) {
+    final state = _ref.watch(focusedLeadStateProvider);
+    final canPick =
+        !leadIsPhone(context) &&
+        state != null &&
+        leadPickerTasks(state, '').isNotEmpty;
+    return canPick ? kLeadComposerPlaceholderTasks : kLeadComposerPlaceholder;
+  }
 
   // The Lead queues what it is sent, so the send key stays on while it works;
   // slash commands, mentions, attachments and the stop key do not apply.
@@ -63,61 +69,6 @@ class LeadComposerOverride extends ComposerOverride {
           currentEffortId: c.currentEffortId,
         );
 
-  @override
-  List<ComposerExtraSetting> extraSettings(BuildContext context) {
-    final run = _ref.watch(focusedLeadStateProvider.select((s) => s?.lead));
-    final mode = run?.workerMode;
-    if (run == null || run.status == LeadRunStatus.closed || mode == null) {
-      return const [];
-    }
-    return [
-      ComposerExtraSetting(
-        field: 'workerMode',
-        label: kLeadWorkerModeField,
-        value: mode.wire,
-        quietValue: LeadWorkerMode.auto.wire,
-        options: [
-          for (final m in LeadWorkerMode.values)
-            ComposerExtraOption(
-              value: m.wire,
-              label: leadWorkerModeLabel(m),
-              description: leadWorkerModeHelp(m),
-            ),
-        ],
-        onChanged: (wire) {
-          final picked = LeadWorkerMode.fromWire(wire);
-          if (picked == null) return;
-          final actions = LeadActions.of(context, _ref);
-          detached(
-            'LeadComposer',
-            'set worker mode failed',
-            () => actions.setWorkerMode(picked),
-          );
-        },
-      ),
-      ComposerExtraSetting(
-        field: 'concurrency',
-        label: kLeadConcurrencyField,
-        value: '${run.concurrency}',
-        quietValue: '$kLeadDefaultConcurrency',
-        options: [
-          for (var n = 1; n <= kLeadMaxConcurrency; n++)
-            ComposerExtraOption(value: '$n', label: '$n'),
-        ],
-        onChanged: (value) {
-          final n = int.tryParse(value);
-          if (n == null) return;
-          final actions = LeadActions.of(context, _ref);
-          detached(
-            'LeadComposer',
-            'set concurrency failed',
-            () => actions.setConcurrency(n),
-          );
-        },
-      ),
-    ];
-  }
-
   ({int start, String query, List<LeadTaskModel> tasks})? _open(
     ComposerOverrideInput input,
     LeadStateModel? state,
@@ -133,6 +84,8 @@ class LeadComposerOverride extends ComposerOverride {
     }
     if (token == null) return null;
     if (dismissed == token.start) return null;
+    // `#42` names an issue, and Enter must send it rather than pick a task.
+    if (_issueNumber.hasMatch(token.query)) return null;
     final tasks = leadPickerTasks(state, token.query);
     if (tasks.isEmpty) return null;
     return (start: token.start, query: token.query, tasks: tasks);

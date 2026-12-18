@@ -32,6 +32,7 @@ void main() {
     decisionTaps = 0;
     await tester.pumpWidget(
       ProviderScope(
+        overrides: leadTestOverrides(state: state),
         child: MaterialApp(
           home: AbCarbonScope(
             density: phone ? CarbonDensity.touch : CarbonDensity.compact,
@@ -82,6 +83,68 @@ void main() {
 
     await tester.tap(find.textContaining('Rate limit 1/4'));
     expect(opened, ['t1']);
+  });
+
+  group('worker settings', () {
+    final mode = find.byKey(const ValueKey('lead-worker-mode'));
+    LeadStateModel withMode({
+      List<Map<String, Object?>>? tasks,
+      Map<String, Object?>? todos,
+    }) => leadStateFixture(
+          tasks: tasks,
+          todos: todos,
+          lead: {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'running',
+            'concurrency': 3,
+            'workerMode': 'auto',
+          },
+        );
+
+    testWidgets('close the chip row on desktop', (tester) async {
+      await pump(tester, withMode());
+      expect(mode, findsOneWidget);
+      final chip = find.textContaining('Rate limit 1/4');
+      expect(
+        tester.getCenter(mode).dy,
+        moreOrLessEquals(tester.getCenter(chip).dy, epsilon: 1),
+      );
+      expect(
+        tester.getTopLeft(mode).dx,
+        greaterThan(tester.getTopRight(find.text('1 done ▸')).dx),
+      );
+    });
+
+    testWidgets('leave the chips room: a narrow strip collapses, not overflows', (
+      tester,
+    ) async {
+      await pump(tester, withMode(), width: 700);
+      expect(tester.takeException(), isNull);
+      expect(mode, findsOneWidget);
+    });
+
+    testWidgets('on the phone they are in the opened list', (tester) async {
+      await pump(tester, withMode(), phone: true, width: 390);
+      expect(mode, findsNothing);
+      await tester.tap(find.text('5 tasks · 1 needs you ▾'));
+      await tester.pump();
+      expect(mode, findsOneWidget);
+    });
+
+    testWidgets('stay off the strip while every task is a draft', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        withMode(
+          tasks: [leadDraftJson()],
+          todos: leadTodosJson(items: [leadTodoItemJson('i1')]),
+        ),
+      );
+      expect(find.textContaining('up next'), findsOneWidget);
+      expect(mode, findsNothing);
+    });
   });
 
   testWidgets('five active tasks collapse', (tester) async {

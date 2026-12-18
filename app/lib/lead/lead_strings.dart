@@ -135,9 +135,10 @@ String leadCompactGoals(int m, String firstTitle) =>
 // ---- Lead chat -------------------------------------------------------------
 
 const String kLeadClosedChat = 'This lead is closed.';
-const String kLeadComposerPlaceholderDesktop =
-    'Message the lead · type # to pick a task';
-const String kLeadComposerPlaceholderPhone = 'Message the lead';
+const String kLeadComposerPlaceholder = 'Message the lead';
+
+/// Only while a task can take a message, so `#` is offered when it works.
+const String kLeadComposerPlaceholderTasks = 'Message the lead · # picks a task';
 const String kLeadRemoveTaskAria = 'Remove task';
 const String kLeadWrongTask = 'Wrong task?';
 const String kLeadMakeSeparateTask = 'Make it a separate task';
@@ -818,6 +819,9 @@ const String kLeadWorkerModeAutoHelp =
 const String kLeadWorkerModeDefaultHelp =
     'The agent\'s normal behaviour: Claude asks before edits and commands, Codex before leaving its sandbox. Each request appears here for you to answer';
 const String kLeadWorkerModeFullHelp = 'The agent never asks';
+
+String leadWorkerModeTrigger(String mode) => '$kLeadWorkerModeField: $mode';
+String leadAtOnce(int n) => '$n at once';
 
 String leadWorkerModeLabel(LeadWorkerMode m) => switch (m) {
   LeadWorkerMode.auto => kLeadWorkerModeAuto,

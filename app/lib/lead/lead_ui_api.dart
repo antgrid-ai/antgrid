@@ -51,6 +51,11 @@ bool leadTaskFinished(LeadTaskModel t) =>
 bool leadTaskActive(LeadTaskModel t) =>
     t.state != LeadTaskState.draft && !leadTaskFinished(t);
 
+/// Whether any task got past its draft: until one has, the workers' settings
+/// sit on the draft cards, and after, beside the task strip.
+bool leadHasStartedTask(LeadStateModel s) =>
+    s.tasks.any((t) => t.state != LeadTaskState.draft);
+
 /// The goal the task is on now: the first active one, else the first open one.
 LeadGoalModel? leadCurrentGoal(LeadTaskModel t) {
   for (final g in t.goals) {
