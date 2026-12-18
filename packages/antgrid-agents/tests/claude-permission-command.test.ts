@@ -54,7 +54,7 @@ test("a lead Bash call is a card with the command, and a file-changing tool is d
   const req = permissionFrame(h.sent);
   expect(req.command).toBe("ls");
   expect(req.options.map((o: any) => o.kind)).toEqual(["allow_once", "reject"]);
-  await expect(h.call("Edit", { file_path: "a" }, { toolUseID: "t5" })).resolves.toEqual({ behavior: "deny", message: "The lead cannot use this tool." });
+  await expect(h.call("Edit", { file_path: "a" }, { toolUseID: "t5" })).resolves.toEqual({ behavior: "deny", message: "The orchestrator cannot use this tool." });
   await h.driver.dispose();
 });
 

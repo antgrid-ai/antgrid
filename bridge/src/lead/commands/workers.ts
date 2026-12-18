@@ -278,7 +278,7 @@ export async function startWorker(
   actor: Actor,
   input: { taskId: string; tool: string; name: string; instruction: string },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts agents.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator starts agents.");
   assertWorkerTool(ctx, input.tool);
   const state = ctx.read();
   const task = findTask(state, input.taskId);
@@ -459,7 +459,7 @@ export async function sendToWorker(
   actor: Actor,
   input: { workerId: string; text: string },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead sends messages to agents.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator sends messages to agents.");
   const w = liveWorker(ctx, input.workerId);
   if (w.inControl) throw new LeadRefusal("WORKER_BUSY_USER", "The user is working with this agent directly. Do not message it.");
   const task = findTask(ctx.read(), w.taskId);
@@ -472,7 +472,7 @@ export async function sendToWorker(
 }
 
 export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: string }): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead stops agents this way.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator stops agents this way.");
   const w = liveWorker(ctx, input.workerId);
   await ctx.mutate((d) => {
     const t = d.tasks.find((x) => x.id === w.taskId);
@@ -484,7 +484,7 @@ export async function stopWorker(ctx: LeadCtx, actor: Actor, input: { workerId: 
     }
     if (t) hist(t, ctx.now(), "worker_stopped", `Agent stopped: ${w.name}`.slice(0, 200));
   });
-  await stopWorkerSessions(ctx, [w.sessionId], "the Lead stopped this agent");
+  await stopWorkerSessions(ctx, [w.sessionId], "the orchestrator stopped this agent");
   return { stopped: true };
 }
 
@@ -881,7 +881,7 @@ async function workerTurnEnd(ctx: LeadCtx, sessionId: string, info: WorkerTurnEn
     if (!countStalls || t.state !== "working") return { step: "none" as const, raised };
     const r = ctx.stall.onTurnEnd(t.stall, key, { failed: outcome.failed, asked: asked || decisionTurn, now: ctx.now() });
     t.stall = r.next;
-    if (r.step === "no_progress") hist(t, at, "stall", "No progress over several turns; the lead was told.");
+    if (r.step === "no_progress") hist(t, at, "stall", "No progress over several turns; the orchestrator was told.");
     return { step: r.step, raised };
   });
   if (outcome.failed) {
@@ -988,13 +988,13 @@ export function onLeadExited(ctx: LeadCtx, info: { exitCode: number | null }): v
 // ---------------------------------------------------------------------------
 
 export async function openLead(ctx: LeadCtx, actor: Actor, input: { tool: string; concurrency: number }): Promise<Result> {
-  requireUser(actor, "open the lead");
+  requireUser(actor, "open the orchestrator");
   const existing = ctx.read().lead;
-  if (existing && existing.status !== "closed") throw new LeadRefusal("LEAD_ALREADY_OPEN", "The lead is already open.");
+  if (existing && existing.status !== "closed") throw new LeadRefusal("LEAD_ALREADY_OPEN", "The orchestrator is already open.");
   const status = ctx.deps.leadToolStatus(input.tool);
   if (status === "unknown") throw new LeadRefusal("LEAD_VENDOR_UNKNOWN", `${input.tool} is not a tool this computer knows.`);
-  if (status === "not_capable") throw new LeadRefusal("LEAD_NOT_CAPABLE", `${input.tool} cannot be the lead on this computer.`);
-  const entry = await ctx.deps.sessions.create("Lead", {
+  if (status === "not_capable") throw new LeadRefusal("LEAD_NOT_CAPABLE", `${input.tool} cannot be the orchestrator on this computer.`);
+  const entry = await ctx.deps.sessions.create("Orchestrator", {
     tool: input.tool,
     mode: "chat",
     approvalPolicy: "default",
@@ -1026,9 +1026,9 @@ function withdrawLeadPromptRows(ctx: LeadCtx, d: LeadStoreState, at: number): vo
 }
 
 export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
-  requireUser(actor, "close the lead");
+  requireUser(actor, "close the orchestrator");
   const lead = ctx.read().lead;
-  if (!lead || lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+  if (!lead || lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
   const kept: { taskId: string; title: string; branches: string[] }[] = [];
   for (const t of ctx.read().tasks.filter((x) => x.closedAt === undefined && x.state !== "draft")) {
     const u = await unmergedWork(ctx, t);
@@ -1040,7 +1040,7 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
     for (const t of d.tasks) {
       if (t.state === "working") {
         t.state = "paused";
-        hist(t, at, "task_paused", "The lead was closed.");
+        hist(t, at, "task_paused", "The orchestrator was closed.");
       }
     }
     const running = d.workers.filter((w) => !w.gone);
@@ -1069,9 +1069,9 @@ export async function closeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
 }
 
 export async function pauseLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
-  requireUser(actor, "pause the lead");
+  requireUser(actor, "pause the orchestrator");
   await ctx.mutate((d) => {
-    if (!d.lead || d.lead.status !== "running") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not running.");
+    if (!d.lead || d.lead.status !== "running") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not running.");
     d.lead.status = "paused";
     d.lead.pausedAt = ctx.now();
     delete d.todos.replanPending;
@@ -1083,9 +1083,9 @@ export async function pauseLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
 }
 
 export async function resumeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
-  requireUser(actor, "resume the lead");
+  requireUser(actor, "resume the orchestrator");
   await ctx.mutate((d) => {
-    if (!d.lead || d.lead.status !== "paused") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not paused.");
+    if (!d.lead || d.lead.status !== "paused") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not paused.");
     d.lead.status = "running";
     delete d.lead.pausedAt;
   });
@@ -1106,7 +1106,7 @@ export async function resumeLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
 export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
   requireUser(actor, "stop all work");
   const ids = await ctx.mutate((d) => {
-    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
     const at = ctx.now();
     if (d.lead.status === "running") {
       d.lead.status = "paused";
@@ -1130,9 +1130,9 @@ export async function stopAll(ctx: LeadCtx, actor: Actor): Promise<Result> {
 }
 
 export async function restartLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
-  requireUser(actor, "restart the lead");
+  requireUser(actor, "restart the orchestrator");
   const lead = ctx.read().lead;
-  if (!lead || lead.status !== "stopped") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead has not stopped.");
+  if (!lead || lead.status !== "stopped") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator has not stopped.");
   await ctx.mutate((d) => {
     if (!d.lead) return;
     const at = ctx.now();
@@ -1159,13 +1159,13 @@ export async function restartLead(ctx: LeadCtx, actor: Actor): Promise<Result> {
  *  all stay, and lines waiting for the old Lead wait for the new one. Only the
  *  old run's own permission cards go with it. */
 export async function switchLeadTool(ctx: LeadCtx, actor: Actor, input: { tool: string }): Promise<Result> {
-  requireUser(actor, "switch the lead to another tool");
+  requireUser(actor, "switch the orchestrator to another tool");
   const lead = ctx.read().lead;
-  if (!lead || lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+  if (!lead || lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
   const status = ctx.deps.leadToolStatus(input.tool);
   if (status === "unknown") throw new LeadRefusal("LEAD_VENDOR_UNKNOWN", `${input.tool} is not a tool this computer knows.`);
-  if (status === "not_capable") throw new LeadRefusal("LEAD_NOT_CAPABLE", `${input.tool} cannot be the lead on this computer.`);
-  if (input.tool === lead.tool) throw new LeadRefusal("LEAD_SAME_TOOL", `${input.tool} is already the lead.`);
+  if (status === "not_capable") throw new LeadRefusal("LEAD_NOT_CAPABLE", `${input.tool} cannot be the orchestrator on this computer.`);
+  if (input.tool === lead.tool) throw new LeadRefusal("LEAD_SAME_TOOL", `${input.tool} is already the orchestrator.`);
   const oldId = lead.sessionId;
   const entry = await ctx.deps.sessions.forkLead(oldId, input.tool);
   let paused: boolean;
@@ -1174,7 +1174,7 @@ export async function switchLeadTool(ctx: LeadCtx, actor: Actor, input: { tool: 
     // leaves a Lead the store knows, never a running agent with no record.
     paused = await ctx.mutate((d) => {
       if (!d.lead || d.lead.status === "closed" || d.lead.sessionId !== oldId) {
-        throw new LeadRefusal("LEAD_NOT_OPEN", "The lead changed while it was being switched.");
+        throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator changed while it was being switched.");
       }
       const at = ctx.now();
       withdrawLeadPromptRows(ctx, d, at);
@@ -1229,7 +1229,7 @@ export async function switchLeadTool(ctx: LeadCtx, actor: Actor, input: { tool: 
 export async function setConcurrency(ctx: LeadCtx, actor: Actor, input: { concurrency: number }): Promise<Result> {
   requireUser(actor, "change the limit");
   await ctx.mutate((d) => {
-    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
     d.lead.concurrency = input.concurrency;
   });
   await assignSlots(ctx);

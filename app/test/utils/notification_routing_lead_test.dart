@@ -13,7 +13,7 @@ SessionEntry _entry([Map<String, dynamic> extra = const {}]) =>
     });
 
 void main() {
-  test('lead-made workers and lead rows are owned, other sessions are not', () {
+  test('orchestrator-made workers and orchestrator rows are owned, other sessions are not', () {
     expect(leadOwnsAgentNotification(_entry({'leadTaskId': 't1'})), isTrue);
     expect(leadOwnsAgentNotification(_entry({'role': 'lead'})), isTrue);
     expect(leadOwnsAgentNotification(_entry()), isFalse);

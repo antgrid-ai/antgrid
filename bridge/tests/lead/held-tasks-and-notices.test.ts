@@ -97,7 +97,7 @@ describe("cancel_wake", () => {
     expect(r).toMatchObject({ cleared: true });
     const task = rig.svc.state().tasks[0]!;
     expect(task.wake).toBeUndefined();
-    expect(task.history.some((h) => h.kind === "wake_cleared" && h.text === "The user cancelled the lead's wake.")).toBe(true);
+    expect(task.history.some((h) => h.kind === "wake_cleared" && h.text === "The user cancelled the orchestrator's wake.")).toBe(true);
     expect(leadEvents(rig)).toContain('The user cancelled your wake for task');
     expect(leadEvents(rig)).toContain("check the build");
     const told = rig.injected.length;

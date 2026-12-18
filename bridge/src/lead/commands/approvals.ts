@@ -215,7 +215,7 @@ async function answerNeedsYouOnce(ctx: LeadCtx, actor: Actor, input: NeedsYouAns
     throw new LeadRefusal("INVALID_ARGUMENT", `${input.choice} is not an answer to this.`);
   }
   if (input.answers !== undefined && ny.kind !== "lead_question") {
-    throw new LeadRefusal("INVALID_ARGUMENT", "Only a question from the Lead takes answers.");
+    throw new LeadRefusal("INVALID_ARGUMENT", "Only a question from the orchestrator takes answers.");
   }
   if (input.plainOptionIndex !== undefined && (ny.kind !== "worker_question" || input.choice !== "answer")) {
     throw new LeadRefusal("INVALID_ARGUMENT", "Only an answer to an agent's question picks a card option.");
@@ -271,7 +271,7 @@ async function answerNeedsYouOnce(ctx: LeadCtx, actor: Actor, input: NeedsYouAns
         const row = d.needsYou.find((n) => n.id === ny.id);
         const u = d.lead?.unavailable;
         if (!row || row.resolvedAt !== undefined || !u || u.wokenAt !== undefined) {
-          throw new LeadRefusal("ALREADY_ANSWERED", "The Lead was already woken.", { state: "resolved" });
+          throw new LeadRefusal("ALREADY_ANSWERED", "The orchestrator was already woken.", { state: "resolved" });
         }
         const at = ctx.now();
         u.wokenAt = at;

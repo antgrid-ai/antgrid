@@ -693,17 +693,17 @@ describe("gate: project lead, start to close", () => {
     const withWorker = await waitLeadState(app, (s) => s.workers.some((w: any) => w.taskId === taskId), 60_000);
     const worker = withWorker.workers.find((w: any) => w.taskId === taskId);
     const workerId = worker.sessionId as string;
-    expect(worker.branch).toBe("lead/greeting/writer");
+    expect(worker.branch).toBe("orchestrator/greeting/writer");
     expect(worker.tool).toBe("codex");
     const checkoutPath = await eventually("the worker's copy is listed by git", async () => {
       const listing = await gitText(env.projectDir, ["worktree", "list", "--porcelain"]);
-      const block = listing.split(/\r?\n\r?\n/).find((b) => b.includes("branch refs/heads/lead/greeting/writer"));
+      const block = listing.split(/\r?\n\r?\n/).find((b) => b.includes("branch refs/heads/orchestrator/greeting/writer"));
       return block?.split(/\r?\n/)[0]?.replace(/^worktree /, "");
     });
 
     await waitSink(sink, `worker-${workerId}.log`, (t: string) => t.includes("Create greeting.txt"), 60_000);
     await eventually("the worker branch moved off development", async () => {
-      const sha = await gitText(env.projectDir, ["rev-parse", "refs/heads/lead/greeting/writer"]).catch(() => undefined);
+      const sha = await gitText(env.projectDir, ["rev-parse", "refs/heads/orchestrator/greeting/writer"]).catch(() => undefined);
       return sha && sha !== initial ? sha : undefined;
     });
 
@@ -735,7 +735,7 @@ describe("gate: project lead, start to close", () => {
 
     // No ending goal: the task is done once its goals are proven, and its work simply stays on the agent's branch.
     await waitLeadState(app, (s) => s.tasks.find((t: any) => t.id === taskId)?.state === "done", 60_000);
-    expect(await gitSucceeds(env.projectDir, ["show-ref", "--verify", "--quiet", "refs/heads/lead/greeting/writer"])).toBe(true);
+    expect(await gitSucceeds(env.projectDir, ["show-ref", "--verify", "--quiet", "refs/heads/orchestrator/greeting/writer"])).toBe(true);
     expect(checkoutPath.length).toBeGreaterThan(0);
   }, 240_000);
 });
@@ -747,7 +747,7 @@ describe("gate: project lead, kill switch", () => {
 
     const refusal = {
       ok: false,
-      error: { code: "LEAD_DISABLED", message: "The lead is turned off on this computer." },
+      error: { code: "LEAD_DISABLED", message: "The orchestrator is turned off on this computer." },
     };
     expect(await leadRequest(env.app, env.projectId, { kind: "open", tool: "claude-code" })).toMatchObject(refusal);
     expect(await leadRequest(env.app, env.projectId, { kind: "say", text: "hello" })).toMatchObject(refusal);

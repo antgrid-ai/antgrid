@@ -249,7 +249,7 @@ export function checkGoalTargets(d: Pick<LeadStoreState, "tasks" | "workers">, g
 /** The names Antgrid's agents use, plus any branch a worker row records that the user did not name. */
 function isAgentBranchName(d: Pick<LeadStoreState, "tasks" | "workers">, name: string): boolean {
   const lower = name.toLowerCase();
-  if (lower === "lead" || lower === "antgrid-lead" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-lead/") || lower.startsWith("lead/")) return true;
+  if (lower === "orchestrator" || lower === "antgrid-orchestrator" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-orchestrator/") || lower.startsWith("orchestrator/")) return true;
   return d.workers.some((w) => w.branch === name) && !isNamedNewBranch(d, name);
 }
 
@@ -473,7 +473,7 @@ export async function assignSlots(ctx: LeadCtx): Promise<void> {
         });
         continue;
       }
-      let text = open && !leadRunning ? "Queued · Starts when the Lead resumes" : "Queued · Starts when a slot frees up";
+      let text = open && !leadRunning ? "Queued · Starts when the orchestrator resumes" : "Queued · Starts when a slot frees up";
       if (blocked) {
         // A dropped dependency blocks for good, so it is named before one that is merely unfinished.
         const goneId = t.afterTaskIds.find((id) => {
@@ -569,7 +569,7 @@ async function checkNewBranch(
   const bad = (why: string) => new LeadRefusal("BRANCH_NAME_INVALID", `Git can't use "${name.slice(0, 60)}" as a branch name: ${why}. Pick another name.`);
   if (!branchNameOk(name)) throw bad("it is not a plain branch name");
   const lower = name.toLowerCase();
-  if (lower === "lead" || lower === "antgrid-lead" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-lead/") || lower.startsWith("lead/")) {
+  if (lower === "orchestrator" || lower === "antgrid-orchestrator" || lower === "antgrid" || lower.startsWith("antgrid/") || lower.startsWith("antgrid-orchestrator/") || lower.startsWith("orchestrator/")) {
     throw bad("the name belongs to Antgrid's agents");
   }
   if (claimedNewBranches(ctx.read(), exceptTaskId).some((n) => n.toLowerCase() === lower)) {
@@ -594,7 +594,7 @@ async function checkNewBranch(
 }
 
 export async function createTask(ctx: LeadCtx, actor: Actor, input: CreateTaskInput): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead proposes tasks.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator proposes tasks.");
   if (input.base && input.newBranch) throw new LeadRefusal("INVALID_ARGUMENT", "Pass base or newBranch, not both.");
   if (input.noBranch) {
     if (input.base || input.newBranch) throw new LeadRefusal("NO_BRANCH_TASK", NO_BRANCH_TEXT);
@@ -880,7 +880,7 @@ export async function addGoalTool(
     needsEvidence?: true;
   },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead adds goals this way.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator adds goals this way.");
   const added = await ctx.mutate((d) => {
     const task = findTask(d, input.taskId);
     unfinishedForGoal(task);
@@ -948,7 +948,7 @@ export async function setQuietPushes(ctx: LeadCtx, actor: Actor, input: { kinds:
   requireUser(actor, "change which notifications are sent");
   const kinds = [...new Set(input.kinds)];
   await ctx.mutate((d) => {
-    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
     if (kinds.length > 0) d.lead.quietPushes = kinds;
     else delete d.lead.quietPushes;
   });
@@ -959,7 +959,7 @@ export async function setQuietPushes(ctx: LeadCtx, actor: Actor, input: { kinds:
 export async function setWorkerMode(ctx: LeadCtx, actor: Actor, input: { mode: LeadWorkerMode }): Promise<Result> {
   requireUser(actor, "change what agents may do");
   await ctx.mutate((d) => {
-    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+    if (!d.lead || d.lead.status === "closed") throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
     d.lead.workerMode = input.mode;
   });
   // After the commit, from the committed state for every live worker: a
@@ -984,7 +984,7 @@ export async function replaceGoal(
   actor: Actor,
   input: { goalId: string; title: string; ref?: string; quote: string; userMessageId: string; proof: ProofSpec; expects: string; needsEvidence?: true },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead replaces goals.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator replaces goals.");
   const swapped = await ctx.mutate((d) => {
     const found = findGoal(d, input.goalId);
     const task = found.task;
@@ -1351,7 +1351,7 @@ export async function markGoalDone(
   actor: Actor,
   input: { goalId: string; summary: string; citation?: string; evidence?: string[]; askUser?: boolean },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead marks goals done.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator marks goals done.");
   const { task, goal } = findGoal(ctx.read(), input.goalId);
   unfinished(task);
   notBusy(task);
@@ -1671,7 +1671,7 @@ function leadCards(state: LeadStoreState, taskId: string | null) {
 
 export function requireLeadOpen(state: LeadStoreState): void {
   if (!state.lead || state.lead.status === "closed") {
-    throw new LeadRefusal("LEAD_NOT_OPEN", "The lead is not open.");
+    throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator is not open.");
   }
 }
 
@@ -1680,7 +1680,7 @@ export async function say(
   actor: Actor,
   input: { text: string; targetTaskId?: string; replyToTaskId?: string },
 ): Promise<Result> {
-  requireUser(actor, "write in the lead chat");
+  requireUser(actor, "write in the orchestrator chat");
   const target = input.targetTaskId ?? input.replyToTaskId;
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
@@ -1777,7 +1777,7 @@ function notWaitingOnOk(t: LeadTask, by: StartedBy): void {
 
 export async function startTaskAs(ctx: LeadCtx, actor: Actor, taskId: string, by: StartedBy, digest?: string): Promise<Result> {
   if (by.kind === "user") requireUser(actor, "start a task");
-  else if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead starts a task this way.");
+  else if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator starts a task this way.");
   const draft = findTask(ctx.read(), taskId);
   if (draft.state !== "draft") throw new LeadRefusal("TASK_NOT_DRAFT", "This task has already started.");
   // Checked before git; the lock check below is the one that decides.

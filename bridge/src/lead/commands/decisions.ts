@@ -92,7 +92,7 @@ export async function recordDecision(
     supersedes?: string;
   },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead records decisions.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator records decisions.");
   const out = await ctx.mutate((d) => {
     const m = decisionMessage(d, i.userMessageId);
     const whyMessage = i.why ? decisionMessage(d, i.why.userMessageId) : undefined;
@@ -198,7 +198,7 @@ export async function dropDecisionTool(
   actor: Actor,
   i: { decisionId: string; quote: string; userMessageId: string },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead drops decisions.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator drops decisions.");
   const out = await ctx.mutate((d) => {
     const m = decisionMessage(d, i.userMessageId);
     if (!quoteIn(i.quote, m.text)) {

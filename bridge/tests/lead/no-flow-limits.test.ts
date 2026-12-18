@@ -21,11 +21,11 @@ describe("a Lead that is out of usage comes back by itself when the reset time i
     rig = makeRig();
     const id = await openLeadRow(rig);
     endTurn(id, rateLimited);
-    await until(() => unavailable() !== undefined, "the Lead to go down");
+    await until(() => unavailable() !== undefined, "the orchestrator to go down");
     const card = rig.svc.state().needsYou.find((n) => n.kind === "lead_unavailable")!;
     expect(unavailable()!.resetsAt).toBeGreaterThan(Date.now());
     await ctxOf(rig).mutate((d) => { d.lead!.unavailable!.resetsAt = Date.now() - 1; });
-    await until(() => unavailable()?.wokenAt !== undefined, "the Lead to come back");
+    await until(() => unavailable()?.wokenAt !== undefined, "the orchestrator to come back");
     expect(ctxOf(rig).leadHeld).toBe(false);
     await until(() => rig.injected.some((l) => l.text.includes("usage limit has reset")), "the back line");
     const after = rig.svc.state().needsYou.find((n) => n.id === card.id)!;
@@ -38,7 +38,7 @@ describe("a Lead that is out of usage comes back by itself when the reset time i
     rig = makeRig();
     const id = await openLeadRow(rig);
     endTurn(id, { ...(rateLimited as object), retryAfterMs: 0 });
-    await until(() => unavailable() !== undefined, "the Lead to go down");
+    await until(() => unavailable() !== undefined, "the orchestrator to go down");
     expect(unavailable()!.resetsAt).toBeGreaterThanOrEqual(Date.now() + 50_000);
     await (rig.svc as unknown as { comeBackAfterLimit(): Promise<void> }).comeBackAfterLimit();
     expect(unavailable()!.wokenAt).toBeUndefined();
@@ -48,7 +48,7 @@ describe("a Lead that is out of usage comes back by itself when the reset time i
     rig = makeRig();
     const id = await openLeadRow(rig);
     endTurn(id, rateLimited);
-    await until(() => unavailable() !== undefined, "the Lead to go down");
+    await until(() => unavailable() !== undefined, "the orchestrator to go down");
     await (rig.svc as unknown as { comeBackAfterLimit(): Promise<void> }).comeBackAfterLimit();
     expect(unavailable()!.wokenAt).toBeUndefined();
     await ctxOf(rig).mutate((d) => {
@@ -196,7 +196,7 @@ describe("a paused Lead holds the queue", () => {
     // Any slot pass while paused must leave it queued.
     await assignSlots(ctxOf(rig));
     expect(task().state).toBe("queued");
-    expect(task().now?.text).toBe("Queued · Starts when the Lead resumes");
+    expect(task().now?.text).toBe("Queued · Starts when the orchestrator resumes");
     await rig.svc.request({ kind: "resume_lead" } as never, LOCAL);
     await until(() => task().state === "working", "the queued task to start on resume");
   });

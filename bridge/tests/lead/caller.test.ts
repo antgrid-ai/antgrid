@@ -52,7 +52,7 @@ describe("resolveLeadCaller", () => {
     ] as const) {
       const r = refusal(() => resolveLeadCaller(f.deps, id, secret));
       expect(r.code).toBe("NOT_THE_LEAD");
-      expect(r.message).toBe("This tool is only for this project's lead.");
+      expect(r.message).toBe("This tool is only for this project's orchestrator.");
     }
   });
 

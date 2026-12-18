@@ -28,7 +28,7 @@ test("leadRole and leadTaskId are on the entry before the first flush", async ()
   const f = fixture();
   const lead = f.manager.create("Lead", { tool: "claude-code", mode: "chat", leadRole: "lead" });
   const worker = await f.manager.create("Worker", {
-    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "lead/a/b" },
+    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" },
   });
   f.manager.flushNow();
   const rows = persisted(f.root);
@@ -56,7 +56,7 @@ test("a lead worker's row persists no chat mode", async () => {
   const other = f.manager.create("Other", { tool: "claude-code", mode: "chat" });
   f.manager.setSessionConfig(other.id, "mode", "auto");
   const claude = await f.manager.create("W", {
-    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "lead/a/b" },
+    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" },
   });
   expect(f.manager.chatModeOf(claude.id)).toBeUndefined();
   const lead = f.manager.create("L", { tool: "claude-code", mode: "chat", leadRole: "lead" });
@@ -68,7 +68,7 @@ test("a worker and a lead drop the last-used mode other chats left behind", asyn
   const other = f.manager.create("Other", { tool: "codex", mode: "chat" });
   f.manager.setSessionConfig(other.id, "mode", "full-access");
   const codexWorker = await f.manager.create("W", {
-    tool: "codex", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "lead/a/b" },
+    tool: "codex", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" },
   });
   expect(f.manager.chatModeOf(codexWorker.id)).toBeUndefined();
 });
@@ -77,7 +77,7 @@ test("toWire carries role and leadTaskId", async () => {
   const f = fixture();
   const lead = f.manager.create("Lead", { tool: "claude-code", mode: "chat", leadRole: "lead" });
   const worker = await f.manager.create("W", {
-    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "lead/a/b" },
+    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" },
   });
   expect(f.manager.get(lead.id)).toMatchObject({ role: "lead" });
   expect(f.manager.get(worker.id)).toMatchObject({ leadTaskId: "t1" });
@@ -126,7 +126,7 @@ test("startGuard refuses an internal start", () => {
 test("a lead worker's delete leaves its copy unless removeCheckout is true", async () => {
   const f = fixture();
   const worker = await f.manager.create("W", {
-    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "lead/a/b" },
+    tool: "claude-code", mode: "chat", isolation: "worktree", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" },
   });
   const checkoutId = f.manager.get(worker.id)!.checkoutId!;
   expect(await f.manager.delete(worker.id)).toBe(true);
@@ -151,11 +151,11 @@ test("prepareForSession with a branch skips nextBranch and validates the name", 
   await git("commit", "-m", "init");
   const manager = new WorktreeManager({ abDir });
   const record = await manager.prepareForSession({
-    projectId: "proj", repoPath: repo, sessionId: "s1", branch: "lead/task/limiter", leadOwnerTaskId: "t1",
+    projectId: "proj", repoPath: repo, sessionId: "s1", branch: "orchestrator/task/limiter", leadOwnerTaskId: "t1",
   });
-  expect(record.branch).toBe("lead/task/limiter");
+  expect(record.branch).toBe("orchestrator/task/limiter");
   expect(record.leadOwnerTaskId).toBe("t1");
-  const again = manager.prepareForSession({ projectId: "proj", repoPath: repo, sessionId: "s2", branch: "lead/task/limiter" });
+  const again = manager.prepareForSession({ projectId: "proj", repoPath: repo, sessionId: "s2", branch: "orchestrator/task/limiter" });
   await expect(again).rejects.toBeInstanceOf(WorktreeError);
   await expect(again).rejects.toMatchObject({ code: "WORKTREE_CONFLICT" });
   const bad = manager.prepareForSession({ projectId: "proj", repoPath: repo, sessionId: "s3", branch: "bad..name" });
@@ -166,6 +166,6 @@ test("a lead worker with no branch runs shared in the project folder, and a bran
   const f = fixture();
   const w = f.manager.create("Reader", { tool: "claude-code", mode: "chat", isolation: "shared", leadWorker: { taskId: "t1" } });
   expect(f.manager.get(w.id)).toMatchObject({ leadTaskId: "t1", checkoutId: "main" });
-  expect(() => f.manager.create("Bad", { tool: "claude-code", mode: "chat", isolation: "shared", leadWorker: { taskId: "t1", branch: "lead/a/b" } }))
+  expect(() => f.manager.create("Bad", { tool: "claude-code", mode: "chat", isolation: "shared", leadWorker: { taskId: "t1", branch: "orchestrator/a/b" } }))
     .toThrow("needs its own worktree");
 });

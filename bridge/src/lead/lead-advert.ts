@@ -45,7 +45,7 @@ export function needsYouQuestion(
   switch (item.kind) {
     case "approval": {
       const a = item.approvalId ? state.approvals.find((x) => x.id === item.approvalId) : undefined;
-      text = a?.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command.";
+      text = a?.kind === "lead_prompt" ? "The orchestrator wants to run a command." : "An agent wants to run a command.";
       break;
     }
     case "worker_exited": {
@@ -57,7 +57,7 @@ export function needsYouQuestion(
       text = "Marked done without proof";
       break;
     case "lead_stopped":
-      text = "The lead stopped";
+      text = "The orchestrator stopped";
       break;
     case "cleanup_held":
       text = `Couldn't clean up ${taskName}`;
@@ -69,7 +69,7 @@ export function needsYouQuestion(
       text = (item.plain?.prompt ?? item.question?.prompt)?.replace(/\s+/g, " ").trim() || "An agent has a question.";
       break;
     case "lead_question": {
-      const asked = item.ask?.questions[0]?.text.replace(/\s+/g, " ").trim() || "The lead has a question.";
+      const asked = item.ask?.questions[0]?.text.replace(/\s+/g, " ").trim() || "The orchestrator has a question.";
       const more = (item.ask?.questions.length ?? 1) - 1;
       const suffix = more > 0 ? ` (+${more} more)` : "";
       text = `${asked.slice(0, QUESTION_MAX - suffix.length)}${suffix}`;
@@ -77,7 +77,7 @@ export function needsYouQuestion(
     }
     case "lead_unavailable": {
       const reason = item.detail?.reason;
-      text = reason === "sign_in" ? "The lead can't sign in" : reason === "error" ? "The lead keeps failing" : "Lead unavailable";
+      text = reason === "sign_in" ? "The orchestrator can't sign in" : reason === "error" ? "The orchestrator keeps failing" : "Orchestrator unavailable";
       break;
     }
     case "worker_failed": {
@@ -107,12 +107,12 @@ const WAIT_LABEL: Record<LeadNeedsYouKind, string> = {
   approval: "an approval for a command",
   worker_exited: "an agent that stopped unexpectedly",
   no_proof: "a goal marked done without proof",
-  lead_stopped: "the lead being stopped",
+  lead_stopped: "the orchestrator being stopped",
   cleanup_held: "a cleanup that was held",
   cancel_confirm: "a cancel waiting to be confirmed",
   worker_question: "a question from an agent",
   lead_question: "your question to the user",
-  lead_unavailable: "the lead being unavailable",
+  lead_unavailable: "the orchestrator being unavailable",
   worker_failed: "an agent that keeps failing (nothing is held)",
 };
 

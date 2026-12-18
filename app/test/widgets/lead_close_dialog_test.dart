@@ -113,12 +113,12 @@ Future<_FakeLead> _open(WidgetTester tester, List<LeadKeptTask> kept) async {
 }
 
 void main() {
-  testWidgets('Close the antgrid lead? confirm sends close and lists what was kept',
+  testWidgets('Close the antgrid orchestrator? confirm sends close and lists what was kept',
       (tester) async {
     final lead = await _open(tester, const [
       LeadKeptTask(taskId: 't1', title: 'Rate limit', branches: ['feat/rate']),
     ]);
-    expect(find.text('Close the antgrid lead?'), findsOneWidget);
+    expect(find.text('Close the antgrid orchestrator?'), findsOneWidget);
     await tester.tap(find.text(kLeadCloseConfirm));
     await tester.pumpAndSettle();
     expect(lead.sent, ['close']);

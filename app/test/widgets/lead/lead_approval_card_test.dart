@@ -72,7 +72,7 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets("the lead's own request names the lead and the project folder", (
+  testWidgets("the orchestrator's own request names the orchestrator and the project folder", (
     tester,
   ) async {
     await _pump(
@@ -90,7 +90,7 @@ void main() {
     expect(find.text('Approve once'), findsOneWidget);
   });
 
-  testWidgets('a lead request gets the lead question', (
+  testWidgets('an orchestrator request gets the orchestrator question', (
     tester,
   ) async {
     final json = leadApprovalJson(

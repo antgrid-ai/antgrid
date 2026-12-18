@@ -38,7 +38,7 @@ import 'lead/lead_chat_harness.dart';
 const _entryId = 'p';
 const _worker = 'w1';
 const _crumb =
-    'calm-glade lead › Rate limit on relay hello › Toggle in app settings';
+    'calm-glade orchestrator › Rate limit on relay hello › Toggle in app settings';
 
 class _Catalog extends AgentCatalogNotifier {
   @override
@@ -207,7 +207,7 @@ void main() {
   });
 
   testWidgets("local, in control: You're in control of Toggle in app settings "
-      'and Return to lead', (tester) async {
+      'and Return to orchestrator', (tester) async {
     await _pump(tester, local: true, inControl: true);
     expect(find.text(leadInControl('Toggle in app settings')), findsOneWidget);
     expect(_return, findsOneWidget);
@@ -215,7 +215,7 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('remote, in control: in-control line and Return to lead', (
+  testWidgets('remote, in control: in-control line and Return to orchestrator', (
     tester,
   ) async {
     final rig = await _pump(tester, local: false, inControl: true);
@@ -231,7 +231,7 @@ void main() {
     await _unmount(tester);
   });
 
-  testWidgets('control taken by typing reads The lead now waits for you', (
+  testWidgets('control taken by typing reads The orchestrator now waits for you', (
     tester,
   ) async {
     await _pump(tester, local: true, inControl: true, inControlVia: 'typed');

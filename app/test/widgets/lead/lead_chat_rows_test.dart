@@ -148,7 +148,7 @@ void main() {
     expect(sent.single['taskId'], isNull);
   });
 
-  testWidgets('a lead-bound message moves to the picked task', (tester) async {
+  testWidgets('an orchestrator-bound message moves to the picked task', (tester) async {
     final sent = await _mount(
       tester,
       _line(_withMessage(_msg()), menu: true),
@@ -387,7 +387,7 @@ void main() {
     expect(sent.single['taskId'], 't1');
   });
 
-  testWidgets('the Assumed line shows what the lead took for granted', (
+  testWidgets('the Assumed line shows what the orchestrator took for granted', (
     tester,
   ) async {
     await _mount(
@@ -455,7 +455,7 @@ void main() {
     }
   });
 
-  group('lead answered line', () {
+  group('orchestrator answered line', () {
     LeadStateModel answered({Map<String, Object?>? basis}) => leadStateFixture(
       tasks: [leadTaskJson('t1', short: 'Log export')],
       leadAnswers: [
@@ -525,7 +525,7 @@ void main() {
     leadNeedsYouJson(
       id: 'ny9',
       kind: 'cancel_confirm',
-      detail: const {'commits': 2, 'branches': 'lead/a, lead/b'},
+      detail: const {'commits': 2, 'branches': 'orchestrator/a, orchestrator/b'},
     ),
   )!;
   LeadTaskModel task() => _state().tasks.first;
@@ -537,7 +537,7 @@ void main() {
     );
     expect(find.text(leadCancelConfirmTitle(task().short)), findsOneWidget);
     expect(
-      find.text(leadCancelConfirmBody(2, ['lead/a', 'lead/b'])),
+      find.text(leadCancelConfirmBody(2, ['orchestrator/a', 'orchestrator/b'])),
       findsOneWidget,
     );
     await tester.tap(find.text(kLeadKeepWorking));
@@ -576,7 +576,7 @@ void main() {
         kind: 'cancel_confirm',
         detail: const {
           'commits': 2,
-          'branches': 'lead/a, lead/b',
+          'branches': 'orchestrator/a, orchestrator/b',
           'base': 'main',
         },
       ),
@@ -586,7 +586,7 @@ void main() {
       LeadCancelConfirmCard(needsYou: withBase, task: task()),
     );
     expect(
-      find.text(leadCancelConfirmBody(2, ['lead/a', 'lead/b'], base: 'main')),
+      find.text(leadCancelConfirmBody(2, ['orchestrator/a', 'orchestrator/b'], base: 'main')),
       findsOneWidget,
     );
   });

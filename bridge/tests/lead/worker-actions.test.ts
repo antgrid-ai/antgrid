@@ -17,7 +17,7 @@ function fixture() {
 
 const worker = (taskId: string, checkoutId?: string) => ({
   tool: "claude-code", mode: "chat" as const, isolation: "worktree" as const,
-  leadWorker: { taskId, branch: "lead/a/b", ...(checkoutId ? { checkoutId } : {}) },
+  leadWorker: { taskId, branch: "orchestrator/a/b", ...(checkoutId ? { checkoutId } : {}) },
 });
 
 test("hand_to_fresh reuses the copy and branch", async () => {
@@ -27,7 +27,7 @@ test("hand_to_fresh reuses the copy and branch", async () => {
   const fresh = await f.manager.create("W2", worker("t1", checkoutId));
   const wire = f.manager.get(fresh.id)!;
   expect(wire.checkoutId).toBe(checkoutId);
-  expect(wire.checkoutBranch).toBe("lead/a/b");
+  expect(wire.checkoutBranch).toBe("orchestrator/a/b");
   expect(wire.leadTaskId).toBe("t1");
   expect(f.prepared).toHaveLength(1);
   expect(f.manager.chatModeOf(fresh.id)).toBeUndefined();

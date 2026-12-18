@@ -348,7 +348,7 @@ void main() {
     expect(LeadStateMessage.fromJson(_frame()..remove('quiet')), isNull);
   });
 
-  test('lead null means no lead', () {
+  test('orchestrator null means no orchestrator', () {
     final s = LeadStateModel.fromJson(_frame(extra: {'lead': null}))!;
     expect(s.lead, isNull);
     expect(s.isOpen, isFalse);
@@ -488,7 +488,7 @@ void main() {
     expect(LeadNeedsYouModel.fromJson(leadNeedsYouJson())!.answeredBy, isNull);
   });
 
-  test('the Lead asking the owner parses, with the plan item it is about', () {
+  test('the Orchestrator asking the owner parses, with the plan item it is about', () {
     final n = LeadNeedsYouModel.fromJson(
       leadNeedsYouJson(
         kind: 'lead_question',
@@ -580,7 +580,7 @@ void main() {
     expect(s.liveFor('t1').map((d) => d.id), ['ok']);
   });
 
-  test('the Lead answers of a frame parse and a row without an id is dropped', () {
+  test('the Orchestrator answers of a frame parse and a row without an id is dropped', () {
     final noId = leadAnswerJson()..remove('id');
     final s = LeadStateModel.fromJson(
       _frame(extra: {

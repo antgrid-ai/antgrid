@@ -547,7 +547,7 @@ export class LeadStore {
     if (this.unreadableInfo) {
       throw new LeadRefusal(
         "LEAD_STORE_UNREADABLE",
-        "The lead's data could not be read, so nothing can change until the user resets it.",
+        "The orchestrator's data could not be read, so nothing can change until the user resets it.",
       );
     }
     const draft = structuredClone(this.current);
@@ -559,7 +559,7 @@ export class LeadStore {
         { projectId: this.projectId, paths: parsed.error.issues.slice(0, 8).map((i) => i.path.join(".")) },
         "lead_store_mutation_invalid",
       );
-      throw new LeadRefusal("INTERNAL", "That change would have corrupted the lead's data, so it was not applied.");
+      throw new LeadRefusal("INTERNAL", "That change would have corrupted the orchestrator's data, so it was not applied.");
     }
     this.current = parsed.data;
     this.persist(opts.durable === true);

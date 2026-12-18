@@ -88,7 +88,7 @@ void main() {
     expect(find.text('Noted for every task: Use the existing token set'), findsOneWidget);
   });
 
-  testWidgets('a decision about how the lead reports offers only Undo', (
+  testWidgets('a decision about how the orchestrator reports offers only Undo', (
     tester,
   ) async {
     final sent = <Map<String, Object?>>[];

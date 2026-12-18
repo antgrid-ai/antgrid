@@ -18,7 +18,7 @@ export interface LeadCallerDeps {
   toolSecret(leadSessionId: string): { secret: string; runId: string } | undefined;
 }
 
-const NOT_THE_LEAD = "This tool is only for this project's lead.";
+const NOT_THE_LEAD = "This tool is only for this project's orchestrator.";
 
 /**
  * Turns the claimed terminal and per-run secret of a `/lead/tool` call into the

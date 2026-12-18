@@ -164,7 +164,7 @@ void main() {
           ? const LeadOk({
               'needsConfirm': true,
               'commits': 3,
-              'branches': 'lead/x',
+              'branches': 'orchestrator/x',
               'base': 'release',
             })
           : const LeadOk({}),
@@ -177,7 +177,7 @@ void main() {
     expect(find.text('Cancel Rate limit on relay hello?'), findsOneWidget);
     expect(
       find.text(
-        "It has 3 commits that aren't on release. They stay on branch lead/x.",
+        "It has 3 commits that aren't on release. They stay on branch orchestrator/x.",
       ),
       findsOneWidget,
     );
@@ -203,7 +203,7 @@ void main() {
     );
   });
 
-  testWidgets('an agent the user holds offers Return to lead', (tester) async {
+  testWidgets('an agent the user holds offers Return to orchestrator', (tester) async {
     final sent = <Map<String, Object?>>[];
     await _pump(
       tester,
@@ -212,7 +212,7 @@ void main() {
       workers: [leadWorkerJson(inControl: true)],
     );
     expect(find.text('You\'re in control'), findsOneWidget);
-    final link = find.widgetWithText(CarbonLink, 'Return to lead');
+    final link = find.widgetWithText(CarbonLink, 'Return to orchestrator');
     expect(link, findsOneWidget);
     await tester.tap(link);
     await tester.pump();
@@ -222,13 +222,13 @@ void main() {
     ]);
   });
 
-  testWidgets('phone: Return to lead is at least 44 tall', (tester) async {
+  testWidgets('phone: Return to orchestrator is at least 44 tall', (tester) async {
     await _pump(
       tester,
       phone: true,
       workers: [leadWorkerJson(inControl: true)],
     );
-    final link = find.widgetWithText(CarbonLink, 'Return to lead');
+    final link = find.widgetWithText(CarbonLink, 'Return to orchestrator');
     expect(link, findsOneWidget);
     expect(tester.getRect(link).height, greaterThanOrEqualTo(44));
   });
@@ -302,7 +302,7 @@ void main() {
 
   testWidgets('phone sheet controls are at least 44 tall', (tester) async {
     await _pump(tester, phone: true);
-    for (final label in ['Pause', 'Close, back to the lead\'s chat']) {
+    for (final label in ['Pause', 'Close, back to the orchestrator\'s chat']) {
       final f = label == 'Pause'
           ? find.text('Pause')
           : find.bySemanticsLabel(label);
@@ -339,7 +339,7 @@ void main() {
   Finder link(String label) =>
       find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
 
-  const heldLine = 'The agent asked a question \u00b7 the lead is reading it';
+  const heldLine = 'The agent asked a question \u00b7 the orchestrator is reading it';
 
   for (final phone in [false, true]) {
     final where = phone ? 'phone' : 'desktop';
@@ -380,7 +380,7 @@ void main() {
     });
   }
 
-  testWidgets('only the goal whose agent asked says the lead is reading', (
+  testWidgets('only the goal whose agent asked says the orchestrator is reading', (
     tester,
   ) async {
     final all = leadStoryTasks();
@@ -593,7 +593,7 @@ void main() {
           'wake': leadWakeJson(dueAt: leadAt(14, 0), note: 'check the deploy'),
         }),
       );
-      final wake = find.textContaining('Lead checks back at ');
+      final wake = find.textContaining('Orchestrator checks back at ');
       expect(wake, findsOneWidget);
       final note = find.text('check the deploy');
       expect(note, findsOneWidget);
@@ -614,6 +614,6 @@ void main() {
       tester,
       tasks: t1With({'state': 'paused', 'wake': leadWakeJson()}),
     );
-    expect(find.textContaining('Lead checks back'), findsOneWidget);
+    expect(find.textContaining('Orchestrator checks back'), findsOneWidget);
   });
 }

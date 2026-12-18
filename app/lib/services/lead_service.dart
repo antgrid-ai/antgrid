@@ -22,7 +22,7 @@ class LeadRequestTimeout implements Exception {
   const LeadRequestTimeout();
 
   @override
-  String toString() => 'The lead did not answer in time.';
+  String toString() => 'The orchestrator did not answer in time.';
 }
 
 /// Marks the first attempt's silence so the retry runs; never escapes the service.

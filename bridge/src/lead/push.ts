@@ -154,7 +154,7 @@ export class LeadPushPlanner {
         w,
         "needs_you",
         a.taskId,
-        a.kind === "lead_prompt" ? "The lead wants to run a command." : "An agent wants to run a command.",
+        a.kind === "lead_prompt" ? "The orchestrator wants to run a command." : "An agent wants to run a command.",
       );
     }
 
@@ -170,7 +170,7 @@ export class LeadPushPlanner {
   }
 
   private taskTitle(w: LeadStateWire, taskId: string | null): string {
-    if (taskId === null) return `The ${this.deps.projectLabel()} lead`;
+    if (taskId === null) return `The ${this.deps.projectLabel()} orchestrator`;
     // A question about a to-do item names it: items ride the to-do list, not the task list.
     return w.tasks.find((t) => t.id === taskId)?.title ?? w.todos.items.find((i) => i.id === taskId)?.title ?? "A task";
   }
@@ -197,7 +197,7 @@ export class LeadPushPlanner {
           w,
           event,
           taskId,
-          taskId === null ? `The ${this.deps.projectLabel()} lead needs you` : `${name} needs you`,
+          taskId === null ? `The ${this.deps.projectLabel()} orchestrator needs you` : `${name} needs you`,
           `${finish(question)} Tap to open.`,
         );
         return;
@@ -209,7 +209,7 @@ export class LeadPushPlanner {
           w,
           event,
           taskId,
-          `The ${this.deps.projectLabel()} lead stopped`,
+          `The ${this.deps.projectLabel()} orchestrator stopped`,
           "Your tasks finish their current step, then wait. Tap to open.",
         );
         return;
@@ -220,14 +220,14 @@ export class LeadPushPlanner {
         const resetsAt = typeof detail?.resetsAt === "number" ? detail.resetsAt : undefined;
         const tool = typeof detail?.tool === "string" && detail.tool ? detail.tool : "the agent";
         if (reason === "sign_in") {
-          this.send(w, event, taskId, `The ${label} lead can't sign in`, `Sign in to ${tool} on this computer, then wake it.`);
+          this.send(w, event, taskId, `The ${label} orchestrator can't sign in`, `Sign in to ${tool} on this computer, then wake it.`);
         } else if (reason === "usage_limit") {
           const body = resetsAt !== undefined
             ? `Usage limit, resets ${clockLabel(resetsAt, w.at)}. Your tasks wait. Tap to wake it.`
             : "Usage limit. Your tasks wait. Tap to wake it.";
-          this.send(w, event, taskId, `The ${label} lead is unavailable`, body);
+          this.send(w, event, taskId, `The ${label} orchestrator is unavailable`, body);
         } else {
-          this.send(w, event, taskId, `The ${label} lead is unavailable`, "It failed twice. Tap to see why.");
+          this.send(w, event, taskId, `The ${label} orchestrator is unavailable`, "It failed twice. Tap to see why.");
         }
         return;
       }

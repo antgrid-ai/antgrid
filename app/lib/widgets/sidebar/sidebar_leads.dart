@@ -287,7 +287,7 @@ class _SidebarLeadRowState extends ConsumerState<SidebarLeadRow> {
       actions: [
         CarbonOverflowMenu(
           size: CarbonButtonSize.extraSmall,
-          semanticLabel: 'Actions for ${row.projectName} lead',
+          semanticLabel: 'Actions for ${row.projectName} orchestrator',
           onOpenChanged: _menuOpenChanged,
           entries: [
             CarbonMenuItem(

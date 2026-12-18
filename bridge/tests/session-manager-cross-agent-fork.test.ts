@@ -177,7 +177,7 @@ test("forkLead makes a chat Lead row of the target tool that opens on the Lead h
   const source = f.manager.create("Lead", { tool: "claude-code", mode: "chat", leadRole: "lead" });
   const lead = await f.manager.forkLead(source.id, "codex");
   const row = f.rows().find((r) => r.id === lead.id);
-  expect(row).toMatchObject({ role: "lead", name: "Lead", tool: "codex", mode: "chat", approvalPolicy: "default", forkedFromSessionId: source.id });
+  expect(row).toMatchObject({ role: "lead", name: "Orchestrator", tool: "codex", mode: "chat", approvalPolicy: "default", forkedFromSessionId: source.id });
   expect(row.forkHandoff).toEqual({ state: "staged", sourceTool: "claude-code" });
   expect(f.snapshotTools).toEqual(["claude-code"]);
   expect(f.rows().find((r) => r.id === source.id).role).toBe("lead");
@@ -186,7 +186,7 @@ test("forkLead makes a chat Lead row of the target tool that opens on the Lead h
   const placed = join(f.directory, ".antgrid", "handoff", lead.id);
   expect(existsSync(join(placed, "excerpt.md"))).toBe(true);
   const prompt = f.chats.find((c) => c.sessionId === lead.id)?.initialPrompt ?? "";
-  expect(prompt.startsWith(`You are taking over as this project's lead from ${agentRuntime.get("claude-code")!.label}.`)).toBe(true);
+  expect(prompt.startsWith(`You are taking over as this project's orchestrator from ${agentRuntime.get("claude-code")!.label}.`)).toBe(true);
   expect(prompt).toContain(join(placed, "excerpt.md"));
   expect(prompt).toContain("get_state");
   expect(prompt).not.toContain("git status");
@@ -195,7 +195,7 @@ test("forkLead makes a chat Lead row of the target tool that opens on the Lead h
 test("forkLead refuses a source that is not a Lead and a target with no chat mode, leaving nothing behind", async () => {
   const f = fixture();
   const plain = f.manager.create("Plain", { tool: "claude-code", mode: "chat" });
-  await expect(f.manager.forkLead(plain.id, "codex")).rejects.toThrow("Only a Lead session");
+  await expect(f.manager.forkLead(plain.id, "codex")).rejects.toThrow("Only an orchestrator session");
   const lead = f.manager.create("Lead", { tool: "claude-code", mode: "chat", leadRole: "lead" });
   await expect(f.manager.forkLead(lead.id, "kimi")).rejects.toThrow("no chat mode");
   expect(f.manager.list()).toHaveLength(2);

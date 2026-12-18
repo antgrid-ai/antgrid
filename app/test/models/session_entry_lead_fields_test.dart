@@ -45,7 +45,7 @@ void main() {
     );
   });
 
-  test('equality includes the lead fields', () {
+  test('equality includes the orchestrator fields', () {
     final a = SessionEntry.fromJson(_json(extra: {'role': 'lead'}));
     final b = SessionEntry.fromJson(_json());
     final c = SessionEntry.fromJson(_json(extra: {'leadTaskId': 't'}));
@@ -55,7 +55,7 @@ void main() {
     expect(a.hashCode, isNot(b.hashCode));
   });
 
-  test('copyWith keeps the lead fields', () {
+  test('copyWith keeps the orchestrator fields', () {
     final e = SessionEntry.fromJson(
       _json(extra: {'role': 'lead', 'leadTaskId': 't1'}),
     );

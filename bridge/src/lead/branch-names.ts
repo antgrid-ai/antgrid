@@ -23,10 +23,10 @@ async function refExists(git: LeadGit, repoPath: string, ref: string): Promise<b
   return (await git(repoPath, ["show-ref", "--verify", "--quiet", ref])).exitCode === 0;
 }
 
-/** `lead` unless a branch of exactly that name exists: it would block every
- *  `lead/<task>/<worker>` ref beneath it. */
-export async function leadBranchStem(git: LeadGit, repoPath: string): Promise<"lead" | "antgrid-lead"> {
-  return (await refExists(git, repoPath, "refs/heads/lead")) ? "antgrid-lead" : "lead";
+/** `orchestrator` unless a branch of exactly that name exists: it would block
+ *  every `orchestrator/<task>/<worker>` ref beneath it. */
+export async function leadBranchStem(git: LeadGit, repoPath: string): Promise<"orchestrator" | "antgrid-orchestrator"> {
+  return (await refExists(git, repoPath, "refs/heads/orchestrator")) ? "antgrid-orchestrator" : "orchestrator";
 }
 
 /** `<stem>/<taskSlug>/<workerSlug>`, never `<stem>/<taskSlug>` alone, because that

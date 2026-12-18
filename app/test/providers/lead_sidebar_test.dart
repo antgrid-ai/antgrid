@@ -131,14 +131,14 @@ void main() {
     for (final r in c.read(listedRecentSessionsProvider)) r.session.id,
   ];
 
-  test('lead-made sessions and lead rows are hidden on a lead-capable machine',
+  test('orchestrator-made sessions and orchestrator rows are hidden on an orchestrator-capable machine',
       () {
     final c = make(rows: [leadRow, worker, plain]);
     c.read(leadSummaryProvider.notifier).setLocal({'p1': _summary()});
     expect(listed(c), ['plain']);
   });
 
-  test('the same rows are listed from a machine without lead support', () {
+  test('the same rows are listed from a machine without orchestrator support', () {
     final c = make(
       rows: [leadRow, worker, plain],
       support: const {kLocalMachineKey: false},
@@ -147,19 +147,19 @@ void main() {
     expect(c.read(listedRecentSessionsProvider), same(c.read(recentSessionsProvider)));
   });
 
-  test('lead-made rows stay hidden while the machine support is unknown', () {
+  test('orchestrator-made rows stay hidden while the machine support is unknown', () {
     final c = make(rows: [leadRow, worker, plain], support: const {});
     expect(listed(c), ['plain']);
   });
 
-  test("show lead's sessions lists workers but never the current lead row",
+  test("show orchestrator's sessions lists workers but never the current orchestrator row",
       () {
     final c = make(rows: [leadRow, oldLeadRow, worker, plain], show: true);
     c.read(leadSummaryProvider.notifier).setLocal({'p1': _summary()});
     expect(listed(c), ['old-lead', 'worker', 'plain']);
   });
 
-  test('a cold project hides every lead row even with the setting on', () {
+  test('a cold project hides every orchestrator row even with the setting on', () {
     final c = make(
       rows: [leadRow, oldLeadRow, worker, plain],
       show: true,
@@ -178,7 +178,7 @@ void main() {
     );
   });
 
-  test('two machines give two LEADS rows with machine labels', () {
+  test('two machines give two ORCHESTRATORS rows with machine labels', () {
     final view = _view([local, remote]);
     final c = make(
       rows: const [],
@@ -193,7 +193,7 @@ void main() {
     expect(rows.map((r) => r.machineLabel).toSet(), {'This PC', 'Mac'});
   });
 
-  test('a lead in one copy of a merged project is named after its own folder', () {
+  test('an orchestrator in one copy of a merged project is named after its own folder', () {
     final copy = _member(kLocalMachineKey, 'p2', 'antgrid-copy');
     final c = make(rows: const [], views: [_view([local, copy])]);
     c.read(leadSummaryProvider.notifier).setLocal({
@@ -208,7 +208,7 @@ void main() {
     expect(c.read(leadNeedsYouProvider).single.projectName, 'antgrid-copy');
   });
 
-  test('a finished lead stays listed and sorts after unfinished ones', () {
+  test('a finished orchestrator stays listed and sorts after unfinished ones', () {
     final other = _member(kLocalMachineKey, 'p2', 'zeta');
     final c = make(
       rows: const [],
@@ -227,7 +227,7 @@ void main() {
     expect(rows.last.machineLabel, isNull);
   });
 
-  test('a closed lead that still holds a draft keeps its row', () {
+  test('a closed orchestrator that still holds a draft keeps its row', () {
     final c = make(rows: const [], views: [_view([local])]);
     c.read(leadSummaryProvider.notifier).setLocal({
       'p1': _summary(open: false, tasks: 0, unfinished: 0, drafts: 1),
@@ -239,7 +239,7 @@ void main() {
     expect(c.read(leadRowsProvider), isEmpty);
   });
 
-  test('leadNeedsYouProvider names the task and the lead-level item', () {
+  test('leadNeedsYouProvider names the task and the orchestrator-level item', () {
     final c = make(rows: const [], views: [_view([local])]);
     c.read(leadSummaryProvider.notifier).setLocal({
       'p1': _summary(

@@ -3750,7 +3750,7 @@ export class HostServer {
   private refuseColdLeadDelete(projectId: string, session: Pick<SessionEntry, "role" | "leadTaskId">): void {
     const { role, leadTaskId } = session;
     if (isLeadRow({ role })) {
-      throw new LeadRefusal("LEAD_ROW_LOCKED", "The lead's row cannot be deleted from here.");
+      throw new LeadRefusal("LEAD_ROW_LOCKED", "The orchestrator's row cannot be deleted from here.");
     }
     if (!leadOwned({ leadTaskId })) return;
     const load = loadLeadStore(resolveAbDir(), projectId);

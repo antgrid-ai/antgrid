@@ -77,7 +77,7 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('lead task panel covers the tabs and keeps them mounted', (
+  testWidgets('orchestrator task panel covers the tabs and keeps them mounted', (
     tester,
   ) async {
     await pumpPanel(tester, leadPanel: true);
@@ -102,7 +102,7 @@ void main() {
     expect(excluded, isTrue);
   });
 
-  testWidgets('without a lead task panel the panel is unchanged', (
+  testWidgets('without an orchestrator task panel the panel is unchanged', (
     tester,
   ) async {
     await pumpPanel(tester, leadPanel: false);

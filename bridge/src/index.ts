@@ -118,9 +118,9 @@ program
 
 program
   .command("lead", { hidden: true })
-  .description("Lead diagnostics")
+  .description("Orchestrator diagnostics")
   .command("dump <projectId>")
-  .description("Print the lead store's shape with every text field reduced to its length")
+  .description("Print the orchestrator store's shape with every text field reduced to its length")
   .action(async (projectId: string) => {
     const { runLeadDumpCli } = await import("./cli/lead-dump");
     await runLeadDumpCli(projectId);

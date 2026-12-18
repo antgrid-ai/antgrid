@@ -105,11 +105,11 @@ describe("task base", () => {
     expect(code((await propose(rig, id, "merge into nope please", { base: mk("nope", "into nope") })).res)).toBe("BASE_NOT_FOUND");
     expect(code((await propose(rig, id, "merge into Main please", { base: mk("Main", "into Main") })).res)).toBe("BASE_NOT_FOUND");
     expect(code((await propose(rig, id, "merge into -x please", { base: mk("-x", "into -x") })).res)).toBe("BASE_NOT_FOUND");
-    expect(code((await propose(rig, id, "merge into lead/x/y", { base: mk("lead/x/y", "into lead/x/y") })).res)).toBe("BASE_NOT_FOUND");
+    expect(code((await propose(rig, id, "merge into orchestrator/x/y", { base: mk("orchestrator/x/y", "into orchestrator/x/y") })).res)).toBe("BASE_NOT_FOUND");
 
     // An agent-style branch no agent is writing on is an ordinary base.
-    git(repo, "branch", "lead/t/w");
-    expect(code((await propose(rig, id, "merge into lead/t/w now", { base: mk("lead/t/w", "into lead/t/w") })).res)).toBe("ok");
+    git(repo, "branch", "orchestrator/t/w");
+    expect(code((await propose(rig, id, "merge into orchestrator/t/w now", { base: mk("orchestrator/t/w", "into orchestrator/t/w") })).res)).toBe("ok");
   });
 
   test("a worker's own branch cannot be a base", async () => {
@@ -250,7 +250,7 @@ describe("task base", () => {
 
   test("list_branches marks agent branches with their task, works for the phone, and reports a git failure", async () => {
     const repo = makeRepo();
-    withBranches(repo, "main", "lead/old/x");
+    withBranches(repo, "main", "orchestrator/old/x");
     rig = makeRig({ repo });
     const id = await openLeadRow(rig);
     const { taskId } = await draftTask(rig, id);

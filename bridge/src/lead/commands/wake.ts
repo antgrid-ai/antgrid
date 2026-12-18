@@ -18,7 +18,7 @@ const wakeable = (t: LeadStoreState["tasks"][number]): boolean =>
   (t.state === "working" || t.state === "paused" || t.state === "queued") && t.closedAt === undefined;
 
 export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead can set a wake.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator can set a wake.");
   const note = i.op === "set" ? i.note.replace(/\s+/g, " ").trim() : "";
   if (i.op === "set" && (note === "" || UNSAFE_TEXT_RE.test(note))) {
     throw new LeadRefusal("INVALID_ARGUMENT", "The note must be plain text.");
@@ -34,14 +34,14 @@ export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<
       const had = task.wake !== undefined;
       if (had) {
         delete task.wake;
-        hist(task, at, "wake_cleared", "The lead's wake was cleared.");
+        hist(task, at, "wake_cleared", "The orchestrator's wake was cleared.");
       }
       return { cleared: had };
     }
     const replaced = task.wake !== undefined;
     const dueAt = at + i.afterMinutes * MS_PER_MINUTE;
     task.wake = { dueAt, note, setAt: at };
-    hist(task, at, "wake_set", `The lead set a wake: ${note}`);
+    hist(task, at, "wake_set", `The orchestrator set a wake: ${note}`);
     return { dueAt, replaced };
   });
   ctx.idleTold.delete(i.taskId);
@@ -50,13 +50,13 @@ export async function wakeMe(ctx: LeadCtx, actor: Actor, i: WakeInput): Promise<
 
 /** The user's way to stop a pending wake; the Lead's own is `wake_me` with op clear. */
 export async function cancelWake(ctx: LeadCtx, actor: Actor, i: { taskId: string }): Promise<Result> {
-  requireUser(actor, "cancel the lead's wake");
+  requireUser(actor, "cancel the orchestrator's wake");
   const gone = await ctx.mutate((d) => {
     const task = findTask(d, i.taskId);
     if (task.wake === undefined) return null;
     const note = task.wake.note;
     delete task.wake;
-    hist(task, ctx.now(), "wake_cleared", "The user cancelled the lead's wake.");
+    hist(task, ctx.now(), "wake_cleared", "The user cancelled the orchestrator's wake.");
     return { title: task.title, note };
   });
   ctx.idleTold.delete(i.taskId);
@@ -73,7 +73,7 @@ export function clearWakesOffUnfinished(d: LeadStoreState, now: number): void {
     if (t.wake === undefined) continue;
     if (wakeable(t)) continue;
     delete t.wake;
-    hist(t, now, "wake_cleared", "The lead's wake was cleared.");
+    hist(t, now, "wake_cleared", "The orchestrator's wake was cleared.");
   }
 }
 
@@ -91,7 +91,7 @@ export async function fireDueWakes(ctx: LeadCtx): Promise<void> {
       if (!due(t)) continue;
       out.push({ id: t.id, title: t.title, note: t.wake!.note });
       delete t.wake;
-      hist(t, at, "wake_fired", "The lead's wake came due.");
+      hist(t, at, "wake_fired", "The orchestrator's wake came due.");
     }
     return out;
   });

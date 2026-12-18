@@ -141,5 +141,5 @@ test("a taskless card is counted in the advert and does not hold any task", asyn
   await sleep(30);
   const advert = rig.svc.advert();
   expect(advert?.needsYou).toBe(1);
-  expect(advert?.needsYouItems[0]).toMatchObject({ taskId: null, question: "The lead wants to run a command." });
+  expect(advert?.needsYouItems[0]).toMatchObject({ taskId: null, question: "The orchestrator wants to run a command." });
 });

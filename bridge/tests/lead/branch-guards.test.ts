@@ -120,7 +120,7 @@ describe("where a merge or pull request lands", () => {
     rig = makeRig();
     const id = await openLeadRow(rig);
     writeFileSync(join(rig.repo, "TODO.md"), "- do thing 1\n");
-    const ok = { title: "m", quote: "do thing 1", proof: { kind: "pull_request", into: "lead/x/1" }, expects: "the link" };
+    const ok = { title: "m", quote: "do thing 1", proof: { kind: "pull_request", into: "orchestrator/x/1" }, expects: "the link" };
     const r = await rig.call(id, "propose_todos", {
       source: { kind: "file", path: "TODO.md" }, intro: "Plan.", leftOut: [],
       items: [{ title: "One", short: "1", orderNote: "", after: [], goals: [ok] }],
@@ -181,8 +181,8 @@ describe("a plan's new branches", () => {
     expect(await tryPlan({ newBranch: { name: "feat/a", from: "feat/a" } })).toBe("INVALID_ARGUMENT");
     git(rig.repo, "branch", "release/1.0");
     expect(await tryPlan({ newBranch: { name: "release" } })).toBe("BRANCH_EXISTS");
-    git(rig.repo, "branch", "lead/old/1");
-    expect(await tryPlan({ newBranch: { name: "feat/b", from: "lead/old/1" } })).toBe("ok");
+    git(rig.repo, "branch", "orchestrator/old/1");
+    expect(await tryPlan({ newBranch: { name: "feat/b", from: "orchestrator/old/1" } })).toBe("ok");
   });
 
   test("confirming refuses a base an agent is writing on, then accepts it once that task is cancelled", async () => {

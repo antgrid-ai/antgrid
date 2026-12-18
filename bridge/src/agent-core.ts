@@ -346,7 +346,7 @@ export function buildLeadSpawnAugment(
   runId: string | undefined,
   opts?: { memory?: boolean },
 ): { args: []; env: Record<string, string>; memoryWithheld: false; memoryRegistered: boolean } {
-  if (apiPort == null || !runId) throw new LeadRefusal("LEAD_NOT_OPEN", "The lead's tools are not available yet.");
+  if (apiPort == null || !runId) throw new LeadRefusal("LEAD_NOT_OPEN", "The orchestrator's tools are not available yet.");
   const memory = opts?.memory === true;
   return {
     args: [],
@@ -1940,7 +1940,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
           sendAbTo(createMessage("lead:result", { requestId, ...body }), client);
         };
         if (!lead) {
-          reply({ ok: false, error: { code: "LEAD_DISABLED", message: "The lead is turned off on this computer." } });
+          reply({ ok: false, error: { code: "LEAD_DISABLED", message: "The orchestrator is turned off on this computer." } });
           break;
         }
         const request = LeadRequestWire.safeParse(msg);
@@ -1959,7 +1959,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
               }
               captureBridgeError(err, "lead:request");
               log.error({ component: "lead", errorName: errorName(err) }, "lead_request_failed");
-              return { ok: false, error: { code: "INTERNAL", message: "The lead request failed." } };
+              return { ok: false, error: { code: "INTERNAL", message: "The orchestrator request failed." } };
             }
           }, action.kind)
           .then(reply);
@@ -4872,7 +4872,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
         const isLeadSession = lead !== null && row !== undefined && isCurrentLead(row, lead.state());
         const isWorker = lead !== null && lead.isLeadOwned(sessionId);
         if (leadOwned(row ?? {}) && lead?.workerProfile(sessionId) === undefined) {
-          throw new Error("A lead-made agent has no recorded profile, so no driver is built for it.");
+          throw new Error("An orchestrator-made agent has no recorded profile, so no driver is built for it.");
         }
         // Read once, so the launch's Memory server and the run id it needs agree.
         const leadMemoryCommand = isLeadSession ? memoryMcpCommandForLaunch() : undefined;
@@ -4955,7 +4955,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // not be startable as an ordinary session.
       startGuard: (e) => {
         if (isLeadRow(e) && !(lead?.isCurrentLeadRow(e.id) ?? false)) {
-          return { code: "LEAD_ROW_LOCKED", message: "This is the lead's own session." };
+          return { code: "LEAD_ROW_LOCKED", message: "This is the orchestrator's own session." };
         }
         // Fail closed: a worker launched without its profile would run under the
         // user's own settings while taking instructions from the lead.

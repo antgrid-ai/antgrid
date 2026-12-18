@@ -184,7 +184,7 @@ void main() {
       expect(container.read(agentCatalogProvider)['codex']!.label, 'Codex 2');
     });
 
-    test('adverts differing only in lead support leave the catalog alone', () async {
+    test('adverts differing only in orchestrator support leave the catalog alone', () async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       final notifier = container.read(agentCatalogProvider.notifier);

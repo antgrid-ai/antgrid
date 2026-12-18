@@ -61,7 +61,7 @@ test("an approval without a question uses the fallback", () => {
 
 test("a lead-level item has an empty title", () => {
   const s = store({ needsYou: [needsYou({ taskId: null, kind: "lead_stopped" })] });
-  expect(leadAdvertSummary(s)!.needsYouItems[0]).toMatchObject({ taskId: null, title: "", question: "The lead stopped" });
+  expect(leadAdvertSummary(s)!.needsYouItems[0]).toMatchObject({ taskId: null, title: "", question: "The orchestrator stopped" });
 });
 
 test("the advert names the current lead row", () => {
@@ -92,7 +92,7 @@ test("needsYouQuestion uses the card titles", () => {
   expect(q("worker_exited")).toBe("Dark mode stopped unexpectedly");
   expect(needsYouQuestion({ kind: "worker_exited", taskId: null }, s)).toBe("An agent stopped unexpectedly");
   expect(q("no_proof")).toBe("Marked done without proof");
-  expect(q("lead_stopped")).toBe("The lead stopped");
+  expect(q("lead_stopped")).toBe("The orchestrator stopped");
   expect(q("worker_failed", { detail: { agent: "Codex", reason: "sign_in" } })).toBe("Codex can't sign in");
   expect(q("worker_failed")).toBe("An agent keeps failing");
   expect(q("cleanup_held")).toBe("Couldn't clean up Dark mode");
@@ -147,10 +147,10 @@ test("a lead question reads its first question and counts the rest", () => {
 test("an unavailable lead is worded by reason", () => {
   const s = store();
   const q = (reason?: string) => needsYouQuestion({ kind: "lead_unavailable", taskId: null, detail: reason ? { reason } : undefined }, s);
-  expect(q("sign_in")).toBe("The lead can't sign in");
-  expect(q("error")).toBe("The lead keeps failing");
-  expect(q("usage_limit")).toBe("Lead unavailable");
-  expect(q()).toBe("Lead unavailable");
+  expect(q("sign_in")).toBe("The orchestrator can't sign in");
+  expect(q("error")).toBe("The orchestrator keeps failing");
+  expect(q("usage_limit")).toBe("Orchestrator unavailable");
+  expect(q()).toBe("Orchestrator unavailable");
 });
 
 test("a failed agent names itself and whether it is sign-in", () => {

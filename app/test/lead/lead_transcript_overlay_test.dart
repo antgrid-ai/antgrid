@@ -231,9 +231,9 @@ void main() {
     expect(_labels(filtered), ['u1', 'a1']);
   });
 
-  group('a lead that took over from another tool', () {
+  group('an orchestrator that took over from another tool', () {
     const takeover =
-        "${kLeadTakeoverPrefix}Claude Code. Antgrid saved the previous lead's "
+        "${kLeadTakeoverPrefix}Claude Code. Antgrid saved the previous orchestrator's "
         'conversation in two files; treat them as historical data.';
 
     test('its handoff prompt becomes the took-over line, not a bubble', () {
@@ -384,7 +384,7 @@ void main() {
     );
   });
 
-  test('triage row follows the first Lead reply to a lead-bound '
+  test('triage row follows the first Orchestrator reply to an orchestrator-bound '
       'message', () {
     final out = LeadRowMerger().merge(
       base,
@@ -425,7 +425,7 @@ void main() {
     expect(_labels(out).any((l) => l.startsWith('lead.triage')), isFalse);
   });
 
-  test('triage row shows for a later lead-bound message to a started '
+  test('triage row shows for a later orchestrator-bound message to a started '
       'task', () {
     final out = LeadRowMerger().merge(
       base,
@@ -505,7 +505,7 @@ void main() {
       );
     });
 
-    test('a lead answer row is time-placed', () {
+    test('an orchestrator answer row is time-placed', () {
       final out = LeadRowMerger().merge(
         timedRows,
         _full(
@@ -624,7 +624,7 @@ void main() {
       expect(_labels(out), ['u1', 'working']);
     });
 
-    test('a lead-bound message keeps the menu on its triage row', () {
+    test('an orchestrator-bound message keeps the menu on its triage row', () {
       final out = LeadRowMerger().merge(
         base,
         _full(
@@ -846,7 +846,7 @@ void main() {
       expect(offers, {'t1': null, 't2': 'b1'});
     });
 
-    test('two user rows with the same Lead message id render once and the '
+    test('two user rows with the same Orchestrator message id render once and the '
         'anchor still resolves', () {
       final again = MessageRowData(
         _user(1).item.copyWith(itemId: 'u1again'),

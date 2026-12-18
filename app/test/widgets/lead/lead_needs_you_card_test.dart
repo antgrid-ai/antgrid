@@ -104,7 +104,7 @@ void main() {
     await _card(tester, _ny('no_proof'));
     expect(find.text('Marked done without proof'), findsOneWidget);
     expect(
-      find.text("The lead says the toggle is done, but the agent's report doesn't back it up."),
+      find.text("The orchestrator says the toggle is done, but the agent's report doesn't back it up."),
       findsOneWidget,
     );
     expect(find.text('The toggle stays open.'), findsOneWidget);
@@ -117,32 +117,32 @@ void main() {
       _ny('lead_stopped', taskId: null, goalId: null),
       onCloseLead: () {},
     );
-    expect(find.text('Needs you · the lead'), findsOneWidget);
-    expect(find.text('The lead stopped'), findsOneWidget);
+    expect(find.text('Needs you · the orchestrator'), findsOneWidget);
+    expect(find.text('The orchestrator stopped'), findsOneWidget);
     expect(
       find.text("Your tasks finish their current step, then wait until it's back."),
       findsOneWidget,
     );
-    expect(_buttons(tester), ['Close lead', 'Restart lead']);
+    expect(_buttons(tester), ['Close orchestrator', 'Restart orchestrator']);
   });
 
-  testWidgets('lead stopped Restart lead answers restart_lead', (tester) async {
+  testWidgets('orchestrator stopped Restart orchestrator answers restart_lead', (tester) async {
     final sent = <Map<String, Object?>>[];
     await _card(tester, _ny('lead_stopped', taskId: null, goalId: null), sent: sent);
-    await tester.tap(find.text('Restart lead'));
+    await tester.tap(find.text('Restart orchestrator'));
     await tester.pump();
     expect(sent.single['choice'], 'restart_lead');
   });
 
-  testWidgets('lead stopped for an unknown vendor offers Close lead, not Restart lead', (tester) async {
+  testWidgets('orchestrator stopped for an unknown vendor offers Close orchestrator, not Restart orchestrator', (tester) async {
     final item = _ny('lead_stopped', taskId: null, goalId: null, detail: {'reason': 'LEAD_VENDOR_UNKNOWN', 'tool': 'foo'});
     await _card(tester, item, onCloseLead: () {});
-    expect(find.text('Close lead'), findsOneWidget);
-    expect(find.text('Restart lead'), findsNothing);
-    expect(find.text("This computer doesn't have the lead's agent (foo) anymore. Your tasks are kept."), findsOneWidget);
+    expect(find.text('Close orchestrator'), findsOneWidget);
+    expect(find.text('Restart orchestrator'), findsNothing);
+    expect(find.text("This computer doesn't have the orchestrator's agent (foo) anymore. Your tasks are kept."), findsOneWidget);
     await _card(tester, item);
-    expect(find.text('Close lead'), findsNothing);
-    expect(find.text('Restart lead'), findsNothing);
+    expect(find.text('Close orchestrator'), findsNothing);
+    expect(find.text('Restart orchestrator'), findsNothing);
   });
 
   testWidgets('cleanup held Retry answers retry', (tester) async {
@@ -183,7 +183,7 @@ void main() {
     expect(approval, lessThan(cleanup));
   });
 
-  testWidgets('pinned stack shows a lead prompt that has no task', (tester) async {
+  testWidgets('pinned stack shows an orchestrator prompt that has no task', (tester) async {
     final state = leadStateFixture(
       approvals: [
         leadApprovalJson(
@@ -241,7 +241,7 @@ void main() {
       state,
       (s) => LeadPinnedStack(state: s, onOpenTask: (_) {}, approvalKeys: {}),
     );
-    final warn = tester.getTopLeft(find.text("Couldn't save the lead's tasks. Retrying.")).dy;
+    final warn = tester.getTopLeft(find.text("Couldn't save the orchestrator's tasks. Retrying.")).dy;
     final card = tester.getTopLeft(find.text("Couldn't clean up Rate limit on relay hello")).dy;
     expect(warn, lessThan(card));
   });
@@ -410,7 +410,7 @@ void main() {
         final mono = tester.widget<Text>(find.text('${'m' * 200}\u2026'));
         final ty = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography;
         expect(mono.style?.fontFamily, ty.code.fontFamily);
-        expect(find.text('The lead sends it nothing until you press Retry.'), findsOneWidget);
+        expect(find.text('The orchestrator sends it nothing until you press Retry.'), findsOneWidget);
         expect(find.textContaining('Your other tasks keep working.'), findsNothing);
         expect(_buttons(tester), ['Open its terminal', 'Stop task', 'Retry']);
         await tester.tap(find.text('Retry'));
@@ -419,11 +419,11 @@ void main() {
       });
     }
 
-    testWidgets('an error card says the lead may act, not that it is held', (tester) async {
+    testWidgets('an error card says the orchestrator may act, not that it is held', (tester) async {
       await _card(tester, failed(detail: {'agent': 'Codex', 'reason': 'unknown'}));
       expect(find.text('Codex keeps failing'), findsOneWidget);
-      expect(find.text('The lead may try again or hand the task to a fresh agent.'), findsOneWidget);
-      expect(find.text('The lead sends it nothing until you press Retry.'), findsNothing);
+      expect(find.text('The orchestrator may try again or hand the task to a fresh agent.'), findsOneWidget);
+      expect(find.text('The orchestrator sends it nothing until you press Retry.'), findsNothing);
     });
 
     testWidgets('without detail the title is generic and no mono line shows', (tester) async {
@@ -535,17 +535,17 @@ void main() {
       expect(sent.single.containsKey('plainOptionIndex'), isFalse);
     });
 
-    testWidgets('a lead that passed shows the went-to-you line', (tester) async {
+    testWidgets('an orchestrator that passed shows the went-to-you line', (tester) async {
       await _card(tester, plainQuestion(handed: 'lead_passed'));
       expect(
-        find.text("The lead did not answer, so this is the agent's question as asked."),
+        find.text("The orchestrator did not answer, so this is the agent's question as asked."),
         findsOneWidget,
       );
     });
 
     testWidgets('no line when the owner opened it', (tester) async {
       await _card(tester, plainQuestion(handed: 'user_opened'));
-      expect(find.textContaining('The lead did not answer'), findsNothing);
+      expect(find.textContaining('The orchestrator did not answer'), findsNothing);
     });
 
     testWidgets('a row without plain renders the agent question', (tester) async {
@@ -557,7 +557,7 @@ void main() {
     });
   });
 
-  group('lead question', () {
+  group('orchestrator question', () {
     Map<String, Object?> ask(int n, {String? taskId = 't1'}) => leadNeedsYouJson(
       id: 'lq1',
       kind: 'lead_question',
@@ -582,7 +582,7 @@ void main() {
     testWidgets('one question is preselected and sends the option', (tester) async {
       final sent = <Map<String, Object?>>[];
       await _card(tester, ask(1), sent: sent);
-      expect(find.text('The lead asks'), findsOneWidget);
+      expect(find.text('The orchestrator asks'), findsOneWidget);
       expect(find.text('Yes 1 (recommended)'), findsOneWidget);
       expect(find.textContaining('Your answer counts as your own words.'), findsOneWidget);
       expect(tester.widget<CarbonButton>(btn('Send')).onPressed, isNotNull);
@@ -621,9 +621,9 @@ void main() {
       expect((sent.single['answers'] as List).length, 3);
     });
 
-    testWidgets('the header names the lead without a task', (tester) async {
+    testWidgets('the header names the orchestrator without a task', (tester) async {
       await _card(tester, ask(1, taskId: null));
-      expect(find.text('Needs you · the lead'), findsOneWidget);
+      expect(find.text('Needs you · the orchestrator'), findsOneWidget);
     });
 
     testWidgets('the header names the task when there is one', (tester) async {
@@ -635,53 +635,53 @@ void main() {
           .firstWhere((t) => t.id == 't1')
           .title;
       expect(find.text('Needs you · $title'), findsOneWidget);
-      expect(find.text('Needs you · the lead'), findsNothing);
+      expect(find.text('Needs you · the orchestrator'), findsNothing);
     });
   });
 
-  group('lead unavailable', () {
+  group('orchestrator unavailable', () {
     Map<String, Object?> unavailable(Map<String, Object?> detail) =>
         leadNeedsYouJson(id: 'lu1', kind: 'lead_unavailable', taskId: null, detail: detail);
 
     testWidgets('usage limit with a reset time', (tester) async {
       final at = DateTime(2026, 12, 12, 14, 5).millisecondsSinceEpoch;
       await _card(tester, unavailable({'reason': 'usage_limit', 'resetsAt': at}));
-      expect(find.text('Lead unavailable'), findsOneWidget);
+      expect(find.text('Orchestrator unavailable'), findsOneWidget);
       expect(
         find.textContaining(RegExp(r"^Back on its own at .*14:05, or wake it now\. Agents' reports wait for it\.$")),
         findsOneWidget,
       );
-      expect(_buttons(tester), ['Wake the lead']);
+      expect(_buttons(tester), ['Wake the orchestrator']);
     });
 
     testWidgets('usage limit without a reset time', (tester) async {
       await _card(tester, unavailable({'reason': 'usage_limit'}));
-      expect(find.text('Lead unavailable'), findsOneWidget);
+      expect(find.text('Orchestrator unavailable'), findsOneWidget);
     });
 
     testWidgets('sign in names the tool', (tester) async {
       await _card(tester, unavailable({'reason': 'sign_in', 'tool': 'claude'}));
-      expect(find.text("The lead can't sign in"), findsOneWidget);
-      expect(find.text('Sign in to claude on this computer, then wake the lead.'), findsOneWidget);
+      expect(find.text("The orchestrator can't sign in"), findsOneWidget);
+      expect(find.text('Sign in to claude on this computer, then wake the orchestrator.'), findsOneWidget);
     });
 
     testWidgets('an error shows its excerpt in the code style', (tester) async {
       final sent = <Map<String, Object?>>[];
       await _card(tester, unavailable({'reason': 'error', 'message': 'spawn failed'}), sent: sent);
-      expect(find.text('The lead keeps failing'), findsOneWidget);
+      expect(find.text('The orchestrator keeps failing'), findsOneWidget);
       final text = tester.widget<Text>(find.text('spawn failed'));
       final ty = CarbonTheme.of(tester.element(find.byType(LeadNeedsYouCard))).typography;
       expect(text.style?.fontFamily, ty.code.fontFamily);
-      await tester.tap(find.text('Wake the lead'));
+      await tester.tap(find.text('Wake the orchestrator'));
       await tester.pump();
       expect(sent.single['choice'], 'wake_lead');
     });
 
     testWidgets('while waking the primary is disabled', (tester) async {
       await _card(tester, unavailable({'reason': 'error', 'wokenAt': 5000}));
-      expect(find.text('Wake the lead'), findsNothing);
+      expect(find.text('Wake the orchestrator'), findsNothing);
       final wake = tester.widget<CarbonButton>(
-        find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Waking the lead…'),
+        find.byWidgetPredicate((w) => w is CarbonButton && w.label == 'Waking the orchestrator…'),
       );
       expect(wake.onPressed, isNull);
     });

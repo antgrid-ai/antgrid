@@ -27,7 +27,7 @@ const kLeadQuestionPrefix = 'Antgrid question from task "';
 
 /// How the opening prompt of a Lead that took over from another tool begins,
 /// up to the old tool's label; the same gate test watches it.
-const kLeadTakeoverPrefix = "You are taking over as this project's lead from ";
+const kLeadTakeoverPrefix = "You are taking over as this project's orchestrator from ";
 const _kTakeoverLabelEnd = '. Antgrid saved';
 
 /// The old tool's label in a takeover prompt, or null for any other text.

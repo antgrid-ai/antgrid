@@ -317,16 +317,16 @@ void main() {
       sent: sent,
       reply: (a) => a['kind'] == 'list_branches'
           ? const LeadOk({
-              'branches': ['development', 'lead/a/claude', 'lead/b/codex'],
+              'branches': ['development', 'orchestrator/a/claude', 'orchestrator/b/codex'],
               'agentBranches': [
                 {
-                  'branch': 'lead/a/claude',
+                  'branch': 'orchestrator/a/claude',
                   'taskId': 't-a',
                   'title': 'Fix login',
                   'agentRunning': false,
                 },
                 {
-                  'branch': 'lead/b/codex',
+                  'branch': 'orchestrator/b/codex',
                   'taskId': 't-b',
                   'title': 'Dark theme',
                   'agentRunning': true,
@@ -340,15 +340,15 @@ void main() {
     await tester.pump();
     await tester.tap(find.byType(CarbonDropdown<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('lead/b/codex · Dark theme').last);
+    await tester.tap(find.text('orchestrator/b/codex · Dark theme').last);
     await tester.pumpAndSettle();
     expect(sent.where((a) => a['kind'] == 'edit_draft'), isEmpty);
-    await tester.tap(find.text('lead/a/claude · Fix login').last);
+    await tester.tap(find.text('orchestrator/a/claude · Fix login').last);
     await tester.pumpAndSettle();
     expect(sent.last, {
       'kind': 'edit_draft',
       'taskId': 'd1',
-      'base': 'lead/a/claude',
+      'base': 'orchestrator/a/claude',
     });
   });
 

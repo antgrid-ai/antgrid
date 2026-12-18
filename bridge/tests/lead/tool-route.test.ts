@@ -53,7 +53,7 @@ describe("POST /lead/tool", () => {
     expect(res.status).toBe(503);
     const body = (await res.json()) as any;
     expect(body.ok).toBe(false);
-    expect(body.error).toEqual({ code: "INTERNAL", message: "The lead is not available in this process." });
+    expect(body.error).toEqual({ code: "INTERNAL", message: "The orchestrator is not available in this process." });
   });
 
   test("a refusal maps to its LEAD_ERRORS status", async () => {

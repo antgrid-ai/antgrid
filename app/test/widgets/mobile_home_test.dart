@@ -528,7 +528,7 @@ void main() {
     expect(undersized, isEmpty);
   });
 
-  _testPhone('mobile home shows LEADS after NEEDS YOU', (tester) async {
+  _testPhone('mobile home shows ORCHESTRATORS after NEEDS YOU', (tester) async {
     final view = _view([_ask, _run]);
     await pumpHome(tester, [
       ...overrides(rows: [_ask, _run], needs: [_askItem()]),
@@ -547,13 +547,13 @@ void main() {
         ),
       ]),
     ]);
-    expect(find.text('LEADS'), findsOneWidget);
+    expect(find.text('ORCHESTRATORS'), findsOneWidget);
     expect(
       top(tester, find.text('NEEDS YOU · 1')),
-      lessThan(top(tester, find.text('LEADS'))),
+      lessThan(top(tester, find.text('ORCHESTRATORS'))),
     );
     expect(
-      top(tester, find.text('LEADS')),
+      top(tester, find.text('ORCHESTRATORS')),
       lessThan(top(tester, find.text('SESSIONS'))),
     );
   });

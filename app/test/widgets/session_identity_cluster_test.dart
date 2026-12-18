@@ -170,7 +170,7 @@ void main() {
       }
     });
 
-    testWidgets('a Lead session names the copy it runs in, not the merged '
+    testWidgets('an Orchestrator session names the copy it runs in, not the merged '
         'group nor the shared antgrid.yaml name', (tester) async {
       await tester.pumpWidget(
         _host(
@@ -178,7 +178,7 @@ void main() {
           project: 'antgrid',
           session: const SessionEntry(
             id: 'lead-1',
-            name: 'Lead',
+            name: 'Orchestrator',
             createdAt: 0,
             lastUsedAt: 0,
             archived: false,

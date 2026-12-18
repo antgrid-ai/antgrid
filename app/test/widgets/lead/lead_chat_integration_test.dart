@@ -82,7 +82,7 @@ void main() {
     await unmountLeadChat(tester);
   });
 
-  group('a new lead', () {
+  group('a new orchestrator', () {
     LeadStateModel fresh() => leadStateFixture(tasks: const [], approvals: const [], needsYou: const [], userMessages: const []);
 
     testWidgets('opens on the ready card, and a suggestion says it', (
@@ -153,14 +153,14 @@ void main() {
     await unmountLeadChat(tester);
   });
 
-  testWidgets('revert is not offered on Lead user rows', (tester) async {
+  testWidgets('revert is not offered on Orchestrator user rows', (tester) async {
     await pumpLeadChat(tester, transcript: harnessTranscript(1), state: _story());
     expect(find.text('ask 1'), findsOneWidget);
     expect(_revert, findsNothing);
     await unmountLeadChat(tester);
   });
 
-  testWidgets('closed lead shows the readable line instead of the composer', (
+  testWidgets('closed orchestrator shows the readable line instead of the composer', (
     tester,
   ) async {
     await pumpLeadChat(
@@ -196,7 +196,7 @@ void main() {
     await unmountLeadChat(tester);
   });
 
-  testWidgets('non-lead session renders unchanged', (tester) async {
+  testWidgets('non-orchestrator session renders unchanged', (tester) async {
     await pumpLeadChat(
       tester,
       transcript: harnessTranscript(1),
@@ -212,7 +212,7 @@ void main() {
     await unmountLeadChat(tester);
   });
 
-  testWidgets('no Lead surface without Lead support', (tester) async {
+  testWidgets('no Orchestrator surface without Orchestrator support', (tester) async {
     await pumpLeadChat(
       tester,
       transcript: harnessTranscript(1),

@@ -27,7 +27,7 @@ describe("the lead row", () => {
   test("agent:prompt is LEAD_USE_SAY with or without a command", () => {
     expect(code(LEAD, "agent:prompt")).toBe("LEAD_USE_SAY");
     expect(code(LEAD, "agent:prompt", undefined, PHONE)).toBe("LEAD_USE_SAY");
-    expect(leadVerbRefusal(LEAD, "agent:prompt", undefined, LOCAL, ctx())?.message).toBe("Send it in the lead chat.");
+    expect(leadVerbRefusal(LEAD, "agent:prompt", undefined, LOCAL, ctx())?.message).toBe("Send it in the orchestrator chat.");
   });
 
   test("set-config model and effort are allowed, anything else is locked", () => {

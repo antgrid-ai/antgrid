@@ -224,8 +224,8 @@ void main() {
     });
   });
 
-  group('hidden lead sessions', () {
-    test('date buckets exclude hidden lead sessions', () {
+  group('hidden orchestrator sessions', () {
+    test('date buckets exclude hidden orchestrator sessions', () {
       final container = ProviderContainer(
         overrides: [
           recentSessionsProvider.overrideWith(

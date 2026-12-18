@@ -62,7 +62,7 @@ void main() {
     await service.dispose();
   });
 
-  test('a lead:state frame replaces the cached state', () async {
+  test('an lead:state frame replaces the cached state', () async {
     t.emit('lead:state', leadStateFrame([leadTaskSummary('1'), leadTaskSummary('2')]));
     await Future<void>.delayed(Duration.zero);
     expect(service.currentState!.tasks, hasLength(2));

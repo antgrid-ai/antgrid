@@ -50,23 +50,22 @@ Antgrid does not replace your agent and ships no model of its own.
 - **Remote control.** Sign in and your machines are listed — no pairing ceremony. Read the
   terminal, answer a prompt, review a diff and commit from a phone. Push notifications
   reach you over APNs and FCM when an agent finishes or needs a decision.
-- **Project Lead** — one planning agent per project that runs other agents for you and checks their work before it merges.
+- **Orchestrator** — one planning agent per project that hands the work to other agents and checks what they report.
 - **Fleet view.** One account supervises projects across every machine you sign in on —
   laptop, workstation, a server — with each machine deciding for itself whether it is
   reachable from mobile at all.
 
-### Project Lead
+### Orchestrator
 
-Give a project a Lead and describe what you want. The Lead breaks it into a task with goals,
-starts agents in their own copies of the repo, and keeps you posted. For goals with a command,
-Antgrid checks them itself: it reruns the commands you allowed on the agent's latest commit,
-and a later commit makes the proof stale; other goals rest on the agent's own report, quoted
-verbatim. When the work is ready, Antgrid fast-forwards it into your base branch (`development`
-when it exists, otherwise the branch your project folder is on), runs the checks again on the
-merged commit and tells you it is done. Destructive instructions from the Lead and any command
-an agent's CLI asks about wait for you; what an agent may do inside its own copy without asking
-is set by that CLI's own sandbox and permission settings. Closing a task removes only copies
-whose work is merged.
+Start an orchestrator for a project and describe what you want. It turns your words into tasks
+with goals, hands each task to an agent working in its own copy of the repo, and keeps you
+posted. The agents do the work, including running checks, merging, pushing or opening a pull
+request when a goal asks for it. The orchestrator marks a goal done only by quoting the agent's
+report, and asks the agent again when the report lacks what the goal expects. How a task ends
+(left on its branch, merged, or a pull request) comes from what you said, or from a question
+when the work is done. The orchestrator plans and talks but does not edit files. Destructive
+instructions from it, and any request an agent's CLI raises, wait for you; what an agent may do
+inside its own copy without asking is set by that CLI's own sandbox and permission settings.
 
 ## Security model
 

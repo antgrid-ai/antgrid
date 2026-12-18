@@ -482,7 +482,7 @@ export class LeadService implements LeadServiceHost {
     const out = await this.withLock(this.projectId, async () => {
       // A late write from a service that has been torn down would land on top of
       // whatever a newer one has saved since.
-      if (this.disposed) throw new LeadRefusal("INTERNAL", "The lead service was shut down.");
+      if (this.disposed) throw new LeadRefusal("INTERNAL", "The orchestrator service was shut down.");
       const slot = lockWait.getStore();
       if (slot) slot.ms += Date.now() - asked;
       // Every write passes the invariant: a task that is finished, closed or still a to-do item holds no wake.
@@ -606,7 +606,7 @@ export class LeadService implements LeadServiceHost {
         const tool = typeof name === "string" ? LEAD_TOOLS.get(name) : undefined;
         if (!tool) throw unknownTool(name);
         if (this.store.unreadable) {
-          throw new LeadRefusal("LEAD_STORE_UNREADABLE", "The lead's data could not be read. The user must reset it.");
+          throw new LeadRefusal("LEAD_STORE_UNREADABLE", "The orchestrator's data could not be read. The user must reset it.");
         }
         const parsed = tool.schema.safeParse(rawArgs ?? {});
         if (!parsed.success) throw new LeadRefusal("INVALID_ARGUMENT", flattenZodError(parsed.error));
@@ -664,7 +664,7 @@ export class LeadService implements LeadServiceHost {
       if (a.kind !== "reset_store") await this.settle();
       const out = await lockWait.run(slot, async () => {
         if (this.store.unreadable && a.kind !== "reset_store") {
-          throw new LeadRefusal("LEAD_STORE_UNREADABLE", "The lead's data could not be read. The user must reset it.");
+          throw new LeadRefusal("LEAD_STORE_UNREADABLE", "The orchestrator's data could not be read. The user must reset it.");
         }
         return this.dispatch(a, client);
       });
@@ -1306,7 +1306,7 @@ export class LeadService implements LeadServiceHost {
     await this.withLock(this.projectId, async () => {
       const u = this.store.unreadable;
       if (!u || u.reason === "io") {
-        throw new LeadRefusal("INVALID_ARGUMENT", "There is nothing to reset: the lead's data is readable.");
+        throw new LeadRefusal("INVALID_ARGUMENT", "There is nothing to reset: the orchestrator's data is readable.");
       }
       this.store.reset();
     });

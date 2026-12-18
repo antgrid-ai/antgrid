@@ -197,7 +197,7 @@ void main() {
       );
     });
 
-    test('none when the machine has no Lead support', () {
+    test('none when the machine has no Orchestrator support', () {
       expect(
         container(
           entry: _entry('s-lead', role: 'lead'),

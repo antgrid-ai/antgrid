@@ -86,7 +86,7 @@ export function makeRig(over: Partial<LeadServiceDeps> & { repo?: string } = {})
     forkLead: async (sourceId, tool) => {
       if (rows.get(sourceId)?.role !== "lead") throw new Error("not a lead row");
       n += 1;
-      const row = { id: `s${n}`, name: "Lead", tool, role: "lead" as const, forkedFrom: sourceId };
+      const row = { id: `s${n}`, name: "Orchestrator", tool, role: "lead" as const, forkedFrom: sourceId };
       rows.set(row.id, row);
       return row;
     },

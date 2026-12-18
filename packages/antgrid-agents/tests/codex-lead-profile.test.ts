@@ -472,7 +472,7 @@ describe("codex worker and ordinary sessions", () => {
       onAgentSession: () => {}, emitUpdateCheck: () => {},
       worker: {
         checkoutPath: "/checkout",
-        gitRoots: { common: join("/", "r", ".git"), worktreeId: "w1", branchFamily: "lead/probe-task" },
+        gitRoots: { common: join("/", "r", ".git"), worktreeId: "w1", branchFamily: "orchestrator/probe-task" },
       },
     };
     const driver = createDriver(ctx, (opts) => {
@@ -487,12 +487,12 @@ describe("codex worker and ordinary sessions", () => {
 
   it("worker writable roots are derived from gitRoots", () => {
     const common = join("/", "r", ".git");
-    const roots = codexWorkerWritableRoots({ common, worktreeId: "w1", branchFamily: "lead/probe-task" });
+    const roots = codexWorkerWritableRoots({ common, worktreeId: "w1", branchFamily: "orchestrator/probe-task" });
     expect(roots).toEqual([
       join(common, "objects"),
       join(common, "worktrees", "w1"),
-      join(common, "refs", "heads", "lead", "probe-task"),
-      join(common, "logs", "refs", "heads", "lead", "probe-task"),
+      join(common, "refs", "heads", "orchestrator", "probe-task"),
+      join(common, "logs", "refs", "heads", "orchestrator", "probe-task"),
     ]);
     expect(roots).not.toContain(common);
   });
@@ -515,7 +515,7 @@ describe("codex worker and ordinary sessions", () => {
     expect(() => codexWorkerWritableRoots({ common: "r/.git", worktreeId: "w", branchFamily: "a" })).toThrow("worker git roots must be absolute");
     expect(() => codexWorkerWritableRoots({ common, worktreeId: "../x", branchFamily: "a" })).toThrow("unsafe worker git roots");
     expect(() => codexWorkerWritableRoots({ common, worktreeId: "", branchFamily: "a" })).toThrow("unsafe worker git roots");
-    expect(() => codexWorkerWritableRoots({ common, worktreeId: "w", branchFamily: "lead/../x" })).toThrow("unsafe worker git roots");
+    expect(() => codexWorkerWritableRoots({ common, worktreeId: "w", branchFamily: "orchestrator/../x" })).toThrow("unsafe worker git roots");
   });
 
   it("ordinary sessions send no approvalsReviewer and keep their mode", async () => {

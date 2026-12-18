@@ -222,7 +222,7 @@ Map<String, Object?> leadWorkerJson({
   String sessionId = 'w1',
   String taskId = 't1',
   String tool = 'claude',
-  String? branch = 'lead/rate-limit',
+  String? branch = 'orchestrator/rate-limit',
   bool running = true,
   bool inControl = false,
   String? inControlVia,

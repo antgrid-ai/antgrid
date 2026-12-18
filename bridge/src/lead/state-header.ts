@@ -24,7 +24,7 @@ const log = logger.child({ component: "lead" });
 const PROJECT_DECISIONS_SHOWN = 8;
 
 const GOAL_ORDER = { active: 0, open: 1, done: 2 } as const;
-const HOLD_WORD = { lead_stopped: "Lead stopped" } as const;
+const HOLD_WORD = { lead_stopped: "orchestrator stopped" } as const;
 
 function goalViews(task: LeadTask): { goals: LeadStateGoalView[]; dropped: number } {
   const live = task.goals.filter((g) => g.state !== "dropped");

@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import { leadWorkerProfile } from "../../src/lead/worker-profile";
 import { createDriver } from "../../../packages/antgrid-agents/src/agents/claude-code/driver";
 
-const roots = { checkoutPath: "/w/copy", common: "/p/.git", worktreeId: "copy", branchFamily: "antgrid-lead/t" };
+const roots = { checkoutPath: "/w/copy", common: "/p/.git", worktreeId: "copy", branchFamily: "antgrid-orchestrator/t" };
 
 test("the profile carries the copy and the git roots only", () => {
   expect(leadWorkerProfile(roots)).toEqual({
     checkoutPath: "/w/copy",
-    gitRoots: { common: "/p/.git", worktreeId: "copy", branchFamily: "antgrid-lead/t" },
+    gitRoots: { common: "/p/.git", worktreeId: "copy", branchFamily: "antgrid-orchestrator/t" },
   });
 });
 

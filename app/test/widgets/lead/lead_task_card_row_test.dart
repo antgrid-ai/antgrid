@@ -270,7 +270,7 @@ void main() {
     final s = _doneState(summary: '5 risks listed', newBranch: 'feat/rate');
     await _pump(tester, _done(s), state: s);
     expect(find.text('Rate limit on relay hello is done.'), findsOneWidget);
-    expect(find.text('Lead \u00b7 11:02'), findsOneWidget);
+    expect(find.text('Orchestrator \u00b7 11:02'), findsOneWidget);
     expect(find.text('5 risks listed'), findsOneWidget);
     expect(find.text('The work is on feat/rate · relay · app'), findsOneWidget);
     expect(find.text('Open pull request'), findsNothing);
@@ -278,11 +278,11 @@ void main() {
 
   testWidgets('done card falls back to the worker branch', (tester) async {
     final s = _doneState(
-      workers: [leadWorkerJson(taskId: 'tx', branch: 'lead/rate-limit')],
+      workers: [leadWorkerJson(taskId: 'tx', branch: 'orchestrator/rate-limit')],
     );
     await _pump(tester, _done(s), state: s);
     expect(
-      find.text('The work is on lead/rate-limit · relay · app'),
+      find.text('The work is on orchestrator/rate-limit · relay · app'),
       findsOneWidget,
     );
   });
@@ -456,7 +456,7 @@ void main() {
     expect(find.text('Needs you: A choice for you'), findsOneWidget);
   });
 
-  testWidgets("a question from the lead titles its row", (tester) async {
+  testWidgets("a question from the orchestrator titles its row", (tester) async {
     final s = needsYouState(
       leadNeedsYouJson(
         id: 'q1',
@@ -470,7 +470,7 @@ void main() {
       _row(s, _task(s, 'tq'), LeadTaskRowKind.card),
       state: s,
     );
-    expect(find.text('Needs you: Question from the lead'), findsOneWidget);
+    expect(find.text('Needs you: Question from the orchestrator'), findsOneWidget);
   });
 
   testWidgets('a working task with a wake shows the wake line under Now', (
@@ -491,7 +491,7 @@ void main() {
       state: s,
     );
     final now = find.text('Now: waiting on CI · 1 min ago');
-    final wake = find.text('Lead checks back at 14:00');
+    final wake = find.text('Orchestrator checks back at 14:00');
     expect(wake, findsOneWidget);
     expect(
       tester.getTopLeft(wake).dy,
@@ -515,7 +515,7 @@ void main() {
       _row(s, _task(s, 'tw'), LeadTaskRowKind.card),
       state: s,
     );
-    expect(find.text('Lead checks back at Dec 13 09:30'), findsOneWidget);
+    expect(find.text('Orchestrator checks back at Dec 13 09:30'), findsOneWidget);
   });
 
   testWidgets('a paused task keeps its wake line', (tester) async {
@@ -529,7 +529,7 @@ void main() {
       _row(s, _task(s, 'tw'), LeadTaskRowKind.card),
       state: s,
     );
-    expect(find.textContaining('Lead checks back'), findsOneWidget);
+    expect(find.textContaining('Orchestrator checks back'), findsOneWidget);
   });
 
   for (final phone in [false, true]) {
@@ -552,7 +552,7 @@ void main() {
           phone: phone,
         );
         expect(
-          find.text('The agent asked a question · the lead is reading it'),
+          find.text('The agent asked a question · the orchestrator is reading it'),
           findsOneWidget,
         );
         expect(find.text('Working'), findsNothing);

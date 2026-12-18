@@ -91,7 +91,7 @@ OpenLeadSession _opens(
 };
 
 void main() {
-  testWidgets('openLeadChat opens the lead row and leaves the task pending',
+  testWidgets('openLeadChat opens the orchestrator row and leaves the task pending',
       (tester) async {
     final opened = <String>[];
     final h = await _pump(tester, _overrides(leadStateFixture()));
@@ -115,7 +115,7 @@ void main() {
     );
   });
 
-  testWidgets('openLeadChat returns false without a lead', (tester) async {
+  testWidgets('openLeadChat returns false without an orchestrator', (tester) async {
     final opened = <String>[];
     final h = await _pump(
       tester,
@@ -132,7 +132,7 @@ void main() {
     expect(h.container.read(pendingLeadTaskProvider), isNull);
   });
 
-  testWidgets('openLeadChat opens the row of a closed lead', (tester) async {
+  testWidgets('openLeadChat opens the row of a closed orchestrator', (tester) async {
     final opened = <String>[];
     final h = await _pump(
       tester,
@@ -157,7 +157,7 @@ void main() {
     expect(opened, ['p/s-lead']);
   });
 
-  testWidgets('a second Open lead still navigates', (tester) async {
+  testWidgets('a second Open orchestrator still navigates', (tester) async {
     var opens = 0;
     final h = await _pump(tester, _overrides(leadStateFixture()));
     for (var i = 0; i < 2; i++) {
@@ -225,7 +225,7 @@ void main() {
   });
 
   testWidgets(
-    'openLeadOrLeadsScreen opens the Leads screen on the project machine when no lead is open',
+    'openLeadOrLeadsScreen opens the Orchestrators screen on the project machine when no orchestrator is open',
     (tester) async {
       const member = ProjectMember(
         machineId: kLocalMachineKey,

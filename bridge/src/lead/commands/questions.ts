@@ -157,13 +157,13 @@ const checkoutOf = (ctx: LeadCtx, workerId: string | undefined): string =>
   ctx.read().workers.find((w) => w.sessionId === workerId)?.profile.checkoutPath ?? ctx.projectPath;
 
 const HANDED_TEXT: Record<Exclude<HandedReason, "forwarded">, string> = {
-  lead_passed: "Sent to you: the lead did not answer.",
+  lead_passed: "Sent to you: the orchestrator did not answer.",
   user_opened: "Sent to you: you opened it.",
-  lead_unavailable: "Sent to you: the lead is not running.",
+  lead_unavailable: "Sent to you: the orchestrator is not running.",
   user_in_control: "Sent to you: you took over the agent.",
   secret: "Sent to you: it asks for something private.",
   sensitive: "Sent to you: it touches something risky.",
-  flagged: "Sent to you: the lead's answer needed your say.",
+  flagged: "Sent to you: the orchestrator's answer needed your say.",
   task_held: "Sent to you: the task is on hold.",
 };
 
@@ -403,7 +403,7 @@ type AgentBasisInput =
   | { kind: "decision"; decisionId: string };
 
 function leadOnly(actor: Actor): void {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead answers or forwards an agent's question.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator answers or forwards an agent's question.");
 }
 
 /** The held row a Lead tool may act on, with the refusal for every other state. */
@@ -535,7 +535,7 @@ export async function answerAgentQuestionTool(
         t,
         at,
         "question_answered_by_lead",
-        basisText === undefined ? "Answered by the lead: the agent's call" : `Answered by the lead: ${summary}, ${basisText}`,
+        basisText === undefined ? "Answered by the orchestrator: the agent's call" : `Answered by the orchestrator: ${summary}, ${basisText}`,
       );
     }
     return true;

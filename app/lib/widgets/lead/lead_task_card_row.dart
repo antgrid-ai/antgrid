@@ -16,7 +16,7 @@ import 'lead_issue_link.dart';
 
 /// "Lead · HH:mm": the byline of a row the lead writes into its own chat.
 String leadByline(int? at) =>
-    at == null ? 'Lead' : 'Lead · ${clockTime(leadTime(at))}';
+    at == null ? 'Orchestrator' : 'Orchestrator · ${clockTime(leadTime(at))}';
 
 enum LeadTaskRowKind { card, folded }
 

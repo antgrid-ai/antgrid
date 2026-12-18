@@ -417,6 +417,8 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
 
 ## The project Lead (`src/lead/`)
 
+Users see it as the Orchestrator: every user- and agent-visible word says orchestrator, and worker branches start `orchestrator/`. Code, wire frames, storage and these docs keep `lead`.
+
 - **Off switch.** `leadEnabled()` (`src/lead/enabled.ts`) is the one gate: `ANTGRID_LEAD=0` in the
   bridge's environment means no Lead service, `leadCapable: false` on every descriptor, `/lead/tool`
   answering 503 and every `lead:request` refused `LEAD_DISABLED`. Anything new for the Lead goes

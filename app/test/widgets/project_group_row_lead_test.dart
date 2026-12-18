@@ -92,7 +92,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('project row menu lists New session, Open lead, Reveal in folder',
+  testWidgets('project row menu lists New session, Open orchestrator, Reveal in folder',
       (tester) async {
     await open(tester, _local, leadCapable: true);
     expect(find.text(kLeadProjectMenuNewSession), findsOneWidget);
@@ -100,7 +100,7 @@ void main() {
     expect(find.text(kLeadProjectMenuReveal), findsOneWidget);
   });
 
-  testWidgets('Open lead is absent for a machine without lead support', (
+  testWidgets('Open orchestrator is absent for a machine without orchestrator support', (
     tester,
   ) async {
     await open(tester, _local, leadCapable: false);

@@ -154,7 +154,7 @@ describe("the suffixes follow the store", () => {
     const plain = store({ tasks: [task("task-1")] });
     expect(head(plain)).toBe("Task task-1 (task task-1) · working · base development");
 
-    expect(head(store({ tasks: [task("task-1", { hold: { kind: "lead_stopped", since: 1 } })] }))).toContain("on hold: Lead stopped");
+    expect(head(store({ tasks: [task("task-1", { hold: { kind: "lead_stopped", since: 1 } })] }))).toContain("on hold: orchestrator stopped");
 
     const worker = (over: Row) => ({ sessionId: "w", taskId: "task-1", wantRunning: true, ...over });
     expect(head(store({ tasks: [task("task-1")], workers: [worker({ inControl: { since: 1, via: "typed" } })] }))).toContain(

@@ -167,7 +167,7 @@ describe("lead push planner", () => {
     r.planner.seed();
     r.need("n1", "lead_stopped", null);
     await r.fire();
-    expect(r.sent[0]!.c.title).toBe("The antgrid lead stopped");
+    expect(r.sent[0]!.c.title).toBe("The antgrid orchestrator stopped");
     expect(r.sent[0]!.c.body).toBe("Your tasks finish their current step, then wait. Tap to open.");
     expect(r.sent[0]!.c.taskId).toBeUndefined();
     expect(r.sent[0]!.suffix).toBe("lead:lead");
@@ -236,7 +236,7 @@ describe("lead push planner", () => {
     await r.fire();
     expect(r.sent.map((s) => [s.c.leadEvent, s.c.title, s.c.body])).toEqual([
       ["needs_you", "Dark mode needs you", "Ship dark mode first? (+1 more). Tap to open."],
-      ["needs_you", "The antgrid lead needs you", "Ship dark mode first? (+1 more). Tap to open."],
+      ["needs_you", "The antgrid orchestrator needs you", "Ship dark mode first? (+1 more). Tap to open."],
     ]);
     r.planner.seed();
     await r.fire();
@@ -252,10 +252,10 @@ describe("lead push planner", () => {
     r.need("u4", "lead_unavailable", null, { detail: { reason: "error", tool: "claude-code" } });
     await r.fire();
     expect(r.sent.map((s) => [s.c.leadEvent, s.c.title, s.c.body])).toEqual([
-      ["lead_unavailable", "The antgrid lead is unavailable", "Usage limit, resets 09:05. Your tasks wait. Tap to wake it."],
-      ["lead_unavailable", "The antgrid lead is unavailable", "Usage limit. Your tasks wait. Tap to wake it."],
-      ["lead_unavailable", "The antgrid lead can't sign in", "Sign in to Claude Code on this computer, then wake it."],
-      ["lead_unavailable", "The antgrid lead is unavailable", "It failed twice. Tap to see why."],
+      ["lead_unavailable", "The antgrid orchestrator is unavailable", "Usage limit, resets 09:05. Your tasks wait. Tap to wake it."],
+      ["lead_unavailable", "The antgrid orchestrator is unavailable", "Usage limit. Your tasks wait. Tap to wake it."],
+      ["lead_unavailable", "The antgrid orchestrator can't sign in", "Sign in to Claude Code on this computer, then wake it."],
+      ["lead_unavailable", "The antgrid orchestrator is unavailable", "It failed twice. Tap to see why."],
     ]);
     // The same card failing again is the same row.
     r.wire.needsYou[0]!.detail = { reason: "error", tool: "claude-code" };

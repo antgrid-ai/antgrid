@@ -17,7 +17,7 @@ test("the text names no removed tool", () => {
 
 test("the text is the contract text", () => {
   const text = buildLeadInstructions(["get_state"]);
-  expect(text.startsWith("You are the project lead for this repository in Antgrid.")).toBe(true);
+  expect(text.startsWith("You are the project orchestrator for this repository in Antgrid.")).toBe(true);
   expect(text.endsWith("- Never try to get around a refusal from a tool. Read its message and follow it.")).toBe(true);
   expect(text).not.toContain("\r");
   expect(text).not.toContain("`");

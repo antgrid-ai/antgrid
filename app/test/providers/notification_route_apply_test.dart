@@ -132,7 +132,7 @@ void main() {
     );
   });
 
-  test('a lead route leaves a pending task for the lead chat', () async {
+  test('an orchestrator route leaves a pending task for the orchestrator chat', () async {
     final container = _container(
       sessions: [_entry(_sessionId)],
       focused: const LocalProject(_projectId),
@@ -190,7 +190,7 @@ void main() {
     expect(container.read(pendingLeadTaskProvider), isNull);
   });
 
-  test('a non-lead route clears a pending task', () async {
+  test('a non-orchestrator route clears a pending task', () async {
     final container = _container(
       sessions: [_entry(_sessionId)],
       focused: const LocalProject(_projectId),

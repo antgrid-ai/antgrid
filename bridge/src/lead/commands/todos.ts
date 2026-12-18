@@ -81,7 +81,7 @@ const PLAN_OK_FACT =
   "The user's OK confirms the plan and starts the first item now. The others start by themselves only while Keep going is on; otherwise the user presses Start on each, or asks you in chat to start it.";
 
 function leadOnly(actor: Actor, what: string): void {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", `Only the Lead ${what}.`);
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", `Only the orchestrator ${what}.`);
 }
 
 const nextOrder = (d: Pick<LeadStoreState, "tasks">): number => d.tasks.reduce((m, t) => Math.max(m, t.order), -1) + 1;
@@ -192,7 +192,7 @@ function refuseTakenLinks(d: LeadStoreState, links: readonly (TodoLink | undefin
       throw new LeadRefusal(
         "ALREADY_IMPORTED",
         forUser
-          ? `${l.url} is already on the to-do list or was imported before. Ask the Lead to propose this again without it.`
+          ? `${l.url} is already on the to-do list or was imported before. Ask the orchestrator to propose this again without it.`
           : `${l.url} is already on the to-do list or was imported before. Import it again only when the user asks.`,
       );
     }
@@ -418,11 +418,11 @@ function newBranchNameOk(name: string): boolean {
     !name.endsWith("/") &&
     !name.endsWith(".lock") &&
     name !== "HEAD" &&
-    name !== "lead" &&
-    name !== "antgrid-lead" &&
+    name !== "orchestrator" &&
+    name !== "antgrid-orchestrator" &&
     !name.startsWith("antgrid/") &&
-    !name.startsWith("lead/") &&
-    !name.startsWith("antgrid-lead/")
+    !name.startsWith("orchestrator/") &&
+    !name.startsWith("antgrid-orchestrator/")
   );
 }
 

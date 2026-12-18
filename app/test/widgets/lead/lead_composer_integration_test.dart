@@ -67,9 +67,9 @@ void main() {
   testWidgets('Enter sends say not agent:prompt', (tester) async {
     final rig = await pumpLeadChat(tester, transcript: harnessTranscript(1));
     expect(find.text(kLeadComposerPlaceholderTasks), findsOneWidget);
-    await _type(tester, 'hello lead');
+    await _type(tester, 'hello orchestrator');
     await _press(tester);
-    expect(_says(rig).single['text'], 'hello lead');
+    expect(_says(rig).single['text'], 'hello orchestrator');
     expect(_says(rig).single.containsKey('targetTaskId'), isFalse);
     expect(
       [for (final m in rig.transport.sent) m['type']],
@@ -136,7 +136,7 @@ void main() {
       transcript: harnessTranscript(1),
       reply: (_) => const LeadRefused('TASK_BUSY'),
     );
-    await _type(tester, 'hello lead');
+    await _type(tester, 'hello orchestrator');
     await _press(tester);
     expect(_says(rig), hasLength(1));
     expect(_editor(tester).controller.isEmpty, isFalse);
@@ -262,7 +262,7 @@ void main() {
       await unmountLeadChat(tester);
     });
 
-    testWidgets('are hidden without a mode or once the lead is closed', (
+    testWidgets('are hidden without a mode or once the orchestrator is closed', (
       tester,
     ) async {
       await pumpLeadChat(
@@ -281,7 +281,7 @@ void main() {
       await unmountLeadChat(tester);
     });
 
-    testWidgets("the composer keeps only the lead's model and effort", (
+    testWidgets("the composer keeps only the orchestrator's model and effort", (
       tester,
     ) async {
       await pumpLeadChat(

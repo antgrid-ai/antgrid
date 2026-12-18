@@ -21,17 +21,17 @@ test("taskSlug falls back to branchSlug of the title cut at a dash", () => {
   expect(taskSlug("a-b-c-d-e", "Rename")).toBe("rename");
 });
 
-test("stem is antgrid-lead when refs/heads/lead exists", async () => {
-  expect(await leadBranchStem(gitWith(new Set()), "/r")).toBe("lead");
-  expect(await leadBranchStem(gitWith(new Set(["refs/heads/lead"])), "/r")).toBe("antgrid-lead");
-  expect(await nextLeadBranch(gitWith(new Set(["refs/heads/lead"])), "/r", "task", "limiter")).toBe("antgrid-lead/task/limiter");
-  expect(await leadBranchStem(gitWith(new Set(["refs/heads/lead/other/x"])), "/r")).toBe("lead");
+test("stem is antgrid-orchestrator when refs/heads/orchestrator exists", async () => {
+  expect(await leadBranchStem(gitWith(new Set()), "/r")).toBe("orchestrator");
+  expect(await leadBranchStem(gitWith(new Set(["refs/heads/orchestrator"])), "/r")).toBe("antgrid-orchestrator");
+  expect(await nextLeadBranch(gitWith(new Set(["refs/heads/orchestrator"])), "/r", "task", "limiter")).toBe("antgrid-orchestrator/task/limiter");
+  expect(await leadBranchStem(gitWith(new Set(["refs/heads/orchestrator/other/x"])), "/r")).toBe("orchestrator");
 });
 
 test("collision appends -2 through -9 then WORKER_LIMIT", async () => {
-  const taken = new Set(["refs/heads/lead/t/w"]);
-  expect(await nextLeadBranch(gitWith(taken), "/r", "t", "w")).toBe("lead/t/w-2");
-  for (let i = 2; i <= 9; i++) taken.add(`refs/heads/lead/t/w-${i}`);
+  const taken = new Set(["refs/heads/orchestrator/t/w"]);
+  expect(await nextLeadBranch(gitWith(taken), "/r", "t", "w")).toBe("orchestrator/t/w-2");
+  for (let i = 2; i <= 9; i++) taken.add(`refs/heads/orchestrator/t/w-${i}`);
   const failure = nextLeadBranch(gitWith(taken), "/r", "t", "w");
   await expect(failure).rejects.toBeInstanceOf(LeadRefusal);
   await expect(failure).rejects.toMatchObject({ code: "WORKER_LIMIT", message: "Could not choose a unique branch name." });

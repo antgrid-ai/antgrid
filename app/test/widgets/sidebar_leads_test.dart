@@ -164,7 +164,7 @@ void main() {
       find.byWidgetPredicate(
         (w) =>
             w is CarbonOverflowMenu &&
-            w.semanticLabel == 'Actions for antgrid lead',
+            w.semanticLabel == 'Actions for antgrid orchestrator',
       ),
     );
     await tester.pumpAndSettle();
@@ -172,13 +172,13 @@ void main() {
 
   double top(WidgetTester t, String text) => t.getTopLeft(find.text(text)).dy;
 
-  testWidgets('LEADS sits between NEEDS YOU and SESSIONS', (tester) async {
+  testWidgets('ORCHESTRATORS sits between NEEDS YOU and SESSIONS', (tester) async {
     await pump(tester, needsYou: true);
-    expect(top(tester, 'NEEDS YOU · 1'), lessThan(top(tester, 'LEADS')));
-    expect(top(tester, 'LEADS'), lessThan(top(tester, 'SESSIONS')));
+    expect(top(tester, 'NEEDS YOU · 1'), lessThan(top(tester, 'ORCHESTRATORS')));
+    expect(top(tester, 'ORCHESTRATORS'), lessThan(top(tester, 'SESSIONS')));
   });
 
-  testWidgets('a lead row reads project and task count with a needs-you dot', (
+  testWidgets('an orchestrator row reads project and task count with a needs-you dot', (
     tester,
   ) async {
     await pump(tester, summary: _summary(needsYou: 1));
@@ -192,14 +192,14 @@ void main() {
     );
   });
 
-  testWidgets('a finished lead reads Done · 1 task, muted', (tester) async {
+  testWidgets('a finished orchestrator reads Done · 1 task, muted', (tester) async {
     await pump(tester, summary: _summary(tasks: 1, unfinished: 0));
     final text = tester.widget<Text>(find.text('Done · 1 task'));
     final t = CarbonTheme.of(tester.element(find.text('Done · 1 task')));
     expect(text.style?.color, t.colors.textSecondary);
   });
 
-  testWidgets('the lead row expands to its tasks in order', (tester) async {
+  testWidgets('the orchestrator row expands to its tasks in order', (tester) async {
     await pump(tester);
     expect(find.text('First task'), findsNothing);
     await tester.tap(find.text('5 tasks'));
@@ -209,7 +209,7 @@ void main() {
     expect(top(tester, 'First task'), lessThan(top(tester, 'Second task')));
   });
 
-  testWidgets('tapping the lead name opens the chat and does not expand', (
+  testWidgets('tapping the orchestrator name opens the chat and does not expand', (
     tester,
   ) async {
     await pump(tester);
@@ -257,7 +257,7 @@ void main() {
     expect(find.text('2 tasks · 1 draft'), findsOneWidget);
   });
 
-  testWidgets('a lead with only a draft reads as a draft, not Done', (
+  testWidgets('an orchestrator with only a draft reads as a draft, not Done', (
     tester,
   ) async {
     await pump(
@@ -268,7 +268,7 @@ void main() {
     expect(find.textContaining('Done'), findsNothing);
   });
 
-  testWidgets('expanding a lead row warms its project', (tester) async {
+  testWidgets('expanding an orchestrator row warms its project', (tester) async {
     await pump(tester);
     expect(warmed, 0);
     await tester.tap(find.text('5 tasks'));
@@ -276,13 +276,13 @@ void main() {
     expect(warmed, 1);
   });
 
-  testWidgets('the LEADS section hides in project grouping', (tester) async {
+  testWidgets('the ORCHESTRATORS section hides in project grouping', (tester) async {
     await pump(tester, mode: SidebarGroupBy.project);
-    expect(find.text('LEADS'), findsNothing);
+    expect(find.text('ORCHESTRATORS'), findsNothing);
     expect(find.text('antgrid'), findsNothing);
   });
 
-  testWidgets('the row menu offers Open lead, Pause the lead and Close lead', (
+  testWidgets('the row menu offers Open orchestrator, Pause the orchestrator and Close orchestrator', (
     tester,
   ) async {
     await pump(tester);
@@ -290,7 +290,7 @@ void main() {
       find.byWidgetPredicate(
         (w) =>
             w is CarbonOverflowMenu &&
-            w.semanticLabel == 'Actions for antgrid lead',
+            w.semanticLabel == 'Actions for antgrid orchestrator',
       ),
     );
     await tester.pumpAndSettle();
@@ -299,7 +299,7 @@ void main() {
     expect(find.text(kLeadMenuClose), findsOneWidget);
   });
 
-  testWidgets('a stopped lead offers no Pause or Resume in its row menu', (
+  testWidgets('a stopped orchestrator offers no Pause or Resume in its row menu', (
     tester,
   ) async {
     await pump(tester, summary: _summary(status: LeadRunStatus.stopped));
@@ -324,7 +324,7 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('the row menu ticks what the lead notifies, between Pause and '
+  testWidgets('the row menu ticks what the orchestrator notifies, between Pause and '
       'Close', (tester) async {
     await pump(tester, quietPushes: const ['worker_exited']);
     await openMenu(tester);
@@ -333,7 +333,7 @@ void main() {
       find.byWidgetPredicate(
         (w) =>
             w is CarbonOverflowMenu &&
-            w.semanticLabel == 'Actions for antgrid lead',
+            w.semanticLabel == 'Actions for antgrid orchestrator',
       ),
     );
     final ticks = {

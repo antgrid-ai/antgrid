@@ -105,7 +105,7 @@ describe("gate: lead reads agent history", () => {
 
     const worktrees = await Bun.spawn(["git", "worktree", "list", "--porcelain"], { cwd: env.projectDir, stdout: "pipe" });
     const listing = await new Response(worktrees.stdout).text();
-    const checkout = listing.split(/\r?\n\r?\n/).find((b) => b.includes("branch refs/heads/lead/"))?.split(/\r?\n/)[0]?.replace(/^worktree /, "");
+    const checkout = listing.split(/\r?\n\r?\n/).find((b) => b.includes("branch refs/heads/orchestrator/"))?.split(/\r?\n/)[0]?.replace(/^worktree /, "");
     expect(checkout).toBeDefined();
 
     // A phone cannot type to an agent, and nothing was reported to the Lead for it.

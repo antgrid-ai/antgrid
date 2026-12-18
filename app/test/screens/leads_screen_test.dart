@@ -110,7 +110,7 @@ void main() {
   setUp(useInMemoryPrefs);
 
   group('rows', () {
-    test('a lead that needs you comes first, then open leads, then by name', () async {
+    test('an orchestrator that needs you comes first, then open orchestrators, then by name', () async {
       final container = await _container(
         projects: const ['delta', 'alpha', 'gamma', 'beta'],
         summaries: {
@@ -141,7 +141,7 @@ void main() {
     expect(leadsStateWord(_summary()), kLeadStateWorking);
   });
 
-  testWidgets('an open lead offers Open and names its tool', (tester) async {
+  testWidgets('an open orchestrator offers Open and names its tool', (tester) async {
     final container = await _container(
       summaries: {'alpha': _summary(tool: 'codex')},
     );
@@ -151,7 +151,7 @@ void main() {
     expect(find.textContaining('Start with'), findsNothing);
   });
 
-  testWidgets('no lead offers Start with the first capable tool', (
+  testWidgets('no orchestrator offers Start with the first capable tool', (
     tester,
   ) async {
     final container = await _container();

@@ -135,7 +135,7 @@ void main() {
     expect(find.text('It no longer waits'), findsOneWidget);
     expect(find.text('Needs your OK'), findsOneWidget);
     expect(find.text('adds a command'), findsOneWidget);
-    expect(find.text('Lead suggests'), findsOneWidget);
+    expect(find.text('Orchestrator suggests'), findsOneWidget);
     expect(find.text('Nothing covers it'), findsOneWidget);
     expect(find.text('Started'), findsOneWidget);
   });

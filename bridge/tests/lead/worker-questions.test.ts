@@ -345,7 +345,7 @@ test("a worker stopped on purpose has its open question withdrawn, the user sees
   rig.svc.onWorkerStopped(workerId);
   await until(() => openRows(rig).length === 0, "the card to go");
   expect(history(rig)).toContain("question_withdrawn: Withdrawn: the agent was stopped.");
-  await until(() => events(rig).includes("so Antgrid withdrew its open question"), "the Lead event");
+  await until(() => events(rig).includes("so Antgrid withdrew its open question"), "the orchestrator event");
 });
 
 test("the Lead stopping a worker withdraws its question with that reason", async () => {
@@ -355,7 +355,7 @@ test("the Lead stopping a worker withdraws its question with that reason", async
   const r = await rig.call(id, "stop_worker", { workerId });
   expect(r.ok).toBe(true);
   expect(openRows(rig)).toHaveLength(0);
-  expect(history(rig)).toContain("question_withdrawn: Withdrawn: the Lead stopped this agent.");
+  expect(history(rig)).toContain("question_withdrawn: Withdrawn: the orchestrator stopped this agent.");
   // The stop the session manager reports afterwards finds nothing left to withdraw.
   rig.svc.onWorkerStopped(workerId);
   await new Promise((r) => setTimeout(r, 50));
@@ -445,7 +445,7 @@ test("the Lead answers from the user's words, the agent gets the option and the 
   const done = row(rig, ny.id);
   expect(done.resolvedAt).toBeDefined();
   expect(done).toMatchObject({ answeredBy: "lead", leadAnswer: { summary: "Beta", basis: { kind: "user_words", at: words.at } } });
-  expect(history(rig)).toContain("question_answered_by_lead: Answered by the lead: Beta, from your words");
+  expect(history(rig)).toContain("question_answered_by_lead: Answered by the orchestrator: Beta, from your words");
   const wire = buildLeadStateWire({
     state: rig.svc.state(), projectId: "p", now: Date.now(), storeUnreadable: false,
     storeWriteFailing: false, quiet: false, running: () => true,
@@ -485,7 +485,7 @@ test("a goal or a live decision of the task settles a question too", async () =>
   const byGoal = await leadAnswer(id, first, { answer: { options: [3] }, basis: { kind: "goal", goalId: goal.id } });
   expect(byGoal.ok).toBe(true);
   expect(row(rig, first.id).leadAnswer!.basis).toEqual({ kind: "goal", goalTitle: goal.title });
-  expect(history(rig)).toContain(`Answered by the lead: Gamma, from goal "${goal.title}"`);
+  expect(history(rig)).toContain(`Answered by the orchestrator: Gamma, from goal "${goal.title}"`);
   expect(answers).toEqual([[workerId, "q1", "2"]]);
 });
 
@@ -534,11 +534,11 @@ test("a held question goes to the user when the Lead's turn ends without an answ
     await new Promise((r) => setTimeout(r, 10));
     rig.svc.deliveryEdges([], [id]);
   }
-  await until(() => row(rig, ny.id).leadSeenAt !== undefined, "the Lead to receive the report");
+  await until(() => row(rig, ny.id).leadSeenAt !== undefined, "the orchestrator to receive the report");
   rig.svc.onLeadTurnEnding(id, { stopReason: "end_turn", at: Date.now() } as never);
   await until(() => row(rig, ny.id).waitsOn === "user", "the question to move");
   expect(row(rig, ny.id).handedReason).toBe("lead_passed");
-  expect(history(rig)).toContain("Sent to you: the lead did not answer.");
+  expect(history(rig)).toContain("Sent to you: the orchestrator did not answer.");
   await until(() => events(rig).includes("question"), "the event");
 });
 
@@ -654,7 +654,7 @@ test("'your call' sends the exact line and cites no basis", async () => {
   expect(ok.ok).toBe(true);
   expect(answers).toEqual([[workerId, "a", "This is your call. Choose what fits the code, within these decisions: none recorded."]]);
   expect(row(rig, first.id)).toMatchObject({ answeredBy: "lead", leadAnswer: { summary: "its call", basis: { kind: "your_call" } } });
-  expect(history(rig)).toContain("Answered by the lead: the agent's call");
+  expect(history(rig)).toContain("Answered by the orchestrator: the agent's call");
 });
 
 test("forwarding with a plain rewrite stores it, and the card's pick answers the agent in its own terms", async () => {

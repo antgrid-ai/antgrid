@@ -153,7 +153,7 @@ export async function triageMessage(
   actor: Actor,
   i: { userMessageId: string; outcome: Outcome; taskIds?: string[]; forward?: true; assumed?: string },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead reads messages.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator reads messages.");
   if (!OUTCOMES.includes(i.outcome)) throw new LeadRefusal("INVALID_ARGUMENT", "Unknown outcome.");
   const needsTask = i.outcome === "follow_up" || i.outcome === "new_goal";
   if (needsTask && (i.taskIds ?? []).length === 0) throw new LeadRefusal("INVALID_ARGUMENT", `${i.outcome} needs taskIds.`);

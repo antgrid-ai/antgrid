@@ -499,7 +499,7 @@ export class ClaudeDriver extends ChatSession {
     this.leadFailed = true;
     log.error("claude lead %s stopped: %s", this.sessionId, detail);
     try { this.lead?.onReadOnlyViolation(detail); } catch (err) { log.warn("lead violation hook threw: %s", err); }
-    const error = agentError({ category: "unknown", message: "The lead stopped because its read-only setup could not be confirmed.", retryable: false });
+    const error = agentError({ category: "unknown", message: "The orchestrator stopped because its read-only setup could not be confirmed.", retryable: false });
     this.emitError(error);
     if (this.activeTurnId) this.closeTurn({ stopReason: "error", error });
     this.controller?.end("lead-read-only-violation");
@@ -1101,7 +1101,7 @@ export class ClaudeDriver extends ChatSession {
   private makeCanUseTool(): CanUseTool {
     return (toolName, input, options): Promise<Awaited<ReturnType<CanUseTool>>> => {
       // The tool list already leaves these out; refusing here keeps a vendor change from reaching the card path.
-      if (this.lead && leadRefusedTool(toolName)) return Promise.resolve({ behavior: "deny", message: "The lead cannot use this tool." });
+      if (this.lead && leadRefusedTool(toolName)) return Promise.resolve({ behavior: "deny", message: "The orchestrator cannot use this tool." });
       // AskUserQuestion / ExitPlanMode are user-input tools, not local exec —
       // intercept and surface as agent:question / plan approval. The Lead asks through its own ask_user.
       if (toolName === "AskUserQuestion") {

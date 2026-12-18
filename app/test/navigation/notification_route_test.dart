@@ -235,7 +235,7 @@ void main() {
     });
   });
 
-  test('a lead route opens the session it names with no view', () {
+  test('an orchestrator route opens the session it names with no view', () {
     final loc = resolveNotificationRoute(
       const NotificationRoute(
         registrationId: 'projLocal',

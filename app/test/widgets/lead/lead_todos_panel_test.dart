@@ -151,15 +151,15 @@ void main() {
     expect(find.text('Agent found'), findsNothing, reason: 'needs OK wins');
     expect(find.text('Needs your OK'), findsOneWidget);
     expect(find.text('adds a command'), findsOneWidget);
-    expect(find.text('Lead suggests · 1'), findsOneWidget);
+    expect(find.text('Orchestrator suggests · 1'), findsOneWidget);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
     expect(find.text('Dropped · 2 ▸'), findsOneWidget);
     expect(
-      find.text('To split, rewrite or add items, ask the Lead in the chat.'),
+      find.text('To split, rewrite or add items, ask the orchestrator in the chat.'),
       findsNothing,
     );
     expect(
-      find.text('None yet. Tell the lead what should hold for every task.'),
+      find.text('None yet. Tell the orchestrator what should hold for every task.'),
       findsNothing,
       reason: 'decisions have their own panel',
     );
@@ -475,9 +475,9 @@ void main() {
   ) async {
     final sent = await _pump(tester, phone: true);
 
-    expect(find.text('Lead suggests · 1 ▸'), findsOneWidget);
+    expect(find.text('Orchestrator suggests · 1 ▸'), findsOneWidget);
     expect(find.text('Add a test for the theme switch'), findsNothing);
-    await _tap(tester, find.text('Lead suggests · 1 ▸'));
+    await _tap(tester, find.text('Orchestrator suggests · 1 ▸'));
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
     expect(find.text('Start confirmed items in order'), findsOneWidget);
 

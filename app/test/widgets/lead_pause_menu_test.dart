@@ -56,7 +56,7 @@ Future<List<Map<String, Object?>>> _pump(
 }
 
 void main() {
-  testWidgets('Pause ▾ shows only on the current lead chat', (tester) async {
+  testWidgets('Pause ▾ shows only on the current orchestrator chat', (tester) async {
     await _pump(tester);
     expect(find.text(kLeadPauseMenu), findsOneWidget);
 
@@ -67,7 +67,7 @@ void main() {
     expect(find.text(kLeadPauseMenu), findsNothing);
   });
 
-  testWidgets('it offers Pause the lead and Stop all work, and Resume when '
+  testWidgets('it offers Pause the orchestrator and Stop all work, and Resume when '
       'paused', (tester) async {
     await _pump(tester);
     await tester.tap(find.text(kLeadPauseMenu));
@@ -83,7 +83,7 @@ void main() {
     expect(find.text(kLeadMenuPause), findsNothing);
   });
 
-  testWidgets('a lead that is not running or paused offers no Pause', (
+  testWidgets('an orchestrator that is not running or paused offers no Pause', (
     tester,
   ) async {
     for (final status in ['stopped', 'starting']) {
@@ -119,7 +119,7 @@ void main() {
     ]);
   });
 
-  testWidgets('Pause the lead says what keeps running, and Cancel sends nothing',
+  testWidgets('Pause the orchestrator says what keeps running, and Cancel sends nothing',
       (tester) async {
     final sent = await _pump(tester);
     await tester.tap(find.text(kLeadPauseMenu));
@@ -142,7 +142,7 @@ void main() {
     ]);
   });
 
-  group('Switch the lead to', () {
+  group('Switch the orchestrator to', () {
     const codex = AgentDescriptor(
       tool: 'codex',
       label: 'Codex',
@@ -207,7 +207,7 @@ void main() {
       ]);
     });
 
-    testWidgets("an open request of the lead's own is named as lost", (
+    testWidgets("an open request of the orchestrator's own is named as lost", (
       tester,
     ) async {
       await _pump(

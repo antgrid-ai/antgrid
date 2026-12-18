@@ -17,12 +17,12 @@ AgentDescriptor _d(String tool, {Object? leadCapable}) =>
     AgentDescriptor.fromJson(_wire(tool, leadCapable: leadCapable))!;
 
 void main() {
-  test('descriptors without leadCapable hide every Lead surface', () {
+  test('descriptors without leadCapable hide every Orchestrator surface', () {
     expect(machineSupportsLead([_d('a'), _d('b')]), isFalse);
     expect(_d('a', leadCapable: 'yes').leadCapable, isNull);
   });
 
-  test('a flag-off bridge hides every Lead surface', () {
+  test('a flag-off bridge hides every Orchestrator surface', () {
     expect(
       machineSupportsLead([
         _d('a', leadCapable: false),

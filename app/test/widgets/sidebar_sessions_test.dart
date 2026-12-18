@@ -608,8 +608,8 @@ void main() {
     expect(fetches, greaterThan(before));
   });
 
-  testWidgets("the group menu offers Show lead's sessions only with a "
-      'lead-capable machine', (tester) async {
+  testWidgets("the group menu offers Show orchestrator's sessions only with an "
+      'orchestrator-capable machine', (tester) async {
     await pumpList(tester, [
       ...overrides(),
       machineLeadSupportProvider.overrideWithValue(const {kLocalMachineKey: true}),
@@ -628,7 +628,7 @@ void main() {
     expect(find.text(kLeadShowSessions), findsNothing);
   });
 
-  testWidgets('NEEDS YOU counts session and lead items together and names '
+  testWidgets('NEEDS YOU counts session and orchestrator items together and names '
       'the task', (tester) async {
     final r = _row('q');
     await pumpList(tester, [

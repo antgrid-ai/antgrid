@@ -1083,7 +1083,7 @@ export class SessionManager {
     }
     if (spec?.leadWorker?.checkoutId) return this.createInLeadCheckout(name, spec);
     if (spec?.isolation === "worktree") return this.createWorktree(name, spec);
-    if (spec?.leadWorker?.branch !== undefined) throw new Error("A lead worker on a branch needs its own worktree.");
+    if (spec?.leadWorker?.branch !== undefined) throw new Error("An orchestrator's worker on a branch needs its own worktree.");
     const entry = this.buildEntry(name, spec);
     this.entries.set(entry.id, entry);
     this.changed();
@@ -1286,7 +1286,7 @@ export class SessionManager {
     const source = this.entries.get(sourceSessionId);
     if (!source) throw new Error(`session not found: ${sourceSessionId}`);
     if (source.command) throw new Error("Custom-command sessions cannot be forked.");
-    if (asLead && source.role !== "lead") throw new Error("Only a Lead session can hand its conversation to a new Lead.");
+    if (asLead && source.role !== "lead") throw new Error("Only an orchestrator session can hand its conversation to a new orchestrator.");
     const capturedSourceId = source.agentSessionId;
     const sourcePath = await this.checkoutPathForFork(source);
     const sourceAgentSpec = source.checkoutId === "main"
@@ -1304,7 +1304,7 @@ export class SessionManager {
       && (workspace === "current" || !adapter.fork.nativeForkKeepsWorkspace)
       ? capturedSourceId : undefined;
     // A Lead exists only as a chat session; the Lead service checks the tool can lead before asking.
-    if (asLead && !runtime.isChatCapable(target)) throw new Error(`${target} has no chat mode to lead in.`);
+    if (asLead && !runtime.isChatCapable(target)) throw new Error(`${target} has no chat mode, so it cannot be the orchestrator.`);
     // A chat conversation cannot continue in an agent with no chat surface.
     const mode = asLead || (source.mode === "chat" && runtime.isChatCapable(target)) ? "chat" : "terminal";
     let approvalPolicy: ApprovalPolicy = asLead ? "default" : source.approvalPolicy;
@@ -1323,7 +1323,7 @@ export class SessionManager {
     // Never inherit raw command/args. A fork launches the registry default.
     // A Lead keeps the name the Lead service gives every Lead row.
     const entry = asLead
-      ? this.buildEntry("Lead", { tool: target, mode, approvalPolicy, leadRole: "lead" })
+      ? this.buildEntry("Orchestrator", { tool: target, mode, approvalPolicy, leadRole: "lead" })
       : this.buildEntry(undefined, { tool: target, mode, approvalPolicy });
     // Named after its source rather than left as the next "Session N": what a
     // fork is FOR is that it came from somewhere, and the drawer row is where
@@ -1429,7 +1429,7 @@ export class SessionManager {
   }
 
   private buildEntry(name: string | undefined, spec: SessionLaunchSpec | undefined): PersistedEntry {
-    if (spec?.leadRole && spec.leadWorker) throw new Error("A session cannot be both the lead and a lead worker.");
+    if (spec?.leadRole && spec.leadWorker) throw new Error("A session cannot be both the orchestrator and one of its workers.");
     let finalName: string;
     if (name === undefined) {
       finalName = this.nextDefaultName();

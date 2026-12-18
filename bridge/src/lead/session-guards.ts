@@ -12,10 +12,10 @@ type Refusal = { code: LeadErrorCode; message: string };
 
 // The app maps codes, never these strings; they are for logs and the Lead agent.
 const MESSAGES: Partial<Record<LeadErrorCode, string>> = {
-  LEAD_USE_SAY: "Send it in the lead chat.",
-  LEAD_ROW_LOCKED: "This is the lead's own session.",
+  LEAD_USE_SAY: "Send it in the orchestrator chat.",
+  LEAD_ROW_LOCKED: "This is the orchestrator's own session.",
   LEAD_REMOTE_PROMPT: "Step in on your computer.",
-  LEAD_WORKER_GATED: "The lead manages this session.",
+  LEAD_WORKER_GATED: "The orchestrator manages this session.",
 };
 
 function refuse(code: LeadErrorCode): Refusal {

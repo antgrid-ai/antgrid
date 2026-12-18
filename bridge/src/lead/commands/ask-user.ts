@@ -27,7 +27,7 @@ type AskInput = {
 };
 
 export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead asks the user.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator asks the user.");
   i.questions.forEach((q, n) => {
     if (q.options.filter((o) => o.recommended).length !== 1) {
       throw new LeadRefusal("INVALID_ARGUMENT", `Question ${n + 1} needs exactly one recommended option.`);
@@ -81,7 +81,7 @@ export async function askUser(ctx: LeadCtx, actor: Actor, i: AskInput): Promise<
     const at = ctx.now();
     const row = raiseNeedsYou(d, at, { taskId, kind: "lead_question", ask });
     for (const m of about) setTriage(d, m, "unclear", m.triage?.taskIds ?? [], undefined, at);
-    if (taskId !== null) hist(findTask(d, taskId), at, "lead_question_asked", "The lead asked the user a question.");
+    if (taskId !== null) hist(findTask(d, taskId), at, "lead_question_asked", "The orchestrator asked the user a question.");
     return { needsYouId: row.id };
   });
   return out;
@@ -92,7 +92,7 @@ export async function withdrawLeadQuestion(
   actor: Actor,
   i: { needsYouId: string; userMessageId: string },
 ): Promise<Result> {
-  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the lead withdraws its own question.");
+  if (actor !== "lead") throw new LeadRefusal("NOT_THE_LEAD", "Only the orchestrator withdraws its own question.");
   return ctx.mutate((d) => {
     const row = d.needsYou.find((n) => n.id === i.needsYouId && isLeadCard(n));
     if (!row) throw new LeadRefusal("UNKNOWN_QUESTION", "There is no such question.");
@@ -105,7 +105,7 @@ export async function withdrawLeadQuestion(
     row.ask = { ...row.ask!, withdrawnBy: later.id };
     row.resolvedAt = at;
     const t = row.taskId ? d.tasks.find((x) => x.id === row.taskId) : undefined;
-    if (t) hist(t, at, "lead_question_withdrawn", "The lead withdrew its question.");
+    if (t) hist(t, at, "lead_question_withdrawn", "The orchestrator withdrew its question.");
     return {};
   });
 }
@@ -115,7 +115,7 @@ export async function answerLeadQuestion(
   actor: Actor,
   a: { needsYouId: string; answers: { questionId: string; optionId?: string; text?: string }[] },
 ): Promise<Result> {
-  requireUser(actor, "answer the lead's question");
+  requireUser(actor, "answer the orchestrator's question");
   const out = await ctx.mutate((d) => {
     requireLeadOpen(d);
     const row = d.needsYou.find((n) => n.id === a.needsYouId && isLeadCard(n));
@@ -150,7 +150,7 @@ export async function answerLeadQuestion(
     row.ask = { ...ask, answerMessageIds: messageIds };
     row.resolvedAt = at;
     const t = taskId ? d.tasks.find((x) => x.id === taskId) : undefined;
-    if (t) hist(t, at, "lead_question_answered", "The user answered the lead's question.");
+    if (t) hist(t, at, "lead_question_answered", "The user answered the orchestrator's question.");
     return { sent, title: t?.title, cardId: row.id };
   });
   for (const s of out.sent) {

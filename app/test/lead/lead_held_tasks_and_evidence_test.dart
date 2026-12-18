@@ -197,7 +197,7 @@ void main() {
       expect(plan.items.single.link!.label, 'ENG-7');
     });
 
-    test('the lead run reads quiet pushes and tolerates their absence', () {
+    test('the orchestrator run reads quiet pushes and tolerates their absence', () {
       Map<String, dynamic> lead(Object? quiet) => {
         'sessionId': 's',
         'tool': 'claude',
@@ -215,7 +215,7 @@ void main() {
       expect(muted.notifies(LeadQuietPushKind.workerExited), isTrue);
     });
 
-    test('a lead-scope decision is its own list', () {
+    test('an orchestrator-scope decision is its own list', () {
       final s = LeadStateModel.fromJson({
         ...leadStateFrame([_task('t1')]),
         'decisions': [
@@ -277,8 +277,8 @@ void main() {
       expect(leadOpenCardHolds(t1.cards[0]), 'Holds up the goal “Goal g1”');
       expect(leadOpenCardHolds(t1.cards[1]), 'Holds up this task');
       expect(leadOpenCardHolds(groups[2].cards.single), 'Holds up this task');
-      expect(leadOpenCardHolds(groups[0].cards.single), 'Holds up the lead');
-      expect(leadOpenGroupTitle(groups[0]), 'The lead');
+      expect(leadOpenCardHolds(groups[0].cards.single), 'Holds up the orchestrator');
+      expect(leadOpenGroupTitle(groups[0]), 'The orchestrator');
       expect(leadOpenGroupTitle(t1), 'Task t1');
     });
 

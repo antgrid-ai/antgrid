@@ -42,9 +42,9 @@ test("the store-loaded hook runs before an orphan is adopted", async () => {
   const { taskId } = await working(rig);
   const path = join(rig.abDir, "wt", "corph");
   mkdirSync(path, { recursive: true });
-  git(rig.repo, "worktree", "add", "-q", "-b", "lead/fix/orph", path, "HEAD");
+  git(rig.repo, "worktree", "add", "-q", "-b", "orchestrator/fix/orph", path, "HEAD");
   rig.rows.set("orph", { id: "orph", name: "Orph", tool: "claude-code", leadTaskId: taskId, checkoutId: "corph" } as never);
-  rig.records.set("corph", { path, branch: "lead/fix/orph", leadOwnerTaskId: taskId });
+  rig.records.set("corph", { path, branch: "orchestrator/fix/orph", leadOwnerTaskId: taskId });
   stopEverything(rig);
   const again = restarted(rig);
   await again.svc.start();
@@ -57,9 +57,9 @@ test("an adopted worker is recorded stopped with a usable profile", async () => 
   const { taskId } = await working(rig);
   const path = join(rig.abDir, "wt", "corph");
   mkdirSync(path, { recursive: true });
-  git(rig.repo, "worktree", "add", "-q", "-b", "lead/fix/orph", path, "HEAD");
+  git(rig.repo, "worktree", "add", "-q", "-b", "orchestrator/fix/orph", path, "HEAD");
   rig.rows.set("orph", { id: "orph", name: "Orph", tool: "codex", leadTaskId: taskId, checkoutId: "corph" } as never);
-  rig.records.set("corph", { path, branch: "lead/fix/orph", leadOwnerTaskId: taskId });
+  rig.records.set("corph", { path, branch: "orchestrator/fix/orph", leadOwnerTaskId: taskId });
   stopEverything(rig);
   const again = restarted(rig);
   await again.svc.start();
@@ -169,9 +169,9 @@ test("a tool call made during recovery waits for it", async () => {
   await claim(rig, taskId);
   const path = join(rig.abDir, "wt", "corph");
   mkdirSync(path, { recursive: true });
-  git(rig.repo, "worktree", "add", "-q", "-b", "lead/fix/orph", path, "HEAD");
+  git(rig.repo, "worktree", "add", "-q", "-b", "orchestrator/fix/orph", path, "HEAD");
   rig.rows.set("orph", { id: "orph", name: "Orph", tool: "claude-code", leadTaskId: taskId, checkoutId: "corph" } as never);
-  rig.records.set("corph", { path, branch: "lead/fix/orph" });
+  rig.records.set("corph", { path, branch: "orchestrator/fix/orph" });
   stopEverything(rig);
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });

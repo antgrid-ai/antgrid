@@ -394,8 +394,8 @@ void main() {
     });
   });
 
-  group('hidden lead sessions', () {
-    test('project views exclude hidden lead sessions but keep the project', () {
+  group('hidden orchestrator sessions', () {
+    test('project views exclude hidden orchestrator sessions but keep the project', () {
       final m = member(kLocalMachineKey, 'p1', 'antgrid');
       RecentSessionRow leadRow() => RecentSessionRow(
         session: const SessionEntry(

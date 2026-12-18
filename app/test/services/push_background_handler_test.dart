@@ -497,7 +497,7 @@ void main() {
       );
     });
 
-    test('lead needs_you always alerts', () {
+    test('orchestrator needs_you always alerts', () {
       final last = now.subtract(const Duration(seconds: 1));
       for (final event in kLeadAlwaysRingEvents) {
         expect(
@@ -512,14 +512,14 @@ void main() {
       }
     });
 
-    test('lead done follows the ordinary rules', () {
+    test('orchestrator done follows the ordinary rules', () {
       final done = push(sentAt: now, kind: 'lead', leadEvent: 'done');
       final last = now.subtract(const Duration(seconds: 1));
       expect(pushShouldAlert(done, now, last), isFalse);
       expect(pushShouldAlert(done, now, null), isTrue);
     });
 
-    test('a late lead push does not ring', () {
+    test('a late orchestrator push does not ring', () {
       final sent = now.subtract(kPushLateAfter + const Duration(seconds: 1));
       expect(
         pushShouldAlert(
@@ -600,7 +600,7 @@ void main() {
       sentAt: null,
     );
 
-    test('lead push slot is per task', () {
+    test('orchestrator push slot is per task', () {
       final a = notificationSlotOf(
         push(kind: 'lead', terminalId: 'lead-1', taskId: 't1'),
       )!;

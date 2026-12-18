@@ -229,7 +229,7 @@ export class ScriptedLeadDriver extends ScriptedBase {
         stopReason: "error",
         error: {
           category: rule.fail.category,
-          message: rule.fail.message ?? "The scripted lead failed.",
+          message: rule.fail.message ?? "The scripted orchestrator failed.",
           retryable: false,
           ...(rule.fail.retryAfterMs !== undefined ? { retryAfterMs: rule.fail.retryAfterMs } : {}),
         },

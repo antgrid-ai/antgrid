@@ -37,14 +37,14 @@ void main() {
       'TASK_FINISHED': "That's already finished.",
       'GOAL_FINISHED': "That's already finished.",
       'TASK_NOT_ACTIVE': "That task isn't running.",
-      'LEAD_NOT_OPEN': "The lead isn't running.",
-      'LEAD_STORE_UNREADABLE': "The lead's data couldn't be read.",
+      'LEAD_NOT_OPEN': "The orchestrator isn't running.",
+      'LEAD_STORE_UNREADABLE': "The orchestrator's data couldn't be read.",
       'ANSWER_IS_OPTION_NUMBER': 'Pick that option instead of typing its number.',
       'BASE_NOT_FOUND': 'That branch no longer exists. Pick another one.',
       'BASE_REQUIRED': 'Pick the branch this task merges into.',
     };
     table.forEach((code, text) => expect(leadErrorText(code), text));
-    expect(leadErrorText('SOMETHING_ELSE'), "The lead couldn't do that.");
+    expect(leadErrorText('SOMETHING_ELSE'), "The orchestrator couldn't do that.");
   });
 
   test('leadCancelConfirmBody without a base says the commits are not merged', () {
@@ -113,8 +113,8 @@ void main() {
     expect(leadDecisionsCount(2), '2 decisions');
     expect(leadPlanConfirmed('10:30', 1), 'You confirmed it at 10:30 · 1 question answered');
     expect(leadPlanConfirmed('10:30', 2), 'You confirmed it at 10:30 · 2 questions answered');
-    expect(leadUnavailableTitle(null), 'Lead unavailable');
-    expect(leadUnavailableTitle('14:00'), 'Lead unavailable · resets 14:00');
+    expect(leadUnavailableTitle(null), 'Orchestrator unavailable');
+    expect(leadUnavailableTitle('14:00'), 'Orchestrator unavailable · resets 14:00');
     expect(leadRecommendedLabel('Yes'), 'Yes (recommended)');
     expect(kLeadLandsOnPrefix, 'Lands on ');
     expect(kLeadLandsOnLabel, 'Lands on');
@@ -128,7 +128,7 @@ void main() {
     expect(leadTodosSub(file: 'plan.md', time: 'today', phone: true), 'From plan.md');
     expect(leadTodosSub(), isNull);
     expect(leadUpNextHeading(2), 'Up next · 2');
-    expect(leadSuggestsHeading(1), 'Lead suggests · 1');
+    expect(leadSuggestsHeading(1), 'Orchestrator suggests · 1');
   });
 
   test('the decisions entry counts live decisions and shows its state', () {
@@ -145,7 +145,7 @@ void main() {
     expect(leadDroppedRow('T', '10:00'), 'T · dropped by you, 10:00');
     expect(
       leadDroppedRow('T', '10:00', leadReason: 'dup'),
-      "T · dropped by you, 10:00 · Lead's suggestion: dup",
+      "T · dropped by you, 10:00 · Orchestrator's suggestion: dup",
     );
     expect(
       leadDroppedRow('T', '10:00', byYou: false, reason: 'Its message moved'),
@@ -170,19 +170,19 @@ void main() {
     );
   });
 
-  test('Leads screen and switch copy', () {
-    expect(leadErrorText('LEAD_SAME_TOOL'), 'The lead already runs on that tool.');
-    expect(leadErrorText('LEAD_NOT_CAPABLE'), "That tool can't be the lead on this computer.");
+  test('Orchestrators screen and switch copy', () {
+    expect(leadErrorText('LEAD_SAME_TOOL'), 'The orchestrator already runs on that tool.');
+    expect(leadErrorText('LEAD_NOT_CAPABLE'), "That tool can't be the orchestrator on this computer.");
     expect(leadsStartWith('Claude'), 'Start with Claude');
     expect(leadsLeadCell('Working', 'Codex'), 'Working · Codex');
-    expect(leadsLeadCell('No lead', null), 'No lead');
+    expect(leadsLeadCell('No orchestrator', null), 'No orchestrator');
     expect(leadsTasksCell(3, 0), '3');
     expect(leadsTasksCell(3, 1), '3 · 1 waiting on you');
     expect(
       leadSwitchBody('Codex'),
       'Codex continues in a new chat; this one moves to past chats.',
     );
-    expect(leadSwitchTitle('Codex'), 'Switch this lead to Codex?');
+    expect(leadSwitchTitle('Codex'), 'Switch this orchestrator to Codex?');
     expect(leadSwitchConfirm('Codex'), 'Switch to Codex');
   });
 
@@ -241,6 +241,6 @@ void main() {
   test('merge goals name their target; agent branches name their task', () {
     expect(leadMergeLabel(null), kLeadMerge);
     expect(leadMergeLabel('main'), 'Merge into main');
-    expect(leadAgentBranchLabel('lead/a', 'Fix it'), 'lead/a · Fix it');
+    expect(leadAgentBranchLabel('orchestrator/a', 'Fix it'), 'orchestrator/a · Fix it');
   });
 }

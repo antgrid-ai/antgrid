@@ -42,7 +42,7 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets('the raw transcript toggle shows only with Lead support', (
+  testWidgets('the raw transcript toggle shows only with Orchestrator support', (
     tester,
   ) async {
     final (:service, prefs: _) = await _buildService();

@@ -319,7 +319,7 @@ export class CodexDriver extends ChatSession {
         this.leadFailed = true;
         try { lead.onReadOnlyViolation(leadViolation(kind, extra)); } catch (err) { log.warn({ err }, "lead violation callback threw"); }
       }
-      throw new Error("The lead could not start read-only.");
+      throw new Error("The orchestrator could not start read-only.");
     };
 
     let res: any;
@@ -407,7 +407,7 @@ export class CodexDriver extends ChatSession {
     try { this.lead?.onReadOnlyViolation(detail); } catch (err) { log.warn({ err }, "lead violation callback threw"); }
     const error = agentError({
       category: "unknown",
-      message: "The lead stopped because its read-only setup could not be confirmed.",
+      message: "The orchestrator stopped because its read-only setup could not be confirmed.",
       retryable: false,
     });
     this.emitError(error);

@@ -84,7 +84,7 @@ void main() {
     expect(list[1].lastActiveAt, isNull);
   });
 
-  group('Lead summary parsing', () {
+  group('Orchestrator summary parsing', () {
     const wire = {
       'open': true,
       'status': 'running',
@@ -94,7 +94,7 @@ void main() {
       'needsYouItems': <Object>[],
     };
 
-    test('an advert project carries lead and tolerates its absence', () {
+    test('an advert project carries orchestrator and tolerates its absence', () {
       final p = AdvertisedProject.fromJson({
         'projectId': 'p',
         'running': true,
@@ -107,7 +107,7 @@ void main() {
       );
     });
 
-    test('projectList parses the lead summary and tolerates its absence',
+    test('projectList parses the orchestrator summary and tolerates its absence',
         () async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       addTearDown(() => server.close(force: true));

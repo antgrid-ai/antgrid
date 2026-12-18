@@ -51,7 +51,7 @@ function isAntgridPath(real: string): boolean {
   return antgridDirs().some((d) => under(d, real));
 }
 
-const notAllowed = (what = "That path is not available to the lead.") => new LeadRefusal("PATH_NOT_ALLOWED", what);
+const notAllowed = (what = "That path is not available to the orchestrator.") => new LeadRefusal("PATH_NOT_ALLOWED", what);
 
 export interface LeadRoot {
   real: string;

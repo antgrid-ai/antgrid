@@ -28,15 +28,15 @@ String leadStateWord(LeadTaskState s) => switch (s) {
 };
 
 const String kLeadCouldNotReach = "Couldn't reach your computer.";
-const String kLeadChatBeingRemoved = 'That lead chat is being removed.';
+const String kLeadChatBeingRemoved = 'That orchestrator chat is being removed.';
 const String kLeadStepInOnComputer = 'Step in on your computer.';
-const String kLeadStoreWriteFailing = "Couldn't save the lead's tasks. Retrying.";
+const String kLeadStoreWriteFailing = "Couldn't save the orchestrator's tasks. Retrying.";
 const String kLeadTaskBusy =
     'Antgrid is still working on this task. Try again in a moment.';
-const String kLeadDisabled = 'The lead is turned off on this computer.';
+const String kLeadDisabled = 'The orchestrator is turned off on this computer.';
 const String kLeadTaskFull =
     'This task has too much to go on. Start a new task for the rest.';
-const String kLeadRequestRefused = "The lead couldn't do that.";
+const String kLeadRequestRefused = "The orchestrator couldn't do that.";
 
 /// Maps a `lead:result` error code to what the user reads; the bridge's
 /// message is never shown. ALREADY_ANSWERED never reaches here because the
@@ -75,9 +75,9 @@ String leadErrorText(String? code) => switch (code) {
   'EVIDENCE_NOT_FOUND' => kLeadEvidenceNotFound,
   'EVIDENCE_TOO_LARGE' => kLeadEvidenceTooLarge,
   'NO_BRANCH_TASK' => kLeadNoBranchTask,
-  'LEAD_SAME_TOOL' => 'The lead already runs on that tool.',
+  'LEAD_SAME_TOOL' => 'The orchestrator already runs on that tool.',
   'LEAD_NOT_CAPABLE' ||
-  'LEAD_VENDOR_UNKNOWN' => "That tool can't be the lead on this computer.",
+  'LEAD_VENDOR_UNKNOWN' => "That tool can't be the orchestrator on this computer.",
   _ => kLeadRequestRefused,
 };
 
@@ -85,8 +85,8 @@ const String kLeadGone = "That's no longer there.";
 const String kLeadTaskAlreadyStarted = 'That task has already started.';
 const String kLeadAlreadyFinished = "That's already finished.";
 const String kLeadTaskNotRunning = "That task isn't running.";
-const String kLeadNotRunning = "The lead isn't running.";
-const String kLeadStoreUnreadable = "The lead's data couldn't be read.";
+const String kLeadNotRunning = "The orchestrator isn't running.";
+const String kLeadStoreUnreadable = "The orchestrator's data couldn't be read.";
 const String kLeadReset = 'Reset';
 
 // ---- Shared words ----------------------------------------------------------
@@ -134,11 +134,11 @@ String leadCompactGoals(int m, String firstTitle) =>
 
 // ---- Lead chat -------------------------------------------------------------
 
-const String kLeadClosedChat = 'This lead is closed.';
-const String kLeadComposerPlaceholder = 'Message the lead';
+const String kLeadClosedChat = 'This orchestrator is closed.';
+const String kLeadComposerPlaceholder = 'Message the orchestrator';
 
 /// Only while a task can take a message, so `#` is offered when it works.
-const String kLeadComposerPlaceholderTasks = 'Message the lead · # picks a task';
+const String kLeadComposerPlaceholderTasks = 'Message the orchestrator · # picks a task';
 const String kLeadRemoveTaskAria = 'Remove task';
 const String kLeadWrongTask = 'Wrong task?';
 const String kLeadMakeSeparateTask = 'Make it a separate task';
@@ -215,7 +215,7 @@ String leadWaitsOn(String goalRef) => 'Waits on $goalRef';
 
 const String kLeadApproveOnce = 'Approve once';
 const String kLeadApprovalDefaultQuestion = 'An agent is asking to go ahead.';
-const String kLeadApprovalLeadQuestion = 'The lead is asking to go ahead.';
+const String kLeadApprovalLeadQuestion = 'The orchestrator is asking to go ahead.';
 const String kLeadApprovalWhereLead = 'Runs in the project folder';
 const String kLeadBlocksMerge = 'Blocks the merge.';
 
@@ -274,26 +274,26 @@ const String kLeadAskForProof = 'Ask for proof';
 
 String leadNoProofBody(String goalRef, String? expects) =>
     expects == null || expects.isEmpty
-    ? "The lead says $goalRef is done, but the agent's report doesn't back it up."
-    : "The lead says $goalRef is done, but the agent's report doesn't say $expects.";
+    ? "The orchestrator says $goalRef is done, but the agent's report doesn't back it up."
+    : "The orchestrator says $goalRef is done, but the agent's report doesn't say $expects.";
 String leadNoProofStaysOpen(String goalRef) =>
     '${leadGoalRefCap(goalRef)} stays open.';
 
-const String kLeadNeedsYouLead = 'Needs you · the lead';
-const String kLeadStoppedTitle = 'The lead stopped';
+const String kLeadNeedsYouLead = 'Needs you · the orchestrator';
+const String kLeadStoppedTitle = 'The orchestrator stopped';
 const String kLeadStoppedNote =
     "Your tasks finish their current step, then wait until it's back.";
 const String kLeadSeeWhatsRunning = "See what's running";
-const String kLeadRestartLead = 'Restart lead';
-const String kLeadCloseLead = 'Close lead';
+const String kLeadRestartLead = 'Restart orchestrator';
+const String kLeadCloseLead = 'Close orchestrator';
 
 /// Body for a stopped lead whose `detail.reason` says why it cannot restart;
 /// null for a reason this app does not know, so the plain body shows.
 String? leadStoppedReasonBody(String? reason, String tool) => switch (reason) {
   'LEAD_VENDOR_UNKNOWN' =>
-    "This computer doesn't have the lead's agent ($tool) anymore. Your tasks are kept.",
+    "This computer doesn't have the orchestrator's agent ($tool) anymore. Your tasks are kept.",
   'LEAD_NOT_CAPABLE' =>
-    "$tool can't be the lead on this computer anymore. Your tasks are kept.",
+    "$tool can't be the orchestrator on this computer anymore. Your tasks are kept.",
   _ => null,
 };
 
@@ -339,9 +339,9 @@ const String kLeadSafeguardsCaption = 'only the ones that changed something';
 const String kLeadSafeguardSaved = 'A copy was saved first.';
 const String kLeadUndoUntilNextCommit = 'Undo · until its next commit';
 const String kLeadHowItsDoneIntro =
-    'The lead picked these agents. You never need to manage them.';
+    'The orchestrator picked these agents. You never need to manage them.';
 const String kLeadHowItsDoneHidden =
-    "These sessions stay out of your session list. Turn on “Show lead's sessions” in the SESSIONS ▾ menu to list them.";
+    "These sessions stay out of your session list. Turn on “Show orchestrator's sessions” in the SESSIONS ▾ menu to list them.";
 
 String leadNeedsReportOf(String expects) =>
     "needs the agent's report to say $expects";
@@ -375,9 +375,9 @@ String leadClosePreviewLine(int removable) => switch (removable) {
 
 // ---- Developer setting -----------------------------------------------------
 
-const String kLeadRawTranscriptTitle = "Show the lead's raw transcript";
+const String kLeadRawTranscriptTitle = "Show the orchestrator's raw transcript";
 const String kLeadRawTranscriptCaption =
-    'For diagnosing the lead. Shows the messages and tool calls its chat normally hides.';
+    'For diagnosing the orchestrator. Shows the messages and tool calls its chat normally hides.';
 
 // ---- Helpers ---------------------------------------------------------------
 
@@ -399,7 +399,7 @@ String leadCut(String s, int max) =>
 
 // ---- Task panel and ledger -------------------------------------------------
 
-const String kLeadClosePanelAriaPhone = "Close, back to the lead's chat";
+const String kLeadClosePanelAriaPhone = "Close, back to the orchestrator's chat";
 const String kLeadTaskMenuAriaPhone =
     "Task menu: rename, move up, cancel task, show how it's done";
 const String kLeadAddToTaskAria = 'Add to this task';
@@ -422,37 +422,37 @@ String leadSafeguardLine(String time, String? goal, String description) =>
 
 // ---- Leads screen ----------------------------------------------------------
 
-const String kLeadsNav = 'Leads';
-const String kLeadsHeading = 'Leads';
+const String kLeadsNav = 'Orchestrators';
+const String kLeadsHeading = 'Orchestrators';
 const String kLeadsSub =
-    'One lead per project. It turns what you ask into tasks, hands them to agents and checks what they report.';
+    'One orchestrator per project. It turns what you ask into tasks, hands them to agents and checks what they report.';
 const String kLeadsColProject = 'Project';
-const String kLeadsColLead = 'Lead';
+const String kLeadsColLead = 'Orchestrator';
 const String kLeadsColTasks = 'Tasks';
-const String kLeadsNoLead = 'No lead';
+const String kLeadsNoLead = 'No orchestrator';
 const String kLeadsOpen = 'Open';
 String leadsStartWith(String tool) => 'Start with $tool';
-const String kLeadsChooseTool = 'Choose the lead tool';
+const String kLeadsChooseTool = 'Choose the orchestrator tool';
 String leadsLeadCell(String state, String? tool) =>
     tool == null || tool.isEmpty ? state : '$state · $tool';
 String leadsTasksCell(int tasks, int needsYou) =>
     needsYou == 0 ? '$tasks' : '$tasks · $needsYou waiting on you';
 const String kLeadsNoProjects = 'No projects on this machine yet.';
-const String kLeadsMachineOffline = 'Connect this machine to see its leads.';
+const String kLeadsMachineOffline = 'Connect this machine to see its orchestrators.';
 const String kLeadsMachineUnsupported =
-    "This machine's Antgrid can't run a lead. Update it to use leads.";
-const String kLeadsNoMachine = 'Connect a machine to start a lead.';
+    "This machine's Antgrid can't run an orchestrator. Update it to use orchestrators.";
+const String kLeadsNoMachine = 'Connect a machine to start an orchestrator.';
 const String kLeadStateStopped = 'Stopped';
-const String kLeadPickerGroupCan = 'Lead runs on';
-const String kLeadPickerGroupCannot = "Can't be the lead";
+const String kLeadPickerGroupCan = 'Orchestrator runs on';
+const String kLeadPickerGroupCannot = "Can't be the orchestrator";
 const String kLeadUnavailableNotYet =
-    'Not available as the lead yet. The lead can still use it for the work.';
+    'Not available as the orchestrator yet. The orchestrator can still use it for the work.';
 const String kLeadUnavailableNoReadOnly =
-    "Can't be the lead: its read-only setup couldn't be confirmed. The lead can still use it for the work.";
+    "Can't be the orchestrator: its read-only setup couldn't be confirmed. The orchestrator can still use it for the work.";
 
 // ---- A new Lead's chat -----------------------------------------------------
 
-const String kLeadReadyHeading = 'The lead is ready';
+const String kLeadReadyHeading = 'The orchestrator is ready';
 const String kLeadReadyBody =
     'Tell it what you want done. It drafts tasks with goals for you to confirm, and nothing starts until you do.';
 const String kLeadSuggestionLeft = "What's left to do here?";
@@ -461,9 +461,9 @@ const String kLeadConcurrencyField = 'Agents at once';
 
 // ---- Switching the Lead's tool ---------------------------------------------
 
-const String kLeadSwitchGroup = 'Switch the lead to';
+const String kLeadSwitchGroup = 'Switch the orchestrator to';
 String leadSwitchItem(String tool) => '$tool…';
-String leadSwitchTitle(String tool) => 'Switch this lead to $tool?';
+String leadSwitchTitle(String tool) => 'Switch this orchestrator to $tool?';
 String leadSwitchBody(String tool) =>
     '$tool continues in a new chat; this one moves to past chats.';
 const String kLeadSwitchLosesPermission =
@@ -477,8 +477,8 @@ const String kLeadEarlierConversation = 'Earlier conversation';
 
 String leadNeedsYouTaskRow(String task, String question) => '$task · $question';
 String leadNeedsYouLeadRow(String project, String question) =>
-    '$project lead · $question';
-const String kLeadSectionLabel = 'LEADS';
+    '$project orchestrator · $question';
+const String kLeadSectionLabel = 'ORCHESTRATORS';
 String leadRowTasks(int n) => n == 1 ? '1 task' : '$n tasks';
 String leadRowDone(int n) => n == 1 ? 'Done · 1 task' : 'Done · $n tasks';
 String _leadDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
@@ -495,45 +495,45 @@ String leadRowCount({
   return '$taskText · ${_leadDrafts(drafts)}';
 }
 const String kLeadRowNeedsYouTitle = 'A task needs you';
-const String kLeadMenuOpen = 'Open lead';
-const String kLeadMenuPause = 'Pause the lead';
-const String kLeadMenuResume = 'Resume the lead';
-const String kLeadMenuClose = 'Close lead';
+const String kLeadMenuOpen = 'Open orchestrator';
+const String kLeadMenuPause = 'Pause the orchestrator';
+const String kLeadMenuResume = 'Resume the orchestrator';
+const String kLeadMenuClose = 'Close orchestrator';
 String leadCloseTitle(String project) =>
-    project.isEmpty ? 'Close this lead?' : 'Close the $project lead?';
+    project.isEmpty ? 'Close this orchestrator?' : 'Close the $project orchestrator?';
 const String kLeadCloseBody = 'Stops its agents and keeps their work.';
 const String kLeadCloseKeep = 'Keep it';
-const String kLeadCloseConfirm = 'Close lead';
+const String kLeadCloseConfirm = 'Close orchestrator';
 String leadKept(String task, List<String> branches) =>
     'Kept: $task on ${leadJoinAnd(branches)}';
 const String kLeadKeptNothing = 'Nothing unmerged was left.';
 const String kLeadGroupByDate = 'By date';
 const String kLeadGroupByProject = 'By project';
-const String kLeadShowSessions = "Show lead's sessions";
+const String kLeadShowSessions = "Show orchestrator's sessions";
 String leadForTask(String task) => '· for $task';
 // The task title is known only while the project is warm.
-const String kLeadForTaskUnknown = '· for a lead task';
+const String kLeadForTaskUnknown = '· for an orchestrator task';
 const String kLeadProjectMenuNewSession = 'New session';
-const String kLeadProjectMenuOpenLead = 'Open lead';
+const String kLeadProjectMenuOpenLead = 'Open orchestrator';
 const String kLeadProjectMenuReveal = 'Reveal in folder';
-const String kLeadRowLeadLabel = 'Lead';
+const String kLeadRowLeadLabel = 'Orchestrator';
 
 // ---- Pause menu ------------------------------------------------------------
 
 const String kLeadPauseMenu = 'Pause';
-const String kLeadPauseMenuTitle = 'Pause the lead, or stop all work';
+const String kLeadPauseMenuTitle = 'Pause the orchestrator, or stop all work';
 const String kLeadPauseMenuPhoneLabel =
-    'Pause menu: pause the lead or stop all work';
+    'Pause menu: pause the orchestrator or stop all work';
 const String kLeadStopAll = 'Stop all work';
 
 // ---- Step in ---------------------------------------------------------------
 
 const String kLeadBreadcrumbSeparator = ' › ';
-String leadBreadcrumbProject(String project) => '$project lead';
+String leadBreadcrumbProject(String project) => '$project orchestrator';
 String leadStepInOwnCopy(String tool) => '$tool · its own copy';
 String leadInControl(String goal) =>
-    "You're in control of $goal · The lead waits until you return.";
-const String kLeadReturn = 'Return to lead';
+    "You're in control of $goal · The orchestrator waits until you return.";
+const String kLeadReturn = 'Return to orchestrator';
 const String kLeadStepIn = 'Step in';
 String leadStepInPlaceholder(String tool) => 'Message $tool in this copy';
 String leadStepInFolderPlaceholder(String tool) =>
@@ -559,11 +559,11 @@ String leadRecommendedLabel(String label) => '$label (recommended)';
 const String kLeadSeeAgentsQuestion = "See the agent's question";
 const String kLeadHideAgentsQuestion = "Hide the agent's question";
 const String kLeadStateLeadReadingQuestion =
-    'The agent asked a question · the lead is reading it';
+    'The agent asked a question · the orchestrator is reading it';
 const String kLeadAnswerItYourself = 'Answer it yourself';
 const String kLeadSeeQuestion = 'See question';
 const String kLeadQuestionWentToYou =
-    "The lead did not answer, so this is the agent's question as asked.";
+    "The orchestrator did not answer, so this is the agent's question as asked.";
 String _possessive(String name) =>
     name.endsWith('s') ? "$name'" : "$name's";
 String leadAnsweredLine(String task, String summary, String basis) =>
@@ -583,8 +583,8 @@ String leadWorkerFailedBody(String agent, String? reason) => reason == 'sign_in'
     ? 'Its last two turns failed to sign in. Sign in to $agent on your computer, then press Retry.'
     : 'Its last two turns ended with an error. Open its terminal to see more, then press Retry.';
 String leadWorkerFailedNote(String? reason) => reason == 'sign_in'
-    ? 'The lead sends it nothing until you press Retry.'
-    : 'The lead may try again or hand the task to a fresh agent.';
+    ? 'The orchestrator sends it nothing until you press Retry.'
+    : 'The orchestrator may try again or hand the task to a fresh agent.';
 const String kLeadAnAgent = 'The agent';
 
 // ---- Base branch -----------------------------------------------------------
@@ -604,7 +604,7 @@ String leadAgentBranchLabel(String branch, String taskTitle) =>
 
 // ---- Step in ---------------------------------------------------------------
 
-const String kLeadWaitsForYou = 'The lead now waits for you';
+const String kLeadWaitsForYou = 'The orchestrator now waits for you';
 
 // ---- Decisions -------------------------------------------------------------
 
@@ -643,7 +643,7 @@ const String kLeadDecisionsOnDraft = 'Decisions';
 String leadDecisionsCount(int n) => n == 1 ? '1 decision' : '$n decisions';
 String leadProjectDecisionsTitle(int n) => 'Project decisions · $n';
 const String kLeadProjectDecisionsEmpty =
-    'None yet. Tell the lead what should hold for every task.';
+    'None yet. Tell the orchestrator what should hold for every task.';
 String leadUnusedDecisionsTitle(int n) => 'Not on a task yet · $n';
 const String kLeadDecisionsTitle = 'Decisions';
 const String kLeadCloseDecisionsAria = 'Close decisions';
@@ -669,9 +669,9 @@ const String kLeadNotThis = 'Not this';
 const String kLeadMakeThisATask = 'Make this a task';
 String leadAddThisTo(String s) => 'Add this to $s';
 String leadAssumed(String t) => 'Assumed: $t';
-const String kLeadNotThisDone = 'You said not this · the lead will re-read it';
-const String kLeadAskTitle = 'The lead asks';
-const String kLeadAskRowTitle = 'Question from the lead';
+const String kLeadNotThisDone = 'You said not this · the orchestrator will re-read it';
+const String kLeadAskTitle = 'The orchestrator asks';
+const String kLeadAskRowTitle = 'Question from the orchestrator';
 String leadQuestionOfN(int i, int n) => 'Question $i of $n';
 const String kLeadAskSend = 'Send answers';
 const String kLeadAskNote =
@@ -704,7 +704,7 @@ String leadRunningPhone(String now) => 'Running · $now';
 const String kLeadOpenArrow = 'Open ▸';
 String leadUpNextHeading(int n) => 'Up next · $n';
 const String kLeadSourceAgentFound = 'Agent found';
-const String kLeadSourceLeadSuggested = 'Lead suggested';
+const String kLeadSourceLeadSuggested = 'Orchestrator suggested';
 const String kLeadSourceNeedsOk = 'Needs your OK';
 String leadAfterTask(String t) => 'After $t';
 String leadFoundIn(String t) => 'Found in $t';
@@ -716,8 +716,8 @@ String leadMoreFor(String t) => 'More for $t';
 const String kLeadMoveToTop = 'Move to top';
 const String kLeadMoveDown = 'Move down';
 const String kLeadDrop = 'Drop';
-String leadSuggestsHeading(int n) => 'Lead suggests · $n';
-String leadSuggestsCollapsed(int n) => 'Lead suggests · $n ▸';
+String leadSuggestsHeading(int n) => 'Orchestrator suggests · $n';
+String leadSuggestsCollapsed(int n) => 'Orchestrator suggests · $n ▸';
 const String kLeadAdd = 'Add';
 const String kLeadDismiss = 'Dismiss';
 String leadDroppedToggle(int n, {required bool open}) =>
@@ -735,7 +735,7 @@ String leadDroppedRow(
       : '$base · $reason';
   return leadReason == null || leadReason.isEmpty
       ? withReason
-      : "$withReason · Lead's suggestion: $leadReason";
+      : "$withReason · Orchestrator's suggestion: $leadReason";
 }
 
 String leadLeftOutAtImport(String text, String why) =>
@@ -771,7 +771,7 @@ String leadTodosChangesSub(String task) =>
     'What finishing $task changed, and why.';
 const String kLeadChangeReady = 'Ready';
 const String kLeadChangeMovedUp = 'Moved up';
-const String kLeadChangeLeadSuggests = 'Lead suggests';
+const String kLeadChangeLeadSuggests = 'Orchestrator suggests';
 const String kLeadChangeStarted = 'Started';
 String leadMovedRow(String t, int n) => '$t · now #$n';
 const String kLeadNextUp = 'Next up';
@@ -792,21 +792,21 @@ const String kLeadOpenPr = 'Open pull request';
 
 // ---- Lead unavailable ------------------------------------------------------
 
-String leadWakeLine(String at) => 'Lead checks back at $at';
+String leadWakeLine(String at) => 'Orchestrator checks back at $at';
 String leadUnavailableTitle(String? resetsAt) =>
     resetsAt == null || resetsAt.isEmpty
-    ? 'Lead unavailable'
-    : 'Lead unavailable · resets $resetsAt';
-const String kLeadCantSignInTitle = "The lead can't sign in";
-const String kLeadKeepsFailingTitle = 'The lead keeps failing';
+    ? 'Orchestrator unavailable'
+    : 'Orchestrator unavailable · resets $resetsAt';
+const String kLeadCantSignInTitle = "The orchestrator can't sign in";
+const String kLeadKeepsFailingTitle = 'The orchestrator keeps failing';
 const String kLeadUnavailableBody =
     "Agents' reports wait for it until you wake it.";
 String leadUnavailableBackAt(String at) =>
     "Back on its own at $at, or wake it now. Agents' reports wait for it.";
 String leadSignInBody(String tool) =>
-    'Sign in to $tool on this computer, then wake the lead.';
-const String kLeadWakeLead = 'Wake the lead';
-const String kLeadWaking = 'Waking the lead…';
+    'Sign in to $tool on this computer, then wake the orchestrator.';
+const String kLeadWakeLead = 'Wake the orchestrator';
+const String kLeadWaking = 'Waking the orchestrator…';
 
 // ---- Worker permission mode ------------------------------------------------
 
@@ -904,12 +904,12 @@ String leadWaitingOnLine(String reason) => 'Waiting on: $reason';
 /// the task gives up its place (a queued task can take it), its check-back
 /// stays, and the lead's messages to its agent wait.
 const String kLeadPauseTaskHelp =
-    "Its agent finishes what it is doing; the lead's messages to it wait until you resume. A queued task can take its place.";
+    "Its agent finishes what it is doing; the orchestrator's messages to it wait until you resume. A queued task can take its place.";
 
 // ---- Wake ------------------------------------------------------------------------
 
 const String kLeadCancelWake = 'Cancel';
-const String kLeadCancelWakeAria = "Cancel the lead's check-back";
+const String kLeadCancelWakeAria = "Cancel the orchestrator's check-back";
 
 // ---- Notifications ---------------------------------------------------------------
 
@@ -922,17 +922,17 @@ const String kLeadNotifyAlwaysNote =
 // ---- Pause and stop, as the bridge does them -----------------------------------
 
 const String kLeadPauseLeadHelp =
-    "Agents keep working. Until you resume, no new task starts and the lead's messages to agents wait; questions it was holding come to you.";
+    "Agents keep working. Until you resume, no new task starts and the orchestrator's messages to agents wait; questions it was holding come to you.";
 const String kLeadStopAllHelp =
-    'Stops every agent now and pauses the lead. Their tasks are paused and keep their check-backs.';
+    'Stops every agent now and pauses the orchestrator. Their tasks are paused and keep their check-backs.';
 
 // ---- How the lead reports ----------------------------------------------------------
 
-String leadReportingDecisionsTitle(int n) => 'How the lead reports to you · $n';
+String leadReportingDecisionsTitle(int n) => 'How the orchestrator reports to you · $n';
 const String kLeadReportingDecisionsEmpty =
-    'None yet. Tell the lead what you do and don\'t want to hear about.';
+    'None yet. Tell the orchestrator what you do and don\'t want to hear about.';
 String leadDecisionNotedLead(String t) => 'Noted for how I report: $t';
-const String kLeadDecisionLeadScopeTag = 'How the lead reports';
+const String kLeadDecisionLeadScopeTag = 'How the orchestrator reports';
 
 // ---- Waiting on you ------------------------------------------------------------------
 
@@ -941,7 +941,7 @@ const String kLeadWaitingOnYouAria = 'Cards waiting on you';
 
 /// A group's heading: the task's title, or the lead for its own cards.
 String leadOpenGroupTitle(LeadOpenCardGroup g) =>
-    g.taskId == null ? 'The lead' : (g.title.isEmpty ? 'A task' : g.title);
+    g.taskId == null ? 'The orchestrator' : (g.title.isEmpty ? 'A task' : g.title);
 
 /// What the card says, in its own words when it has them.
 String leadOpenCardPrompt(LeadOpenCard c) {
@@ -950,14 +950,14 @@ String leadOpenCardPrompt(LeadOpenCard c) {
   return switch (c.needsYouKind) {
     LeadNeedsYouKind.approval => 'An agent wants to run a command.',
     LeadNeedsYouKind.workerQuestion => 'An agent has a question.',
-    LeadNeedsYouKind.leadQuestion => 'The lead has a question.',
+    LeadNeedsYouKind.leadQuestion => 'The orchestrator has a question.',
     LeadNeedsYouKind.workerExited => 'An agent stopped unexpectedly.',
     LeadNeedsYouKind.noProof => 'A goal was marked done without proof.',
-    LeadNeedsYouKind.leadStopped => 'The lead stopped.',
+    LeadNeedsYouKind.leadStopped => 'The orchestrator stopped.',
     LeadNeedsYouKind.cancelConfirm => 'A cancel is waiting for your OK.',
     LeadNeedsYouKind.cleanupHeld => "A cleanup couldn't finish.",
     LeadNeedsYouKind.workerFailed => 'An agent keeps failing.',
-    LeadNeedsYouKind.leadUnavailable => 'The lead is unavailable.',
+    LeadNeedsYouKind.leadUnavailable => 'The orchestrator is unavailable.',
     _ => c.kind == LeadOpenCardKind.approval
         ? 'An agent wants to run a command.'
         : 'This needs your decision.',
@@ -972,6 +972,6 @@ String leadOpenCardHolds(LeadOpenCard c) {
     // An open question never stops the Lead; its own permission request or a stop does.
     LeadHolds.lead => c.needsYouKind == LeadNeedsYouKind.leadQuestion
         ? 'Only the work that depends on it waits'
-        : 'Holds up the lead',
+        : 'Holds up the orchestrator',
   };
 }

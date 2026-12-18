@@ -404,12 +404,12 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       // The lead's tool surface. The route passes raw input through: the
       // service's choke point is what decides who is calling and what is valid.
       if (path === "/lead/tool") {
-        if (req.method !== "POST") return leadJson("INVALID_ARGUMENT", "The lead tool route takes POST.", 405);
+        if (req.method !== "POST") return leadJson("INVALID_ARGUMENT", "The orchestrator's tool route takes POST.", 405);
         if (req.headers.get("host") !== `127.0.0.1:${server.port}`
           || !(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
-          return leadJson("NOT_THE_LEAD", "This tool is only for this project's lead.");
+          return leadJson("NOT_THE_LEAD", "This tool is only for this project's orchestrator.");
         }
-        if (!ctx.lead) return leadJson("INTERNAL", "The lead is not available in this process.", 503);
+        if (!ctx.lead) return leadJson("INTERNAL", "The orchestrator is not available in this process.", 503);
         // Hex and dashes only, so a header cannot put anything else into the log.
         const rawCallId = req.headers.get("x-antgrid-lead-call") ?? "";
         const callId = /^[0-9a-f-]{1,64}$/.test(rawCallId) ? rawCallId : undefined;
@@ -431,7 +431,7 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         } catch (err) {
           if (err instanceof LeadRefusal) return leadJson(err.code, err.message, undefined, err.detail);
           log.warn({ component: "lead", errorName: err instanceof Error ? err.name : typeof err }, "lead tool failed");
-          return leadJson("INTERNAL", "The lead tool failed.");
+          return leadJson("INTERNAL", "The orchestrator's tool failed.");
         }
       }
 
@@ -902,7 +902,7 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           return sessionBusPost(PublishArtifactBodySchema, body, (b) => bus.publishArtifact(terminalId, b));
         }
         if (leadMade && (rest === "notify" || rest === "request")) {
-          return sessionBusJson(refuse("SESSION_NOT_BUS_ELIGIBLE", "A session started by the lead sends nothing on the bus."));
+          return sessionBusJson(refuse("SESSION_NOT_BUS_ELIGIBLE", "A session started by the orchestrator sends nothing on the bus."));
         }
         if (rest === "notify") {
           return sessionBusSend(bus, SendBodySchema, body, (b) => bus.notify(terminalId, b));

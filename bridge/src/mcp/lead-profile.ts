@@ -101,7 +101,7 @@ export async function postLeadTool(
       ok: false,
       error: {
         code: "LEAD_NOT_OPEN",
-        message: "The lead tools are not connected to this project. Ask the user to restart the lead.",
+        message: "The orchestrator's tools are not connected to this project. Ask the user to restart the orchestrator.",
       },
     };
   }
@@ -122,7 +122,7 @@ export async function postLeadTool(
     error: {
       code: "INTERNAL",
       message: isReadOnlyLeadTool(name)
-        ? "The lead tools cannot reach Antgrid. Try again shortly."
+        ? "The orchestrator's tools cannot reach Antgrid. Try again shortly."
         : "Antgrid did not answer, so this may or may not have happened. Call get_state before trying again.",
       detail: { callId, stage: attempt.stage, cause: attempt.cause, ...(attempt.status !== undefined ? { status: attempt.status } : {}) },
     },

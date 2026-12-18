@@ -91,7 +91,7 @@ export async function bootCore(o: {
         checkoutKind: "managed-worktree", startedAt: 1, wantRunning: true,
         profile: {
           checkoutPath: folder,
-          gitRoots: { common: join(folder, ".git"), worktreeId: r.id, branchFamily: "lead/x" },
+          gitRoots: { common: join(folder, ".git"), worktreeId: r.id, branchFamily: "orchestrator/x" },
         },
       } as never);
     }
