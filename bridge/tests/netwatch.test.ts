@@ -210,9 +210,13 @@ describe("control plane /netwatch", () => {
 
 describe("antgrid watch summary", () => {
   let listener: ControlListener | null = null;
+  // The CLI points the whole process at --dir; every later file in this bun process would inherit it.
+  const savedDir = process.env.ANTGRID_DIR;
 
   beforeEach(() => __resetNetwatchForTest());
   afterEach(async () => {
+    if (savedDir === undefined) delete process.env.ANTGRID_DIR;
+    else process.env.ANTGRID_DIR = savedDir;
     await listener?.stop();
     listener = null;
     __resetNetwatchForTest();

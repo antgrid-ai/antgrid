@@ -228,7 +228,7 @@ export function loadPairedPhones(abDir: string, opts: PairedPhonesOptions = {}):
         // Nothing awaits this callback and the flush renames a file the CLI or a
         // scanner may hold open, so an EPERM here would reach the event loop as
         // an uncaughtException and take the whole bridge down over a `last seen`
-        // timestamp. Same guard as handler/engine.ts's park timer.
+        // timestamp. A throw in a timer callback is fatal for any timer.
         try { flushLastSeen(); } catch (err) { log.warn("paired-phones last-seen flush failed: %s", err); }
       }, lastSeenFlushMs);
       // A pending `last seen` write must never be the reason the process lives.

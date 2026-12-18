@@ -182,7 +182,7 @@ describe("claudeResumeReplay turn segmentation", () => {
 describe("claudeResumeReplay usage backfill", () => {
   const usage = { input_tokens: 2, output_tokens: 300, cache_read_input_tokens: 28000, cache_creation_input_tokens: 3000 };
 
-  it("emits one itemId-anchored agent:usage frame per assistant API message", () => {
+  it("emits one itemId-anchored agent:usage frame for the turn", () => {
     const out = claudeResumeReplay("s1", [
       { type: "user", message: { role: "user", content: "hi" }, uuid: "u1" },
       { type: "assistant", uuid: "a1", message: { id: "api-1", role: "assistant", usage, content: [{ type: "text", text: "hello" }] } },
@@ -192,13 +192,12 @@ describe("claudeResumeReplay usage backfill", () => {
     expect(frames[0].itemId).toBe("msg:a1");
     expect(frames[0].last.outputTokens).toBe(300);
     expect(frames[0].last.cacheReadTokens).toBe(28000);
-    expect(frames[0].last.totalTokens).toBe(2 + 300 + 28000 + 3000);
     expect(frames[0].total).toEqual({});
     const anchorIdx = out.findIndex((m: any) => m.type === "agent:item-added" && m.itemId === "msg:a1");
     expect(out.indexOf(frames[0])).toBe(anchorIdx + 1);
   });
 
-  it("dedups multiple JSONL lines sharing one message.id (one frame, anchored to the text line)", () => {
+  it("counts multiple JSONL lines sharing one message.id once (one frame, anchored to the text line)", () => {
     const out = claudeResumeReplay("s1", [
       { type: "assistant", uuid: "a1", message: { id: "api-1", role: "assistant", usage, content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } },
       { type: "assistant", uuid: "a2", message: { id: "api-1", role: "assistant", usage, content: [{ type: "text", text: "done" }] } },
@@ -209,9 +208,23 @@ describe("claudeResumeReplay usage backfill", () => {
     expect(frames[0].itemId).toBe("msg:a2");
   });
 
-  it("emits no frame for tool-only messages or entries without usage", () => {
+  it("counts a tool-only response toward the turn total shown on the turn's last text", () => {
+    const toolOnly = { input_tokens: 5, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const out = claudeResumeReplay("s1", [
+      { type: "assistant", uuid: "a1", message: { id: "api-1", role: "assistant", usage: toolOnly, content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } },
+      { type: "assistant", uuid: "a2", message: { id: "api-2", role: "assistant", usage, content: [{ type: "text", text: "done" }] } },
+    ]);
+    const frames = out.filter((m: any) => m.type === "agent:usage") as any[];
+    expect(frames.length).toBe(1);
+    expect(frames[0].itemId).toBe("msg:a2");
+    expect(frames[0].last.outputTokens).toBe(340);
+    expect(frames[0].last.inputTokens).toBe(7);
+  });
+
+  it("emits no frame for a turn with no text or no usage", () => {
     const out = claudeResumeReplay("s1", [
       { type: "assistant", uuid: "a1", message: { id: "api-1", role: "assistant", usage, content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] } },
+      { type: "user", message: { role: "user", content: "next" }, uuid: "u2" },
       { type: "assistant", uuid: "a2", message: { role: "assistant", content: [{ type: "text", text: "no usage here" }] } },
     ]);
     expect(out.filter((m: any) => m.type === "agent:usage").length).toBe(0);

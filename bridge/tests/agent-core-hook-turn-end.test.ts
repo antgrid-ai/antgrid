@@ -1,6 +1,6 @@
 // Every unit around this passes against a stubbed callback; only a real core
-// proves the api-server's turn_end reaches the work reduction and not just the
-// Handler engine. Modelled on agent-core-question-latch.test.ts.
+// proves the api-server's turn_end reaches the work reduction and not just a
+// per-event consumer. Modelled on agent-core-question-latch.test.ts.
 import { test, expect, beforeEach, afterEach, afterAll } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -92,15 +92,15 @@ async function post(port: number, body: unknown): Promise<Response> {
   });
 }
 
-test("a turn_end hook event reaches the work reduction, not just the Handler", async () => {
+test("a turn_end hook event reaches the work reduction, not just the event consumer", async () => {
   const { turnEnds, port } = await wire();
   expect((await post(port, { terminalId: "t1", agent: "codex", event: "turn_end" })).status).toBe(200);
   expect(await waitFor(() => turnEnds.includes("t1"))).toBe(true);
 });
 
 test("turn_failed does NOT close the turn", async () => {
-  // A transient StopFailure is claude parking for the Handler to nudge it, so
-  // closing here would take the dot down on a session still being managed.
+  // A transient StopFailure is claude retrying on its own, so
+  // closing here would take the dot down on a turn that may still resume.
   const { turnEnds, port } = await wire();
   expect((await post(port, { terminalId: "t1", agent: "claude", event: "turn_failed" })).status).toBe(200);
   // Ordered behind a turn_end for the same slot, so this cannot pass merely by

@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 
 import '../models/recent_session_row.dart';
 import '../models/session_target.dart';
-import '../models/workspace_view.dart';
 import '../providers/ui_attention_providers.dart' show WorkbenchSurface;
 import '../util/device_id.dart';
 import 'nav_location.dart';
@@ -32,9 +31,14 @@ class NotificationRoute {
   final String? terminalId;
   final String? sourceMessageId;
 
-  /// `agent` or `handler`. Anything else is treated as `agent`: an unknown kind
-  /// from a newer bridge must land the user on the session, not nowhere.
+  /// `agent` or `lead`. Anything else is treated as `agent`: an
+  /// unknown kind from a newer bridge must land the user on the session, not
+  /// nowhere. A `lead` route opens the Lead row its [terminalId] names, with no
+  /// workspace view.
   final String? kind;
+
+  /// The Lead task a `lead` push is about; the Lead chat scrolls to it.
+  final String? taskId;
 
   const NotificationRoute({
     this.registrationId,
@@ -43,6 +47,7 @@ class NotificationRoute {
     this.terminalId,
     this.sourceMessageId,
     this.kind,
+    this.taskId,
   });
 
   /// Value equality is load-bearing, not a convenience: the applier dedups on
@@ -57,7 +62,8 @@ class NotificationRoute {
           other.projectId == projectId &&
           other.terminalId == terminalId &&
           other.sourceMessageId == sourceMessageId &&
-          other.kind == kind;
+          other.kind == kind &&
+          other.taskId == taskId;
 
   @override
   int get hashCode => Object.hash(
@@ -67,6 +73,7 @@ class NotificationRoute {
     terminalId,
     sourceMessageId,
     kind,
+    taskId,
   );
 
   @override
@@ -74,7 +81,7 @@ class NotificationRoute {
       'NotificationRoute(registrationId: $registrationId, '
       'machineUuid: $machineUuid, projectId: $projectId, '
       'terminalId: $terminalId, sourceMessageId: $sourceMessageId, '
-      'kind: $kind)';
+      'kind: $kind, taskId: $taskId)';
 }
 
 /// Serializes [r] for a payload slot that only carries a string — an OS
@@ -90,6 +97,7 @@ String encodeNotificationRoute(NotificationRoute r) => jsonEncode({
   if (r.terminalId != null) 'terminalId': r.terminalId,
   if (r.sourceMessageId != null) 'sourceMessageId': r.sourceMessageId,
   if (r.kind != null) 'kind': r.kind,
+  if (r.taskId != null) 'taskId': r.taskId,
 });
 
 /// Parses a payload back into a route, or null when there is nothing to parse.
@@ -114,6 +122,7 @@ NotificationRoute? decodeNotificationRoute(String? payload) {
     terminalId: namedOrNull(decoded['terminalId']),
     sourceMessageId: namedOrNull(decoded['sourceMessageId']),
     kind: namedOrNull(decoded['kind']),
+    taskId: namedOrNull(decoded['taskId']),
   );
   // A payload naming NOTHING is the same answer as no payload, and must reach
   // the applier as one: `{}` is a valid JSON object, so without this it would
@@ -166,7 +175,6 @@ NavLocation? resolveNotificationRoute(
     // Carried whenever the route names a session; whether that session is still
     // open is the applier's question, not this one's.
     sessionId: namedOrNull(route.terminalId),
-    view: namedOrNull(route.kind) == 'handler' ? WorkspaceView.handler : null,
   );
 }
 

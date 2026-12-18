@@ -78,7 +78,7 @@ void main() {
         PendingPromptPanel(
           permissions: const [],
           questions: const [],
-          onPermission: (req, opt) {},
+          onPermission: (req, opt, {note}) {},
           onQuestion: (req, opt) {},
         ),
       ),
@@ -106,7 +106,7 @@ void main() {
           PendingPromptPanel(
             permissions: [request],
             questions: const [],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -150,7 +150,7 @@ void main() {
           PendingPromptPanel(
             permissions: [request],
             questions: const [],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -175,7 +175,7 @@ void main() {
           PendingPromptPanel(
             permissions: [_permission()],
             questions: const [],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -215,7 +215,7 @@ void main() {
           PendingPromptPanel(
             permissions: [request],
             questions: const [],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -239,7 +239,7 @@ void main() {
           PendingPromptPanel(
             permissions: [request],
             questions: const [],
-            onPermission: (req, optionId) {
+            onPermission: (req, optionId, {note}) {
               gotRequest = req;
               gotOptionId = optionId;
             },
@@ -255,6 +255,43 @@ void main() {
       expect(gotOptionId, 'always');
     });
 
+    testWidgets('Deny asks for an optional reason and sends it with the reject', (
+      tester,
+    ) async {
+      final sent = <(String, String?)>[];
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: [_permission()],
+            questions: const [],
+            onPermission: (req, optionId, {note}) => sent.add((optionId, note)),
+            onQuestion: (req, opt) {},
+          ),
+        ),
+      );
+
+      await tester.tap(_button('Reject'));
+      await tester.pump();
+      expect(sent, isEmpty);
+      expect(_button('Allow once'), findsNothing);
+
+      await tester.tap(_button('Cancel'));
+      await tester.pump();
+      expect(_button('Allow once'), findsOneWidget);
+
+      await tester.tap(_button('Reject'));
+      await tester.pump();
+      await tester.tap(_button('Deny'));
+      await tester.pump();
+      expect(sent, [('no', null)]);
+
+      sent.clear();
+      await tester.enterText(find.byType(EditableText), '  dry run first  ');
+      await tester.tap(_button('Deny'));
+      await tester.pump();
+      expect(sent, [('no', 'dry run first')]);
+    });
+
     testWidgets('two pending prompts show "1 of 2" and only the first', (
       tester,
     ) async {
@@ -265,7 +302,7 @@ void main() {
           PendingPromptPanel(
             permissions: [first, second],
             questions: const [],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -282,7 +319,7 @@ void main() {
           PendingPromptPanel(
             permissions: [_permission()],
             questions: const [],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -297,7 +334,7 @@ void main() {
           PendingPromptPanel(
             permissions: [_permission()],
             questions: [_question()],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -315,7 +352,7 @@ void main() {
         PendingPromptPanel(
           permissions: [_permission()],
           questions: const [],
-          onPermission: (req, opt) {},
+          onPermission: (req, opt, {note}) {},
           onQuestion: (req, opt) {},
         ),
         density: density,
@@ -350,7 +387,7 @@ void main() {
             child: PendingPromptPanel(
               permissions: [_permission()],
               questions: const [],
-              onPermission: (req, opt) {},
+              onPermission: (req, opt, {note}) {},
               onQuestion: (req, opt) {},
             ),
           ),
@@ -371,7 +408,7 @@ void main() {
               _permission(title: 'Run command?', detail: 'rm -rf build'),
             ],
             questions: const [],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -410,7 +447,7 @@ void main() {
                   _permission(title: 'Run command?', detail: command),
                 ],
                 questions: const [],
-                onPermission: (req, optionId) => gotOptionId = optionId,
+                onPermission: (req, optionId, {note}) => gotOptionId = optionId,
                 onQuestion: (req, opt) {},
               ),
             ],
@@ -444,7 +481,7 @@ void main() {
           PendingPromptPanel(
             permissions: const [],
             questions: [question],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (req, opt) {},
           ),
         ),
@@ -481,7 +518,7 @@ void main() {
             permissions: const [],
             questions: [question],
             inputFocusNode: focus,
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (q, answer) => answers.add(answer),
           ),
         ),
@@ -528,7 +565,7 @@ void main() {
           PendingPromptPanel(
             permissions: const [],
             questions: [question],
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (q, answer) {
               gotQuestion = q;
               gotAnswer = answer;
@@ -562,7 +599,7 @@ void main() {
           PendingPromptPanel(
             permissions: const [],
             questions: questions,
-            onPermission: (req, opt) {},
+            onPermission: (req, opt, {note}) {},
             onQuestion: (q, answer) => gotAnswer = answer,
           ),
         );
@@ -604,7 +641,7 @@ void main() {
             PendingPromptPanel(
               permissions: const [],
               questions: [question],
-              onPermission: (req, opt) {},
+              onPermission: (req, opt, {note}) {},
               onQuestion: (q, answer) {
                 gotQuestion = q;
                 gotAnswer = answer;

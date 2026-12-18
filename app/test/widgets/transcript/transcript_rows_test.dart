@@ -893,5 +893,6 @@ String _describe(TranscriptRow r) {
       'Prompt ${r.rowKey} id=${r.id} permission=${r.isPermission}',
     UsageRowData() =>
       'Usage ${r.rowKey} anchor=${r.anchorKey} usage=${id(r.usage)}',
+    ExtensionRowData() => 'Extension ${r.rowKey} payload=${id(r.payload)}',
   };
 }

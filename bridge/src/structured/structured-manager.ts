@@ -4,7 +4,7 @@ import { isChatCapableTool } from "../agent-runtime";
 import type { AgentRuntime } from "antgrid-agents/runtime";
 import { createAgentRunScope, AgentOutputEventSchema, type OwnedAgentRunScope, type AgentOutputEvent } from "antgrid-agents/contracts";
 import type { CapCommand } from "antgrid-agents/structured/chat-session";
-import type { ApprovalPolicy } from "antgrid-agents/contracts";
+import type { ApprovalPolicy, WorkerPermissionMode } from "antgrid-agents/contracts";
 
 import type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
 export type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
@@ -221,6 +221,11 @@ export class StructuredAgentManager {
     return run.abort.signal.aborted ? "cancelled" : "ready";
   }
 
+  /** Synchronous so a driver still starting, which reads the mode from its profile when built, never misses a change. */
+  applyWorkerMode(sessionId: string, mode: WorkerPermissionMode): void {
+    (this.drivers.get(sessionId) ?? this.runs.get(sessionId)?.driver)?.setWorkerMode?.(mode);
+  }
+
   // A prompt failure is surfaced as agent:error but must NOT tear down the
   // just-started driver — the session is live, only the first message was
   // lost, and the app can resend. Called from all three startChat exits so a
@@ -336,7 +341,7 @@ export class StructuredAgentManager {
   /**
    * Dispatch one inbound agent:* control message.
    *
-   * `injected` marks a prompt the Handler wrote on the user's behalf rather than
+   * `injected` marks a prompt the bridge wrote on the user's behalf rather than
    * one the user sent. It is an option, not a wire field: the frame never leaves
    * this process (the supervisor's adapter builds it in memory), so putting it on
    * the protocol would let a remote client claim it.
@@ -403,7 +408,7 @@ export class StructuredAgentManager {
           break;
         }
         case "agent:permission-resolve":
-          this.drivers.get(msg.sessionId)?.resolvePermission(msg.permissionId, msg.optionId);
+          this.drivers.get(msg.sessionId)?.resolvePermission(msg.permissionId, msg.optionId, msg.note);
           break;
         case "agent:question-resolve":
           this.drivers.get(msg.sessionId)?.resolveQuestion(msg.questionId, msg.answer);
@@ -467,7 +472,7 @@ export class StructuredAgentManager {
   /** `sessionId`'s slash commands, or undefined when none are available — the
    *  session isn't running, its driver reports no catalog, or discovery has
    *  produced nothing yet. All three are the same answer to the one caller that
-   *  asks (the Handler): do not claim to know this session's commands. */
+   *  asks (a supervisor): do not claim to know this session's commands. */
   commandCatalog(sessionId: string): CapCommand[] | undefined {
     return this.drivers.get(sessionId)?.commandCatalog?.();
   }

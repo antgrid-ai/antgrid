@@ -132,10 +132,10 @@ describe("onUserPrompt", () => {
     expect(seen).toEqual([["s1", "hello"]]);
   });
 
-  // The Handler writes on the user's behalf through this very path
+  // The bridge writes on the user's behalf through this very path
   // (structured-adapter's injectReply -> handleAgentMessage). Naming a session
   // from a supervisor nudge would title it "continue".
-  it("does not report a prompt the Handler injected", async () => {
+  it("does not report a prompt the bridge injected", async () => {
     const { mgr, seen } = makeTapped(makeFakeDriver());
     await mgr.startChat({ sessionId: "s1", tool: "codex" });
     await mgr.handleAgentMessage(createMessage("agent:prompt", {

@@ -26,6 +26,8 @@ const CODEX_REAP_CEILING_MS = 5_000;
 
 export interface SpawnedCodex {
   endpoint: JsonRpcEndpoint;
+  /** Settles with the exit code when the process ends, however it ends. */
+  exited: Promise<number>;
   /** Resolves only once the codex process has fully exited — see the kill impl. */
   kill: () => Promise<void>;
   /**
@@ -164,6 +166,7 @@ export function spawnCodex(opts: {
   return {
     endpoint,
     failureDiagnosis,
+    exited: proc.exited,
     kill: async () => {
       endpoint.dispose();
       // The ask: the app-server's stdin closing is its own exit signal, and it

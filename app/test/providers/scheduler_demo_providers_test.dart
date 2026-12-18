@@ -17,9 +17,6 @@ class _OneAgentCatalog extends AgentCatalogNotifier {
       tool: 'codex',
       label: 'Codex CLI',
       chatCapable: true,
-      judgeCapable: false,
-      handlerTerminal: false,
-      handlerChat: false,
     ),
   };
 }

@@ -522,7 +522,7 @@ class _WindowTitleBarContentsState
           key: trailingKey,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Session controls (mode toggle, agent mark, handler shield, name)
+            // Session controls (mode toggle, agent mark, name)
             // live ONLY in the agent bar (`AgentBar`/`agent_panel.dart`) and
             // carry no title-bar fallback: a panel mode that unmounts the
             // agent bar (e.g. an expanded context panel) simply leaves them

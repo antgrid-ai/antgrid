@@ -264,4 +264,31 @@ describe("WorktreeManager", () => {
     rmSync(result.path, { recursive: true, force: true });
     expect((await instance.inspect(result.id)).exists).toBe(false);
   });
+
+  test("a detached verification copy outside wt survives reconcile", async () => {
+    const instance = manager();
+    await instance.prepareForSession({ projectId, repoPath: repo, sessionId: "abcdefgh" });
+    const sha = await git(repo, ["rev-parse", "HEAD"]);
+    const verify = join(abDir, "lead-verify", projectId, "task-1");
+    await git(repo, ["worktree", "add", "--detach", verify, sha]);
+    await instance.reconcile(projectId, repo);
+    expect(existsSync(verify)).toBe(true);
+    expect(await git(repo, ["worktree", "list", "--porcelain"])).toContain("lead-verify");
+  });
+
+  test("withProjectLock serializes with prepareForSession", async () => {
+    const instance = manager();
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((done) => { release = done; });
+    const held = instance.withProjectLock(projectId, async () => { order.push("lock"); await gate; order.push("unlock"); });
+    await Promise.resolve();
+    const prepared = instance.prepareForSession({ projectId, repoPath: repo, sessionId: "abcdefgh" })
+      .then(() => { order.push("prepared"); });
+    await new Promise((done) => setTimeout(done, 150));
+    expect(order).toEqual(["lock"]);
+    release();
+    await Promise.all([held, prepared]);
+    expect(order).toEqual(["lock", "unlock", "prepared"]);
+  });
 });

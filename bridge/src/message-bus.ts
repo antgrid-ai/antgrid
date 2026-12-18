@@ -64,11 +64,8 @@ const REPLAY_TYPES: ReadonlySet<string> = new Set([
   // Latest-wins ahead/behind. Without the replay a reconnecting app shows a
   // synced branch until the next op, which is the exact wrong answer.
   "git:sync-state",
-  // Latest per-project handler snapshot (armed sessions + open escalations).
-  // Must be cached: the app rebuilds its escalation list from the status
-  // replay after a restart/reconnect — without this, an escalation raised
-  // while the app was away is invisible until the next live emit.
-  "handler:status",
+  // Latest-wins Lead state, so a reconnecting client sees the current tasks without waiting for a change.
+  "lead:state",
 ]);
 
 /** The checkout-scoped slice of [REPLAY_TYPES] — the frames `replayKey` keys by
@@ -86,8 +83,7 @@ export const CHECKOUT_REPLAY_TYPES: ReadonlySet<string> = new Set(
  * Session-scoped replay: cached per (type, sessionId), not per type — one
  * frame per TYPE would clobber capabilities across concurrent chat sessions.
  *
- * `agent:background-tasks` is here for the same reason as the handler snapshot
- * above: it is a latest-wins full list, so an app that attaches after the last
+ * `agent:background-tasks` is here because it is a latest-wins full list, so an app that attaches after the last
  * change has nothing to rebuild the strip from — a shell backgrounded before
  * the reconnect would be invisible, and therefore unstoppable, until it
  * settled.

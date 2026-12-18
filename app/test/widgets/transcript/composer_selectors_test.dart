@@ -87,7 +87,7 @@ void main() {
       expect(find.text('–%'), findsOneWidget);
     });
 
-    testWidgets('keeps the placeholder on an Effort trigger with no value', (
+    testWidgets('labels an Effort trigger with no value as Default effort', (
       tester,
     ) async {
       await _pump(
@@ -101,7 +101,10 @@ void main() {
           onSetConfig: (_, _) {},
         ),
       );
-      expect(find.widgetWithText(CarbonMenuButton, 'Effort'), findsOneWidget);
+      expect(
+        find.widgetWithText(CarbonMenuButton, 'Default effort'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('renders nothing when capabilities are empty', (tester) async {

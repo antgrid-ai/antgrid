@@ -527,7 +527,7 @@ function setupEnv(projectPath: string, checkout: CheckoutRecord, sessionId: stri
  * refuses the whole run rather than skipping the entry — a setup that silently
  * dropped a step would be worse than one that says why it will not start.
  */
-function planCopy(
+export function planCopy(
   raw: string,
   ctx: ResolveContext,
   stepName: string,

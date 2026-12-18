@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:antgrid/lead/lead_capability.dart';
 import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/agent_catalog.dart';
@@ -14,31 +15,20 @@ Map<String, dynamic> _wire(
   String tool, {
   String? label,
   bool chatCapable = false,
-  bool judgeCapable = false,
-  bool handlerTerminal = false,
-  bool handlerChat = false,
 }) => {
   'tool': tool,
   'label': label ?? tool,
   'chatCapable': chatCapable,
-  'judgeCapable': judgeCapable,
-  'handler': {'terminal': handlerTerminal, 'chat': handlerChat},
 };
 
 AgentDescriptor _d(
   String tool, {
   String? label,
   bool chatCapable = false,
-  bool judgeCapable = false,
-  bool handlerTerminal = false,
-  bool handlerChat = false,
 }) => AgentDescriptor(
   tool: tool,
   label: label ?? tool,
   chatCapable: chatCapable,
-  judgeCapable: judgeCapable,
-  handlerTerminal: handlerTerminal,
-  handlerChat: handlerChat,
 );
 
 SessionEntry _session({String? tool, String? command}) => SessionEntry(
@@ -83,9 +73,6 @@ void main() {
         'codex',
         label: 'Codex',
         chatCapable: true,
-        judgeCapable: true,
-        handlerTerminal: true,
-        handlerChat: true,
       );
       wire['approvalPolicies'] = {
         'terminal': ['default', 'bypass'],
@@ -96,9 +83,6 @@ void main() {
       expect(d, isNotNull);
       expect(d!.label, 'Codex');
       expect(d.chatCapable, isTrue);
-      expect(d.judgeCapable, isTrue);
-      expect(d.handlerTerminal, isTrue);
-      expect(d.handlerChat, isTrue);
       expect(d.terminalApprovalPolicies, ['default', 'bypass']);
       expect(d.chatApprovalPolicies, ['default', 'bypass']);
       expect(d.approvalPolicyRisk, 'bypasses-approvals-and-sandbox');
@@ -113,17 +97,51 @@ void main() {
     test('drops a partial descriptor rather than defaulting its fields', () {
       // A missing field would otherwise become a confident `false`, which is the
       // exact failure the descriptor exists to remove.
-      final partial = _wire('codex')..remove('judgeCapable');
+      final partial = _wire('codex')..remove('chatCapable');
       expect(AgentDescriptor.fromJson(partial), isNull);
-      final noHandler = _wire('codex')..remove('handler');
-      expect(AgentDescriptor.fromJson(noHandler), isNull);
+      final noLabel = _wire('codex')..remove('label');
+      expect(AgentDescriptor.fromJson(noLabel), isNull);
+      expect(AgentDescriptor.fromJson({..._wire('codex'), 'tool': ''}), isNull);
+    });
+
+    test('a descriptor from an older bridge with judgeCapable and handler still parses', () {
+      final old = AgentDescriptor.fromJson({
+        'tool': 'x',
+        'label': 'X',
+        'chatCapable': true,
+        'judgeCapable': true,
+        'handler': {'terminal': true, 'chat': false},
+      });
+      expect(old, isNotNull);
       expect(
+        old,
         AgentDescriptor.fromJson({
-          ..._wire('codex'),
-          'handler': {'chat': true},
+          'tool': 'x',
+          'label': 'X',
+          'chatCapable': true,
         }),
-        isNull,
       );
+    });
+
+    test('descriptors without judgeCapable or handler still parse', () {
+      final d = AgentDescriptor.fromJson({
+        'tool': 'x',
+        'label': 'X',
+        'chatCapable': true,
+        'leadCapable': true,
+      });
+      expect(d, isNotNull);
+      expect(machineSupportsLead([d!]), isTrue);
+    });
+
+    test('toJson carries neither judgeCapable nor handler', () {
+      final json = AgentDescriptor.fromJson({
+        ..._wire('codex'),
+        'judgeCapable': true,
+        'handler': {'terminal': true, 'chat': true},
+      })!.toJson();
+      expect(json.containsKey('judgeCapable'), isFalse);
+      expect(json.containsKey('handler'), isFalse);
     });
 
     test('round-trips through toJson', () {
@@ -164,6 +182,24 @@ void main() {
 
       expect(container.read(agentCatalogProvider).keys, ['codex', 'kilo']);
       expect(container.read(agentCatalogProvider)['codex']!.label, 'Codex 2');
+    });
+
+    test('adverts differing only in orchestrator support leave the catalog alone', () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final notifier = container.read(agentCatalogProvider.notifier);
+      await _settle();
+      notifier.merge([_d('claude')]);
+      final before = container.read(agentCatalogProvider);
+      final withLead = AgentDescriptor(
+        tool: 'claude',
+        label: 'claude',
+        chatCapable: false,
+        leadCapable: true,
+      );
+      notifier.merge([withLead]);
+      expect(identical(container.read(agentCatalogProvider), before), isTrue);
+      expect(container.read(agentCatalogProvider)['claude']!.leadCapable, isNull);
     });
 
     test('an empty advert is a no-op, never a clear', () {
@@ -241,74 +277,6 @@ void main() {
         );
       },
     );
-  });
-
-  group('judgeCapableToolsProvider', () {
-    test('lists only judge-capable keys, in a launch-stable order', () {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      // Advert order is whichever machine spoke first, so the picker must not
-      // inherit it.
-      container.read(agentCatalogProvider.notifier).merge([
-        _d('codex', judgeCapable: true),
-        _d('cursor-agent'),
-        _d('claude-code', judgeCapable: true),
-      ]);
-      expect(container.read(judgeCapableToolsProvider), [
-        'claude-code',
-        'codex',
-      ]);
-    });
-
-    test('is empty until some bridge has described an agent', () {
-      // The app ships no list of its own, so an undescribed catalog leaves the
-      // picker with nothing but its Default entry.
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      expect(container.read(judgeCapableToolsProvider), isEmpty);
-    });
-
-    test('a bridge that answered has answered fully', () {
-      // Including when the answer is "none" — nothing supplements it.
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      container.read(agentCatalogProvider.notifier).merge([_d('cursor-agent')]);
-      expect(container.read(judgeCapableToolsProvider), isEmpty);
-    });
-  });
-
-  group('handlerObservableFromCatalog', () {
-    // opencode's shape: its in-runtime plugin posts /handler-event, so both
-    // modes are watchable. cursor-agent posts none, so neither is.
-    final catalog = {
-      'opencode': _d('opencode', handlerTerminal: true, handlerChat: true),
-      'cursor-agent': _d('cursor-agent'),
-    };
-
-    test('answers per mode, since an agent can be watchable in only one', () {
-      expect(
-        handlerObservableFromCatalog(catalog, 'opencode', chat: false),
-        isTrue,
-      );
-      expect(
-        handlerObservableFromCatalog(catalog, 'cursor-agent', chat: true),
-        isFalse,
-      );
-    });
-
-    test('an undescribed or unnamed agent is unknown, not unwatchable', () {
-      // The whole point of the catalog: a false here would tell the user a
-      // working agent cannot be watched, purely because nobody described it.
-      expect(
-        handlerObservableFromCatalog(catalog, 'kilo', chat: false),
-        isNull,
-      );
-      expect(handlerObservableFromCatalog(catalog, null, chat: false), isNull);
-      expect(
-        handlerObservableFromCatalog(const {}, 'opencode', chat: false),
-        isNull,
-      );
-    });
   });
 
   group('sessionAgentDisplayLabel', () {

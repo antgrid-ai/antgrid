@@ -489,9 +489,8 @@ describe("a restart inside the grace", () => {
       // Asserted with nothing awaited in between, because "eventually" is the
       // bug: a dispatch that waits for the real exit arrives after the
       // replacement has registered, and `namer.forget` /
-      // `handlerEngine.onTerminalExit` are keyed by terminal id — they would
-      // reclaim the live run's title state and arming instead of the dead
-      // run's.
+      // the other exit bookkeeping are keyed by terminal id — they would
+      // reclaim the live run's title state instead of the dead run's.
       expect(exited).toEqual(["t1"]);
       expect(exitedRuns).toEqual(["old"]);
 

@@ -12,9 +12,9 @@ import type { StructuredDriver } from "../structured/structured-driver";
 import type { TerminalLaunchRequest, PreparedTerminalLaunch } from "./terminal-launch";
 
 /**
- * The provider-lifecycle subset of `HandlerEvent` a chat driver can raise: the
- * terminal is already bound by the factory, and a driver never reports a
- * blocking prompt this way. Derived from `HandlerEvent` so the two cannot drift.
+ * The provider-lifecycle subset of the lifecycle events a chat driver can raise:
+ * the terminal is already bound by the factory, and a driver never reports a
+ * blocking prompt this way.
  *
  * Deliberately a driver dep rather than a wire frame: opencode re-reports its
  * limit on every retry attempt, and one `agent:error` per attempt would flood
@@ -165,6 +165,39 @@ export interface McpProfile {
   inject: (ctx: McpInjectCtx) => LaunchAugmentation;
 }
 
+/** Launch facts of the project's Lead. */
+export interface DriverLeadProfile {
+  instructions: string;
+  mcp: {
+    /** The bridge's own `mcp` subcommand; the `lead` profile is chosen by ANTGRID_MCP_PROFILE in the env. */
+    command: BridgeCommand;
+    toolNames: readonly string[];
+    /** Only the Lead-only config-file transport reads it; the bridge always fills it. */
+    claudeConfigPath?: string;
+  };
+  /** The Memory server's command, set only when Memory is on for this launch. The Lead renders it from here
+   *  because the shared MCP config also carries the session-bus server, which the Lead must never load. */
+  memory?: { command: BridgeCommand };
+  onReadOnlyViolation: (detail: string) => void;
+}
+
+/** auto: the vendor's own checker decides most commands. default: the vendor's own default, which asks the user before edits and commands. full: commands run without asking. The bridge judges none of them. */
+export type WorkerPermissionMode = "auto" | "default" | "full";
+
+/** Launch facts of a lead-made worker. Each driver renders only what its vendor needs. */
+export interface DriverWorkerProfile {
+  /** How freely the worker runs commands. Absent means "default", the strictest, so a profile that omits it fails safe. */
+  mode?: WorkerPermissionMode;
+  checkoutPath: string;
+  /** Absent for a worker running in the user's own project folder, which has no worktree git paths of its own to open up. */
+  gitRoots?: { common: string; worktreeId: string; branchFamily: string };
+}
+
+export interface DriverExit {
+  /** Null for a death by signal or when the code is unknown. */
+  exitCode: number | null;
+}
+
 /**
  * Everything a chat driver needs that StructuredAgentManager does not carry:
  * the project it runs in, and the bridge-side sinks it writes back into. The
@@ -185,12 +218,18 @@ export interface DriverCtx {
    *  time. Same gate as the hook path, so a driver that injects guidance itself
    *  honours a pause the way terminal agents do. Call after `chatAugment`. */
   memoryGuidance?: () => Promise<string | undefined>;
+  /** Set only for the project's current Lead row; selects the read-only profile. */
+  lead?: DriverLeadProfile;
+  /** Set for every lead-made worker. Its mode comes from the Lead, never from `approvalPolicy`. */
+  worker?: DriverWorkerProfile;
   /** Persist the agent-native resume id for this slot (overwrite-latest). */
   onAgentSession: (agentSessionId: string) => void;
   /** Report that the provider stopped serving this session (limit or outage) so
-   *  an armed Handler parks instead of going silent. Optional: a driver with no
+   *  the session's observer parks instead of going silent. Optional: a driver with no
    *  structured signal for it changes nothing by leaving it unused. */
   onLifecycle?: (evt: DriverLifecycleEvent) => void;
+  /** The backend's own process ended after start() resolved, without dispose(). The host marks the slot stopped. Never called after dispose(), after a Lead read-only stop, or for a process that dies before start() resolves (start() rejects instead). */
+  onExited?: (exit: DriverExit) => void;
   /** Fire the advisory "a newer <tool> exists" nudge for this start. */
   emitUpdateCheck: () => void;
 }
@@ -307,10 +346,6 @@ export interface ResolvedTitle {
  */
 export const HEADLESS_REACHES = ["sealed", "readonly", "transcript"] as const;
 export type HeadlessReach = (typeof HEADLESS_REACHES)[number];
-
-/** The reaches a judge may run at. A sealed argv cannot read the repo, which is
- *  the one thing a supervisor pass exists to do. */
-export type JudgeTier = Exclude<HeadlessReach, "sealed">;
 
 /**
  * One verified non-interactive invocation of an agent's CLI: a prompt in, the
@@ -465,7 +500,7 @@ export interface HeadlessUsageReading {
  * "side-file" flag is free: stdout was byte-identical to a run without it, so
  * nothing downstream changes. A "stdout" flag REWRITES the channel every caller
  * parses, so declaring one without the unwrapper in the same change silently
- * breaks session naming and the handler's judge — measured on all three of the
+ * breaks session naming — measured on all three of the
  * CLIs that have one.
  */
 export type HeadlessUsageCapture =
@@ -511,9 +546,9 @@ const REACHES_FOR: Record<HeadlessNeed, readonly HeadlessReach[]> = {
 /**
  * The tightest declared entry that still satisfies `need`, or null.
  *
- * Pure and spec-shaped (it takes the map, not a tool name) so `judgeCapable` in
- * ./registry.ts can answer from it without importing ./headless.ts, which
- * imports the registry back.
+ * Pure and spec-shaped (it takes the map, not a tool name) so ./registry.ts can
+ * answer from it without importing ./headless.ts, which imports the registry
+ * back.
  */
 export function pickHeadlessFrom(
   declared: AgentSpec["headless"], need: HeadlessNeed,
@@ -552,8 +587,8 @@ export interface HookProfile {
    * /notify and /handler-event and shells out to nothing).
    *
    * Scoped to the integration, not to `toPosts`, because the two questions
-   * nothing else can answer from outside are integration-level: does an armed
-   * Handler ever hear from this agent's TERMINAL sessions (`/handler-event`),
+   * nothing else can answer from outside are integration-level: does the
+   * bridge ever hear from this agent's TERMINAL sessions (`/handler-event`),
    * and does the agent probe the hook channel at startup (`/hook-alive`, whose
    * absence the terminal treats as a dead integration).
    *
@@ -651,6 +686,15 @@ export interface NamingModelProbe {
 }
 
 export interface AgentSpec {
+  /** Whether this agent can run as a read-only Lead. Absent means it has no read-only mode. */
+  lead?: { capable: true } | { capable: false; reason: "not_yet" | "no_read_only" };
+  /** The Lead may start this agent as a worker. */
+  leadWorker?: true;
+  /** The vendor chat mode a lead worker runs in for each worker mode; read by the bridge's set-config guard. */
+  leadWorkerChatModes?: Readonly<Record<WorkerPermissionMode, string>>;
+  /** The shell this agent runs commands in when it is not the platform's own
+   * (PowerShell on Windows, sh elsewhere); a Lead reruns proof in the same one. */
+  leadWorkerShell?: "bash";
   cli?: AgentCliSpec;
   conversations?: { terminal?: readonly ("fresh" | "resume" | "fork")[]; chat?: readonly ("fresh" | "resume")[] };
   platformIntegration?: {
@@ -846,21 +890,13 @@ export interface AgentSpec {
   /**
    * Verified non-interactive invocations of this agent's CLI, keyed by how far
    * each one may reach (see {@link HeadlessReach}). One capability, several
-   * consumers: naming a session (./headless.ts via ./title-generate.ts) and the
-   * supervisor's judge (../handler/judge.ts) are two callers of the same spawn,
-   * and every future one-shot model call belongs here rather than growing a
-   * third near-identical field.
+   * consumers: naming a session (./headless.ts via ./title-generate.ts) and
+   * every future one-shot model call belong here rather than growing a
+   * near-identical field per caller.
    *
-   * The reach a caller needs is what selects the entry, and the two questions
-   * are NOT the same:
-   *   - naming wants the TIGHTEST entry available; the conversation is inlined
-   *     into the prompt, so it needs no repo access at all.
-   *   - the judge REQUIRES at least "readonly" — reading the repo is the work —
-   *     and its reach decides whether it may be handed a transcript path it
-   *     could act on. `judgeCapable` therefore stays "has a non-sealed entry",
-   *     never "has any entry": collapsing the two is what made "can this agent
-   *     name a session" mean "does this agent have a vetted SUPERVISOR", a much
-   *     higher bar that left every other agent's sessions unnamed.
+   * The reach a caller needs is what selects the entry: naming wants the
+   * TIGHTEST entry available; the conversation is inlined into the prompt, so
+   * it needs no repo access at all.
    *
    * Every entry must also hold NO WRITES: the model is asked for text and given
    * no transcript path, so deny tools where a flag can and rely on
