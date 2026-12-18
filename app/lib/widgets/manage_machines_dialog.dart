@@ -8,7 +8,7 @@ import '../providers/drawer_entries.dart';
 import '../providers/machine_directory.dart';
 import '../providers/project_work_status.dart';
 import '../providers/providers.dart' show machineConnectionProvider;
-import '../providers/recent_sessions.dart';
+import '../providers/lead_sidebar.dart' show listedRecentSessionsProvider;
 import 'carbon_confirm.dart';
 import 'carbon_status_dot.dart';
 import 'machine_scope_menu.dart';
@@ -102,7 +102,7 @@ class _MachineRow extends ConsumerWidget {
         ? 'This machine'
         : machineStatusLine(
             machine,
-            ref.watch(recentSessionsProvider),
+            ref.watch(listedRecentSessionsProvider),
             ref.watch(recentSessionStatusesProvider),
           );
     return ConstrainedBox(

@@ -26,10 +26,6 @@ The tools advertisement still separates installed `tools[]` from the full
 local probe. Keep persisted provider IDs and hook aliases stable across releases;
 hook aliases are part of existing trusted command fingerprints.
 
-Handler support and runtime readiness travel separately: the session fields in
-`src/protocol.ts` are mirrored in `app/lib/models/handler_state.dart`. Preserve
-missing availability for older peers instead of interpreting it as unsupported.
-
 Run package tests as well as bridge tests when changing adapters:
 `bun run --filter antgrid-agents test` and
 `bun run --filter antgrid-agents typecheck`.
@@ -281,6 +277,8 @@ Known gap: artifacts (`session-bus/artifact-store.ts`) are session-scoped with n
 cross-context fetch, and are reclaimed only by the delete of the session that
 published them — nothing bounds them by age or total size while it lives.
 
+- **The Lead is not a bus member.** `list_sessions` and peer adverts never show it or its workers, a delivery to either is `UNKNOWN_PEER`, and lead-made workers have no bus send tool. Bus lines never lift or narrow what a worker may do for a task: task authorization has one feed, the Lead service (`src/lead/task-authorization.ts`).
+
 ## The MCP subcommand
 
 `src/mcp/server.ts` and its `antgrid-bridge mcp` entry are described under
@@ -292,6 +290,7 @@ and `ANTGRID_API_PORT` are what they are. One thing the session bus adds to it:
   can succeed.** The server holds one tool table and evaluates nothing about the
   caller, so a call it cannot answer must still reach the bridge and be refused
   there — the refusal is the bridge's to author, never the server's to guess.
+- **One other table: the Lead profile.** `ANTGRID_MCP_PROFILE=lead` makes the same subcommand serve the `antgrid_lead` server instead of the shared table, only to the project's current Lead. Every call goes to `/lead/tool` with a per-run secret (`ANTGRID_LEAD_SECRET`, minted at each Lead start, held in memory) checked by `resolveLeadCaller` (`src/lead/caller.ts`); the bridge, not the subcommand, writes the `NOT_THE_LEAD` refusal. Never add a Lead tool to the shared table, and never let a worker's MCP config select the Lead profile.
 
 ## Isolated sessions (`src/worktrees/`)
 
@@ -415,3 +414,124 @@ Three couplings reach into `app/` and so are gated by nothing on this side:
   session on a phone and locks the screen comes back to a running agent. The
   prompt is never persisted. `session:setup` (`skip`/`cancel`/`rerun`) is the
   only verb over it.
+
+## The project Lead (`src/lead/`)
+
+Users see it as the Orchestrator: every user- and agent-visible word says orchestrator, and worker branches start `orchestrator/`. Code, wire frames, storage and these docs keep `lead`.
+
+- **Off switch.** `leadEnabled()` (`src/lead/enabled.ts`) is the one gate: `ANTGRID_LEAD=0` in the
+  bridge's environment means no Lead service, `leadCapable: false` on every descriptor, `/lead/tool`
+  answering 503 and every `lead:request` refused `LEAD_DISABLED`. Anything new for the Lead goes
+  behind the same function.
+- **Containment is best effort and belongs to the vendor CLIs.** The Lead's posture and
+  the workers' isolation rest on each CLI's own sandbox, permission and hook settings; Antgrid adds
+  no sandbox of its own. Known vendor limits, not fixed here: on Windows Codex's network and
+  loopback are not contained, a worker can write the temp directory and its own git admin
+  directory and objects, and Codex can spawn sub-agents. Do not write docs or UI copy that promise
+  more than that.
+- **The Lead is read-only by instruction and the vendor's judgment, not by construction.** It has
+  the vendor's shell, web access, the user's MCP servers (minus the session bus, which would make it
+  a bus peer, and Claude in Chrome) and Antgrid Memory (the Lead profile in the agents package).
+  A Claude Lead runs in Auto, or Default when Auto is unavailable, with its read tools and its own
+  Lead tools never asked and no edit, write or agent-spawning tool; a Codex Lead runs in a
+  read-only sandbox with on-request approvals judged by Codex's reviewer. Antgrid builds no sandbox
+  around it. The bridge's `read_file`/`list_files`/`search` tools still refuse `.git` internals and
+  `~/.antgrid*` (`src/lead/read-tools.ts`), but its own shell does not: it can read what the user
+  can, reach the bridge's loopback API and read its token, and web pages and MCP results can try to
+  steer it. The kept guards (user-quoted tasks and goals, cited proofs, the destructive floor on
+  its own sends) are the Lead's tool path and do not depend on the shell. A Lead that does not
+  start in an accepted posture (no edit tools, no bus server, Lead server present, mode Auto or
+  Default; a Codex thread read-only) is not started.
+- **A Lead permission request is a Lead card.** A request the Lead's vendor raises (a
+  command its Auto judgment or Codex's reviewer leaves to a person, or any call outside the
+  allowlist in Default) becomes an approval of kind `lead_prompt`: `taskId` null, `workerId` the
+  Lead's session id. The user answers it through `answer_approval`, unjudged, exactly like a worker
+  prompt; the Lead cannot reword it and is not woken for it.
+  A request without an allow-once and reject pair is rejected at once, and a Codex Lead's MCP form
+  or link elicitation is declined: neither becomes a card.
+- **Loopback routes refuse the Lead.** The scheduler (`resolveSchedulerCaller`,
+  `src/scheduler-caller.ts`) and `/commands/:name/run` refuse the Lead row and lead-made workers.
+  `/memory/*` serves the Lead like any session (`resolveMemoryCaller`, `src/memory.ts`).
+  `/session-bus/*` refuses the Lead row and refuses only bus sends from
+  lead-made workers. Every route binds the caller by terminal plus live run id. A new loopback
+  route that names a caller session must decide the Lead row and workers explicitly.
+- **One authorization feed.** Which lines reach a worker and which approvals exist come from the
+  Lead service's store (`taskAuthorization`).
+  Nothing else (bus lines, schedules, MCP) may widen them. The outbound floor (`gateOutbound`) holds HARD lines
+  for the user even when the Lead sends them. `lead_answer` is the only new authorizing `via`;
+  `answer` and `plan_ok` never authorize.
+- **Antgrid does not look at the commands a worker runs.** A worker runs in the Lead's worker mode,
+  computed fresh by `workerModeFor` (`src/lead/worker-mode.ts`): the project setting (Auto,
+  Default or Full; default Auto), or Default when the store cannot place the task. Auto is the
+  vendor's own judgment, Default the vendor's own default (it asks before edits and commands), Full
+  no prompts. A request the vendor raises in any mode becomes a worker prompt card for the user,
+  shown as the vendor raised it with Allow once or Deny; the bridge neither judges, classifies nor
+  auto-answers it, and it does not wake the Lead (the card shows in the STATE block as waiting for
+  the user). Codex Auto escalations are judged by Codex's own reviewer and Codex Full never asks;
+  those are documented vendor limits, as is a worker publishing on its own where its tool allows
+  it. Workers get no `Bash(...)` rules and no hooks of Antgrid's. What the bridge still holds is
+  the Lead's own text to a worker (`gateOutbound`'s hard line).
+- **Workers do the work; the Lead checks their claims.** The bridge never runs a proof, a final
+  check, a merge or a push. A goal states the confirmation it expects (`expects`); the worker runs
+  whatever is needed and says so in its end-of-turn report; the Lead marks the goal done only with
+  a citation that appears verbatim in a report of that task's workers (the one check the bridge
+  keeps: it anchors the Lead's claim to a worker's words, it does not judge the work), and asks the
+  worker when the report lacks the confirmation. Merge goals and pull request goals are proved the
+  same way, with git in the Lead's own shell as its look at the branches. A task whose worker merges into
+  a base checked out in the user's folder writes outside its copy; a Codex sandbox may block that or
+  ask the user. That is a vendor limit, not something Antgrid works around.
+- **A folder task shares the user's folder.** A task made with `noBranch` runs its one worker in the
+  project folder itself (checkout kind `project`, no gitRoots, no worktree). Nothing but the
+  worker's instruction and the vendor mode keeps it from writing there, so it is a documented limit
+  like the rest of containment; the bridge refuses only a base, a new branch or a merge or pull
+  request goal on it (`NO_BRANCH_TASK`), and closing it never removes the folder.
+- **Evidence is a path the report named, copied by the bridge.** `mark_goal_done` evidence passes
+  only when each cited string occurs verbatim in a report of the task and resolves, without
+  symlinks, inside a worker's folder or the task's evidence inbox (`src/lead/evidence.ts`). The app
+  reads the copy by evidence id through `get_evidence`; a path never crosses the wire and the reply
+  is never cached by the request replay.
+- **A tracker is written only on the user's words.** `propose_todos` with a tracker source needs
+  `askedBy` and `askedQuote` from an authorizing user message (`NOT_ASKED` otherwise); an update to
+  the tracker is a worker goal, or the Lead's own call through the user's connectors when the user
+  asked. A link shown to the user opens through the disclosed hyperlink path.
+- **Quiet pushes never cover what needs the user.** `lead.quietPushes` can name only the done and
+  worker-exit kinds, and `eventForKind` in `push.ts` maps the worker-exit needs-you card to the
+  mutable one: that card stays in the app, only its push is the user's to drop. `push.ts` always
+  sends approvals, questions, every other needs-you kind and Lead stopped or unavailable.
+- **An unanswered question waits.** `ask_user` has no timeout and no assumed answer: the card stays
+  open, a second question on the same message is refused while it is open, and only the work that
+  depends on it waits.
+- **No imposed ending.** How a task ends comes from the user's words as goals the Lead writes (stay
+  on the worker's branch, merge into a named branch, push, open a pull request). When a task is
+  done the Lead is woken: if the user already said how it ends it adds that goal (`add_goal` reopens
+  a done, unclosed task, `reopenedAfterDone`) and tells the worker; otherwise it asks with
+  `ask_user`, which accepts a done task, and acts only on the answer. A task with no ending goal is
+  done when its goals are proven. There are no hand-off cards or merge/PR buttons.
+- **One worker per task.** `startWorker` refuses a second non-gone row for a task; a stopped row
+  must be restarted, or handed to a fresh agent with `stop_worker` then `restart_worker` with
+  `fresh: true` (same copy and branch, empty conversation, any installed `tool`). Parallel
+  work is separate tasks. `MAX_WORKERS_PER_LEAD` stays as the cost guard.
+- **The Lead is given tools and facts, not flows.** A command refuses only for a kept guard (user-quoted
+  words, cited proof, the destructive floor, user-only actions, caps) or a real conflict such as two
+  live writers on one branch. A rule that would only suit one or two flows belongs in
+  `lead-instructions.ts` as guidance, and event and tool text states facts and what a tool refuses,
+  not the next call. No close or freeze runs on a clock; the Lead's own wakes and the return after a
+  usage limit with a known reset are the only timers.
+- **A worker stall is a notice, not a hold.** After several turn ends without progress the Lead is
+  told (`no_progress`, again after every further run of turns without progress) and decides; nothing blocks it from messaging the worker. The only hold
+  left is the user's `lead_stopped`.
+- **Copy cleanup never deletes a named branch.** A task's `newBranch` is the user's own branch
+  name, so removing its copy keeps the branch even when it reads as merged (an empty new branch is
+  an ancestor of its base).
+- **Store mutations are claim, work, commit.** The store lock is never held across git, a session
+  start or a delete; the commit step re-reads the task, because one held across an await is stale.
+- **Restart is not a crash.** `beginShutdown()` runs before sessions close, and `start()` resumes
+  workers and withdraws prompts that died with the process.
+- Worker branches are `lead/<task>/<worker>`, or `antgrid-lead/…` when a branch named `lead`
+  exists (`src/lead/branch-names.ts`), or the user's named new branch (`task.newBranch`), made from
+  its base by the normal new-session worktree flow; an existing name is refused `BRANCH_EXISTS`.
+- `lead dump` prints a project's `lead.json` with every text field replaced by its length; use it
+  for a store problem instead of reading the file.
+- The gate is `bun run --filter antgrid-evals test:evals:lead`; its scripted drivers load only
+  under `ANTGRID_EVAL_TEST=1` with a script path. `test:evals:lead-live` drives real agents and
+  runs only with `ANTGRID_LIVE_LEAD=1`.

@@ -3,10 +3,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/session_entry.dart';
-import '../providers/agent_transport.dart' show selectedRegistrationIdProvider;
 import '../providers/memory.dart';
 import '../providers/open_checkout.dart';
-import '../providers/providers.dart';
 import '../providers/session_setup.dart'
     show SessionSetupPhase, sessionSetupPhase;
 import 'session_badge_rules.dart';
@@ -150,26 +148,6 @@ class CarbonSessionDeletingBadge extends StatelessWidget {
   }
 }
 
-/// How many answers Handler is waiting on in one session, for the focused
-/// project only.
-///
-/// `handlerStateProvider` follows project focus, so a row belonging to another
-/// project would be answered out of this project's sessions: a count attached
-/// to the wrong name, which is worse than no count. The row where a user picks
-/// a session is the only place a session that is not in focus can name itself.
-int watchSessionHandlerPending(
-  WidgetRef ref,
-  String entryId,
-  String sessionId,
-) {
-  if (ref.watch(selectedRegistrationIdProvider) != entryId) return 0;
-  return ref.watch(
-    handlerStateProvider.select(
-      (s) => s.value?.sessions[sessionId]?.pendingEscalations ?? 0,
-    ),
-  );
-}
-
 /// Whether a running local session was launched before Memory was turned on, so
 /// it has none until it restarts.
 ///
@@ -187,44 +165,8 @@ bool watchSessionStartedWithoutMemory(
     ref.watch(entryIsLocalCheckoutProvider(entryId)).value == true &&
     ref.watch(memoryDrawerEnabledProvider).value == true;
 
-String handlerPendingTip(int pending) => pending == 1
-    ? 'Handler is waiting on an answer in this session.'
-    : 'Handler is waiting on $pending answers in this session.';
-
 const String kSessionMemoryRestartTip =
     'Started before Memory was turned on. Restart to use Memory.';
-
-/// The number of answers Handler is waiting on in a session. A bare count in
-/// the interactive blue: the count is the actionable part and the tooltip
-/// carries the sentence.
-class CarbonSessionHandlerBadge extends ConsumerWidget {
-  const CarbonSessionHandlerBadge({
-    super.key,
-    required this.entryId,
-    required this.sessionId,
-  });
-
-  /// The project the row belongs to, not the focused one.
-  final String entryId;
-  final String sessionId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final pending = watchSessionHandlerPending(ref, entryId, sessionId);
-    if (pending == 0) return const SizedBox.shrink();
-    return Padding(
-      padding: _gap,
-      child: CarbonTooltip(
-        message: handlerPendingTip(pending),
-        child: CarbonTag(
-          label: '$pending',
-          color: CarbonTagColor.blue,
-          size: CarbonTagSize.small,
-        ),
-      ),
-    );
-  }
-}
 
 /// Marks a running local session that has no Memory until it restarts.
 class CarbonSessionMemoryRestartBadge extends ConsumerWidget {

@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/file_explorer_screen.dart';
 import '../screens/preview_screen.dart';
 import 'git_panel.dart';
-import 'handler/handler_screen.dart';
+import 'lead/lead_workspace_cover.dart';
 import 'terminal_list_view.dart';
 import 'carbon_pane_surface.dart';
 import 'workspace_tab_bar.dart';
@@ -35,44 +35,45 @@ class WorkspacePanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return CarbonPaneSurface(
-      child: Column(
-        children: [
-          if (showTabBar)
-            WorkspaceTabBar(
-              selected: selectedView,
-              onSelected: onViewSelected,
-              badges: viewBadges,
-              isExpanded: isExpanded,
-              onToggleExpand: onToggleExpand,
-              onClose: onClose,
+      child: LeadWorkspaceCover(
+        child: Column(
+          children: [
+            if (showTabBar)
+              WorkspaceTabBar(
+                selected: selectedView,
+                onSelected: onViewSelected,
+                badges: viewBadges,
+                isExpanded: isExpanded,
+                onToggleExpand: onToggleExpand,
+                onClose: onClose,
+              ),
+            Expanded(
+              child: IndexedStack(
+                // Ordinal-indexed against `WorkspaceView`, which is append-only
+                // (see its own doc) — nothing ties an enum member to its slot
+                // here but this comment, so a new view must be appended AND
+                // given a child in the same position or `selectedView.index`
+                // walks past the last one.
+                index: selectedView.index,
+                children: const [
+                  DisplayVisibility(
+                    workspaceView: WorkspaceView.preview,
+                    child: PreviewScreen(),
+                  ),
+                  DisplayVisibility(
+                    workspaceView: WorkspaceView.files,
+                    child: FileExplorerScreen(),
+                  ),
+                  GitPanel(),
+                  DisplayVisibility(
+                    workspaceView: WorkspaceView.terminals,
+                    child: TerminalListView(),
+                  ),
+                ],
+              ),
             ),
-          Expanded(
-            child: IndexedStack(
-              // Ordinal-indexed against `WorkspaceView`, which is append-only
-              // (see its own doc) — nothing ties an enum member to its slot
-              // here but this comment, so a new view must be appended AND
-              // given a child in the same position or `selectedView.index`
-              // walks past the last one.
-              index: selectedView.index,
-              children: const [
-                DisplayVisibility(
-                  workspaceView: WorkspaceView.preview,
-                  child: PreviewScreen(),
-                ),
-                DisplayVisibility(
-                  workspaceView: WorkspaceView.files,
-                  child: FileExplorerScreen(),
-                ),
-                GitPanel(),
-                DisplayVisibility(
-                  workspaceView: WorkspaceView.terminals,
-                  child: TerminalListView(),
-                ),
-                HandlerScreen(),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

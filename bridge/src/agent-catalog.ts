@@ -2,7 +2,8 @@
 // as known-agents.ts / agent-resume.ts: one concern, one file, no per-agent
 // knowledge of its own.
 
-import { AGENTS, handlerObservable, judgeCapable } from "./agent-runtime";
+import { AGENTS } from "./agent-runtime";
+import { leadEnabled } from "./lead/enabled";
 import type { AgentKey, AgentSpec } from "antgrid-agents/contracts";
 import type { AgentDescriptor } from "./protocol";
 import { agentRuntime } from "./agent-runtime";
@@ -17,21 +18,26 @@ import type { AgentRuntime } from "antgrid-agents/runtime";
  * carries: the app's first-installed-agent pick reads position, so the two
  * arrays must agree.
  */
-export function buildAgentCatalog(runtime: AgentRuntime = agentRuntime): AgentDescriptor[] {
+export function buildAgentCatalog(
+  runtime: AgentRuntime = agentRuntime,
+  opts: { leadOn?: boolean } = {},
+): AgentDescriptor[] {
+  const leadOn = opts.leadOn ?? leadEnabled();
   return Object.entries(runtime.agents).map(([tool, spec]) => ({
     tool,
     label: spec.label,
     ...(spec.installUrl ? { installUrl: spec.installUrl } : {}),
     chatCapable: spec.driver !== undefined,
-    judgeCapable: runtime.judgeCapable(tool),
-    handler: {
-      terminal: runtime.handlerObservable(tool, "terminal"),
-      chat: runtime.handlerObservable(tool, "chat"),
-    },
+    // Always false: no Handler exists any more. Kept so apps that predate its removal, whose parser requires both, still list every agent.
+    judgeCapable: false,
+    handler: { terminal: false, chat: false },
     approvalPolicies: {
       terminal: spec.approvalPolicies.bypass?.terminal ? ["default", "bypass"] : ["default"],
       chat: spec.approvalPolicies.bypass?.chat ? ["default", "bypass"] : ["default"],
     },
     approvalPolicyRisk: spec.approvalPolicies.bypass?.risk,
+    ...(leadOn && runtime.leadCapable(tool)
+      ? { leadCapable: true }
+      : { leadCapable: false, leadUnavailable: runtime.leadUnavailable(tool) ?? "no_read_only" }),
   }));
 }

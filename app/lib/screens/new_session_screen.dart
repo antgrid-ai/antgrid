@@ -17,6 +17,7 @@ import '../widgets/drawer/drawer_metrics.dart';
 import '../widgets/new_session/new_session_content.dart';
 import '../widgets/projects_drawer.dart';
 import 'app_settings_screen.dart';
+import 'leads_screen.dart';
 import 'memory_screen.dart' show MemorySurface;
 import 'scheduler_screen.dart';
 
@@ -393,6 +394,9 @@ class _NewSessionScreenState extends ConsumerState<NewSessionScreen> {
         onOpenDrawer: _toggleDrawer,
       ),
       WorkbenchSurface.memory => MemorySurface(
+        onOpenDrawer: overlayDrawer ? _toggleDrawer : null,
+      ),
+      WorkbenchSurface.leads => LeadsScreen(
         onOpenDrawer: overlayDrawer ? _toggleDrawer : null,
       ),
       WorkbenchSurface.appSettings => AppSettingsScreen(onClose: close),

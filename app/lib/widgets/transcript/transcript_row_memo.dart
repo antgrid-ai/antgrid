@@ -51,6 +51,10 @@ bool sameRowInputs(TranscriptRow a, TranscriptRow b) {
       a.id == b.id && a.isPermission == b.isPermission,
     (UsageRowData a, UsageRowData b) =>
       a.anchorKey == b.anchorKey && identical(a.usage, b.usage),
+    // Payloads are records, so == compares their fields; a model object inside
+    // compares by identity, which suits state that is replaced whole.
+    (ExtensionRowData a, ExtensionRowData b) =>
+      a.kind == b.kind && a.key == b.key && a.payload == b.payload,
     _ => false,
   };
 }

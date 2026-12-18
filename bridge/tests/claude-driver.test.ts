@@ -91,8 +91,12 @@ function makeDriver(opts?: {
   stderrTail?: () => string;
   cwd?: string;
   readTranscript?: (cwd: string, agentSessionId: string) => Promise<any[]> | any[];
+  lead?: { toolNames: readonly string[]; onReadOnlyViolation(detail: string): void };
 }) {
   const sent: AbMessage[] = [];
+  const exits: Array<{ exitCode: number | null }> = [];
+  const order: string[] = [];
+  let onExit: ((code: number | null) => void) | undefined;
   const fake = opts?.fake ?? makeFakeQuery();
   let controller!: PromptStreamController;
   const pushed: any[] = [];
@@ -102,14 +106,16 @@ function makeDriver(opts?: {
   controller = { push: (m) => pushed.push(m), end: (reason) => ended.push(reason), isEnded: () => false };
   const driver = new ClaudeDriver({
     sessionId: "s1",
-    sendMessage: (m) => sent.push(m),
-    spawn: (args) => { onElicitation = args.onElicitation; return { query: fake.q, controller }; },
+    sendMessage: (m) => { sent.push(m); order.push(m.type); },
+    spawn: (args) => { onElicitation = args.onElicitation; onExit = args.onExit; return { query: fake.q, controller }; },
     onSessionId: (id) => sessionIds.push(id),
+    onExited: (e) => { exits.push(e); order.push("exited"); },
+    ...(opts?.lead ? { lead: opts.lead } : {}),
     ...(opts?.stderrTail ? { stderrTail: opts.stderrTail } : {}),
     ...(opts?.cwd ? { cwd: opts.cwd } : {}),
     ...(opts?.readTranscript ? { readTranscript: opts.readTranscript } : {}),
   });
-  return { driver, sent, fake, pushed, sessionIds, ended, elicit: (...args: Parameters<OnElicitation>) => onElicitation(...args) };
+  return { driver, sent, fake, pushed, sessionIds, ended, exits, order, exitChild: (code: number | null) => onExit?.(code), elicit: (...args: Parameters<OnElicitation>) => onElicitation(...args) };
 }
 
 describe("Claude MCP input", () => {
@@ -619,6 +625,82 @@ describe("ClaudeDriver dispose", () => {
     await driver.dispose();
     await flush();
     expect(sent.some((m) => m.type === "agent:error")).toBe(false);
+  });
+});
+
+describe("ClaudeDriver process exit", () => {
+  const init = { type: "system", subtype: "init", session_id: "sess-1", model: "m", slash_commands: [], skills: [] };
+
+  it("reports the child's exit code once, after the turn closes, when the stream dies mid-turn", async () => {
+    const { driver, fake, order, exits, exitChild } = makeDriver();
+    await driver.start();
+    fake.emit(init);
+    await flush();
+    await driver.prompt("hi");
+    order.length = 0;
+    exitChild(1);
+    fake.fail(new Error("Claude Code process exited with code 1"));
+    await flush();
+    expect(order).toEqual(["agent:error", "agent:turn-end", "exited"]);
+    expect(exits).toEqual([{ exitCode: 1 }]);
+  });
+
+  it("reports a clean exit of an idle session", async () => {
+    const { driver, fake, sent, exits, exitChild } = makeDriver();
+    await driver.start();
+    fake.emit(init);
+    await flush();
+    exitChild(0);
+    fake.finish();
+    await flush();
+    const err = sent.find((m) => m.type === "agent:error");
+    expect(err?.type === "agent:error" && err.error.message).toBe("claude session ended unexpectedly (exit 0)");
+    expect(exits).toEqual([{ exitCode: 0 }]);
+  });
+
+  it("parses the code from the SDK's error when the child never reported one", async () => {
+    const { driver, fake, exits } = makeDriver();
+    await driver.start();
+    fake.emit(init);
+    await flush();
+    fake.fail(new Error("Claude Code process exited with code 3"));
+    await flush();
+    expect(exits).toEqual([{ exitCode: 3 }]);
+  });
+
+  it("reports no code when the SDK's error names none", async () => {
+    const { driver, fake, exits } = makeDriver();
+    await driver.start();
+    fake.fail(new Error("boom"));
+    await flush();
+    expect(exits).toEqual([{ exitCode: null }]);
+  });
+
+  it("stays silent when the stream dies after dispose()", async () => {
+    const { driver, fake, exits, exitChild } = makeDriver();
+    await driver.start();
+    fake.emit(init);
+    await flush();
+    await driver.dispose();
+    exitChild(1);
+    fake.fail(new Error("Claude Code process exited with code 1"));
+    await flush();
+    expect(exits).toEqual([]);
+  });
+
+  it("stays silent when the stream dies after a Lead read-only stop", async () => {
+    const violations: string[] = [];
+    const { driver, fake, exits, exitChild } = makeDriver({
+      lead: { toolNames: ["get_state"], onReadOnlyViolation: (d) => violations.push(d) },
+    });
+    await driver.start();
+    fake.emit({ ...init, tools: ["Read", "Bash"], mcp_servers: [] });
+    await flush();
+    expect(violations).toHaveLength(1);
+    exitChild(1);
+    fake.fail(new Error("Claude Code process exited with code 1"));
+    await flush();
+    expect(exits).toEqual([]);
   });
 });
 
@@ -1219,6 +1301,32 @@ describe("ClaudeDriver early context usage", () => {
     expect(frames[1].last.totalTokens).toBe(30000);
   });
 
+  it("refreshes the context meter after a turn without touching the per-turn footer frame", async () => {
+    const fake = makeFakeQuery({
+      getContextUsage: async () => ({ totalTokens: 92000, maxTokens: 200000 }),
+    });
+    const { driver, sent } = makeDriver({ fake });
+    await driver.start();
+    await flush();
+    await flush();
+    await driver.prompt("hi");
+    fake.emit({ type: "result", subtype: "success", is_error: false, session_id: "sess-1",
+      total_cost_usd: 0.5,
+      usage: { input_tokens: 16, output_tokens: 803, cache_read_input_tokens: 461_300 },
+      modelUsage: { "claude-opus-4-8": { contextWindow: 200_000 } } });
+    await flush();
+    await flush();
+    const frames = sent.filter((m: any) => m.type === "agent:usage") as any[];
+    const turn = frames.find((f) => f.turnId);
+    expect(turn.last.totalTokens).toBe(819);
+    expect(turn.last.cacheReadTokens).toBe(461_300);
+    const meter = frames[frames.length - 1];
+    expect(meter.turnId).toBeUndefined();
+    expect(meter.last.totalTokens).toBe(92000);
+    expect(meter.contextWindow).toBe(200000);
+    expect(meter.total.costUsd).toBe(0.5);
+  });
+
   it("fail-soft: a rejecting getContextUsage emits nothing and does not crash", async () => {
     const fake = makeFakeQuery({ getContextUsage: async () => { throw new Error("not supported"); } });
     const { driver, sent } = makeDriver({ fake });
@@ -1539,6 +1647,39 @@ describe("ClaudeDriver rate-limit snapshot", () => {
     fake.emit(failedResult());
     await flush();
     expect(lastTurnEnd(sent)?.error?.category).toBe("unknown");
+  });
+
+  describe("turn failure categories", () => {
+    const authFailed = { type: "assistant", uuid: "a1", session_id: "sess-1", parent_tool_use_id: null,
+      error: "authentication_failed", message: { role: "assistant", content: [] } };
+    const failedSuccess = () => ({ type: "result", subtype: "success", is_error: true, session_id: "sess-1",
+      result: "Please run /login", duration_ms: 10, num_turns: 1 });
+
+    it("labels a turn auth from the assistant error tag, and clears the tag for the next turn", async () => {
+      const { driver, sent, fake } = await started();
+      await driver.prompt("hi");
+      fake.emit(authFailed);
+      await flush();
+      fake.emit(failedSuccess());
+      await flush();
+      expect(lastTurnEnd(sent)?.error?.category).toBe("auth");
+      expect(lastTurnEnd(sent)?.error?.message).toBe("Please run /login");
+
+      await driver.prompt("again");
+      fake.emit(failedSuccess());
+      await flush();
+      expect(lastTurnEnd(sent)?.error?.category).toBe("unknown");
+    });
+
+    it("ignores an error tag from a subagent", async () => {
+      const { driver, sent, fake } = await started();
+      await driver.prompt("hi");
+      fake.emit({ ...authFailed, parent_tool_use_id: "toolu_sub" });
+      await flush();
+      fake.emit(failedSuccess());
+      await flush();
+      expect(lastTurnEnd(sent)?.error?.category).toBe("unknown");
+    });
   });
 
   it("classifies a mid-turn stream death during a limit window as rate_limited", async () => {

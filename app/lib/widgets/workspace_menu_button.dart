@@ -141,8 +141,8 @@ class _WorkspaceMenuButtonState extends ConsumerState<WorkspaceMenuButton> {
 }
 
 /// The workspace rail: one row per [WorkspaceView], counted and marked to match
-/// the tab strip. Live (a Consumer) so a commit landing or an escalation
-/// arriving updates the counts while it is up.
+/// the tab strip. Live (a Consumer) so a commit landing updates the counts
+/// while it is up.
 ///
 /// A Carbon side-nav column on its own `layer01` surface, bordered and shadowed
 /// so it reads over the transcript; the view on screen carries the selected

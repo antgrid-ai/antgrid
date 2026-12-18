@@ -70,6 +70,8 @@ export interface CheckoutRecord {
   sessionId: string | null;
   /** A schedule retains its workspace even when every conversation is deleted. */
   scheduleOwnerId?: string;
+  /** A lead worker's copy: kept across restarts and reused by a replacement worker of the same task. */
+  leadOwnerTaskId?: string;
   createdAt: number;
   /** How `worktree.setup` last ENDED for this checkout, absent until it has.
    *  A managed checkout with no marker and no live runner is `interrupted`, not

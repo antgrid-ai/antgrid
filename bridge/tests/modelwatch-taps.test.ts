@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import { runHeadless } from "../src/agents/headless";
 import { generateTitleFromContext, type TitleGeneration } from "../src/agents/title-generate";
 import type { TitleOutcome } from "../../packages/antgrid-agents/src/agents/title-attempts";
-import { runDecision, runExtraction } from "../src/handler/judge";
 import {
   armContextCapture, armPromptCapture, modelwatch, __resetModelwatchForTest,
   type ModelCallContext, type ModelCallEvent,
@@ -21,14 +20,11 @@ import {
 beforeEach(() => { __resetModelwatchForTest(); });
 afterEach(() => { __resetModelwatchForTest(); });
 
-const GOOD_DECISION = JSON.stringify({ decision: "continue", confidence: 0.9, reason: "ok" });
-const GOOD_EXTRACTION = JSON.stringify({ items: [{ ref: "r1", text: "run the tests" }] });
-
 /**
  * Stands in for Bun.spawn: replays one scripted answer per attempt, and can
  * make an attempt take real time.
  *
- * The delay is not decoration. A judge's two attempts share ONE budget, so the
+ * The delay is not decoration. A call's two attempts share ONE budget, so the
  * retry leg only differs from the first attempt when the first spent something
  * — a spawn that answers instantly hands the retry the whole budget back and
  * the record it produces cannot tell a starved retry from a fresh call.
@@ -71,99 +67,6 @@ function ctx(over: Partial<ModelCallContext> = {}): ModelCallContext {
   };
 }
 
-describe("a judge retry, recorded per attempt", () => {
-  /**
-   * The measurement the whole recorder was built to make.
-   *
-   * `runWithRetry` splits one budget across both attempts, so a first attempt
-   * that is merely slow can leave the second structurally dead — and nothing
-   * on the machine says so today, because a retry is invisible upstream: both
-   * attempts collapse into one verdict or one null. Two `end` records under one
-   * callId, the second bounded by what the first left, is what turns that from
-   * a suspicion into a number.
-   */
-  it("emits two end records under one callId, the second bounded by what the first left", async () => {
-    const BUDGET_MS = 2_000;
-    const BURNED_MS = 900;
-    const { spawn, calls } = scriptedSpawn([
-      { stdout: "not a decision at all", delayMs: BURNED_MS },
-      { stdout: GOOD_DECISION, delayMs: 5 },
-    ]);
-
-    const decision = await runDecision({
-      tool: "claude-code", instructions: ["migrate the auth module"], backlogText: "",
-      context: "C", cwd: ".", timeoutMs: BUDGET_MS, spawn,
-    });
-
-    expect(decision?.decision).toBe("continue");
-    expect(calls).toHaveLength(2);
-    expect(phases()).toEqual([
-      "start:1", "end:1", "outcome:1", "start:2", "end:2", "outcome:2",
-    ]);
-    expect(new Set(events().map((e) => e.callId)).size).toBe(1);
-
-    const [first, second] = ends();
-    expect(first!.budgetMs).toBe(BUDGET_MS);
-    // The first attempt really did burn the budget — without this the retry
-    // could be shrinking for no reason and the assertion below proves nothing.
-    expect(first!.wallMs).toBeGreaterThanOrEqual(BURNED_MS - 20);
-    expect(second!.budgetMs).toBeLessThanOrEqual(BUDGET_MS - BURNED_MS);
-    expect(second!.budgetMs).toBeGreaterThan(0);
-
-    // The join that makes the shrink attributable: what attempt 1 reported
-    // leaving is exactly what attempt 2 was held to.
-    const rejected = outcomes().find((e) => e.attempt === 1)!;
-    expect(rejected.outcome).toBe("unparsed");
-    expect(rejected.remainingMs).toBe(second!.budgetMs);
-    expect(outcomes().find((e) => e.attempt === 2)!.outcome).toBe("retried-parsed");
-  });
-
-  // A retry that carries its own id is indistinguishable in the record from two
-  // unrelated calls that happened to land together, so the id is the feature.
-  it("keeps the retry's attribution identical to the first attempt's", async () => {
-    const { spawn } = scriptedSpawn([{ stdout: "garbage" }, { stdout: "still garbage" }]);
-    await runDecision({
-      tool: "claude-code", instructions: ["g"], backlogText: "", context: "C", cwd: ".", spawn,
-    });
-
-    const attribution = events().map((e) => [
-      e.callId, e.purpose, e.requestedTool, e.actualTool, e.reach,
-    ].join("|"));
-    expect(new Set(attribution).size).toBe(1);
-    // A `need: "repo"` call is never borrowed, so these two are equal by
-    // construction — an inequality here would mean a judge ran on an account
-    // the user did not choose for this session.
-    expect(events()[0]!.requestedTool).toBe(events()[0]!.actualTool);
-  });
-
-  // The one leg with no spawn behind it, and the only record with no start or
-  // end to join to: naming a tier would name one that never ran.
-  it("records a lone outcome for a tool no judge serves", async () => {
-    const decision = await runDecision({
-      tool: "kimi", instructions: ["g"], backlogText: "", context: "C", cwd: ".",
-    });
-
-    expect(decision).toBeNull();
-    expect(events()).toHaveLength(1);
-    expect(events()[0]).toMatchObject({
-      phase: "outcome", attempt: 1, purpose: "decision",
-      outcome: "no-judge", reach: "unavailable",
-    });
-  });
-
-  // Nothing inside runWithRetry can tell its two callers apart — they differ
-  // only in the prompt they build and the shape they parse — so the purpose is
-  // the caller's word and a wrong one files a call under the wrong work.
-  it("files an extraction under its own purpose", async () => {
-    const { spawn } = scriptedSpawn([{ stdout: GOOD_EXTRACTION }]);
-    const extracted = await runExtraction({
-      tool: "claude-code", text: "run the tests", cwd: ".", spawn,
-    });
-
-    expect(extracted?.items).toHaveLength(1);
-    expect(events().map((e) => e.purpose)).toEqual(["extraction", "extraction", "extraction"]);
-  });
-});
 
 describe("a naming call, recorded against the session it names", () => {
   it("records a start and an end under the callId it hands back", async () => {
@@ -354,7 +257,7 @@ describe("a caller that names no call", () => {
 describe("a spawn that never ran", () => {
   /**
    * Upstream this null is the same value an unparseable answer returns, so a
-   * machine where the CLI is not on PATH looks exactly like one whose judge
+   * machine where the CLI is not on PATH looks exactly like one whose model
    * talks nonsense. The code is what separates them — and it is recorded
    * instead of the message because a runtime's spawn-failure text is free to
    * quote the command it could not run, and that command's tail is the prompt.
@@ -425,8 +328,6 @@ describe("what the ring holds with nothing armed", () => {
 
   const NEEDLES = {
     transcript: "SENTINEL-TRANSCRIPT-4c81ea",
-    goal: "SENTINEL-GOAL-7b32dd",
-    backlog: "SENTINEL-BACKLOG-19af60",
     answer: "SENTINEL-ANSWER-e502cb",
     argv: "SENTINEL-ARGV-a7710f",
   };
@@ -437,16 +338,6 @@ describe("what the ring holds with nothing armed", () => {
       tool: "claude-code", terminalId: "t-42", installedTools: ["claude-code"],
       spawn: scriptedSpawn([{ stdout: `${NEEDLES.answer}\n` }]).spawn,
     });
-    await runDecision({
-      tool: "claude-code", instructions: [NEEDLES.goal], backlogText: NEEDLES.backlog,
-      context: NEEDLES.transcript, cwd: ".",
-      spawn: scriptedSpawn([{ stdout: NEEDLES.answer }]).spawn,
-    });
-    await runExtraction({
-      tool: "claude-code", text: NEEDLES.goal, cwd: ".",
-      spawn: scriptedSpawn([{ stdout: GOOD_EXTRACTION }]).spawn,
-    });
-    await runDecision({ tool: "kimi", instructions: [NEEDLES.goal], backlogText: "", context: "C", cwd: "." });
     await runHeadless(["agent", "--print", NEEDLES.argv], {
       cwd: ".", timeoutMs: 1_000, call: ctx(),
       spawn: (() => { throw Object.assign(new Error(NEEDLES.argv), { code: "ENOENT" }); }) as unknown as typeof Bun.spawn,
@@ -458,7 +349,7 @@ describe("what the ring holds with nothing armed", () => {
 
     // Guards the assertions below against a refactor that quietly stops
     // recording: an empty ring satisfies every rule in this test.
-    expect(events().length).toBeGreaterThan(10);
+    expect(events().length).toBeGreaterThan(2);
 
     const problems: string[] = [];
     for (const event of events()) walkStrings(event, `#${event.seq}`, (why) => problems.push(why));
@@ -511,36 +402,6 @@ describe("what each arm admits, through the taps", () => {
     expect(ends()[0]!.stdout).toBeUndefined();
   });
 
-  /**
-   * The way the context arm is got around without ever being armed.
-   *
-   * `buildDecidePrompt` requires every transition to `done`, `skipped` or
-   * `failed` to carry "a short verbatim quote copied character-for-character out
-   * of the RECENT CONTEXT block", and the harness discards a paraphrase — so a
-   * judge that obeys answers with the excerpt inside it. An `.env` the agent
-   * cat'd reaches the ring through the model's own reply, under the arm whose
-   * documented promise is a digest and never the text.
-   */
-  it("withholds an answer that quotes the context, under the prompt arm alone", async () => {
-    const SECRET = "AWS_SECRET_ACCESS_KEY=not-a-real-key";
-    armPromptCapture(true, 10_000);
-    const quoted = JSON.stringify({
-      decision: "continue", confidence: 0.9, reason: "ok",
-      transitions: [{ id: "i1", status: "done", evidence: SECRET }],
-    });
-    await runDecision({
-      tool: "claude-code", instructions: ["g"], backlogText: "",
-      context: `$ cat .env\n${SECRET}`, cwd: ".",
-      spawn: scriptedSpawn([{ stdout: quoted }]).spawn,
-    });
-
-    expect(ends()[0]!.stdout).toBeUndefined();
-    expect(ringText()).not.toContain(SECRET);
-    // The call stays measurable while unreadable, which is what a redacting
-    // default buys over one that records nothing.
-    expect(ends()[0]!.stdoutChars).toBe(quoted.length);
-  });
-
   // Arming the dangerous one alone must not become a way around the first
   // decision — it says nothing about the prompt arm, in either direction.
   it("admits nothing under the context arm alone", async () => {
@@ -560,45 +421,5 @@ describe("what each arm admits, through the taps", () => {
     const prompt = events()[0]!.prompt!;
     expect(prompt.contextText).toBe(TRANSCRIPT);
     expect(prompt.context!.sha256).toBe(sha256(TRANSCRIPT));
-  });
-
-  it("holds a judge's goal but only the size of the backlog", async () => {
-    const GOAL = "migrate the auth module";
-    const BACKLOG = "- id=i1 [queued] SENTINEL-BACKLOG-19af60";
-    armPromptCapture(true, 10_000);
-    const { spawn } = scriptedSpawn([{ stdout: GOOD_DECISION }]);
-    await runDecision({
-      tool: "claude-code", instructions: [GOAL], backlogText: BACKLOG, context: "the transcript",
-      cwd: ".", spawn,
-    });
-
-    const prompt = events()[0]!.prompt!;
-    // Short, user-authored and the one line that says what the session is for.
-    expect(prompt.goal).toBe(GOAL);
-    // The user's own words to their agent: counted, never quoted.
-    expect(prompt.backlogChars).toBe(BACKLOG.length);
-    expect(ringText()).not.toContain(BACKLOG);
-    expect(prompt.contextText).toBeUndefined();
-  });
-
-  // Both attempts of one call are captured, so a retry's record is as readable
-  // as the first attempt's — and the reason for the retry is the previous
-  // attempt's own outcome rather than a second copy of the prompt.
-  it("captures both attempts of a retried call", async () => {
-    armPromptCapture(true, 10_000);
-    // Both arms, because reading the two answers back is the point here and an
-    // answer is admitted by the decision that admits the context it may quote.
-    armContextCapture(true, 10_000);
-    const { spawn } = scriptedSpawn([{ stdout: "garbage" }, { stdout: GOOD_DECISION }]);
-    await runDecision({
-      tool: "claude-code", instructions: ["migrate the auth module"], backlogText: "",
-      context: "the transcript", cwd: ".", spawn,
-    });
-
-    const starts = events().filter((e) => e.phase === "start");
-    expect(starts.map((e) => e.attempt)).toEqual([1, 2]);
-    expect(starts[1]!.prompt?.goal).toBe(starts[0]!.prompt?.goal);
-    expect(ends()[0]!.stdout).toBe("garbage");
-    expect(ends()[1]!.stdout).toBe(GOOD_DECISION);
   });
 });

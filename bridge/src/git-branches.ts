@@ -236,7 +236,7 @@ export interface BranchRemoteStatus {
 // The user is waiting on this with a branch chip open, so the deadline is a UI
 // deadline, not git's. Missing the window degrades to `unreachable` (silent in
 // the UI); it never blocks starting a session.
-const LS_REMOTE_TIMEOUT_MS = 6_000;
+export const LS_REMOTE_TIMEOUT_MS = 6_000;
 
 /**
  * `ls-remote` reaches the network, so it can sit indefinitely on a black-holed

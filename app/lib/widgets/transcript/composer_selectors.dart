@@ -355,7 +355,7 @@ String? _currentEffort(AgentCapabilities caps) =>
 
 String _effortLabel(AgentCapabilities caps) {
   final effort = _currentEffort(caps);
-  return effort == null ? 'Effort' : _displayLabel(effort);
+  return effort == null ? 'Default effort' : _displayLabel(effort);
 }
 
 AgentCapabilityMode? _currentMode(AgentCapabilities caps) {

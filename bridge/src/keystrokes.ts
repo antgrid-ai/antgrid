@@ -1,15 +1,13 @@
 // bridge/src/keystrokes.ts
 
 // Classification of one inbound `terminal:input` payload. A leaf module with no
-// imports on purpose: agent-core.ts imports handler/engine.ts, so the handler
-// reaching back into agent-core for these would close a cycle.
+// imports on purpose: agent-core.ts imports the modules that need these, so
+// reaching back into agent-core for them would close a cycle.
 
 /**
  * Whether a `terminal:input` payload submitted a prompt. Two consumers: the
  * work-status turn inference agents without a pre-turn hook depend on (see
- * work-status.ts), and the handler's submitted-line gate (`onUserReply` in
- * handler/engine.ts), which resets the runaway guard and retires pending
- * escalations.
+ * work-status.ts), and the submitted-line gate in agent-core.ts.
  *
  * A TUI submits on CR, so that's the signal — but only as the FINAL byte, and
  * never behind ESC: `\x1b\r` is alt+enter, which inserts a newline into a

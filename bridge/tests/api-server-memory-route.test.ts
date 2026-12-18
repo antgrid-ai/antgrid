@@ -89,7 +89,7 @@ test("bootstrap never permits missing, stale, foreign or archived caller identit
     resolveMemoryCaller({
       session: (id) => id === "session" ? { id, mode, archived, checkoutId: "checkout" } as SessionEntry : undefined,
       isLiveRun: (id, run) => id === "session" && run === "run",
-      runAgent: () => "codex", checkoutExists: (id) => id === "checkout",
+      runAgent: () => "codex", checkoutExists: (id) => id === "checkout", leadRow: () => false,
     }, call.terminalId, call.runId);
     return { available: true, enabled: true, paused: false, project_paused: false };
   });
