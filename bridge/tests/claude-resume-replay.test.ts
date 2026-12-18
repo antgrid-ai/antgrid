@@ -192,6 +192,7 @@ describe("claudeResumeReplay usage backfill", () => {
     expect(frames[0].itemId).toBe("msg:a1");
     expect(frames[0].last.outputTokens).toBe(300);
     expect(frames[0].last.cacheReadTokens).toBe(28000);
+    expect(frames[0].last.totalTokens).toBe(2 + 300 + 28000 + 3000);
     expect(frames[0].total).toEqual({});
     const anchorIdx = out.findIndex((m: any) => m.type === "agent:item-added" && m.itemId === "msg:a1");
     expect(out.indexOf(frames[0])).toBe(anchorIdx + 1);

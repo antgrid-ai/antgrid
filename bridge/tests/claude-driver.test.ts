@@ -1838,3 +1838,226 @@ describe("createDriver memory preapproval", () => {
     expect("allowedTools" in o).toBe(false);
   });
 });
+
+describe("ClaudeDriver context occupancy", () => {
+  async function started(opts?: Parameters<typeof makeFakeQuery>[0]) {
+    const h = makeDriver({ fake: makeFakeQuery(opts) });
+    const p = h.driver.start();
+    h.fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "claude-opus-4-8", slash_commands: [], skills: [] });
+    await p;
+    await flush();
+    await flush();
+    return h;
+  }
+  const asst = (uuid: string, id: string, usage: any, extra: any = {}) => ({
+    type: "assistant", uuid, session_id: "sess-1", ...extra,
+    message: { id, role: "assistant", usage, content: [{ type: "text", text: "ok" }] },
+  });
+  const result = (usage: any, window = 200000) => ({
+    type: "result", subtype: "success", is_error: false, usage,
+    modelUsage: { "claude-opus-4-8": { contextWindow: window } },
+  });
+  const usageFrames = (sent: any[]) => sent.filter((m) => m.type === "agent:usage") as any[];
+  const turnFrames = (sent: any[]) => usageFrames(sent).filter((m) => m.turnId);
+
+  it("a cached turn reports the context held, not the uncached input", async () => {
+    const { driver, sent, fake } = await started();
+    await driver.prompt("hi");
+    fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, cache_creation_input_tokens: 0, output_tokens: 1000 }));
+    fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    await flush();
+    const f = turnFrames(sent)[0];
+    expect(f.last.totalTokens).toBe(93906);
+    expect(f.last.inputTokens).toBe(6);
+    expect(f.last.outputTokens).toBe(1000);
+    expect(f.last.cacheReadTokens).toBe(92900);
+    expect(f.contextWindow).toBe(200000);
+  });
+
+  it("a multi-call turn reports the final call, not the sum", async () => {
+    const { driver, sent, fake } = await started();
+    await driver.prompt("hi");
+    fake.emit(asst("a1", "m1", { input_tokens: 10, cache_read_input_tokens: 50000, output_tokens: 200 }));
+    fake.emit(asst("a2", "m2", { input_tokens: 5, cache_read_input_tokens: 50300, output_tokens: 400 }));
+    fake.emit(result({ input_tokens: 15, cache_read_input_tokens: 100300, output_tokens: 600 }));
+    await flush();
+    const f = turnFrames(sent)[0];
+    expect(f.last.totalTokens).toBe(50705);
+    expect(f.last.cacheReadTokens).toBe(100300);
+  });
+
+  it("a subagent call does not move the meter", async () => {
+    const { driver, sent, fake } = await started();
+    await driver.prompt("hi");
+    fake.emit(asst("a1", "m1", { input_tokens: 5, cache_read_input_tokens: 40000, output_tokens: 100 }));
+    fake.emit(asst("a2", "m2", { input_tokens: 1000, cache_read_input_tokens: 5000, output_tokens: 50 }, { parent_tool_use_id: "t1" }));
+    fake.emit(result({ input_tokens: 1005, cache_read_input_tokens: 45000, output_tokens: 150 }));
+    await flush();
+    expect(turnFrames(sent)[0].last.totalTokens).toBe(40105);
+  });
+
+  it("a zero-usage assistant message keeps the last reading", async () => {
+    const { driver, sent, fake } = await started();
+    await driver.prompt("one");
+    fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    await flush();
+    await driver.prompt("two");
+    const zeros = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    fake.emit(asst("a2", "m2", zeros));
+    fake.emit(result(zeros));
+    await flush();
+    const frames = turnFrames(sent);
+    expect(frames.length).toBe(2);
+    expect(frames[1].last.totalTokens).toBe(93906);
+  });
+
+  it("refreshes from getContextUsage after each turn", async () => {
+    let calls = 0;
+    const { driver, sent, fake } = await started({
+      getContextUsage: async () => { calls++; return { totalTokens: 95000, maxTokens: 200000 }; },
+    });
+    const n = calls;
+    await driver.prompt("hi");
+    fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    await flush();
+    await flush();
+    expect(calls).toBe(n + 1);
+    const last = usageFrames(sent).at(-1);
+    expect(last.turnId).toBeUndefined();
+    expect(last.itemId).toBeUndefined();
+    expect(last.last.totalTokens).toBe(95000);
+    expect(last.contextWindow).toBe(200000);
+  });
+
+  it("keeps the result frame's window when the refresh reports a different maxTokens", async () => {
+    const { driver, sent, fake } = await started({
+      getContextUsage: async () => ({ totalTokens: 95000, maxTokens: 180000 }),
+    });
+    await driver.prompt("hi");
+    fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }, 200000));
+    await flush();
+    await flush();
+    const frames = usageFrames(sent);
+    expect(frames.find((f) => f.turnId).contextWindow).toBe(200000);
+    expect(frames.at(-1).last.totalTokens).toBe(95000);
+    expect(frames.at(-1).contextWindow).toBe(200000);
+  });
+
+  it("re-serves the refreshed reading with its window to a client that attaches later", async () => {
+    const { driver, fake } = await started({
+      getContextUsage: async () => ({ totalTokens: 95000, maxTokens: 180000 }),
+    });
+    await driver.prompt("hi");
+    fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }, 200000));
+    await flush();
+    await flush();
+    const replayed = driver.liveFrames().filter((m) => m.type === "agent:usage") as any[];
+    expect(replayed.length).toBe(1);
+    expect(replayed[0].last.totalTokens).toBe(95000);
+    expect(replayed[0].contextWindow).toBe(200000);
+  });
+
+  describe("after a model change", () => {
+    const models = [
+      { value: "opus", displayName: "Opus", resolvedModel: "claude-opus-4-8" },
+      { value: "sonnet", displayName: "Sonnet", resolvedModel: "claude-sonnet-5" },
+    ];
+    async function turnOnOpus(setModel?: (m?: string) => Promise<void>) {
+      const fake = makeFakeQuery({
+        initializationResult: async () => ({ models }),
+        supportedModels: async () => models,
+        getContextUsage: async () => ({ totalTokens: 95000, maxTokens: 1000000 }),
+        setModel,
+      });
+      const h = makeDriver({ fake });
+      await h.driver.start();
+      await flush();
+      fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "claude-opus-4-8", slash_commands: [], skills: [] });
+      await flush();
+      await flush();
+      await h.driver.prompt("hi");
+      fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+      fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }, 200000));
+      await flush();
+      await flush();
+      expect(usageFrames(h.sent).at(-1).contextWindow).toBe(200000);
+      return h;
+    }
+
+    it("takes the window from getContextUsage until a result reports the new model's", async () => {
+      const { driver, sent, fake } = await turnOnOpus();
+      driver.setConfig("model", "sonnet");
+      await flush();
+      fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "claude-sonnet-5", slash_commands: [], skills: [] });
+      await flush();
+      await flush();
+      expect(usageFrames(sent).at(-1).contextWindow).toBe(1000000);
+    });
+
+    it("drops the window when a re-init reports a different model", async () => {
+      const { sent, fake } = await turnOnOpus();
+      fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "claude-sonnet-5", slash_commands: [], skills: [] });
+      await flush();
+      await flush();
+      expect(usageFrames(sent).at(-1).contextWindow).toBe(1000000);
+    });
+
+    it("keeps the window when the CLI rejects the model pick", async () => {
+      const { driver, sent, fake } = await turnOnOpus(async (m) => {
+        if (m === "sonnet") throw new Error("model unavailable");
+      });
+      driver.setConfig("model", "sonnet");
+      await flush();
+      await flush();
+      fake.emit({ type: "system", subtype: "init", session_id: "sess-1", model: "claude-opus-4-8", slash_commands: [], skills: [] });
+      await flush();
+      await flush();
+      expect(usageFrames(sent).at(-1).contextWindow).toBe(200000);
+    });
+  });
+
+  it("a newer API call drops an in-flight context answer", async () => {
+    const pending: Array<(v: any) => void> = [];
+    const { driver, sent, fake } = await started({
+      getContextUsage: () => new Promise((r) => { pending.push(r); }),
+    });
+    pending.splice(0).forEach((r) => r({ totalTokens: 1, maxTokens: 200000 }));
+    await flush();
+    await driver.prompt("one");
+    fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    await flush();
+    expect(pending.length).toBe(1);
+    await driver.prompt("two");
+    fake.emit(asst("a2", "m2", { input_tokens: 4, cache_read_input_tokens: 96000, output_tokens: 300 }));
+    await flush();
+    pending[0]({ totalTokens: 10000, maxTokens: 200000 });
+    await flush();
+    fake.emit(result({ input_tokens: 4, cache_read_input_tokens: 96000, output_tokens: 300 }));
+    await flush();
+    expect(usageFrames(sent).some((f) => f.last?.totalTokens === 10000)).toBe(false);
+    expect(turnFrames(sent)[1].last.totalTokens).toBe(96304);
+  });
+
+  it("no refresh frame after dispose", async () => {
+    const pending: Array<(v: any) => void> = [];
+    const { driver, sent, fake } = await started({
+      getContextUsage: () => new Promise((r) => { pending.push(r); }),
+    });
+    pending.splice(0).forEach((r) => r({ totalTokens: 1, maxTokens: 200000 }));
+    await flush();
+    await driver.prompt("hi");
+    fake.emit(asst("a1", "m1", { input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    fake.emit(result({ input_tokens: 6, cache_read_input_tokens: 92900, output_tokens: 1000 }));
+    await flush();
+    const before = usageFrames(sent).length;
+    await driver.dispose();
+    pending.splice(0).forEach((r) => r({ totalTokens: 95000, maxTokens: 200000 }));
+    await flush();
+    expect(usageFrames(sent).length).toBe(before);
+  });
+});

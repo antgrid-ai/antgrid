@@ -99,13 +99,29 @@ export interface ClaudeUsageTotals {
 export function mapUsage(usage: any): ClaudeUsageTotals {
   const inputTokens = usage?.input_tokens ?? 0;
   const outputTokens = usage?.output_tokens ?? 0;
+  const cacheReadTokens = usage?.cache_read_input_tokens ?? 0;
+  const cacheWriteTokens = usage?.cache_creation_input_tokens ?? 0;
+  // Anthropic's input_tokens leaves out the cached prefix, which codex and
+  // opencode totals already count. For ONE API call this sum is the context the
+  // conversation holds after it; a result's usage sums every call of the turn,
+  // so there it is spend, not occupancy.
   return {
     inputTokens,
     outputTokens,
-    cacheReadTokens: usage?.cache_read_input_tokens ?? 0,
-    cacheWriteTokens: usage?.cache_creation_input_tokens ?? 0,
-    totalTokens: inputTokens + outputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    totalTokens: inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
   };
+}
+
+/**
+ * The context one API call leaves behind; undefined for a missing or all-zero
+ * usage (synthetic and API-error assistant messages carry zeros and must not
+ * zero the meter).
+ */
+export function contextTokensOf(usage: any): number | undefined {
+  const t = mapUsage(usage).totalTokens;
+  return t > 0 ? t : undefined;
 }
 
 // Accumulates per-turn usage into the session-cumulative total (see

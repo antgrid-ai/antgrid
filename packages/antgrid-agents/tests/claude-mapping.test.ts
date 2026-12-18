@@ -1,5 +1,5 @@
 import { describe, it, expect } from "bun:test";
-import { claudeToolDisplay, mapToolKind, mapAssistantContent, mapUsage, mapResultError, addUsage } from "../src/agents/claude-code/mapping";
+import { claudeToolDisplay, mapToolKind, mapAssistantContent, mapUsage, contextTokensOf, mapResultError, addUsage } from "../src/agents/claude-code/mapping";
 import { toPosts } from "../src/agents/claude-code/hooks";
 import { toPosts as codexToPosts } from "../src/agents/codex/hooks";
 import { isInterruptRecord } from "../src/agents/claude-code/transcript";
@@ -40,8 +40,24 @@ describe("mapUsage", () => {
     });
     expect(u).toEqual({
       inputTokens: 10, outputTokens: 5, cacheReadTokens: 2, cacheWriteTokens: 3,
-      totalTokens: 15,
+      totalTokens: 20,
     });
+  });
+
+  it("counts the cached prefix in totalTokens", () => {
+    expect(mapUsage({ input_tokens: 6, output_tokens: 1000, cache_read_input_tokens: 92900 }).totalTokens).toBe(93906);
+  });
+});
+
+describe("contextTokensOf", () => {
+  it("returns the context one call leaves behind", () => {
+    expect(contextTokensOf({ input_tokens: 6, output_tokens: 1000, cache_read_input_tokens: 92900 })).toBe(93906);
+  });
+
+  it("is undefined for a missing or all-zero usage", () => {
+    expect(contextTokensOf(undefined)).toBeUndefined();
+    expect(contextTokensOf({})).toBeUndefined();
+    expect(contextTokensOf({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 })).toBeUndefined();
   });
 });
 
