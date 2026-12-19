@@ -150,12 +150,13 @@ type ClaudePayload = z.infer<typeof ClaudePayloadSchema>;
 // "user-prompt" (→ /turn-start + /session-title): Claude exposes a
 // UserPromptSubmit hook that fires before each new turn, and it is the ONLY
 // turn-start signal a terminal-mode Claude session has (chat sessions get
-// precise `agent:turn-start` frames from their driver instead). Codex declares
-// its own UserPromptSubmit-backed "user-prompt" independently (see
-// ../codex/hooks.ts). Cursor/Copilot expose no pre-turn hook at all, so their
-// terminal-mode sessions infer the start from a submitted keystroke — see
-// `needsKeystrokeTurnStart` in ../registry.ts, which reads the
-// `turnBoundaryEvents` declared below. Their turn-END hooks still deliver
+// precise `agent:turn-start` frames from their driver instead). Codex and
+// Copilot each declare their own "user-prompt" independently, backed by codex's
+// UserPromptSubmit and Copilot's userPromptSubmitted (see ../codex/hooks.ts and
+// ../github-copilot/hooks.ts). Cursor's integration declares no turn-start
+// event, so its terminal-mode sessions infer the start from a submitted
+// keystroke — see `needsKeystrokeTurnStart` in ../registry.ts, which reads the
+// `turnBoundaryEvents` each profile declares. Its turn-END hook still delivers
 // attention/error/done.
 //
 // "question"/"question-answered" are the AskUserQuestion pair, the second of
