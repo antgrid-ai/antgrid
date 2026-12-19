@@ -30,13 +30,16 @@ Future<InlineSpan?> _span(
   WidgetTester tester,
   AgentItem item, {
   bool failed = false,
+  CarbonDensity density = CarbonDensity.compact,
 }) async {
   InlineSpan? out;
   await tester.pumpWidget(
     Directionality(
       textDirection: TextDirection.ltr,
       child: CarbonTheme(
-        data: CarbonThemeData.forBrightness(Brightness.light),
+        data: CarbonThemeData.forBrightness(
+          Brightness.light,
+        ).copyWith(density: density),
         child: Builder(
           builder: (context) {
             out = toolHeaderSpan(context, item, failed: failed);
@@ -57,6 +60,28 @@ List<TextSpan> _flat(InlineSpan s) {
 }
 
 void main() {
+  testWidgets('on touch the sans and mono spans are both quiet', (
+    tester,
+  ) async {
+    final span =
+        await _span(
+              tester,
+              _item('read', target: 'a.ts'),
+              density: CarbonDensity.touch,
+            )
+            as TextSpan;
+    final touch = CarbonThemeData.forBrightness(
+      Brightness.light,
+    ).copyWith(density: CarbonDensity.touch);
+    final target = span.children!.first as TextSpan;
+    expect(target.text, 'a.ts');
+    expect(span.style?.color, touch.colors.textSecondary);
+    expect(span.style?.fontSize, touch.typography.label.fontSize);
+    expect(target.style?.color, touch.colors.textSecondary);
+    expect(target.style?.fontSize, touch.typography.code.fontSize);
+    expect(target.style?.fontFamily, isNot(span.style?.fontFamily));
+  });
+
   testWidgets('tense follows status', (tester) async {
     for (final e in {
       'running': 'Reading a.ts',

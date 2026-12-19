@@ -1,5 +1,6 @@
 import type { AbMessage } from "../protocol";
 import type { CapCommand } from "./chat-session";
+import type { WorkerPermissionMode } from "../agents/types";
 
 // Structural type the manager needs from a driver (CodexDriver satisfies it).
 export interface StructuredDriver {
@@ -21,6 +22,9 @@ export interface StructuredDriver {
   // the provider; at once when nothing is queued. A first prompt sent sooner
   // runs on the backend's default model.
   whenConfigApplied?(): Promise<void>;
+  // The Lead's worker mode changes while workers run; presence is the capability.
+  // Resolves false (or returns false) when the live switch was refused and the driver kept its previous mode.
+  setWorkerMode?(mode: WorkerPermissionMode): void | boolean | Promise<boolean>;
   // Re-derive this session's completed-turn transcript from the live backend on
   // demand (no restart). Optional: only chat-capable drivers implement it.
   // Returns [] when there's nothing to backfill, or a turn is actively
@@ -34,7 +38,8 @@ export interface StructuredDriver {
   // requests and questions, and the latest session usage. The full set, so a
   // client replaces its prompts with it — one missing is one answered elsewhere.
   liveFrames?(): AbMessage[];
-  resolvePermission(permissionId: string, optionId: string): void;
+  /** `note` is the user's reason, sent only with a reject option. */
+  resolvePermission(permissionId: string, optionId: string, note?: string): void;
   resolveQuestion(questionId: string, answer: string | string[]): void;
   // Stop one background task (agent:task-stop). Optional for the same reason as
   // getTranscriptSnapshot above: presence IS the capability, so there is no

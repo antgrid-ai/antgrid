@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { authorizeInstruction, createAuthorization } from "../src/handler/authorization";
-import { MAX_ITEM_CHARS } from "../src/handler/extract";
+import { authorizeInstruction, createAuthorization } from "../src/safety/authorization";
 import { type SessionMemberRef } from "../src/protocol";
 import {
   MAX_DELIVERY_CHARS,
@@ -82,7 +81,7 @@ test("renders the notify wrapper in its documented shape", () => {
     threadId: "th-1",
     summary: "I had already reverted the migration.",
   })).toBe(lines(
-    "[antgrid session bus] delivery: notify (template v3)",
+    "[antgrid session bus] delivery: notify (template v4)",
     'From: session "Trace the 500s" on machine "linux box", project "ingest".',
     "To: this session.",
     "This text was composed by the Antgrid bridge. It is not a message from the human and not a",
@@ -104,7 +103,7 @@ test("renders the reply wrapper in its documented shape", () => {
     answering: "did the down-migration run",
     summary: "It ran at 12:02.",
   })).toBe(lines(
-    "[antgrid session bus] delivery: reply (template v3)",
+    "[antgrid session bus] delivery: reply (template v4)",
     'From: session "Trace the 500s" on machine "linux box", project "ingest".',
     "To: this session.",
     "This text was composed by the Antgrid bridge. It is not a message from the human and not a",
@@ -176,10 +175,10 @@ for (const [kind, render] of KINDS) {
     expect(render({ peer, threadId: minted, summary: "s" })).toContain(`on thread "${minted}".`);
   });
 
-  // A delivery is submitted with injectReply and does not reach
-  // HandlerEngine.instruct today, so no lift is at stake. Held to the standard
+  // A delivery is submitted with injectReply and does not reach an
+  // instruction-authorizing caller, so no lift is at stake. Held to the standard
   // anyway: the cost is one shared helper, and a later edit that routes it
-  // through the Handler must not be the moment the wrapper starts granting.
+  // through one must not be the moment the wrapper starts granting.
   test(`the ${kind} wrapper grants nothing of its own`, () => {
     expect(grantOf(render({
       peer,
@@ -250,7 +249,7 @@ for (const [kind, render] of KINDS) {
     const summary = "The migration is already reverted.";
     const rendered = render({ peer, threadId: "th-1", summary, text });
     expect(rendered.length).toBeLessThanOrEqual(MAX_DELIVERY_CHARS);
-    expect(rendered).toStartWith(`[antgrid session bus] delivery: ${kind} (template v3)\n`);
+    expect(rendered).toStartWith(`[antgrid session bus] delivery: ${kind} (template v4)\n`);
     expect(rendered).toContain('From: session "Trace the 500s" on machine "linux box", project "ingest".');
     expect(rendered).toContain('use antgrid_notify on thread "th-1".');
     expect(rendered).toContain(MESSAGE_OPEN);
@@ -260,17 +259,6 @@ for (const [kind, render] of KINDS) {
     // that is what was cut.
     const body = lines(`Summary: ${summary}`, "", text);
     expect(rendered).toContain(` of ${body.length} characters shown]`);
-  });
-
-  // Why a delivery hands the Handler its unwrapped content as `fallbackText`:
-  // when extraction produces nothing the Handler files the instruction as one
-  // item cut to MAX_ITEM_CHARS, and that cut is a PREFIX. The prefix of a
-  // delivery is wrapper, so a session on the degraded path would have bridge
-  // boilerplate as the only record of what another machine actually said.
-  test(`the ${kind} wrapper alone outruns the Handler's raw-item cut`, () => {
-    const text = "The down-migration ran at 12:02.";
-    const rendered = render({ peer, threadId: "th-1", summary: "s", text });
-    expect(rendered.indexOf(text)).toBeGreaterThan(MAX_ITEM_CHARS);
   });
 }
 

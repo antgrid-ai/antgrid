@@ -327,10 +327,10 @@ void main() {
           await _pump(
             tester,
             control: _control(),
-            badges: const {WorkspaceView.handler: 2},
+            badges: const {WorkspaceView.git: 2},
           );
 
-          expect(find.bySemanticsLabel('Handler, 2'), findsOneWidget);
+          expect(find.bySemanticsLabel('Git, 2'), findsOneWidget);
           expect(find.bySemanticsLabel('2'), findsNothing);
         } finally {
           handle.dispose();
@@ -348,7 +348,7 @@ void main() {
         await _pump(
           tester,
           control: _control(),
-          badges: const {WorkspaceView.git: 3, WorkspaceView.handler: 120},
+          badges: const {WorkspaceView.git: 3, WorkspaceView.terminals: 120},
         );
 
         expect(find.text('3'), findsOneWidget);
@@ -367,7 +367,7 @@ void main() {
         await _pump(
           tester,
           control: _control(),
-          badges: const {WorkspaceView.git: 3, WorkspaceView.handler: 2},
+          badges: const {WorkspaceView.git: 3, WorkspaceView.terminals: 2},
           gitTotals: (additions: 2728, deletions: 494),
         );
 

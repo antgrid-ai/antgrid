@@ -1169,3 +1169,110 @@ describe("createDriver memory guidance", () => {
     expect(requests.find((r) => r.method === "thread/start")?.params.developerInstructions).toBeUndefined();
   });
 });
+
+describe("CodexDriver process exit", () => {
+  async function exiting(opts?: { lead?: boolean; endpoint?: ReturnType<typeof makeFakeEndpoint> }) {
+    const fake = opts?.endpoint ?? makeFakeEndpoint();
+    const sent: AbMessage[] = [];
+    const exits: Array<{ exitCode: number | null }> = [];
+    const violations: string[] = [];
+    const driver = new CodexDriver({
+      sessionId: "s1", endpoint: fake.ep, sendMessage: (m) => sent.push(m), cwd: "/x",
+      onExited: (e) => exits.push(e),
+      ...(opts?.lead ? { lead: { instructions: "LEAD", onReadOnlyViolation: (d: string) => violations.push(d) } } : {}),
+    });
+    return { driver, fake, sent, exits, violations };
+  }
+  const turnEnds = (sent: AbMessage[]) => sent.filter((m) => m.type === "agent:turn-end");
+
+  it("closes an open turn with the exit message and reports the code when stdout never closed", async () => {
+    const { driver, fake, sent, exits } = await exiting();
+    await driver.start();
+    await driver.prompt("go");
+    fake.fire("turn/started", { turn: { id: "tn1" } });
+    driver.processExited(137);
+    const ends = turnEnds(sent);
+    expect(ends).toHaveLength(1);
+    const end = ends[0]!;
+    expect(end.type === "agent:turn-end" && end.stopReason).toBe("error");
+    expect(end.type === "agent:turn-end" && end.error?.message).toBe("codex session ended unexpectedly (exit 137)");
+    expect(exits).toEqual([{ exitCode: 137 }]);
+  });
+
+  it("reports once when the endpoint's close already ended the turn", async () => {
+    const { driver, fake, sent, exits } = await exiting();
+    await driver.start();
+    await driver.prompt("go");
+    fake.fire("turn/started", { turn: { id: "tn1" } });
+    fake.close();
+    driver.processExited(1);
+    expect(turnEnds(sent)).toHaveLength(1);
+    expect(exits).toEqual([{ exitCode: 1 }]);
+  });
+
+  it("is silent after dispose()", async () => {
+    const { driver, sent, exits } = await exiting();
+    await driver.start();
+    await driver.dispose();
+    const before = sent.length;
+    driver.processExited(1);
+    expect(sent.length).toBe(before);
+    expect(exits).toEqual([]);
+  });
+
+  it("is silent for a running Lead that failed its read-only check", async () => {
+    const leadEcho = {
+      thread: { id: "th1" }, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request",
+      approvalsReviewer: "auto_review", model: "gpt-5.2", activePermissionProfile: { id: ":read-only" },
+    };
+    const endpoint = makeFakeEndpoint({
+      onRequest: (m) => {
+        if (m === "config/read") {
+          return { config: { mcp_servers: { antgrid_lead: {} } }, layers: [], origins: {} };
+        }
+        if (m === "thread/start") return leadEcho;
+        return {};
+      },
+    });
+    const { driver, fake, exits, violations } = await exiting({ lead: true, endpoint });
+    await driver.start();
+    expect(violations).toEqual([]);
+    fake.fire("mcpServer/startupStatus/updated", { name: "codex_apps", status: "starting" });
+    expect(violations).toHaveLength(1);
+    driver.processExited(1);
+    expect(exits).toEqual([]);
+  });
+
+  describe("createDriver", () => {
+    function build(exited: Promise<number>) {
+      const { ep } = makeFakeEndpoint({ onRequest: (m) => (m === "thread/start" ? { thread: { id: "th1" } } : {}) });
+      const exits: Array<{ exitCode: number | null }> = [];
+      const driver = createDriver({
+        sessionId: "s1", projectPath: "/x", approvalPolicy: "default", send: () => {},
+        onAgentSession: () => {}, emitUpdateCheck: () => {}, onExited: (e: { exitCode: number | null }) => exits.push(e),
+        chatAugment: () => ({ args: [], env: {} }),
+      } as any, () => ({ endpoint: ep, failureDiagnosis: Promise.resolve(null), kill: async () => {}, exited }));
+      return { driver, exits };
+    }
+
+    it("forwards a process that exits after start to onExited", async () => {
+      let exit!: (code: number) => void;
+      const { driver, exits } = build(new Promise<number>((r) => { exit = r; }));
+      await driver.start();
+      exit(1);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(exits).toEqual([{ exitCode: 1 }]);
+    });
+
+    it("reports nothing when the process exits during the driver's own dispose()", async () => {
+      let exit!: (code: number) => void;
+      const { driver, exits } = build(new Promise<number>((r) => { exit = r; }));
+      await driver.start();
+      const disposing = driver.dispose();
+      exit(0);
+      await disposing;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(exits).toEqual([]);
+    });
+  });
+});

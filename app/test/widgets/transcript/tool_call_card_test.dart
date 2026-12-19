@@ -53,11 +53,13 @@ Future<void> _pump(
   bool isBackground = false,
   VoidCallback? onToggle,
   void Function(String path)? onOpenPath,
+  CarbonDensity? density,
 }) {
   return tester.pumpWidget(
     MaterialApp(
       theme: ThemeData.dark(),
       home: AbCarbonScope(
+        density: density,
         child: Scaffold(
           body: TranscriptSelectionScope(
             controller: TranscriptSelectionController(),
@@ -204,6 +206,38 @@ void main() {
         textWidget.style?.fontFamily,
         endsWith(CarbonTypography.monoFamily),
       );
+    });
+
+    testWidgets('on touch a raw title stays mono in the secondary colour', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        item: _item(status: 'completed', title: 'Run tests'),
+        density: CarbonDensity.touch,
+      );
+      await tester.pumpAndSettle();
+
+      final style = tester.widget<Text>(find.text('Run tests')).style;
+      final theme = CarbonTheme.of(tester.element(find.text('Run tests')));
+      expect(style?.fontFamily, endsWith(CarbonTypography.monoFamily));
+      expect(style?.color, theme.colors.textSecondary);
+    });
+
+    testWidgets('on desktop a raw title keeps the primary colour', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        item: _item(status: 'completed', title: 'Run tests'),
+        density: CarbonDensity.compact,
+      );
+      await tester.pumpAndSettle();
+
+      final style = tester.widget<Text>(find.text('Run tests')).style;
+      final theme = CarbonTheme.of(tester.element(find.text('Run tests')));
+      expect(style?.fontFamily, endsWith(CarbonTypography.monoFamily));
+      expect(style?.color, theme.colors.textPrimary);
     });
   });
 
@@ -613,6 +647,44 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Running bun test'), findsOneWidget);
+    });
+
+    ToolDisplay summarised() => const ToolDisplay(
+      action: 'run',
+      target: 'bun test',
+      summary: 'Run the suite',
+    );
+
+    testWidgets('on touch a summary header is the label role, quiet', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        item: _item(status: 'completed', title: 'Bash', display: summarised()),
+        density: CarbonDensity.touch,
+      );
+      final span = await headerOf(tester, 'Run the suite') as TextSpan;
+      final theme = CarbonTheme.of(tester.element(find.text('Run the suite')));
+      expect(span.style?.fontSize, theme.typography.label.fontSize);
+      expect(span.style?.color, theme.colors.textSecondary);
+      expect(
+        span.style?.fontFamily,
+        isNot(endsWith(CarbonTypography.monoFamily)),
+      );
+    });
+
+    testWidgets('on desktop a summary header keeps the reading style', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        item: _item(status: 'completed', title: 'Bash', display: summarised()),
+        density: CarbonDensity.compact,
+      );
+      final span = await headerOf(tester, 'Run the suite') as TextSpan;
+      final theme = CarbonTheme.of(tester.element(find.text('Run the suite')));
+      expect(span.style?.fontSize, theme.typography.body.fontSize);
+      expect(span.style?.color, theme.colors.textPrimary);
     });
 
     testWidgets('a summary renders as one sans span', (tester) async {

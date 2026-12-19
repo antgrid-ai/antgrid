@@ -245,8 +245,6 @@ button,input{font:inherit;color:inherit}
       <span class="seg" id="mcpurpose">
         <button data-p="all" class="on">all</button>
         <button data-p="title">title</button>
-        <button data-p="decision">decision</button>
-        <button data-p="extraction">extraction</button>
       </span>
       <input id="mcq" placeholder="filter  purpose, tool, model, outcome" spellcheck="false" autocomplete="off">
       <button class="tog" id="mcpause" title="Freeze the view; calls keep arriving (Space)">pause</button>
@@ -1036,8 +1034,8 @@ function mcModelCell(a){
 }
 
 /* Matched on the outcome's WORDS rather than an enumerated list, exactly as
-   the CLI does — the vocabulary belongs to the callers (handler/judge.ts, the
-   title path's own), and a closed list here would silently call the next verb
+   the CLI does — the vocabulary belongs to the callers (each call
+   path's own), and a closed list here would silently call the next verb
    they invent a success. Keep in lockstep with UNUSABLE_OUTCOME_RE in
    cli/modelwatch.ts — the two are compared in netwatch-ui-modelcalls.test.ts. */
 var MC_UNUSABLE_RE = /fail|timeout|reject|unparse|exhaust|unavailable|abandon|skip|no-judge/;

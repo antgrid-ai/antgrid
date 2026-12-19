@@ -160,7 +160,7 @@ test("a resumed subagent is classified by the session.updated that precedes its 
   expect(paths(hits)).toEqual(["/turn-start"]);
 });
 
-test("permission.asked raises permission_request and wakes the Handler with the request id", async () => {
+test("permission.asked raises permission_request and carries the request id", async () => {
   const { hits, fire } = await start({ terminalId: "t1" });
   await fire(permissionAsked("per_1", "ses_root"));
   expect(hits).toEqual([

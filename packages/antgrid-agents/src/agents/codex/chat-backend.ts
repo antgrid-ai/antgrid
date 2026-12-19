@@ -20,8 +20,33 @@ import {
   type PromptGroup,
   type QuestionRequest,
 } from "../../structured/chat-session";
+import { shellCommandText, codexCommandText, PERMISSION_CWD_MAX } from "../../structured/permission-command";
+import { isAbsolute, join, resolve as resolvePath } from "node:path";
+import { LEAD_MCP_SERVER, leadViolation } from "../lead-profile";
+import { BUS_MCP_SERVER } from "../mcp-commands";
+
+/** Servers a Codex Lead must never run: the session bus, and the ones Codex starts for its own apps
+ *  and computer-use features, which the Lead's thread config turns off. */
+const LEAD_FORBIDDEN_MCP_SERVERS: ReadonlySet<string> = new Set([BUS_MCP_SERVER, "codex_apps", "cua_repl"]);
+import type { WorkerPermissionMode } from "../types";
 import { logger } from "../../host";
 const log = logger.child({ component: "codex-driver" });
+
+// Newer Codex builds may default to an automatic reviewer. Default-mode workers pin "user" so the
+// bridge sees every prompt; the Lead and auto-mode workers ask Codex's own reviewer, and escalations that
+// reviewer cannot settle still reach the bridge.
+const APPROVALS_REVIEWER = "user" as const;
+const AUTO_APPROVALS_REVIEWER = "auto_review" as const;
+
+// Config keys whose warning means the Lead may still hold a browser or desktop-control tool. The shell is on
+// by design, so a shell key warning is not one.
+const LEAD_FAIL_CLOSED_WARNING = /browser_use|in_app_browser|computer_use/;
+
+class WorkerSandboxMismatch extends Error {
+  constructor(detail: string) {
+    super(`The worker could not start confined: ${detail}`);
+  }
+}
 
 // The slice of JsonRpcEndpoint the driver needs (injectable for tests).
 export interface CodexEndpoint {
@@ -39,6 +64,7 @@ export interface CodexEndpoint {
 
 export interface CodexDriverOpts {
   onAgentSession?: (id: string) => void;
+  onExited?: (exit: { exitCode: number | null }) => void;
   sessionId: string;
   endpoint: CodexEndpoint;
   sendMessage: (msg: AbMessage) => void;
@@ -53,6 +79,11 @@ export interface CodexDriverOpts {
   // unavailable. Lazy because the augmentation that decides it is computed only
   // when the driver starts, after this object is constructed.
   memoryGuidance?: () => Promise<string | undefined>;
+  lead?: { instructions: string; onReadOnlyViolation(detail: string): void };
+  /** `gitCommonDir` is what the sandbox must never be able to write, hooks and config included. Absent for a worker in the project folder, which is given no extra roots to check. */
+  worker?: { writableRoots: readonly string[]; gitCommonDir?: string; mode: WorkerPermissionMode };
+  /** Test seam; production reads process.platform. */
+  platform?: NodeJS.Platform;
 }
 
 export class CodexDriver extends ChatSession {
@@ -114,14 +145,26 @@ export class CodexDriver extends ChatSession {
 
   private readonly diagnoseStartFailure?: () => Promise<string | null>;
   private readonly memoryGuidance?: () => Promise<string | undefined>;
+  private readonly lead?: CodexDriverOpts["lead"];
+  private readonly worker?: CodexDriverOpts["worker"];
+  private workerMode: WorkerPermissionMode = "default";
+  private readonly platform: NodeJS.Platform;
+  // Set when a config warning names a browser or computer-use key that stayed on,
+  // before the thread exists to be torn down.
+  private leadIgnoredKey: string | undefined;
+  private leadFailed = false;
 
   constructor(opts: CodexDriverOpts) {
-    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage, onAgentSession: opts.onAgentSession });
+    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage, onAgentSession: opts.onAgentSession, onExited: opts.onExited });
     this.ep = opts.endpoint;
     this.cwd = opts.cwd;
     this.selModel = opts.model;
     this.diagnoseStartFailure = opts.diagnoseStartFailure;
     this.memoryGuidance = opts.memoryGuidance;
+    this.lead = opts.lead;
+    this.worker = opts.worker;
+    if (opts.worker) this.workerMode = opts.worker.mode;
+    this.platform = opts.platform ?? process.platform;
     this.registerHandlers();
   }
 
@@ -152,12 +195,17 @@ export class CodexDriver extends ChatSession {
       clientInfo: { name: "antgrid-bridge", version: "0.1.0" },
       capabilities: { experimentalApi: true },
     });
+    if (this.lead) return this.startLead(resumeId);
     const guidance = await this.memoryGuidance?.();
     const developerInstructions = guidance ? await this.developerInstructionsWith(guidance) : undefined;
     const instructions = developerInstructions ? { developerInstructions } : {};
+    const workerParams = this.worker ? this.workerThreadParams() : {};
     if (resumeId) {
       try {
-        const res = (await this.ep.request("thread/resume", { threadId: resumeId, ...instructions })) as any;
+        const res = (await this.ep.request("thread/resume", {
+          threadId: resumeId, ...instructions, ...workerParams, ...this.reviewerParams(),
+        })) as any;
+        this.verifyWorkerEcho(res);
         this.threadId = res?.thread?.id ?? resumeId;
         this.seedFromThreadResponse(res);
         this.emitTranscriptReplay(codexResumeReplay(this.sessionId, res?.thread, this.cwd));
@@ -165,6 +213,7 @@ export class CodexDriver extends ChatSession {
         void this.discoverCapabilities();
         return this.threadId;
       } catch (err) {
+        if (err instanceof WorkerSandboxMismatch) throw err;
         throw new Error(`Could not resume Codex thread ${resumeId}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
       }
     }
@@ -172,11 +221,201 @@ export class CodexDriver extends ChatSession {
       cwd: this.cwd,
       ...(this.selModel ? { model: this.selModel } : {}),
       ...instructions,
+      ...workerParams,
+      ...this.reviewerParams(),
     })) as any;
+    this.verifyWorkerEcho(res);
     this.threadId = res?.thread?.id ?? "";
     this.seedFromThreadResponse(res);
     void this.discoverCapabilities();
     return this.threadId;
+  }
+
+  // A user config layer that outranks the params we sent would leave a worker less
+  // confined than the bridge assumes; the echo is the only place that shows it.
+  private verifyWorkerEcho(res: any): void {
+    if (!this.worker) return;
+    const sandbox = res?.sandbox;
+    const common = this.worker.gitCommonDir;
+    const forbidden = new Set(common === undefined ? [] : [common, join(common, "hooks"), join(common, "config")].map((d) => this.pathKey(d)));
+    const roots: unknown[] = Array.isArray(sandbox?.writableRoots) ? sandbox.writableRoots : [];
+    const reviewerOk = this.workerMode === "auto"
+      // A user echo is the safe direction: an account without the automatic reviewer asks the bridge.
+      ? res?.approvalsReviewer === AUTO_APPROVALS_REVIEWER || res?.approvalsReviewer === APPROVALS_REVIEWER
+      : res?.approvalsReviewer === APPROVALS_REVIEWER;
+    const problem = this.workerMode === "full"
+      ? (sandbox?.type !== "dangerFullAccess" ? `sandbox ${JSON.stringify(sandbox?.type ?? null)}`
+        : res?.approvalPolicy !== "never" ? `approval policy ${JSON.stringify(res?.approvalPolicy ?? null)}`
+        : undefined)
+      : (sandbox?.type !== "workspaceWrite" ? `sandbox ${JSON.stringify(sandbox?.type ?? null)}`
+        : res?.approvalPolicy !== "on-request" ? `approval policy ${JSON.stringify(res?.approvalPolicy ?? null)}`
+        : !reviewerOk ? `approvals reviewer ${JSON.stringify(res?.approvalsReviewer ?? null)}`
+        : roots.some((r) => typeof r === "string" && isAbsolute(r) && forbidden.has(this.pathKey(r))) ? "writable roots include the git admin directory"
+        : undefined);
+    if (!problem) return;
+    this.emitError(agentError({
+      category: "unknown",
+      message: "The worker stopped because Codex did not apply its sandbox settings.",
+      retryable: false,
+    }));
+    throw new WorkerSandboxMismatch(problem);
+  }
+
+  private pathKey(path: string): string {
+    const abs = resolvePath(path);
+    return this.platform === "win32" ? abs.toLowerCase() : abs;
+  }
+
+  private workerReviewer() {
+    return this.workerMode === "auto" ? AUTO_APPROVALS_REVIEWER : APPROVALS_REVIEWER;
+  }
+
+  private reviewerParams() {
+    if (this.worker) return { approvalsReviewer: this.workerReviewer() };
+    return this.lead ? { approvalsReviewer: AUTO_APPROVALS_REVIEWER } : {};
+  }
+
+  /** The Lead changed how freely workers run; takes effect on the next turn/start, which carries the overrides. */
+  setWorkerMode(mode: WorkerPermissionMode): void {
+    if (this.worker) this.workerMode = mode;
+  }
+
+  // Sent on every worker turn rather than only on a change: turn/start overrides apply "for this turn and
+  // subsequent turns", are idempotent, and a steering turn/start may ignore them.
+  private workerTurnParams() {
+    if (!this.worker) return {};
+    return {
+      approvalPolicy: this.workerMode === "full" ? "never" : "on-request",
+      approvalsReviewer: this.workerReviewer(),
+      sandboxPolicy: this.workerMode === "full"
+        ? { type: "dangerFullAccess" }
+        : {
+          type: "workspaceWrite",
+          writableRoots: [...this.worker.writableRoots],
+          networkAccess: false,
+          excludeTmpdirEnvVar: false,
+          excludeSlashTmp: false,
+        },
+    };
+  }
+
+  private workerThreadParams() {
+    // Thread-level config is fixed at thread/start, so a full worker carries it too: a later live
+    // switch to default or auto then runs under the same confinement settings as one that started there.
+    const config = {
+      // A user's `[windows] sandbox="elevated"` hangs every shell command under workspace-write.
+      ...(this.platform === "win32" ? { "windows.sandbox": "unelevated" } : {}),
+      "sandbox_workspace_write.writable_roots": [...(this.worker?.writableRoots ?? [])],
+    };
+    if (this.workerMode === "full") {
+      return { sandbox: "danger-full-access", approvalPolicy: "never", approvalsReviewer: APPROVALS_REVIEWER, config };
+    }
+    return { sandbox: "workspace-write", approvalPolicy: "on-request", approvalsReviewer: this.workerReviewer(), config };
+  }
+
+  private async startLead(resumeId?: string): Promise<string> {
+    const lead = this.lead!;
+    // Shares failLeadClosed's latch: a watch that fires before thread/start answers disposes
+    // the endpoint, and the start it rejects must not report a second, different violation.
+    const violate = (kind: Parameters<typeof leadViolation>[0], extra?: string): never => {
+      if (!this.leadFailed) {
+        this.leadFailed = true;
+        try { lead.onReadOnlyViolation(leadViolation(kind, extra)); } catch (err) { log.warn({ err }, "lead violation callback threw"); }
+      }
+      throw new Error("The orchestrator could not start read-only.");
+    };
+
+    let res: any;
+    try {
+      res = await this.ep.request("config/read", { cwd: this.cwd, includeLayers: true });
+    } catch (err) {
+      return violate("configUnreadable", String(err));
+    }
+    if (!res || typeof res.config !== "object" || !Array.isArray(res.layers)) {
+      return violate("configUnreadable", "no config layers");
+    }
+
+    // Layers, not the effective config: our own -c argv shows up as the sessionFlags
+    // layer, so the effective servers always contain antgrid_lead.
+    for (const layer of res.layers) {
+      if (layer?.name?.type === "sessionFlags" || layer?.disabledReason != null) continue;
+      if (Object.hasOwn(layer?.config?.mcp_servers ?? {}, LEAD_MCP_SERVER)) {
+        return violate("configConflict", `mcp_servers.${LEAD_MCP_SERVER} is configured`);
+      }
+    }
+
+    // Disabling a server that is not configured fails thread/start, so the session bus is switched off only
+    // when the user's config has it. Every other server the user configured stays on.
+    const disableBus = Object.hasOwn(res.config.mcp_servers ?? {}, BUS_MCP_SERVER);
+
+    const leadParams = {
+      sandbox: "read-only",
+      approvalPolicy: "on-request",
+      approvalsReviewer: AUTO_APPROVALS_REVIEWER,
+      developerInstructions: lead.instructions,
+      config: {
+        ...(this.platform === "win32" ? { "windows.sandbox": "unelevated" } : {}),
+        "features.apps": false,
+        "features.plugins": false,
+        "features.shell_tool": true,
+        "features.unified_exec": true,
+        "features.multi_agent": false,
+        "features.browser_use": false,
+        "features.in_app_browser": false,
+        "features.computer_use": false,
+        "features.image_generation": false,
+        ...(disableBus ? { [`mcp_servers.${BUS_MCP_SERVER}.enabled`]: false } : {}),
+      },
+    };
+
+    let started: any;
+    try {
+      started = resumeId
+        ? await this.ep.request("thread/resume", { threadId: resumeId, ...leadParams })
+        : await this.ep.request("thread/start", {
+            cwd: this.cwd,
+            ...(this.selModel ? { model: this.selModel } : {}),
+            ...leadParams,
+          });
+    } catch (err) {
+      return violate("sandboxNotReadOnly", String(err));
+    }
+    if (started?.sandbox?.type !== "readOnly") {
+      return violate("sandboxNotReadOnly", JSON.stringify(started?.sandbox ?? null));
+    }
+    // The legacy `sandbox` echo alone does not show network access, the approval policy or a permission profile.
+    if (started.sandbox.networkAccess === true) return violate("sandboxNotReadOnly", "network access is on");
+    if (started.approvalPolicy !== "on-request") return violate("sandboxNotReadOnly", `approval policy ${JSON.stringify(started.approvalPolicy ?? null)}`);
+    // A user echo is the safe direction: an account without the automatic reviewer asks the bridge.
+    if (started.approvalsReviewer !== AUTO_APPROVALS_REVIEWER && started.approvalsReviewer !== APPROVALS_REVIEWER) {
+      return violate("sandboxNotReadOnly", `approvals reviewer ${JSON.stringify(started.approvalsReviewer ?? null)}`);
+    }
+    const profileId = started.activePermissionProfile?.id;
+    if (started.activePermissionProfile != null && !(typeof profileId === "string" && /read-?only/i.test(profileId))) {
+      return violate("sandboxNotReadOnly", `permission profile ${JSON.stringify(profileId ?? null)}`);
+    }
+    if (this.leadIgnoredKey) return violate("sandboxNotReadOnly", this.leadIgnoredKey);
+
+    this.threadId = started?.thread?.id ?? resumeId ?? "";
+    this.seedFromThreadResponse(started);
+    if (resumeId) this.emitTranscriptReplay(codexResumeReplay(this.sessionId, started?.thread));
+    void this.discoverCapabilities();
+    return this.threadId;
+  }
+
+  // Idempotent: a Lead that cannot prove it is read-only is torn down, not left running.
+  private failLeadClosed(detail: string): void {
+    if (this.leadFailed) return;
+    this.leadFailed = true;
+    try { this.lead?.onReadOnlyViolation(detail); } catch (err) { log.warn({ err }, "lead violation callback threw"); }
+    const error = agentError({
+      category: "unknown",
+      message: "The orchestrator stopped because its read-only setup could not be confirmed.",
+      retryable: false,
+    });
+    this.emitError(error);
+    if (this.activeTurnId) this.closeTurn({ stopReason: "error", error });
+    this.ep.dispose();
   }
 
   // developerInstructions REPLACES the configured value, so the user's own are
@@ -226,7 +465,7 @@ export class CodexDriver extends ChatSession {
   }
 
   protected async sendPrompt(text: string, commandId?: string): Promise<void> {
-    if (commandId === "builtin:review") {
+    if (!this.lead && commandId === "builtin:review") {
       const instructions = text.trim();
       await this.ep.request("review/start", {
         threadId: this.threadId,
@@ -236,7 +475,7 @@ export class CodexDriver extends ChatSession {
       return;
     }
     const input: unknown[] = [];
-    if (commandId?.startsWith("skill:")) {
+    if (!this.lead && commandId?.startsWith("skill:")) {
       const name = commandId.slice("skill:".length);
       const path = this.skillPaths.get(commandId);
       if (path) {
@@ -250,7 +489,7 @@ export class CodexDriver extends ChatSession {
     } else {
       // Reachable when the app holds capabilities from another driver/session
       // (stale replay); the prompt still goes out, just without command routing.
-      if (commandId) log.warn("codex: unrecognized commandId %s; sending as plain prompt", commandId);
+      if (commandId && !this.lead) log.warn("codex: unrecognized commandId %s; sending as plain prompt", commandId);
       input.push({ type: "text", text });
     }
     await this.ep.request("turn/start", {
@@ -258,7 +497,8 @@ export class CodexDriver extends ChatSession {
       input,
       ...(this.selModel ? { model: this.selModel } : {}),
       ...(this.selEffort ? { effort: this.selEffort } : {}),
-      ...(this.selMode ? { permissions: this.selMode } : {}),
+      ...(this.selMode && !this.lead && !this.worker ? { permissions: this.selMode } : {}),
+      ...(this.worker ? this.workerTurnParams() : this.reviewerParams()),
     });
   }
 
@@ -266,7 +506,7 @@ export class CodexDriver extends ChatSession {
     if (!this.selModel && typeof res?.model === "string") this.selModel = res.model;
     if (!this.selEffort && typeof res?.reasoningEffort === "string") this.selEffort = res.reasoningEffort;
     const profile = res?.activePermissionProfile?.id;
-    if (!this.selMode && typeof profile === "string") this.selMode = profile;
+    if (!this.lead && !this.worker && !this.selMode && typeof profile === "string") this.selMode = profile;
     this.seedTurnsFromThread(res?.thread);
   }
 
@@ -293,8 +533,8 @@ export class CodexDriver extends ChatSession {
   private async discoverCapabilitiesInner(): Promise<void> {
     const [models, profiles, skills] = await Promise.allSettled([
       this.ep.request("model/list", {}),
-      this.ep.request("permissionProfile/list", {}),
-      this.ep.request("skills/list", { cwds: [this.cwd] }),
+      this.lead || this.worker ? Promise.resolve({ data: [] }) : this.ep.request("permissionProfile/list", {}),
+      this.lead ? Promise.resolve({ data: [] }) : this.ep.request("skills/list", { cwds: [this.cwd] }),
     ]);
     if (models.status === "fulfilled") {
       const data: any[] = Array.isArray((models.value as any)?.data) ? (models.value as any).data : [];
@@ -471,7 +711,19 @@ export class CodexDriver extends ChatSession {
     this.retractors.clear();
   }
 
+  /** The codex process ended. Intentional teardown is silent because dispose()
+   *  raises the disposed flag before the process is killed. */
+  processExited(code: number | null): void {
+    if (this.leadFailed) return;
+    this.clearBackgroundTasks();
+    this.endSession({
+      exitCode: code,
+      error: agentError({ category: "unknown", message: this.exitMessage("codex", code), retryable: false }),
+    });
+  }
+
   private registerHandlers(): void {
+    if (this.lead) this.registerLeadWatches();
     // codex died mid-turn (stdout closed before turn/completed): emit a terminal
     // turn-end so the app's active turn resolves instead of spinning. No-op when
     // idle. Runs only on an UNEXPECTED close — dispose() suppresses the
@@ -632,13 +884,32 @@ export class CodexDriver extends ChatSession {
       group.retract();
     });
 
-    this.ep.onRequest("item/commandExecution/requestApproval", (p, rpcId) =>
-      this.handleApproval(p, rpcId, {
+    this.ep.onRequest("item/commandExecution/requestApproval", (p, rpcId) => {
+      // A stdin write or human command is not a command line, and an unusable cwd would
+      // make the bridge assume the session's own copy; both fail toward asking.
+      const isCommand = p?.kind === undefined || p?.kind === null || p?.kind === "command";
+      const cwdOk = p?.cwd === undefined || p?.cwd === null
+        || (typeof p.cwd === "string" && p.cwd.length <= PERMISSION_CWD_MAX);
+      // Network, extra-permission and non-local-environment requests ask for more than running the
+      // command in the sandbox, so matching the command text would grant that too. Codex tags every
+      // ordinary request with environmentId "local", so only another environment counts.
+      const escalated = p?.networkApprovalContext != null || p?.additionalPermissions != null
+        || p?.proposedNetworkPolicyAmendments != null
+        || (p?.environmentId != null && p.environmentId !== "local");
+      const cmd = isCommand && cwdOk && !escalated
+        ? (typeof p?.command === "string" ? shellCommandText(p.command) : codexCommandText(p?.command))
+        : undefined;
+      const cwd = cmd && typeof p?.cwd === "string" ? p.cwd : undefined;
+      return this.handleApproval(p, rpcId, {
         // `command` is the whole `/bin/zsh -lc "…"` string, file bodies and
         // all when codex writes a file through a heredoc, so it travels as
         // the detail rather than as a title that has to fit on one line.
         title: "Run command?",
-        ...(typeof p?.command === "string" && p.command.length > 0 ? { detail: p.command } : {}),
+        ...(typeof p?.command === "string" && p.command.length > 0
+          ? { detail: p.command }
+          : cmd ? { detail: cmd.command } : {}),
+        ...(cmd ?? {}),
+        ...(cwd ? { cwd } : {}),
         options: [
           { optionId: "ok", label: "Allow", kind: "allow_once" },
           { optionId: "always", label: "Allow for session", kind: "allow_always" },
@@ -648,7 +919,8 @@ export class CodexDriver extends ChatSession {
         reply: (o) => ({
           decision: o === "ok" ? "accept" : o === "always" ? "acceptForSession" : o === null ? "cancel" : "decline",
         }),
-      }));
+      });
+    });
     this.ep.onRequest("item/fileChange/requestApproval", (p, rpcId) =>
       this.handleApproval(p, rpcId, {
         title: this.fileChangeTitle(p?.itemId),
@@ -770,6 +1042,8 @@ export class CodexDriver extends ChatSession {
   // reassemble the reply.
   private handleElicitation(p: any, rpcId?: number | string): Promise<unknown> {
     const plan = planElicitation(p);
+    // A form or link is for the user to fill in; the Lead only gets confirmations.
+    if (this.lead && plan.mode !== "confirm") return Promise.resolve({ action: "decline" });
     if (plan.mode === "confirm") {
       return this.handleApproval(p, rpcId, {
         title: plan.message || `Allow the ${String(p?.serverName ?? "MCP")} server to continue?`,
@@ -844,9 +1118,33 @@ export class CodexDriver extends ChatSession {
     }
   }
 
+  // Fail closed beyond the start-time checks: the session bus, or a server Codex brings up itself for
+  // a feature the Lead's config turns off (ChatGPT apps, computer use), coming up anyway, or a
+  // browser or computer-use key Codex only warned about, must stop the Lead. The user's own servers pass.
+  private registerLeadWatches(): void {
+    this.ep.onNotification("mcpServer/startupStatus/updated", (p) => {
+      const name = typeof p?.name === "string" ? p.name : "";
+      if (LEAD_FORBIDDEN_MCP_SERVERS.has(name)) this.failLeadClosed(leadViolation("toolsMismatch", `mcp server ${name}`));
+    });
+    const onWarning = (text: string) => {
+      if (LEAD_FAIL_CLOSED_WARNING.test(text)) {
+        const detail = leadViolation("sandboxNotReadOnly", text);
+        if (this.threadId) this.failLeadClosed(detail);
+        else this.leadIgnoredKey = detail;
+        return;
+      }
+      log.warn("codex config warning for lead session %s: %s", this.sessionId, text);
+    };
+    this.ep.onNotification("configWarning", (p) => onWarning([p?.summary, p?.details].filter((t) => typeof t === "string").join(" ")));
+    this.ep.onNotification("warning", (p) => onWarning(typeof p?.message === "string" ? p.message : ""));
+  }
+
   private handleApproval(p: any, rpcId: number | string | undefined, opts: {
     title: string;
     reason?: string;
+    command?: string;
+    commandExact?: boolean;
+    cwd?: string;
     detail?: string;
     options: Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
     reply: (optionId: string | null) => unknown;
@@ -859,13 +1157,33 @@ export class CodexDriver extends ChatSession {
         itemId: p?.itemId,
         title: opts.title,
         reason: opts.reason ?? p?.reason ?? undefined,
+        ...(opts.command !== undefined ? { command: opts.command } : {}),
+        ...(opts.commandExact !== undefined ? { commandExact: opts.commandExact } : {}),
+        ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}),
         ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
-        options: opts.options,
-      }, (o) => {
+        // The Lead is asked once per call; a remembered answer would outlive the call it was given for.
+        options: this.lead ? opts.options.filter((o) => o.kind !== "allow_always") : opts.options,
+      }, (o, note) => {
         this.retractors.delete(key);
         resolve(opts.reply(o));
+        if (note) this.steerDenyNote(note);
       }, group);
     });
+  }
+
+  // A codex decision carries no text, so the user's reason joins the running
+  // turn as their own words. After the decline, so the model reads it as the
+  // answer to the request it just lost; a turn that already ended drops it.
+  private steerDenyNote(note: string): void {
+    const turnId = this.activeTurnId;
+    if (!this.threadId || !turnId) return;
+    setTimeout(() => {
+      this.ep.request("turn/steer", {
+        threadId: this.threadId,
+        expectedTurnId: turnId,
+        input: [{ type: "text", text: `I denied that request. ${note}` }],
+      }).catch((err: unknown) => log.warn({ err }, "codex turn/steer with a deny reason failed"));
+    }, 0);
   }
 
   private fileChangeTitle(itemId: unknown): string {

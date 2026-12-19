@@ -30,9 +30,15 @@ ExploreGroupRowData _data({bool live = false, bool expanded = false}) =>
       expanded: expanded,
     );
 
-Future<void> _pump(WidgetTester tester, Widget child) => tester.pumpWidget(
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  CarbonDensity? density,
+}) => tester.pumpWidget(
   MaterialApp(
-    home: Scaffold(body: AbCarbonScope(child: child)),
+    home: Scaffold(
+      body: AbCarbonScope(density: density, child: child),
+    ),
   ),
 );
 
@@ -45,6 +51,31 @@ void main() {
       find.byType(TranscriptStatusIcon),
     );
     expect(icon.status, 'completed');
+  });
+
+  testWidgets('on touch the group title is quiet', (tester) async {
+    await _pump(
+      tester,
+      ExploreGroupRow(data: _data(), onToggle: () {}),
+      density: CarbonDensity.touch,
+    );
+    final title = tester.widget<Text>(find.text('Explored 2 files, 1 search'));
+    final theme = CarbonTheme.of(tester.element(find.byType(ExploreGroupRow)));
+    expect(title.style?.color, theme.colors.textSecondary);
+    expect(title.style?.fontSize, theme.typography.label.fontSize);
+  });
+
+  testWidgets('on desktop the group title keeps the reading style', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      ExploreGroupRow(data: _data(), onToggle: () {}),
+      density: CarbonDensity.compact,
+    );
+    final title = tester.widget<Text>(find.text('Explored 2 files, 1 search'));
+    final context = tester.element(find.byType(ExploreGroupRow));
+    expect(title.style, transcriptTitleStyle(context));
   });
 
   testWidgets('live group reads Exploring and spins', (tester) async {

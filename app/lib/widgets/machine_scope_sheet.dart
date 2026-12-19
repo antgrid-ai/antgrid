@@ -8,7 +8,7 @@ import '../providers/machine_directory.dart';
 import '../providers/machine_scope.dart';
 import '../providers/project_index.dart';
 import '../providers/project_work_status.dart';
-import '../providers/recent_sessions.dart';
+import '../providers/lead_sidebar.dart' show listedRecentSessionsProvider;
 import 'carbon_bottom_sheet.dart';
 import 'carbon_status_dot.dart';
 import 'machine_scope_menu.dart';
@@ -122,7 +122,7 @@ class MachineScopeSheet extends ConsumerWidget {
     ];
     final scope = ref.watch(machineScopeProvider);
     final notifier = ref.read(machineScopeProvider.notifier);
-    final rows = ref.watch(recentSessionsProvider);
+    final rows = ref.watch(listedRecentSessionsProvider);
     final statuses = ref.watch(recentSessionStatusesProvider);
 
     return CarbonModal.informational(

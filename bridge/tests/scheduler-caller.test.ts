@@ -25,6 +25,8 @@ function deps(entries: SessionEntry[], over: Partial<SchedulerCallerDeps> = {}):
     session: (id) => entries.find((e) => e.id === id),
     isLiveRun: (id, runId) => runId === `run-${id}`,
     launchedBySchedule: () => false,
+    leadRow: () => false,
+    leadOwned: () => false,
     runAgent: () => "claude-code",
     registryAgent: (name) => agentSpec(name),
     ...over,
@@ -186,12 +188,10 @@ describe("SessionManager scheduler markers", () => {
       const sm = manager();
       const s = sm.create("work", { tool: "claude-code" });
       sm.start(s.id);
-      const before = sm.handlerAvailability(s.id);
       const observation = sm.terminalObservation(s.id);
       // The calls `acceptsHookRun`'s wrapper makes for an absent run id.
       sm.isLiveRun(s.id, "");
       sm.isLiveRun(s.id, "wrong");
-      expect(sm.handlerAvailability(s.id)).toEqual(before);
       expect(sm.terminalObservation(s.id)).toEqual(observation);
     });
   });
@@ -248,6 +248,8 @@ describe("SessionManager scheduler markers", () => {
         session: (id) => sm.get(id),
         isLiveRun: (id, r) => sm.isLiveRun(id, r),
         launchedBySchedule: (id) => sm.launchedBySchedule(id),
+        leadRow: () => false,
+        leadOwned: () => false,
         runAgent: (id, r) => sm.liveRunAgent(id, r),
         registryAgent: (name) => agentSpec(name),
       }, s.id, runId);

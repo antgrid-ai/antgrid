@@ -5,6 +5,7 @@ import type { AgentDescriptor, SessionEntry } from "./protocol";
 import type { BranchRemoteStatus } from "./git-branches";
 import type { DeviceStats } from "./device-stats";
 import type { SessionBusGrants } from "antgrid-wire";
+import type { LeadAdvertSummary } from "./lead/contracts";
 import type { AgentReachLevel } from "./session-bus/request-policy";
 import { MAX_CAPABILITY_CARD_PROJECTS, type OsCard, type RepoCard } from "./capability-card";
 
@@ -218,6 +219,8 @@ export interface ProjectSummary {
   /** Normalized origin, as on the relay advert's `gitRemote`: null = probed with
    *  no remote, absent = not probed yet. */
   gitRemote?: string | null;
+  /** Same Lead summary as the relay advert; absent for a cold project or with the Lead off. */
+  lead?: LeadAdvertSummary;
 }
 
 /** One paired phone as surfaced to the desktop mobile-devices hub. Mirror of the

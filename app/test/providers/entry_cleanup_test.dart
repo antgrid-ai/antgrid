@@ -154,9 +154,6 @@ void main() {
           tool: 'claude',
           label: 'Claude Code',
           chatCapable: true,
-          judgeCapable: true,
-          handlerTerminal: true,
-          handlerChat: true,
         ),
       });
       // Written by hand: nothing produces this blob any more (QR pairing is

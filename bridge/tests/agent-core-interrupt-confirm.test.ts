@@ -176,7 +176,7 @@ test("Esc on claude with a marker appended after the key closes the turn", async
 test("Esc at a question on a CLI without the Interrupt hook retires the question too", async () => {
   // Claude before 2.1.337 fires no hook when a question is escaped; the marker
   // below is all it leaves (shapes as 2.1.332 writes them). Closing only the
-  // work turn left the Handler's card and the push latch up.
+  // work turn left the push latch up.
   const fake = fakeInterruptDeps();
   const folder = makeFolder();
   const id = crypto.randomUUID();
@@ -185,26 +185,19 @@ test("Esc at a question on a CLI without the Interrupt hook retires the question
   // A seeded session has no live run, so its hook posts would read as stale.
   const accepts = spyOn(SessionManager.prototype, "acceptsHookRun").mockReturnValue(true);
   try {
-    const { bus, sent, interrupted } = await boot(fake, folder);
+    const { bus, interrupted } = await boot(fake, folder);
     const port = Number(readFileSync(join(abDir, "api.port"), "utf8").trim());
     const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${port}${path}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    const escalations = () => sent.filter((m): m is Extract<AbMessage, { type: "handler:status" }> => m.type === "handler:status")
-      .at(-1)?.sessions.find((x) => x.terminalId === id)?.escalations;
     const permission = (nth: number) => ({
       type: "permission_request", terminalId: id, promptTool: "AskUserQuestion", message: `Permission needed ${nth}`,
     });
 
-    bus.dispatchInbound(createMessage("handler:configure", {
-      projectId: core!.projectId, terminalId: id, armed: true,
-    }), "control", "loopback");
-    await waitFor(() => escalations() !== undefined, "the armed slot");
     await post("/handler-event", {
       terminalId: id, agent: "claude", event: "question", promptId: "toolu_1",
       promptTool: "AskUserQuestion", detail: "Which env?",
     });
-    await waitFor(() => escalations()?.length === 1, "the question's escalation");
     expect(await (await post("/notify", permission(1))).json()).toEqual({ ok: true, suppressed: true });
 
     keystroke(bus, id, "\x1b");
@@ -216,7 +209,6 @@ test("Esc at a question on a CLI without the Interrupt hook retires the question
     await fake.ticks[0]!();
 
     expect(interrupted).toContain(id);
-    await waitFor(() => escalations()?.length === 0, "the escalation retired");
     expect(await (await post("/notify", permission(2))).json()).not.toEqual({ ok: true, suppressed: true });
   } finally {
     accepts.mockRestore();

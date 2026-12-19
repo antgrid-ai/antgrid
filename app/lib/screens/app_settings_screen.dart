@@ -9,10 +9,12 @@ import '../billing/pricing_visibility.dart';
 import '../design/ab_carbon.dart';
 import '../design/ab_carbon_theme.dart';
 import '../design/app_toast.dart';
+import '../lead/lead_strings.dart';
 import '../models/pending_nav.dart';
 import '../models/settings_section.dart';
 import '../providers/agent_transport.dart';
 import '../providers/auth.dart';
+import '../providers/lead.dart';
 import '../providers/ui_attention_providers.dart';
 import '../services/account_api.dart';
 import '../services/app_settings_service.dart';
@@ -369,6 +371,10 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
     final service = ref.read(appSettingsServiceProvider.notifier);
     final signedIn = ref.watch(currentUserProvider).value != null;
     final nativeUpgrade = ref.watch(nativeUpgradePlatformProvider);
+    final leadSupported = ref
+        .watch(machineLeadSupportProvider)
+        .values
+        .any((v) => v);
 
     // Links that land while this screen is already up (and back/forward over
     // them) drain here; the initState post-frame callback covers the mount.
@@ -389,6 +395,7 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
           service,
           signedIn,
           nativeUpgrade,
+          leadSupported,
         );
         return _isDialog
             ? _buildDialogBody(scoped, sections)
@@ -419,6 +426,7 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
     AppSettingsService service,
     bool signedIn,
     bool nativeUpgrade,
+    bool leadSupported,
   ) {
     final t = CarbonTheme.of(scoped);
     return <_Section>[
@@ -557,7 +565,8 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
         section: SettingsSection.privacy,
         keywords:
             '$_kMemoryLink $_kTerminalCopyTitle $_kTerminalCopyCaption '
-            '$_kTelemetryTitle $_kTelemetryCaption',
+            '$_kTelemetryTitle $_kTelemetryCaption'
+            '${leadSupported ? ' $kLeadRawTranscriptTitle $kLeadRawTranscriptCaption' : ''}',
         children: [
           Align(
             alignment: AlignmentDirectional.centerStart,
@@ -585,6 +594,16 @@ class _AppSettingsScreenState extends ConsumerState<AppSettingsScreen> {
               () => service.setTelemetryEnabled(v),
             ),
           ),
+          if (leadSupported)
+            _SettingToggle(
+              title: kLeadRawTranscriptTitle,
+              caption: kLeadRawTranscriptCaption,
+              value: settings.showLeadRawTranscript,
+              onChanged: (v) => _run(
+                'set show lead raw transcript',
+                () => service.setShowLeadRawTranscript(v),
+              ),
+            ),
         ],
       ),
       // Everything here acts on an account, so with none there is nothing

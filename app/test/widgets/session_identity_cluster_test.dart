@@ -12,6 +12,7 @@ import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/focused_tools.dart';
+import 'package:antgrid/providers/project_index.dart';
 import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/services/account_agents_api.dart';
@@ -167,6 +168,47 @@ void main() {
       for (final f in [project, session]) {
         expect(tester.widget<Text>(f).style!.decoration, isNot(TextDecoration.underline));
       }
+    });
+
+    testWidgets('an Orchestrator session names the copy it runs in, not the merged '
+        'group nor the shared antgrid.yaml name', (tester) async {
+      await tester.pumpWidget(
+        _host(
+          const TitleBarBreadcrumb(),
+          project: 'antgrid',
+          session: const SessionEntry(
+            id: 'lead-1',
+            name: 'Orchestrator',
+            createdAt: 0,
+            lastUsedAt: 0,
+            archived: false,
+            running: false,
+            role: 'lead',
+          ),
+          extra: [
+            projectGroupsProvider.overrideWithValue(const [
+              ProjectGroup(
+                key: 'name:antgrid',
+                name: 'antgrid',
+                members: [
+                  ProjectMember(
+                    machineId: 'local',
+                    entryId: _projectId,
+                    projectId: _projectId,
+                    name: 'calm-glade',
+                  ),
+                ],
+              ),
+            ]),
+          ],
+        ),
+      );
+      await _settle(tester);
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('breadcrumb-project'))).data,
+        'calm-glade',
+      );
     });
 
     testWidgets('tapping the session opens the Carbon rename dialog', (

@@ -4,7 +4,7 @@ import * as agentPayloads from "antgrid-agents/payloads";
 import { z } from "zod";
 import { MemoryRequestRecordSchema, MemoryResultSchema } from "antgrid-memory";
 import { AbConfigSchema } from "./config";
-import { KNOWN_TIERS } from "./entitlement";
+import { LeadActionSchema, LeadAdvertSummarySchema, LeadNoticeSchema, LeadStateWireSchema } from "./lead/contracts";
 import {
   ARTIFACT_CHUNK_B64_MAX,
   ARTIFACT_CHUNK_BYTES,
@@ -680,6 +680,9 @@ const AgentProjectsMessage = BaseMessage.extend({
       // yet or an older bridge, and the app must keep those apart the way
       // `SessionBusRepoKeys.probed` does.
       gitRemote: z.string().nullable().optional(),
+      // The project's Lead at a glance for sidebars; sent only for a warm project
+      // whose bridge has the Lead turned on.
+      lead: LeadAdvertSummarySchema.optional(),
     }),
   ),
   // Machine-level: the remote-access switch's live state, stamped on every
@@ -704,6 +707,7 @@ const AgentDescriptorSchema = z.object({
   label: z.string(),
   installUrl: z.url().optional(),
   chatCapable: z.boolean(),
+  // Always false: no Handler exists any more. Kept so apps that predate its removal, whose parser requires both, still list every agent.
   judgeCapable: z.boolean(),
   handler: z.object({ terminal: z.boolean(), chat: z.boolean() }),
   approvalPolicies: z.object({
@@ -711,6 +715,9 @@ const AgentDescriptorSchema = z.object({
     chat: z.array(z.enum(["default", "bypass"])),
   }),
   approvalPolicyRisk: z.enum(["bypasses-approvals", "bypasses-approvals-and-sandbox"]).optional(),
+  // Always emitted by a bridge that knows the Lead; false for every tool while the Lead is off.
+  leadCapable: z.boolean(),
+  leadUnavailable: z.enum(["not_yet", "no_read_only"]).optional(),
 });
 export type AgentDescriptor = z.infer<typeof AgentDescriptorSchema>;
 
@@ -984,11 +991,14 @@ const NotificationPushMessage = BaseMessage.extend({
   sessionId: z.string().optional(),
   projectId: z.string().optional(),
   // WHO reported this: the agent itself, not the bridge speaking about it — the
-  // two are one shape, and the Handler's wrap-up is `task_complete` on the slot
-  // it is armed on (see push-dispatcher.ts). Absent must mean "keep it", so this
-  // marks the suppressible half. Stamped by {@link agentNotification}, not by
-  // hand. Not mirrored in the app — nothing on the far side reads it.
-  origin: z.literal("agent").optional(),
+  // two are one shape. Absent must mean "keep it", so this marks the
+  // suppressible half. Stamped by {@link agentNotification} or
+  // {@link bridgeNotification}, not by hand. Not mirrored in the app — nothing
+  // on the far side reads it.
+  // "bridge" marks a push the bridge itself raised about a session (setup
+  // settled). It reaches the phone like any other but says nothing about the
+  // agent's turn, so the work-status fold must not read it as a turn end.
+  origin: z.enum(["agent", "bridge"]).optional(),
 });
 
 /** The app encodes its persistent X25519 push key as standard base64 of the raw
@@ -1046,668 +1056,6 @@ const MachineStatsMessage = BaseMessage.extend({
   ramTotalBytes: DeviceStatsBytes,
   ramAvailableBytes: DeviceStatsBytes,
   cpuPercent: z.number().min(0).max(100).optional(),
-});
-
-// Wire mirror of InstructionItem (handler/backlog.ts) — the live instruction
-// stack, shared by configure (set) and status (per-session snapshot). Mirrored
-// by hand rather than imported, for the same reason the Dart app mirrors it a
-// third time: bridge-internal storage must not be able to move the wire
-// contract silently. Keep the three in lockstep.
-export const InstructionItemWire = z.object({
-  id: z.string(),
-  text: z.string(),
-  dependsOn: z.array(z.string()).optional(),
-  condition: z.string().optional(),
-  status: z.enum(["queued", "active", "done", "blocked", "skipped", "failed"]),
-  outcome: z.string().optional(),
-  evidence: z.string().optional(),
-  createdAt: z.number(),
-});
-
-// Every backlog operation resolves an id to at most one item, so a duplicate id
-// leaves the shadowed copy unreachable by any transition and `allTerminal` false
-// forever — a session that can never wrap up. backlog.ts checks uniqueness at
-// the boundary rather than assuming it, and for anything the app sends this is
-// that boundary.
-const BacklogWire = z.array(InstructionItemWire).refine(
-  (items) => new Set(items.map((i) => i.id)).size === items.length,
-  { message: "duplicate item id" },
-);
-
-// Payload-only schema for the parseMessageFast hot path, which matches
-// KNOWN_TYPES and checks NOTHING else; agent-core re-parses the whole payload
-// with this before arming. It re-parses the payload wholesale rather than the
-// fields it acts on one by one because BacklogWire's duplicate-id refine has to
-// run over the list before it is stored — a shadowed item is unreachable by any
-// transition, leaving a session that can never wrap up.
-//
-// Arming deliberately carries no required payload: one tap arms with whatever
-// the session already holds. Any rule making `armed: true` demand a filled-in
-// field puts a form back in front of that tap, which is the thing 1-tap arming
-// exists to remove — so keep this schema free of whole-payload rules.
-//
-// HandlerConfigureMessage below is this shape inside a message envelope and must
-// stay in lockstep, or the hot path admits what the union rejects. Field-level
-// rules (BacklogWire) ride along through `.shape`; a whole-payload `.refine`
-// would have to be written on both.
-
-// The judge's lens: what it LOOKS FOR and ASKS ABOUT, added on top of the rules.
-// A lens only adds questions — autonomy is derived from the rules, so no value
-// here moves where the line between handling and escalating sits, changes what a
-// transition must cite, or withholds a transition the evidence supports.
-//
-// A bounded enum rather than free text because the value selects BRIDGE-AUTHORED
-// prompt text: nothing a sender types is interpolated by choosing one. The user's
-// own words travel separately as `brief`, fenced as user text.
-//
-// `brief` is therefore the ONE free-text field of this schema that reaches the
-// judge prompt, and it is defended in depth: the sanity cap below, a clip to the
-// prompt budget in the engine, a collapse to one line so it cannot forge a header,
-// a bullet naming it as the user's words, a standing sentence saying it authorises
-// nothing, and — mechanically, not by wording — no path from it to
-// authorizeInstruction (see the invariants on HandlerEngine.instruct).
-export const HandlerLensSchema = z.enum(["pm", "qa", "critic", "release"]);
-export type HandlerLens = z.infer<typeof HandlerLensSchema>;
-
-export const HandlerConfigureWire = z.object({
-  terminalId: z.string(),
-  armed: z.boolean(),
-  // The session objective in the user's own words.
-  goal: z.string().optional(),
-  // Absent = leave the stored backlog untouched, `[]` = clear it — the same
-  // absent-vs-empty split as judgeTool below. Extraction appends to the
-  // bridge's copy behind a non-blocking arm, so a sender that always shipped a
-  // full backlog would overwrite items it never saw.
-  backlog: BacklogWire.optional(),
-  // Per-SESSION judge choice, persisted in the terminal's handler-session
-  // record by arm(). Empty string = clear back to default (the session's own
-  // tool / CLI default model); absent = leave the stored choice untouched.
-  judgeTool: z.string().optional(),
-  judgeModel: z.string().optional(),
-  // The retired posture key, still shipped by an app that predates the lens.
-  // Declared as a plain unbounded string, and read only to say once that it
-  // selected nothing: agent-core re-parses this whole payload before arming, so
-  // a value refused here — an unrecognised preset, or a length — would drop the
-  // goal, the backlog, the judge picks and the arm itself. It aliases to the
-  // unnamed default and never to a lens; a posture was an autonomy dial, and
-  // autonomy is derived from the rules.
-  personality: z.string().optional(),
-  // The lens this session judges under. Absent = leave the stored lens
-  // untouched, the same absent-keeps rule judgeTool follows; "" = back to the
-  // unnamed default, which is the rules alone. An empty string rather than a
-  // JSON null because a sender that omits null-valued keys from its payload
-  // could not then say "clear" at all — only "keep".
-  role: z.union([HandlerLensSchema, z.literal("")]).optional(),
-  // The user's own words for what else to look for, added beneath the lens.
-  // Absent = keep, "" = clear.
-  //
-  // The bound is HandlerInstructWire.text's refuse-only-the-absurd one, NOT the
-  // prompt budget (MAX_BRIEF_CHARS, handler/decision.ts), which the engine applies
-  // by CLIPPING. agent-core re-parses the whole configure payload with this schema
-  // before arming, so a length refused here would drop the goal, the backlog, the
-  // judge picks and the arm itself — a user who tapped Arm Handler over a long
-  // sentence and walked away unwatched.
-  brief: z.string().max(10_000).optional(),
-});
-
-const HandlerConfigureMessage = BaseMessage.extend({
-  type: z.literal("handler:configure"),
-  projectId: z.string(),
-}).extend(HandlerConfigureWire.shape);
-
-// Mid-flight instruction stacking: one sentence in, extracted items appended to
-// the session's backlog. Payload-only schema for the same reason as
-// HandlerConfigureWire — parseMessageFast admits it on the discriminator alone,
-// so agent-core re-parses with this before the text reaches extraction, and the
-// envelope below rides on `.shape` so the two cannot drift apart.
-//
-// Keep whole-payload rules off this schema too: stacking is one line typed on a
-// phone, and a cross-field precondition would put a form in front of it.
-export const HandlerInstructWire = z.object({
-  terminalId: z.string(),
-  // Untrusted remote text that ends up interpolated into the extraction prompt.
-  // Extraction truncates for prompt budget; the cap is here so an absurd payload
-  // is refused at the wire instead of being carried that far.
-  text: z.string().max(10_000),
-  // Present = this frame ANSWERS the standing ask with this id and is NOT a new
-  // instruction. Optional because the schema is a plain non-strict z.object and
-  // an older bridge strips it — which is only safe because the app never sends
-  // it to a session whose snapshot did not advertise the capability the frame
-  // relies on: `askAnswer` for an ask answered here alone, `escalationAnswer` for
-  // the `delivered` note below. When it IS present and names nothing, instruct
-  // fails CLOSED rather than falling through to today's path: an answer silently
-  // promoted to an authorizing, extracting instruction is exactly the laundering
-  // the ask shape exists to prevent.
-  escalationId: z.string().max(64).optional(),
-  // Present = the sender ALREADY typed this text into the session, and this frame
-  // is a note so the judge learns its question was answered. Absent = the words
-  // reached nobody but this bridge, which is what an ask's answer is.
-  //
-  // A property of the CHANNEL, never derived from the row it names: reconcileAsks
-  // clears `nonBlocking` on any agent event while the app holds a cached row, so a
-  // row-derived reading would tell the judge an ask's answer had reached the agent
-  // when it reached nobody — and then forbid it from ever asking again.
-  delivered: z.literal(true).optional(),
-  // Which one-tap option on that row the user pressed. Only meaningful beside
-  // `delivered`, and it names the option rather than carrying its words: those are
-  // resolved from THIS bridge's own persisted row, exactly the way handler:answer
-  // resolves an ask's option, so what is banked is the string the card actually
-  // offered and never a string the frame supplied. `text` still carries what the
-  // app put into the session — the frame stays self-describing — but on a tapped
-  // note it is not what is banked.
-  //
-  // Absent = the sender typed the answer, which is what every frame written before
-  // this field means. Present without `delivered`, instruct fails CLOSED rather
-  // than guessing: the cross-field rule lives there and not in a `.refine()` here,
-  // because whole-payload rules on this schema put a form in front of one line
-  // typed on a phone (see the header above).
-  choiceId: z.string().min(1).max(40).optional(),
-});
-
-const HandlerInstructMessage = BaseMessage.extend({
-  type: z.literal("handler:instruct"),
-  projectId: z.string(),
-}).extend(HandlerInstructWire.shape);
-
-// One tap on an ask's option. `escalationId` is REQUIRED and `choiceId` is
-// REQUIRED: a dedicated verb whose id resolution fails CLOSED is what keeps a
-// cross-language field-name typo, and a row retired between the render and the
-// tap, from degrading into an authorizing handler:instruct. No `text` field, ever
-// — the option's words are judge-authored, so they are resolved bridge-side from
-// the persisted row and never travel back through the one channel that mints
-// lifts (see quickChoicesFor in handler/engine.ts).
-//
-// Payload-only schema for the same reason as HandlerInstructWire: parseMessageFast
-// admits it on the discriminator alone, so agent-core re-parses with this before
-// the engine retires a row, and the envelope below rides on `.shape` so the two
-// cannot drift apart.
-export const HandlerAnswerWire = z.object({
-  terminalId: z.string(),
-  escalationId: z.string().max(64),
-  choiceId: z.string().min(1).max(40),
-});
-
-const HandlerAnswerMessage = BaseMessage.extend({
-  type: z.literal("handler:answer"),
-  projectId: z.string(),
-}).extend(HandlerAnswerWire.shape);
-
-// One tap-to-answer option on a quick-choice escalation. `text` is sent as
-// the USER's own reply through the ordinary reply transport, so it must be
-// something a session can actually receive: whitespace alone is dropped by every
-// consumer, which turns the chip into a button that silently does nothing.
-// Control characters are rejected rather than flattened — a one-tap sends text the
-// user never opened in an editable field, and an embedded CR would submit two lines
-// into the PTY.
-//
-// `choiceId` names the intent so a notification action can round-trip back to the
-// app; it is identity, never authority. Nothing may derive an authorization lift
-// from it (see quickChoicesFor in handler/engine.ts).
-//
-// Hand-mirrors EscalationChoiceSchema (handler/session-store.ts); field-level
-// rules ride into HandlerEscalationMessage through `.shape`, so they must live
-// here rather than on the enclosing object.
-const EscalationChoiceWire = z.object({
-  choiceId: z.string().min(1).max(40),
-  // Non-empty refined on top of `.min(1)`: a whitespace-only label is truthy but
-  // draws a blank button on the card that stops the session.
-  label: z.string().min(1).max(40).regex(/^[^\x00-\x1f\x7f]+$/).refine((t) => t.trim().length > 0),
-  text: z.string().min(1).max(400).regex(/^[^\x00-\x1f\x7f]+$/).refine((t) => t.trim().length > 0),
-  // What taking this chip commits to, one clause, shown under the button. New and
-  // optional, so no bound any row already on disk was written under moves and an app
-  // that predates it renders exactly what it renders today.
-  cost: z.string().min(1).max(160).regex(/^[^\x00-\x1f\x7f]+$/)
-    .refine((t) => t.trim().length > 0).optional(),
-});
-
-const uniqueChoiceIds = (cs: { choiceId: string }[]): boolean =>
-  new Set(cs.map((c) => c.choiceId)).size === cs.length;
-
-// Shared by the one-shot escalation push and the per-session status snapshot
-// (which replays unanswered escalations so a reconnecting/restarted app can
-// rebuild answerable rows, not just a pending count).
-//
-// Hand-mirrors OpenEscalationSchema (handler/session-store.ts), which persists the
-// same payload, and the Dart mirror in app/lib/models/handler_state.dart.
-const OpenEscalationWire = z.object({
-  escalationId: z.string(),
-  question: z.string(),
-  reasoning: z.string(),
-  draftReply: z.string(),
-  urgency: z.enum(["normal", "high"]),
-  floorRule: z.string().optional(),
-  // How the app collects the answer: absent/"reply" = free-text reply sheet;
-  // "resolve_in_session" = an option-based prompt (permission / structured
-  // question) that must be resolved in the chat UI — injected text can't
-  // answer it, and auto-approval is deliberately impossible (see engine).
-  //
-  // "guard_blocked" = a REPORT that a harness guard (reply shape, the HARD
-  // floor, the runaway guard) refused an action Handler wanted to take. A typed
-  // line does not answer it — the action was never taken — so only
-  // `handler:dismiss` retires one, and the bridge never mints `choices` for it:
-  // this row exists BECAUSE a guard refused this exact text, and a one-tap that
-  // re-sent it would be the thinnest human in the loop there is.
-  kind: z.enum(["reply", "resolve_in_session", "guard_blocked"]).optional(),
-  // Quick choices, optional exactly the way `kind` is: absent means "free-text
-  // reply", so an app that predates this renders its reply sheet unchanged. Two is
-  // the floor because one chip is a card with no alternative, and the free-text
-  // escape hatch is app-authored — never an entry here — so no bridge can ship a
-  // card without one.
-  //
-  // The uniqueness refinement rides the ARRAY, not this object, so `.shape` below
-  // still carries it into HandlerEscalationMessage: every surface resolves a tap
-  // by first match, so a repeated choiceId sends text the user did not read.
-  choices: z.array(EscalationChoiceWire).min(2).max(3)
-    .refine(uniqueChoiceIds, "choiceId must be unique").optional(),
-  at: z.number(),
-  // The session did NOT stop for this one: it was raised on a pass that had
-  // already replied to the agent, so the work went on and the user answers when
-  // they can. Absent means what every row before this field meant — the session
-  // stopped and is waiting.
-  //
-  // Spelled `nonBlocking` and not `blocking` on purpose: the naive truthiness
-  // test (`if (e.nonBlocking)`) is then the SAFE reading on a row that predates
-  // the field AND on one an older bridge stripped it from and re-persisted.
-  // `blocking?: boolean` inverts that, and the failure is one character wide,
-  // silent, and repeated at every reader in two languages.
-  //
-  // An app may only act on this when the session's own snapshot also advertised
-  // `askAnswer`: a bridge can read this field off a record a newer bridge wrote
-  // and re-emit it faithfully while having no verb that answers one, so the row
-  // cannot be its own capability signal.
-  nonBlocking: z.boolean().optional(),
-  // Backlog ids the answer does not gate. The app re-derives the count from its
-  // own copy of the backlog rather than trusting a number, so a stale id costs a
-  // smaller count and never a wrong claim.
-  unblocked: z.array(z.string().max(64)).max(10).optional(),
-  // The tap-to-answer options on an ASK. A separate field from `choices` and
-  // never a second producer into it: a `choices` entry carries `text` that the
-  // ordinary reply transport types into the PTY, and an ask must send the agent
-  // nothing. There is deliberately no `text` here — `label` IS the whole payload,
-  // resolved bridge-side from the persisted row, so what the user reads on the
-  // button is exactly what the judge is told they chose. See quickChoicesFor's
-  // comment in handler/engine.ts for the authorization argument this shape rests
-  // on.
-  //
-  // `label` is bounded at 80 rather than the 40 EscalationChoiceWire allows
-  // because there a label only names a reply that travels separately, while here
-  // it has to carry the whole answer as a sentence.
-  //
-  // The uniqueness refinement rides the ARRAY for the reason `choices`' does:
-  // `.shape` below carries it into HandlerEscalationMessage, and a repeated
-  // choiceId resolves a tap to an option the user did not read.
-  askOptions: z.array(z.object({
-    choiceId: z.string().min(1).max(40),
-    label: z.string().min(1).max(80),
-    cost: z.string().min(1).max(160),
-    // z.literal(true), not z.boolean(): absent and `false` must mean one thing,
-    // and a literal makes the second spelling unsayable.
-    recommended: z.literal(true).optional(),
-  })).min(2).max(4).refine(uniqueChoiceIds, "choiceId must be unique").optional(),
-});
-
-// One snapshot, as the app sees it. Shared by the one-shot advert and the
-// per-project replay on `handler:status`, the same way OpenEscalationWire is
-// shared — an app that reconnected (or restarted) after the advert must still be
-// able to offer the undo.
-//
-// Project-scoped rather than session-scoped on purpose: a snapshot outlives the
-// armed session that took it, because the wrap-up summary offering the undo is
-// read long after the session disarmed.
-export const HandlerSnapshotWire = z.object({
-  snapshotId: z.string(),
-  // The supervised slot the flagged reply was injected into.
-  terminalId: z.string(),
-  at: z.number(),
-  action: z.enum(["reset_hard", "force_push", "rm_rf", "git_clean"]),
-  // The command segment that triggered the snapshot.
-  trigger: z.string(),
-  // One line describing what was actually saved.
-  summary: z.string(),
-  // "available" = undoable now; "undone" = spent, a repeat tap is a no-op;
-  // "failed" = the last attempt failed and may be retried (`detail` says why).
-  // Only an entry the bridge actually captured is ever advertised: an action the
-  // snapshot could not protect is an activity row, never an undo offer.
-  state: z.enum(["available", "undone", "failed"]),
-  detail: z.string().optional(),
-});
-
-const HandlerSnapshotMessage = BaseMessage.extend({
-  type: z.literal("handler:snapshot"),
-  projectId: z.string(),
-}).extend(HandlerSnapshotWire.shape);
-
-// One wrap-up report, as the app sees it — the summary the notification spends
-// once, kept. Replayed on `handler:status` for a sharper version of the reason
-// the snapshots are: the wrap-up is what DISARMS the session, so by the time the
-// report is worth reading its session is gone from `sessions` and nothing else on
-// this frame names it. The activity row that carries the same prose cannot stand
-// in — `handler:activity` is not replayed, and the jsonl behind it is read back
-// only as the newest HANDLER_HISTORY_RECORDS of one project's feed, which a
-// finished session's report is not guaranteed to still be inside.
-//
-// What this shape freezes, deliberately: MAX_STORED_WRAPUPS (5) records, each up
-// to 4 outcome groups x 8 sampled items x 120 chars, plus 3 blocked reasons and a
-// goal at the same 120 — ~22K characters per status frame at the worst. That is
-// why the item text is clipped at 120 rather than previewForUser's 300 default:
-// handler:status is a REPLAY_TYPE, held by reference in the bus cache, emitted
-// twice per handler event, and encrypted across the relay to a phone.
-//
-// The open-undo count is NOT here. It outlives the report — an undo taken
-// afterwards spends the entry, a re-arm retires the offers outright — so the app
-// derives it live from `snapshots` on this same frame. `blockedTotal` and
-// `blockedReasons` are frozen for the opposite reason: the session that could
-// re-derive them no longer exists.
-export const HandlerWrapUpWire = z.object({
-  wrapUpId: z.string(),
-  // The supervised slot the session ran in.
-  terminalId: z.string(),
-  at: z.number(),
-  goal: z.string(),
-  outcomes: z.array(z.object({
-    status: z.enum(["done", "failed", "blocked", "skipped"]),
-    // The TRUE count `items` is sampled from, which is what makes "+N more"
-    // recoverable without a second number that could disagree with it.
-    total: z.number().int().nonnegative(),
-    items: z.array(z.string()),
-  })),
-  blockedTotal: z.number().int().nonnegative(),
-  blockedReasons: z.array(z.string()),
-});
-
-// One-tap undo of a snapshot the bridge advertised. Payload-only schema for the
-// same reason as HandlerConfigureWire: parseMessageFast admits it on the
-// discriminator alone, so agent-core re-parses with this before anything runs.
-//
-// No terminalId: the id names the entry, and the entry carries its own session
-// and project path. Undo is deliberately NOT gated on authorization —
-// anyone who can drive this project can already drive its terminal, and a second
-// authorization concept would only make the safety net harder to reach than the
-// action it reverses.
-export const HandlerUndoWire = z.object({
-  snapshotId: z.string(),
-});
-
-const HandlerUndoMessage = BaseMessage.extend({
-  type: z.literal("handler:undo"),
-  projectId: z.string(),
-}).extend(HandlerUndoWire.shape);
-
-// The user acknowledging a `guard_blocked` escalation — the only thing that
-// retires one, since nothing the agent or the user does next answers a report
-// about an action Handler never took. Payload-only for the same reason as
-// HandlerUndoWire: parseMessageFast admits on the discriminator alone, so
-// agent-core re-parses with this before the engine sees it.
-//
-// It carries a terminalId where handler:undo carries none, because an escalation
-// lives on one supervised session while a snapshot is project-scoped and names
-// its own session through the store.
-export const HandlerDismissWire = z.object({
-  terminalId: z.string(),
-  escalationId: z.string(),
-});
-
-const HandlerDismissMessage = BaseMessage.extend({
-  type: z.literal("handler:dismiss"),
-  projectId: z.string(),
-}).extend(HandlerDismissWire.shape);
-
-export const HandlerAvailabilitySchema = z.object({
-  state: z.enum(["unknown", "preparing", "available", "unavailable"]),
-  reason: z.string().optional(),
-});
-export type HandlerAvailability = z.infer<typeof HandlerAvailabilitySchema>;
-
-const HandlerSessionSnapshot = z.object({
-  terminalId: z.string(),
-  state: z.enum(["watching", "handling", "needs_you", "parked"]),
-  pendingEscalations: z.number().int().nonnegative(),
-  armedAt: z.number(),
-  // Mirrors instructions[0], so it moves if the store ever trims past
-  // MAX_INSTRUCTIONS (session-store.ts) — a live drift, documented rather than
-  // fixed here.
-  goal: z.string(),
-  backlog: BacklogWire,
-  escalations: z.array(OpenEscalationWire),
-  // The BACKOFF POLICY the engine picked — how long to wait and on what curve —
-  // never a reason; `parkCause` below carries that. With `parkedUntil` (epoch ms)
-  // it drives the countdown chip. Present only while state is "parked".
-  parkKind: z.enum(["limit", "outage"]).optional(),
-  // Who the pause is ATTRIBUTABLE to, which `parkKind` cannot say: that field is
-  // the backoff policy, and the two diverge on the case that named this one — a
-  // judge call of ours timing out parks as `outage` and read on the bar as the
-  // AGENT's provider being down. Optional because a park predating it, on disk or
-  // from an older bridge, is honestly unattributed; an app with no cause falls
-  // back to the policy's own copy.
-  parkCause: z.enum(["agent_limit", "agent_failure", "judge_failure"]).optional(),
-  parkedUntil: z.number().optional(),
-  // Per-session judge choice (absent = session default tool / CLI default model).
-  judgeTool: z.string().optional(),
-  judgeModel: z.string().optional(),
-  // How much of the Handler this session can actually get, so the app can tell
-  // "cannot report at all" from "armed and quiet" (HandlerObservability in
-  // handler/engine.ts). Optional and appended LAST: an older app still parses
-  // the snapshot, and every key it reads keeps its position.
-  observability: z.enum(["full", "escalate_only", "unsupported"]).optional(),
-  availability: HandlerAvailabilitySchema.optional(),
-  // Presence IS the capability signal, the way `observability`'s is and unlike
-  // `wrapUps`, where absent and empty mean the same thing: this bridge accepts
-  // handler:answer and an escalationId-bearing handler:instruct for this
-  // session's asks. ABSENT means an app must treat every `nonBlocking` row as an
-  // ordinary blocking escalation, because it has no way to answer one that would
-  // not land in the PTY. This exists because the ask ROW cannot advertise
-  // itself: a bridge that can READ the record field but not answer it (a Store
-  // rollback onto a record a newer bridge wrote) re-emits `nonBlocking`
-  // faithfully.
-  askAnswer: z.literal(true).optional(),
-  // An answer is parked and has not been relayed to the agent yet. State, not
-  // capability — a bridge with nothing parked simply omits it.
-  askAnswerPending: z.boolean().optional(),
-  // The lens this session judges under, and the user's brief beneath it. Both
-  // optional and appended LAST for the reason `observability` is: an older app
-  // still parses the snapshot and every key it already reads keeps its position.
-  //
-  // STATE, not a capability signal, unlike `askAnswer`: an absent `role` is the
-  // unnamed default rather than a bridge that cannot do lenses, and `brief` is
-  // present only when non-empty. What this bridge ACCEPTS rides the status frame's
-  // top-level `lenses` instead.
-  role: HandlerLensSchema.optional(),
-  brief: z.string().optional(),
-  // A window onto the full instruction list the store keeps (session-store.ts),
-  // not the list itself: `goal` above is the only other string this snapshot
-  // spends on it, and the app has nowhere durable to put more than a few — this
-  // is a REPLAY_TYPE and handler:activity, where a stacked sentence would
-  // otherwise show up, is not. Entry #1 stays pinned rather than dropped even
-  // when it falls out of the newest four: it is what names the session on the
-  // card headline, the wrap-up card, and the wrap-up push (see firstInstruction,
-  // engine.ts), and a window that could drop it would open a fresh divergence
-  // from those surfaces one tap wide. `total - items.length` is exactly what got
-  // elided BETWEEN position 0 and position 1 — always, since nothing between
-  // position 1 and the end is ever missing — which is what makes a
-  // non-contiguous window legible without a second count that could disagree
-  // with it. `total` is the RETAINED count — the entries `items` was windowed
-  // out of, so the two can never disagree — not a lifetime one: pushInstruction
-  // splices the oldest away past MAX_INSTRUCTIONS and nothing counts what it
-  // has already dropped. Optional
-  // and appended LAST for the reason `observability` is: an older app still
-  // parses the snapshot and every key it already reads keeps its position. A
-  // bridge that HAS this field always sends it, including `{ total: 0, items:
-  // [] }` for an armed session nobody has instructed — absence means "this
-  // bridge predates the list", never "no instructions".
-  instructions: z.object({
-    total: z.number().int().nonnegative(),
-    items: z.array(z.string().max(120)).max(5),
-  }).optional(),
-  // Presence IS the capability signal, the way `askAnswer`'s is: this bridge reads
-  // a `delivered` note on handler:instruct that names a BLOCKING row and banks the
-  // sentence for the judge instead of authorizing and extracting it as a new
-  // instruction. An app that sends the note to a bridge without this gets the old
-  // behaviour on the wrong verb — a session-long grant nobody read, plus a backlog
-  // item no terminal status can resolve — which is why the app must never send it
-  // uninvited. Absent means: send the reply and nothing else.
-  escalationAnswer: z.literal(true).optional(),
-});
-
-// Why this machine will not run the Handler, in the words the app has to answer
-// with. Mirrors `EntitlementRefusal` (./entitlement.ts) — the REFUSED half of
-// the verdict only, which is what makes presence on a status frame mean
-// "refused" with no second boolean to disagree with.
-//
-// A refusal is otherwise invisible: it leaves the slot in the ordinary
-// not-armed state, which is exactly what a tap that never registered looks
-// like, and the engine's warn line is on a machine the reader may not be
-// sitting at. This is the one thing the bridge knows and the app cannot derive.
-//
-// The two reasons are two different sentences, and collapsing them would send
-// half the users to the wrong fix: `not_entitled` is the paywall and the app
-// offers the upgrade, `unreadable` is a machine whose credentials stopped
-// answering and the app says to sign in again.
-export const HandlerEntitlementWire = z.object({
-  reason: z.enum(["not_entitled", "unreadable"]),
-  // The tier the claim carried, when it carried a recognised one — so the
-  // upgrade copy can name the plan the machine is actually on. Absent for
-  // `unreadable`, which is the case of having no readable tier at all.
-  tier: z.enum(KNOWN_TIERS).optional(),
-});
-
-const HandlerStatusMessage = BaseMessage.extend({
-  type: z.literal("handler:status"),
-  projectId: z.string(),
-  // What an absent per-session judgeTool resolves to for PTY slots (the
-  // project agent tool) — chat slots resolve from their own SessionEntry.tool
-  // app-side. Judge overrides themselves are per-session (see snapshot).
-  defaultTool: z.string().optional(),
-  // The lens ids this bridge accepts. PRESENCE is the capability advert, the way a
-  // snapshot's `observability` is; the contents say which ids, so a newer app can
-  // offer the intersection and never send one this bridge would refuse.
-  //
-  // Top-level rather than per session because `sessions` holds ARMED sessions only,
-  // and the surface that needs this most is the arm sheet — a slot with no snapshot
-  // to read.
-  lenses: z.array(HandlerLensSchema).optional(),
-  sessions: z.array(HandlerSessionSnapshot),
-  // Every snapshot this project still knows about, replayed for the same reason
-  // escalations are: an app that restarted between the advert and the tap would
-  // otherwise have no way to reach the undo. Not nested under a session — the
-  // sessions array holds only ARMED sessions, and a wrapped-up one is exactly
-  // when the offer matters most.
-  snapshots: z.array(HandlerSnapshotWire),
-  // Every wrap-up report this project still holds, appended LAST and optional
-  // the way a session snapshot appends `observability`: an older app still
-  // parses the frame and every key it already reads keeps its position. Absent
-  // and [] mean the same thing — unlike `observability`, presence here is not a
-  // capability signal, so a bridge with nothing to report simply omits it.
-  wrapUps: z.array(HandlerWrapUpWire).optional(),
-  // Present ONLY while this machine refuses Handler; absent is the ordinary
-  // entitled machine AND every bridge predating the field, which want the same
-  // rendering. Appended LAST for the reason `wrapUps` is — an older app still
-  // parses the frame and every key it already reads keeps its position.
-  //
-  // Project-scoped rather than per session, because entitlement is neither: it
-  // is a fact about the account behind the machine, and a session-shaped copy
-  // would have nowhere to live on the surface that needs it most — the shield
-  // over a session that is not armed and, while this is set, cannot become so.
-  entitlement: HandlerEntitlementWire.optional(),
-});
-
-const HandlerEscalationMessage = BaseMessage.extend({
-  type: z.literal("handler:escalation"),
-  projectId: z.string(),
-  terminalId: z.string(),
-}).extend(OpenEscalationWire.shape);
-
-const HandlerActivityMessage = BaseMessage.extend({
-  type: z.literal("handler:activity"),
-  projectId: z.string(),
-  recordId: z.string(),
-  at: z.number(),
-  terminalId: z.string(),
-  // Kept in lockstep with ActivityRecord.decision (handler/config.ts) and the
-  // app's handler_state.dart. One kind per item outcome rather than a single
-  // "item_resolved": a skip is as consequential as a completion, so the feed
-  // distinguishes them without parsing the reason text.
-  decision: z.enum([
-    "continue", "handle", "escalate",
-    "armed", "goal_edited",
-    "item_done", "item_blocked", "item_skipped", "item_failed",
-    "instruction_dropped", "instruction_authorized", "instruction_amended",
-    "floor_warning", "evidence_rejected",
-    "wrapped_up", "parked", "resumed",
-    "asked", "ask_rejected", "answered",
-  ]),
-  reason: z.string(),
-  detail: z.string().optional(),
-});
-
-/**
- * How many records one `handler:history:page` carries.
- *
- * The app's own buffer caps at 200 and nothing establishes the feed is
- * scrolled, so this is a single answer rather than the first of a series —
- * `terminal:history:request` pages because scrollback is unbounded and people
- * genuinely scroll it, which is not this feed. Adding `beforeRecordId` later
- * keeps every field below, so nothing here has to be unpicked for it.
- */
-export const HANDLER_HISTORY_RECORDS = 50;
-
-/**
- * One record as `handler:history:page` carries it — the `handler:activity`
- * payload minus `type`/`projectId`, which is also exactly the on-disk shape, so
- * a page needs no transformation.
- *
- * `decision` is a bare string where the live frame's is an enum, and the
- * difference is deliberate. A live frame is written by THIS build, so it can
- * only hold a kind this build knows. A page is read off a log that any past or
- * future build may have appended to, and that log is the only durable,
- * decision-by-decision account of a finished session — so a kind not in the
- * enum must still arrive. Rejecting it would drop the whole page over one old
- * row. The app types the field as a String for the same reason and renders an
- * unknown kind as that row's raw reason.
- */
-const HandlerActivityRecordWire = z.object({
-  recordId: z.string(),
-  at: z.number(),
-  terminalId: z.string(),
-  decision: z.string(),
-  reason: z.string(),
-  detail: z.string().optional(),
-});
-
-/**
- * Ask for the newest slice of a project's activity log.
- *
- * Project-scoped, not checkout-scoped, matching `handler:activity`: the bridge
- * resolves the log from `projectId` alone, and a `checkoutId` here would be a
- * second, conflicting answer to a question already settled.
- */
-export const HandlerHistoryRequestWire = z.object({
-  requestId: z.string().uuid(),
-});
-
-const HandlerHistoryRequestMessage = BaseMessage.extend({
-  type: z.literal("handler:history:request"),
-  // Carried so the app can file the answer, and echoed back from the receiving
-  // core's OWN id rather than from this field — a frame naming another project
-  // must not read that project's log.
-  projectId: z.string(),
-}).extend(HandlerHistoryRequestWire.shape);
-
-const HandlerHistoryPageMessage = BaseMessage.extend({
-  type: z.literal("handler:history:page"),
-  projectId: z.string(),
-  requestId: z.string().uuid(),
-  /**
-   * Newest first, matching the app's buffer, which prepends live rows at index
-   * 0 and renders unreversed. The log is oldest-first, so the reader reverses
-   * it — a silent order flip renders a correct feed upside down.
-   */
-  records: z.array(HandlerActivityRecordWire).max(HANDLER_HISTORY_RECORDS),
-  /**
-   * Older records exist that this page does not carry. It must be RENDERED, not
-   * merely carried: a feed showing the newest 50 of 300 with nothing saying so
-   * presents a truncated history as a complete one.
-   */
-  truncated: z.boolean(),
 });
 
 const AgentHelloMessage = BaseMessage.extend({
@@ -1834,13 +1182,13 @@ export const SessionMemberCardSchema = z.object({
 // Identity plus the labels a row renders from, so the other end of an exchange
 // resolves with no lookup on a machine that cannot reach the one it names.
 // Bounded because they ride every frame that names that end AND are
-// interpolated into a Handler instruction, where the delivery template
+// interpolated into an injected instruction, where the delivery template
 // sanitizes them further.
 //
 // The card is the exception to that second half: hostnames and a repo path are
-// exactly what the Handler's authorizer reads as a grant, so no template may put
-// it in a WRAPPER. It travels as fenced data or as a tool answer, and never
-// through `HandlerEngine.instruct` (see session-bus/delivery.ts).
+// exactly what an instruction-authorizing caller reads as a grant, so no
+// template may put it in a WRAPPER. It travels as fenced data or as a tool
+// answer, and never as an authorizing instruction (see session-bus/delivery.ts).
 export const SessionMemberRefSchema = SessionMemberKeySchema.extend({
   machineLabel: z.string().max(120).optional(),
   projectLabel: z.string().max(120).optional(),
@@ -1948,6 +1296,10 @@ const SessionEntrySchema = z.object({
     startedAt: z.number(),
     finishedAt: z.number().optional(),
   }).optional(),
+  // Lead linkage. The wire schema is strict; the fail-closed read of a damaged
+  // value is on the persisted entry (session-manager.ts).
+  role: z.enum(["lead", "unreadable"]).optional(),
+  leadTaskId: z.string().min(1).max(64).optional(),
 });
 
 const SessionListMessage = BaseMessage.extend({
@@ -2677,9 +2029,42 @@ const MemoryResultMessage = BaseMessage.extend({
   error: z.object({ code: z.string(), message: z.string() }).optional(),
 });
 
+const LeadRequestMessage = BaseMessage.extend({
+  type: z.literal("lead:request"),
+  requestId: z.string().min(1).max(100),
+  action: LeadActionSchema,
+});
+
+const LeadResultMessage = BaseMessage.extend({
+  type: z.literal("lead:result"),
+  requestId: z.string(),
+  ok: z.boolean(),
+  result: z.record(z.string(), z.unknown()).optional(),
+  // `detail` is LeadRefusal.detail, for example ALREADY_ANSWERED { state }.
+  error: z.object({ code: z.string(), message: z.string(), detail: z.record(z.string(), z.unknown()).optional() }).optional(),
+});
+
+const LeadStateMessage = BaseMessage.extend({
+  type: z.literal("lead:state"),
+  ...LeadStateWireSchema.shape,
+});
+
+const LeadNoticeMessage = BaseMessage.extend({
+  type: z.literal("lead:notice"),
+  projectId: z.string(),
+  notice: LeadNoticeSchema,
+});
+
+/** `parseMessageFast` checks only the type, so the handler re-parses the action with this. */
+export const LeadRequestWire = LeadRequestMessage.pick({ requestId: true, action: true });
+
 export const AbMessageSchema = z.discriminatedUnion("type", [
   MemoryRequestMessage,
   MemoryResultMessage,
+  LeadRequestMessage,
+  LeadResultMessage,
+  LeadStateMessage,
+  LeadNoticeMessage,
   ...clipboardMessages,
   AgentHelloMessage,
   PortDetectedMessage,
@@ -2723,17 +2108,6 @@ export const AbMessageSchema = z.discriminatedUnion("type", [
   DeviceStatsMessage,
   MachineStatsRequestMessage,
   MachineStatsMessage,
-  HandlerConfigureMessage,
-  HandlerInstructMessage,
-  HandlerStatusMessage,
-  HandlerEscalationMessage,
-  HandlerActivityMessage,
-  HandlerHistoryRequestMessage,
-  HandlerHistoryPageMessage,
-  HandlerSnapshotMessage,
-  HandlerUndoMessage,
-  HandlerDismissMessage,
-  HandlerAnswerMessage,
   GitStatusMessage,
   GitDiffRequestMessage,
   GitDiffContentMessage,
@@ -2881,21 +2255,6 @@ export type PushRegister = z.infer<typeof PushRegisterMessage>;
 export type DeviceStatsMsg = z.infer<typeof DeviceStatsMessage>;
 export type MachineStatsRequestMsg = z.infer<typeof MachineStatsRequestMessage>;
 export type MachineStatsMsg = z.infer<typeof MachineStatsMessage>;
-export type HandlerInstructionItem = z.infer<typeof InstructionItemWire>;
-export type HandlerConfigureMsg = z.infer<typeof HandlerConfigureMessage>;
-export type HandlerInstructMsg = z.infer<typeof HandlerInstructMessage>;
-export type HandlerSessionSnapshot = z.infer<typeof HandlerSessionSnapshot>;
-export type HandlerStatusMsg = z.infer<typeof HandlerStatusMessage>;
-export type HandlerEntitlement = z.infer<typeof HandlerEntitlementWire>;
-export type HandlerEscalationMsg = z.infer<typeof HandlerEscalationMessage>;
-export type HandlerActivityMsg = z.infer<typeof HandlerActivityMessage>;
-export type HandlerActivityRecordPayload = z.infer<typeof HandlerActivityRecordWire>;
-export type HandlerHistoryRequestMsg = z.infer<typeof HandlerHistoryRequestMessage>;
-export type HandlerHistoryPageMsg = z.infer<typeof HandlerHistoryPageMessage>;
-export type HandlerSnapshotMsg = z.infer<typeof HandlerSnapshotMessage>;
-export type HandlerUndoMsg = z.infer<typeof HandlerUndoMessage>;
-export type HandlerDismissMsg = z.infer<typeof HandlerDismissMessage>;
-export type HandlerAnswerMsg = z.infer<typeof HandlerAnswerMessage>;
 export type GitStatus = z.infer<typeof GitStatusMessage>;
 export type GitDiffRequest = z.infer<typeof GitDiffRequestMessage>;
 export type GitDiffContent = z.infer<typeof GitDiffContentMessage>;
@@ -2990,6 +2349,10 @@ export type PreviewUrlEntry = z.infer<typeof PreviewUrlEntrySchema>;
 export type RpcRequest = z.infer<typeof RequestMessage>;
 export type MemoryRequest = z.infer<typeof MemoryRequestMessage>;
 export type MemoryResult = z.infer<typeof MemoryResultMessage>;
+export type LeadRequest = z.infer<typeof LeadRequestMessage>;
+export type LeadResult = z.infer<typeof LeadResultMessage>;
+export type LeadStateFrame = z.infer<typeof LeadStateMessage>;
+export type LeadNoticeFrame = z.infer<typeof LeadNoticeMessage>;
 export type RpcResponse = z.infer<typeof ResponseMessage>;
 export type AgentItem = z.infer<typeof AgentItemSchema>;
 export type AgentError = z.infer<typeof AgentErrorSchema>;
@@ -3141,6 +2504,14 @@ export function agentNotification(
   return createMessage("notification:push", { ...payload, origin: "agent" });
 }
 
+/** A `notification:push` the bridge raised about a session without the agent
+ *  having said anything (see `origin` on NotificationPushMessage). */
+export function bridgeNotification(
+  payload: Omit<MessagePayload<"notification:push">, "origin">,
+): Extract<AbMessage, { type: "notification:push" }> {
+  return createMessage("notification:push", { ...payload, origin: "bridge" });
+}
+
 /**
  * Wrap a resume-replay as a single `agent:transcript-replay` frame, or null
  * when there is nothing to replay.
@@ -3181,6 +2552,7 @@ export function parseMessage(raw: string): AbMessage | null {
  */
 const KNOWN_TYPES = new Set<string>([
   "memory:request", "memory:result",
+  "lead:request", "lead:result", "lead:state", "lead:notice",
   ...CLIPBOARD_MESSAGE_TYPES,
   "terminal:output", "terminal:input", "terminal:started", "terminal:exited", "terminal:notification", "terminal:bell",
   "terminal:start", "terminal:stop", "terminal:forget", "terminal:resize", "terminal:size", "agent:status",
@@ -3190,9 +2562,6 @@ const KNOWN_TYPES = new Set<string>([
   "ports:update", "preview:url",
   "agent:projects", "agent:tools", "stream-ready", "control:result",
   "command:run", "command:output", "command:done", "notification:push", "push:register", "device:stats", "machine:stats:request", "machine:stats",
-  "handler:configure", "handler:instruct", "handler:status", "handler:escalation", "handler:activity",
-  "handler:history:request", "handler:history:page",
-  "handler:snapshot", "handler:undo", "handler:dismiss", "handler:answer",
   "git:status", "git:diff", "git:diff-content",
   "git:list-branches", "git:branches", "git:checkout", "git:checkout-result",
   "git:commit", "git:commit-result", "git:discard", "git:discard-result",

@@ -8,10 +8,13 @@ import type { LaunchAugmentation, McpInjectCtx } from "../types";
 // at spawn time, so the port and terminal id stay symbolic here and one file
 // serves every terminal on the machine. An unset variable can arrive as the
 // literal `${…}`, which the server's numeric guard already reads as absent.
+// The profile marker is set only for lead-made workers; elsewhere the server sees
+// the literal and must compare exact values.
 const MCP_ENV = {
   ANTGRID_API_PORT: "${ANTGRID_API_PORT}",
   ANTGRID_TERMINAL_ID: "${ANTGRID_TERMINAL_ID}",
   ANTGRID_RUN_ID: "${ANTGRID_RUN_ID}",
+  ANTGRID_MCP_PROFILE: "${ANTGRID_MCP_PROFILE}",
 } as const;
 
 // Deliberately NOT under `<abDir>/plugin/claude`: `--plugin-dir` also loads a

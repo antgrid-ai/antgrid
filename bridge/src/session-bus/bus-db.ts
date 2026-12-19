@@ -220,7 +220,7 @@ function run<T>(abDir: string, fn: (db: Database) => T): T {
   try {
     const dir = sessionBusMachineDir(abDir);
     // 0700/0600, the mode every durable store under the state dir is written
-    // with (`discovery.ts`, `handler/session-store.ts`, `host-discovery.ts`).
+    // with (`discovery.ts`, `host-discovery.ts`).
     // One file now holds every message body, held frame, rendered delivery line
     // and peer relay slot id on the machine, so it is the LAST of them that may
     // be left at the umask default. SQLite gives `-wal` and `-shm` the mode of

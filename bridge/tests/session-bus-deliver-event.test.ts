@@ -48,7 +48,7 @@ test("a notify becomes exactly one line, keyed by the message id", () => {
 test("a first contact on a thread renders the notify template and names the thread", () => {
   const line = lineForEvent(event({ threadId: "th-9", opensThread: true }))!;
   expect(line.kind).toBe("notify");
-  expect(line.text).toContain("delivery: notify (template v3)");
+  expect(line.text).toContain("delivery: notify (template v4)");
   expect(line.text).toContain("has sent this session a message.");
   expect(line.text).toContain('use antgrid_notify on thread "th-9".');
 });
@@ -56,7 +56,7 @@ test("a first contact on a thread renders the notify template and names the thre
 test("a notify on a thread this receiver already holds renders the reply template", () => {
   const line = lineForEvent(event({ threadId: "th-9", opensThread: false }))!;
   expect(line.kind).toBe("reply");
-  expect(line.text).toContain("delivery: reply (template v3)");
+  expect(line.text).toContain("delivery: reply (template v4)");
   expect(line.text).toContain("has answered on a thread this session already");
 });
 

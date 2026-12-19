@@ -13,8 +13,6 @@ export { agentRuntime };
 export const AGENTS = agentRuntime.agents;
 export const BY_HOOK_NAME = agentRuntime.byHookName;
 export const agentSpec = agentRuntime.get;
-export const judgeCapable = agentRuntime.judgeCapable;
-export const handlerObservable = agentRuntime.handlerObservable;
 export const isChatCapableTool = agentRuntime.isChatCapable;
 export const prepareTerminalLaunch = agentRuntime.prepareTerminal;
 export const resolveStructuredTitle = agentRuntime.resolveStructuredTitle;
