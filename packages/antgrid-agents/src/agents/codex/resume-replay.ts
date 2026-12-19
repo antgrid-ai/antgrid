@@ -20,12 +20,12 @@ function stamped(m: AbMessage, at: number | undefined): AbMessage {
   return m;
 }
 
-// thread/resume returns the rollout history IN THE RESPONSE (thread.turns), not
-// as replayed item/started notifications — see codex-rs app-server
-// thread_resume.rs::thread_resume_returns_rollout_history. So we synthesize the
-// same agent:* frames the live stream would have produced, in order, from the
-// response. Historical turns are closed (end_turn); the app renders them as
-// completed transcript before the first new prompt.
+// codex hands back stored history as Turn records (from thread/turns/list, or
+// inline in thread/resume on builds that predate excludeTurns), never as
+// replayed item/started notifications. So we synthesize the same agent:* frames
+// the live stream would have produced, in order. Historical turns are closed
+// (end_turn); the app renders them as completed transcript before the first
+// new prompt.
 export function codexResumeReplay(sessionId: string, thread: any, cwd?: string): AbMessage[] {
   const out: AbMessage[] = [];
   const turns: any[] = Array.isArray(thread?.turns) ? thread.turns : [];

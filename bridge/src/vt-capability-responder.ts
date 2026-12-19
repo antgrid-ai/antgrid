@@ -20,6 +20,14 @@
  * one costs a missing optimization and never a hang.
  */
 
+/**
+ * The OSC 7501 (program status, rev 0.4) feature-detection reply. Its body
+ * differs from the `?` query on purpose, so a PTY that echoes it back is not
+ * read as a fresh query. Agents emit nothing until this answers.
+ */
+const PROGRAM_STATUS_REPLY =
+  "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
+
 /** Longest prefix of an in-flight escape sequence carried between chunks. */
 const MAX_CARRY = 256;
 
@@ -86,7 +94,9 @@ export interface VtCapabilityResponderOptions {
   /** Cursor colour, as an xterm OSC 12 `rgb:` value. */
   cursor: string;
   /**
-   * `"osc-colors"` answers ONLY OSC 10/11/12 and ignores every other form.
+   * `"osc-colors"` answers ONLY OSC 10/11/12 and the OSC 7501 probe (no VT
+   * parser answers that one, so narrowing must not drop it) and ignores every
+   * other form.
    * For a `TerminalSession` whose `TerminalFrameSource` has installed a
    * parser-boundary responder (`terminal-frames/queries.ts`) for everything
    * else, an unnarrowed instance would answer DA1/DA2/DA3/DSR/DECRQM/Kitty a
@@ -189,6 +199,7 @@ export class VtCapabilityResponder {
   private answer(m: RegExpExecArray): string | null {
     const [full, oscWhich, oscTerm, da2, da3, da1, xtver, decrqm] = m;
 
+    if (oscWhich === "7501") return PROGRAM_STATUS_REPLY;
     if (oscWhich !== undefined) {
       const rgb = this.colors[oscWhich];
       return rgb ? `\x1b]${oscWhich};${rgb}${oscTerm}` : null;

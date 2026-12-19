@@ -157,10 +157,13 @@ export async function toPosts(
     // Drained before the event branch, not inside it: codex writes hook stdin
     // for every one of these events and a pipe nobody reads can block it.
     const raw = await readStdin();
-    if (invocation.event === "permission-request") {
-      // Older running terminals may still invoke the pre-review hook.
-      return [];
-    } else if (invocation.event === "post-tool-use") {
+    // Older running terminals may still invoke the pre-review hook.
+    if (invocation.event === "permission-request") return [];
+    // Any command hook running is the proof the /hook-alive probe waits for, so
+    // every one answers it. With SessionStart alone, live sessions whose Stop
+    // hook later posted task_complete had already been written off by the probe.
+    if (terminalId) posts.push({ port, path: "/hook-alive", body: { terminalId } });
+    if (invocation.event === "post-tool-use") {
       // A sibling tool completing mid-turn is still activity, re-asserting
       // "working" between UserPromptSubmit and Stop the same way Claude's
       // catch-all PostToolUse does.
@@ -192,15 +195,12 @@ export async function toPosts(
         },
       });
     } else if (invocation.event === "session-start") {
-      if (terminalId) posts.push({ port, path: "/hook-alive", body: { terminalId } });
       const input = parseOrEmpty(CodexSessionStartPayloadSchema, raw);
       if (input?.transcript_path) {
         posts.push(titlePost(port, terminalId, input.session_id, "codex", {
           transcriptPath: input.transcript_path,
         }));
       }
-    } else if (terminalId) {
-      posts.push({ port, path: "/hook-alive", body: { terminalId } });
     }
   }
 

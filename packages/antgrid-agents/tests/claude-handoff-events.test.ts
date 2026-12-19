@@ -135,3 +135,35 @@ test("a prompt command that ends the file is still emitted", async () => {
   const events = await parse([user("<command-name>/fix</command-name><command-args>last words</command-args>")]);
   expect(genuine(events)).toEqual(["last words"]);
 });
+
+// Shapes as Claude Code 2.1.346 writes them in terminal mode: a prompt typed
+// while a tool runs is an attachment with no user record after it, and the same
+// attachment type carries task notifications and peer hand-backs.
+const queued = (prompt: string, origin: Record<string, unknown>, commandMode = "prompt") => ({
+  type: "attachment",
+  isSidechain: false,
+  attachment: { type: "queued_command", prompt, commandMode, origin, ...(origin.kind === "human" ? { humanTurn: true } : {}) },
+});
+
+test("a prompt typed mid-turn is a user event; task notifications and peer hand-backs are not", async () => {
+  const events = await parse([
+    user("fix the parser"),
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } }] } },
+    queued("also cover the empty file", { kind: "human" }),
+    queued("<task-notification>done</task-notification>", { kind: "task-notification", producer: "session-task" }, "task-notification"),
+    queued("[Subagent hand-back] report", { kind: "peer", from: "a3a0", senderTaskId: "a3a0" }),
+    queued("note without a mode", { kind: "human" }, "bash"),
+    queued("   ", { kind: "human" }),
+    user([{ type: "tool_result", tool_use_id: "t1", content: "ok" }]),
+  ]);
+  expect(genuine(events)).toEqual(["fix the parser", "also cover the empty file"]);
+  expect(events.find((e) => e.kind === "user" && e.text === "also cover the empty file")?.at).toBe("claude-code.jsonl:3");
+});
+
+test("a queued prompt flushes a pending prompt command ahead of it", async () => {
+  const events = await parse([
+    user("<command-name>/fix</command-name><command-args>repair the parser</command-args>"),
+    queued("and the lexer", { kind: "human" }),
+  ]);
+  expect(genuine(events)).toEqual(["repair the parser", "and the lexer"]);
+});

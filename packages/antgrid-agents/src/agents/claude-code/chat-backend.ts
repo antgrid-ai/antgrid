@@ -3,6 +3,7 @@ import { confirmOptions, confirmReply, planElicitation, McpElicitationContentSch
 import { type AbMessage } from "../../protocol";
 import type { ClaudeQueryLike, PromptStreamController } from "./spawn";
 import type { ConfigPick } from "../../structured/set-config";
+import type { PromptOrigin } from "../../structured/structured-driver";
 import {
   ChatSession,
   type ChatSessionProfile,
@@ -895,7 +896,7 @@ export class ClaudeDriver extends ChatSession {
     if (!this.controller) throw new Error("claude session not started");
   }
 
-  protected async sendPrompt(text: string, commandId?: string): Promise<void> {
+  protected async sendPrompt(text: string, commandId?: string, origin?: PromptOrigin): Promise<void> {
     const turnId = this.activeTurnId ?? "";
     // Slash command → send the literal "/name args"; the CLI parses it.
     const body = !this.lead && commandId?.startsWith("cmd:") ? `/${commandId.slice(4)}${text.trim() ? " " + text : ""}` : text;
@@ -906,7 +907,12 @@ export class ClaudeDriver extends ChatSession {
     // Taken before the push, so the CLI's on-disk stamp for this prompt is never earlier.
     this.livePrompt = { turnId, prompt: body, at: Date.now() };
     this.pushHistory({ type: "user", message: { role: "user", content: body } });
-    this.controller?.push({ type: "user", message: { role: "user", content: body }, parent_tool_use_id: null } as any);
+    // Only a caller-supplied origin is forwarded: the CLI fails closed on an
+    // absent one, which is the right answer for any text no person typed.
+    this.controller?.push({
+      type: "user", message: { role: "user", content: body }, parent_tool_use_id: null,
+      ...(origin ? { origin } : {}),
+    } as any);
   }
 
   // Shape matches claudeResumeReplay's expected entries so transcriptSnapshot
@@ -1114,6 +1120,9 @@ export class ClaudeDriver extends ChatSession {
           }, resolve, group);
         }));
       }
+      // A verification needs codex's device signer for its proof; nothing here
+      // can sign, and an accept without a proof is invalid.
+      if (plan.mode === "verify") return { action: "cancel" };
       const questions = plan.mode === "form" ? plan.questions : [plan.question];
       const answers = await Promise.all(questions.map((question) => new Promise<string | null>((resolve) => {
         this.askQuestion({
