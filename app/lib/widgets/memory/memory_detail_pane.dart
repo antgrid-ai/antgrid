@@ -224,9 +224,11 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      CarbonLink(
+      CarbonButton(
         label: label,
-        button: true,
+        kind: CarbonButtonKind.ghost,
+        neutral: true,
+        flushStart: true,
         icon: CarbonIcon(
           open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
         ),

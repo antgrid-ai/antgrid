@@ -472,25 +472,18 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
     );
   }
 
-  /// [link] for the phone card, where it sits under the card's lines; the
-  /// table keeps a button among its other actions.
-  Widget _detailsToggle(ScheduleRun r, {bool link = false}) {
+  /// [flush] for the phone card, where it sits under the card's lines; the
+  /// table keeps it inset among its other actions.
+  Widget _detailsToggle(ScheduleRun r, {bool flush = false}) {
     final open = _expanded.contains(r.id);
     final icon = CarbonIcon(
       open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
     );
-    if (link) {
-      return CarbonLink(
-        label: 'Details',
-        button: true,
-        expanded: open,
-        icon: icon,
-        onPressed: () => _toggle(r),
-      );
-    }
     return CarbonButton(
       label: 'Details',
       kind: CarbonButtonKind.ghost,
+      neutral: true,
+      flushStart: flush,
       size: CarbonButtonSize.small,
       expanded: open,
       icon: icon,
@@ -602,7 +595,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
                 ),
               ),
             if (hasActions) _tileActions(r),
-            if (_isCatchUp(r)) _detailsToggle(r, link: true),
+            if (_isCatchUp(r)) _detailsToggle(r, flush: true),
             if (_isCatchUp(r) && open) _details(t, r),
           ],
         ),

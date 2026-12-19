@@ -211,9 +211,18 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
                 onPressed: () =>
                     detached('AgentSetup', 'choose computer', _chooseComputer),
               ),
-            CarbonLink(
+            CarbonButton(
               label: failed ? 'Troubleshoot' : 'Already installed?',
-              button: true,
+              kind: CarbonButtonKind.ghost,
+              neutral: true,
+              // Flush only when nothing precedes it in the row.
+              flushStart: widget.inDialog || !widget.showComputerChoice,
+              size: CarbonButtonSize.small,
+              icon: CarbonIcon(
+                _troubleshooting
+                    ? CarbonIcons.chevronUp
+                    : CarbonIcons.chevronDown,
+              ),
               expanded: _troubleshooting,
               onPressed: () =>
                   setState(() => _troubleshooting = !_troubleshooting),

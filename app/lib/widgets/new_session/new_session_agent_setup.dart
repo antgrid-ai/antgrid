@@ -100,11 +100,19 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
                 compactButtons: false,
               ),
               const SizedBox(height: CarbonSpacing.spacing03),
-              CarbonLink(
+              CarbonButton(
                 label: _customExpanded
                     ? 'Cancel custom command'
                     : 'Advanced: use a custom command',
-                button: true,
+                kind: CarbonButtonKind.ghost,
+                neutral: true,
+                flushStart: true,
+                size: CarbonButtonSize.small,
+                icon: CarbonIcon(
+                  _customExpanded
+                      ? CarbonIcons.chevronUp
+                      : CarbonIcons.chevronDown,
+                ),
                 expanded: _customExpanded,
                 onPressed: () =>
                     setState(() => _customExpanded = !_customExpanded),

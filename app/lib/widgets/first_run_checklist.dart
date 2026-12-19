@@ -100,7 +100,6 @@ class FirstRunSetupSection extends ConsumerWidget {
         detectingAgent &&
         ref.watch(paneSurfaceProvider) == WorkbenchSurface.newSession &&
         ref.watch(newSessionNeedsAgentSetupProvider);
-    final duration = CarbonMotion.resolve(context, CarbonMotion.fast02);
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border(
@@ -135,18 +134,11 @@ class FirstRunSetupSection extends ConsumerWidget {
                         constraints: BoxConstraints(minHeight: t.minTarget),
                         child: Row(
                           children: [
-                            AnimatedRotation(
-                              turns: collapsed
-                                  ? (Directionality.of(context) ==
-                                          TextDirection.rtl
-                                      ? 0.25
-                                      : -0.25)
-                                  : 0,
-                              duration: duration,
-                              child: CarbonIcon(
-                                CarbonIcons.chevronDown,
-                                color: t.colors.iconSecondary,
-                              ),
+                            CarbonIcon(
+                              collapsed
+                                  ? CarbonIcons.chevronDown
+                                  : CarbonIcons.chevronUp,
+                              color: t.colors.iconSecondary,
                             ),
                             const SizedBox(width: CarbonSpacing.spacing03),
                             Expanded(

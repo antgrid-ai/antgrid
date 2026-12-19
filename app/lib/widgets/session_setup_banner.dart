@@ -322,11 +322,14 @@ class _SessionSetupBannerState extends ConsumerState<SessionSetupBanner> {
       child: Align(
         alignment: AlignmentDirectional.centerStart,
         // On the notification's icon column above it.
-        child: CarbonLink(
+        child: CarbonButton(
           label: expanded ? 'Hide setup log' : 'View setup log',
-          button: true,
+          kind: CarbonButtonKind.ghost,
+          neutral: true,
+          flushStart: true,
+          size: CarbonButtonSize.small,
           icon: CarbonIcon(
-            expanded ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
+            expanded ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
           ),
           expanded: expanded,
           onPressed: onToggle,

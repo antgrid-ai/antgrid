@@ -209,11 +209,20 @@ class _MessageRowState extends State<MessageRow> {
                                   padding: const EdgeInsets.only(
                                     top: CarbonSpacing.spacing02,
                                   ),
-                                  child: CarbonLink(
+                                  child: CarbonButton(
                                     label: _expanded
                                         ? 'Show less'
                                         : 'Show more',
-                                    size: CarbonLinkSize.small,
+                                    kind: CarbonButtonKind.ghost,
+                                    neutral: true,
+                                    flushStart: true,
+                                    size: CarbonButtonSize.small,
+                                    icon: CarbonIcon(
+                                      _expanded
+                                          ? CarbonIcons.chevronUp
+                                          : CarbonIcons.chevronDown,
+                                    ),
+                                    expanded: _expanded,
                                     onPressed: () =>
                                         setState(() => _expanded = !_expanded),
                                   ),
