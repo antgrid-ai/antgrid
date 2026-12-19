@@ -756,7 +756,6 @@ const String kLeadNextUp = 'Next up';
 String leadNextUpReason(String? dep, String time) => dep == null
     ? 'Ready now. You confirmed it at $time.'
     : 'Ready now: $dep was the only thing it waited on. You confirmed it at $time.';
-String leadStartItem(String t) => 'Start $t';
 String leadStartedItem(String t) => 'Started $t';
 const String kLeadNotNow = 'Not now';
 const String kLeadDontAsk = "Don't ask each time?";
