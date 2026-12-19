@@ -1145,7 +1145,7 @@ class _LoadEarlierRow extends StatelessWidget {
           ),
           CarbonButton(
             label: 'Retry',
-            kind: CarbonButtonKind.tertiary,
+            kind: CarbonButtonKind.ghost,
             size: CarbonButtonSize.small,
             onPressed: onLoad,
           ),
@@ -1154,7 +1154,7 @@ class _LoadEarlierRow extends StatelessWidget {
     } else {
       child = CarbonButton(
         label: 'Load earlier messages',
-        kind: CarbonButtonKind.tertiary,
+        kind: CarbonButtonKind.ghost,
         size: CarbonButtonSize.small,
         onPressed: onLoad,
       );
@@ -1185,7 +1185,7 @@ class _HydrationRetryRow extends StatelessWidget {
           ),
           CarbonButton(
             label: 'Retry',
-            kind: CarbonButtonKind.tertiary,
+            kind: CarbonButtonKind.ghost,
             size: CarbonButtonSize.small,
             onPressed: onRetry,
           ),

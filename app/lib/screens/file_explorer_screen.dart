@@ -562,7 +562,7 @@ class _FileExplorerBody extends ConsumerWidget {
             // the arrow goes, so it has to answer a click too.
             Flexible(
               child: CarbonButton(
-                label: 'File Explorer',
+                label: 'File explorer',
                 leading: const CarbonIcon(CarbonIcons.arrowLeft),
                 semanticLabel: 'Back to file tree',
                 kind: CarbonButtonKind.ghost,
@@ -688,11 +688,13 @@ class _FileFilterResults extends StatelessWidget {
     if (entries.isEmpty) {
       // A failed listing and a genuine zero-match one both arrive as an empty
       // list; rendering them alike had the user retrying a search that broke.
-      final failure = error;
-      if (failure != null && !loading) {
+      if (error != null && !loading) {
         return CarbonEmptyState(
           error: true,
-          heading: 'Search failed: $failure',
+          heading: 'Search failed',
+          // Plain words, not the bridge's text: a name search has no input
+          // the user could have got wrong, so retrying is the next step.
+          body: "Couldn't search this folder. Try again.",
           action: CarbonButton(label: 'Retry', onPressed: onRetry),
         );
       }

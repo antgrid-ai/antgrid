@@ -198,9 +198,13 @@ class _NextUpLine extends ConsumerWidget {
             kLeadNextUp,
             style: t.typography.body.copyWith(color: t.colors.textSecondary),
           ),
+          Text(
+            item.title,
+            style: t.typography.body.copyWith(color: t.colors.textPrimary),
+          ),
           CarbonLink(
             size: CarbonLinkSize.small,
-            label: leadStartItem(item.title),
+            label: kLeadStartTask,
             button: true,
             onPressed: () => unawaited(
               LeadActions.of(context, ref).startTask(

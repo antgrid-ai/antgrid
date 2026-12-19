@@ -65,6 +65,17 @@ void main() {
     }
   }
 
+  testWidgets('only the active label is semibold', (tester) async {
+    await _pump(tester, selected: WorkspaceView.git);
+
+    FontWeight? weightOf(String label) =>
+        tester.widget<Text>(find.text(label)).style?.fontWeight;
+    expect(weightOf(WorkspaceView.git.label), FontWeight.w600);
+    for (final view in WorkspaceView.values.where((v) => v != WorkspaceView.git)) {
+      expect(weightOf(view.label), FontWeight.w400, reason: view.label);
+    }
+  });
+
   for (final (platform, expected) in [
     (TargetPlatform.windows, 44.0),
     (TargetPlatform.android, 56.0),

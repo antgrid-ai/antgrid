@@ -692,7 +692,6 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
                                 ),
                           action: CarbonButton(
                             label: unreachable ? 'Reconnect and retry' : 'Retry',
-                            kind: CarbonButtonKind.tertiary,
                             onPressed: () =>
                                 detached('Memory', 'reconnect failed', _retry),
                           ),
@@ -705,7 +704,6 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen>
                         "Memory storage couldn't be opened. Saved memories stay on disk.",
                     action: CarbonButton(
                       label: 'Retry store recovery',
-                      kind: CarbonButtonKind.tertiary,
                       busy: busy,
                       onPressed: busy
                           ? null

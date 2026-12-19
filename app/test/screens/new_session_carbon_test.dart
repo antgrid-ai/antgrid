@@ -426,7 +426,7 @@ void main() {
       }
       expect(cards[0].top, cards[1].top);
       expect(cards[2].top, greaterThan(cards[0].top));
-      expect(find.text('NEEDS YOU · 3'), findsOneWidget);
+      expect(find.text('Needs you · 3'), findsOneWidget);
     });
 
     testScreen('the nudges sit between the composer and the cards', (
@@ -436,7 +436,7 @@ void main() {
 
       final composer = tester.getRect(find.byType(NewSessionComposer));
       final nudge = tester.getRect(find.byType(RemoteAccessNudgeBanner));
-      final label = tester.getRect(find.text('NEEDS YOU · 2'));
+      final label = tester.getRect(find.text('Needs you · 2'));
       expect(nudge.top, greaterThanOrEqualTo(composer.bottom));
       expect(label.top, greaterThanOrEqualTo(nudge.bottom));
     });
@@ -579,7 +579,7 @@ void main() {
       );
       expect(drawerProjects.content, DrawerContent.navOnly);
       expect(
-        find.descendant(of: find.byType(Drawer), matching: find.text('SESSIONS')),
+        find.descendant(of: find.byType(Drawer), matching: find.text('Sessions')),
         findsNothing,
       );
     });

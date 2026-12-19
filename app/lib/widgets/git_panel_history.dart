@@ -48,12 +48,11 @@ class _HistoryListState extends State<_HistoryList> {
     }
     if (history.error != null && history.commits.isEmpty) {
       return CarbonEmptyState(
-        heading: 'Could not load history',
+        heading: "Couldn't load history",
         body: history.error,
         error: true,
         action: CarbonButton(
           label: 'Retry',
-          kind: CarbonButtonKind.tertiary,
           onPressed: widget.fileService.loadHistory,
         ),
       );

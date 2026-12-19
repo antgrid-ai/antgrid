@@ -295,14 +295,14 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
         return CarbonEmptyState(
           error: true,
           heading: "Couldn't load terminals",
-          body: 'the agent has not answered yet',
+          body: 'No answer from the agent yet.',
           // A button set, not a Row: two buttons do not fit a split view at
           // its narrowest, and the set stacks itself.
           action: CarbonButtonSet(
             children: [
               CarbonButton(
                 label: 'New terminal',
-                kind: CarbonButtonKind.tertiary,
+                kind: CarbonButtonKind.ghost,
                 icon: const CarbonIcon(CarbonIcons.add),
                 onPressed: () => _createTerminal(service, tabs),
               ),
@@ -324,6 +324,7 @@ class _TerminalListViewState extends ConsumerState<TerminalListView> {
           heading: 'No terminals running',
           action: CarbonButton(
             label: 'New terminal',
+            kind: CarbonButtonKind.primary,
             icon: const CarbonIcon(CarbonIcons.add),
             onPressed: () => _createTerminal(service, tabs),
           ),

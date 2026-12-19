@@ -133,7 +133,7 @@ class ViewerDeletedState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return CarbonEmptyState(
-      icon: CarbonIcons.close,
+      icon: CarbonIcons.documentBlank,
       heading: 'This file was deleted',
       action: CarbonButton(
         label: 'Close',

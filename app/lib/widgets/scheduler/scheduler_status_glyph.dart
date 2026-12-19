@@ -39,10 +39,11 @@ CarbonIconIndicatorKind schedulerRunIndicator(String status, {String? trigger}) 
   };
 }
 
-/// The state glyph beside a schedule or run: Carbon's icon indicator without
-/// its visible label, so every state is the same size and shape family.
+/// The state glyph beside a schedule or run: Carbon's icon indicator, so every
+/// state is the same size and shape family.
 ///
-/// The status word shows as a tooltip. Without a [semanticLabel] the glyph is
+/// Compact by default, with the status word as a tooltip; [labelled] shows the
+/// word beside the glyph instead. Without a [semanticLabel] a compact glyph is
 /// decorative and belongs beside text that names the state.
 class SchedulerStatusGlyph extends StatelessWidget {
   /// A run outcome.
@@ -51,6 +52,7 @@ class SchedulerStatusGlyph extends StatelessWidget {
     super.key,
     String? trigger,
     this.semanticLabel,
+    this.labelled = false,
   }) : _kind = schedulerRunIndicator(status, trigger: trigger),
        _word = schedulerRunStatusWord(status, trigger: trigger);
 
@@ -61,6 +63,7 @@ class SchedulerStatusGlyph extends StatelessWidget {
     required ScheduleRun? active,
     required bool resting,
     this.semanticLabel,
+    this.labelled = false,
   }) : _kind = resting
            ? CarbonIconIndicatorKind.notStarted
            : switch (active?.status) {
@@ -76,15 +79,17 @@ class SchedulerStatusGlyph extends StatelessWidget {
                _ => 'Scheduled',
              };
 
-  /// The largest side a glyph takes: 20 under touch density, 16 compact.
-  static const double extent = 20;
-
   final CarbonIconIndicatorKind _kind;
   final String _word;
   final String? semanticLabel;
 
+  /// Shows the status word beside the glyph, for a Status column, where the
+  /// word is the state's name and a tooltip would hide it.
+  final bool labelled;
+
   @override
   Widget build(BuildContext context) {
+    if (labelled) return CarbonIconIndicator(kind: _kind, label: _word);
     final label = semanticLabel;
     final glyph = CarbonIconIndicator(
       kind: _kind,

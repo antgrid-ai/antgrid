@@ -167,7 +167,6 @@ class OpenFolderButton extends ConsumerWidget {
     final container = ref.container;
     return CarbonButton(
       label: 'Open folder',
-      kind: CarbonButtonKind.tertiary,
       icon: const CarbonIcon(CarbonIcons.folderAdd),
       onPressed: () => detached(
         'OpenFolderButton',

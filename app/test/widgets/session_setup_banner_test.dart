@@ -584,11 +584,14 @@ void main() {
       await pumpBanner(tester, _setup('failed', message: 'boom'));
 
       final toggle = _button('View setup log');
-      expect(_isButtonLink(tester, 'View setup log'), isTrue);
+      final closed = tester.widget<CarbonButton>(toggle);
+      expect(closed.kind, CarbonButtonKind.ghost);
+      expect(closed.neutral, isTrue);
+      expect(closed.flushStart, isTrue);
+      expect(closed.expanded, isFalse, reason: 'announced as a closed disclosure');
       expect(
-        tester.widget<CarbonLink>(toggle).expanded,
-        isFalse,
-        reason: 'announced as a closed disclosure',
+        (closed.icon! as CarbonIcon).icon,
+        CarbonIcons.chevronDown,
       );
       expect(find.text('Setup log not available yet'), findsNothing);
       expect(
@@ -600,6 +603,9 @@ void main() {
       await tester.pump();
 
       expect(_button('Hide setup log'), findsOneWidget);
+      final open = tester.widget<CarbonButton>(_button('Hide setup log'));
+      expect(open.expanded, isTrue);
+      expect((open.icon! as CarbonIcon).icon, CarbonIcons.chevronUp);
       final empty = find.text('Setup log not available yet');
       expect(empty, findsOneWidget);
       expect(

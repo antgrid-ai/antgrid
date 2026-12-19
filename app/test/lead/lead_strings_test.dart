@@ -95,20 +95,19 @@ void main() {
   });
 
   test('leadStripCollapsed says task once and counts what is up next', () {
-    expect(leadStripCollapsed(1, 0, phone: false), '1 task ▸');
-    expect(leadStripCollapsed(3, 0, phone: false), '3 tasks ▸');
-    expect(leadStripCollapsed(1, 0, phone: true, upNext: 2), '1 task · 2 up next ▾');
+    expect(leadStripCollapsed(1, 0), '1 task');
+    expect(leadStripCollapsed(3, 0), '3 tasks');
+    expect(leadStripCollapsed(1, 0, upNext: 2), '1 task · 2 up next');
     expect(
-      leadStripCollapsed(3, 1, phone: false, open: true, upNext: 4),
-      '3 tasks · 1 needs you · 4 up next ▾',
+      leadStripCollapsed(3, 1, upNext: 4),
+      '3 tasks · 1 needs you · 4 up next',
     );
-    expect(leadStripCollapsed(3, 2, phone: true), '3 tasks · 2 need you ▾');
+    expect(leadStripCollapsed(3, 2), '3 tasks · 2 need you');
   });
 
   test('toggles, counts and summaries read as the canvas does', () {
-    expect(leadUpNextToggle(3, open: true), '3 up next ▾');
-    expect(leadUpNextToggle(3, open: false), '3 up next ▸');
-    expect(leadDroppedToggle(2, open: true), 'Dropped · 2 ▾');
+    expect(leadUpNextToggle(3), '3 up next');
+    expect(leadDroppedToggle(2), 'Dropped · 2');
     expect(leadDecisionsCount(1), '1 decision');
     expect(leadDecisionsCount(2), '2 decisions');
     expect(leadPlanConfirmed('10:30', 1), 'You confirmed it at 10:30 · 1 question answered');
@@ -131,10 +130,34 @@ void main() {
     expect(leadSuggestsHeading(1), 'Orchestrator suggests · 1');
   });
 
-  test('the decisions entry counts live decisions and shows its state', () {
-    expect(leadDecisionsRow(0), 'Decisions ▸');
-    expect(leadDecisionsRow(3), 'Decisions · 3 ▸');
-    expect(leadDecisionsRow(3, open: true), 'Decisions · 3 ▾');
+  test('the decisions entry counts live decisions', () {
+    expect(leadDecisionsRow(0), 'Decisions');
+    expect(leadDecisionsRow(3), 'Decisions · 3');
+  });
+
+  test('control labels carry no typed disclosure glyphs', () {
+    final labels = [
+      leadDecisionsToggle(2),
+      kLeadDetails,
+      kLeadStepIn,
+      kLeadMoreProofSafeguards,
+      kLeadMoreExpanded,
+      leadStripCollapsed(3, 1, upNext: 2),
+      leadDoneToggle(1),
+      leadDoneStripRow('T', '11:02', 'ok'),
+      kLeadHowItsDoneHidden,
+      leadRoutineToggle(1),
+      leadDecisionsLink(here: 1, project: 2),
+      leadDecisionsRow(2),
+      leadUpNextToggle(2),
+      kLeadOpen,
+      leadDroppedToggle(2),
+      kLeadOpenTodos,
+      kLeadTurnOnKeepGoing,
+    ];
+    for (final l in labels) {
+      expect(l, isNot(matches(RegExp('[▸▾▴]'))), reason: l);
+    }
   });
 
   test('plan, dropped and next-up lines handle their optional parts', () {

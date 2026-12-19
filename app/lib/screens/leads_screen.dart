@@ -280,8 +280,8 @@ class _HeaderRow extends StatelessWidget {
   }
 }
 
-/// One project: its Lead at a glance and the one action that fits, Open or
-/// Start with the remembered tool.
+/// One project: its Lead at a glance. The name opens an existing Lead; a
+/// project without one offers Start with the remembered tool.
 class LeadsProjectRow extends ConsumerStatefulWidget {
   const LeadsProjectRow({
     super.key,
@@ -392,26 +392,22 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
         : leadsTasksCell(summary.tasks, summary.needsYou);
     final needsYou = (summary?.needsYou ?? 0) > 0;
 
-    final action = row.leadOpen
-        ? CarbonButton(
-            label: kLeadsOpen,
-            kind: CarbonButtonKind.tertiary,
-            size: CarbonButtonSize.small,
-            onPressed: _open,
-          )
-        : _startButton(descs);
+    final action = row.leadOpen ? null : _startButton(descs);
 
     final secondary = t.typography.body.copyWith(color: t.colors.textSecondary);
     final nameBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(
-          row.name,
-          style: t.typography.body.copyWith(color: t.colors.textPrimary),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        if (row.leadOpen)
+          CarbonLink(label: row.name, onPressed: () => unawaited(_open()))
+        else
+          Text(
+            row.name,
+            style: t.typography.body.copyWith(color: t.colors.textPrimary),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         if (row.folder != null)
           Text(
             row.folder!,
@@ -447,7 +443,10 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
           ),
           SizedBox(
             width: _kActionWidth,
-            child: Align(alignment: AlignmentDirectional.centerEnd, child: action),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: action,
+            ),
           ),
         ],
       );
@@ -464,8 +463,10 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
               ],
             ),
           ),
-          const SizedBox(width: CarbonSpacing.spacing03),
-          action,
+          if (action != null) ...[
+            const SizedBox(width: CarbonSpacing.spacing03),
+            action,
+          ],
         ],
       );
     }
@@ -480,16 +481,18 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
 
   Widget _startButton(List<AgentDescriptor> descs) {
     final capable = leadCapableTools(descs);
-    final incapable = leadIncapableTools(descs);
     final last = ref.watch(
       appSettingsServiceProvider.select((s) => s.lastLeadTool),
     );
     final chosen =
         capable.firstWhereOrNull((d) => d.tool == last) ?? capable.firstOrNull;
-    return CarbonSplitButton(
-      kind: CarbonButtonKind.tertiary,
+    // Ghost, not a combo button: the action repeats on every row, and Carbon
+    // keeps row actions quiet and extra row actions in an overflow menu.
+    final start = CarbonButton(
+      kind: CarbonButtonKind.ghost,
       size: CarbonButtonSize.small,
       label: leadsStartWith(chosen?.label ?? ''),
+      maxLines: 1,
       busy: _busy,
       // Non-null while busy: the button swallows presses itself, and a null
       // handler would grey it out and drop its focus.
@@ -498,36 +501,27 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
           : chosen == null
           ? null
           : () => unawaited(_start(chosen.tool)),
-      menuTriggerLabel: kLeadsChooseTool,
-      menuLabel: kLeadsChooseTool,
-      menuEnabled: !_busy && descs.isNotEmpty,
-      entries: [
-        CarbonMenuRadioGroup<String>(
-          label: kLeadPickerGroupCan,
-          value: chosen?.tool,
-          options: [
-            for (final d in capable) CarbonOption(value: d.tool, label: d.label),
-          ],
-          onChanged: (tool) => unawaited(
-            ref.read(appSettingsServiceProvider.notifier).setLastLeadTool(tool),
-          ),
-        ),
-        if (incapable.isNotEmpty) ...[
-          const CarbonMenuDivider(),
-          CarbonMenuGroup(
-            label: kLeadPickerGroupCannot,
-            children: [
-              for (final d in incapable)
+    );
+    final others = capable.where((d) => d.tool != chosen?.tool).toList();
+    final picker = others.isEmpty
+        ? null
+        : CarbonOverflowMenu(
+            size: CarbonButtonSize.small,
+            icon: const CarbonIcon(CarbonIcons.overflowMenuVertical),
+            semanticLabel: kLeadsMoreStartOptions,
+            menuLabel: kLeadsMoreStartOptions,
+            enabled: !_busy,
+            entries: [
+              for (final d in others)
                 CarbonMenuItem(
-                  label: d.label,
-                  disabledReason: d.leadUnavailable == 'not_yet'
-                      ? kLeadUnavailableNotYet
-                      : kLeadUnavailableNoReadOnly,
+                  label: leadsStartWith(d.label),
+                  onPressed: () => unawaited(_start(d.tool)),
                 ),
             ],
-          ),
-        ],
-      ],
+          );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [Flexible(child: start), ?picker],
     );
   }
 }

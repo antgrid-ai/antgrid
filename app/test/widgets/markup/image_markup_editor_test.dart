@@ -585,7 +585,21 @@ void main() {
       }
 
       expect(host.done, isFalse);
-      expect(find.text('Could not save the edited image'), findsOneWidget);
+      // An inline notification runs title and subtitle together in one span.
+      expect(
+        find.textContaining("Couldn't save the edited image", findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'You can send the original instead.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      // The user must choose: no close button on the notification.
+      expect(find.byType(CarbonNotification), findsOneWidget);
+      expect(tester.widget<CarbonNotification>(find.byType(CarbonNotification)).onClose, isNull);
 
       await tester.tap(find.text('Use original'));
       await tester.pumpAndSettle();

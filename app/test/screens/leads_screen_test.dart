@@ -1,4 +1,6 @@
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/app_toast.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:antgrid/lead/lead_strings.dart';
 import 'package:antgrid/models/agent_descriptor.dart';
 import 'package:antgrid/models/lead_advert.dart';
@@ -96,8 +98,10 @@ Future<void> _pumpRow(
       container: container,
       child: MaterialApp(
         home: AbCarbonScope(
-          child: Scaffold(
-            body: LeadsProjectRow(row: row, machineKey: _machine, wide: true),
+          child: AppToastHost(
+            child: Scaffold(
+              body: LeadsProjectRow(row: row, machineKey: _machine, wide: true),
+            ),
           ),
         ),
       ),
@@ -141,12 +145,20 @@ void main() {
     expect(leadsStateWord(_summary()), kLeadStateWorking);
   });
 
-  testWidgets('an open orchestrator offers Open and names its tool', (tester) async {
+  testWidgets('an open orchestrator links from the name and names its tool', (
+    tester,
+  ) async {
     final container = await _container(
       summaries: {'alpha': _summary(tool: 'codex')},
     );
     await _pumpRow(tester, container, 'alpha');
-    expect(find.text(kLeadsOpen), findsOneWidget);
+    expect(find.text('Open'), findsNothing);
+    expect(find.byType(CarbonLink), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(CarbonLink), matching: find.text('alpha')),
+      findsOneWidget,
+    );
+    expect(find.byType(CarbonButton), findsNothing);
     expect(find.text(leadsLeadCell(kLeadStateWorking, 'Codex')), findsOneWidget);
     expect(find.textContaining('Start with'), findsNothing);
   });
@@ -157,7 +169,7 @@ void main() {
     final container = await _container();
     await _pumpRow(tester, container, 'alpha');
     expect(find.text(leadsStartWith('Claude')), findsOneWidget);
-    expect(find.text(kLeadsOpen), findsNothing);
+    expect(find.text('Open'), findsNothing);
   });
 
   testWidgets('Start remembers the tool last picked', (tester) async {
@@ -169,19 +181,34 @@ void main() {
     expect(find.text(leadsStartWith('Codex')), findsOneWidget);
   });
 
-  testWidgets('the menu picks the tool and lists the incapable ones apart', (
+  testWidgets('other tools sit in a vertical-dots menu that starts them', (
     tester,
   ) async {
     final container = await _container();
     await _pumpRow(tester, container, 'alpha');
-    await tester.tap(find.bySemanticsLabel(kLeadsChooseTool).first);
-    await tester.pumpAndSettle();
-    expect(find.text(kLeadPickerGroupCan), findsOneWidget);
-    expect(find.text(kLeadPickerGroupCannot), findsOneWidget);
-    expect(find.text('Gemini'), findsOneWidget);
-    await tester.tap(find.text('Codex'));
+    expect(find.bySemanticsLabel(kLeadsMoreStartOptions), findsOneWidget);
+    expect(find.byType(CarbonOverflowMenu), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel(kLeadsMoreStartOptions).first);
     await tester.pumpAndSettle();
     expect(find.text(leadsStartWith('Codex')), findsOneWidget);
-    expect(container.read(appSettingsServiceProvider).lastLeadTool, 'codex');
+    // Claude is the button's own tool and Gemini cannot be a Lead.
+    expect(find.text(leadsStartWith('Gemini')), findsNothing);
+    // One match is the button's own; a Claude menu entry would make two.
+    expect(find.text(leadsStartWith('Claude')), findsOneWidget);
+
+    await tester.tap(find.text(leadsStartWith('Codex')));
+    await tester.pump(const Duration(seconds: 11));
+    await tester.pump();
+    // No lead service is wired in this rig, so a started request surfaces as
+    // the unreachable toast, which only _start(tool) produces.
+    expect(find.text(kLeadCouldNotReach), findsOneWidget);
+  });
+
+  testWidgets('no menu when there is no other tool', (tester) async {
+    final container = await _container(agents: const [_claude, _gemini]);
+    await _pumpRow(tester, container, 'alpha');
+    expect(find.text(leadsStartWith('Claude')), findsOneWidget);
+    expect(find.byType(CarbonOverflowMenu), findsNothing);
+    expect(find.bySemanticsLabel(kLeadsMoreStartOptions), findsNothing);
   });
 }

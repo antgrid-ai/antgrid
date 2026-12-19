@@ -574,14 +574,58 @@ void main() {
         ),
       );
 
-      expect(_buttonWidget(tester, 'Yes').kind, CarbonButtonKind.tertiary);
-      expect(_buttonWidget(tester, 'No').kind, CarbonButtonKind.tertiary);
+      // Equal options are list rows, not a set of outlined buttons.
+      expect(find.byType(CarbonButton), findsNothing);
+      expect(find.byType(CarbonContainedListRow), findsNWidgets(2));
 
       await tester.tap(find.text('Yes'));
       await tester.pump();
 
       expect(gotQuestion, same(question));
       expect(gotAnswer, 'yes');
+    });
+
+    testWidgets('single_select rows line up with the question and span the '
+        'panel, with no trailing arrow', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          PendingPromptPanel(
+            permissions: const [],
+            questions: [
+              _question(
+                kind: 'single_select',
+                prompt: 'Pick one',
+                options: const [
+                  AgentQuestionOption(id: 'yes', label: 'Yes'),
+                  AgentQuestionOption(id: 'no', label: 'No'),
+                ],
+              ),
+            ],
+            onPermission: (req, opt, {note}) {},
+            onQuestion: (q, answer) {},
+          ),
+        ),
+      );
+
+      final panel = find.byType(PendingPromptPanel);
+      final list = find.byType(CarbonContainedList);
+      expect(tester.getTopLeft(list).dx, tester.getTopLeft(panel).dx);
+      expect(tester.getSize(list).width, tester.getSize(panel).width);
+      expect(
+        tester.getTopLeft(find.text('Yes')).dx,
+        tester.getTopLeft(find.text('Pick one')).dx,
+      );
+      expect(
+        tester.widget<CarbonContainedList>(list).variant,
+        CarbonContainedListVariant.onPage,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(CarbonContainedListRow),
+          matching: find.byType(CarbonIcon),
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets(

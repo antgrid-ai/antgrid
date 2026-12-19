@@ -139,7 +139,7 @@ class TerminalScreen extends ConsumerWidget {
         return CarbonPaneSurface(
           child: CarbonEmptyState(
             error: true,
-            heading: "couldn't reach the agent",
+            heading: "Couldn't reach the agent",
             action: CarbonButton(
               label: 'Retry',
               onPressed: () => detached(

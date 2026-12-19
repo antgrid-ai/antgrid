@@ -135,6 +135,5 @@ void _offerRetry<T>(
         }
       }),
     ),
-    duration: _kNoticeDuration,
   );
 }

@@ -163,6 +163,34 @@ void main() {
     },
   );
 
+  testWidgets('the Show more toggle is a neutral ghost button with a chevron', (
+    tester,
+  ) async {
+    final longText = List.generate(12, (i) => 'line $i').join('\n');
+    final data = MessageRowData(
+      _item(text: longText, role: 'user'),
+      isUser: true,
+    );
+    await _pump(tester, MessageRow(data: data, rowIndex: 0));
+    await tester.pumpAndSettle();
+
+    CarbonButton toggle() => tester.widget<CarbonButton>(
+      find.byWidgetPredicate((w) => w is CarbonButton && w.expanded != null),
+    );
+    expect(toggle().kind, CarbonButtonKind.ghost);
+    expect(toggle().neutral, isTrue);
+    expect((toggle().icon! as CarbonIcon).icon, CarbonIcons.chevronDown);
+
+    await tester.tap(find.text('Show more'));
+    await tester.pumpAndSettle();
+    expect((toggle().icon! as CarbonIcon).icon, CarbonIcons.chevronUp);
+    expect(toggle().expanded, isTrue);
+    expect(
+      tester.getTopLeft(find.text('Show less')).dx,
+      tester.getTopLeft(find.textContaining('line 0')).dx,
+    );
+  });
+
   testWidgets(
     'long single-line user message (no newlines) still shows Show more toggle',
     (tester) async {
