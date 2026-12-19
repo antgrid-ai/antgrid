@@ -5,7 +5,7 @@ import {
   userEvent,
   type HandoffEventsFn,
 } from "../handoff/events";
-import { isNonHumanOrigin } from "./transcript-read";
+import { isNonHumanOrigin, queuedHumanPrompt } from "./transcript-read";
 
 /** Wrapper tags Claude puts around records that are not something the user typed. */
 const NOISE_PREFIX = /^\s*(?:<(?:command-name|command-message|local-command-[a-z]+|task-notification|bash-[a-z]+|system-reminder)[\s>]|\[Request interrupted)/;
@@ -88,6 +88,12 @@ export const claudeHandoffEvents: HandoffEventsFn = async (dir, manifest, sink, 
             sink({ kind: "tool_call", name: part.name, input: capEventText(stringify(part.input)), at });
           }
         }
+        return;
+      }
+      const queued = queuedHumanPrompt(value);
+      if (queued !== undefined) {
+        const text = userText(queued);
+        if (text !== undefined) sink(userEvent(text, at));
         return;
       }
       if (value.type !== "user") return;

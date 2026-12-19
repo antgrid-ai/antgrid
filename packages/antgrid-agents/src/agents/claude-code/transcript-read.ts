@@ -57,6 +57,19 @@ export function isNonHumanOrigin(entry: any): boolean {
   return typeof origin === "object" && origin !== null && !Array.isArray(origin) && origin.kind !== "human";
 }
 
+/** The text of a prompt the user typed while a terminal turn was running.
+ * Claude Code records it only as a `queued_command` attachment, with no
+ * `type:"user"` record after it, so a reader of user records alone loses the
+ * user's mid-turn steering. The same attachment also carries task
+ * notifications and peer hand-backs; only a human-origin prompt is the user's. */
+export function queuedHumanPrompt(entry: any): string | undefined {
+  if (entry?.type !== "attachment") return undefined;
+  const a = entry.attachment;
+  if (a?.type !== "queued_command" || a.commandMode !== "prompt" || a.origin?.kind !== "human") return undefined;
+  const text = typeof a.prompt === "string" ? a.prompt.trim() : "";
+  return text || undefined;
+}
+
 export function isLocalCommandNoise(entry: any): boolean {
   const c = entry?.message?.content;
   if (typeof c !== "string") return false;
