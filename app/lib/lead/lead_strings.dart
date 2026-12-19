@@ -478,7 +478,7 @@ const String kLeadEarlierConversation = 'Earlier conversation';
 String leadNeedsYouTaskRow(String task, String question) => '$task · $question';
 String leadNeedsYouLeadRow(String project, String question) =>
     '$project orchestrator · $question';
-const String kLeadSectionLabel = 'ORCHESTRATORS';
+const String kLeadSectionLabel = 'Orchestrators';
 String leadRowTasks(int n) => n == 1 ? '1 task' : '$n tasks';
 String leadRowDone(int n) => n == 1 ? 'Done · 1 task' : 'Done · $n tasks';
 String _leadDrafts(int n) => n == 1 ? '1 draft' : '$n drafts';
