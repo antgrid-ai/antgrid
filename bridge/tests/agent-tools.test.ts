@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createMessage, parseMessage, AbMessageSchema } from "../src/protocol";
 import { HostServer } from "../src/host-server";
 import { buildAgentCatalog } from "../src/agent-catalog";
@@ -32,12 +35,22 @@ test("agent:tools accepts entries without chatCapable (back-compat)", () => {
 test("buildToolsAdvertisement returns detected tools stamped with chatCapable", async () => {
   // PATH override is the seam detectInstalledTools already exposes; here we just
   // assert the host wraps detectInstalledTools() output with the chatCapable flag.
-  const host = Object.create(HostServer.prototype) as HostServer;
-  const payload = await (host as any).buildToolsAdvertisement({
-    pathOverride: "", // empty PATH → no tools found → []
-  });
-  expect(Array.isArray(payload)).toBe(true);
-  expect(payload.length).toBe(0);
+  // Discovery also searches per-user install folders (pip --user Scripts, ~/.claude/local),
+  // so point them at an empty directory or a tool installed on this machine leaks in.
+  const empty = mkdtempSync(join(tmpdir(), "agent-tools-empty-"));
+  const saved = { APPDATA: process.env.APPDATA, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { APPDATA: empty, HOME: empty, USERPROFILE: empty });
+  try {
+    const host = Object.create(HostServer.prototype) as HostServer;
+    const payload = await (host as any).buildToolsAdvertisement({
+      pathOverride: "", // empty PATH → no tools found → []
+    });
+    expect(Array.isArray(payload)).toBe(true);
+    expect(payload.length).toBe(0);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    rmSync(empty, { recursive: true, force: true });
+  }
 });
 
 test("buildAgentCatalog describes the whole registry in declaration order", () => {
