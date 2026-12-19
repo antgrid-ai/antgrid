@@ -44,6 +44,8 @@ import { readTranscript as readOpencodeTranscript } from "./opencode/transcript"
 import { claudeFork } from "./claude-code/fork";
 import { codexFork } from "./codex/fork";
 import { opencodeFork } from "./opencode/fork";
+import { prepareKiloTerminal } from "./kilo/terminal";
+import { installedKiloLine } from "./kilo/version";
 import { resolveOpencodeNamingModel } from "./opencode/naming-model";
 import { opencodeUpgradeArgs } from "./opencode/version";
 import { resolveKiloNamingModel } from "./kilo/naming-model";
@@ -534,6 +536,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
   // (DEC 1004) supplies the blur it waits on.
   kilo: {
     bin: "kilo",
+    prepareTerminal: prepareKiloTerminal,
     label: "Kilo",
     installUrl: "https://kilo.ai/docs/code-with-ai/platforms/cli",
     defaultApprovalGated: true,
@@ -562,8 +565,11 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
       // data dir (auth lives beside the DB, not inside it).
       transcript: {
         cmd: (prompt, model) =>
-          ["kilo", "run", "--agent", "plan", ...(model ? ["--model", model] : []), prompt],
-        env: { KILO_DB: ":memory:" },
+          ["kilo", "run", ...(installedKiloLine("kilo") === "v2" ? [OPENCODE_STANDALONE] : []), "--agent", "plan", ...(model ? ["--model", model] : []), prompt],
+        // Kilo 2 has no KILO_DB and reads OPENCODE_DB; setting both keeps the
+        // store in memory on either line. Without --standalone a 2.x run would
+        // also start the user's shared service holding this variable.
+        env: { KILO_DB: ":memory:", OPENCODE_DB: ":memory:" },
         noHistory: "ephemeral-store",
         // No usage descriptor. `kilo run --format json` exists and its event
         // shape was read out of the shipped binary, but no successful run has
