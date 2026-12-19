@@ -285,3 +285,27 @@ test("the open-prompt predicate is asked about the event's own terminalId", asyn
   expect(asked).toEqual(["t2"]);
   h.stop();
 });
+
+test("an unnamed live block is dropped when the slot claims it, asked on the handler-event channel", async () => {
+  // The /handler-event half of the same Notification hook invocation whose
+  // /notify half reports the bare "Claude needs your permission" (issue #258).
+  const got: any[] = [];
+  const asked: Array<[string, string]> = [];
+  const h = startApiServer(baseCtx({
+    onHandlerEvent: (b: any) => got.push(b),
+    claimUnnamedPromptFollowUp: (id: string, channel: string) => { asked.push([id, channel]); return true; },
+  }));
+  const post = (body: unknown) => fetch(`http://127.0.0.1:${h.port}/handler-event`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const res = await post({ terminalId: "t1", event: "awaiting_input", idleNudge: false });
+  expect(await res.json()).toEqual({ ok: true, stale: true });
+  expect(asked).toEqual([["t1", "handler-event"]]);
+  // An idle nudge, a named tool or an old hook with no reading never spends it.
+  await post({ terminalId: "t1", event: "awaiting_input", idleNudge: true });
+  await post({ terminalId: "t1", event: "awaiting_input", idleNudge: false, promptTool: "Bash" });
+  await post({ terminalId: "t1", event: "awaiting_input" });
+  expect(asked).toHaveLength(1);
+  expect(got).toHaveLength(3);
+  h.stop();
+});

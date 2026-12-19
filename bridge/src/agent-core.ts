@@ -5720,6 +5720,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       return absorbed;
     },
     hasOpenAgentPrompt: (terminalId, promptTool) => openAgentPrompts.has(terminalId, promptTool),
+    claimUnnamedPromptFollowUp: (terminalId, channel) => openAgentPrompts.claimUnnamedFollowUp(terminalId, channel),
   });
 
   const TranscriptSnapshotParams = z.object({
