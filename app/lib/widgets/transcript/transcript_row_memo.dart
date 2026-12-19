@@ -19,6 +19,7 @@ bool sameRowInputs(TranscriptRow a, TranscriptRow b) {
           a.turnId == b.turnId &&
           a.isUser == b.isUser &&
           a.timestamp == b.timestamp &&
+          a.isReply == b.isReply &&
           identical(a.usage, b.usage),
     (ReasoningRowData a, ReasoningRowData b) =>
       identical(a.item, b.item) &&

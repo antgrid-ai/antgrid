@@ -9,7 +9,7 @@ import {
   type SelectionSnapshot,
 } from "../../structured/chat-session";
 import {
-  claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage, addUsage, mapResultError, mapFailureError,
+  claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage, contextTokensOf, addUsage, mapResultError, mapFailureError,
   type ClaudeUsageTotals, type ClaudeRateLimit,
 } from "./mapping";
 import { CLAUDE_IN_CHROME_SERVER, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, leadViolation } from "../lead-profile";
@@ -205,6 +205,16 @@ export class ClaudeDriver extends ChatSession {
   // the newest response may seed the meter; an older pre-compaction response
   // must not overwrite the post-compaction occupancy.
   private contextUsageGeneration = 0;
+  // The context the session holds now, from the newest main-thread API call or
+  // getContextUsage, whichever came last; the result chunk sums the turn's
+  // calls, so it never stands in for this.
+  private contextTokens: number | undefined;
+  // One source for the ring's denominator: getContextUsage's maxTokens need not
+  // equal the result's modelUsage window, and alternating the two per turn
+  // would make the ring jump. maxTokens is used only until a result reports
+  // one. Every frame carries it because the newest frame alone is re-served to
+  // a client that attaches later. Cleared when the model changes.
+  private contextWindow: number | undefined;
   // Re-sent with each context refresh: that frame replaces `total` wholesale in the app.
   private costUsd: number | undefined;
 
@@ -530,7 +540,10 @@ export class ClaudeDriver extends ChatSession {
       this.onSessionId?.(c.session_id);
     }
     if (!this.lead && !this.selMode && typeof c.permissionMode === "string") this.selMode = c.permissionMode;
-    if (typeof c.model === "string") this.resolvedModel = c.model;
+    if (typeof c.model === "string") {
+      if (c.model !== this.resolvedModel) this.contextWindow = undefined;
+      this.resolvedModel = c.model;
+    }
     this.ingestCommands(c.slash_commands);
     this.ingestSkills(c.skills);
     // Awaited (not fire-and-forget): a setConfig('model', ...) arriving before
@@ -568,6 +581,9 @@ export class ClaudeDriver extends ChatSession {
     const summary = typeof meta.trigger === "string"
       ? `Context compacted (${meta.trigger}): ${meta.pre_tokens ?? "?"} -> ${meta.post_tokens ?? "?"} tokens`
       : "Context compacted";
+    // The context just shrank, so the last call's count no longer describes
+    // it; an unknown count sends no meter frame rather than a stale one.
+    this.contextTokens = typeof meta.post_tokens === "number" && meta.post_tokens > 0 ? meta.post_tokens : undefined;
     this.emitItem(`compaction:${c?.uuid ?? this.turnCounter}`, { kind: "compaction", summary }, { turnId });
   }
 
@@ -848,10 +864,13 @@ export class ClaudeDriver extends ChatSession {
     // call is guarded and rolls back only the axis it owns.
     if (pick.key === "model") {
       const prevResolved = this.resolvedModel;
+      const prevWindow = this.contextWindow;
       const raw = this.rawModelCatalog.find((m) => String(m?.value ?? "") === pick.id);
       this.resolvedModel = typeof raw?.resolvedModel === "string" ? raw.resolvedModel : pick.id;
+      if (this.resolvedModel !== prevResolved) this.contextWindow = undefined;
       this.guardPick(this.q?.setModel(pick.id), "model", pick.id, () => {
         this.selModel = prev.model; this.resolvedModel = prevResolved; this.modelExplicit = prev.modelExplicit;
+        this.contextWindow = prevWindow;
       });
       // Clearing a carried-over effort also lifts ultracode — it's a sticky
       // session flag, so a bare effortLevel:null wouldn't turn it off.
@@ -911,6 +930,13 @@ export class ClaudeDriver extends ChatSession {
     // A subagent's failure must not label the main turn.
     if (typeof c?.error === "string" && c.parent_tool_use_id == null) this.turnApiError = c.error;
     const turnId = this.activeTurnId ?? "";
+    // A subagent's call runs in its own context window. Bumping the generation
+    // discards a getContextUsage answer requested before this call, which would
+    // otherwise rewind the meter.
+    if (!c?.parent_tool_use_id) {
+      const held = contextTokensOf(c?.message?.usage);
+      if (held !== undefined) { this.contextTokens = held; this.contextUsageGeneration++; }
+    }
     const { text, thinking, toolUses } = mapAssistantContent(c?.message?.content ?? []);
     if (thinking) this.emitItem(`reason:${c.uuid}`, { kind: "reasoning", role: "assistant", text: thinking }, { turnId });
     if (text) {
@@ -955,8 +981,8 @@ export class ClaudeDriver extends ChatSession {
     }
   }
 
-  // Missing support and teardown races simply defer meter initialization to
-  // the normal result-frame path.
+  // Runs at init and again after every turn. Missing support and teardown races
+  // simply defer meter initialization to the normal result-frame path.
   private async emitContextUsage(): Promise<void> {
     const generation = ++this.contextUsageGeneration;
     const fn = this.q?.getContextUsage?.bind(this.q);
@@ -967,7 +993,12 @@ export class ClaudeDriver extends ChatSession {
       const totalTokens = usage?.totalTokens;
       const maxTokens = usage?.maxTokens;
       if (typeof totalTokens !== "number" || typeof maxTokens !== "number" || maxTokens <= 0) return;
-      this.emitUsage({ total: { ...this.usageTotal, ...(this.costUsd !== undefined ? { costUsd: this.costUsd } : {}) }, last: { totalTokens }, contextWindow: maxTokens });
+      this.contextTokens = totalTokens;
+      this.emitUsage({
+        total: this.sessionTotal(),
+        last: { totalTokens },
+        contextWindow: this.contextWindow ?? maxTokens,
+      });
     } catch {
       // Best effort; see method doc.
     }
@@ -987,28 +1018,36 @@ export class ClaudeDriver extends ChatSession {
       if (typeof c?.total_cost_usd === "number") this.costUsd = c.total_cost_usd;
       const modelUsage = this.resolvedModel ? c?.modelUsage?.[this.resolvedModel] : undefined;
       const contextWindow = modelUsage?.contextWindow;
-      this.emitUsage({
-        turnId,
-        // total_cost_usd is the SDK's own cumulative-for-the-query figure, which
-        // with one persistent query per session IS the session total.
-        total: { ...this.usageTotal, ...(typeof c?.total_cost_usd === "number" ? { costUsd: c.total_cost_usd } : {}) },
-        last,
-        ...(typeof contextWindow === "number" && contextWindow > 0 ? { contextWindow } : {}),
-      });
+      if (typeof contextWindow === "number" && contextWindow > 0) this.contextWindow = contextWindow;
+      const total = this.sessionTotal();
+      const window = this.contextWindow !== undefined ? { contextWindow: this.contextWindow } : {};
+      this.emitUsage({ turnId, total, last, ...window });
+      // The frame above is the turn's spend, for its footer; its totalTokens
+      // leaves out the cached prefix, so as occupancy it reads near zero. This
+      // unanchored frame follows at once with the context the last call left,
+      // so the meter never dips while getContextUsage is answering, and still
+      // reads right if that call is unsupported.
+      if (this.contextTokens !== undefined) {
+        this.emitUsage({ total, last: { totalTokens: this.contextTokens }, ...window });
+      }
     }
     this.closeTurn({
       stopReason,
       turnId,
       ...(stopReason === "error" ? { error: mapResultError(c, limited, this.turnApiError) } : {}),
     });
+    // The CLI's own count (system prompt, tools, memory) supersedes the
+    // API-call estimate once it answers; a newer call or turn drops a late
+    // answer via the generation.
+    if (!this.disposed) void this.emitContextUsage();
     // Do NOT end the prompt stream here: one persistent query serves the whole
     // session, so stdin stays open across turns; end() happens only in dispose().
+  }
 
-    // The frame above anchors the per-turn footer and its `last` excludes cached
-    // input, so with prompt caching it reads near zero as context occupancy. The
-    // SDK's breakdown is the authoritative figure; this unanchored frame moves
-    // only the context meter and leaves the footer's per-turn numbers alone.
-    if (c?.usage) void this.emitContextUsage();
+  private sessionTotal(): ClaudeUsageTotals & { costUsd?: number } {
+    // total_cost_usd is the SDK's own cumulative-for-the-query figure, which
+    // with one persistent query per session IS the session total.
+    return { ...this.usageTotal, ...(this.costUsd !== undefined ? { costUsd: this.costUsd } : {}) };
   }
 
   protected async interrupt(_turnId: string): Promise<void> {

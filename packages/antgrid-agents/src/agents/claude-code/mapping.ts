@@ -111,6 +111,19 @@ export function mapUsage(usage: any): ClaudeUsageTotals {
   };
 }
 
+/**
+ * The context one API call leaves behind; undefined for a missing or all-zero
+ * usage (synthetic and API-error assistant messages carry zeros and must not
+ * zero the meter). Anthropic's input_tokens leaves out the cached prefix, so
+ * the cache fields count here; a result's usage sums every call of the turn,
+ * so this only holds for one call.
+ */
+export function contextTokensOf(usage: any): number | undefined {
+  const u = mapUsage(usage);
+  const t = u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens;
+  return t > 0 ? t : undefined;
+}
+
 // Accumulates per-turn usage into the session-cumulative total (see
 // ClaudeDriver.usageTotal). Explicit per-field adds keep the shape checked at
 // compile time instead of via a hand-maintained key array.

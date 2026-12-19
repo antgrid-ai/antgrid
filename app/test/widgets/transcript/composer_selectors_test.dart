@@ -3,6 +3,7 @@ import 'dart:ui' show CheckedState;
 import 'package:antgrid/design/ab_carbon.dart';
 import 'package:antgrid/models/agent_event.dart';
 import 'package:antgrid/widgets/transcript/composer_selectors.dart';
+import 'package:antgrid/widgets/transcript/context_meter.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -66,6 +67,44 @@ void main() {
       expect(find.text('Workspace'), findsOneWidget);
       expect(find.byType(ComposerSettingsSummary), findsNothing);
       expect(abWidgetsInScope(tester), isEmpty);
+    });
+
+    testWidgets('keeps the meter while occupancy is unknown', (tester) async {
+      // The desktop meter carries a tooltip explaining the unknown, so unlike
+      // the phone summary it shows before a reading arrives.
+      await _pump(
+        tester,
+        ComposerSelectors(
+          capabilities: _caps,
+          usage: const AgentUsage(
+            total: AgentTokenUsage(),
+            contextWindow: 200000,
+          ),
+          onSetConfig: (_, _) {},
+        ),
+      );
+      expect(find.byType(ContextMeter), findsOneWidget);
+      expect(find.text('–%'), findsOneWidget);
+    });
+
+    testWidgets('labels an Effort trigger with no value as Default effort', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        ComposerSelectors(
+          capabilities: const AgentCapabilities(
+            sessionId: 's1',
+            models: _models,
+            currentModelId: 'gpt-5.2',
+          ),
+          onSetConfig: (_, _) {},
+        ),
+      );
+      expect(
+        find.widgetWithText(CarbonMenuButton, 'Default effort'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('renders nothing when capabilities are empty', (tester) async {
@@ -274,6 +313,169 @@ void main() {
     ) async {
       await pumpTouch(tester, null);
       expect(summary, findsNothing);
+    });
+
+    testWidgets('leaves out an effort the agent has not reported', (
+      tester,
+    ) async {
+      await pumpTouch(
+        tester,
+        const AgentCapabilities(
+          sessionId: 's1',
+          models: [
+            AgentCapabilityModel(
+              id: 'opus',
+              name: 'Opus 5.5',
+              efforts: ['low', 'high'],
+            ),
+          ],
+          modes: [
+            AgentCapabilityMode(id: 'default', name: 'default'),
+            AgentCapabilityMode(id: 'auto', name: 'auto'),
+          ],
+          currentModelId: 'opus',
+          currentModeId: 'auto',
+        ),
+      );
+      expect(find.text('Opus 5.5 · Auto'), findsOneWidget);
+      expect(find.textContaining('Effort'), findsNothing);
+    });
+
+    testWidgets('falls back to the model default effort', (tester) async {
+      await pumpTouch(
+        tester,
+        const AgentCapabilities(
+          sessionId: 's1',
+          models: [
+            AgentCapabilityModel(
+              id: 'opus',
+              name: 'Opus 5.5',
+              efforts: ['low', 'high'],
+              defaultEffort: 'high',
+            ),
+          ],
+          currentModelId: 'opus',
+        ),
+      );
+      expect(find.text('Opus 5.5 · High'), findsOneWidget);
+    });
+
+    testWidgets('leaves out a model it cannot name', (tester) async {
+      await pumpTouch(
+        tester,
+        const AgentCapabilities(
+          sessionId: 's1',
+          models: _models,
+          modes: [AgentCapabilityMode(id: 'only', name: 'only')],
+          currentModeId: 'only',
+        ),
+      );
+      expect(find.text('Only'), findsOneWidget);
+      expect(find.text('Model'), findsNothing);
+    });
+
+    testWidgets('reads Settings when no setting has a value and nothing is '
+        'measured', (tester) async {
+      await pumpTouch(
+        tester,
+        const AgentCapabilities(sessionId: 's1', models: _models),
+      );
+      expect(find.text('Settings'), findsOneWidget);
+      expect(tester.getSize(summary).height, greaterThanOrEqualTo(44));
+    });
+
+    const windowOnly = AgentUsage(
+      total: AgentTokenUsage(),
+      contextWindow: 200000,
+    );
+
+    testWidgets('hides the gauge until occupancy is reported', (tester) async {
+      await pumpTouch(tester, _caps, usage: windowOnly);
+      expect(find.text('GPT-5.2 · High'), findsOneWidget);
+      expect(find.byType(ContextMeter), findsNothing);
+      expect(find.text('–%'), findsNothing);
+      expect(find.text(' · '), findsNothing);
+    });
+
+    testWidgets('hides the gauge on a zero reading', (tester) async {
+      await pumpTouch(
+        tester,
+        _caps,
+        usage: const AgentUsage(
+          total: AgentTokenUsage(),
+          last: AgentTokenUsage(totalTokens: 0),
+          contextWindow: 200000,
+        ),
+      );
+      expect(find.byType(ContextMeter), findsNothing);
+      expect(find.text('0%'), findsNothing);
+    });
+
+    testWidgets('renders nothing with neither settings nor a reading', (
+      tester,
+    ) async {
+      await pumpTouch(tester, null, usage: windowOnly);
+      expect(summary, findsNothing);
+    });
+
+    testWidgets('shows the gauge once a reading arrives', (tester) async {
+      await pumpTouch(tester, _caps, usage: windowOnly);
+      expect(find.byType(ContextMeter), findsNothing);
+      await pumpTouch(tester, _caps, usage: usage);
+      expect(find.text('46%'), findsOneWidget);
+    });
+
+    testWidgets('the summary label omits context until a reading arrives', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpTouch(tester, _caps, usage: windowOnly);
+      expect(tester.getSemantics(summary).label, isNot(contains('context')));
+      // The same node does name the context once measured, so the absence
+      // above is the reading's doing and not a label this finder never sees.
+      await pumpTouch(tester, _caps, usage: usage);
+      expect(tester.getSemantics(summary).label, contains('context 46%'));
+      handle.dispose();
+    });
+
+    testWidgets('a reading alone stands in for settings with no value', (
+      tester,
+    ) async {
+      await pumpTouch(
+        tester,
+        const AgentCapabilities(sessionId: 's1', models: _models),
+        usage: usage,
+      );
+      expect(find.text('46%'), findsOneWidget);
+      expect(find.text('Settings'), findsNothing);
+      expect(find.text(' · '), findsNothing);
+    });
+
+    testWidgets('the sheet shows the window without a gauge until occupancy '
+        'is reported', (tester) async {
+      await pumpTouch(tester, _caps, usage: windowOnly);
+      await openSheet(tester);
+      expect(find.text('Context'), findsOneWidget);
+      expect(find.text('200.0k tokens'), findsOneWidget);
+      expect(find.byType(ContextMeter), findsNothing);
+    });
+
+    testWidgets('an open sheet gains the gauge when a reading arrives', (
+      tester,
+    ) async {
+      await pumpTouch(tester, _caps, usage: windowOnly);
+      await openSheet(tester);
+      final sheetMeter = find.descendant(
+        of: find.byType(ComposerSettingsSheet),
+        matching: find.byType(ContextMeter),
+      );
+      expect(sheetMeter, findsNothing);
+      await pumpTouch(tester, _caps, usage: usage);
+      await tester.pumpAndSettle();
+      expect(find.text('92.0k of 200.0k tokens'), findsOneWidget);
+      // The summary behind the sheet gains a gauge too; only the sheet's own
+      // counts here.
+      expect(sheetMeter, findsOneWidget);
     });
 
     testWidgets('is at least the touch target high', (tester) async {

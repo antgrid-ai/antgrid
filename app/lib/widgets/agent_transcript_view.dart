@@ -46,6 +46,12 @@ import 'transcript/transcript_rows.dart';
 // A readable measure for chat prose; wider and lines outrun the eye.
 const double _kTranscriptMaxWidth = 680.0;
 
+// Built-in rows pad their own content by spacing03, so adding spacing04 here
+// puts touch text 20pt from the screen edge, and spacing03 on desktop a 16pt
+// edge. Extension rows bring their own padding on top of this inset.
+const double _kTouchListInset = CarbonSpacing.spacing04;
+const double _kDesktopListInset = CarbonSpacing.spacing03;
+
 /// Builds the widget for an [ExtensionRowData] of the kind it was registered
 /// under.
 typedef TranscriptRowBuilder =
@@ -653,8 +659,8 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
               // selection rects across mixed font sizes. Until then the painted
               // highlight is hardcoded to BoxHeightStyle.tight (per-glyph metrics),
               // so inline code / headings highlight at different heights than body
-              // text; markdown_body.dart size-matches inline code to body as a
-              // partial mitigation.
+              // text. Inline code sits a step below the prose on both densities,
+              // so its highlight is shorter.
               // Ctrl/Cmd+C hits SelectableRegion's built-in copy action, which
               // writes text/plain only and never reaches our resolver. That
               // action is registered via Action.overridable, so overriding
@@ -689,21 +695,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                   children: [
                     _transcriptList(state, rows),
                     if (!_following)
-                      Positioned(
-                        bottom: CarbonSpacing.spacing03,
-                        left: 0,
-                        right: 0,
-                        child: Center(
-                          child: CarbonButton(
-                            label: _newSinceScroll
-                                ? 'New messages · Jump to latest'
-                                : 'Jump to latest',
-                            kind: CarbonButtonKind.secondary,
-                            size: CarbonButtonSize.small,
-                            icon: const CarbonIcon(CarbonIcons.arrowDown),
-                            onPressed: _jumpToLatest,
-                          ),
-                        ),
+                      _JumpToLatest(
+                        newMessages: _newSinceScroll,
+                        onPressed: _jumpToLatest,
                       ),
                   ],
                 ),
@@ -867,7 +861,14 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           // The menu opens from the list's own context: the toolbar overlay
           // sits above AbCarbonScope.
           contextMenuBuilder: (_, s) => _selectionMenu(scoped, s),
-          child: _listBody(state, rows, backgroundItemIds),
+          child: _listBody(
+            state,
+            rows,
+            backgroundItemIds,
+            horizontalInset: CarbonTheme.of(scoped).isTouch
+                ? _kTouchListInset
+                : _kDesktopListInset,
+          ),
         );
       },
     );
@@ -876,11 +877,15 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   Widget _listBody(
     AgentSessionState state,
     List<TranscriptRow> rows,
-    Set<String> backgroundItemIds,
-  ) {
+    Set<String> backgroundItemIds, {
+    required double horizontalInset,
+  }) {
     final showEarlier = state.hasEarlier && rows.isNotEmpty;
     return NotificationListener<UserScrollNotification>(
         onNotification: (notification) {
+          // A sideways drag on a wide fence or table notifies from the nested
+          // horizontal scrollable; only the list's own vertical scroll counts.
+          if (notification.depth != 0) return false;
           if (notification.direction == ScrollDirection.forward) {
             if (_following) setState(() => _following = false);
           } else if (_scroll.hasClients &&
@@ -897,7 +902,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         },
         child: ListView.builder(
           controller: _scroll,
-          padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
+          padding: EdgeInsets.symmetric(
+            vertical: CarbonSpacing.spacing03,
+            horizontal: horizontalInset,
+          ),
           itemCount: rows.length + (showEarlier ? 1 : 0),
           itemBuilder: (context, index) {
             if (showEarlier && index == 0) {
@@ -1034,14 +1042,20 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       data: r,
       onTap: _focusPendingPanel,
     ),
-    UsageRowData r => Padding(
-      padding: const EdgeInsets.only(
-        left: CarbonSpacing.spacing03,
-        right: CarbonSpacing.spacing03,
-        top: CarbonSpacing.spacing01,
-        bottom: CarbonSpacing.spacing03,
-      ),
-      child: UsageFooterRow(usage: r.usage),
+    // Phones show no per-message token usage, so a turn with no reply to
+    // carry it shows none either.
+    UsageRowData r => Builder(
+      builder: (context) => CarbonTheme.of(context).isTouch
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(
+                left: CarbonSpacing.spacing03,
+                right: CarbonSpacing.spacing03,
+                top: CarbonSpacing.spacing01,
+                bottom: CarbonSpacing.spacing03,
+              ),
+              child: UsageFooterRow(usage: r.usage),
+            ),
     ),
     ExtensionRowData r =>
       _rowBuilders[r.kind]?.call(context, widget.sessionId, r.payload) ??
@@ -1175,6 +1189,81 @@ class _HydrationRetryRow extends StatelessWidget {
             size: CarbonButtonSize.small,
             onPressed: onRetry,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Jump back to the live end of the transcript. Desktop keeps the labelled
+/// pill; touch shrinks it to a 44pt square so it covers as little text as
+/// possible, with a square dot standing in for "new messages".
+class _JumpToLatest extends StatelessWidget {
+  const _JumpToLatest({required this.newMessages, required this.onPressed});
+
+  final bool newMessages;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    if (!theme.isTouch) {
+      return Positioned(
+        bottom: CarbonSpacing.spacing03,
+        left: 0,
+        right: 0,
+        child: Center(
+          child: CarbonButton(
+            label: newMessages
+                ? 'New messages · Jump to latest'
+                : 'Jump to latest',
+            kind: CarbonButtonKind.secondary,
+            size: CarbonButtonSize.small,
+            icon: const CarbonIcon(CarbonIcons.arrowDown),
+            onPressed: onPressed,
+          ),
+        ),
+      );
+    }
+    return PositionedDirectional(
+      end: _kTouchListInset + CarbonSpacing.spacing03,
+      bottom: CarbonSpacing.spacing03,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // The tile supplies its own fill so the ghost glyph stays legible
+          // over the text scrolling beneath it.
+          ColoredBox(
+            color: theme.colors.layer01,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                border: Border.all(color: theme.colors.borderSubtle01),
+              ),
+              child: CarbonButton.iconOnly(
+                icon: const CarbonIcon(CarbonIcons.arrowDown),
+                semanticLabel: newMessages
+                    ? 'Jump to latest, new messages'
+                    : 'Jump to latest',
+                kind: CarbonButtonKind.ghost,
+                size: CarbonButtonSize.small,
+                onPressed: onPressed,
+              ),
+            ),
+          ),
+          if (newMessages)
+            PositionedDirectional(
+              top: 0,
+              end: 0,
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: SizedBox.square(
+                    dimension: CarbonSpacing.spacing03,
+                    child: ColoredBox(color: theme.colors.backgroundBrand),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -39,6 +39,18 @@ void main() {
 
     });
 
+    test('message rows differing only in isReply are not interchangeable', () {
+      final item = _item('a');
+      memo.widgetFor(MessageRowData(item, isUser: false), 0, 0, build);
+      memo.widgetFor(
+        MessageRowData(item, isUser: false, isReply: true),
+        0,
+        0,
+        build,
+      );
+      expect(builds, 2);
+    });
+
     test('extension rows reuse their widget while kind, key and payload are '
         'equal', () {
       ExtensionRowData row(Object payload, {String key = 'k'}) =>
