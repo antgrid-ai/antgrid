@@ -573,9 +573,9 @@ export interface HookProfile {
    * list it names, so an agent whose events change cannot silently disagree
    * with the gate.
    *
-   * "Boundary", not "notification": copilot's `agent-stop` posts only a title,
-   * and claude's `stop-failure` posts a turn-end notify on the fatal classes
-   * only. What matters is whether an inferred turn would be closed.
+   * "Boundary", not "notification": copilot's `agent-stop` files no
+   * notification, and claude's `stop-failure` posts a turn-end notify on the
+   * fatal classes only. What matters is whether a turn would be closed.
    */
   turnBoundaryEvents: { start: readonly string[]; end: readonly string[] };
   /**

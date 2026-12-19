@@ -30,6 +30,23 @@ function materializeCopilotPlugin(
           timeoutSec: 5,
         },
       ],
+      userPromptSubmitted: [
+        {
+          type: "command",
+          command: hookShellCommand(command, "github-copilot", "user-prompt"),
+          timeoutSec: 5,
+        },
+      ],
+      // postToolUse, not preToolUse: Copilot denies the tool call when a
+      // preToolUse hook fails, so a liveness ping there would turn a bridge
+      // that cannot start into a session that can run no tools.
+      postToolUse: [
+        {
+          type: "command",
+          command: hookShellCommand(command, "github-copilot", "post-tool-use"),
+          timeoutSec: 5,
+        },
+      ],
     },
   };
   return materializeJson("bundled Copilot plugin", { [manifestPath]: manifest }) ? targetDir : null;
@@ -55,17 +72,26 @@ const CopilotPayloadSchema = z.object({
     .nullish(),
 });
 
-export const events = ["session-start", "agent-stop"] as const;
+export const events = ["session-start", "agent-stop", "user-prompt", "post-tool-use"] as const;
 
-// `agent-stop` posts a title, never a notification — but it does mark the end of
-// a turn, which is all the keystroke turn-start inference needs.
+// `user-prompt` is userPromptSubmitted, which fires before each submitted prompt
+// reaches the model, so Copilot's turn start is reported rather than inferred
+// from a keystroke. `agent-stop` is the only closer: Copilot's OSC desktop
+// notification never reaches the work status (no `normalizeTerminalNotification`).
 export const turnBoundaryEvents = {
-  start: [],
+  start: ["user-prompt"],
   end: ["agent-stop"],
 } as const;
 
-export const posts = ["/session-title"] as const;
-export const observation = { notifications: false, titles: true, handler: false, turnStart: false, turnEnd: true, hookAlive: false } as const;
+// Copilot runs each hook through PowerShell and a fresh bridge process, the same
+// spawn chain whose latency made codex's start hook land seconds after Enter.
+export const provisionalTurnStart = true;
+
+// `/handler-event` carries only `turn_end`, which closes the work-status turn
+// without filing a notification. `observation.handler` stays false, so no
+// Handler is ever armed on a Copilot terminal session to hear it.
+export const posts = ["/session-title", "/turn-start", "/turn-activity", "/handler-event"] as const;
+export const observation = { notifications: false, titles: true, handler: false, turnStart: true, turnEnd: true, hookAlive: false } as const;
 
 // Copilot's plugin host runs hooks without our environment, so the port has to
 // come off disk.
@@ -75,9 +101,24 @@ export async function toPosts(
   invocation: HookInvocation,
   { port, terminalId, readStdin }: HookPostCtx,
 ): Promise<HookPost[]> {
+  // Drained before the event branch: postToolUse's payload carries the tool's
+  // whole result, and a pipe nobody reads can block the writer.
+  const raw = await readStdin();
+  // Both need the terminal id: without one /turn-start and /turn-activity open
+  // the unattributed turn, which reads every running session as working.
+  if (invocation.event === "user-prompt") {
+    return terminalId ? [{ port, path: "/turn-start", body: { terminalId } }] : [];
+  }
+  if (invocation.event === "post-tool-use") {
+    return terminalId ? [{ port, path: "/turn-activity", body: { terminalId } }] : [];
+  }
   const posts: Array<HookPost | null> = [];
-  const input = parseOrEmpty(CopilotPayloadSchema, await readStdin());
-  if (!input) return [];
+  // Ahead of the parse: the turn must close even on a payload we cannot read.
+  if (invocation.event === "agent-stop" && terminalId) {
+    posts.push({ port, path: "/handler-event", body: { terminalId, agent: "github-copilot", event: "turn_end" } });
+  }
+  const input = parseOrEmpty(CopilotPayloadSchema, raw);
+  if (!input) return compact(posts);
   const sessionId =
     input.sessionId ??
     input.session_id ??
