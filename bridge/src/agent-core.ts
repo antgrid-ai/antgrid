@@ -3200,18 +3200,9 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       getTranscriptPath: (terminalId) => sessions?.getAgentTranscriptPath(terminalId),
     }),
     chat: createStructuredAdapter({
-      // Through handleAgentMessage, not driver.prompt directly: a dead or
-      // missing driver then surfaces as agent:error instead of a silent
-      // throw. This path never re-enters handleAbMessage, so an auto-reply
-      // cannot reset the runaway guard that counts it.
-      prompt: (id, text, commandId) => {
-        // requestId is required by AgentPromptMessage; drivers use it only
-        // for send-correlation, so a fresh UUID is sufficient.
-        void structured?.handleAgentMessage(createMessage("agent:prompt", {
-          sessionId: id, requestId: crypto.randomUUID(), text,
-          ...(commandId ? { commandId } : {}),
-        }), { injected: true });
-      },
+      // Never re-enters handleAbMessage, so an auto-reply cannot reset the
+      // runaway guard that counts it.
+      prompt: (id, text, commandId) => { void structured?.injectPrompt(id, text, commandId); },
       getTranscriptPath: (id) => sessions?.getAgentTranscriptPath(id),
       getSnapshot: (id) => structured?.getTranscriptSnapshot(id) ?? Promise.resolve([]),
       commandCatalog: (id) => structured?.commandCatalog(id),

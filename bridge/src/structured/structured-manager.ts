@@ -6,13 +6,15 @@ import { createAgentRunScope, AgentOutputEventSchema, type OwnedAgentRunScope, t
 import type { CapCommand } from "antgrid-agents/structured/chat-session";
 import type { ApprovalPolicy } from "antgrid-agents/contracts";
 
-import type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
+import type { StructuredDriver, DriverRunContext, PromptOrigin } from "antgrid-agents/contracts";
 export type { StructuredDriver, DriverRunContext } from "antgrid-agents/contracts";
 export type ChatStartOutcome = "ready" | "cancelled";
 
 // Claude reports its model catalog about 1.5-3s after boot; the cap only bounds
 // a discovery that failed outright.
 const CONFIG_APPLY_WAIT_MS = 10_000;
+
+const HUMAN_ORIGIN: PromptOrigin = { kind: "human" };
 
 export type DriverFactory = (
   sessionId: string,
@@ -261,6 +263,9 @@ export class StructuredAgentManager {
       if (this.drivers.get(sessionId) !== driver) return;
     }
     try {
+      // Never stamped human: a schedule, the session bus and a fork handoff all
+      // start sessions through here, and nothing on this path says which one
+      // the text came from.
       await driver.prompt(initial);
     } catch (err) {
       if (this.drivers.get(sessionId) !== driver) return;
@@ -334,12 +339,28 @@ export class StructuredAgentManager {
   }
 
   /**
+   * Prompt a session with text this bridge wrote rather than a client sent — a
+   * Handler reply or a session-bus line. Through handleAgentMessage so a dead or
+   * missing driver surfaces as agent:error, and always as `injected`, so the
+   * prompt is never stamped human however it was worded.
+   */
+  injectPrompt(sessionId: string, text: string, commandId?: string): Promise<void> {
+    // requestId is required by AgentPromptMessage; drivers use it only for
+    // send-correlation, so a fresh UUID is sufficient.
+    return this.handleAgentMessage(createMessage("agent:prompt", {
+      sessionId, requestId: crypto.randomUUID(), text,
+      ...(commandId ? { commandId } : {}),
+    }), { injected: true });
+  }
+
+  /**
    * Dispatch one inbound agent:* control message.
    *
-   * `injected` marks a prompt the Handler wrote on the user's behalf rather than
-   * one the user sent. It is an option, not a wire field: the frame never leaves
-   * this process (the supervisor's adapter builds it in memory), so putting it on
-   * the protocol would let a remote client claim it.
+   * `injected` marks a prompt the Handler or the session bus wrote rather than
+   * one the user sent, and is what keeps such a prompt from being stamped human.
+   * It is an option, not a wire field: the frame never leaves this process (the
+   * shared adapter builds it in memory), so putting it on the protocol would let
+   * a remote client claim it.
    */
   async handleAgentMessage(msg: AbMessage, opts: { injected?: boolean } = {}): Promise<void> {
     const sessionId = "sessionId" in msg ? String(msg.sessionId) : "";
@@ -358,7 +379,9 @@ export class StructuredAgentManager {
           if (!msg.commandId && !opts.injected && msg.text.trim()) {
             this.onUserPrompt?.(msg.sessionId, msg.text);
           }
-          await driver.prompt(msg.text, msg.commandId);
+          // Human only when it arrived from a client: an injected prompt (Handler
+          // reply, session-bus line) is text no person typed here.
+          await driver.prompt(msg.text, msg.commandId, opts.injected ? undefined : HUMAN_ORIGIN);
           break;
         }
         case "agent:cancel": {

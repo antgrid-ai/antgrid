@@ -1,12 +1,18 @@
 import type { AbMessage } from "../protocol";
 import type { CapCommand } from "./chat-session";
 
+// Who typed a prompt. Absent means unattributed, and a provider that gates on
+// it (Claude Code's strict isHuman() checks) treats that as NOT human — so only
+// a caller that knows a person typed the text may pass {kind:"human"}. A Handler
+// reply, a session-bus line or a scheduled/initial prompt must not.
+export type PromptOrigin = { kind: "human" };
+
 // Structural type the manager needs from a driver (CodexDriver satisfies it).
 export interface StructuredDriver {
   // Readiness and native identity can arrive independently; identity uses DriverCtx.onAgentSession.
   start(resumeId?: string, signal?: AbortSignal): Promise<void>;
   // commandId present => slash-command invocation; text carries only the args.
-  prompt(text: string, commandId?: string): Promise<void>;
+  prompt(text: string, commandId?: string, origin?: PromptOrigin): Promise<void>;
   // Returns whether a live turn was actually interrupted. False means there was
   // nothing to cancel, and the manager answers the client itself — see the
   // agent:cancel case in handleAgentMessage.

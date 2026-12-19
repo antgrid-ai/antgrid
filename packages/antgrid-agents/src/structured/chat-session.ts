@@ -14,7 +14,7 @@
 import { createMessage, createTranscriptReplay, type AbMessage, type AgentBackgroundTask, type AgentError, type AgentItem } from "../protocol";
 import { resolveConfigPick, type ConfigPick } from "./set-config";
 import type { AgentUsageBreakdown } from "./normalize";
-import type { StructuredDriver } from "./structured-driver";
+import type { PromptOrigin, StructuredDriver } from "./structured-driver";
 import { logger } from "../host";
 
 const log = logger.child({ component: "chat-session" });
@@ -203,7 +203,7 @@ export abstract class ChatSession implements StructuredDriver {
    *  arrives asynchronously (claude reports it on system:init). */
   protected abstract startBackend(resumeId?: string): Promise<string>;
   /** Deliver one user turn. For turnSource "session" the turn is already open. */
-  protected abstract sendPrompt(text: string, commandId?: string): Promise<void>;
+  protected abstract sendPrompt(text: string, commandId?: string, origin?: PromptOrigin): Promise<void>;
   /** Stop the live turn. The session has already validated the turnId and
    *  recorded the cancel intent. */
   protected abstract interrupt(turnId: string): Promise<void>;
@@ -252,14 +252,14 @@ export abstract class ChatSession implements StructuredDriver {
     if (id && !this.disposed) this.onAgentSession?.(id);
   }
 
-  async prompt(text: string, commandId?: string): Promise<void> {
+  async prompt(text: string, commandId?: string, origin?: PromptOrigin): Promise<void> {
     if (this.disposed) throw new Error("Agent session is disposed");
     await this.preparePrompt();
     if (this.disposed) throw new Error("Agent session is disposed");
     // compact drives its own lifecycle (same contract as agent:session-action).
     if (commandId === "builtin:compact") return this.compact();
     if (this.profile.turnSource === "session") this.openTurn();
-    return this.sendPrompt(text, commandId);
+    return this.sendPrompt(text, commandId, origin);
   }
 
   async cancel(turnId?: string): Promise<boolean> {
