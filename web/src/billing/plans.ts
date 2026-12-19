@@ -48,6 +48,7 @@ export function formatUsd(cents: number): string {
 }
 
 export type BillingEnv = {
+  PRICING_PAUSED?: boolean;
   YEARLY_OFFER_ACTIVE?: boolean;
   /** Single Paddle yearly price (trial_period on the price is OK — Pro Yearly checkout clones it without trial). */
   PADDLE_PRICE_YEARLY?: string;
@@ -55,6 +56,12 @@ export type BillingEnv = {
   RAZORPAY_PLAN_TRIAL?: string;
   RAZORPAY_PLAN_YEARLY?: string;
 };
+
+/** Absent (the test env carries no billing config) means pricing is live, so
+ *  suites exercise the paid paths unless they opt in to the pause. */
+export function pricingPaused(env: BillingEnv): boolean {
+  return env.PRICING_PAUSED === true;
+}
 
 export function yearlyOfferActive(env: BillingEnv): boolean {
   return env.YEARLY_OFFER_ACTIVE === true;
