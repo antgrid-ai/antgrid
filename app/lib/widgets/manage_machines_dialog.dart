@@ -37,13 +37,6 @@ class ManageMachinesDialog extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [for (final m in machines) _MachineRow(machine: m)],
       ),
-      actions: [
-        CarbonModalAction(
-          label: 'Close',
-          kind: CarbonButtonKind.secondary,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ],
     );
   }
 }

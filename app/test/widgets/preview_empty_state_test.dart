@@ -21,7 +21,7 @@ void main() {
       await tester.pumpWidget(_host());
 
       expect(
-        find.text('Enter a dev server port above\nto preview it here'),
+        find.text('Enter a dev server port above to preview it here.'),
         findsOneWidget,
       );
     });

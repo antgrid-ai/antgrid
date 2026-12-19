@@ -107,7 +107,7 @@ void main() {
       );
 
       expect(find.text("Couldn't load terminals"), findsOneWidget);
-      expect(find.text('the agent has not answered yet'), findsOneWidget);
+      expect(find.text("The agent hasn't answered yet."), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       // Opening a shell works whether or not the re-ask lands, so the failure
       // state keeps it beside Retry.

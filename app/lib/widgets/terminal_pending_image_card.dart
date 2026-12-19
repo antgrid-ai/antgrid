@@ -95,17 +95,17 @@ class TerminalPendingImageCard extends StatelessWidget {
               spacing: CarbonSpacing.spacing03,
               runSpacing: CarbonSpacing.spacing03,
               children: [
-                CarbonButton(label: 'Insert', onPressed: onInsert),
-                CarbonButton(
-                  label: 'Edit',
-                  kind: CarbonButtonKind.tertiary,
-                  onPressed: onEdit,
-                ),
                 CarbonButton(
                   label: 'Discard',
                   kind: CarbonButtonKind.ghost,
                   onPressed: onDiscard,
                 ),
+                CarbonButton(
+                  label: 'Edit',
+                  kind: CarbonButtonKind.secondary,
+                  onPressed: onEdit,
+                ),
+                CarbonButton(label: 'Insert', onPressed: onInsert),
               ],
             ),
           ],

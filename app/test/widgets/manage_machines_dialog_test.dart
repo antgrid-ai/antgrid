@@ -213,7 +213,7 @@ void main() {
 
   windowsTest('Close dismisses the dialog', (tester) async {
     await openDialog(tester);
-    await tester.tap(find.text('Close'));
+    await tester.tap(find.bySemanticsLabel('Close'));
     await settle(tester);
 
     expect(find.text('Gamma'), findsNothing);

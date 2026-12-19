@@ -664,7 +664,6 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
   }
 
   Widget _buildFooter(CarbonThemeData theme) {
-    final colors = theme.colors;
     final locked = _controller.hasMarks;
     final marking = _mode == _EditMode.markup;
     return Padding(
@@ -677,24 +676,17 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
           if (_failed)
             Semantics(
               liveRegion: true,
-              child: Row(
-                spacing: CarbonSpacing.spacing03,
-                children: [
-                  CarbonIcon(CarbonIcons.warningFilled, color: colors.supportError),
-                  Expanded(
-                    child: Text(
-                      'Could not save the edited image',
-                      style: theme.typography.body.copyWith(
-                        color: colors.textError,
-                      ),
-                    ),
-                  ),
-                  CarbonButton(
+              child: SizedBox(
+                width: double.infinity,
+                child: CarbonNotification(
+                  kind: CarbonNotificationKind.error,
+                  subtitle: 'Could not save the edited image',
+                  announce: false,
+                  action: CarbonNotificationAction(
                     label: 'Use original',
-                    kind: CarbonButtonKind.tertiary,
                     onPressed: () => _pop(_originalResult()),
                   ),
-                ],
+                ),
               ),
             ),
           ConstrainedBox(
