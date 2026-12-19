@@ -589,8 +589,8 @@ export interface HookProfile {
    * Scoped to the integration, not to `toPosts`, because the two questions
    * nothing else can answer from outside are integration-level: does the
    * bridge ever hear from this agent's TERMINAL sessions (`/handler-event`),
-   * and does the agent probe the hook channel at startup (`/hook-alive`, whose
-   * absence the terminal treats as a dead integration).
+   * and do the agent's hooks answer the hook-channel probe (`/hook-alive`,
+   * whose absence after a submit the terminal treats as a dead integration).
    *
    * Over-declaring a path only claims a capability nothing exercises; omitting
    * one silently gates a feature off. Keep it in step with `toPosts` and with
