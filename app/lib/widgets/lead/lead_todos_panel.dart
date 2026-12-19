@@ -618,10 +618,12 @@ class _UpNextRow extends ConsumerWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: CarbonSpacing.spacing02,
         children: [
+          // Ghost: these repeat down the list, and Carbon keeps row actions
+          // quiet so the task titles carry it.
           if (canStart)
             CarbonButton(
               label: kLeadStart,
-              kind: CarbonButtonKind.tertiary,
+              kind: CarbonButtonKind.ghost,
               size: CarbonButtonSize.small,
               onPressed: () => unawaited(
                 LeadActions.of(context, ref).startTask(
@@ -633,7 +635,7 @@ class _UpNextRow extends ConsumerWidget {
           if (review)
             CarbonButton(
               label: kLeadReview,
-              kind: CarbonButtonKind.tertiary,
+              kind: CarbonButtonKind.ghost,
               size: CarbonButtonSize.small,
               expanded: reviewing,
               onPressed: onReview,
@@ -805,7 +807,7 @@ class _SuggestionTile extends ConsumerWidget {
       children: [
         CarbonButton(
           label: kLeadAdd,
-          kind: CarbonButtonKind.tertiary,
+          kind: CarbonButtonKind.ghost,
           size: CarbonButtonSize.small,
           onPressed: () =>
               unawaited(LeadActions.of(context, ref).suggestionAdd(item.id)),

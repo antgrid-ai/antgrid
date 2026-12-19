@@ -574,8 +574,9 @@ void main() {
         ),
       );
 
-      expect(_buttonWidget(tester, 'Yes').kind, CarbonButtonKind.tertiary);
-      expect(_buttonWidget(tester, 'No').kind, CarbonButtonKind.tertiary);
+      // Equal options are list rows, not a set of outlined buttons.
+      expect(find.byType(CarbonButton), findsNothing);
+      expect(find.byType(CarbonContainedListRow), findsNWidgets(2));
 
       await tester.tap(find.text('Yes'));
       await tester.pump();

@@ -288,7 +288,7 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     bool stacked,
   ) {
     return switch (question.kind) {
-      'single_select' => _buildSingleSelect(context, question, stacked),
+      'single_select' => _buildSingleSelect(context, question),
       'multi_select' => _buildMultiSelect(context, question, stacked),
       _ => _buildTextQuestion(context, question, stacked),
     };
@@ -346,26 +346,27 @@ class _PendingPromptPanelState extends State<PendingPromptPanel> {
     );
   }
 
-  Widget _buildSingleSelect(
-    BuildContext context,
-    AgentQuestion question,
-    bool stacked,
-  ) {
+  Widget _buildSingleSelect(BuildContext context, AgentQuestion question) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _questionPrompt(context, question),
         const SizedBox(height: CarbonSpacing.spacing05),
-        _buttons([
-          for (var i = 0; i < question.options.length; i++)
-            CarbonButton(
-              label: question.options[i].label,
-              kind: CarbonButtonKind.tertiary,
-              expand: stacked,
-              onPressed: () =>
-                  widget.onQuestion(question, question.options[i].id),
-            ),
-        ], stacked),
+        // A list of clickable rows, not a button per option: the options are
+        // equals with no primary among them, there can be more than a Carbon
+        // button set holds, and one tap still answers.
+        CarbonContainedList(
+          label: null,
+          variant: CarbonContainedListVariant.disclosed,
+          children: [
+            for (final option in question.options)
+              CarbonContainedListRow(
+                title: option.label,
+                onPressed: () => widget.onQuestion(question, option.id),
+                trailing: const CarbonIcon(CarbonIcons.arrowRight),
+              ),
+          ],
+        ),
       ],
     );
   }

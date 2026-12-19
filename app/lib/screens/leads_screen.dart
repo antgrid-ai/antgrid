@@ -395,7 +395,7 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
     final action = row.leadOpen
         ? CarbonButton(
             label: kLeadsOpen,
-            kind: CarbonButtonKind.tertiary,
+            kind: CarbonButtonKind.ghost,
             size: CarbonButtonSize.small,
             onPressed: _open,
           )
@@ -486,10 +486,15 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
     );
     final chosen =
         capable.firstWhereOrNull((d) => d.tool == last) ?? capable.firstOrNull;
-    return CarbonSplitButton(
-      kind: CarbonButtonKind.tertiary,
+    // Ghost, not a combo button: the action repeats on every row, and Carbon
+    // keeps row actions quiet so the project names carry the table. Carbon's
+    // combo button is primary or tertiary only, so the tool picker is a ghost
+    // overflow trigger beside it.
+    final start = CarbonButton(
+      kind: CarbonButtonKind.ghost,
       size: CarbonButtonSize.small,
       label: leadsStartWith(chosen?.label ?? ''),
+      maxLines: 1,
       busy: _busy,
       // Non-null while busy: the button swallows presses itself, and a null
       // handler would grey it out and drop its focus.
@@ -498,9 +503,13 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
           : chosen == null
           ? null
           : () => unawaited(_start(chosen.tool)),
-      menuTriggerLabel: kLeadsChooseTool,
+    );
+    final picker = CarbonOverflowMenu(
+      size: CarbonButtonSize.small,
+      icon: const CarbonIcon(CarbonIcons.chevronDown),
+      semanticLabel: kLeadsChooseTool,
       menuLabel: kLeadsChooseTool,
-      menuEnabled: !_busy && descs.isNotEmpty,
+      enabled: !_busy && descs.isNotEmpty,
       entries: [
         CarbonMenuRadioGroup<String>(
           label: kLeadPickerGroupCan,
@@ -528,6 +537,10 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
           ),
         ],
       ],
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [Flexible(child: start), picker],
     );
   }
 }
