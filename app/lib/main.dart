@@ -78,6 +78,7 @@ import 'util/ab_log.dart';
 import 'util/detached.dart';
 import 'util/log_location.dart' show kPushLogFileName;
 import 'util/windows_paste_fix.dart';
+import 'widgets/lead/lead_transcript_rows.dart';
 import 'widgets/auth_splash.dart';
 import 'widgets/demo_frame.dart';
 import 'window/window_chrome.dart';
@@ -470,6 +471,8 @@ Future<void> main() async {
   WidgetsBinding.instance.addObserver(
     _TelemetryLifecycleObserver(onPause: analytics.flush),
   );
+
+  registerLeadTranscript();
 
   await initCrashReporting(
     enabled: container.read(telemetryEnabledProvider),

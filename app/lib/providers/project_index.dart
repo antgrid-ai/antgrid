@@ -11,6 +11,7 @@ import 'machine_catalog.dart';
 import 'machine_directory.dart';
 import 'project_work_status.dart';
 import 'projects.dart';
+import 'lead_sidebar.dart';
 import 'recent_sessions.dart';
 
 /// One copy of a project, on one machine.
@@ -484,7 +485,7 @@ final projectViewsProvider = Provider<List<ProjectView>>((ref) {
     groups: ref.watch(projectGroupsProvider),
     machines: ref.watch(machineDirectoryProvider),
     scopedMachineIds: ref.watch(scopedMachineIdsProvider),
-    sessions: ref.watch(recentSessionsProvider),
+    sessions: ref.watch(listedRecentSessionsProvider),
     statusOf: _statusLookup(ref.watch(recentSessionStatusesProvider)),
   );
 });

@@ -156,7 +156,7 @@ test("string content (not a parts array) is read", async () => {
 });
 
 // A reader that wants N MESSAGES widens its window until it has them. The fixed
-// TAIL_BYTES window was the handler judge's whole corpus, and a transcript's
+// TAIL_BYTES window was a reader's whole corpus, and a transcript's
 // tool traffic shares its lines with its prose, so the window it filled held
 // almost none of what the reader keeps.
 function toolResult(bytes: number): string {
@@ -251,7 +251,7 @@ test("a window that already holds enough is the only one read", async () => {
 });
 
 // The ceiling is the point of the ladder: a wider bound, never no bound. Without
-// it, twenty enormous messages would be an unbounded read on the judge's hot path.
+// it, twenty enormous messages would be an unbounded read on a hot path.
 test("never reads past the widest window", async () => {
   const path = join(tempDir("tt-"), "huge.jsonl");
   const line = `${toolResult(64 * 1024)}\n`;
@@ -267,7 +267,7 @@ test("never reads past the widest window", async () => {
 });
 
 // An image read or a large file dump is one tool_result line. Counted against
-// the windows, ten of them fill the widest and leave the judge a handful of
+// the windows, ten of them fill the widest and leave the reader a handful of
 // the twenty messages it asked for.
 test("tool results larger than OVERSIZED_LINE_BYTES do not count against the windows", async () => {
   const lines: string[] = [];

@@ -19,6 +19,7 @@ afterEach(() => {
 interface Options {
   scrollback?: string | null;
   promptDelivery?: PreparedTerminalLaunch["promptDelivery"];
+  chatGate?: Promise<void>;
   snapshot?: (opts: HandoffSnapshotOpts) => Promise<HandoffSnapshot | undefined>;
 }
 
@@ -65,7 +66,7 @@ function fixture(options: Options = {}) {
       projectId: "project", projectPath: directory, storeDir: directory,
       agentSpec: { name: "kimi", command: "kimi" }, terminalManager: terminal as any,
       agentRuntime: runtime as any, sendMessage() {},
-      onStartChat: (start: { sessionId: string; initialPrompt?: string }) => { chatStarts.push(start); },
+      onStartChat: async (start: { sessionId: string; initialPrompt?: string }) => { chatStarts.push(start); await options.chatGate; },
       ...extra,
     });
     managers.push(manager);
@@ -279,6 +280,22 @@ test("a chat fork gets the one-line prompt as its initial prompt", async () => {
   expect(prompt).toContain(join(f.placed(fork.id), "excerpt.md"));
   expect(prompt).toContain("handed off from Codex");
   expect(prompt).not.toContain("\n");
+});
+
+test("a chat fork's cleared handoff is on disk once the chat has started", async () => {
+  let release!: () => void;
+  const f = fixture({ chatGate: new Promise<void>((r) => (release = r)) });
+  const chat = f.manager.create("Chat source", { tool: "codex", mode: "chat" });
+  const fork = await f.manager.fork(chat.id, "current");
+  const started = f.manager.start(fork.id);
+  while (f.chatStarts.length === 0) await new Promise((r) => setTimeout(r, 1));
+  f.manager.flushNow();
+  expect(f.rows().find((row) => row.id === fork.id).conversationStart).toBe("fork");
+  release();
+  await started;
+  await new Promise((r) => setTimeout(r, 0));
+  f.manager.flushNow();
+  expect(f.rows().find((row) => row.id === fork.id).conversationStart).not.toBe("fork");
 });
 
 test("a legacy forkTranscript row launches from its saved text, not a fresh snapshot", async () => {

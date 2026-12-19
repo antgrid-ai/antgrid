@@ -48,7 +48,7 @@ export async function lastAssistantText(
 
 // Mirrors ./title.ts's JSONL iteration, but collects a rolling window of the
 // last N message texts instead of title-specific fields. Both conversation roles
-// are included: the handler needs conversation context, not just the agent's
+// are included: a reader needs conversation context, not just the agent's
 // turn. Only user/assistant records are conversation — Claude Code also writes
 // `api-request-blob` records into the same file, each a `message` carrying a
 // request's system prompt, tool list or replayed turns, which would otherwise
@@ -78,8 +78,8 @@ export async function readLastClaudeMessages(transcriptPath: string, n: number):
   // Widened until it HAS n, rather than whatever one fixed byte window happened
   // to hold: a Claude transcript carries its tool results inline, and
   // messageText keeps only `text` parts, so the entries that fill the window are
-  // mostly the ones this drops. See TAIL_WINDOW_BYTES for what that cost the
-  // handler's judge before it was measured.
+  // mostly the ones this drops. See TAIL_WINDOW_BYTES for what that cost before
+  // it was measured.
   return (await readTailUntil(transcriptPath, n, claudeMessagesIn, { keepOversized: hasTextContent })).slice(-n);
 }
 

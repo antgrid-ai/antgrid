@@ -121,6 +121,17 @@ class TranscriptSelectionController {
     if (out.plain.isEmpty && out.markdown.isEmpty) return;
     await _sink.write(kind, out);
   }
+
+  // A whole-reply copy pastes what the agent wrote, so plain-text targets get
+  // the Markdown rather than the rendered text.
+  Future<void> copySource(BlockSource source) => _sink.write(
+    CopyKind.rich,
+    CopyOutput(
+      plain: source.markdown,
+      markdown: source.markdown,
+      html: source.html,
+    ),
+  );
 }
 
 class TranscriptSelectionScope extends InheritedWidget {

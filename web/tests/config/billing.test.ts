@@ -2,9 +2,18 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 import { describe, test, expect } from "bun:test";
-import { resolveBillingConfig } from "../../src/config/billing.js";
+import { billingToEnvFields, resolveBillingConfig } from "../../src/config/billing.js";
 
 describe("resolveBillingConfig", () => {
+  test("pricing is paused in every deployed environment and reaches the env", () => {
+    for (const nodeEnv of ["development", "staging", "production"] as const) {
+      const cfg = resolveBillingConfig(nodeEnv);
+      expect(cfg.pricingPaused).toBe(true);
+      expect(billingToEnvFields(cfg).PRICING_PAUSED).toBe(true);
+      expect(billingToEnvFields({ ...cfg, pricingPaused: false }).PRICING_PAUSED).toBe(false);
+    }
+  });
+
   test("production returns empty plan/price IDs and public keys", () => {
     const cfg = resolveBillingConfig("production");
     expect(cfg.paddle.environment).toBe("production");

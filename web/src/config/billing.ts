@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: LicenseRef-Elastic-2.0
 
 export type BillingConfig = {
+  /** While on, no reader sees a price or a way to buy, and no checkout can
+   *  start. Entitlement is untouched: accounts are provisioned with the
+   *  promotional Pro grant (`ensureDefaultSubscription`) either way, and
+   *  existing subscriptions keep running and can still be cancelled. */
+  pricingPaused: boolean;
   yearlyOfferActive: boolean;
   paddle: {
     environment: "sandbox" | "production";
@@ -19,6 +24,7 @@ export type BillingNodeEnv = "development" | "staging" | "production";
 
 /** Local machine — sandbox dashboard IDs + public keys. Secrets stay in web/.env. */
 const DEVELOPMENT: BillingConfig = {
+  pricingPaused: true,
   yearlyOfferActive: true,
   paddle: {
     environment: "sandbox",
@@ -34,6 +40,7 @@ const DEVELOPMENT: BillingConfig = {
 
 /** Live dev site (app.staging.antgrid.ai) — sandbox IDs; fill secrets on the VM .env. */
 const STAGING: BillingConfig = {
+  pricingPaused: true,
   yearlyOfferActive: true,
   paddle: {
     environment: "sandbox",
@@ -48,6 +55,7 @@ const STAGING: BillingConfig = {
 };
 
 const PRODUCTION: BillingConfig = {
+  pricingPaused: true,
   yearlyOfferActive: true,
   paddle: {
     environment: "production",
@@ -76,6 +84,7 @@ export function resolveBillingConfig(nodeEnv: BillingNodeEnv): BillingConfig {
 export function billingToEnvFields(billing: BillingConfig) {
   const opt = (s: string) => (s.length > 0 ? s : undefined);
   return {
+    PRICING_PAUSED: billing.pricingPaused,
     YEARLY_OFFER_ACTIVE: billing.yearlyOfferActive,
     PADDLE_CLIENT_TOKEN: opt(billing.paddle.clientToken),
     PADDLE_ENVIRONMENT: billing.paddle.environment,

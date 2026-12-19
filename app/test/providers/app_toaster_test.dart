@@ -27,7 +27,7 @@ void main() {
     expect(notified, 0);
   });
 
-  // Callers that hold a container rather than a context (the Handler arm flow)
+  // Callers that hold a container rather than a context (a sheet flow)
   // reach the app's host only if main.dart hands it this provider's toaster; a
   // host owning a private one would drop every such toast with no error.
   testWidgets('the real app renders a toast shown on the provider', (

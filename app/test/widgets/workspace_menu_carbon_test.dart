@@ -24,7 +24,7 @@ Future<void> _pump(WidgetTester tester, {required Brightness brightness}) {
         )),
       ),
       workspaceBadgesProvider.overrideWith(
-        (ref) => const {WorkspaceView.handler: 3},
+        (ref) => const {WorkspaceView.git: 3},
       ),
       visibleWorkspaceViewsProvider.overrideWithBuild(
         (_, _) => WorkspaceView.values,

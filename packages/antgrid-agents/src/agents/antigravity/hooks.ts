@@ -123,8 +123,8 @@ export const turnBoundaryEvents = {
 
 // Posted by assets/antigravity/post-title.js under bare `node`, not by
 // `toPosts` — which is why this list is not derivable from `events`. No
-// /handler-event: the script posts none, so an armed Handler cannot observe an
-// antigravity TERMINAL session (handlerObservable answers false).
+// /handler-event: the script posts none, so nothing observes an
+// antigravity TERMINAL session's turns.
 export const posts = ["/session-title", "/notify"] as const;
 export const observation = { notifications: true, titles: true, handler: false, turnStart: false, turnEnd: false, hookAlive: false } as const;
 

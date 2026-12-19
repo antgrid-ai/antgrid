@@ -219,7 +219,7 @@ Query params (all optional, order-independent):
 | Param | Values | Applies to |
 |---|---|---|
 | `surface` | `workspace`, `newSession`, `appSettings`, `remoteDevices` | project targets; defaults to `workspace` |
-| `view` | `terminals`, `files`, `git`, `preview`, `handler` | project targets — the workspace tab to open |
+| `view` | `terminals`, `files`, `git`, `preview` | project targets — the workspace tab to open |
 | `session` | a session id | project targets — which session to activate |
 | `file` | a path **relative to the session's checkout** | project targets — opens it in the explorer |
 | `section` | `billing`, `appearance`, `uiSize`, `accessibility`, `privacy`, `help`, `account` | `settings`, or any target with `surface=appSettings` |

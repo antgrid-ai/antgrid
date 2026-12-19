@@ -2,6 +2,7 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 
 import '../explore_items.dart';
+import '../tool_display.dart';
 import '../transcript_carbon_kit.dart';
 import '../transcript_rows.dart';
 
@@ -26,7 +27,7 @@ class ExploreGroupRow extends StatelessWidget {
         title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: transcriptTitleStyle(context),
+        style: transcriptToolTitleStyle(context),
       ),
       trailing: [TranscriptStatusIcon(data.live ? 'running' : 'completed')],
     );

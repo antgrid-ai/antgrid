@@ -27,9 +27,6 @@ const _codex = AgentDescriptor(
   tool: 'codex',
   label: 'Codex',
   chatCapable: true,
-  judgeCapable: true,
-  handlerTerminal: true,
-  handlerChat: true,
   installUrl: 'https://developers.openai.com/codex/cli/',
 );
 

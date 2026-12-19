@@ -5,9 +5,9 @@ import { homedir } from "node:os";
 import type { SessionMessageInfo } from "@opencode/client";
 import { hasOpencodeV2Store, readOpencodeV2Messages } from "./v2-store";
 
-// Rows fetched per read. Must stay comfortably wider than DECIDE_MAX_MSGS
-// (handler/context.ts): most assistant rows are tool-only and
-// yield no text parts, so the message budget is filled from a larger row window.
+// Rows fetched per read. Must stay comfortably wider than any caller's message
+// budget: most assistant rows are tool-only and yield no text parts, so the
+// message budget is filled from a larger row window.
 const ROW_CAP = 200;
 
 /**

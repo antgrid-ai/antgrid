@@ -845,6 +845,42 @@ void main() {
         expect(s.usage?.contextWindow, 200000);
       },
     );
+
+    // The bridge sends a turn's spend and then, unanchored, the context the
+    // turn left: the meter must take the second without the footer losing
+    // the first.
+    test(
+      'a meter frame after a turn frame moves the meter, not the footer',
+      () async {
+        final t = FakeAgentTransport();
+        final session = await newSession(t);
+        final svc = AgentSessionService.fromSession(session);
+
+        t.emit('agent:usage', {
+          'sessionId': 'p',
+          'turnId': 't1',
+          'total': {'totalTokens': 2012},
+          'last': {'totalTokens': 1006, 'inputTokens': 6, 'outputTokens': 1000},
+          'contextWindow': 200000,
+        });
+        await Future<void>.delayed(Duration.zero);
+        final byTurn = svc.stateFor('p').usageByTurn;
+
+        t.emit('agent:usage', {
+          'sessionId': 'p',
+          'total': {'totalTokens': 2012},
+          'last': {'totalTokens': 93906},
+          'contextWindow': 200000,
+        });
+        await Future<void>.delayed(Duration.zero);
+
+        final s = svc.stateFor('p');
+        expect(s.usage?.last?.totalTokens, 93906);
+        expect(s.usage?.total.totalTokens, 2012);
+        expect(s.usageByTurn['t1']?.totalTokens, 1006);
+        expect(identical(s.usageByTurn, byTurn), isTrue);
+      },
+    );
   });
 
   test(

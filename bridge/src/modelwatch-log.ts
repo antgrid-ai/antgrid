@@ -4,18 +4,12 @@ import { resolveAbDir } from "./antgrid-dir";
 import { modelwatch, type ModelCallEvent } from "./modelwatch";
 
 /**
- * Machine-level, unlike its sibling `handler-activity.jsonl`, which lives under
- * `agents/<projectId>/` and cannot be reached from here.
- *
- * `appendActivity` takes a projectId because a handler decision always has one:
- * the engine only ever runs inside an armed session on a known project. Two of
- * the three model calls this file records are those decisions; the third is
- * title generation, which holds a terminalId and no armed handler and therefore
- * has no projectId to write under at all. A call feed covering two of the three
- * kinds would be worse than none — the reader would draw conclusions about a
- * machine's model spend from a file that silently omits every naming spawn,
- * which is the one kind that fires on EVERY session — so the feed is filed where
- * all three can reach: beside `host.json`, one per machine.
+ * Machine-level rather than per project: title generation holds a terminalId
+ * and no projectId, so it has none to write under at all. A call feed covering
+ * only the calls that do would be worse than none — the reader would draw
+ * conclusions about a machine's model spend from a file that silently omits
+ * every naming spawn, which fires on EVERY session — so the feed is filed beside
+ * `host.json`, one per machine.
  */
 const MODEL_CALL_LOG_FILE = "model-calls.jsonl";
 const MODEL_CALL_LOG_ROLLED_FILE = "model-calls.1.jsonl";
@@ -31,7 +25,7 @@ const MODEL_CALL_LOG_ROLLED_FILE = "model-calls.1.jsonl";
  * per-project window costs a bigger number here.
  *
  * The arithmetic behind 8 MB: a fully populated line runs to roughly 400 bytes,
- * and one call emits a start, an end and an outcome — a judge that retries emits
+ * and one call emits a start, an end and an outcome — a call that retries emits
  * five or six — so call it 1.4 kB per call. 8 MB is then a bit under 6,000
  * calls. Against the plan's busy machine at a few hundred calls a day that is
  * one to two weeks in the live file alone, and because the rolled generation is
@@ -48,11 +42,8 @@ export const MODEL_CALL_LOG_MAX_BYTES = 8_000_000;
  * ever rolling it.
  *
  * `rotateIfLarge` tolerates a rename the OS refuses, and must — see its comment.
- * What that tolerance needs and `handler/config.ts` does not is a SECOND bound,
- * because the two files fail differently. That one is per project and written
- * once per handler decision, so a project whose rotation is wedged grows slowly
- * and only while that project is worked on. This one absorbs every project on
- * the machine plus every title spawn, three records per call, forever.
+ * That tolerance needs a SECOND bound, because this file absorbs every project
+ * on the machine plus every title spawn, three records per call, forever.
  *
  * And "forever" is the literal case, not the pessimistic one. Windows refuses
  * MoveFileEx-with-replace while anything holds the DESTINATION open without
@@ -202,14 +193,11 @@ function metadataOf(e: ModelCallEvent): ModelCallLogRecord {
 }
 
 /**
- * Bound by RENAME, never by rewriting a trailing window in place — the same
- * discipline as `rotateIfLarge` in `handler/config.ts`, and for the same three
- * reasons, which are worth restating because this file is written more often
- * than that one.
+ * Bound by RENAME, never by rewriting a trailing window in place, for three
+ * reasons.
  *
  * "Keep the last N records" would turn an O(1) append into a read of the whole
- * file on every event, and this runs three times per model call rather than once
- * per decision.
+ * file on every event, and this runs three times per model call.
  *
  * One rolled generation is kept rather than dropped, because the questions this
  * file exists to answer are retrospective — which model actually ran, how a
@@ -324,11 +312,10 @@ function logEnabled(): boolean {
  *
  * The writer attaches at import of `agents/headless.ts` — the chokepoint every
  * model call passes through, and therefore a module that a spec file touching a
- * session, a judge or a title pulls in transitively without ever naming
- * modelwatch. Without this, running ONE of them appends fabricated records to
- * the developer's real `~/.antgrid/model-calls.jsonl`, beside `host.json`:
- * `bun test tests/handler/judge.test.ts` alone wrote seventy, `wallMs: 0`
- * scripted spawns and all.
+ * session or a title pulls in transitively without ever naming modelwatch.
+ * Without this, running ONE of them appends fabricated records to the
+ * developer's real `~/.antgrid/model-calls.jsonl`, beside `host.json`: a single
+ * spec file once wrote seventy, `wallMs: 0` scripted spawns and all.
  *
  * That is worse than an untidy state dir. This file exists to be the
  * authoritative answer to "which model actually ran, and what did the retry

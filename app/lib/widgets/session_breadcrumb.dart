@@ -9,6 +9,8 @@ import '../design/app_toast.dart';
 import '../design/widgets/pulsing_opacity.dart';
 import '../models/session_entry.dart';
 import '../providers/agent_transport.dart';
+import '../providers/lead_sidebar.dart' show leadProjectNameForEntry;
+import '../providers/project_index.dart' show projectGroupsProvider;
 import '../providers/providers.dart';
 import '../providers/recent_sessions.dart';
 import '../providers/session_setup.dart';
@@ -41,7 +43,14 @@ class TitleBarBreadcrumb extends ConsumerWidget {
     // worktree runtime emits it while being prepared, before the session is
     // announced and the app has built that checkout's TerminalService. Falling
     // straight through to the id then renders a 16-char hash as the project.
+    final active = ref.watch(activeSessionProvider);
+    // The bridge reports antgrid.yaml's name, which every copy of a project
+    // shares; a Lead runs in one copy, and the sidebar names it by that copy.
+    final leadName = active?.isLeadRow == true && activeId != null
+        ? leadProjectNameForEntry(ref.watch(projectGroupsProvider), activeId)
+        : null;
     final agentName =
+        leadName ??
         terminalState?.agentInfo?.name ??
         (activeId == null
             ? 'Antgrid'
@@ -54,7 +63,6 @@ class TitleBarBreadcrumb extends ConsumerWidget {
         ? kDemoBaseName
         : agentName;
     final host = focusedRemoteHost(ref);
-    final active = ref.watch(activeSessionProvider);
     final title = Row(
       mainAxisSize: MainAxisSize.min,
       children: [

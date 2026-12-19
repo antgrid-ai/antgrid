@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PERMISSION_COMMAND_MAX, PERMISSION_CWD_MAX, PERMISSION_NOTE_MAX } from "./structured/permission-command";
 
 export const AgentErrorSchema = z.object({
   category: z.enum([
@@ -210,6 +211,10 @@ export const AgentPermissionRequestMessage = z.object({
   itemId: z.string().optional(),
   title: z.string(),
   reason: z.string().optional(),
+  command: z.string().max(PERMISSION_COMMAND_MAX).optional(),
+  commandExact: z.boolean().optional(),
+  commandShell: z.enum(["posix", "powershell"]).optional(),
+  cwd: z.string().max(PERMISSION_CWD_MAX).optional(),
   // The exact thing being approved (a shell command), verbatim and unbounded,
   // so `title` can stay a short summary. Rendered as code, never abridged.
   detail: z.string().optional(),
@@ -340,6 +345,8 @@ export const AgentPermissionResolveMessage = z.object({
   sessionId: z.string(),
   permissionId: z.string(),
   optionId: z.string(),
+  /** What the user wants instead, given with a reject option; ignored with any other. */
+  note: z.string().min(1).max(PERMISSION_NOTE_MAX).optional(),
 });
 
 export const AgentQuestionResolveMessage = z.object({

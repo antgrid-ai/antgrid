@@ -4,8 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RESTART_FAILED_ERROR, SessionManager, SessionVerbError } from "../src/session-manager";
 import { setMemoryLaunchGate } from "../src/agent-host";
-import { HandlerEngine } from "../src/handler/engine";
-import type { AbMessage } from "../src/protocol";
 
 // A mode flip is stop → flip → start on ONE session id, and both teardown
 // signals land asynchronously: the PTY's exit callback and the driver's dispose
@@ -14,9 +12,6 @@ import type { AbMessage } from "../src/protocol";
 // lucky interleaving. The wiring below mirrors agent-core's exactly (its
 // TerminalManager.onTerminalExited callback and its onStopChat), because the
 // hazard lives in that wiring and not in SessionManager alone.
-
-const GOAL = "Migrating auth";
-const BACKLOG = [{ id: "i1", text: "run the tests", status: "queued" as const, createdAt: 1 }];
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -41,7 +36,6 @@ type Spawned = { terminalId?: string; args?: string[] };
 
 function makeCore(dir: string, opts: CoreOpts = {}) {
   const order: string[] = [];
-  const sent: AbMessage[] = [];
   const spawns: Spawned[] = [];
   let memoryOn = false;
   gateReleases.push(setMemoryLaunchGate(() => memoryOn));
@@ -62,27 +56,6 @@ function makeCore(dir: string, opts: CoreOpts = {}) {
     has: (id: string) => live.has(id),
   };
 
-  const engine = new HandlerEngine({
-    projectId: "proj",
-    projectPath: dir,
-    tool: () => "codex",
-    abDir: dir,
-    adapter: {
-      injectReply: () => {},
-      recentOutput: () => "",
-      outputKind: () => "pty",
-      transcriptPath: () => undefined,
-      commandCatalog: () => undefined,
-    },
-    sendAb: (m: AbMessage) => sent.push(m),
-    appendActivityFn: () => {},
-    loadSessionFn: () => null,
-    saveSessionFn: (r: { armed: boolean }) => {
-      if (!r.armed) order.push("handler-disarm");
-    },
-    now: () => 1000,
-  } as never);
-
   const sessions = new SessionManager({
     projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: term as any,
     agentSpec: { command: "codex", name: "codex" },
@@ -90,10 +63,7 @@ function makeCore(dir: string, opts: CoreOpts = {}) {
     teardownTimeoutMs: opts.teardownTimeoutMs,
     onStartChat: () => { order.push("chat-start"); },
     onStopChat: (id) => {
-      // agent-core's order: reclaim the handler first, then hand back the
-      // driver's dispose promise.
-      engine.onTerminalExit(id, { keepArmed: sessions.isFlipping(id) });
-      order.push("handler-exit");
+      order.push("exit-teardown");
       order.push("chat-stop");
       return opts.chatTeardown?.();
     },
@@ -104,22 +74,14 @@ function makeCore(dir: string, opts: CoreOpts = {}) {
     live.delete(id);
     order.push("pty-exit");
     sessions.noteExited(id);
-    engine.onTerminalExit(id, { keepArmed: sessions.isFlipping(id) });
-    // Marks the exit-driven handler teardown as COMPLETE. Not the disarm: a
-    // flip suppresses that, and keying the ordering assertions on a side effect
-    // one direction skips would stop them checking anything there.
-    order.push("handler-exit");
-  };
-
-  const isArmed = (id: string): boolean => {
-    engine.emitStatus();
-    const status = sent.at(-1) as unknown as { sessions: Array<{ terminalId: string }> };
-    return status.sessions.some((s) => s.terminalId === id);
+    // Marks the exit-driven teardown as COMPLETE, so the ordering assertions
+    // key on a step both directions of a flip take.
+    order.push("exit-teardown");
   };
 
   const setMemory = (on: boolean) => { memoryOn = on; };
 
-  return { sessions, engine, term, order, spawns, exitPty, isArmed, setMemory };
+  return { sessions, term, order, spawns, exitPty, setMemory };
 }
 
 describe("session mode flip — teardown ordering", () => {
@@ -127,37 +89,10 @@ describe("session mode flip — teardown ordering", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "antgrid-flip-")); });
   afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
-  // Resolved 2026-07-31: a flip preserves the arming. The exit-driven disarm is
-  // SUPPRESSED for the duration of the flip rather than undone afterwards —
-  // disarm() persists the record unarmed and arm() rehydrates only from an
-  // armed one, so a disarm/re-arm round trip would quietly reset the backlog,
-  // armedAt and any open escalations.
-  it("keeps an armed session armed across a terminal→chat flip", async () => {
-    const c = makeCore(dir);
-    const s = c.sessions.create("t", { tool: "codex" });
-    c.sessions.start(s.id);
-    c.engine.arm({ terminalId: s.id, goal: GOAL, backlog: BACKLOG });
-    expect(c.isArmed(s.id)).toBe(true);
-
-    const flip = c.sessions.setMode(s.id, "chat");
-    await tick();
-    c.exitPty(s.id);
-    await flip;
-
-    // The supervisor belongs to the session, not to the runtime the session
-    // happens to be rendered on; a view change must not turn it off.
-    expect(c.isArmed(s.id)).toBe(true);
-    c.sessions.flushNow();
-  });
-
-  // `order` is compared with toEqual, so the suppressed disarm is asserted here
-  // too: a regression that re-disarms on a flip appends "handler-disarm" and
-  // fails these, not just the armed test above.
   it("runs the PTY's exit-driven teardown before the chat driver is constructed", async () => {
     const c = makeCore(dir);
     const s = c.sessions.create("t", { tool: "codex" });
     c.sessions.start(s.id);
-    c.engine.arm({ terminalId: s.id, goal: GOAL, backlog: BACKLOG });
 
     const flip = c.sessions.setMode(s.id, "chat");
     await tick();
@@ -170,26 +105,9 @@ describe("session mode flip — teardown ordering", () => {
     await flip;
 
     expect(c.order).toEqual([
-      "pty-spawn", "pty-kill", "pty-exit", "handler-exit", "chat-start",
+      "pty-spawn", "pty-kill", "pty-exit", "exit-teardown", "chat-start",
     ]);
     expect(c.sessions.get(s.id)?.mode).toBe("chat");
-    c.sessions.flushNow();
-  });
-
-  // The boundary of the exemption above. Without this, `keepArmed` defaulting
-  // the wrong way — or a caller passing it unconditionally — would mean a dead
-  // agent stays supervised forever, and nothing else in the suite would notice.
-  it("still disarms when a PTY exits outside a flip", () => {
-    const c = makeCore(dir);
-    const s = c.sessions.create("t", { tool: "codex" });
-    c.sessions.start(s.id);
-    c.engine.arm({ terminalId: s.id, goal: GOAL, backlog: BACKLOG });
-    expect(c.isArmed(s.id)).toBe(true);
-
-    c.exitPty(s.id); // the agent died on its own, no setMode in flight
-
-    expect(c.isArmed(s.id)).toBe(false);
-    expect(c.order).toContain("handler-disarm");
     c.sessions.flushNow();
   });
 
@@ -214,7 +132,6 @@ describe("session mode flip — teardown ordering", () => {
     const c = makeCore(dir, { chatTeardown: () => gate.promise });
     const s = c.sessions.create("c", { tool: "codex", mode: "chat" });
     c.sessions.start(s.id);
-    c.engine.arm({ terminalId: s.id, goal: GOAL, backlog: BACKLOG });
 
     const flip = c.sessions.setMode(s.id, "terminal");
     await tick();
@@ -222,7 +139,7 @@ describe("session mode flip — teardown ordering", () => {
     // releases it when its dispose settles, and the PTY path never consults
     // StructuredAgentManager's `stopping` map.
     expect(c.spawns.length).toBe(0);
-    expect(c.order).toEqual(["chat-start", "handler-exit", "chat-stop"]);
+    expect(c.order).toEqual(["chat-start", "exit-teardown", "chat-stop"]);
     expect(c.sessions.get(s.id)?.mode).toBe("chat");
 
     c.order.push("chat-teardown-settled");
@@ -230,7 +147,7 @@ describe("session mode flip — teardown ordering", () => {
     await flip;
 
     expect(c.order).toEqual([
-      "chat-start", "handler-exit", "chat-stop", "chat-teardown-settled", "pty-spawn",
+      "chat-start", "exit-teardown", "chat-stop", "chat-teardown-settled", "pty-spawn",
     ]);
     expect(c.sessions.get(s.id)?.mode).toBe("terminal");
     c.sessions.flushNow();
@@ -369,9 +286,8 @@ describe("restartForMemory", () => {
     c.sessions.flushNow();
   });
 
-  it("keeps an armed Handler armed and reports flipping only during the teardown", async () => {
+  it("reports flipping only during the teardown", async () => {
     const { c, s } = await flagged();
-    c.engine.arm({ terminalId: s.id, goal: GOAL, backlog: BACKLOG });
     expect(c.sessions.isFlipping(s.id)).toBe(false);
 
     const restart = c.sessions.restartForMemory(s.id);
@@ -381,8 +297,6 @@ describe("restartForMemory", () => {
     await restart;
 
     expect(c.sessions.isFlipping(s.id)).toBe(false);
-    expect(c.isArmed(s.id)).toBe(true);
-    expect(c.order).not.toContain("handler-disarm");
     c.sessions.flushNow();
   });
 
@@ -562,7 +476,7 @@ describe("restartForMemory", () => {
 
       expect(await c.sessions.restartForMemory(s.id)).toBe(true);
 
-      expect(c.order).toEqual(["handler-exit", "chat-stop", "chat-start"]);
+      expect(c.order).toEqual(["exit-teardown", "chat-stop", "chat-start"]);
       expect(c.sessions.get(s.id)?.startedWithoutMemory).toBeUndefined();
       c.sessions.flushNow();
     });

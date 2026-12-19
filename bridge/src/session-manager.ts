@@ -20,7 +20,7 @@ import type { AgentSpec as RegistryAgentSpec } from "antgrid-agents/contracts";
 import type { ApprovalPolicy, TerminalObservationAvailability } from "antgrid-agents/contracts";
 import { schedulingModesForAgent } from "antgrid-agents/builtins";
 import { NO_OBSERVATION } from "antgrid-agents/launch-inject";
-import { stripAnsi } from "./handler/context";
+import { stripAnsi } from "./ansi";
 import { agentSessionGone, resumeArgv, sessionResumable } from "./agent-resume";
 import { isChatCapableTool } from "./agent-runtime";
 import type { PreparedTerminalLaunch } from "antgrid-agents/terminal-launch";
@@ -28,7 +28,7 @@ import { agentRuntime, prepareTerminalLaunch } from "./agent-runtime";
 import type { AgentRuntime } from "antgrid-agents/runtime";
 import { createAgentRunScope, TerminalAgentEventSchema, type TerminalAgentEvent } from "antgrid-agents/contracts";
 import { TITLE_RANKS, titleRankValue, type TitleRank } from "./session-namer";
-import type { WorkStatus, HandlerAvailability } from "./protocol";
+import type { WorkStatus } from "./protocol";
 import type { TerminalManager } from "./terminal-manager";
 import { AGENT_GRACE_MS, terminalInvocationHost } from "./terminal-session";
 import { windowsShellLimit } from "./terminal-invocation";
@@ -55,6 +55,8 @@ import {
   EXCERPT_FILE, materializeHandoff, readPlacedHandoff, readPredecessorTask, removeHandoff, stageHandoff, stageLegacyText, sweepHandoffs,
 } from "./handoff/handoff-dir";
 import { handoffPrompt } from "./handoff/handoff-prompt";
+import { renderLeadHandoffPrompt } from "./lead/templates";
+import { LeadRefusal, PersistedLeadRoleSchema, PersistedLeadTaskIdSchema, type LeadErrorCode } from "./lead/contracts";
 
 export interface AgentSpec {
   command: string;
@@ -82,6 +84,14 @@ export interface SessionLaunchSpec {
   /** Host-internal: start from the backend's default permission mode rather
    *  than the last-used one, for a session another machine asked for. */
   withoutInheritedChatMode?: boolean;
+  /** Host-internal: this row is the project's lead. Never accepted by the session message schema. */
+  leadRole?: "lead";
+  /** Host-internal: this row is a worker the lead started for a task. Never
+   *  accepted by the session message schema. `checkoutId` reuses the task's
+   *  existing copy instead of cutting a new one. With no `branch` the worker
+   *  runs in the project folder itself (shared isolation); a branch always
+   *  needs its own worktree. */
+  leadWorker?: { taskId: string; branch?: string; checkoutId?: string };
 }
 
 export interface ScheduledSessionSpec {
@@ -181,6 +191,9 @@ export interface SessionManagerOpts {
    *  caller that restarts this slot on another runtime must be able to await
    *  it — a void-returning implementation stays valid. */
   onStopChat?: (sessionId: string) => void | Promise<void>;
+  /** Consulted at the top of start(), so it also covers internal starts
+   *  (memory restart, update restart) that never pass the message handler. */
+  startGuard?: (entry: PersistedEntry) => { code: string; message: string } | null;
   /** False until every checkout-variable workspace service is routed. */
   worktreeSessionsSupported?: boolean;
   /** Resolved lazily, never at construction: answering it costs a `git` spawn,
@@ -249,7 +262,7 @@ export interface PersistedForkHandoff {
   root?: string;
 }
 
-interface PersistedEntry {
+export interface PersistedEntry {
   id: string;
   name: string;
   createdAt: number;
@@ -319,6 +332,11 @@ interface PersistedEntry {
    *  parses as malformed is kept as a non-empty marker, so damage reads as
    *  "scheduled" rather than quietly lifting the restriction. */
   launchedByScheduleId?: string;
+  /** Set on the lead's own row. A damaged value is kept as "unreadable" so the
+   *  row stays contained instead of reading as an ordinary one. */
+  role?: "lead" | "unreadable";
+  /** Set on a row the lead started for a task; damage is kept as "unreadable". */
+  leadTaskId?: string;
 }
 
 /** On-disk shape written by `flush()`; validated on read by PersistedFileSchema. */
@@ -373,6 +391,8 @@ const PersistedEntrySchema = z
     // Deliberately no `.catch(undefined)`: that would turn a damaged marker into
     // "not scheduled". The transform below decides what a bad value means.
     launchedByScheduleId: z.unknown().optional(),
+    role: PersistedLeadRoleSchema,
+    leadTaskId: PersistedLeadTaskIdSchema,
   })
   .transform((s): PersistedEntry => {
     const createdAt = s.createdAt ?? Date.now();
@@ -423,6 +443,8 @@ const PersistedEntrySchema = z
       launchedByScheduleId: s.launchedByScheduleId === undefined ? undefined
         : typeof s.launchedByScheduleId === "string" && s.launchedByScheduleId.length > 0
           ? s.launchedByScheduleId : UNREADABLE_SCHEDULE_MARKER,
+      role: s.role,
+      leadTaskId: s.leadTaskId,
     };
   });
 
@@ -631,8 +653,9 @@ export class SessionManager {
   private readonly projectPath: string;
   private agentSpec: AgentSpec;
   // Running state for chat sessions, which have no PTY to query for `has(id)`.
-  // Set in start()'s chat branch, cleared in stop()'s — the PTY-less analogue of
-  // `tm.has(id)`, and best-effort (a crashed driver surfaces via agent:error).
+  // Set in start()'s chat branch; cleared by stop(), by a failed start, and by
+  // chatExited() when the driver reports that its process ended. The PTY-less
+  // analogue of `tm.has(id)`.
   private runningChat = new Set<string>();
   private terminalPreparing = new Map<string, Promise<void>>();
   private terminalRunIds = new Map<string, string>();
@@ -725,20 +748,6 @@ export class SessionManager {
   /** Terminals whose injected hooks have been written off
    *  ({@link invalidateHookObservation}) and not yet vindicated by a ping. */
   private blindedTerminals = new Set<string>();
-  private handlerAvailabilities = new Map<string, HandlerAvailability>();
-
-  handlerAvailability(id: string): HandlerAvailability {
-    return this.handlerAvailabilities.get(id) ?? (this.entries.has(id)
-      ? { state: "unavailable", reason: "Agent is not running" }
-      : { state: "unknown" });
-  }
-
-  confirmHookRun(id: string, runId: string | undefined): void {
-    if (!this.acceptsHookRun(id, runId) || !this.entries.has(id)) return;
-    if (this.handlerAvailabilities.get(id)?.state === "available") return;
-    this.handlerAvailabilities.set(id, { state: "available" });
-    this.changed();
-  }
 
   terminalObservation(id: string): TerminalObservationAvailability | undefined {
     if (this.blindedTerminals.has(id)) return NO_OBSERVATION;
@@ -747,7 +756,6 @@ export class SessionManager {
 
   invalidateHookObservation(id: string, reason = "Agent integration needs to restart"): void {
     if (!this.entries.has(id)) return;
-    this.handlerAvailabilities.set(id, { state: "unavailable", reason });
     this.blindedTerminals.add(id);
     this.observeScheduledSession(id, this.hookRunId(id), "failed", "Agent lifecycle monitoring was lost; repair the integration before running the schedule again");
     this.changed();
@@ -755,8 +763,7 @@ export class SessionManager {
 
   /** The hooks pinged after {@link invalidateHookObservation} wrote them off, so
    *  put the launch's observation back — nothing else reconsiders one, and the
-   *  mark is otherwise permanent. Handler availability is `confirmHookRun`'s,
-   *  which the same ping calls. */
+   *  mark is otherwise permanent. */
   restoreHookObservation(id: string): void {
     // A launch that declared nothing has nothing to put back.
     if (!this.terminalObservations.has(id) || !this.entries.has(id)) return;
@@ -770,7 +777,6 @@ export class SessionManager {
     this.terminalObservations.delete(id);
     this.blindedTerminals.delete(id);
     this.unbindRun(id);
-    this.handlerAvailabilities.delete(id);
     const dispose = this.terminalDisposers.get(id);
     this.terminalDisposers.delete(id);
     if (!dispose) return this.terminalCleanup.get(id);
@@ -954,6 +960,10 @@ export class SessionManager {
         id: e.id, name: e.name, createdAt: e.createdAt, lastUsedAt: e.lastUsedAt,
         lastUserAt: e.lastUserAt,
         archived: e.archived, running: false,
+        // A cold row must stay as contained as a live one: dropping these made
+        // every bus filter and the drawer read a lead or its worker as ordinary.
+        ...(e.role ? { role: e.role } : {}),
+        ...(e.leadTaskId ? { leadTaskId: e.leadTaskId } : {}),
         // Like `running` above: the flag is in-memory on the warm core that owns
         // the delete, and this peek has no core to ask.
         deleting: false,
@@ -1071,10 +1081,15 @@ export class SessionManager {
     if (spec?.baseBranch && spec.isolation !== "worktree") {
       throw new Error("baseBranch is only valid for a session with its own worktree");
     }
+    if (spec?.leadWorker?.checkoutId) return this.createInLeadCheckout(name, spec);
     if (spec?.isolation === "worktree") return this.createWorktree(name, spec);
+    if (spec?.leadWorker?.branch !== undefined) throw new Error("An orchestrator's worker on a branch needs its own worktree.");
     const entry = this.buildEntry(name, spec);
     this.entries.set(entry.id, entry);
     this.changed();
+    // lead.json names this row as soon as the service records it, so a crash
+    // inside the debounce window would leave a Lead the restart cannot find.
+    if (spec?.leadRole) this.flush();
     return this.toWire(entry);
   }
 
@@ -1242,10 +1257,21 @@ export class SessionManager {
   }
 
   /** Create a fresh registry-agent conversation from bridge-owned context. */
-  async fork(sourceSessionId: string, workspace: ForkWorkspace, targetTool?: string): Promise<SessionEntry> {
+  fork(sourceSessionId: string, workspace: ForkWorkspace, targetTool?: string): Promise<SessionEntry> {
+    return this.forkStaged(sourceSessionId, workspace, targetTool, false);
+  }
+
+  /** A new Lead row of `targetTool` that opens on the Lead `sourceSessionId`'s
+   *  conversation as a file handoff. The source row is left as it is: the Lead
+   *  service retires it once its own store names the new row. */
+  forkLead(sourceSessionId: string, targetTool: string): Promise<SessionEntry> {
+    return this.forkStaged(sourceSessionId, "current", targetTool, true);
+  }
+
+  private async forkStaged(sourceSessionId: string, workspace: ForkWorkspace, targetTool: string | undefined, asLead: boolean): Promise<SessionEntry> {
     const staged: { id?: string } = {};
     try {
-      return await this.forkCore(sourceSessionId, workspace, staged, targetTool);
+      return await this.forkCore(sourceSessionId, workspace, staged, targetTool, asLead);
     } catch (error) {
       // A fork that refuses must leave nothing behind, and the staging dir is
       // the one durable thing it may already have written.
@@ -1256,10 +1282,11 @@ export class SessionManager {
     }
   }
 
-  private async forkCore(sourceSessionId: string, workspace: ForkWorkspace, staged: { id?: string }, targetTool?: string): Promise<SessionEntry> {
+  private async forkCore(sourceSessionId: string, workspace: ForkWorkspace, staged: { id?: string }, targetTool: string | undefined, asLead: boolean): Promise<SessionEntry> {
     const source = this.entries.get(sourceSessionId);
     if (!source) throw new Error(`session not found: ${sourceSessionId}`);
     if (source.command) throw new Error("Custom-command sessions cannot be forked.");
+    if (asLead && source.role !== "lead") throw new Error("Only an orchestrator session can hand its conversation to a new orchestrator.");
     const capturedSourceId = source.agentSessionId;
     const sourcePath = await this.checkoutPathForFork(source);
     const sourceAgentSpec = source.checkoutId === "main"
@@ -1273,12 +1300,14 @@ export class SessionManager {
     // Before any staging, so an unknown key leaves nothing durable.
     if (!runtime.get(target)) throw new Error(`Antgrid does not know the agent ${target}.`);
     // A native fork resumes the source agent's own store, which no other agent can read.
-    const nativeSource = target === tool && source.mode === "terminal" && capturedSourceId && adapter.fork.kind === "native-fork"
+    const nativeSource = !asLead && target === tool && source.mode === "terminal" && capturedSourceId && adapter.fork.kind === "native-fork"
       && (workspace === "current" || !adapter.fork.nativeForkKeepsWorkspace)
       ? capturedSourceId : undefined;
+    // A Lead exists only as a chat session; the Lead service checks the tool can lead before asking.
+    if (asLead && !runtime.isChatCapable(target)) throw new Error(`${target} has no chat mode, so it cannot be the orchestrator.`);
     // A chat conversation cannot continue in an agent with no chat surface.
-    const mode = source.mode === "chat" && runtime.isChatCapable(target) ? "chat" : "terminal";
-    let approvalPolicy = source.approvalPolicy;
+    const mode = asLead || (source.mode === "chat" && runtime.isChatCapable(target)) ? "chat" : "terminal";
+    let approvalPolicy: ApprovalPolicy = asLead ? "default" : source.approvalPolicy;
     try {
       runtime.resolveApprovalPolicy(target, mode, approvalPolicy);
       // A target whose bypass also drops the sandbox is wider than a source
@@ -1292,7 +1321,10 @@ export class SessionManager {
       approvalPolicy = "default";
     }
     // Never inherit raw command/args. A fork launches the registry default.
-    const entry = this.buildEntry(undefined, { tool: target, mode, approvalPolicy });
+    // A Lead keeps the name the Lead service gives every Lead row.
+    const entry = asLead
+      ? this.buildEntry("Orchestrator", { tool: target, mode, approvalPolicy, leadRole: "lead" })
+      : this.buildEntry(undefined, { tool: target, mode, approvalPolicy });
     // Named after its source rather than left as the next "Session N": what a
     // fork is FOR is that it came from somewhere, and the drawer row is where
     // the user reads that. Assigned instead of passed to buildEntry so
@@ -1301,7 +1333,7 @@ export class SessionManager {
     // Taken at the commit, with no await before the row lands: staging can run
     // for a minute, and two forks of one source staged together would
     // otherwise both claim "<name> fork".
-    const nameFork = () => { entry.name = this.forkName(source.name); };
+    const nameFork = () => { if (!asLead) entry.name = this.forkName(source.name); };
     entry.forkedFromSessionId = source.id;
     entry.conversationStart = "fork";
     entry.forkSourceSessionId = nativeSource;
@@ -1397,6 +1429,7 @@ export class SessionManager {
   }
 
   private buildEntry(name: string | undefined, spec: SessionLaunchSpec | undefined): PersistedEntry {
+    if (spec?.leadRole && spec.leadWorker) throw new Error("A session cannot be both the orchestrator and one of its workers.");
     let finalName: string;
     if (name === undefined) {
       finalName = this.nextDefaultName();
@@ -1435,6 +1468,8 @@ export class SessionManager {
       checkoutKind: "main",
       checkoutState: "ready",
       conversationStart: "fresh",
+      ...(spec?.leadRole ? { role: spec.leadRole } : {}),
+      ...(spec?.leadWorker ? { leadTaskId: spec.leadWorker.taskId } : {}),
     };
     // A new chat session inherits the last-used selection for its tool so it
     // opens on the model/mode/effort the user actually works with, not the
@@ -1444,8 +1479,11 @@ export class SessionManager {
       // A schedule's permission mode is its own explicit setting. The last-used `mode` is whatever the user picked in
       // an unrelated chat (auto, acceptEdits), and replaying it would loosen a gated schedule's runs, or hand another
       // machine's prompt a session that never asks before running tools.
-      if (inherited && (spec?.scheduleOwnerId || spec?.withoutInheritedChatMode)) delete inherited.mode;
-      const config = spec?.scheduleOwnerId && spec.scheduledChatMode ? { ...inherited, mode: spec.scheduledChatMode } : inherited;
+      if (inherited && (spec?.scheduleOwnerId || spec?.withoutInheritedChatMode || spec?.leadRole || spec?.leadWorker)) delete inherited.mode;
+      // A lead worker persists no chat mode: its mode comes from the Lead's profile each time its driver
+      // starts, and a persisted one would be replayed through setConfig and pull it back to another mode.
+      const config = spec?.scheduleOwnerId && spec.scheduledChatMode ? { ...inherited, mode: spec.scheduledChatMode }
+        : inherited;
       if (config && Object.keys(config).length > 0) entry.config = config;
     }
     return entry;
@@ -1506,6 +1544,8 @@ export class SessionManager {
         repoPath: this.projectPath,
         sessionId: entry.id,
         scheduleOwnerId: spec.scheduleOwnerId,
+        leadOwnerTaskId: spec.leadWorker?.taskId,
+        branch: spec.leadWorker?.branch,
         sessionName: undefined, // new session won't have a name
         baseBranch: spec.baseBranch,
         baseCommit,
@@ -1571,6 +1611,42 @@ export class SessionManager {
       }
       throw error;
     }
+  }
+
+  /** A lead worker that continues in its task's existing copy (a replacement for
+   *  an exited one). The record must be the managed copy of this same task:
+   *  otherwise one task could attach to, and later write into, another's work. */
+  private async createInLeadCheckout(name: string | undefined, spec: SessionLaunchSpec): Promise<SessionEntry> {
+    const lead = spec.leadWorker!;
+    const checkoutId = lead.checkoutId!;
+    const entry = this.buildEntry(name, spec);
+    return this.withCheckoutMembership(checkoutId, async () => {
+      const state = await this.checkoutStore().read();
+      if (!state.healthy) throw new Error("Checkout storage could not be read completely");
+      const checkout = state.records.find((record) => record.id === checkoutId);
+      if (!checkout) throw new WorktreeError("WORKTREE_MISSING", "This copy is no longer available.");
+      if (!checkout.managed || checkout.leadOwnerTaskId !== lead.taskId) {
+        throw new WorktreeError("WORKTREE_CONFLICT", "This copy belongs to another task.");
+      }
+      if (!existsSync(checkout.path)) throw new WorktreeError("WORKTREE_MISSING", "This copy is no longer available.");
+      if (this.isCheckoutDeleting(checkout.id)) throw new WorktreeError("WORKTREE_DELETE_IN_PROGRESS", "This copy is being deleted.");
+      await this.opts.prepareCheckoutRuntime?.(checkout);
+      const checkoutSpec = await this.opts.resolveAgentSpec?.(checkout.id) ?? this.agentSpec;
+      this.assertSafeWorkingDir(checkout.path, checkoutSpec.workingDir);
+      entry.checkoutId = checkout.id;
+      entry.checkoutKind = checkout.kind;
+      entry.checkoutBranch = checkout.branch;
+      this.entries.set(entry.id, entry);
+      try {
+        await this.flushNowOrThrow();
+      } catch (error) {
+        this.entries.delete(entry.id);
+        throw error;
+      }
+      this.notifyObservers();
+      this.reannounceCheckout(checkout.id);
+      return this.toWire(entry);
+    });
   }
 
   rename(id: string, name: string): void {
@@ -1732,7 +1808,7 @@ export class SessionManager {
     return true;
   }
 
-  /** Handler-judge lookup. agentTranscriptPath is deliberately ABSENT from
+  /** Transcript lookup for the interrupt confirmer. agentTranscriptPath is deliberately ABSENT from
    *  toWire()/SessionEntry (persisted-only, never on the wire) — do NOT expose
    *  it by adding it to toWire; this getter is the sanctioned read path. */
   getAgentTranscriptPath(id: string): string | undefined {
@@ -1831,7 +1907,10 @@ export class SessionManager {
         const state = await this.checkoutStore().read();
         if (!state.healthy) throw new Error("Checkout storage could not be read completely");
         const checkout = state.records.find((record) => record.id === entry.checkoutId);
-        return this.membersForCheckout(entry.checkoutId).length > 1 || !!checkout?.scheduleOwnerId
+        // A lead worker's copy outlives its row (a replacement reuses it); only the
+        // lead's own cleanup passes removeCheckout to take it down.
+        const keepsCopy = !!checkout?.leadOwnerTaskId && options.removeCheckout !== true;
+        return this.membersForCheckout(entry.checkoutId).length > 1 || !!checkout?.scheduleOwnerId || keepsCopy
           ? this.deleteAttachedMemberLocked(entry)
           : this.deleteManaged(entry, options);
       });
@@ -2141,6 +2220,8 @@ export class SessionManager {
 
   start(id: string, initialPrompt?: string): void | Promise<void> {
     const entry = this.entries.get(id);
+    const refusal = entry && this.opts.startGuard?.(entry);
+    if (refusal) throw new LeadRefusal(refusal.code as LeadErrorCode, refusal.message);
     const scheduled = this.scheduledLaunches.get(id);
     if (scheduled && !scheduled.launched && !scheduled.terminal) {
       return Promise.reject(new Error("The schedule is still preparing this session."));
@@ -2714,7 +2795,6 @@ export class SessionManager {
       if (!chatAlreadyRunning) {
         const scheduled = this.scheduledLaunches.get(id);
         this.bindRun(id, scheduled && !scheduled.terminal ? scheduled.runtimeGeneration : crypto.randomUUID(), chatTool);
-        this.handlerAvailabilities.set(id, { state: "preparing", reason: "Starting agent" });
       }
       const runId = this.terminalRunIds.get(id);
       const resumeId = entry.conversationStart === "fork" ? undefined : this.launchResumeId(chatTool, entry);
@@ -2728,8 +2808,9 @@ export class SessionManager {
         approvalPolicy: entry.approvalPolicy,
       }); })().then(() => {
         if (!this.acceptsHookRun(id, runId)) return;
-        this.confirmHookRun(id, runId);
         this.completeForkLaunch(entry);
+        // The cleared handoff has to reach disk, or a restart replays the old transcript.
+        this.changed();
       }).catch((error) => {
         if (!this.acceptsHookRun(id, runId)) return;
         this.runningChat.delete(id);
@@ -2782,7 +2863,6 @@ export class SessionManager {
       emit: (event) => {
         const parsed = TerminalAgentEventSchema.parse(event);
         if (parsed.type === "session-identity") this.setAgentSession(id, parsed.nativeId, parsed.transcriptPath);
-        if (parsed.type === "ready") this.confirmHookRun(id, runId);
         if (parsed.type === "turn-start") this.observeScheduledSession(id, runId, "running");
         if (parsed.type === "notification") {
           const state = parsed.notificationType === "task_complete" ? "completed"
@@ -2801,7 +2881,6 @@ export class SessionManager {
     });
     controller.signal.addEventListener("abort", () => scope.cancel(), { once: true });
     this.terminalDisposers.set(id, () => scope.dispose());
-    this.handlerAvailabilities.set(id, { state: "preparing", reason: "Starting agent" });
     this.changed();
     const request = {
       tool: entry.tool,
@@ -2878,9 +2957,6 @@ export class SessionManager {
       // A fresh launch is not bound by the last one's verdict.
       this.blindedTerminals.delete(id);
       if (launch.observation) this.terminalObservations.set(id, launch.observation);
-      this.handlerAvailabilities.set(id, launch.observation?.handler === false
-        ? { state: "unavailable", reason: "Agent monitoring was not installed" }
-        : { state: "unknown", reason: "Waiting for agent events" });
       const runtimeSpec = (this.opts.agentRuntime ?? agentRuntime).get(entry.tool ?? sessionAgentSpec.name);
       this.markRunMemory(id, launch.memoryWithheld === true);
       try {
@@ -3020,7 +3096,8 @@ export class SessionManager {
           Number(a.archived) - Number(b.archived)
           || b.lastUsedAt - a.lastUsedAt || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
       const successor = survivors[0];
-      if (!successor && !(await this.checkoutStore().get(entry.checkoutId))?.scheduleOwnerId) {
+      const retained = await this.checkoutStore().get(entry.checkoutId);
+      if (!successor && !retained?.scheduleOwnerId && !retained?.leadOwnerTaskId) {
         throw new Error("No checkout member remains to own this workspace.");
       }
       await this.checkoutStore().update(entry.checkoutId, (record) =>
@@ -3109,7 +3186,8 @@ export class SessionManager {
       : undefined;
     if (!placed) throw new Error("This fork's handoff files are missing. Create a new fork from its source.");
     const sourceTool = entry.forkHandoff.sourceTool;
-    return handoffPrompt({
+    // The role is persisted, so a Lead that first starts after a bridge restart still opens as a Lead.
+    return (entry.role === "lead" ? renderLeadHandoffPrompt : handoffPrompt)({
       sourceLabel: (this.opts.agentRuntime ?? agentRuntime).get(sourceTool)?.label ?? sourceTool,
       excerptPath: join(placed.dir, EXCERPT_FILE),
       rawPath: join(placed.dir, placed.primary),
@@ -3173,13 +3251,26 @@ export class SessionManager {
   }
 
   /**
+   * A chat driver reports that its process ended on its own. Only the live run
+   * of a running chat row counts: a replaced run's late exit must not stop the
+   * run that superseded it. Goes through stop() so the row, the run binding and
+   * the driver are released exactly as for a requested stop.
+   */
+  chatExited(id: string, runId: string | undefined): boolean {
+    if (runId === undefined || this.entries.get(id)?.mode !== "chat"
+      || !this.runningChat.has(id) || !this.isLiveRun(id, runId)) return false;
+    void Promise.resolve(this.stop(id)).catch((err) => log.warn("chat exit cleanup failed: %s", err));
+    return true;
+  }
+
+  /**
    * Switch a session between the PTY and the structured-driver runtime,
    * restarting it in place when it was running. The agent-native conversation
    * carries over: both runtimes read and write the same `agentSessionId`.
    *
    * Async because `stop()` only INITIATES teardown, and the old runtime's
    * completion callbacks are keyed by session id — start the new runtime inline
-   * and the dead one's teardown lands on it (the handler disarm on the PTY side,
+   * and the dead one's teardown lands on it (the namer's forget on the PTY side,
    * the agent's own process lock on the driver side).
    */
   async setMode(id: string, mode: "terminal" | "chat"): Promise<void> {
@@ -3196,7 +3287,7 @@ export class SessionManager {
     (this.opts.agentRuntime ?? agentRuntime).resolveApprovalPolicy(entry.tool ?? this.agentSpec.name, mode, entry.approvalPolicy);
     // Read with the OLD mode — the same expression toWire uses.
     const wasRunning = entry.mode === "chat" ? this.runningChat.has(id) : this.tm.has(id) || this.terminalPreparing.has(id);
-    // Held across the teardown only: the exit-driven handler teardown fires
+    // Held across the teardown only: the exit-driven teardown fires
     // inside the await below, and this is what tells it the session outlives
     // the runtime it is losing.
     return this.whileFlipping(id, () => this.setModeInner(id, mode, entry, wasRunning));
@@ -3355,8 +3446,7 @@ export class SessionManager {
    *
    * `TerminalManager.kill()` is fire-and-forget — it signals the process and
    * leaves removal to the exit handler, which lands on `noteExited()` some time
-   * later along with the exit-driven teardown in agent-core (handler disarm,
-   * namer forget). A caller that starts another runtime on this slot must let
+   * later along with the exit-driven teardown in agent-core (namer forget). A caller that starts another runtime on this slot must let
    * that teardown land first, or it arrives on the runtime that just started.
    *
    * The wait is bounded because a wedged PTY must not hang its caller forever;
@@ -3523,6 +3613,8 @@ export class SessionManager {
       archived: e.archived,
       running: this.isRunning(e),
       deleting: this.deleting.has(e.id),
+      ...(e.role ? { role: e.role } : {}),
+      ...(e.leadTaskId ? { leadTaskId: e.leadTaskId } : {}),
       ...(this.startedWithoutMemory(e) ? { startedWithoutMemory: true } : {}),
       tool: e.tool,
       command: e.command,

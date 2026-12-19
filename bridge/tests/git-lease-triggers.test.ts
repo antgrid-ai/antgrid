@@ -91,7 +91,7 @@ test("a chat turn end, a hook turn_interrupted and a terminal exit each read the
   expect(readsOf(reads, mainKey, mark)).toEqual([]);
 
   // The same terminal-mode hooks post for a chat spawn; the git read is
-  // settled ahead of the guard that drops them for the Handler.
+  // settled ahead of the guard that drops them for chat slots.
   await expectQuiet(reads, iso.key);
   const port = Number(readFileSync(join(h.stateDir, "api.port"), "utf8").trim());
   mark = reads.length;

@@ -91,24 +91,6 @@ class FirstRunController extends Notifier<FirstRunState> {
     if (state.nudgeDeviceDismissed) return;
     _commit(state.copyWith(nudgeDeviceDismissed: true));
   }
-
-  /// Called on every bridge-CONFIRMED arm (idempotent; see
-  /// latchHandlerArmedOnConfirmation): the flag retires the labeled shield, the
-  /// away-moment hint, and the arm sheet's explanatory paragraph in one write.
-  void markHandlerArmed() {
-    if (state.handlerArmedOnce) return;
-    _commit(state.copyWith(handlerArmedOnce: true));
-  }
-
-  void dismissHandlerAwayHint() {
-    if (state.handlerAwayHintDismissed) return;
-    _commit(state.copyWith(handlerAwayHintDismissed: true));
-  }
-
-  void dismissHandlerDisclaimer() {
-    if (state.handlerDisclaimerDismissed) return;
-    _commit(state.copyWith(handlerDisclaimerDismissed: true));
-  }
 }
 
 final firstRunProvider = NotifierProvider<FirstRunController, FirstRunState>(
