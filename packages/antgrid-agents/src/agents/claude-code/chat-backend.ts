@@ -956,6 +956,9 @@ export class ClaudeDriver extends ChatSession {
           }, resolve, group);
         }));
       }
+      // A verification needs codex's device signer for its proof; nothing here
+      // can sign, and an accept without a proof is invalid.
+      if (plan.mode === "verify") return { action: "cancel" };
       const questions = plan.mode === "form" ? plan.questions : [plan.question];
       const answers = await Promise.all(questions.map((question) => new Promise<string | null>((resolve) => {
         this.askQuestion({

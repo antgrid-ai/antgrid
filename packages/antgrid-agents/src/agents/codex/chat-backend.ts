@@ -8,7 +8,10 @@ import {
   mapTokenBreakdown,
 } from "./mapping";
 import { codexResumeReplay } from "./resume-replay";
-import { confirmOptions, confirmReply, planElicitation, type FlatQuestion } from "../../structured/mcp-elicitation";
+import {
+  confirmOptions, confirmReply, planElicitation, VERIFY_OPTIONS, verificationFailureReason,
+  verificationRefusal, type ElicitationPlan, type FlatQuestion,
+} from "../../structured/mcp-elicitation";
 import { agentError } from "../../structured/agent-error";
 import { firstLine } from "../../structured/tool-display";
 import {
@@ -774,6 +777,17 @@ export class CodexDriver extends ChatSession {
         reply: confirmReply,
       });
     }
+    if (plan.mode === "verify") {
+      return this.handleApproval(p, rpcId, {
+        title: plan.title,
+        reason: plan.description || undefined,
+        detail: plan.challenge,
+        options: VERIFY_OPTIONS,
+        reply: (o) => o === "verify"
+          ? this.verifyUser(plan)
+          : verificationRefusal(o === null ? "cancel" : "decline", o === null ? "interrupted" : "userDeclined"),
+      });
+    }
     return new Promise((resolve) => {
       // Single-prompt paths (url / json-fallback) manage their own group because
       // the answer value itself decides accept vs decline; the multi-field form
@@ -815,8 +829,24 @@ export class CodexDriver extends ChatSession {
     });
   }
 
+  // The user approved the card; codex signs the challenge with this computer's
+  // device key (an OS biometric prompt) and the proof is the accepted content.
+  private async verifyUser(plan: Extract<ElicitationPlan, { mode: "verify" }>): Promise<unknown> {
+    try {
+      const res = await this.ep.request("userVerification/verify", {
+        challenge: plan.challenge, title: plan.title, description: plan.description,
+      }) as { proof?: unknown } | null;
+      return res?.proof
+        ? { action: "accept", content: res.proof }
+        : verificationRefusal("cancel", "invalidResponse");
+    } catch (err) {
+      return verificationRefusal("cancel", verificationFailureReason(err));
+    }
+  }
+
   private handleApproval(p: any, rpcId: number | string | undefined, opts: {
     title: string;
+    reason?: string;
     detail?: string;
     options: Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
     reply: (optionId: string | null) => unknown;
@@ -828,7 +858,7 @@ export class CodexDriver extends ChatSession {
       this.askPermission({
         itemId: p?.itemId,
         title: opts.title,
-        reason: p?.reason ?? undefined,
+        reason: opts.reason ?? p?.reason ?? undefined,
         ...(opts.detail !== undefined ? { detail: opts.detail } : {}),
         options: opts.options,
       }, (o) => {

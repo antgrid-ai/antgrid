@@ -65,7 +65,7 @@ async function startedDriver() {
   const sent: AbMessage[] = [];
   const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: (m) => sent.push(m), cwd: "/x" });
   await driver.start();
-  return { driver, requests, fire, reqHandlers, sent, close };
+  return { driver, ep, requests, fire, reqHandlers, sent, close };
 }
 
 describe("CodexDriver", () => {
@@ -781,6 +781,50 @@ describe("CodexDriver", () => {
     expect(await bad).toEqual({ action: "decline" });
     const err = sent.find((m) => m.type === "agent:error");
     expect(err?.type).toBe("agent:error");
+  });
+
+  const verification = {
+    threadId: "th1", turnId: "tn1", serverName: "pay", mode: "openai/userVerification", _meta: null,
+    title: "Approve payment", description: "Send $5 to Ada", challenge: "AQID",
+  };
+
+  // Drives one verification card to an answer; verify scripts codex's
+  // userVerification/verify RPC.
+  async function answerVerification(optionId: string, verify: (params: any) => Promise<unknown>) {
+    const d = await startedDriver();
+    const base = d.ep.request;
+    d.ep.request = async (method, params) =>
+      method === "userVerification/verify" ? (d.requests.push({ method, params }), verify(params)) : base(method, params);
+    d.fire("turn/started", { threadId: "th1", turn: { id: "tn1" } });
+    const reply = d.reqHandlers.get("mcpServer/elicitation/request")!(verification);
+    const perm = d.sent.find((m) => m.type === "agent:permission-request");
+    if (perm?.type !== "agent:permission-request") throw new Error("no permission-request");
+    d.driver.resolvePermission(perm.permissionId, optionId);
+    return { ...d, perm, reply: await reply };
+  }
+
+  it("a user verification is a title, description and challenge card that accepts with codex's proof", async () => {
+    const proof = { credentialId: "cred-1", signature: "MEUC" };
+    const { perm, reply, requests, sent } = await answerVerification("verify", async () => ({ proof, biometricType: "fingerprint" }));
+    expect(perm.title).toBe("Approve payment");
+    expect(perm.reason).toBe("Send $5 to Ada");
+    expect(perm.detail).toBe("AQID");
+    expect(perm.options.map((o) => [o.optionId, o.kind])).toEqual([["verify", "allow_once"], ["decline", "reject"]]);
+    expect(requests.find((r) => r.method === "userVerification/verify")?.params)
+      .toEqual({ challenge: "AQID", title: "Approve payment", description: "Send $5 to Ada" });
+    expect(reply).toEqual({ action: "accept", content: proof });
+    expect(sent.some((m) => m.type === "agent:question")).toBe(false);
+  });
+
+  it("a declined or failed verification sends codex a reason and no proof", async () => {
+    const declined = await answerVerification("decline", async () => { throw new Error("must not sign"); });
+    expect(declined.reply).toEqual({ action: "decline", _meta: { "openai/userVerificationReason": "userDeclined" } });
+    expect(declined.requests.some((r) => r.method === "userVerification/verify")).toBe(false);
+
+    const failed = await answerVerification("verify", async () => {
+      throw Object.assign(new Error("no key"), { data: { type: "failed", reason: "credentialMissing" } });
+    });
+    expect(failed.reply).toEqual({ action: "cancel", _meta: { "openai/userVerificationReason": "credentialMissing" } });
   });
 
   it("serverRequest/resolved cancels a pending approval and emits agent:request-retracted", async () => {
