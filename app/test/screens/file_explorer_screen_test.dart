@@ -278,7 +278,7 @@ void main() {
       expect(
         find.descendant(
           of: _button('Back to file tree'),
-          matching: find.text('File Explorer'),
+          matching: find.text('File explorer'),
         ),
         findsOneWidget,
       );

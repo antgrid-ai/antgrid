@@ -103,7 +103,7 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
               CarbonLink(
                 label: _customExpanded
                     ? 'Cancel custom command'
-                    : 'Advanced: Use a custom command',
+                    : 'Advanced: use a custom command',
                 button: true,
                 expanded: _customExpanded,
                 onPressed: () =>

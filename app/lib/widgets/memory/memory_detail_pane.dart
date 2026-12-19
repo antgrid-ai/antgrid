@@ -183,7 +183,6 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
           subtitle: memoryErrorCopy(error),
           action: CarbonButton(
             label: 'Retry',
-            kind: CarbonButtonKind.tertiary,
             onPressed: () => ref.invalidate(memoryDetailProvider(query)),
           ),
         );

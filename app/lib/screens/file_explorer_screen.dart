@@ -562,7 +562,7 @@ class _FileExplorerBody extends ConsumerWidget {
             // the arrow goes, so it has to answer a click too.
             Flexible(
               child: CarbonButton(
-                label: 'File Explorer',
+                label: 'File explorer',
                 leading: const CarbonIcon(CarbonIcons.arrowLeft),
                 semanticLabel: 'Back to file tree',
                 kind: CarbonButtonKind.ghost,
@@ -692,7 +692,8 @@ class _FileFilterResults extends StatelessWidget {
       if (failure != null && !loading) {
         return CarbonEmptyState(
           error: true,
-          heading: 'Search failed: $failure',
+          heading: 'Search failed',
+          body: '$failure',
           action: CarbonButton(label: 'Retry', onPressed: onRetry),
         );
       }
