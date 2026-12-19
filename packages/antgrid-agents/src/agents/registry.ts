@@ -211,10 +211,12 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
     driver: createCodexDriver,
     // Measured against the installed 0.156.1 binary: single Esc, double Esc
     // and single Ctrl+C all interrupt an active turn (mid-generation and
-    // mid-tool alike) with no hook or notify firing at all — the rollout
-    // transcript's turn_aborted/interrupted event is the only trace this
-    // agent leaves. A single Ctrl+C on an IDLE prompt exits the CLI instead,
-    // but that is a different case from a turn to confirm closed.
+    // mid-tool alike) with no hook or notify firing — the rollout transcript's
+    // turn_aborted/interrupted event was the only trace. Later builds (0.167.1
+    // and up, measured through 0.177.4) fire an Interrupt hook on Esc and Ctrl+C
+    // (./codex/hooks.ts); this stays for older CLIs. A single Ctrl+C on an IDLE
+    // prompt exits the CLI instead, but that is a different case from a turn to
+    // confirm closed.
     transcriptInterrupt: isCodexInterruptRecord,
     // Measured against 0.163.0 in an untrusted folder: "Trust and continue" is
     // highlighted, and the decision is saved for the whole repository. The

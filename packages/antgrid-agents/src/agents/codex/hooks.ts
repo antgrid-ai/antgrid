@@ -18,6 +18,7 @@ import { toPosixPath } from "../launch-inject";
 import type { HookInjectCtx, HookPostCtx, LaunchAugmentation } from "../types";
 
 const CODEX_HOOK_TIMEOUT = 600;
+const CODEX_INTERRUPT_HOOK_TIMEOUT = 1;
 
 function tomlBasicString(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
@@ -31,7 +32,7 @@ export function buildCodexNotifyInjection(
   const def = (event: string, commandEvent: string) =>
     `hooks.${event}=[{hooks=[{type="command",command="${tomlBasicString(commandFor(commandEvent))}"}]}]`;
 
-  const events: Array<{ event: string; label: string; commandEvent: string }> = [
+  const events: Array<{ event: string; label: string; commandEvent: string; timeoutSec?: number }> = [
     { event: "Stop", label: EVENT_LABELS.Stop, commandEvent: "stop" },
     { event: "SessionStart", label: EVENT_LABELS.SessionStart, commandEvent: "session-start" },
     // UserPromptSubmit (below) fires once, at the start of a turn — a long
@@ -49,13 +50,23 @@ export function buildCodexNotifyInjection(
     // submitted prompt, before the model turn, and not for /status, /new or
     // /compact. Lets `needsKeystrokeTurnStart` drop codex — see registry.ts.
     { event: "UserPromptSubmit", label: EVENT_LABELS.UserPromptSubmit, commandEvent: "user-prompt" },
+    // Fires when Esc or Ctrl+C aborts a running turn in the TUI (measured on
+    // 0.177.4; never fires for an Esc that only closes a picker or an idle
+    // prompt). Codex runs no Stop hook for an aborted turn.
+    //
+    // Its default timeout is 1 s, not 600, and the trust hash only matches that
+    // value: an explicit `timeout=` in the def made codex list the hook as
+    // modified at 5 and at 600 alike (measured, 0.177.4). A bridge spawn slower
+    // than 1 s (measured 1.7 s on Windows) is cut off, so the transcript
+    // confirmation stays armed behind this hook (registry.ts transcriptInterrupt).
+    { event: "Interrupt", label: EVENT_LABELS.Interrupt, commandEvent: "interrupt", timeoutSec: CODEX_INTERRUPT_HOOK_TIMEOUT },
   ];
   const stateEntries = events
-    .map(({ label, commandEvent }) => {
+    .map(({ label, commandEvent, timeoutSec }) => {
       const hash = computeCommandHookHash({
         eventLabel: label,
         command: commandFor(commandEvent),
-        timeoutSec: CODEX_HOOK_TIMEOUT,
+        timeoutSec: timeoutSec ?? CODEX_HOOK_TIMEOUT,
       });
       return `'${hookStateKey(label, 0, 0)}'={trusted_hash="${hash}"}`;
     })
@@ -119,13 +130,13 @@ const CodexUserPromptPayloadSchema = z.object({
   prompt: z.string().nullish(),
 });
 
-export const events = ["after-agent", "permission-request", "stop", "session-start", "post-tool-use", "user-prompt"] as const;
+export const events = ["after-agent", "permission-request", "stop", "session-start", "post-tool-use", "user-prompt", "interrupt"] as const;
 
 // Two closers, not one: `after-agent` is the `notify` channel and `stop` is the
 // Stop command hook, and codex fires them independently.
 export const turnBoundaryEvents = {
   start: ["user-prompt"],
-  end: ["after-agent", "stop"],
+  end: ["after-agent", "stop", "interrupt"],
 } as const;
 
 // codex runs `user-prompt` through a fresh PowerShell/sh plus a bridge process,
@@ -194,6 +205,23 @@ export async function toPosts(
           ...(message ? { message: message.slice(0, MAX_NOTIFICATION_BODY_LEN) } : {}),
         },
       });
+    } else if (invocation.event === "interrupt") {
+      // No /notify: whoever interrupted the turn is already present. Codex
+      // runs no Stop hook for an aborted turn, so this is the only closer.
+      const input = parseOrEmpty(CodexSessionStartPayloadSchema, raw);
+      if (terminalId) {
+        posts.push({
+          port,
+          path: "/handler-event",
+          body: {
+            terminalId,
+            agent: "codex",
+            event: "turn_interrupted",
+            transcriptPath: input?.transcript_path ?? "",
+            sessionId: input?.session_id ?? "",
+          },
+        });
+      }
     } else if (invocation.event === "session-start") {
       const input = parseOrEmpty(CodexSessionStartPayloadSchema, raw);
       if (input?.transcript_path) {
