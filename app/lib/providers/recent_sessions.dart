@@ -370,7 +370,7 @@ Future<void> openRecentSession(
   // there would leave the id stuck and the tap inert.
   if (ref.read(selectedRegistrationIdProvider) == row.origin.registrationId) {
     if (!focusSessionInFocusedProject(ref, row.session.id)) return;
-    _showSessionInWorkspace(ref, row.session.id);
+    showSessionInWorkspace(ref, row.session.id);
     return;
   }
   // Seed the desired active session BEFORE activation; clear it if the switch
@@ -400,12 +400,12 @@ Future<void> openRecentSession(
     }
     return;
   }
-  _showSessionInWorkspace(ref, row.session.id);
+  showSessionInWorkspace(ref, row.session.id);
 }
 
 /// Mirrors session_row.dart's `_showFocusedSessionSurface`: workspace surface
 /// and the precise nav entry. The New Session draft survives this navigation.
-void _showSessionInWorkspace(ProviderContainer ref, String sessionId) {
+void showSessionInWorkspace(ProviderContainer ref, String sessionId) {
   ref.read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.workspace);
   ref
       .read(navControllerProvider.notifier)

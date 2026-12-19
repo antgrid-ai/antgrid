@@ -9,10 +9,10 @@ import { HIDE_PRICING_COOKIE, hidePricingMiddleware } from "../../src/ui/pricing
 
 const gita = { id: "user-1", email: "gita@example.com" };
 
-function app(): Hono {
+function app(opts: { paused?: boolean } = {}): Hono {
   const a = new Hono();
   a.use(contextStorage());
-  a.use(hidePricingMiddleware());
+  a.use(hidePricingMiddleware(opts));
   a.get("/account", (c) => c.html(Layout({ title: "Account", user: gita, children: "x" }).toString()));
   // Stands in for the signed-out bounce: the query is gone by the next hop.
   a.get("/signed-out", (c) => c.redirect("/login"));
@@ -48,6 +48,17 @@ describe("hidePricing", () => {
   test("purchase pages send a hidden-pricing reader to the dashboard", async () => {
     for (const path of ["/pricing", "/checkout?planId=pro", "/upgrade"]) {
       const res = await app().request(path, { headers: { cookie: `${HIDE_PRICING_COOKIE}=1` } });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("/dashboard");
+    }
+  });
+
+  test("a paused service hides Pricing and its pages from every reader", async () => {
+    expect(await (await app({ paused: true }).request("/account")).text()).not.toContain(
+      PRICING_LINK
+    );
+    for (const path of ["/pricing", "/checkout?planId=pro", "/upgrade"]) {
+      const res = await app({ paused: true }).request(path);
       expect(res.status).toBe(302);
       expect(res.headers.get("location")).toBe("/dashboard");
     }

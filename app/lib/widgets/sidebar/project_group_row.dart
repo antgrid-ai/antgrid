@@ -3,6 +3,8 @@ import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_strings.dart';
+import '../../lead/open_lead.dart';
 import '../../demo/demo_identity.dart'
     show isDemoEntryId, kDemoBaseName, kDemoDisplayName;
 import '../../models/agent_work_status.dart';
@@ -11,15 +13,26 @@ import '../../models/project_catalog.dart' show kLocalMachineKey;
 import '../../project/project_session_registry.dart'
     show projectSessionRegistryProvider, projectStatusProvider;
 import '../../providers/agent_transport.dart' show selectedRegistrationIdProvider;
+import '../../providers/lead.dart'
+    show leadSupportedOn, machineLeadSupportProvider;
+import '../../providers/lead_sidebar.dart';
+import '../../providers/lead_summary.dart';
 import '../../providers/machine_tags.dart';
+import '../../providers/new_session_picker.dart' show enterNewSession;
+import '../../providers/open_checkout.dart';
+import '../../providers/project_composer.dart';
 import '../../providers/project_index.dart';
 import '../../providers/project_work_status.dart' show recentStatusKey;
 import '../../providers/projects.dart';
+import '../../services/app_settings_service.dart' show SidebarGroupBy, sidebarGroupByProvider;
+import '../../util/detached.dart';
+import '../../util/external_open_target.dart';
 import '../carbon_status_dot.dart';
 import '../drawer/drawer_metrics.dart';
 import '../drawer_entry_row.dart'
     show DrawerConfigErrorMark, DrawerRemoveButton, DrawerSampleTag;
 import '../session_row.dart';
+import 'sidebar_leads.dart';
 import '../yielding_pair.dart';
 
 /// Which merged project rows are open in the sidebar, keyed by
@@ -67,6 +80,60 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
     setState(() => _latched = v);
   }
 
+  Widget _projectMenu(
+    BuildContext context,
+    ProjectView view,
+    ProjectMember? localMember,
+    String? leadEntryId,
+  ) {
+    final container = ref.container;
+    return CarbonOverflowMenu(
+      size: CarbonButtonSize.extraSmall,
+      // Distinct from the remove button's own "Actions for <name>" label so
+      // each menu can be told apart by assistive technology and by tests.
+      semanticLabel: 'Project actions for ${view.group.name}',
+      onOpenChanged: _setLatched,
+      entries: [
+        CarbonMenuItem(
+          label: kLeadProjectMenuNewSession,
+          onPressed: () {
+            pointComposerAtProject(container, view);
+            enterNewSession(container);
+          },
+        ),
+        if (leadEntryId != null)
+          CarbonMenuItem(
+            label: kLeadProjectMenuOpenLead,
+            onPressed: () => detached(
+              'ProjectGroupRow',
+              'open lead failed',
+              () => openLeadOrLeadsScreen(
+                context,
+                container,
+                view,
+                entryId: leadEntryId,
+              ),
+            ),
+          ),
+        if (localMember != null)
+          CarbonMenuItem(
+            label: kLeadProjectMenuReveal,
+            onPressed: () => detached(
+              'ProjectGroupRow',
+              'reveal project failed',
+              () => openCheckoutIn(
+                context,
+                container,
+                projectId: localMember.projectId,
+                checkoutId: 'main',
+                target: ExternalOpenTarget.fileManager,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final view = widget.view;
@@ -109,6 +176,32 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
         ? null
         : ref.watch(projectStatusProvider(localMember.entryId)).value;
     final multiMachine = view.machines.length > 1;
+    final support = ref.watch(machineLeadSupportProvider);
+    final capable = [
+      for (final m in view.members)
+        if (leadSupportedOn(support, m.machineId)) m,
+    ];
+    // One machine per row: the one whose Lead is already open, else this
+    // computer's copy, else the first that can run one.
+    final leadEntryId = capable.isEmpty
+        ? null
+        : ref.watch(
+            leadSummaryProvider.select(
+              (s) =>
+                  (capable.firstWhereOrNull((m) => s[m.entryId]?.open == true) ??
+                          capable.firstWhereOrNull(
+                            (m) => m.machineId == kLocalMachineKey,
+                          ) ??
+                          capable.first)
+                      .entryId,
+            ),
+          );
+    final leadRows = ref.watch(sidebarGroupByProvider) == SidebarGroupBy.project
+        ? [
+            for (final r in ref.watch(leadRowsProvider))
+              if (r.view.group.key == key) r,
+          ]
+        : const <LeadSidebarRow>[];
     final tags = expanded && multiMachine
         ? ref.watch(machineShortTagsProvider)
         : const <String, String>{};
@@ -226,6 +319,7 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
       hoverFill: false,
       trailing: trailing,
       actions: [
+        _projectMenu(context, view, localMember, leadEntryId),
         if (offersRemove)
           DrawerRemoveButton(entry: localEntry, onLatch: _setLatched),
       ],
@@ -245,6 +339,12 @@ class _ProjectGroupRowState extends ConsumerState<ProjectGroupRow> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
+                for (final r in leadRows)
+                  SidebarLeadRow(
+                    key: ValueKey('lead:${r.entryId}'),
+                    row: r,
+                    inProject: true,
+                  ),
                 for (final r in view.sessions)
                   SessionRow(
                     key: ValueKey(

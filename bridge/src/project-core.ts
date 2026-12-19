@@ -12,6 +12,9 @@ import { logger } from "./logger";
 const log = logger.child({ component: "project-core" });
 import { createPushDispatcher } from "./push/push-dispatcher";
 import { sealPush } from "./push/seal";
+import type { ComposedPush } from "./push/compose";
+import { hiddenRollup, leadRollupStatus } from "./lead/rollup";
+import type { LeadAdvertSummary } from "./lead/contracts";
 
 /** How often {@link ProjectCore} checks for turns {@link expireTurns} should
  *  close. Five minutes is coarse enough that the check never shows up as work,
@@ -51,6 +54,9 @@ export interface ProjectCoreRemoteDeps {
 
 export interface ProjectCoreDeps extends BuildAgentCoreOptions {
   remote?: ProjectCoreRemoteDeps; // Required when mode === "remote".
+  /** The machine's push deps while its connection is up, else null. Read per
+   *  send: the connection can come up long after a core warmed. */
+  leadPushRemote?: () => ProjectCoreRemoteDeps | null;
   /** This machine's account-scoped device id, supplied by the host for cores of EVERY
    *  mode. The session bus needs it on a local core too: a desktop-opened
    *  project is `mode === "local"` and still has to stamp its own half of every
@@ -123,6 +129,11 @@ export class ProjectCore {
    *  flips the status) and dropped once it is not. */
   private readonly _attentionText = new Map<string, string>();
   private _onWorkStatusChange: (() => void) | null = null;
+  /** Where the Lead's pushes go: the attached relay stream's dispatcher, or
+   *  nowhere while none is attached. */
+  private leadPushSink: ((c: ComposedPush, suffix: string) => void) | null = null;
+  private leadUnsub: (() => void) | null = null;
+  private leadAdvertSig = "";
   private _onSessionsChange: (() => void) | null = null;
   /** Identity signature (id/name/archived, sorted) of the last `session:updated`
    *  this core observed. `session:updated` also re-fires on a pure work-status
@@ -151,20 +162,40 @@ export class ProjectCore {
   get localConnectInfo(): { port: number; token: string } | null { return this._localConnectInfo; }
 
   /** Current reduced work status (working/attention/done/error) for the
-   *  control-plane advert. Defaults to "done" before any signal. */
-  get workStatus(): WorkStatus { return this._work.status; }
+   *  control-plane advert. Defaults to "done" before any signal. Lead-owned
+   *  workers and the Lead row are left out; a waiting Lead raises it to attention. */
+  get workStatus(): WorkStatus {
+    return leadRollupStatus(hiddenRollup(this._work, this.hiddenFromRollup).status, this.leadAdvert) ?? "done";
+  }
+
+  /** The Lead summary for the project advert; undefined when the Lead is off or has nothing to show. */
+  get leadAdvert(): LeadAdvertSummary | undefined {
+    try {
+      return this.core?.lead?.advert();
+    } catch (err) {
+      log.warn("lead advert failed: %s", err instanceof Error ? err.message : String(err));
+      return undefined;
+    }
+  }
+
+  /** Lead-owned workers and the Lead row are advertised by the Lead summary,
+   *  not as sessions, so they must not paint the project row or the running count. */
+  private hiddenFromRollup = (id: string): boolean => {
+    const lead = this.core?.lead;
+    return !!lead && (lead.isLeadOwned(id) || lead.isLeadSession(id));
+  };
 
   /** Live non-archived running-session count from the same reduction, carried
    *  in the control-plane advert (`runningSessions`) so the app re-peeks the
    *  session list exactly when it actually changed — see protocol.ts. */
-  get workRunningCount(): number { return this._work.runningCount; }
+  get workRunningCount(): number { return hiddenRollup(this._work, this.hiddenFromRollup).runningCount; }
 
   /** Per-running-session work status for the control-plane advert, so the app
    *  dots each SESSION row rather than painting every session on the project
    *  with its noisiest sibling's state. Empty (not absent) when nothing runs —
    *  presence is how the app tells a per-session bridge from an older one. */
   get sessionWorkStatuses(): Record<string, WorkStatus> {
-    return Object.fromEntries(this._work.sessionStatuses);
+    return Object.fromEntries(hiddenRollup(this._work, this.hiddenFromRollup).sessionStatuses);
   }
 
   /** What each session reading attention/error is waiting on, for the advert's
@@ -174,7 +205,7 @@ export class ProjectCore {
    *  frames the reduction deliberately ignores. */
   get sessionAttention(): Record<string, { message?: string; since: number }> {
     const out: Record<string, { message?: string; since: number }> = {};
-    for (const [id, a] of this._attention) out[id] = a.message === undefined ? { since: a.since } : { since: a.since, message: a.message };
+    for (const [id, a] of this._attention) if (!this.hiddenFromRollup(id)) out[id] = a.message === undefined ? { since: a.since } : { since: a.since, message: a.message };
     return out;
   }
 
@@ -196,6 +227,22 @@ export class ProjectCore {
    *  so the host can re-advertise the control plane on a real transition rather
    *  than polling. Pass null to clear. */
   onWorkStatusChange(cb: (() => void) | null): void { this._onWorkStatusChange = cb; }
+
+  private checkLeadAdvert(): void {
+    try {
+      const sig = JSON.stringify([
+        this.leadAdvert ?? null,
+        this.workStatus,
+        this.workRunningCount,
+        Object.keys(this.sessionWorkStatuses).sort(),
+      ]);
+      if (sig === this.leadAdvertSig) return;
+      this.leadAdvertSig = sig;
+      this._onWorkStatusChange?.();
+    } catch (err) {
+      log.warn("lead advert check failed: %s", err instanceof Error ? err.message : String(err));
+    }
+  }
 
   /** Register a callback fired whenever the session list's IDENTITY changes —
    *  a session created, renamed, archived/unarchived or deleted — so a cold
@@ -253,14 +300,17 @@ export class ProjectCore {
     this._work = next;
     const attentionChanged = this.syncAttention();
     for (const sessionId of opened) this.deliveries?.confirm(sessionId);
+    this.core?.leadDeliveryEdges(released, opened);
     for (const sessionId of released) {
       // An agent with no per-session turn reporting closes the UNATTRIBUTED_TURN
       // key instead of its own id (see work-status.ts), and that close is a real
       // boundary for every session in the project — the same reading `statusFor`
       // already takes. Draining only the literal id would leave those agents'
       // deliveries waiting for an edge that never comes.
-      if (sessionId === UNATTRIBUTED_TURN) this.deliveries?.drainAll();
-      else this.deliveries?.drain(sessionId);
+      if (sessionId === UNATTRIBUTED_TURN) {
+        this.deliveries?.drainAll();
+        this.core?.leadDrain();
+      } else this.deliveries?.drain(sessionId);
     }
     if (changed || attentionChanged) this._onWorkStatusChange?.();
     // The advert is not the only consumer: `session:updated` stamps each entry's
@@ -283,7 +333,10 @@ export class ProjectCore {
     // while recording no notification worth pushing to the phone. A sibling
     // session raising the same type IS new information — it lands on a different
     // key, so the map is replaced and the push goes out.
+    // A bridge-origin push is never folded, so an unchanged map would read as a
+    // repeat and drop a push the phone has not seen.
     this._lastNotificationRedundant = msg.type === "notification:push"
+      && msg.origin !== "bridge"
       && next.notifications === this._work.notifications;
     this.commitWork(next);
     // A reduction that returned the same state object skips commitWork's own
@@ -299,7 +352,8 @@ export class ProjectCore {
     if (typeof sessionId !== "string") return;
     let raw: unknown;
     switch (msg.type) {
-      case "notification:push": raw = msg.message; break;
+      // A bridge-origin push is not the agent's reason for blocking.
+      case "notification:push": if (msg.origin === "bridge") return; raw = msg.message; break;
       case "agent:permission-request":
         raw = [msg.title, msg.reason, msg.detail].filter((s) => s).join(": ");
         break;
@@ -470,9 +524,12 @@ export class ProjectCore {
 
   /** Forward a session start to the live AgentCore. A no-op if not started —
    *  the host only calls this for a project it already found warm. */
-  startSession(id: string): void {
-    this.core?.startSession(id);
+  startSession(id: string): boolean {
+    return this.core?.startSession(id) ?? false;
   }
+
+  /** Whether this core must outlive host eviction. */
+  get leadKeepsWarm(): boolean { return this.core?.leadKeepsWarm() ?? false; }
 
   /** The bus request seams, forwarded to the live AgentCore. A core that is not
    *  started answers `AGENT_NOT_READY` rather than throwing. */
@@ -538,7 +595,6 @@ export class ProjectCore {
       pairedPhones: this.deps.pairedPhones,
       deviceStats: this.deps.deviceStats,
       remoteAccessEnabled: this.deps.remoteAccessEnabled,
-      tierClaim: this.deps.tierClaim,
       onTurnStart: (sessionId) => this.noteTurnStart(sessionId),
       onTurnActivity: (sessionId) => this.noteTurnActivity(sessionId),
       onUserReply: (sessionId, replyOpts) => this.noteUserReply(sessionId, replyOpts),
@@ -555,9 +611,8 @@ export class ProjectCore {
       // frame this feeds, so `refreshSessionWork` below is what re-emits.
       sessionWorkStatusFor: (id) => this._work.sessionStatuses.get(id),
       // The same reduction, and the same question `attachRelayStream`'s push
-      // subscriber asks via `_lastNotificationRedundant` — asked here too so the
-      // Handler never pays a context assemble plus a judge spawn for a nudge on
-      // a turn that already finished.
+      // subscriber asks via `_lastNotificationRedundant` — asked here too so
+      // the core never acts on a nudge for a turn that already finished.
       isStaleIdleNudge: (id) => isStaleIdleNudge(this._work, id),
       absorbIdleNudge: (id) => {
         if (!isIdleAtPrompt(this._work, id)) return false;
@@ -596,11 +651,16 @@ export class ProjectCore {
       // Dropped here, each core would make its own scheduler: no shared
       // concurrency cap, and two cores on one repository fetching it twice.
       ...(this.deps.gitScheduler ? { gitScheduler: this.deps.gitScheduler } : {}),
+      leadCanDeliver: (sessionId) => busDeliverable(this._work, sessionId),
       queueBusLine: (line: Omit<QueuedLine, "queuedAt">) => this.deliveries?.queue(line),
       forgetBusLines: (sessionId: string) => this.deliveries?.forget(sessionId),
       relayUrl: this.deps.relayUrl,
+      leadPushSend: (c, suffix) => this.sendLeadPush(c, suffix),
     });
     this.core = core;
+    // The advert and the rollup fold the Lead in, so a Lead-only change must
+    // re-advertise even though no session status moved.
+    this.leadUnsub = core.lead?.onChange(() => queueMicrotask(() => this.checkLeadAdvert())) ?? null;
     // Lazily reached in both directions on purpose: the queue reads the core to
     // submit and the core writes the queue to hold, and neither exists when the
     // other is built.
@@ -627,6 +687,7 @@ export class ProjectCore {
         // or stops — is the edge that gets it delivered. A no-op on an empty
         // queue, which is every ordinary project.
         this.deliveries?.drainAll();
+        this.core?.leadDrain();
       }
     } });
     if (this.deps.mode === "local") {
@@ -700,6 +761,83 @@ export class ProjectCore {
     await this.bindLoopback(core, bus);
 
     this.relayFirstRegister = this.attachRelayStream(core, bus, remote).firstRegister;
+  }
+
+  /** No project stream is attached to a warmed or desktop-opened core, but the
+   *  Lead runs unattended and its pushes must still reach the phone, so without
+   *  a stream they go through the machine's connection directly. */
+  private sendLeadPush(c: ComposedPush, suffix: string): void {
+    const sink = this.leadPushSink;
+    if (sink) { sink(c, suffix); return; }
+    const remote = this.deps.leadPushRemote?.() ?? null;
+    const live = this.core;
+    if (!remote || !live) { log.debug("lead push %s not sent: no machine connection", c.leadEvent); return; }
+    this.buildPushDispatcher(live, remote, () => true).sendComposed(c, suffix);
+  }
+
+  /** The seal-and-forward push path, shared by the stream-attached dispatcher
+   *  and the Lead's, which has no stream to ride. */
+  private buildPushDispatcher(
+    core: AgentCore,
+    remote: ProjectCoreRemoteDeps,
+    shouldFallback: () => boolean,
+  ) {
+    return createPushDispatcher({
+      projectId: core.projectId,
+      machineUuid: () => remote.machineDeviceId(),
+      shouldFallback,
+      // The Lead announces its workers and itself; their agents' own notifications would ring twice.
+      suppressAgentPush: (terminalId) => this.hiddenFromRollup(terminalId),
+      // Target every registered phone that CANNOT receive this in band right
+      // now, which is the question push actually answers. A device is in band
+      // only while it holds an established native session AND that session's
+      // client has not backgrounded itself; anything else — no session, a
+      // retired one, a backgrounded one — is a push target. Asking it per
+      // device is what keeps a sibling from suppressing the fallback: a desktop
+      // app establishes a session exactly like a phone but registers no push
+      // token, so "some session exists" would silence the phone in the user's
+      // pocket. Delivery never needs the socket (the relay forwards to FCM/APNs
+      // blindly), which is also why a host restart — no sessions at all — still
+      // targets every registered phone rather than guessing by `lastSeenAt`,
+      // stale in exactly that window.
+      resolveTargets: () => {
+        // Push carries project activity off this machine, so it rides the same
+        // machine switch as every inbound verb — a token+pubkey alone must not
+        // leak notifications from a machine that isn't mobile-reachable.
+        // Fail-closed: an unwired host provider means no push.
+        if (!(this.deps.remoteAccessEnabled?.() ?? false)) return [];
+        const inBand = new Set(
+          remote.establishedPeers()
+            .filter((p) => core.clientFocusPaused(p.peerId) !== true)
+            .map((p) => p.peerPubkey),
+        );
+        const paired = core.pairedPhones.list();
+        // Key too: a re-sign-in keeps the device id but mints a fresh key.
+        const candidates = paired.filter(
+          (p) => !inBand.has(p.phonePubkey) && !remote.accountDisowns(p.phoneDeviceId, p.phonePubkey),
+        );
+        const targets = candidates.flatMap((p) =>
+          p.pushToken && p.pushPubkey
+            ? [{ pushToken: p.pushToken, provider: p.pushProvider ?? "fcm", pushPubkey: p.pushPubkey }]
+            : [],
+        );
+        if (targets.length === 0) {
+          // The dispatcher can only report THAT it dropped the notification. A
+          // pruned token and no phone at all are indistinguishable in host.log
+          // without this.
+          log.warn(
+            "push: no eligible phone for project %s (in band: %d, paired: %d, away and not revoked: %d) — need a registered phone with a push token",
+            core.projectId,
+            inBand.size,
+            paired.length,
+            candidates.length,
+          );
+        }
+        return targets;
+      },
+      seal: (json, pubkey) => sealPush(json, pubkey),
+      deliver: (token, provider, blob, collapseKey) => remote.sendPushDeliver({ pushToken: token, provider, blob, collapseKey }),
+    });
   }
 
   /** Attach an already-built core+bus as a host-local native project stream and wire
@@ -797,71 +935,14 @@ export class ProjectCore {
     // FCM/APNs forward (push:deliver). This is an ADDITIVE bus subscriber — it
     // does NOT replace the stream's own live subscription (attachStream above);
     // the live path handles the online case and the dispatcher no-ops then.
-    const dispatcher = createPushDispatcher({
-      projectId: core.projectId,
-      machineUuid: () => remote.machineDeviceId(),
-      // Fire when NO attached client can receive in-band: no native session
-      // at all, OR every client that has declared a focus state is backgrounded
-      // (`appFocusPaused` is that conjunction, so one device in the user's hand
-      // keeps push quiet while its backgrounded sibling would not). NOT
-      // connState.suppressed — that's the heavy-stream gate, whose `peerOnline`
-      // defaults true, so it reads "can receive in-band" for a phone that has
-      // never connected and mutes push after a host restart.
-      shouldFallback: () => !peerConnected || core.connState.appFocusPaused,
-      // Read live, never captured: a slot is armed and disarmed under a stream
-      // that outlives both.
-      isHandlerArmed: (terminalId) => core.isHandlerArmed(terminalId),
-      handlerOwnsCompletion: (terminalId) => core.handlerOwnsCompletion(terminalId),
-      // Target every registered phone that CANNOT receive this in band right
-      // now, which is the question push actually answers. A device is in band
-      // only while it holds an established native session AND that session's
-      // client has not backgrounded itself; anything else — no session, a
-      // retired one, a backgrounded one — is a push target. Asking it per
-      // device is what keeps a sibling from suppressing the fallback: a desktop
-      // app establishes a session exactly like a phone but registers no push
-      // token, so "some session exists" would silence the phone in the user's
-      // pocket. Delivery never needs the socket (the relay forwards to FCM/APNs
-      // blindly), which is also why a host restart — no sessions at all — still
-      // targets every registered phone rather than guessing by `lastSeenAt`,
-      // stale in exactly that window.
-      resolveTargets: () => {
-        // Push carries project activity off this machine, so it rides the same
-        // machine switch as every inbound verb — a token+pubkey alone must not
-        // leak notifications from a machine that isn't mobile-reachable.
-        // Fail-closed: an unwired host provider means no push.
-        if (!(this.deps.remoteAccessEnabled?.() ?? false)) return [];
-        const inBand = new Set(
-          remote.establishedPeers()
-            .filter((p) => core.clientFocusPaused(p.peerId) !== true)
-            .map((p) => p.peerPubkey),
-        );
-        const paired = core.pairedPhones.list();
-        // Key too: a re-sign-in keeps the device id but mints a fresh key.
-        const candidates = paired.filter(
-          (p) => !inBand.has(p.phonePubkey) && !remote.accountDisowns(p.phoneDeviceId, p.phonePubkey),
-        );
-        const targets = candidates.flatMap((p) =>
-          p.pushToken && p.pushPubkey
-            ? [{ pushToken: p.pushToken, provider: p.pushProvider ?? "fcm", pushPubkey: p.pushPubkey }]
-            : [],
-        );
-        if (targets.length === 0) {
-          // The dispatcher can only report THAT it dropped the notification. A
-          // pruned token and no phone at all are indistinguishable in host.log
-          // without this.
-          log.warn(
-            "push: no eligible phone for project %s (in band: %d, paired: %d, away and not revoked: %d) — need a registered phone with a push token",
-            core.projectId,
-            inBand.size,
-            paired.length,
-            candidates.length,
-          );
-        }
-        return targets;
-      },
-      seal: (json, pubkey) => sealPush(json, pubkey),
-      deliver: (token, provider, blob, collapseKey) => remote.sendPushDeliver({ pushToken: token, provider, blob, collapseKey }),
-    });
+    // Fires when NO attached client can receive in-band: no native session
+    // at all, OR every client that has declared a focus state is backgrounded
+    // (`appFocusPaused` is that conjunction, so one device in the user's hand
+    // keeps push quiet while its backgrounded sibling would not). NOT
+    // connState.suppressed — that's the heavy-stream gate, whose `peerOnline`
+    // defaults true, so it reads "can receive in-band" for a phone that has
+    // never connected and mutes push after a host restart.
+    const dispatcher = this.buildPushDispatcher(core, remote, () => !peerConnected || core.connState.appFocusPaused);
     const unsubscribePush = bus.subscribe({
       deliver: (msg) => {
         // The work-status subscriber (subscribed in start(), before this one)
@@ -897,11 +978,14 @@ export class ProjectCore {
     // stream. The core's hooks are its single copy,
     // which a second attach now owns, so they are cleared only by the attach
     // that still holds the slot.
+    this.leadPushSink = (c, s) => dispatcher.sendComposed(c, s);
+
     const detachSlot = (): boolean => {
       try { unsubscribePush(); } catch { /* best-effort */ }
       try { handle.detach(); } catch { /* best-effort */ }
       if (this.slot?.handle !== handle) return false;
       this.slot = null;
+      this.leadPushSink = null;
       try { core.setPeerSessionProvider(null); } catch { /* best-effort */ }
       try { core.setTerminalStreamHooks(null); } catch { /* best-effort */ }
       return true;
@@ -958,6 +1042,8 @@ export class ProjectCore {
     // bus's lifetime, and the `session:updated` frames a shutdown emits as
     // sessions stop reach `drainAll` — which arms a fresh timer on a queue that
     // has just been disposed.
+    try { this.leadUnsub?.(); } catch {}
+    this.leadPushSink = null;
     try { await this.core?.shutdown(); } catch {}
     try { this.deliveries?.dispose(); } catch {}
     try { await this.listener?.stop(); } catch {}

@@ -359,7 +359,7 @@ export function billingRoutes(deps: {
     } catch (e) {
       if (e instanceof UpdateSeatsError) {
         const status =
-          e.code === "SEATS_BELOW_HEADCOUNT"
+          e.code === "SEATS_BELOW_HEADCOUNT" || e.code === "PRICING_PAUSED"
             ? 409
             : e.code === "SEATS_ABOVE_PLAN_MAX" ||
                 e.code === "NOT_RECURRING" ||

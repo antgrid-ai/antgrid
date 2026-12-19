@@ -173,6 +173,7 @@ function machine(opts: {
     project: () => ({ id: opts.projectId, path: opts.abDir } as any),
     sendAb: () => {},
     sessionBus: api,
+    isLiveRun: (_id, runId) => runId === "run-1",
   };
   const server = startApiServer(ctx);
   return {
@@ -197,7 +198,7 @@ function machine(opts: {
 
 async function get(m: Machine, path: string, terminalId?: string): Promise<{ status: number; body: any }> {
   const sep = path.includes("?") ? "&" : "?";
-  const url = `http://127.0.0.1:${m.port}/session-bus/${path}${terminalId ? `${sep}terminalId=${terminalId}` : ""}`;
+  const url = `http://127.0.0.1:${m.port}/session-bus/${path}${terminalId ? `${sep}terminalId=${terminalId}&runId=run-1` : ""}`;
   const res = await fetch(url);
   return { status: res.status, body: await res.json() };
 }
@@ -208,7 +209,7 @@ async function post(
   terminalId: string | undefined,
   body: unknown,
 ): Promise<{ status: number; body: any }> {
-  const url = `http://127.0.0.1:${m.port}/session-bus/${path}${terminalId ? `?terminalId=${terminalId}` : ""}`;
+  const url = `http://127.0.0.1:${m.port}/session-bus/${path}${terminalId ? `?terminalId=${terminalId}&runId=run-1` : ""}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

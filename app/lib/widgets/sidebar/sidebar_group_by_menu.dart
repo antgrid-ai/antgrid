@@ -2,6 +2,8 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_strings.dart';
+import '../../providers/lead.dart' show machineLeadSupportProvider;
 import '../../services/app_settings_service.dart';
 import '../../util/detached.dart';
 
@@ -15,6 +17,11 @@ class SidebarGroupByMenu extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final pref = ref.watch(sidebarGroupByProvider);
     final container = ref.container;
+    final leadCapable = ref
+        .watch(machineLeadSupportProvider)
+        .values
+        .any((v) => v);
+    final showLeadSessions = ref.watch(showLeadSessionsProvider);
     final label = pref == SidebarGroupBy.date ? 'by date' : 'by project';
     return CarbonOverflowMenu(
       icon: const CarbonIcon(CarbonIcons.listBulleted),
@@ -28,8 +35,8 @@ class SidebarGroupByMenu extends ConsumerWidget {
         CarbonMenuRadioGroup<SidebarGroupBy>(
           value: pref,
           options: const [
-            CarbonOption(value: SidebarGroupBy.date, label: 'Date'),
-            CarbonOption(value: SidebarGroupBy.project, label: 'Project'),
+            CarbonOption(value: SidebarGroupBy.date, label: kLeadGroupByDate),
+            CarbonOption(value: SidebarGroupBy.project, label: kLeadGroupByProject),
           ],
           onChanged: (value) => detached(
             'SidebarGroupByMenu',
@@ -39,6 +46,20 @@ class SidebarGroupByMenu extends ConsumerWidget {
                 .setSidebarGroupBy(value),
           ),
         ),
+        if (leadCapable) ...[
+          const CarbonMenuDivider(),
+          CarbonMenuCheckItem(
+            label: kLeadShowSessions,
+            checked: showLeadSessions,
+            onChanged: (v) => detached(
+              'SidebarGroupByMenu',
+              'set show lead sessions',
+              () => container
+                  .read(appSettingsServiceProvider.notifier)
+                  .setShowLeadSessions(v),
+            ),
+          ),
+        ],
       ],
     );
   }

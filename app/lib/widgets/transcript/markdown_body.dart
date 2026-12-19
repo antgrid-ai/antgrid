@@ -4,18 +4,16 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:markdown_widget/markdown_widget.dart';
 
+import '../../design/ab_tokens.dart';
 import '../../providers/providers.dart';
 import '../../providers/visible_surface.dart';
 import '../../util/external_url.dart';
 import '../carbon_code_style.dart';
 import '../markdown_document_config.dart';
 import '../markdown_heading_configs.dart';
+import 'transcript_carbon_kit.dart';
 
-/// Prose leading, not the font's default (~1.2). Body copy is the one run in a
-/// transcript that gets read rather than scanned. Inline code tracks it so a
-/// run of code shares the line box of the sentence around it.
-const double _proseHeight = 1.55;
-
+/// Desktop fence leading. Touch takes the footnote role's own line instead.
 const double _fenceHeight = 1.5;
 
 /// Markdown for assistant messages: MarkdownBlock (non-scrollable — the
@@ -32,15 +30,29 @@ class TranscriptMarkdown extends ConsumerWidget {
     final c = theme.colors;
     final type = theme.typography;
     final codeStyle = CarbonCodeStyle.of(context);
-    final body = markdownMergingStyle(
-      type.body.copyWith(color: c.textPrimary, height: _proseHeight),
+    final touch = theme.isTouch;
+    final prose = transcriptProseStyle(context);
+    final body = markdownMergingStyle(prose);
+    // Footnote leading on touch is what tightens the 13 code to its 18 line;
+    // desktop keeps its own 1.5 and only takes the shared fence size.
+    final fenceSize = touch ? null : AbTokens.transcriptFenceFont;
+    final fenceLeading = touch ? type.helper.height : _fenceHeight;
+    final fence = codeStyle.text.copyWith(
+      fontSize: fenceSize,
+      height: fenceLeading,
     );
-    final fence = codeStyle.text.copyWith(height: _fenceHeight);
     // Colourless: it is merged over every token's palette style, so a colour
     // here would flatten the highlighting to one hue.
     final fenceBase = CarbonCodeStyle.baseTextFor(
       theme,
-    ).copyWith(height: _fenceHeight);
+    ).copyWith(fontSize: fenceSize, height: fenceLeading);
+    // A cell is scanned, not read: it sits a step under the prose.
+    final tableText = markdownMergingStyle(
+      (touch ? type.label : type.body).copyWith(color: c.textPrimary),
+    );
+    // No heading reads smaller than the prose it introduces; hierarchy past
+    // the first level is weight and colour.
+    final proseRole = type.body.copyWith(fontSize: prose.fontSize);
     void open(String url) => openContentLink(
       context,
       url,
@@ -57,7 +69,7 @@ class TranscriptMarkdown extends ConsumerWidget {
     return MarkdownBlock(
       data: data,
       selectable: false,
-      generator: markdownAntgridGenerator,
+      generator: markdownTranscriptGenerator,
       config: MarkdownConfig(
         configs: [
           PConfig(textStyle: body),
@@ -71,19 +83,26 @@ class TranscriptMarkdown extends ConsumerWidget {
             ),
             onTap: open,
           ),
-          // Body size and leading, not the code role's own: BoxHeightStyle.tight
-          // sizes each selection rect to raw glyph metrics, so a smaller inline
-          // font paints a shorter highlight box on the same line.
+          // A run of code sits a step under its sentence (the code role on
+          // touch, the compact body on desktop) on that role's own line. The
+          // baselines of a smaller and a larger run share one line, and only
+          // a role line shorter than the prose line keeps the smaller run's
+          // box inside the prose box; the prose's own line (24) would put
+          // the run's box off-centre and grow the line by a pixel. Its tint
+          // box and selection highlight are shorter than the words beside
+          // it, which on a phone is what keeps a sentence with code readable.
           CodeConfig(
             style: markdownMergingStyle(
-              type.code.copyWith(
-                fontSize: type.body.fontSize,
-                color: c.textPrimary,
-                height: _proseHeight,
-                backgroundColor: c.layer01,
-              ),
+              (touch
+                      ? type.code
+                      : type.code.copyWith(
+                          fontSize: type.body.fontSize,
+                          height: type.body.height,
+                        ))
+                  .copyWith(color: c.textPrimary, backgroundColor: c.layer01),
             ),
           ),
+          TableConfig(bodyStyle: tableText),
           // The builder, not the package's own fence, so highlighting can be
           // cached: a streaming message rebuilds every fence on each update.
           PreConfig(
@@ -95,18 +114,18 @@ class TranscriptMarkdown extends ConsumerWidget {
               plainStyle: fence,
             ),
           ),
-          // Chat scale: headings stay within a step of the body and lean on
-          // weight for hierarchy; the display sizes the file viewer uses read
-          // as shouting in a transcript. H4-H6 are pinned too, else they fall
-          // back to the package's large defaults when an agent emits `####`+.
+          // Chat scale: headings lean on weight for hierarchy; the display
+          // sizes the file viewer uses read as shouting in a transcript. H4-H6
+          // are pinned too, else they fall back to the package's large
+          // defaults when an agent emits `####`+.
           H1ConfigNoRule(style: heading(type.headingLarge, c.textPrimary)),
-          H2ConfigNoRule(style: heading(type.heading, c.textPrimary)),
-          H3ConfigNoRule(style: heading(type.heading, c.textPrimary)),
-          H4Config(style: heading(type.body, c.textSecondary)),
-          H5Config(style: heading(type.body, c.textSecondary)),
-          H6Config(style: heading(type.body, c.textSecondary)),
-          markdownListConfig(),
-          markdownCheckBoxConfig(),
+          H2ConfigNoRule(style: heading(proseRole, c.textPrimary)),
+          H3ConfigNoRule(style: heading(proseRole, c.textPrimary)),
+          H4Config(style: heading(proseRole, c.textSecondary)),
+          H5Config(style: heading(proseRole, c.textSecondary)),
+          H6Config(style: heading(proseRole, c.textSecondary)),
+          markdownListConfig(prose: body),
+          markdownCheckBoxConfig(prose: body),
           markdownImageConfig(onOpen: open),
         ],
       ),
@@ -114,21 +133,34 @@ class TranscriptMarkdown extends ConsumerWidget {
   }
 }
 
+// The span styles are keyed too, not just the palette: the cached spans carry
+// them, and the transcript sets its fence size and leading over the palette's.
 class _FenceKey {
   final String code;
   final String language;
   final CarbonCodeStyle style;
-  const _FenceKey(this.code, this.language, this.style);
+  final TextStyle baseStyle;
+  final TextStyle plainStyle;
+  const _FenceKey(
+    this.code,
+    this.language,
+    this.style,
+    this.baseStyle,
+    this.plainStyle,
+  );
 
   @override
   bool operator ==(Object other) =>
       other is _FenceKey &&
       other.code == code &&
       other.language == language &&
-      other.style == style;
+      other.style == style &&
+      other.baseStyle == baseStyle &&
+      other.plainStyle == plainStyle;
 
   @override
-  int get hashCode => Object.hash(code, language, style);
+  int get hashCode =>
+      Object.hash(code, language, style, baseStyle, plainStyle);
 }
 
 const int _fenceCacheCap = 64;
@@ -138,11 +170,7 @@ const int _fenceCacheCap = 64;
 // one misses.
 final Map<_FenceKey, List<List<InlineSpan>>> _fenceCache = {};
 
-List<List<InlineSpan>> _highlightedLines(
-  _FenceKey key,
-  TextStyle baseStyle,
-  TextStyle plainStyle,
-) {
+List<List<InlineSpan>> _highlightedLines(_FenceKey key) {
   final cached = _fenceCache.remove(key);
   if (cached != null) {
     _fenceCache[key] = cached;
@@ -159,12 +187,12 @@ List<List<InlineSpan>> _highlightedLines(
             // The package defaults an untagged fence to Dart.
             language: key.language.isEmpty ? 'plaintext' : key.language,
             theme: key.style.highlightTheme,
-            textStyle: baseStyle,
-            styleNotMatched: plainStyle,
+            textStyle: key.baseStyle,
+            styleNotMatched: key.plainStyle,
           );
         } catch (_) {
           // An unregistered language name: show the line unhighlighted.
-          return <InlineSpan>[TextSpan(text: line, style: plainStyle)];
+          return <InlineSpan>[TextSpan(text: line, style: key.plainStyle)];
         }
       }(),
   ];
@@ -175,10 +203,11 @@ List<List<InlineSpan>> _highlightedLines(
   return spans;
 }
 
-/// A code fence with a copy button hung over it. Touch has no hover, so the
-/// button is always shown there; on desktop it follows pointer hover and focus,
-/// and keeps its size and focusability while hidden so keyboard users still
-/// reach it.
+/// A code fence with a copy button. On touch there is no hover and a floating
+/// button would need an end gutter, so Copy sits in a header strip beside the
+/// language and the code runs to the frame's edge. On desktop it floats over the
+/// corner, follows pointer hover and focus, and keeps its size and
+/// focusability while hidden so keyboard users still reach it.
 class _TranscriptFence extends StatefulWidget {
   final String code;
   final String language;
@@ -222,12 +251,84 @@ class _TranscriptFenceState extends State<_TranscriptFence> {
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
+    final c = theme.colors;
     final touch = theme.isTouch;
     final lines = _highlightedLines(
-      _FenceKey(widget.code, widget.language, widget.codeStyle),
-      widget.baseStyle,
-      widget.plainStyle,
+      _FenceKey(
+        widget.code,
+        widget.language,
+        widget.codeStyle,
+        widget.baseStyle,
+        widget.plainStyle,
+      ),
     );
+    final code = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final line in lines)
+          Text.rich(TextSpan(children: line), style: widget.baseStyle),
+      ],
+    );
+    final button = CarbonButton.iconOnly(
+      icon: const CarbonIcon(CarbonIcons.copy),
+      semanticLabel: 'Copy',
+      size: CarbonButtonSize.small,
+      onPressed: () => Clipboard.setData(ClipboardData(text: widget.code)),
+    );
+    final decoration = BoxDecoration(
+      color: c.layer01,
+      border: Border.all(color: c.borderSubtle01),
+    );
+    if (touch) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
+        decoration: decoration,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: c.borderSubtle01)),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(width: CarbonSpacing.spacing04),
+                  Expanded(
+                    // The label is chrome: a selection spanning the fence
+                    // must not copy the language name into the code.
+                    child: SelectionContainer.disabled(
+                      child: Text(
+                        widget.language,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: widget.plainStyle.copyWith(
+                          color: c.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  button,
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: CarbonSpacing.spacing04,
+                top: CarbonSpacing.spacing04,
+                bottom: CarbonSpacing.spacing04,
+              ),
+              // The end air lives inside the scroll, so clipped text runs to
+              // the frame's edge under the fade.
+              child: _FenceScroll(
+                endPadding: CarbonSpacing.spacing04,
+                child: code,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final child = Container(
       width: double.infinity,
       margin: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
@@ -239,26 +340,8 @@ class _TranscriptFenceState extends State<_TranscriptFence> {
         bottom: CarbonSpacing.spacing04,
         end: theme.minTarget + CarbonSpacing.spacing02,
       ),
-      decoration: BoxDecoration(
-        color: theme.colors.layer01,
-        border: Border.all(color: theme.colors.borderSubtle01),
-      ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final line in lines)
-              Text.rich(TextSpan(children: line), style: widget.baseStyle),
-          ],
-        ),
-      ),
-    );
-    final button = CarbonButton.iconOnly(
-      icon: const CarbonIcon(CarbonIcons.copy),
-      semanticLabel: 'Copy',
-      size: CarbonButtonSize.small,
-      onPressed: () => Clipboard.setData(ClipboardData(text: widget.code)),
+      decoration: decoration,
+      child: _FenceScroll(endPadding: 0, child: code),
     );
     return MouseRegion(
       onEnter: (_) => _setHover(true),
@@ -273,19 +356,93 @@ class _TranscriptFenceState extends State<_TranscriptFence> {
               // Inside the frame, past the margin the box is inset by.
               top: CarbonSpacing.spacing03 + CarbonSpacing.spacing02,
               right: CarbonSpacing.spacing02,
-              child: touch
-                  ? button
-                  : Visibility(
-                      visible: _hovered || _focus.hasFocus,
-                      maintainState: true,
-                      maintainAnimation: true,
-                      maintainSize: true,
-                      maintainSemantics: true,
-                      maintainFocusability: true,
-                      child: button,
-                    ),
+              child: Visibility(
+                visible: _hovered || _focus.hasFocus,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
+                maintainSemantics: true,
+                maintainFocusability: true,
+                child: button,
+              ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A fence's sideways scroll, fading its end edge while more code lies beyond
+/// it: a hard cut reads as the end of the line, and the fade is the only sign
+/// there is more to the side.
+class _FenceScroll extends StatefulWidget {
+  const _FenceScroll({required this.child, required this.endPadding});
+
+  final Widget child;
+  final double endPadding;
+
+  @override
+  State<_FenceScroll> createState() => _FenceScrollState();
+}
+
+class _FenceScrollState extends State<_FenceScroll> {
+  final ScrollController _controller = ScrollController();
+  bool _clipped = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  bool _update(ScrollMetrics metrics) {
+    final clipped = metrics.extentAfter > 0;
+    if (clipped != _clipped && mounted) setState(() => _clipped = clipped);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fill = CarbonTheme.of(context).colors.layer01;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) => _update(n.metrics),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (n) => _update(n.metrics),
+        // Full width regardless of the code's: a horizontal viewport shrinks
+        // to its content under loose constraints, which would park the fade
+        // mid-frame on a short fence.
+        child: SizedBox(
+          width: double.infinity,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              SingleChildScrollView(
+                controller: _controller,
+                scrollDirection: Axis.horizontal,
+                padding: EdgeInsetsDirectional.only(end: widget.endPadding),
+                child: widget.child,
+              ),
+              if (_clipped)
+                PositionedDirectional(
+                  top: 0,
+                  bottom: 0,
+                  end: 0,
+                  width: CarbonSpacing.spacing07,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: AlignmentDirectional.centerStart,
+                          end: AlignmentDirectional.centerEnd,
+                          colors: [fill.withValues(alpha: 0), fill],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

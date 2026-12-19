@@ -189,7 +189,7 @@ void main() {
     test('a route naming nothing is unroutable', () {
       expect(
         resolveNotificationRoute(
-          const NotificationRoute(sourceMessageId: 'm1', kind: 'handler'),
+          const NotificationRoute(sourceMessageId: 'm1', kind: 'agent'),
           known: _known(),
           localDeviceUuid: _localUuid,
         ),
@@ -197,16 +197,30 @@ void main() {
       );
     });
 
-    test('kind handler asks for the handler tab, agent asks for none', () {
+    test('no kind asks for a view', () {
       WorkspaceView? viewFor(String? kind) => resolveNotificationRoute(
         NotificationRoute(registrationId: 'projLocal', kind: kind),
         known: _known(),
         localDeviceUuid: _localUuid,
       )!.view;
-      expect(viewFor('handler'), WorkspaceView.handler);
       expect(viewFor('agent'), isNull);
       expect(viewFor(null), isNull);
       expect(viewFor('something-new'), isNull);
+    });
+
+    test('a handler-kind route opens the session with no view', () {
+      final loc = resolveNotificationRoute(
+        const NotificationRoute(
+          registrationId: 'projLocal',
+          terminalId: 'sess-1',
+          kind: 'handler',
+        ),
+        known: _known(),
+        localDeviceUuid: _localUuid,
+      );
+      expect(loc, isNotNull);
+      expect(loc!.sessionId, 'sess-1');
+      expect(loc.view, isNull);
     });
 
     test('a blank id names nothing rather than a blank project', () {
@@ -221,6 +235,22 @@ void main() {
     });
   });
 
+  test('an orchestrator route opens the session it names with no view', () {
+    final loc = resolveNotificationRoute(
+      const NotificationRoute(
+        registrationId: 'projLocal',
+        terminalId: 'lead-1',
+        kind: 'lead',
+        taskId: 'task-3',
+      ),
+      known: _known(),
+      localDeviceUuid: 'local',
+    );
+    expect(loc, isNotNull);
+    expect(loc!.sessionId, 'lead-1');
+    expect(loc.view, isNull);
+  });
+
   group('encode/decode', () {
     const full = NotificationRoute(
       registrationId: 'uuidA.projRemote',
@@ -228,11 +258,28 @@ void main() {
       projectId: 'projRemote',
       terminalId: 'sess-remote',
       sourceMessageId: 'msg-1',
-      kind: 'handler',
+      kind: 'agent',
     );
 
     test('round-trips every field', () {
       expect(decodeNotificationRoute(encodeNotificationRoute(full)), full);
+    });
+
+    test('taskId survives encode and decode', () {
+      const lead = NotificationRoute(
+        machineUuid: 'uuidA',
+        projectId: 'projRemote',
+        terminalId: 'lead-1',
+        kind: 'lead',
+        taskId: 'task-3',
+      );
+      expect(decodeNotificationRoute(encodeNotificationRoute(lead)), lead);
+      expect(
+        decodeNotificationRoute(
+          jsonEncode({'terminalId': 'lead-1', 'taskId': ''}),
+        )!.taskId,
+        isNull,
+      );
     });
 
     test('a null field is omitted, never encoded as an empty string', () {

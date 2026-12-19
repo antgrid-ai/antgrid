@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 
 /** Why the bridge spawned a model. Not derivable inside the spawn itself — the
  *  function that runs it is handed an argv and knows nothing about the caller. */
-export type ModelCallPurpose = "title" | "decision" | "extraction";
+export type ModelCallPurpose = "title";
 
 /**
  * Which record this is:
@@ -28,7 +28,7 @@ export interface ModelCallPrompt {
   /** Prompt text we wrote ourselves, so it is safe verbatim and is also the
    *  part worth reading: a shape rejection is usually the scaffold's fault. */
   scaffold?: string;
-  /** User-authored and short — a handler goal is a sentence, not a document. */
+  /** User-authored and short — a goal is a sentence, not a document. */
   goal?: string;
   /** Count only. The backlog is the user's own words to their agent. */
   backlogChars?: number;
@@ -356,8 +356,8 @@ export function capturePrompt(parts: {
     // These two helpers are the only recorder calls a tap makes OUTSIDE its own
     // guard: they run while the caller is still building runHeadless's argument,
     // so they sit outside both `noteCall` and runHeadless's try. A throw here
-    // would reject the caller's promise, and HandlerEngine reads that as the
-    // provider being down — parking a session over a judge that would have
+    // would reject the caller's promise, and a caller reads that as the
+    // provider being down — abandoning a call that would have
     // answered. Losing the capture is the right side of that trade.
     return undefined;
   }

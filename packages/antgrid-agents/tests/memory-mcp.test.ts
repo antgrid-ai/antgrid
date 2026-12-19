@@ -46,7 +46,7 @@ test("Codex forwards live identity independently to both servers", () => {
   const launch = codex(context());
   expect(launch.args).toContain('mcp_servers.antgrid.args=["mcp"]');
   expect(launch.args).toContain('mcp_servers.antgrid-memory.args=["memory-mcp"]');
-  expect(launch.args).toContain('mcp_servers.antgrid-memory.env_vars=["ANTGRID_API_PORT","ANTGRID_TERMINAL_ID","ANTGRID_RUN_ID"]');
+  expect(launch.args).toContain('mcp_servers.antgrid-memory.env_vars=["ANTGRID_API_PORT","ANTGRID_TERMINAL_ID","ANTGRID_RUN_ID","ANTGRID_MCP_PROFILE"]');
   expect(launch.args).toContain('mcp_servers.antgrid-memory.command="C:/Program Files/Antgrid/bridge.exe"');
 });
 

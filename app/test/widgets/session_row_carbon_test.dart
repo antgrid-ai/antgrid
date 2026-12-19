@@ -2,14 +2,12 @@
 // pin: no Ab widgets in its tree, touch sizing, focus landing back on the row
 // after the inline editor, and a spoken name that carries every badge.
 import 'package:antgrid/design/ab_carbon.dart';
-import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/project/project_session.dart';
 import 'package:antgrid/project/project_session_registry.dart';
 import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/memory.dart';
 import 'package:antgrid/providers/open_checkout.dart';
-import 'package:antgrid/providers/providers.dart';
 import 'package:antgrid/storage/cached_sessions_store.dart';
 import 'package:antgrid/widgets/carbon_session_badges.dart';
 import 'package:antgrid/widgets/drawer/drawer_metrics.dart';
@@ -183,7 +181,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
 
-  testWidgets('the spoken name carries the Handler count and missing Memory', (
+  testWidgets('the spoken name carries missing Memory', (
     tester,
   ) async {
     final handle = tester.ensureSemantics();
@@ -191,33 +189,12 @@ void main() {
       tester,
       session: _session(lacksMemory: true),
       overrides: [
-        handlerStateProvider.overrideWith(
-          (ref) => Stream.value(
-            HandlerState.initial().copyWith(
-              sessions: {
-                'sess-1': HandlerSessionState(
-                  terminalId: 'sess-1',
-                  runState: HandlerRunState.needsYou,
-                  pendingEscalations: 2,
-                  armedAt: 1,
-                  goal: 'ship it',
-                  backlog: const [],
-                  escalations: const [],
-                ),
-              },
-            ),
-          ),
-        ),
         entryIsLocalCheckoutProvider.overrideWith((ref, id) async => true),
         memoryDrawerEnabledProvider.overrideWith((ref) async => true),
       ],
     );
     await tester.pumpAndSettle();
 
-    expect(
-      find.bySemanticsLabel(RegExp('Handler waiting on 2')),
-      findsOneWidget,
-    );
     expect(
       find.bySemanticsLabel(RegExp('started without Memory')),
       findsOneWidget,

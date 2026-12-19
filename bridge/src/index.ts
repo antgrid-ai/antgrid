@@ -116,6 +116,16 @@ program
     await runMemoryMcpCli();
   });
 
+program
+  .command("lead", { hidden: true })
+  .description("Orchestrator diagnostics")
+  .command("dump <projectId>")
+  .description("Print the orchestrator store's shape with every text field reduced to its length")
+  .action(async (projectId: string) => {
+    const { runLeadDumpCli } = await import("./cli/lead-dump");
+    await runLeadDumpCli(projectId);
+  });
+
 // Single default action — reads bootstrap payload from stdin, branches on mode.
 program
   .option("--verbose", "Alias for --log-level debug")
@@ -356,9 +366,9 @@ program
   });
 
 // antgrid calls subcommand — the headless model calls this machine spawns on the
-// user's own provider accounts: session titles, and the handler's decisions and
-// extractions. Same attachment as `watch` (host.json's port and bearer, an
-// already-running host, a ring that was recording before anyone attached), and
+// user's own provider accounts: session titles. Same attachment as `watch`
+// (host.json's port and bearer, an already-running host, a ring that was
+// recording before anyone attached), and
 // the same loopback-only reach: everything it asks for is a ControlRequest verb
 // answered in this process, so no prompt it can arm ever leaves the machine.
 program

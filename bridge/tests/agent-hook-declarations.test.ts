@@ -3,7 +3,7 @@
 // Pinned per agent because the whole point of pushing them into the profiles is
 // that a per-agent change cannot silently move a cross-agent verdict.
 import { describe, expect, test } from "bun:test";
-import { AGENTS, handlerObservable, needsKeystrokeTurnStart, transcriptInterruptFor } from "../../packages/antgrid-agents/src/agents/registry";
+import { AGENTS, needsKeystrokeTurnStart, transcriptInterruptFor } from "../../packages/antgrid-agents/src/agents/registry";
 import { injectsHookAliveProbe } from "../src/agent-runtime";
 import type { AgentKey } from "../../packages/antgrid-agents/src/agents/types";
 
@@ -84,45 +84,6 @@ describe("injectsHookAliveProbe", () => {
   test("codex alone probes the hook channel at session start", () => {
     for (const key of AGENT_KEYS) expect(injectsHookAliveProbe(key)).toBe(key === "codex");
     expect(injectsHookAliveProbe("some-shell")).toBe(false);
-  });
-});
-
-describe("handlerObservable", () => {
-  test("terminal mode needs an integration that posts /handler-event", () => {
-    const expected: PerAgent<boolean> = {
-      "claude-code": true,
-      codex: true,
-      opencode: true,
-      "cursor-agent": false,
-      "github-copilot": false,
-      antigravity: false,
-      kilo: false,
-      kimi: false,
-      "mistral-vibe": false,
-    };
-    for (const key of AGENT_KEYS) expect(handlerObservable(key, "terminal")).toBe(expected[key]);
-  });
-
-  test("chat mode needs only a driver — the engine taps its frames in-process", () => {
-    const expected: PerAgent<boolean> = {
-      "claude-code": true,
-      codex: true,
-      opencode: true,
-      "cursor-agent": false,
-      "github-copilot": false,
-      antigravity: false,
-      kilo: false,
-      kimi: false,
-      "mistral-vibe": false,
-    };
-    for (const key of AGENT_KEYS) expect(handlerObservable(key, "chat")).toBe(expected[key]);
-  });
-
-  test("an unknown tool and an unnamed one are unobservable in both modes", () => {
-    for (const mode of ["terminal", "chat"] as const) {
-      expect(handlerObservable("some-shell", mode)).toBe(false);
-      expect(handlerObservable(undefined, mode)).toBe(false);
-    }
   });
 });
 

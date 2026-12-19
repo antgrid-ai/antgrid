@@ -2,7 +2,10 @@ import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../lead/lead_strings.dart';
+import '../../lead/open_lead.dart';
 import '../../models/agent_work_status.dart';
+import '../../providers/lead_sidebar.dart';
 import '../../providers/project_index.dart';
 import '../../providers/project_work_status.dart' show recentStatusKey;
 import '../../providers/recent_sessions.dart' show openRecentSession;
@@ -23,14 +26,15 @@ class SidebarNeedsYou extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final items = ref.watch(needsYouProvider);
-    if (items.isEmpty) return const SizedBox.shrink();
+    final leadItems = ref.watch(leadNeedsYouProvider);
+    if (items.isEmpty && leadItems.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         SidebarSectionHeader(
           label: 'Needs you',
-          count: items.length,
+          count: items.length + leadItems.length,
           tone: SidebarSectionTone.warning,
         ),
         for (final item in items)
@@ -40,6 +44,13 @@ class SidebarNeedsYou extends ConsumerWidget {
                 item.row.origin.registrationId,
                 item.row.session.id,
               ),
+            ),
+            item: item,
+          ),
+        for (final item in leadItems)
+          _LeadNeedsYouRow(
+            key: ValueKey(
+              'lead:${item.entryId}:${item.taskId ?? ''}:${item.since}',
             ),
             item: item,
           ),
@@ -94,6 +105,57 @@ class _NeedsYouRow extends ConsumerWidget {
           'SidebarNeedsYou',
           'open session failed',
           () => openRecentSession(context, container, item.row),
+        );
+      },
+    );
+  }
+}
+
+/// A question a project's Lead or one of its tasks is waiting on.
+class _LeadNeedsYouRow extends ConsumerWidget {
+  const _LeadNeedsYouRow({super.key, required this.item});
+
+  final LeadNeedsYouRow item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = CarbonTheme.of(context);
+    final text = item.taskId == null
+        ? leadNeedsYouLeadRow(item.projectName, item.question)
+        : leadNeedsYouTaskRow(item.title, item.question);
+    return CarbonSideNavLink(
+      label: 'Needs you: $text, ${item.projectName}',
+      leading: CarbonWorkStatusDot(
+        status: AgentWorkStatus.attention,
+        pulse: true,
+        size: t.isTouch ? _touchDotSize : null,
+        hollowFill: t.colors.background.withValues(alpha: 0),
+      ),
+      content: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: [
+        ExcludeSemantics(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: kDrawerPanelWidth / 3),
+            child: Text(
+              item.projectName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.helper.copyWith(color: t.colors.textSecondary),
+            ),
+          ),
+        ),
+      ],
+      onPressed: () {
+        final container = ref.container;
+        detached(
+          'SidebarNeedsYou',
+          'open lead failed',
+          () => openLeadChat(
+            context,
+            container,
+            entryId: item.entryId,
+            taskId: item.taskId,
+          ),
         );
       },
     );

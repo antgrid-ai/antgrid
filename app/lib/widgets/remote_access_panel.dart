@@ -375,7 +375,7 @@ class _BusGrantsSection extends ConsumerWidget {
         children: [
           _GrantRow(
             switchKey: const Key('orchestrator-switch'),
-            label: 'Orchestrator: may drive other machines',
+            label: 'Agents may drive other machines',
             copy:
                 'Agents here can start and drive sessions on your other '
                 'machines that are reachable by agents.',
@@ -446,7 +446,8 @@ String _reachCopy(AgentReachPolicy? policy, bool? remoteAccessOn) {
   // outbound still works is exactly what invites those replies.
   final effect = policy.enabled
       ? 'Agents on your other machines can see the sessions running here, '
-            'post into them and, from an orchestrator, start and drive them.'
+            'post into them and, where they may drive other machines, start '
+            'and drive them.'
       : 'Agents on your other machines can neither see what runs here nor '
             'start anything in it. Your own agents can still reach out, and '
             'the answers they get still land.';

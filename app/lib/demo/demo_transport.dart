@@ -595,6 +595,21 @@ class DemoTransport extends BufferedAgentTransport {
           },
         ];
 
+      case 'lead:request':
+        // The sample machine has no Lead; answer rather than leave the timeout to say so.
+        return <Map<String, Object?>>[
+          <String, Object?>{
+            'type': 'lead:result',
+            'projectId': kDemoProjectId,
+            'requestId': message['requestId'],
+            'ok': false,
+            'error': <String, Object?>{
+              'code': kDemoRefusalCode,
+              'message': kDemoRefusalText,
+            },
+          },
+        ];
+
       default:
         // Fire-and-forget verbs a bridge answers with nothing: focus
         // declarations, resize, stop, cancel-adjacent chatter.

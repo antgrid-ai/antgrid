@@ -5,7 +5,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test:mechanics": "bun test tests/",
-    "test:evals": "bun test --max-concurrency=1 --path-ignore-patterns=tests/gate-iroh-relay-authorization.test.ts --path-ignore-patterns=tests/gate-peer-resume.test.ts --path-ignore-patterns=\"scenarios/dart-client-e2e/**\" scenarios/ tests/",
+    "test:evals": "bun test --max-concurrency=1 --path-ignore-patterns=tests/lead-live.test.ts --path-ignore-patterns=tests/gate-iroh-relay-authorization.test.ts --path-ignore-patterns=tests/gate-peer-resume.test.ts --path-ignore-patterns=\"scenarios/dart-client-e2e/**\" scenarios/ tests/",
     "test:evals:native-soak": "bun test soak/native-fault-soak.test.ts",
     "test:evals:claude": "bun test tests/chat-session-claude.test.ts",
     "test:evals:codex": "bun test tests/chat-session.test.ts tests/chat-session-codex.test.ts",
@@ -19,6 +19,8 @@
     "test:evals:terminal": "bun test scenarios/terminal/",
     "test:evals:session-bus": "bun test tests/gate-session-bus.test.ts",
     "test:evals:memory": "bun test tests/gate-memory.test.ts",
+    "test:evals:lead": "bun test tests/gate-lead.test.ts tests/gate-lead-push.test.ts tests/gate-lead-step-in.test.ts tests/gate-lead-state.test.ts tests/gate-lead-decisions.test.ts tests/gate-lead-triage.test.ts tests/gate-lead-todos.test.ts tests/gate-lead-land.test.ts tests/gate-lead-history.test.ts tests/gate-lead-folder.test.ts tests/gate-lead-evidence.test.ts tests/gate-lead-tracker.test.ts tests/gate-lead-held.test.ts tests/gate-lead-quiet-push.test.ts tests/gate-lead-guards.test.ts",
+    "test:evals:lead-live": "bun test tests/lead-live.test.ts",
     "test:evals:session-bus-relay": "bun test tests/gate-session-bus-relay.test.ts",
     "test:evals:terminal-frames": "bun test tests/gate-terminal-frames.test.ts",
     "test:evals:terminal-clipboard": "bun test tests/gate-terminal-clipboard.test.ts",

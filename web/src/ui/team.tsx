@@ -255,8 +255,9 @@ function OwnerView({ view }: { view: Extract<TeamView, { kind: "owner" }> }) {
         <div class="card-body">
           <h2 class="card-title">Seats</h2>
           <p class="text-sm text-muted">
-            A seat is a person on this account's bill. Removing someone frees
-            their seat; it never lowers the invoice.
+            {pricingHidden()
+              ? "A seat is a person on this account. Removing someone frees their seat."
+              : "A seat is a person on this account's bill. Removing someone frees their seat; it never lowers the invoice."}
           </p>
           <div class="mt-5 grid grid-cols-2 gap-x-8 gap-y-6 rounded-box border border-edge bg-page/40 p-5">
             {/* No contract, no seat count to meter — the invite form below says
@@ -468,9 +469,10 @@ function MemberView({ view }: { view: Extract<TeamView, { kind: "member" }> }) {
     <>
       <div class="card bg-panel border border-edge">
         <div class="card-body">
-          <h2 class="card-title">Your billing</h2>
+          <h2 class="card-title">{pricingHidden() ? "Your plan" : "Your billing"}</h2>
           <p class="text-sm text-muted">
-            Your plan, limits and invoice come from the account owned by{" "}
+            {pricingHidden() ? "Your plan and limits" : "Your plan, limits and invoice"} come
+            from the account owned by{" "}
             <span class="font-mono">{view.ownerEmail ?? "the account owner"}</span>
             . Your own subscription was cancelled when you joined, and leaving
             does not bring it back.

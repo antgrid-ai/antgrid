@@ -2,9 +2,12 @@ import 'package:antgrid/models/project_catalog.dart';
 import 'package:antgrid/models/recent_session_row.dart';
 import 'package:antgrid/models/session_entry.dart';
 import 'package:antgrid/providers/demo_mode.dart';
+import 'package:antgrid/providers/lead.dart';
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/session_timeline.dart';
+import 'package:antgrid/services/app_settings_service.dart'
+    show showLeadSessionsProvider;
 import 'package:antgrid/providers/value_controller.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +18,7 @@ RecentSessionRow rowAt(
   DateTime when, {
   String? machineUuid,
   int? lastUsedAt,
+  String? role,
 }) => RecentSessionRow(
   session: SessionEntry(
     id: id,
@@ -24,6 +28,7 @@ RecentSessionRow rowAt(
     lastUserAt: when.millisecondsSinceEpoch,
     archived: false,
     running: false,
+    role: role,
   ),
   origin: RecentOrigin(
     isLocal: machineUuid == null,
@@ -216,6 +221,32 @@ void main() {
       wall = DateTime(2026, 12, 10, 7);
       container.read(sessionDayProvider.notifier).refresh();
       expect(container.read(sessionDayProvider), wall);
+    });
+  });
+
+  group('hidden orchestrator sessions', () {
+    test('date buckets exclude hidden orchestrator sessions', () {
+      final container = ProviderContainer(
+        overrides: [
+          recentSessionsProvider.overrideWith(
+            (_) => [
+              rowAt('plain', DateTime(2026, 12, 9, 9)),
+              rowAt('lead', DateTime(2026, 12, 9, 10), role: 'lead'),
+            ],
+          ),
+          scopedMachineIdsProvider.overrideWith((_) => {kLocalMachineKey}),
+          machineLeadSupportProvider.overrideWithValue(
+            const {kLocalMachineKey: true},
+          ),
+          showLeadSessionsProvider.overrideWithValue(false),
+          leadStateProvider('lead').overrideWith((_) => Stream.value(null)),
+        ],
+      );
+      addTearDown(container.dispose);
+      expect(
+        container.read(scopedRecentSessionsProvider).map((r) => r.session.id),
+        ['plain'],
+      );
     });
   });
 }
