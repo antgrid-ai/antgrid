@@ -15,8 +15,10 @@ import { join } from "node:path";
 //     (mirrors cursor's post-notify.js).
 // The title is deliberately resolved bridge-side, not here: this hook runs under
 // bare `node`, which has no reliable sqlite reader for agy's global
-// conversation_summaries.db — and nothing reads that DB in any case, since
-// agy's own generated name is not a name we apply (see ResolvedTitle).
+// conversation_summaries.db — and that DB is no source for the opening prompt
+// in any case: current builds put agy's own generated name (not a name we apply,
+// see ResolvedTitle) in both `title` and `preview`, and an F2 rename from the
+// `/resume` picker in `title`, which the bridge's title watcher reads.
 // transcriptPath is the source, see resolveAntigravityTranscriptTitle in
 // agents/antigravity/title.ts.
 //
@@ -115,8 +117,8 @@ function conversationIdOf(payload) {
 // ~/.gemini/antigravity-cli/brain/<conversationId>/.system_generated/logs/,
 // written the instant the user's first message lands. Forwarded so the bridge
 // can derive a title immediately (see resolveAntigravityTranscriptTitle)
-// instead of waiting on conversation_summaries.db, which agy's CLI does not
-// populate during a live session.
+// instead of waiting on conversation_summaries.db, which agy fills in only
+// once it has named the conversation itself.
 function transcriptPathOf(payload) {
   const p = payload.transcriptPath ?? payload.transcript_path;
   return typeof p === "string" && p.trim() ? p.trim() : null;

@@ -931,6 +931,7 @@ describe("session capture hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43124, path: "/handler-event", body: { terminalId: "term-1", agent: "github-copilot", event: "turn_end" } },
       {
         port: 43124,
         path: "/session-title",
