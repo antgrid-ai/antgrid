@@ -313,3 +313,40 @@ test("an oversized typed prompt is still read", async () => {
   ]);
   expect(await readLastClaudeMessages(path, 20)).toEqual(["before", big, "after"]);
 });
+
+// Field order as Claude Code writes it: the record's own type and the prompt's
+// origin trail the prompt, so neither is in an oversized line's head.
+function queued(prompt: string, origin: object, commandMode = "prompt"): string {
+  return JSON.stringify({
+    parentUuid: "c16a3437-680a-477f-b431-ad3834e82178",
+    isSidechain: false,
+    attachment: { type: "queued_command", prompt, commandMode, origin },
+    type: "attachment",
+  });
+}
+
+// A prompt typed while a terminal turn runs is written only as an attachment;
+// without it the judge never sees the user's mid-turn steering.
+test("a prompt typed mid-turn is a message; a queued task notification or peer hand-back is not", async () => {
+  const path = fixture([
+    JSON.stringify({ type: "user", message: { role: "user", content: "fix the parser" } }),
+    assistant("running the tests"),
+    queued("also cover the empty file", { kind: "human" }),
+    queued("<task-notification>done</task-notification>", { kind: "task-notification", producer: "session-task" }, "task-notification"),
+    queued("[Subagent hand-back] report", { kind: "peer", from: "a3a0", senderTaskId: "a3a0" }),
+    assistant("covered"),
+  ]);
+  expect(await readLastClaudeMessages(path, 20))
+    .toEqual(["fix the parser", "running the tests", "also cover the empty file", "covered"]);
+});
+
+test("an oversized prompt typed mid-turn is still read", async () => {
+  const big = "q".repeat(OVERSIZED_LINE_BYTES + 100_000);
+  const path = fixture([
+    assistant("before"),
+    queued(big, { kind: "human" }),
+    queued(`<task-notification>${big}</task-notification>`, { kind: "task-notification" }, "task-notification"),
+    assistant("after"),
+  ]);
+  expect(await readLastClaudeMessages(path, 20)).toEqual(["before", big, "after"]);
+});
