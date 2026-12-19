@@ -373,7 +373,7 @@ class _CommandOutputOverlayState extends ConsumerState<CommandOutputOverlay> {
               labelled,
               'Send to agent',
               CarbonIcons.send,
-              CarbonButtonKind.ghost,
+              CarbonButtonKind.primary,
               _sendFullOutputToAgent,
               const ValueKey<String>('command-output-send'),
             ),

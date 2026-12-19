@@ -680,7 +680,8 @@ class _ImageMarkupEditorState extends State<_ImageMarkupEditor> {
                 width: double.infinity,
                 child: CarbonNotification(
                   kind: CarbonNotificationKind.error,
-                  subtitle: 'Could not save the edited image',
+                  title: 'Couldn\'t save the edited image',
+                  subtitle: 'You can send the original instead.',
                   announce: false,
                   action: CarbonNotificationAction(
                     label: 'Use original',
