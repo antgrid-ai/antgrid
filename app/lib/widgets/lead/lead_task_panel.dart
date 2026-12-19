@@ -375,7 +375,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 ] else
                   CarbonLink(
                     label: kLeadStepInArrow,
-                    icon: const CarbonIcon(CarbonIcons.chevronRight),
+                    icon: const CarbonIcon(CarbonIcons.arrowRight),
                     size: CarbonLinkSize.small,
                     onPressed: () => onStepIn(worker!.sessionId),
                   ),
@@ -636,14 +636,14 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 if (phone && doneGoals.isNotEmpty)
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: CarbonLink(
+                    child: CarbonButton(
                       label: leadDoneToggle(doneGoals.length),
+                      kind: CarbonButtonKind.ghost,
+                      neutral: true,
+                      flushStart: true,
                       icon: CarbonIcon(
-                        _doneOpen
-                            ? CarbonIcons.chevronDown
-                            : CarbonIcons.chevronRight,
+                        _doneOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
                       ),
-                      button: true,
                       expanded: _doneOpen,
                       onPressed: () => setState(() => _doneOpen = !_doneOpen),
                     ),
@@ -665,18 +665,20 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 children: [
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: CarbonLink(
+                    child: CarbonButton(
                       label: leadDecisionsLink(
                         here: decisionsLive.length,
                         project: projectLive.length,
                       ),
+                      kind: CarbonButtonKind.ghost,
+                      neutral: true,
+                      flushStart: true,
                       icon: CarbonIcon(
                         _decisionsOpen
-                            ? CarbonIcons.chevronDown
-                            : CarbonIcons.chevronRight,
+                            ? CarbonIcons.chevronUp
+                            : CarbonIcons.chevronDown,
                       ),
-                      size: CarbonLinkSize.small,
-                      button: true,
+                      size: CarbonButtonSize.small,
                       expanded: _decisionsOpen,
                       onPressed: () =>
                           setState(() => _decisionsOpen = !_decisionsOpen),

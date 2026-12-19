@@ -296,6 +296,8 @@ void main() {
   testWidgets('Step in shows with a handler on desktop', (tester) async {
     String? got;
     await _pump(tester, onStepIn: (s) => got = s);
+    final stepIn = tester.widget<CarbonLink>(find.widgetWithText(CarbonLink, 'Step in'));
+    expect((stepIn.icon! as CarbonIcon).icon, CarbonIcons.arrowRight);
     await tester.tap(find.text('Step in'));
     expect(got, 'w1');
   });
@@ -335,6 +337,9 @@ void main() {
         w.properties.label == 'Decisions for this task' &&
         w.container,
   );
+
+  Finder button(String label) =>
+      find.byWidgetPredicate((w) => w is CarbonButton && w.label == label);
 
   Finder link(String label) =>
       find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
@@ -449,24 +454,24 @@ void main() {
       ],
     );
     const closed = 'Decisions \u00b7 2 here';
-    expect(link(closed), findsOneWidget);
+    expect(button(closed), findsOneWidget);
     expect(
-      (tester.widget<CarbonLink>(link(closed)).icon as CarbonIcon?)?.icon,
-      CarbonIcons.chevronRight,
+      (tester.widget<CarbonButton>(button(closed)).icon as CarbonIcon?)?.icon,
+      CarbonIcons.chevronDown,
     );
     expect(decisionsSection(), findsOneWidget);
     double y(Finder f) => tester.getTopLeft(f.first).dy;
     expect(
       y(find.text('Update the relay README')),
-      lessThan(y(link(closed))),
+      lessThan(y(button(closed))),
     );
-    expect(y(link(closed)), lessThan(y(find.text('Add to this task\u2026'))));
+    expect(y(button(closed)), lessThan(y(find.text('Add to this task\u2026'))));
     expect(find.text('Use the existing token set'), findsNothing);
-    await tester.tap(link(closed));
+    await tester.tap(button(closed));
     await tester.pump();
     expect(
-      (tester.widget<CarbonLink>(link(closed)).icon as CarbonIcon?)?.icon,
-      CarbonIcons.chevronDown,
+      (tester.widget<CarbonButton>(button(closed)).icon as CarbonIcon?)?.icon,
+      CarbonIcons.chevronUp,
     );
     expect(find.text('Use the existing token set'), findsOneWidget);
     expect(find.text('No new packages'), findsOneWidget);
@@ -494,10 +499,10 @@ void main() {
         leadDecisionJson('d2', taskId: 't1', text: 'Use tabs', state: 'undone'),
       ],
     );
-    await tester.tap(link('Decisions \u00b7 1 here'));
+    await tester.tap(button('Decisions \u00b7 1 here'));
     await tester.pump();
     expect(find.text('Use tabs'), findsNothing);
-    expect(link('Earlier \u00b7 1'), findsOneWidget);
+    expect(button('Earlier \u00b7 1'), findsOneWidget);
   });
 
   testWidgets('project decisions add a link that opens the to-do list', (
@@ -525,7 +530,7 @@ void main() {
       ],
     );
     await tester.tap(
-      link('Decisions \u00b7 1 here, 2 from the project'),
+      button('Decisions \u00b7 1 here, 2 from the project'),
     );
     await tester.pump();
     expect(link('From the project \u00b7 2'), findsOneWidget);
@@ -543,7 +548,7 @@ void main() {
       decisions: [leadDecisionJson('p1', scope: 'project', taskId: null)],
     );
     expect(find.byType(LeadDecisionList), findsNothing);
-    await tester.tap(link('Decisions \u00b7 1 from the project'));
+    await tester.tap(button('Decisions \u00b7 1 from the project'));
     await tester.pump();
     expect(find.byType(LeadDecisionList), findsNothing);
     expect(link('From the project \u00b7 1'), findsOneWidget);

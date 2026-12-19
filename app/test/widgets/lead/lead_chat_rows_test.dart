@@ -482,7 +482,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(CarbonButton), findsNothing);
+      expect(find.byType(CarbonLink), findsNothing);
     });
 
     testWidgets('See question expands the question and the reason', (
@@ -490,8 +490,18 @@ void main() {
     ) async {
       await _mount(tester, line(answered()));
       expect(find.text('Which endpoint?'), findsNothing);
+      CarbonIcons? chevron(String label) => (tester
+          .widget<CarbonButton>(
+            find.byWidgetPredicate(
+              (w) => w is CarbonButton && w.label == label,
+            ),
+          )
+          .icon as CarbonIcon?)
+          ?.icon;
+      expect(chevron(kLeadSeeQuestion), CarbonIcons.chevronDown);
       await tester.tap(find.text(kLeadSeeQuestion));
       await tester.pump();
+      expect(chevron(kLeadHideAgentsQuestion), CarbonIcons.chevronUp);
       expect(find.text('Which endpoint?'), findsOneWidget);
       expect(find.text('You said so'), findsOneWidget);
     });

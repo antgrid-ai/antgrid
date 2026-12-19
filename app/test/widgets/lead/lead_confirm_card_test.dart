@@ -84,7 +84,7 @@ Finder _link(String label) =>
     find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
 
 CarbonIcons? _chevron(WidgetTester tester, String label) =>
-    (tester.widget<CarbonLink>(_link(label)).icon as CarbonIcon?)?.icon;
+    (tester.widget<CarbonButton>(_button(label)).icon as CarbonIcon?)?.icon;
 
 const _leadWithMode = {
   'sessionId': 's-lead',
@@ -235,10 +235,25 @@ void main() {
     await _pump(tester, full: false);
     expect(find.text('2 goals · Add the toggle'), findsOneWidget);
     expect(find.text('Goals'), findsNothing);
-    await tester.tap(_link('Details'));
+    await tester.tap(_button('Details'));
     await tester.pump();
     expect(find.text('Goals'), findsOneWidget);
     expect(find.text('2 goals · Add the toggle'), findsNothing);
+  });
+
+  testWidgets('Details is a ghost button whose label lines up with the text', (
+    tester,
+  ) async {
+    await _pump(tester, full: false);
+    final button = tester.widget<CarbonButton>(_button('Details'));
+    expect(button.kind, CarbonButtonKind.ghost);
+    expect(button.neutral, isTrue);
+    expect(button.expanded, isFalse);
+    expect(_chevron(tester, 'Details'), CarbonIcons.chevronDown);
+    expect(
+      tester.getTopLeft(find.text('Details')).dx,
+      tester.getTopLeft(find.text('2 goals · Add the toggle')).dx,
+    );
   });
 
   testWidgets('busy start keeps the card and toasts', (tester) async {
@@ -552,10 +567,10 @@ void main() {
       ],
     );
     expect(find.text('Use the existing token set'), findsNothing);
-    expect(_chevron(tester, '2 decisions'), CarbonIcons.chevronRight);
-    await tester.tap(_link('2 decisions'));
-    await tester.pump();
     expect(_chevron(tester, '2 decisions'), CarbonIcons.chevronDown);
+    await tester.tap(_button('2 decisions'));
+    await tester.pump();
+    expect(_chevron(tester, '2 decisions'), CarbonIcons.chevronUp);
     expect(find.text('Use the existing token set'), findsOneWidget);
     expect(find.text('No new packages'), findsOneWidget);
     expect(find.text('Other task'), findsNothing);

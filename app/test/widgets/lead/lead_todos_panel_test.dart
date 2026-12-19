@@ -160,6 +160,19 @@ void main() {
     expect(find.text('You · TODO.md'), findsNothing);
     expect(find.text('Agent found'), findsNothing, reason: 'needs OK wins');
     expect(find.text('Needs your OK'), findsOneWidget);
+    expect(
+      find.widgetWithText(Row, 'Needs your OK').evaluate().isNotEmpty,
+      isTrue,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CarbonStatusIcon && w.kind == CarbonStatusKind.warning,
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(CarbonTag).evaluate().where((e) =>
+        (e.widget as CarbonTag).label == 'Needs your OK'), isEmpty);
     expect(find.text('adds a command'), findsOneWidget);
     expect(find.text('Orchestrator suggests · 1'), findsOneWidget);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
@@ -196,12 +209,12 @@ void main() {
     expect(find.textContaining('dropped by you'), findsNothing);
     expect(
       chevronBeside(tester, find.text('Dropped · 2')),
-      CarbonIcons.chevronRight,
+      CarbonIcons.chevronDown,
     );
     await _tap(tester, find.text('Dropped · 2'));
     expect(
       chevronBeside(tester, find.text('Dropped · 2')),
-      CarbonIcons.chevronDown,
+      CarbonIcons.chevronUp,
     );
     expect(
       find.text('Old sidebar tweaks · dropped by you, 10:07'),
@@ -493,11 +506,11 @@ void main() {
     final sent = await _pump(tester, phone: true);
 
     final suggests = find.text('Orchestrator suggests · 1');
-    expect(chevronBeside(tester, suggests), CarbonIcons.chevronRight);
+    expect(chevronBeside(tester, suggests), CarbonIcons.chevronDown);
     expect(find.text('Add a test for the theme switch'), findsNothing);
     await _tap(tester, suggests);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
-    expect(chevronBeside(tester, suggests), CarbonIcons.chevronDown);
+    expect(chevronBeside(tester, suggests), CarbonIcons.chevronUp);
     expect(find.text('Start confirmed items in order'), findsOneWidget);
 
     for (final b in find.byType(CarbonButton).evaluate()) {

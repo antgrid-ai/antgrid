@@ -95,12 +95,12 @@ void main() {
     expect(find.text('First item'), findsOneWidget);
     expect(find.text('Second item'), findsOneWidget);
     expect(find.textContaining('Goal:'), findsNothing);
-    expect(_ok(tester, 'OK, start First item').onPressed, isNull);
+    expect(_ok(tester, 'Start task').onPressed, isNull);
 
     await _load(tester, rig);
 
     expect(find.text('Goal: “do the first thing”'), findsOneWidget);
-    expect(_ok(tester, 'OK, start First item').onPressed, isNotNull);
+    expect(_ok(tester, 'Start task').onPressed, isNotNull);
   });
 
   testWidgets('shows the intro, order notes, why and where it lands', (
@@ -164,9 +164,9 @@ void main() {
     expect(find.text('One question · Second item'), findsOneWidget);
     expect(find.text('Which branch should this land on?'), findsOneWidget);
     expect(find.textContaining('development'), findsWidgets);
-    expect(_ok(tester, 'OK, start First item').onPressed, isNotNull);
+    expect(_ok(tester, 'Start task').onPressed, isNotNull);
 
-    await tester.tap(find.text('OK, start First item'));
+    await tester.tap(find.text('Start task'));
     await tester.pump();
 
     final confirm = rig.sent.last;
@@ -195,7 +195,7 @@ void main() {
 
     await tester.tap(find.text('main'));
     await tester.pump();
-    await tester.tap(find.text('OK, start First item'));
+    await tester.tap(find.text('Start task'));
     await tester.pump();
 
     expect(rig.sent.last['answers'], [
@@ -233,7 +233,7 @@ void main() {
     // Only the second row's "main" is picked.
     await tester.tap(find.text('main').last);
     await tester.pump();
-    await tester.tap(find.text('OK, start First item'));
+    await tester.tap(find.text('Start task'));
     await tester.pump();
 
     expect(rig.sent.last['answers'], [
@@ -246,7 +246,7 @@ void main() {
     final rig = await _pump(tester);
     await _load(tester, rig);
 
-    await tester.tap(find.text('OK, start First item'));
+    await tester.tap(find.text('Start task'));
     await tester.pump();
 
     expect(rig.sent.last, {
@@ -277,8 +277,12 @@ void main() {
       find.text('You confirmed it at 09:12 · 1 question answered'),
       findsOneWidget,
     );
-    expect(find.textContaining('OK, start'), findsNothing);
+    expect(find.textContaining('Start task'), findsNothing);
 
+    final openLink = tester.widget<CarbonLink>(
+      find.byWidgetPredicate((w) => w is CarbonLink && w.label == 'Open to-do list'),
+    );
+    expect((openLink.icon! as CarbonIcon).icon, CarbonIcons.arrowRight);
     await tester.tap(find.text('Open to-do list'));
     await tester.pump();
     expect(rig.container.read(leadTodosPanelProvider), 's-lead');
@@ -292,7 +296,7 @@ void main() {
 
     expect(find.text('To-do · 2 items'), findsOneWidget);
     expect(find.text('Open to-do list'), findsNothing);
-    expect(find.textContaining('OK, start'), findsNothing);
+    expect(find.textContaining('Start task'), findsNothing);
   });
 
   testWidgets('phone: the OK is full width and at least 44pt', (tester) async {
@@ -300,7 +304,7 @@ void main() {
     await _load(tester, rig);
 
     final size = tester.getSize(
-      find.widgetWithText(CarbonButton, 'OK, start First item'),
+      find.widgetWithText(CarbonButton, 'Start task'),
     );
     expect(size.height, greaterThanOrEqualTo(44));
     expect(size.width, greaterThan(300));

@@ -70,6 +70,25 @@ void main() {
     expect([for (final o in tabs.tabs) o.label], ['Proof', 'Safeguards']);
   });
 
+  testWidgets('More is a ghost button with a chevron for its state', (
+    tester,
+  ) async {
+    await _pump(tester);
+    CarbonButton button(String label) => tester.widget<CarbonButton>(
+      find.byWidgetPredicate((w) => w is CarbonButton && w.label == label),
+    );
+    final open = button('More');
+    expect(open.kind, CarbonButtonKind.ghost);
+    expect(open.neutral, isTrue);
+    expect(open.expanded, isTrue);
+    expect((open.icon! as CarbonIcon).icon, CarbonIcons.chevronUp);
+    await tester.tap(find.text('More'));
+    await tester.pump();
+    final closed = button('More · Proof · Safeguards');
+    expect(closed.expanded, isFalse);
+    expect((closed.icon! as CarbonIcon).icon, CarbonIcons.chevronDown);
+  });
+
   testWidgets('proof shows the needs line per kind', (tester) async {
     await _pump(tester);
     expect(
@@ -98,14 +117,14 @@ void main() {
     expect(find.textContaining('git status'), findsNothing);
     expect(
       chevronBeside(tester, find.text('1 routine')),
-      CarbonIcons.chevronRight,
+      CarbonIcons.chevronDown,
     );
     await tester.tap(find.text('1 routine'));
     await tester.pump();
     expect(find.textContaining('routine'), findsNWidgets(2));
     expect(
       chevronBeside(tester, find.text('1 routine')),
-      CarbonIcons.chevronDown,
+      CarbonIcons.chevronUp,
     );
   });
 

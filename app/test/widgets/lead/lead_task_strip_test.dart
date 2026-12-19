@@ -169,13 +169,13 @@ void main() {
 
     expect(
       chevronBeside(tester, find.text('6 tasks · 1 needs you')),
-      CarbonIcons.chevronRight,
+      CarbonIcons.chevronDown,
     );
     await tester.tap(find.text('6 tasks · 1 needs you'));
     await tester.pump();
     expect(
       chevronBeside(tester, find.text('6 tasks · 1 needs you')),
-      CarbonIcons.chevronDown,
+      CarbonIcons.chevronUp,
     );
     expect(find.text('Dark mode tokens'), findsOneWidget);
     expect(find.text('1 of 3'), findsOneWidget);
@@ -199,15 +199,15 @@ void main() {
     expect(find.textContaining('Review PR #371'), findsNothing);
     expect(
       chevronBeside(tester, find.text('1 done')),
-      CarbonIcons.chevronRight,
+      CarbonIcons.chevronDown,
     );
     await tester.tap(find.text('1 done'));
     await tester.pump();
 
-    expect(chevronBeside(tester, find.text('1 done')), CarbonIcons.chevronDown);
+    expect(chevronBeside(tester, find.text('1 done')), CarbonIcons.chevronUp);
     final row = find.text('Review PR #371 · Done 11:02 · 5 risks listed');
     expect(row, findsOneWidget);
-    expect(chevronBeside(tester, row), CarbonIcons.chevronRight);
+    expect(chevronBeside(tester, row), CarbonIcons.arrowRight);
   });
 
   testWidgets('phone strip is collapsed with a down chevron and 44pt rows', (
@@ -218,7 +218,7 @@ void main() {
     const header = '5 tasks · 1 needs you';
     expect(find.text(header), findsOneWidget);
     expect(
-      tester.getSize(find.byType(CarbonLink)).height,
+      tester.getSize(find.byType(CarbonButton)).height,
       greaterThanOrEqualTo(44),
     );
 
@@ -259,13 +259,13 @@ void main() {
 
     expect(
       chevronBeside(tester, find.text('6 up next')),
-      CarbonIcons.chevronRight,
+      CarbonIcons.arrowRight,
     );
 
     await pump(tester, withUpNext(6), todosOpen: true);
     expect(
       chevronBeside(tester, find.text('6 up next')),
-      CarbonIcons.chevronDown,
+      CarbonIcons.arrowRight,
     );
   });
 
@@ -391,13 +391,13 @@ void main() {
 
     expect(
       chevronBeside(tester, find.text('Decisions · 2')),
-      CarbonIcons.chevronRight,
+      CarbonIcons.arrowRight,
     );
 
     await pump(tester, withDecisions(), decisionsOpen: true);
     expect(
       chevronBeside(tester, find.text('Decisions · 2')),
-      CarbonIcons.chevronDown,
+      CarbonIcons.arrowRight,
     );
   });
 

@@ -733,7 +733,7 @@ String leadPlanQuestions(int n, String task) =>
     n == 1 ? 'One question · $task' : '$n questions';
 const String kLeadPlanOkNote =
     "Your OK covers these items, goals and order exactly as shown. If I later change a goal, I'll ask again.";
-String leadPlanOkButton(String first) => 'OK, start $first';
+const String kLeadStartTask = 'Start task';
 const String kLeadPlanChangeHint = 'To change something, reply in the chat.';
 String leadPlanConfirmedHeading(String? file, int n) =>
     file == null || file.isEmpty

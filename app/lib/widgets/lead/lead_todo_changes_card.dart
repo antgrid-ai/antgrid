@@ -10,7 +10,7 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../util/relative_time.dart';
-import 'lead_todos_panel.dart' show LeadNeedsOkTag;
+import 'lead_todos_panel.dart' show LeadNeedsOkStatus;
 
 /// What finishing a task changed in the to-do list, and why, with the next item
 /// offered to start.
@@ -152,7 +152,7 @@ class _LeadTodosChangesCardState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (color == null)
-            const LeadNeedsOkTag()
+            const LeadNeedsOkStatus()
           else
             CarbonTag(label: tag, color: color, size: CarbonTagSize.small),
           const SizedBox(width: CarbonSpacing.spacing03),
@@ -229,7 +229,7 @@ class _LeadTodosChangesCardState
     final phone = leadIsPhone(context);
 
     final start = CarbonButton(
-      label: leadStartItem(item.title),
+      label: kLeadStartTask,
       kind: CarbonButtonKind.primary,
       expand: phone,
       onPressed: _busy
@@ -289,7 +289,6 @@ class _LeadTodosChangesCardState
                 ),
                 CarbonLink(
                   label: kLeadTurnOnKeepGoing,
-                  icon: const CarbonIcon(CarbonIcons.chevronRight),
                   size: CarbonLinkSize.small,
                   button: true,
                   onPressed: () => unawaited(

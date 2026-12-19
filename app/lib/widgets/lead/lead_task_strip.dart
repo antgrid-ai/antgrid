@@ -161,8 +161,6 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         _header(
           t,
           leadStripCollapsed(total, needsYou, upNext: upNext),
-          // The phone's list opens downward from a top strip.
-          icon: _listOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
         ),
         if (_listOpen)
           _capped(context, [
@@ -222,13 +220,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(
-            t,
-            label,
-            icon: _listOpen
-                ? CarbonIcons.chevronDown
-                : CarbonIcons.chevronRight,
-          ),
+          _header(t, label),
           if (_listOpen)
             _capped(context, [
               for (final task in [...active, ...finished])
@@ -256,6 +248,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
                 _pill(
                   context,
                   leadUpNextToggle(upNext),
+                  icon: CarbonIcons.arrowRight,
                   pressed: widget.todosOpen,
                   onPressed: _toggleTodos,
                 ),
@@ -263,6 +256,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
                 _pill(
                   context,
                   leadDecisionsRow(n),
+                  icon: CarbonIcons.arrowRight,
                   pressed: widget.decisionsOpen,
                   onPressed: _toggleDecisions,
                 ),
@@ -270,7 +264,9 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
                 _pill(
                   context,
                   leadDoneToggle(finished.length),
-                  open: _doneOpen,
+                  icon: _doneOpen
+                      ? CarbonIcons.chevronUp
+                      : CarbonIcons.chevronDown,
                   onPressed: () => setState(() => _doneOpen = !_doneOpen),
                 ),
             ],
@@ -436,12 +432,11 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
   Widget _pill(
     BuildContext context,
     String label, {
+    required CarbonIcons icon,
     required VoidCallback onPressed,
     bool pressed = false,
-    bool? open,
   }) {
     final t = CarbonTheme.of(context);
-    final isOpen = open ?? pressed;
     return Semantics(
       toggled: pressed,
       child: CarbonInteraction(
@@ -455,9 +450,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
             children: [
               Text(label, maxLines: 1, style: _chipStyle(t)),
               const SizedBox(width: _gap),
-              CarbonIcon(
-                isOpen ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
-              ),
+              CarbonIcon(icon),
             ],
           ),
           selected: pressed,
@@ -491,20 +484,20 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         ),
       );
 
-  Widget _header(
-    CarbonThemeData t,
-    String label, {
-    required CarbonIcons icon,
-  }) => Align(
+  Widget _header(CarbonThemeData t, String label) => Align(
     alignment: AlignmentDirectional.centerStart,
     child: ConstrainedBox(
       constraints: BoxConstraints(minHeight: t.controlHeight),
       child: Center(
         widthFactor: 1,
-        child: CarbonLink(
+        child: CarbonButton(
           label: label,
-          icon: CarbonIcon(icon),
-          button: true,
+          kind: CarbonButtonKind.ghost,
+          neutral: true,
+          flushStart: true,
+          icon: CarbonIcon(
+            _listOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
+          ),
           expanded: _listOpen,
           onPressed: () => setState(() => _listOpen = !_listOpen),
         ),
@@ -550,7 +543,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     children: [
       Flexible(child: text),
       const SizedBox(width: _gap),
-      CarbonIcon(CarbonIcons.chevronRight, color: color),
+      CarbonIcon(CarbonIcons.arrowRight, color: color),
     ],
   );
 

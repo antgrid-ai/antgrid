@@ -298,10 +298,16 @@ class _LeadAnsweredLineState extends State<LeadAnsweredLine> {
       children: [
         Text(_line(), style: quiet),
         if (question.isNotEmpty)
-          CarbonLink(
-            size: CarbonLinkSize.small,
+          CarbonButton(
+            size: CarbonButtonSize.small,
+            kind: CarbonButtonKind.ghost,
+            neutral: true,
+            flushStart: true,
             label: _open ? kLeadHideAgentsQuestion : kLeadSeeQuestion,
-            button: true,
+            icon: CarbonIcon(
+              _open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
+            ),
+            expanded: _open,
             onPressed: () => setState(() => _open = !_open),
           ),
         if (_open) ...[

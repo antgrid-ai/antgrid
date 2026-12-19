@@ -58,10 +58,12 @@ class _LeadTaskLedgerState extends ConsumerState<LeadTaskLedger> {
     if (!_open) {
       return Align(
         alignment: Alignment.centerLeft,
-        child: CarbonLink(
+        child: CarbonButton(
           label: kLeadMoreProofSafeguards,
-          icon: const CarbonIcon(CarbonIcons.chevronRight),
-          button: true,
+          kind: CarbonButtonKind.ghost,
+          neutral: true,
+          flushStart: true,
+          icon: const CarbonIcon(CarbonIcons.chevronDown),
           expanded: false,
           onPressed: () => setState(() => _open = true),
         ),
@@ -104,10 +106,12 @@ class _LeadTaskLedgerState extends ConsumerState<LeadTaskLedger> {
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonLink(
+            child: CarbonButton(
               label: kLeadMoreExpanded,
-              icon: const CarbonIcon(CarbonIcons.chevronDown),
-              button: true,
+              kind: CarbonButtonKind.ghost,
+              neutral: true,
+              flushStart: true,
+              icon: const CarbonIcon(CarbonIcons.chevronUp),
               expanded: true,
               onPressed: () => setState(() => _open = false),
             ),
@@ -292,14 +296,14 @@ class _SafeguardsSection extends ConsumerWidget {
         if (routine.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonLink(
+            child: CarbonButton(
               label: leadRoutineToggle(routine.length),
+              kind: CarbonButtonKind.ghost,
+              neutral: true,
+              flushStart: true,
               icon: CarbonIcon(
-                routineOpen
-                    ? CarbonIcons.chevronDown
-                    : CarbonIcons.chevronRight,
+                routineOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
               ),
-              button: true,
               expanded: routineOpen,
               onPressed: onToggleRoutine,
             ),

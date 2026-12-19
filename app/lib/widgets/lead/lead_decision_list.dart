@@ -60,10 +60,15 @@ class _LeadDecisionListState extends ConsumerState<LeadDecisionList> {
         if (widget.ended.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonLink(
+            child: CarbonButton(
               label: leadDecisionsEarlier(widget.ended.length),
-              size: CarbonLinkSize.small,
-              button: true,
+              size: CarbonButtonSize.small,
+              kind: CarbonButtonKind.ghost,
+              neutral: true,
+              flushStart: true,
+              icon: CarbonIcon(
+                _earlierOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
+              ),
               expanded: _earlierOpen,
               onPressed: () => setState(() => _earlierOpen = !_earlierOpen),
             ),

@@ -385,10 +385,12 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
         const SizedBox(height: CarbonSpacing.spacing03),
         Row(
           children: [
-            CarbonLink(
+            CarbonButton(
               label: kLeadDetails,
-              icon: const CarbonIcon(CarbonIcons.chevronRight),
-              button: true,
+              kind: CarbonButtonKind.ghost,
+              neutral: true,
+              flushStart: true,
+              icon: const CarbonIcon(CarbonIcons.chevronDown),
               expanded: false,
               onPressed: () => setState(() => _expanded = true),
             ),
@@ -484,14 +486,14 @@ class _LeadConfirmCardState extends ConsumerState<LeadConfirmCard> {
           const SizedBox(height: CarbonSpacing.spacing04),
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonLink(
+            child: CarbonButton(
               label: leadDecisionsToggle(decisions.length),
+              kind: CarbonButtonKind.ghost,
+              neutral: true,
+              flushStart: true,
               icon: CarbonIcon(
-                _decisionsOpen
-                    ? CarbonIcons.chevronDown
-                    : CarbonIcons.chevronRight,
+                _decisionsOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
               ),
-              button: true,
               expanded: _decisionsOpen,
               onPressed: () =>
                   setState(() => _decisionsOpen = !_decisionsOpen),
