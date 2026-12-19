@@ -27,7 +27,7 @@ export function stateSnapshotHandler(
 /** Whether a `state.snapshot` request would carry at least one of [types].
  *  The intercepts that recompute a frame before the RPC reads the cache use
  *  this to skip a pull that could not carry it anyway — a pull naming
- *  `handler:status` alone has no business re-deriving every checkout's git
+ *  `agent:sessions` alone has no business re-deriving every checkout's git
  *  status. Malformed params answer
  *  true: the recompute is harmless, and `dispatchRpc` rejects the request
  *  itself. */

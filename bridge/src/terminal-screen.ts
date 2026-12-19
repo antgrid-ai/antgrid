@@ -2,8 +2,8 @@
  * A headless VT per PTY, so a (re)attaching app can be handed a SCREEN rather
  * than a slice of the byte stream that produced one.
  *
- * `ScrollbackBuffer` keeps a tail of the raw output, which is what the handler's
- * LLM context and the local API want. It is the wrong thing to replay into an
+ * `ScrollbackBuffer` keeps a tail of the raw output, which is what the local API
+ * and anything reading the output as context want. It is the wrong thing to replay into an
  * emulator: a TUI paints its chrome once and thereafter rewrites only the rows
  * that changed, so a suffix of that diff stream can address a handful of rows
  * and leaves the rest of the screen blank. No window size fixes that — the

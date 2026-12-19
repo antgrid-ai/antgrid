@@ -18,6 +18,9 @@ import '../constants/breakpoints.dart';
 import '../design/ab_carbon.dart';
 import '../design/app_toast.dart';
 import '../launcher/host_control_client.dart' show HostControlException;
+import '../lead/lead_open_task.dart' show leadWorkspaceCoveredProvider;
+import '../lead/lead_ui_api.dart'
+    show leadDecisionsPanelProvider, leadTodosPanelProvider, leadPanelTaskProvider;
 import '../models/preferences_models.dart';
 import '../models/session_entry.dart';
 import '../project/checkout_readiness.dart' show CheckoutReadiness;
@@ -381,13 +384,13 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// Falls back to Files for a tab this session does not currently offer.
   ///
   /// A persisted ordinal, a per-session restore and a deep link can each name a
-  /// view [visibleWorkspaceViewsProvider] does not offer — Handler on a session
-  /// that is not armed, or a view a build dropped. Left unchecked, the panel
+  /// view [visibleWorkspaceViewsProvider] does not offer, such as a view a
+  /// build dropped. Left unchecked, the panel
   /// shows a body with no tab marked and nothing to switch back with.
   ///
   /// A display-time fallback only, so build-only: watching the offer re-runs
   /// it when a tab goes away and comes back, and the stored choice is left
-  /// alone, so arming the Handler again shows its tab again.
+  /// alone.
   WorkspaceView _offeredOr(WorkspaceView view) =>
       ref.watch(visibleWorkspaceViewsProvider).contains(view)
       ? view
@@ -745,6 +748,11 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
   /// selected where nobody can see it would answer them with nothing at all.
   /// Mobile swipes to the workspace page instead.
   void revealView(WorkspaceView view) {
+    // The lead's panels cover the tabs; a view asked for by name has to be
+    // the one on screen.
+    ref.read(leadPanelTaskProvider.notifier).set(null);
+    ref.read(leadTodosPanelProvider.notifier).set(null);
+    ref.read(leadDecisionsPanelProvider.notifier).set(null);
     _openContextPanel();
     _selectView(view);
     _goToPage(_MobilePage.workspace);
@@ -923,6 +931,19 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
       }
     });
 
+    // The lead's panels live in the context pane, so opening a task, the
+    // to-do list or the decisions from the chat has to bring that pane up
+    // first.
+    ref.listen(leadPanelTaskProvider, (_, next) {
+      if (next != null) _openContextPanel();
+    });
+    ref.listen(leadTodosPanelProvider, (_, next) {
+      if (next != null) _openContextPanel();
+    });
+    ref.listen(leadDecisionsPanelProvider, (_, next) {
+      if (next != null) _openContextPanel();
+    });
+
     // Prefs application is unconditional and independent of readiness: it owns
     // the workspace view index, expanded paths and selected file, none of
     // which depend on how far the checkout has attached.
@@ -1066,6 +1087,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
           (touch
               ? !(_tabletEndDrawerOpen && _tabletContextPanelExpanded)
               : _effectivePanelMode != _PanelMode.contextExpanded);
+      // The lead's task or to-do panel covers the tabs, so none of them is
+      // on screen.
+      final tabsCovered = ref.watch(leadWorkspaceCoveredProvider);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (ref.read(agentSurfaceVisibleProvider) != agentPanelVisible) {
@@ -1089,7 +1113,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
         // A hidden context panel — or an overlay surface covering the whole
         // route — means no workspace tab is on screen at all, so nothing in it
         // may consume a back press.
-        ref.read(visibleWorkspaceViewProvider.notifier).set(visibleView);
+        ref.read(visibleWorkspaceViewProvider.notifier).set(
+          tabsCovered ? null : visibleView,
+        );
         // Driven off the same `visibleView` the tab strip and the back gate
         // read, so the rail can never disagree with them about whether the pane
         // is up. Skipped entirely behind a workbench surface: the pane has not
@@ -1469,8 +1495,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     }
     // Not spent while a queued session id is still unresolved — see
     // [_drainPendingAgentPage], which carries the same guard for the same
-    // reason. This is the drain a handler route uses, so the cross-project
-    // escalation tap is the flow that needs it most.
+    // reason; a cross-project notification tap is the flow that needs it most.
     if (ref.read(pendingActiveSessionIdProvider) != null) return;
     // Mobile needs the PageView, which does not exist until a build past the
     // boot gate — and a tab switched behind the page the user is looking at
@@ -2052,7 +2077,9 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
     void close() => closeAppSettings(ref.container);
 
     return switch (surface) {
-      WorkbenchSurface.scheduler || WorkbenchSurface.memory => null,
+      WorkbenchSurface.scheduler ||
+      WorkbenchSurface.memory ||
+      WorkbenchSurface.leads => null,
       WorkbenchSurface.appSettings => AppSettingsScreen(onClose: close),
       // No longer a surface of its own: the device roster lives in the title
       // bar's RemoteAccessPanel. Kept only so a lingering `devices` deep link
@@ -2120,7 +2147,7 @@ class WorkspaceShellState extends ConsumerState<WorkspaceShell> {
               initialRatio: _sessionSplitRatio ?? _splitRatio,
               // Floors under the plain 0.2/0.8 ratio: AgentBar is a row of
               // fixed-size controls (mark, approval badge, breadcrumb, mode
-              // control, handler control, menu button) that don't shrink
+              // control, menu button) that don't shrink
               // below their own content, and the workspace tab bar +
               // panel's own content need comparable room. Below these, the
               // ratio-only clamp let a drag squeeze either bar past its

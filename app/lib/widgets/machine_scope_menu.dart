@@ -16,7 +16,7 @@ import '../providers/machine_directory.dart';
 import '../providers/machine_scope.dart';
 import '../providers/project_index.dart';
 import '../providers/project_work_status.dart';
-import '../providers/recent_sessions.dart';
+import '../providers/lead_sidebar.dart' show listedRecentSessionsProvider;
 import '../providers/relay_connection.dart';
 import '../providers/supervisor_status.dart';
 import '../util/relative_time.dart';
@@ -209,7 +209,7 @@ class _MachineScopeButtonState extends ConsumerState<MachineScopeButton> {
 
     final scope = ref.watch(machineScopeProvider);
     final notifier = ref.read(machineScopeProvider.notifier);
-    final rows = ref.watch(recentSessionsProvider);
+    final rows = ref.watch(listedRecentSessionsProvider);
     final statuses = ref.watch(recentSessionStatusesProvider);
     final running = ref
         .watch(projectViewsProvider)

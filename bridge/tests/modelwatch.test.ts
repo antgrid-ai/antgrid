@@ -19,7 +19,7 @@ function call(overrides: Partial<Omit<ModelCallEvent, "seq" | "at">> = {}) {
   return {
     callId: "c1",
     phase: "start" as const,
-    purpose: "decision" as const,
+    purpose: "title" as const,
     attempt: 1,
     requestedTool: "claude-code",
     actualTool: "claude-code",
@@ -180,7 +180,7 @@ describe("Modelwatch prompt capture", () => {
   });
 
   it("withholds the answer under the prompt arm alone", () => {
-    // The decide prompt REQUIRES the judge to quote the context back
+    // A prompt may REQUIRE the model to quote the context back
     // character-for-character, so an obedient answer contains the excerpt. If
     // stdout rode the prompt arm, arming prompts alone would put the transcript
     // in the ring through the model, past the arm that exists to withhold it.

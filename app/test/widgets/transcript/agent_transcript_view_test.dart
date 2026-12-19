@@ -28,6 +28,7 @@ import 'package:antgrid/widgets/transcript/pending_prompt_panel.dart';
 import 'package:antgrid/widgets/transcript/rows/message_row.dart';
 import 'package:antgrid/widgets/transcript/rows/tool_call_card.dart';
 import 'package:antgrid/widgets/transcript/rows/turn_fold_row.dart';
+import 'package:antgrid/widgets/transcript/rows/usage_footer_row.dart';
 import 'package:antgrid/widgets/transcript/rows/working_row.dart';
 import 'package:antgrid/widgets/transcript/slash_suggestions.dart';
 import 'package:antgrid/services/file_service.dart';
@@ -954,7 +955,14 @@ void main() {
         closeTo(before, 2),
       );
       // And the pill did not claim the prepended rows as news.
-      expect(find.textContaining('New messages'), findsNothing);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is CarbonButton &&
+              w.semanticLabel == 'Jump to latest, new messages',
+        ),
+        findsNothing,
+      );
 
       await _disposeTree(tester);
     });
@@ -1124,10 +1132,68 @@ void main() {
   });
 
   group('jump to latest pill', () {
-    testWidgets('appears when scrolled up and jumps to bottom on tap', (
+    final jumpButton = find.byWidgetPredicate(
+      (w) =>
+          w is CarbonButton &&
+          (w.semanticLabel?.startsWith('Jump to latest') ?? false),
+    );
+    // The new-messages dot is a brand-filled box drawn beside the button, in
+    // the same positioned tile.
+    Finder dot(WidgetTester tester) {
+      final brand = CarbonTheme.of(
+        tester.element(find.byType(ListView)),
+      ).colors.backgroundBrand;
+      return find.descendant(
+        of: find.ancestor(
+          of: jumpButton,
+          matching: find.byType(PositionedDirectional),
+        ),
+        matching: find.byWidgetPredicate(
+          (w) => w is ColoredBox && w.color == brand,
+        ),
+      );
+    }
+
+    testWidgets('on touch it is a 44pt square at the content edge', (
       tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await _pump(tester, _tallState());
+      await tester.pump();
+
+      expect(jumpButton, findsNothing);
+
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pump();
+
+      expect(jumpButton, findsOneWidget);
+      expect(tester.getSize(jumpButton), const Size(44, 44));
+      expect(
+        tester.getBottomRight(jumpButton).dx,
+        closeTo(tester.getBottomRight(find.byType(ListView)).dx - 20, 1),
+      );
+      // Nothing new has arrived, so no dot.
+      expect(
+        tester.widget<CarbonButton>(jumpButton).semanticLabel,
+        'Jump to latest',
+      );
+      expect(dot(tester), findsNothing);
+
+      await tester.tap(jumpButton);
+      await tester.pumpAndSettle();
+
+      expect(jumpButton, findsNothing);
+      final listView = tester.widget<ListView>(find.byType(ListView));
+      final controller = listView.controller!;
+      expect(controller.offset, controller.position.maxScrollExtent);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('on desktop it keeps the labelled pill', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 400));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       await _pump(tester, _tallState());
@@ -1144,12 +1210,159 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Jump to latest'), findsNothing);
-      final listView = tester.widget<ListView>(find.byType(ListView));
-      final controller = listView.controller!;
-      expect(controller.offset, controller.position.maxScrollExtent);
+
+      await _disposeTree(tester);
+    }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
+    testWidgets('new rows while scrolled up show the dot', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final states = await _pumpLive(tester);
+      await _emit(tester, states, _tallState());
+      await tester.drag(find.byType(ListView), const Offset(0, 300));
+      await tester.pump();
+      expect(jumpButton, findsOneWidget);
+
+      await _emit(tester, states, _tallState(turnCount: 41));
+
+      expect(
+        tester.widget<CarbonButton>(jumpButton).semanticLabel,
+        'Jump to latest, new messages',
+      );
+      expect(dot(tester), findsOneWidget);
+      expect(
+        tester.getSize(dot(tester)),
+        const Size.square(CarbonSpacing.spacing03),
+      );
+      expect(tester.getTopRight(dot(tester)), tester.getTopRight(jumpButton));
+
+      await tester.tap(jumpButton);
+      await tester.pumpAndSettle();
+      expect(jumpButton, findsNothing);
 
       await _disposeTree(tester);
     });
+
+    testWidgets('a sideways drag on a wide fence does not summon it', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(400, 400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final wide = 'x' * 300;
+      await _pump(
+        tester,
+        AgentSessionState(
+          turns: [
+            AgentTurn(
+              turnId: 't1',
+              stopReason: 'end_turn',
+              items: [
+                _item('u1', 'message', role: 'user', text: 'question'),
+                _item(
+                  'm1',
+                  'message',
+                  role: 'assistant',
+                  text:
+                      '```\n$wide\n```\n\n${List.filled(8, 'filler line').join('\n\n')}',
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      await tester.pump();
+
+      // Park the list short of the bottom without a user gesture, so only the
+      // fence's own drag can notify.
+      final position = tester.widget<ListView>(find.byType(ListView))
+          .controller!
+          .position;
+      position.jumpTo(position.maxScrollExtent - 150);
+      await tester.pump();
+
+      final fence = find
+          .byWidgetPredicate(
+            (w) =>
+                w is SingleChildScrollView &&
+                w.scrollDirection == Axis.horizontal,
+          )
+          .first;
+      await tester.drag(fence, const Offset(-120, 0));
+      await tester.pump();
+      await tester.drag(fence, const Offset(120, 0));
+      await tester.pumpAndSettle();
+
+      expect(jumpButton, findsNothing);
+
+      await _disposeTree(tester);
+    });
+  });
+
+  group('transcript side margin', () {
+    Finder reply() => find.byType(MarkdownBlock).last;
+
+    testWidgets('on touch a reply starts 20pt in from the list edge', (
+      tester,
+    ) async {
+      await _pump(tester, _settledReplyState());
+      await tester.pump();
+
+      expect(
+        tester.getTopLeft(reply()).dx -
+            tester.getTopLeft(find.byType(ListView)).dx,
+        closeTo(20, 1),
+      );
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('on desktop a reply starts 16pt in from the list edge', (
+      tester,
+    ) async {
+      await _pump(tester, _settledReplyState());
+      await tester.pump();
+
+      expect(
+        tester.getTopLeft(reply()).dx -
+            tester.getTopLeft(find.byType(ListView)).dx,
+        closeTo(16, 1),
+      );
+
+      await _disposeTree(tester);
+    }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+  });
+
+  group('usage for a turn with no reply', () {
+    AgentSessionState toolOnlyTurn() => AgentSessionState(
+      turns: [
+        AgentTurn(
+          turnId: 't1',
+          stopReason: 'end_turn',
+          items: [_item('c1', 'tool_call')],
+        ),
+      ],
+      usageByTurn: {'t1': const AgentTokenUsage(totalTokens: 1200)},
+    );
+
+    testWidgets('is hidden on touch', (tester) async {
+      await _pump(tester, toolOnlyTurn());
+      await tester.pump();
+
+      expect(find.byType(UsageFooterRow), findsNothing);
+
+      await _disposeTree(tester);
+    });
+
+    testWidgets('shows on desktop', (tester) async {
+      await _pump(tester, toolOnlyTurn());
+      await tester.pump();
+
+      expect(find.byType(UsageFooterRow), findsOneWidget);
+
+      await _disposeTree(tester);
+    }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
   });
 
   group('composer capabilities', () {

@@ -19,6 +19,9 @@ import 'package:antgrid/models/project_catalog.dart' show kLocalMachineKey;
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/auth.dart';
 import 'package:antgrid/providers/host_status.dart';
+import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/providers/lead.dart' show machineLeadSupportProvider;
+import 'package:antgrid/providers/lead_sidebar.dart' show LeadNeedsYouRow, leadNeedsYouProvider;
 import 'package:antgrid/providers/machine_directory.dart';
 import 'package:antgrid/providers/machine_tags.dart';
 import 'package:antgrid/providers/project_index.dart';
@@ -259,8 +262,8 @@ void main() {
 
     await tester.tap(trigger);
     await tester.pumpAndSettle();
-    expect(find.text('Date'), findsOneWidget);
-    expect(find.text('Project'), findsOneWidget);
+    expect(find.text('By date'), findsOneWidget);
+    expect(find.text('By project'), findsOneWidget);
     expect(find.textContaining('worked on'), findsNothing);
     expect(find.textContaining('under its project'), findsNothing);
     expect(find.text('Group sessions by'), findsNothing);
@@ -475,7 +478,7 @@ void main() {
 
     await tester.tap(find.byType(SidebarGroupByMenu));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Project'));
+    await tester.tap(find.text('By project'));
     await tester.pumpAndSettle();
 
     expect(container.read(sidebarGroupByProvider), SidebarGroupBy.project);
@@ -603,5 +606,58 @@ void main() {
     await tester.tap(find.text('Refresh sessions'));
     await tester.pumpAndSettle();
     expect(fetches, greaterThan(before));
+  });
+
+  testWidgets("the group menu offers Show orchestrator's sessions only with an "
+      'orchestrator-capable machine', (tester) async {
+    await pumpList(tester, [
+      ...overrides(),
+      machineLeadSupportProvider.overrideWithValue(const {kLocalMachineKey: true}),
+    ]);
+    await tester.tap(find.byType(SidebarGroupByMenu));
+    await tester.pumpAndSettle();
+    expect(find.text(kLeadShowSessions), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpList(tester, [
+      ...overrides(),
+      machineLeadSupportProvider.overrideWithValue(const {kLocalMachineKey: false}),
+    ]);
+    await tester.tap(find.byType(SidebarGroupByMenu));
+    await tester.pumpAndSettle();
+    expect(find.text(kLeadShowSessions), findsNothing);
+  });
+
+  testWidgets('NEEDS YOU counts session and orchestrator items together and names '
+      'the task', (tester) async {
+    final r = _row('q');
+    await pumpList(tester, [
+      ...overrides(
+        rows: [r],
+        needs: [
+          NeedsYouItem(
+            row: r,
+            status: AgentWorkStatus.attention,
+            machineName: 'This computer',
+            projectName: 'Alpha',
+          ),
+        ],
+      ),
+      leadNeedsYouProvider.overrideWithValue(const [
+        LeadNeedsYouRow(
+          entryId: 'p1',
+          projectName: 'Alpha',
+          taskId: 't1',
+          title: 'Rate limit on relay hello',
+          question: 'Run a database migration?',
+          since: 1,
+        ),
+      ]),
+    ]);
+    expect(find.text('NEEDS YOU · 2'), findsOneWidget);
+    expect(
+      find.text('Rate limit on relay hello · Run a database migration?'),
+      findsOneWidget,
+    );
   });
 }

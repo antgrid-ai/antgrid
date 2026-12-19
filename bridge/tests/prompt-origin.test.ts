@@ -1,7 +1,7 @@
 // Claude Code treats a user message with no `origin` as unattributed, and its
 // strict isHuman() gates fail closed on that. Only text a person typed into the
 // app may be stamped {kind:"human"}; everything the bridge writes into a chat
-// session itself — a Handler reply, a session-bus line, a scheduled or bus
+// session itself — an injected reply, a session-bus line, a scheduled or bus
 // session's opening prompt — must reach the CLI without one.
 //
 // The real ClaudeDriver sits behind the real manager here, so each case reads
@@ -10,8 +10,8 @@ import { describe, it, expect } from "bun:test";
 import { ClaudeDriver } from "../../packages/antgrid-agents/src/agents/claude-code/chat-backend";
 import type { ClaudeQueryLike, PromptStreamController } from "../../packages/antgrid-agents/src/agents/claude-code/spawn";
 import { StructuredAgentManager } from "../src/structured/structured-manager";
-import { createStructuredAdapter } from "../src/handler/structured-adapter";
-import { createDispatchAdapter, type SessionAdapter } from "../src/handler/session-adapter";
+import { createStructuredAdapter } from "../src/session-inject/structured-adapter";
+import { createDispatchAdapter, type SessionAdapter } from "../src/session-inject/session-adapter";
 import { createMessage } from "../src/protocol";
 
 function fakeQuery(): ClaudeQueryLike {
@@ -51,8 +51,8 @@ async function rig(initialPrompt?: string) {
     onAgentSession: () => {},
   });
   await mgr.startChat({ sessionId: "s1", tool: "claude-code", ...(initialPrompt ? { initialPrompt } : {}) });
-  // Built the way agent-core builds it: one adapter shared by the Handler engine
-  // and session-bus delivery, routing a chat session to the structured adapter.
+  // Built the way agent-core builds its bus adapter: every injected line goes
+  // through it, and a chat session routes to the structured adapter.
   const adapter = createDispatchAdapter({
     isChat: () => true,
     pty: unusedPty,
@@ -85,7 +85,7 @@ describe("prompt origin reaching Claude Code", () => {
     expect(userPushes(pushed)[0].origin).toEqual({ kind: "human" });
   });
 
-  it("leaves a Handler reply unattributed", async () => {
+  it("leaves an injected reply unattributed", async () => {
     const { adapter, pushed } = await rig();
     adapter.injectReply("s1", "continue");
     await settle();
@@ -94,7 +94,7 @@ describe("prompt origin reaching Claude Code", () => {
     expect("origin" in userPushes(pushed)[0]).toBe(false);
   });
 
-  it("leaves a Handler slash-command reply unattributed", async () => {
+  it("leaves an injected slash-command reply unattributed", async () => {
     const { adapter, pushed } = await rig();
     adapter.injectReply("s1", "/review --all", { id: "cmd:review", args: "--all" });
     await settle();

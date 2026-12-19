@@ -1,0 +1,187 @@
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/models/agent_descriptor.dart';
+import 'package:antgrid/models/lead_advert.dart';
+import 'package:antgrid/models/lead_state.dart' show LeadRunStatus;
+import 'package:antgrid/providers/lead.dart' show machineAgentDescriptorsProvider;
+import 'package:antgrid/providers/lead_summary.dart';
+import 'package:antgrid/providers/project_index.dart';
+import 'package:antgrid/screens/leads_screen.dart';
+import 'package:antgrid/services/app_settings_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/prefs_test_mock.dart';
+
+// A remote machine, so the rows read no local project store for folders.
+const _machine = 'm2';
+
+ProjectMember _member(String id) =>
+    ProjectMember(machineId: _machine, entryId: id, projectId: id, name: id);
+
+LeadAdvertSummary _summary({
+  bool open = true,
+  LeadRunStatus status = LeadRunStatus.running,
+  String? tool = 'claude',
+  int tasks = 2,
+  int needsYou = 0,
+}) => LeadAdvertSummary(
+  open: open,
+  status: status,
+  tool: tool,
+  tasks: tasks,
+  unfinished: tasks,
+  needsYou: needsYou,
+);
+
+const _claude = AgentDescriptor(
+  tool: 'claude',
+  label: 'Claude',
+  chatCapable: true,
+  leadCapable: true,
+);
+const _codex = AgentDescriptor(
+  tool: 'codex',
+  label: 'Codex',
+  chatCapable: true,
+  leadCapable: true,
+);
+const _gemini = AgentDescriptor(
+  tool: 'gemini',
+  label: 'Gemini',
+  chatCapable: true,
+  leadCapable: false,
+  leadUnavailable: 'not_yet',
+);
+
+Future<ProviderContainer> _container({
+  List<String> projects = const ['alpha', 'beta', 'gamma'],
+  Map<String, LeadAdvertSummary> summaries = const {},
+  List<AgentDescriptor> agents = const [_claude, _codex, _gemini],
+}) async {
+  final prefs = await openAppSettingsPrefs();
+  final container = ProviderContainer(
+    overrides: [
+      appSettingsServiceProvider.overrideWith(
+        () => AppSettingsService(prefs, AppSettings.fromPrefs(prefs)),
+      ),
+      projectGroupsProvider.overrideWithValue([
+        for (final p in projects)
+          ProjectGroup(key: 'name:$p', name: p, members: [_member(p)]),
+      ]),
+    ],
+  );
+  addTearDown(container.dispose);
+  container.read(leadSummaryProvider.notifier).setMachine(_machine, summaries);
+  container
+      .read(machineAgentDescriptorsProvider.notifier)
+      .setMachine(_machine, agents);
+  return container;
+}
+
+Future<void> _pumpRow(
+  WidgetTester tester,
+  ProviderContainer container,
+  String entryId,
+) async {
+  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final row = container
+      .read(leadsScreenRowsProvider(_machine))
+      .firstWhere((r) => r.entryId == entryId);
+  await tester.pumpWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: AbCarbonScope(
+          child: Scaffold(
+            body: LeadsProjectRow(row: row, machineKey: _machine, wide: true),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+}
+
+void main() {
+  setUp(useInMemoryPrefs);
+
+  group('rows', () {
+    test('an orchestrator that needs you comes first, then open orchestrators, then by name', () async {
+      final container = await _container(
+        projects: const ['delta', 'alpha', 'gamma', 'beta'],
+        summaries: {
+          'gamma': _summary(),
+          'delta': _summary(needsYou: 1),
+          'beta': _summary(open: false),
+        },
+      );
+      expect(
+        container.read(leadsScreenRowsProvider(_machine)).map((r) => r.entryId),
+        ['delta', 'gamma', 'alpha', 'beta'],
+      );
+    });
+
+    test("another machine's projects are not listed", () async {
+      final container = await _container(projects: const ['alpha']);
+      expect(container.read(leadsScreenRowsProvider('other')), isEmpty);
+    });
+  });
+
+  test('the state word', () {
+    expect(leadsStateWord(_summary(open: false)), kLeadsNoLead);
+    expect(leadsStateWord(_summary(needsYou: 2)), kLeadStateNeedsYou);
+    expect(
+      leadsStateWord(_summary(status: LeadRunStatus.paused)),
+      kLeadStatePaused,
+    );
+    expect(leadsStateWord(_summary()), kLeadStateWorking);
+  });
+
+  testWidgets('an open orchestrator offers Open and names its tool', (tester) async {
+    final container = await _container(
+      summaries: {'alpha': _summary(tool: 'codex')},
+    );
+    await _pumpRow(tester, container, 'alpha');
+    expect(find.text(kLeadsOpen), findsOneWidget);
+    expect(find.text(leadsLeadCell(kLeadStateWorking, 'Codex')), findsOneWidget);
+    expect(find.textContaining('Start with'), findsNothing);
+  });
+
+  testWidgets('no orchestrator offers Start with the first capable tool', (
+    tester,
+  ) async {
+    final container = await _container();
+    await _pumpRow(tester, container, 'alpha');
+    expect(find.text(leadsStartWith('Claude')), findsOneWidget);
+    expect(find.text(kLeadsOpen), findsNothing);
+  });
+
+  testWidgets('Start remembers the tool last picked', (tester) async {
+    final container = await _container();
+    await container
+        .read(appSettingsServiceProvider.notifier)
+        .setLastLeadTool('codex');
+    await _pumpRow(tester, container, 'alpha');
+    expect(find.text(leadsStartWith('Codex')), findsOneWidget);
+  });
+
+  testWidgets('the menu picks the tool and lists the incapable ones apart', (
+    tester,
+  ) async {
+    final container = await _container();
+    await _pumpRow(tester, container, 'alpha');
+    await tester.tap(find.bySemanticsLabel(kLeadsChooseTool).first);
+    await tester.pumpAndSettle();
+    expect(find.text(kLeadPickerGroupCan), findsOneWidget);
+    expect(find.text(kLeadPickerGroupCannot), findsOneWidget);
+    expect(find.text('Gemini'), findsOneWidget);
+    await tester.tap(find.text('Codex'));
+    await tester.pumpAndSettle();
+    expect(find.text(leadsStartWith('Codex')), findsOneWidget);
+    expect(container.read(appSettingsServiceProvider).lastLeadTool, 'codex');
+  });
+}

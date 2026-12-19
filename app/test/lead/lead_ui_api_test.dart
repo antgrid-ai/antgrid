@@ -1,0 +1,476 @@
+import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/lead/lead_ui_api.dart';
+import 'package:antgrid/models/session_entry.dart';
+import 'package:antgrid/providers/sessions.dart';
+import 'package:antgrid/services/lead_service.dart' show LeadActionKind;
+import 'package:antgrid/services/sessions_service.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/toast_host.dart';
+import 'lead_fixtures.dart';
+
+SessionEntry _entry(String id, {String? role}) => SessionEntry(
+  id: id,
+  name: id,
+  createdAt: 0,
+  lastUsedAt: 0,
+  archived: false,
+  running: false,
+  role: role,
+);
+
+/// Pumps a button that runs [run] with a [LeadActions] built from the scope.
+Future<void> _pump(
+  WidgetTester tester,
+  List<Override> overrides,
+  Future<void> Function(LeadActions a) run,
+) async {
+  late LeadActions actions;
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: overrides,
+      child: MaterialApp(
+        builder: appToastHostBuilder,
+        home: Consumer(
+          builder: (context, ref, _) {
+            actions = LeadActions.of(context, ref);
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    ),
+  );
+  await run(actions);
+  await tester.pump();
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('say encodes text and targetTaskId only', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.say('hello', targetTaskId: 't1');
+    });
+    expect(sent.single.keys.toSet(), {'kind', 'text', 'targetTaskId'});
+    expect(sent.single['kind'], 'say');
+    expect(sent.single['text'], 'hello');
+  });
+
+  testWidgets('say without a target omits the key', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.say('hello');
+    });
+    expect(sent.single.keys.toSet(), {'kind', 'text'});
+  });
+
+  testWidgets('refusal toasts mapped text', (tester) async {
+    await _pump(
+      tester,
+      leadTestOverrides(reply: (_) => const LeadRefused('UNKNOWN_TASK')),
+      (a) async => a.startTask('t1'),
+    );
+    expect(find.text("That's no longer there."), findsOneWidget);
+  });
+
+  testWidgets('already answered shows no toast', (tester) async {
+    await _pump(
+      tester,
+      leadTestOverrides(reply: (_) => const LeadRefused('ALREADY_ANSWERED')),
+      (a) async => a.answerApproval('a1', LeadApprovalDecision.deny),
+    );
+    expect(find.text(leadErrorText('ALREADY_ANSWERED')), findsNothing);
+    expect(find.text(kLeadRequestRefused), findsNothing);
+  });
+
+  testWidgets('unreachable toasts Couldn\'t reach your computer.', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      leadTestOverrides(reply: (_) => const LeadUnreachable()),
+      (a) async => a.startTask('t1'),
+    );
+    expect(find.text("Couldn't reach your computer."), findsOneWidget);
+  });
+
+  testWidgets('a failure is not sent again', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(
+      tester,
+      leadTestOverrides(
+        sentLog: sent,
+        reply: (_) => const LeadUnreachable(),
+      ),
+      (a) async => a.startTask('t1'),
+    );
+    expect(sent, hasLength(1));
+  });
+
+  testWidgets('toastOnFailure false stays silent', (tester) async {
+    await _pump(
+      tester,
+      leadTestOverrides(reply: (_) => const LeadUnreachable()),
+      (a) async => a.send({'kind': 'get_task', 'taskId': 't1'}, toastOnFailure: false),
+    );
+    expect(find.text(kLeadCouldNotReach), findsNothing);
+  });
+
+  testWidgets('cancel_confirm answers encode cancel_task and keep_working', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.answerNeedsYou('ny1', 'cancel_task');
+      await a.answerNeedsYou('ny1', 'keep_working');
+    });
+    expect(sent[0], {
+      'kind': 'answer_needs_you',
+      'needsYouId': 'ny1',
+      'choice': 'cancel_task',
+    });
+    expect(sent[1]['choice'], 'keep_working');
+  });
+
+  testWidgets('edit_draft encodes only what changed', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.editDraft('d1', title: 'New');
+      await a.answerApproval('a1', LeadApprovalDecision.approveOnce);
+    });
+    expect(sent[0], {'kind': 'edit_draft', 'taskId': 'd1', 'title': 'New'});
+    expect(sent[1]['decision'], 'approve_once');
+  });
+
+  group('leadChatModeProvider', () {
+    ProviderContainer container({
+      required SessionEntry entry,
+      bool supported = true,
+      Map<String, Object?>? lead,
+    }) {
+      final c = ProviderContainer(
+        overrides: [
+          ...leadTestOverrides(
+            supported: supported,
+            state: leadStateFixture(lead: lead),
+          ),
+          freshSessionsStateProvider.overrideWithValue(
+            SessionsState(projectId: 'p', sessions: [entry]),
+          ),
+        ],
+      );
+      addTearDown(c.dispose);
+      return c;
+    }
+
+    test('current, past, none', () {
+      expect(
+        container(
+          entry: _entry('s-lead', role: 'lead'),
+        ).read(leadChatModeProvider('s-lead')),
+        LeadChatMode.current,
+      );
+      expect(
+        container(
+          entry: _entry('s-old', role: 'lead'),
+        ).read(leadChatModeProvider('s-old')),
+        LeadChatMode.past,
+      );
+      expect(
+        container(
+          entry: _entry('s-lead', role: 'lead'),
+          lead: {
+            'sessionId': 's-lead',
+            'tool': 'claude',
+            'status': 'closed',
+            'concurrency': 3,
+          },
+        ).read(leadChatModeProvider('s-lead')),
+        LeadChatMode.past,
+      );
+      expect(
+        container(entry: _entry('plain')).read(leadChatModeProvider('plain')),
+        LeadChatMode.none,
+      );
+    });
+
+    test('none when the machine has no Orchestrator support', () {
+      expect(
+        container(
+          entry: _entry('s-lead', role: 'lead'),
+          supported: false,
+        ).read(leadChatModeProvider('s-lead')),
+        LeadChatMode.none,
+      );
+    });
+  });
+
+  test('task predicates and current goal', () {
+    final s = leadStateFixture();
+    expect(leadTaskFinished(s.taskById('t5')!), isTrue);
+    expect(leadTaskActive(s.taskById('t5')!), isFalse);
+    expect(leadTaskActive(s.taskById('t1')!), isTrue);
+    expect(leadCurrentGoal(s.taskById('t1')!)!.id, 't1-g2');
+    expect(leadCurrentGoal(s.taskById('t4')!)!.id, 't4-g1');
+    expect(leadWorkerSig(s, 't1'), '');
+  });
+
+  testWidgets('answerQuestion encodes the answer choice and leaves empties off',
+      (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.answerQuestion('ny1', optionIds: ['o1'], text: 'because');
+      await a.answerQuestion('ny2', optionIds: [], text: '');
+    });
+    expect(sent[0], {
+      'kind': LeadActionKind.answerNeedsYou,
+      'needsYouId': 'ny1',
+      'choice': 'answer',
+      'optionIds': ['o1'],
+      'text': 'because',
+    });
+    expect(sent[1], {
+      'kind': LeadActionKind.answerNeedsYou,
+      'needsYouId': 'ny2',
+      'choice': 'answer',
+    });
+  });
+
+  testWidgets('listBranches sends the bare action', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.listBranches();
+    });
+    expect(sent, [
+      {'kind': LeadActionKind.listBranches},
+    ]);
+  });
+
+  testWidgets('returnToLead encodes the session id', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.returnToLead('w1');
+    });
+    expect(sent, [
+      {'kind': LeadActionKind.returnToLead, 'sessionId': 'w1'},
+    ]);
+  });
+
+  testWidgets('editDraft carries the base only when given', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.editDraft('t1', base: 'release');
+      await a.editDraft('t1', title: 'New');
+    });
+    expect(sent[0], {
+      'kind': LeadActionKind.editDraft,
+      'taskId': 't1',
+      'base': 'release',
+    });
+    expect(sent[1].containsKey('base'), isFalse);
+  });
+
+  testWidgets('answerQuestion sends a plain option index alone', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.answerQuestion(
+        'ny1',
+        optionIds: ['o1'],
+        text: 'because',
+        plainOptionIndex: 2,
+      );
+    });
+    expect(sent.single, {
+      'kind': LeadActionKind.answerNeedsYou,
+      'needsYouId': 'ny1',
+      'choice': 'answer',
+      'plainOptionIndex': 2,
+    });
+  });
+
+  testWidgets('take and wake send their wire choices', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.takeQuestion('ny1');
+      await a.wakeLead('ny2');
+    });
+    expect(sent, [
+      {'kind': 'answer_needs_you', 'needsYouId': 'ny1', 'choice': 'take'},
+      {'kind': 'answer_needs_you', 'needsYouId': 'ny2', 'choice': 'wake_lead'},
+    ]);
+  });
+
+  testWidgets('answerLeadQuestion sends one of option or text per answer', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.answerLeadQuestion('ny1', [
+        (questionId: 'q1', optionId: 'a', text: null),
+        (questionId: 'q2', optionId: null, text: 'my words'),
+      ]);
+    });
+    expect(sent.single, {
+      'kind': 'answer_needs_you',
+      'needsYouId': 'ny1',
+      'choice': 'answer',
+      'answers': [
+        {'questionId': 'q1', 'optionId': 'a'},
+        {'questionId': 'q2', 'text': 'my words'},
+      ],
+    });
+  });
+
+  testWidgets('decision, message and to-do actions send exact maps', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.undoDecision('d1');
+      await a.setDecisionScope('d1', 'project');
+      await a.setDecisionScope('d1', 'task', taskId: 't1');
+      await a.notThis('m1');
+      await a.makeTaskFrom('m1');
+      await a.confirmPlan('p1', null);
+      await a.confirmPlan('p1', [
+        (questionId: 'q1', optionId: 'a', text: null, needsYouId: 'ny1'),
+      ]);
+      await a.getPlan('p1');
+      await a.todoMove('t1', 2);
+      await a.todoDrop('t1');
+      await a.todoOk('t1');
+      await a.todoKeep('t1');
+      await a.suggestionAdd('t1');
+      await a.suggestionDismiss('t1');
+      await a.setKeepGoing(true);
+      await a.nextUpNotNow('c1');
+    });
+    expect(sent, [
+      {'kind': 'undo_decision', 'decisionId': 'd1'},
+      {'kind': 'set_decision_scope', 'decisionId': 'd1', 'scope': 'project'},
+      {
+        'kind': 'set_decision_scope',
+        'decisionId': 'd1',
+        'scope': 'task',
+        'taskId': 't1',
+      },
+      {'kind': 'not_this', 'userMessageId': 'm1'},
+      {'kind': 'make_task_from', 'userMessageId': 'm1'},
+      {'kind': 'confirm_plan', 'planId': 'p1'},
+      {
+        'kind': 'confirm_plan',
+        'planId': 'p1',
+        'answers': [
+          {'questionId': 'q1', 'needsYouId': 'ny1', 'optionId': 'a'},
+        ],
+      },
+      {'kind': 'get_plan', 'planId': 'p1'},
+      {'kind': 'todo_move', 'taskId': 't1', 'toPosition': 2},
+      {'kind': 'todo_drop', 'taskId': 't1'},
+      {'kind': 'todo_ok', 'taskId': 't1'},
+      {'kind': 'todo_keep', 'taskId': 't1'},
+      {'kind': 'suggestion_add', 'taskId': 't1'},
+      {'kind': 'suggestion_dismiss', 'taskId': 't1'},
+      {'kind': 'set_keep_going', 'on': true},
+      {'kind': 'next_up_not_now', 'changeSetId': 'c1'},
+    ]);
+  });
+
+  testWidgets('opening the to-do list panel closes the task panel and back', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(leadPanelTaskProvider.notifier).set((
+      sessionId: 's1',
+      taskId: 't1',
+    ));
+    container.read(leadTodosPanelProvider.notifier).set('s1');
+    expect(container.read(leadPanelTaskProvider), isNull);
+    expect(container.read(leadTodosPanelProvider), 's1');
+    container.read(leadPanelTaskProvider.notifier).set((
+      sessionId: 's1',
+      taskId: 't2',
+    ));
+    expect(container.read(leadTodosPanelProvider), isNull);
+    container.read(leadPanelTaskProvider.notifier).set(null);
+    expect(container.read(leadPanelTaskProvider), isNull);
+  });
+
+  testWidgets('confirmPlan leaves an empty answer list off', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, leadTestOverrides(sentLog: sent), (a) async {
+      await a.confirmPlan('p1', const []);
+    });
+    expect(sent.single, {'kind': 'confirm_plan', 'planId': 'p1'});
+  });
+
+  testWidgets('getPlan does not toast a failure', (tester) async {
+    await _pump(
+      tester,
+      leadTestOverrides(reply: (_) => const LeadUnreachable()),
+      (a) async => a.getPlan('p1'),
+    );
+    expect(find.text(kLeadCouldNotReach), findsNothing);
+  });
+
+  test('a plan that failed to load is asked for again', () async {
+    final sent = <Map<String, Object?>>[];
+    final container = ProviderContainer(
+      overrides: leadTestOverrides(
+        sentLog: sent,
+        reply: (_) => const LeadUnreachable(),
+      ),
+    );
+    addTearDown(container.dispose);
+    final first = container.listen(leadPlanProvider('p1'), (_, _) {});
+    expect(await container.read(leadPlanProvider('p1').future), isNull);
+    first.close();
+    await container.pump();
+    final second = container.listen(leadPlanProvider('p1'), (_, _) {});
+    addTearDown(second.close);
+    expect(await container.read(leadPlanProvider('p1').future), isNull);
+    expect(sent, [
+      {'kind': 'get_plan', 'planId': 'p1'},
+      {'kind': 'get_plan', 'planId': 'p1'},
+    ]);
+  });
+
+  test('a loaded plan is read from the result and kept', () async {
+    final sent = <Map<String, Object?>>[];
+    final container = ProviderContainer(
+      overrides: leadTestOverrides(
+        sentLog: sent,
+        reply: (_) => const LeadOk({
+          'plan': {
+            'id': 'p1',
+            'at': 1,
+            'status': 'waiting',
+            'source': {'kind': 'file', 'path': 'TODO.md'},
+            'intro': 'From TODO.md',
+            'items': [
+              {'title': 'Fix the login', 'short': 'Login', 'after': []},
+            ],
+            'leftOut': [],
+            'questionIds': [],
+          },
+        }),
+      ),
+    );
+    addTearDown(container.dispose);
+    final first = container.listen(leadPlanProvider('p1'), (_, _) {});
+    final plan = await container.read(leadPlanProvider('p1').future);
+    expect(plan?.id, 'p1');
+    expect(plan?.items.single.title, 'Fix the login');
+    first.close();
+    await container.pump();
+    expect(
+      (await container.read(leadPlanProvider('p1').future))?.id,
+      'p1',
+    );
+    expect(sent, hasLength(1));
+  });
+}

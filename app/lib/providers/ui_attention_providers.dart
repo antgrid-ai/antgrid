@@ -33,12 +33,14 @@ enum WorkbenchSurface {
   newSession,
   scheduler,
   memory,
+  leads,
   appSettings,
   remoteDevices;
 
   /// About the machine rather than any one project, so it replaces the
   /// workspace even while a project is focused.
-  bool get machineWide => this == scheduler || this == memory;
+  bool get machineWide =>
+      this == scheduler || this == memory || this == leads;
 }
 
 /// The top-level workbench surface rendered beside the project drawer.

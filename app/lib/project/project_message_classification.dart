@@ -181,6 +181,9 @@ const Set<String> kConfigValidityTypes = <String>{
 
 const Set<String> _statusTypes = <String>{
   'memory:result',
+  'lead:state',
+  'lead:result',
+  'lead:notice',
   'terminal:clipboard:claimed',
   'terminal:clipboard:revoked',
   'terminal:clipboard:write',
@@ -235,7 +238,6 @@ const Set<String> _statusTypes = <String>{
   'git:log-result',
   'git:commit-files-result',
   'git:commit-diff-content',
-  'handler:status',
   'file:upload-result',
 };
 
@@ -281,14 +283,6 @@ const Set<String> _heavyTypes = <String>{
   'command:output',
   'file:search-result',
   'file:search-done',
-  'handler:escalation',
-  'handler:activity',
-  // Beside handler:activity, whose rows it carries. Heavy rather than status
-  // because it is a page of feed rows, not a latest-wins snapshot — and
-  // HandlerService subscribes to both tiers for its whole life, so a page
-  // cannot be dropped for want of a listener.
-  'handler:history:page',
-  'handler:snapshot',
   'agent:item-added',
   'agent:item-delta',
   'agent:item-updated',

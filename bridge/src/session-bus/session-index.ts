@@ -7,6 +7,7 @@
 
 import { logger } from "../logger";
 import type { SessionEntry } from "../protocol";
+import { isLeadRow, leadOwned } from "../lead/contracts";
 import { SessionManager } from "../session-manager";
 
 const log = logger.child({ component: "session-bus" });
@@ -168,6 +169,18 @@ export class SessionBusSessionIndex {
     const live = this.deps.liveSessions(projectId);
     const entries = live ?? [...(this.disk.get(projectId)?.values() ?? [])];
     for (const entry of entries) yield projectLabel === undefined ? { entry } : { entry, projectLabel };
+  }
+
+  /** Whether the session is the lead or a worker it made, under the same
+   *  warm-live/cold-disk rule as `lookup`. Neither is ever a bus target. */
+  isLeadContained(sessionId: string): boolean {
+    for (const projectId of this.labels.keys()) {
+      const live = this.deps.liveSessions(projectId);
+      const found = live ? live.find((e) => e.id === sessionId) : this.disk.get(projectId)?.get(sessionId);
+      if (found) return isLeadRow(found) || leadOwned(found);
+      if (live) continue;
+    }
+    return false;
   }
 
   /** Resolve one session id to its owning project, or null if this machine has

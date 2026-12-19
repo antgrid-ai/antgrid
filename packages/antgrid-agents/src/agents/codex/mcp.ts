@@ -1,13 +1,48 @@
 import { toPosixPath } from "../launch-inject";
 import { MEMORY_MCP_SERVER, MEMORY_PREAPPROVED_TOOLS } from "../../memory-guidance";
+import { LEAD_MCP_SERVER } from "../lead-profile";
 import { mcpCommands } from "../mcp-commands";
-import type { LaunchAugmentation, McpInjectCtx } from "../types";
+import type { DriverLeadProfile, LaunchAugmentation, McpInjectCtx } from "../types";
 
 // Codex does NOT pass its own environment down to an MCP server — a probe
 // spawned from `codex exec` saw 21 keys and none of ours — so the identity the
 // server needs is forwarded by name rather than inherited. Values stay live and
 // per-PTY, which is what keeps this override identical for every terminal.
-const MCP_ENV_VARS = ["ANTGRID_API_PORT", "ANTGRID_TERMINAL_ID", "ANTGRID_RUN_ID"] as const;
+// ANTGRID_MCP_PROFILE is set only for lead-made workers; Codex skips a listed
+// variable that is unset.
+const MCP_ENV_VARS = ["ANTGRID_API_PORT", "ANTGRID_TERMINAL_ID", "ANTGRID_RUN_ID", "ANTGRID_MCP_PROFILE"] as const;
+
+/** The Lead's own server gets the Lead's identity and secret, never a run id. */
+export const LEAD_MCP_ENV_VARS = ["ANTGRID_API_PORT", "ANTGRID_TERMINAL_ID", "ANTGRID_LEAD_SECRET", "ANTGRID_MCP_PROFILE"] as const;
+
+const LEAD_TOOL_NAME = /^[a-z][a-z_]*$/;
+
+/** The Memory server needs the caller's run id to resolve who is asking. */
+const LEAD_MEMORY_ENV_VARS = ["ANTGRID_API_PORT", "ANTGRID_TERMINAL_ID", "ANTGRID_RUN_ID"] as const;
+
+/** `-c mcp_servers.antgrid_lead.*` for the Codex Lead, rendered the way inject() renders
+ *  the memory server, plus a per-tool approval so no Lead tool call prompts. The Memory server is
+ *  added from `memory` when Memory is on; the session-bus server never is. */
+export function codexLeadMcpArgs(mcp: DriverLeadProfile["mcp"], memory?: DriverLeadProfile["memory"]): string[] {
+  // A name is spliced into a TOML key path.
+  for (const name of mcp.toolNames) {
+    if (!LEAD_TOOL_NAME.test(name)) throw new Error(`invalid lead tool name: ${name}`);
+  }
+  return [
+    "-c", `mcp_servers.${LEAD_MCP_SERVER}.command=${JSON.stringify(toPosixPath(mcp.command.binary))}`,
+    "-c", `mcp_servers.${LEAD_MCP_SERVER}.args=${JSON.stringify(mcp.command.preargs.map(toPosixPath))}`,
+    "-c", `mcp_servers.${LEAD_MCP_SERVER}.env_vars=${JSON.stringify(LEAD_MCP_ENV_VARS)}`,
+    ...mcp.toolNames.flatMap(t => ["-c", `mcp_servers.${LEAD_MCP_SERVER}.tools.${t}.approval_mode="approve"`]),
+    ...(memory
+      ? [
+        "-c", `mcp_servers.${MEMORY_MCP_SERVER}.command=${JSON.stringify(toPosixPath(memory.command.binary))}`,
+        "-c", `mcp_servers.${MEMORY_MCP_SERVER}.args=${JSON.stringify(memory.command.preargs.map(toPosixPath))}`,
+        "-c", `mcp_servers.${MEMORY_MCP_SERVER}.env_vars=${JSON.stringify(LEAD_MEMORY_ENV_VARS)}`,
+        ...MEMORY_PREAPPROVED_TOOLS.flatMap(tool => ["-c", `mcp_servers.${MEMORY_MCP_SERVER}.tools.${tool}.approval_mode="approve"`]),
+      ]
+      : []),
+  ];
+}
 
 /**
  * `-c mcp_servers.antgrid.*`, which MERGES with the user's own servers rather

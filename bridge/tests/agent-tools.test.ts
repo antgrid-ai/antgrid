@@ -41,7 +41,7 @@ test("buildToolsAdvertisement returns detected tools stamped with chatCapable", 
 });
 
 test("buildAgentCatalog describes the whole registry in declaration order", () => {
-  const catalog = buildAgentCatalog();
+  const catalog = buildAgentCatalog(undefined, { leadOn: false });
   expect(catalog.map((d) => d.tool)).toEqual(Object.keys(AGENTS));
   const byKey = Object.fromEntries(catalog.map((d) => [d.tool, d]));
   expect(byKey["claude-code"]).toEqual({
@@ -49,29 +49,25 @@ test("buildAgentCatalog describes the whole registry in declaration order", () =
     label: "Claude Code",
     installUrl: AGENTS["claude-code"].installUrl,
     chatCapable: true,
-    judgeCapable: true,
-    handler: { terminal: true, chat: true },
+    judgeCapable: false,
+    handler: { terminal: false, chat: false },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default", "bypass"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
+    leadUnavailable: "no_read_only",
   });
-  // The agent the PATH probe can find but the Handler can never observe — the
-  // distinction the descriptor exists to carry. Judge-capable and unobservable
-  // are independent: it declares a headless argv that reaches the repo, and
-  // still reports no turn boundaries for anything to watch.
   expect(byKey["kilo"]).toEqual({
     tool: "kilo",
     label: "Kilo",
     installUrl: AGENTS.kilo.installUrl,
     chatCapable: false,
-    judgeCapable: true,
+    judgeCapable: false,
     handler: { terminal: false, chat: false },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
+    leadUnavailable: "no_read_only",
   });
-  // Detectable and nameable, but not a judge: cursor-agent declares no headless
-  // argv VERIFIED at any reach. The one it used to carry was written from its
-  // help output and never run, which is the whole distance between naming (a
-  // borrowed "none" call) and arming a supervisor over the working tree.
   expect(byKey["cursor-agent"]).toEqual({
     tool: "cursor-agent",
     label: "Cursor",
@@ -81,8 +77,9 @@ test("buildAgentCatalog describes the whole registry in declaration order", () =
     handler: { terminal: false, chat: false },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
+    leadUnavailable: "no_read_only",
   });
-  // The same verdict reached the other way: no headless block at all.
   expect(byKey["kimi"]).toEqual({
     tool: "kimi",
     label: "Kimi",
@@ -91,8 +88,17 @@ test("buildAgentCatalog describes the whole registry in declaration order", () =
     handler: { terminal: false, chat: false },
     approvalPolicies: { terminal: ["default", "bypass"], chat: ["default"] },
     approvalPolicyRisk: "bypasses-approvals",
+    leadCapable: false,
+    leadUnavailable: "no_read_only",
   });
-  expect(byKey["opencode"].handler).toEqual({ terminal: true, chat: true });
+});
+
+test("every descriptor reports judgeCapable false and handler false/false", () => {
+  // Apps that predate the Handler's removal still parse both fields, so the
+  // stub must say "no" for every agent rather than vanish.
+  for (const d of buildAgentCatalog(undefined, { leadOn: false })) {
+    expect([d.tool, d.judgeCapable, d.handler]).toEqual([d.tool, false, { terminal: false, chat: false }]);
+  }
 });
 
 test("agent:tools carries the descriptor array through the schema", () => {
@@ -136,4 +142,14 @@ test("agent:tools is in the discriminated union", () => {
     tools: [],
   });
   expect(r.success).toBe(true);
+});
+
+
+test("leadCapable is true for claude-code and codex with the flag on, false with not_yet for github-copilot", () => {
+  const byKey = Object.fromEntries(buildAgentCatalog(undefined, { leadOn: true }).map((d) => [d.tool, d]));
+  expect(byKey["claude-code"].leadCapable).toBe(true);
+  expect(byKey["claude-code"].leadUnavailable).toBeUndefined();
+  expect(byKey["codex"].leadCapable).toBe(true);
+  expect(byKey["github-copilot"]).toMatchObject({ leadCapable: false, leadUnavailable: "not_yet" });
+  expect(byKey["kimi"]).toMatchObject({ leadCapable: false, leadUnavailable: "no_read_only" });
 });

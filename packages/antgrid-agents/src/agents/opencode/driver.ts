@@ -31,7 +31,7 @@ export function createDriver(ctx: DriverCtx, spawn = spawnOpencode): StructuredD
     prompt: (s, t, o) => invoke((client) => client.prompt(s, t, o)),
     abort: (s) => invoke((client) => client.abort(s)),
     summarize: (s) => invoke((client) => client.summarize(s)),
-    replyPermission: (s, id, r) => invoke((client) => client.replyPermission(s, id, r)),
+    replyPermission: (s, id, r, m) => invoke((client) => client.replyPermission(s, id, r, m)),
     replyForm: (s, id, a) => invoke((client) => client.replyForm(s, id, a)),
     listCommands: () => invoke((client) => client.listCommands()),
     listAgents: () => invoke((client) => client.listAgents()),

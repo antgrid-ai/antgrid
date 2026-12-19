@@ -13,6 +13,7 @@ const RecordSchema = z.object({
   managed: z.boolean(),
   sessionId: z.string().nullable(),
   scheduleOwnerId: z.string().min(1).optional(),
+  leadOwnerTaskId: z.string().min(1).max(64).optional(),
   createdAt: z.number().finite(),
   setupState: z.enum(DURABLE_SETUP_STATES).optional(),
   setupFinishedAt: z.number().finite().optional(),
