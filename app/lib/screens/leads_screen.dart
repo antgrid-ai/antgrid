@@ -392,7 +392,7 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
         : leadsTasksCell(summary.tasks, summary.needsYou);
     final needsYou = (summary?.needsYou ?? 0) > 0;
 
-    final action = row.leadOpen ? const SizedBox.shrink() : _startButton(descs);
+    final action = row.leadOpen ? null : _startButton(descs);
 
     final secondary = t.typography.body.copyWith(color: t.colors.textSecondary);
     final nameBlock = Column(
@@ -443,7 +443,10 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
           ),
           SizedBox(
             width: _kActionWidth,
-            child: Align(alignment: AlignmentDirectional.centerEnd, child: action),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: action,
+            ),
           ),
         ],
       );
@@ -460,8 +463,10 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
               ],
             ),
           ),
-          const SizedBox(width: CarbonSpacing.spacing03),
-          action,
+          if (action != null) ...[
+            const SizedBox(width: CarbonSpacing.spacing03),
+            action,
+          ],
         ],
       );
     }

@@ -11,6 +11,7 @@ import '../../models/lead_state.dart';
 import '../../providers/agent_catalog.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
+import '../carbon_disclosure_button.dart';
 
 enum LeadLedgerSection { proof, safeguards }
 
@@ -58,13 +59,9 @@ class _LeadTaskLedgerState extends ConsumerState<LeadTaskLedger> {
     if (!_open) {
       return Align(
         alignment: Alignment.centerLeft,
-        child: CarbonButton(
+        child: CarbonDisclosureButton(
           label: kLeadMoreProofSafeguards,
-          kind: CarbonButtonKind.ghost,
-          neutral: true,
-          flushStart: true,
-          icon: const CarbonIcon(CarbonIcons.chevronDown),
-          expanded: false,
+          open: false,
           onPressed: () => setState(() => _open = true),
         ),
       );
@@ -106,13 +103,9 @@ class _LeadTaskLedgerState extends ConsumerState<LeadTaskLedger> {
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonButton(
+            child: CarbonDisclosureButton(
               label: kLeadMoreExpanded,
-              kind: CarbonButtonKind.ghost,
-              neutral: true,
-              flushStart: true,
-              icon: const CarbonIcon(CarbonIcons.chevronUp),
-              expanded: true,
+              open: true,
               onPressed: () => setState(() => _open = false),
             ),
           ),
@@ -296,15 +289,9 @@ class _SafeguardsSection extends ConsumerWidget {
         if (routine.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonButton(
+            child: CarbonDisclosureButton(
               label: leadRoutineToggle(routine.length),
-              kind: CarbonButtonKind.ghost,
-              neutral: true,
-              flushStart: true,
-              icon: CarbonIcon(
-                routineOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-              ),
-              expanded: routineOpen,
+              open: routineOpen,
               onPressed: onToggleRoutine,
             ),
           ),

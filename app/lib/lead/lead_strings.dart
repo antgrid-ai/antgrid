@@ -160,7 +160,6 @@ const String kLeadTaskMenuAria =
     "Task menu: Rename, Move up, Cancel task, Show how it's done";
 const String kLeadClosePanelAria = 'Close task panel';
 const String kLeadAnswerIt = 'Answer it';
-const String kLeadStepInArrow = 'Step in';
 const String kLeadAddToTask = 'Add to this task…';
 const String kLeadMoreProofSafeguards = 'More · Proof · Safeguards';
 const String kLeadMoveUp = 'Move up';
@@ -318,7 +317,6 @@ String leadCancelConfirmBody(
 const String kLeadLedger = 'Ledger';
 const String kLeadProofHeading = 'Proof';
 const String kLeadProofCaption = 'what each goal needs to count as done';
-const String kLeadLedgerOpen = 'Open';
 const String kLeadNeedsReport =
     "needs the agent's findings, quoted from its output";
 const String kLeadNeedsPullRequest =
@@ -681,7 +679,7 @@ const String kLeadKeepGoingHelpPhone = 'Start confirmed items in order';
 const String kLeadKeepGoingWaits = 'Keep going waits for you';
 String leadTodosRunning(int n) => 'Running · $n';
 String leadRunningPhone(String now) => 'Running · $now';
-const String kLeadOpenArrow = 'Open';
+const String kLeadOpen = 'Open';
 String leadUpNextHeading(int n) => 'Up next · $n';
 const String kLeadSourceAgentFound = 'Agent found';
 const String kLeadSourceLeadSuggested = 'Orchestrator suggested';

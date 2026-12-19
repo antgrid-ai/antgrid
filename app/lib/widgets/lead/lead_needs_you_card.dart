@@ -27,28 +27,29 @@ const String _kWakeLead = 'wake_lead';
 const int _kReasonMax = 200;
 
 class _Btn {
-  const _Btn(this.label, this.onPressed, [this.kind, this.flushStart = false]);
+  const _Btn(this.label, this.onPressed);
 
   final String label;
   final VoidCallback? onPressed;
-  final CarbonButtonKind? kind;
-  final bool flushStart;
 }
+
+typedef _Placed = ({_Btn btn, CarbonButtonKind kind, bool flush});
 
 /// Orders a card's actions the way Carbon groups buttons: the primary first
 /// (the group is left-aligned), then the others, a danger action last. One
 /// other action beside a lone primary is a ghost; otherwise they are
-/// tertiary, Carbon's "primary, tertiary and danger tertiary" set. A single action with
-/// nothing beside it is a primary, unless [loneGhost] says it only points
-/// elsewhere: then it is a ghost whose label lines up with the text above.
-List<_Btn> _arrange({
+/// tertiary, Carbon's "primary, tertiary and danger tertiary" set. A single
+/// action with nothing beside it is a primary, unless [loneGhost] says it
+/// only points elsewhere: then it is a ghost whose label lines up with the
+/// text above.
+List<_Placed> _arrange({
   _Btn? primary,
   List<_Btn> others = const [],
   _Btn? danger,
   bool loneGhost = false,
 }) {
-  _Btn as(_Btn b, CarbonButtonKind kind, {bool flush = false}) =>
-      _Btn(b.label, b.onPressed, kind, flush);
+  _Placed as(_Btn b, CarbonButtonKind kind, {bool flush = false}) =>
+      (btn: b, kind: kind, flush: flush);
   if (primary == null && danger == null && others.length == 1) {
     final only = others.single;
     return [
@@ -184,7 +185,7 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
 
     String title;
     final body = <Widget>[];
-    var buttons = <_Btn>[];
+    var buttons = <_Placed>[];
 
     Widget line(String text) => Text(text, style: secondary);
 
@@ -395,13 +396,13 @@ class _LeadNeedsYouCardState extends ConsumerState<LeadNeedsYouCard> {
     final since = leadSince(clockTime(leadTime(_item.since)));
 
     final buttonWidgets = <Widget>[
-      for (var i = 0; i < buttons.length; i++)
+      for (final b in buttons)
         CarbonButton(
-          label: buttons[i].label,
-          onPressed: buttons[i].onPressed,
+          label: b.btn.label,
+          onPressed: b.btn.onPressed,
           expand: phone,
-          kind: buttons[i].kind!,
-          flushStart: buttons[i].flushStart,
+          kind: b.kind,
+          flushStart: b.flush,
         ),
     ];
 

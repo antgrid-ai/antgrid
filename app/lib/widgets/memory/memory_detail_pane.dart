@@ -9,6 +9,7 @@ import '../../models/memory.dart';
 import '../../providers/agent_catalog.dart';
 import '../../providers/memory.dart';
 import '../../util/detached.dart';
+import '../carbon_disclosure_button.dart';
 import '../carbon_selection_menu.dart';
 import 'memory_edit_form.dart';
 import 'memory_empty_state.dart';
@@ -224,17 +225,7 @@ class _MemoryDetailPaneState extends ConsumerState<MemoryDetailPane> {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      CarbonButton(
-        label: label,
-        kind: CarbonButtonKind.ghost,
-        neutral: true,
-        flushStart: true,
-        icon: CarbonIcon(
-          open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-        ),
-        expanded: open,
-        onPressed: onToggle,
-      ),
+      CarbonDisclosureButton(label: label, open: open, onPressed: onToggle),
       if (open)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),

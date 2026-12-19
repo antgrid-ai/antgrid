@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../lead/lead_strings.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
+import '../carbon_disclosure_button.dart';
 import 'lead_decision_row.dart' show showLeadDecisionTaskMenu;
 
 /// What a list of decisions can do. [readOnly] shows them on a draft card,
@@ -60,16 +61,10 @@ class _LeadDecisionListState extends ConsumerState<LeadDecisionList> {
         if (widget.ended.isNotEmpty) ...[
           Align(
             alignment: Alignment.centerLeft,
-            child: CarbonButton(
+            child: CarbonDisclosureButton(
               label: leadDecisionsEarlier(widget.ended.length),
               size: CarbonButtonSize.small,
-              kind: CarbonButtonKind.ghost,
-              neutral: true,
-              flushStart: true,
-              icon: CarbonIcon(
-                _earlierOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-              ),
-              expanded: _earlierOpen,
+              open: _earlierOpen,
               onPressed: () => setState(() => _earlierOpen = !_earlierOpen),
             ),
           ),

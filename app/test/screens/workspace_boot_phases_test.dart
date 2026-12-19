@@ -135,6 +135,22 @@ class _FixedCatalog extends AgentCatalogNotifier {
   };
 }
 
+/// A focused Claude Code session, so the heading names the agent.
+final List<Override> _claudeSession = [
+  agentCatalogProvider.overrideWith(_FixedCatalog.new),
+  activeSessionOrCachedProvider.overrideWithValue(
+    const SessionEntry(
+      id: 's1',
+      name: 's1',
+      createdAt: 0,
+      lastUsedAt: 0,
+      archived: false,
+      running: true,
+      tool: 'claude-code',
+    ),
+  ),
+];
+
 void main() {
   testWidgets(
     'a local target renders one connecting step under the Starting heading',
@@ -151,20 +167,7 @@ void main() {
           expect(find.byType(AgentPanel), findsNothing);
           expect(find.text('Opening session'), findsNothing);
         },
-        extraOverrides: [
-          agentCatalogProvider.overrideWith(_FixedCatalog.new),
-          activeSessionOrCachedProvider.overrideWithValue(
-            const SessionEntry(
-              id: 's1',
-              name: 's1',
-              createdAt: 0,
-              lastUsedAt: 0,
-              archived: false,
-              running: true,
-              tool: 'claude-code',
-            ),
-          ),
-        ],
+        extraOverrides: _claudeSession,
       );
     },
   );
@@ -279,18 +282,7 @@ void main() {
             testAgentDeviceId,
           ).overrideWith((ref) => Stream.value(const Connected())),
           focusedMachineNameProvider.overrideWithValue('build-server'),
-          agentCatalogProvider.overrideWith(_FixedCatalog.new),
-          activeSessionOrCachedProvider.overrideWithValue(
-            const SessionEntry(
-              id: 's1',
-              name: 's1',
-              createdAt: 0,
-              lastUsedAt: 0,
-              archived: false,
-              running: true,
-              tool: 'claude-code',
-            ),
-          ),
+          ..._claudeSession,
         ],
       );
     },

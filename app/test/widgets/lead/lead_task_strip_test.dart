@@ -10,17 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/icon_beside.dart';
 import '../../lead/lead_fixtures.dart';
-
-/// The chevron drawn beside [text], in the nearest row that holds both.
-CarbonIcons chevronBeside(WidgetTester tester, Finder text) {
-  final row = find.ancestor(of: text, matching: find.byType(Row)).first;
-  return tester
-      .widget<CarbonIcon>(
-        find.descendant(of: row, matching: find.byType(CarbonIcon)),
-      )
-      .icon;
-}
 
 void main() {
   var todoTaps = 0;
@@ -168,13 +159,13 @@ void main() {
     expect(find.textContaining('Dark mode 1/3'), findsNothing);
 
     expect(
-      chevronBeside(tester, find.text('6 tasks · 1 needs you')),
+      iconBeside(tester, find.text('6 tasks · 1 needs you')),
       CarbonIcons.chevronDown,
     );
     await tester.tap(find.text('6 tasks · 1 needs you'));
     await tester.pump();
     expect(
-      chevronBeside(tester, find.text('6 tasks · 1 needs you')),
+      iconBeside(tester, find.text('6 tasks · 1 needs you')),
       CarbonIcons.chevronUp,
     );
     expect(find.text('Dark mode tokens'), findsOneWidget);
@@ -198,16 +189,16 @@ void main() {
 
     expect(find.textContaining('Review PR #371'), findsNothing);
     expect(
-      chevronBeside(tester, find.text('1 done')),
+      iconBeside(tester, find.text('1 done')),
       CarbonIcons.chevronDown,
     );
     await tester.tap(find.text('1 done'));
     await tester.pump();
 
-    expect(chevronBeside(tester, find.text('1 done')), CarbonIcons.chevronUp);
+    expect(iconBeside(tester, find.text('1 done')), CarbonIcons.chevronUp);
     final row = find.text('Review PR #371 · Done 11:02 · 5 risks listed');
     expect(row, findsOneWidget);
-    expect(chevronBeside(tester, row), CarbonIcons.arrowRight);
+    expect(iconBeside(tester, row), CarbonIcons.arrowRight);
   });
 
   testWidgets('phone strip is collapsed with a down chevron and 44pt rows', (
@@ -222,10 +213,10 @@ void main() {
       greaterThanOrEqualTo(44),
     );
 
-    expect(chevronBeside(tester, find.text(header)), CarbonIcons.chevronDown);
+    expect(iconBeside(tester, find.text(header)), CarbonIcons.chevronDown);
     await tester.tap(find.text(header));
     await tester.pump();
-    expect(chevronBeside(tester, find.text(header)), CarbonIcons.chevronUp);
+    expect(iconBeside(tester, find.text(header)), CarbonIcons.chevronUp);
 
     final rows = find.byType(CarbonInteraction);
     // The header link is the first interaction; the five task rows follow.
@@ -258,13 +249,13 @@ void main() {
     expect(todoTaps, 1);
 
     expect(
-      chevronBeside(tester, find.text('6 up next')),
+      iconBeside(tester, find.text('6 up next')),
       CarbonIcons.arrowRight,
     );
 
     await pump(tester, withUpNext(6), todosOpen: true);
     expect(
-      chevronBeside(tester, find.text('6 up next')),
+      iconBeside(tester, find.text('6 up next')),
       CarbonIcons.arrowRight,
     );
   });
@@ -390,13 +381,13 @@ void main() {
     expect(todoTaps, 0);
 
     expect(
-      chevronBeside(tester, find.text('Decisions · 2')),
+      iconBeside(tester, find.text('Decisions · 2')),
       CarbonIcons.arrowRight,
     );
 
     await pump(tester, withDecisions(), decisionsOpen: true);
     expect(
-      chevronBeside(tester, find.text('Decisions · 2')),
+      iconBeside(tester, find.text('Decisions · 2')),
       CarbonIcons.arrowRight,
     );
   });

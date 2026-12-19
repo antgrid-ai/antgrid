@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/icon_beside.dart';
 import '../../lead/lead_fixtures.dart';
 
 Future<void> _pump(
@@ -49,16 +50,6 @@ Future<void> _pump(
   await tester.pump();
   await tester.tap(find.text('More · Proof · Safeguards'));
   await tester.pump();
-}
-
-/// The chevron drawn beside [text], in the nearest row that holds both.
-CarbonIcons chevronBeside(WidgetTester tester, Finder text) {
-  final row = find.ancestor(of: text, matching: find.byType(Row)).first;
-  return tester
-      .widget<CarbonIcon>(
-        find.descendant(of: row, matching: find.byType(CarbonIcon)),
-      )
-      .icon;
 }
 
 void main() {
@@ -116,14 +107,14 @@ void main() {
     expect(find.textContaining('routine'), findsOneWidget);
     expect(find.textContaining('git status'), findsNothing);
     expect(
-      chevronBeside(tester, find.text('1 routine')),
+      iconBeside(tester, find.text('1 routine')),
       CarbonIcons.chevronDown,
     );
     await tester.tap(find.text('1 routine'));
     await tester.pump();
     expect(find.textContaining('routine'), findsNWidgets(2));
     expect(
-      chevronBeside(tester, find.text('1 routine')),
+      iconBeside(tester, find.text('1 routine')),
       CarbonIcons.chevronUp,
     );
   });

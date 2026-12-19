@@ -7,6 +7,7 @@ import '../../lead/lead_time.dart';
 import '../../lead/lead_ui_api.dart';
 import '../../models/lead_state.dart';
 import '../../util/relative_time.dart';
+import '../carbon_disclosure_button.dart';
 import 'lead_decisions_panel.dart'
     show leadHasPanelDecisions, leadPanelDecisionCount;
 import 'lead_glyph.dart';
@@ -370,38 +371,19 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     }
 
     final glyph = t.typography.body.fontSize! * 0.6;
-    final chevron = _gap + t.iconSize;
+    // Mirrors [_pill]: its padding, label, gap and trailing icon.
+    double pill(String label) =>
+        _padX * 2 +
+        textWidth(TextSpan(text: label, style: _chipStyle(t))) +
+        _gap +
+        t.iconSize;
     var sum = 0.0;
     for (final task in active) {
       sum += _padX * 2 + glyph + _gap + textWidth(_chipSpan(t, task)) + _gap;
     }
-    if (hasTodos) {
-      sum +=
-          _padX * 2 +
-          textWidth(
-            TextSpan(text: leadUpNextToggle(upNext), style: _chipStyle(t)),
-          ) +
-          chevron +
-          _gap;
-    }
-    if (_decisions case final n?) {
-      sum +=
-          _padX * 2 +
-          textWidth(TextSpan(text: leadDecisionsRow(n), style: _chipStyle(t))) +
-          chevron +
-          _gap;
-    }
-    if (finished.isNotEmpty) {
-      sum +=
-          _padX * 2 +
-          textWidth(
-            TextSpan(
-              text: leadDoneToggle(finished.length),
-              style: _chipStyle(t),
-            ),
-          ) +
-          chevron;
-    }
+    if (hasTodos) sum += pill(leadUpNextToggle(upNext)) + _gap;
+    if (_decisions case final n?) sum += pill(leadDecisionsRow(n)) + _gap;
+    if (finished.isNotEmpty) sum += pill(leadDoneToggle(finished.length));
     return sum;
   }
 
@@ -490,15 +472,9 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       constraints: BoxConstraints(minHeight: t.controlHeight),
       child: Center(
         widthFactor: 1,
-        child: CarbonButton(
+        child: CarbonDisclosureButton(
           label: label,
-          kind: CarbonButtonKind.ghost,
-          neutral: true,
-          flushStart: true,
-          icon: CarbonIcon(
-            _listOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-          ),
-          expanded: _listOpen,
+          open: _listOpen,
           onPressed: () => setState(() => _listOpen = !_listOpen),
         ),
       ),
@@ -529,7 +505,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
             decoration: BoxDecoration(color: _fill(t, s, null)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: _padX),
-              child: _withChevron(
+              child: _withArrow(
                 Text(label, maxLines: 1, style: _chipStyle(t)),
               ),
             ),
@@ -539,7 +515,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     );
   }
 
-  Widget _withChevron(Widget text, {Color? color}) => Row(
+  Widget _withArrow(Widget text, {Color? color}) => Row(
     children: [
       Flexible(child: text),
       const SizedBox(width: _gap),
@@ -615,7 +591,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
             decoration: BoxDecoration(color: _fill(t, s, null)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: _padX),
-              child: _withChevron(
+              child: _withArrow(
                 Text(
                   label,
                   maxLines: 1,

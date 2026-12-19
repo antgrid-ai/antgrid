@@ -17,6 +17,7 @@ import '../../util/external_url.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
 import '../carbon_confirm.dart';
+import '../carbon_disclosure_button.dart';
 import 'lead_approval_card.dart';
 import 'lead_decision_list.dart';
 import 'lead_evidence_rows.dart';
@@ -374,7 +375,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                     Text(kLeadStepInOnComputer, style: secondary),
                 ] else
                   CarbonLink(
-                    label: kLeadStepInArrow,
+                    label: kLeadStepIn,
                     icon: const CarbonIcon(CarbonIcons.arrowRight),
                     size: CarbonLinkSize.small,
                     onPressed: () => onStepIn(worker!.sessionId),
@@ -636,15 +637,9 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 if (phone && doneGoals.isNotEmpty)
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: CarbonButton(
+                    child: CarbonDisclosureButton(
                       label: leadDoneToggle(doneGoals.length),
-                      kind: CarbonButtonKind.ghost,
-                      neutral: true,
-                      flushStart: true,
-                      icon: CarbonIcon(
-                        _doneOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-                      ),
-                      expanded: _doneOpen,
+                      open: _doneOpen,
                       onPressed: () => setState(() => _doneOpen = !_doneOpen),
                     ),
                   ),
@@ -665,21 +660,13 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 children: [
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: CarbonButton(
+                    child: CarbonDisclosureButton(
                       label: leadDecisionsLink(
                         here: decisionsLive.length,
                         project: projectLive.length,
                       ),
-                      kind: CarbonButtonKind.ghost,
-                      neutral: true,
-                      flushStart: true,
-                      icon: CarbonIcon(
-                        _decisionsOpen
-                            ? CarbonIcons.chevronUp
-                            : CarbonIcons.chevronDown,
-                      ),
                       size: CarbonButtonSize.small,
-                      expanded: _decisionsOpen,
+                      open: _decisionsOpen,
                       onPressed: () =>
                           setState(() => _decisionsOpen = !_decisionsOpen),
                     ),

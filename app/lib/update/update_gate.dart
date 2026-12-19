@@ -100,7 +100,7 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
         // Announce only the false→true transition (Windows' optional tier
         // keeps returning updateAvailable while lit); after that the latched
         // row is the durable affordance.
-        if (!rowAlreadyLit) _showUpdateAvailablePrompt(_pendingVersion());
+        if (!rowAlreadyLit) _showUpdateAvailablePrompt();
       case UpdateCheckOutcome.updateAvailableQuiet:
         ref.read(updateAvailableProvider.notifier).set(true);
         // Quiet means "don't ask", not "don't drain": the strategy already
@@ -119,7 +119,7 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
             !rowAlreadyLit &&
             container.read(updateCheckControllerProvider).result?.status ==
                 UpdateCheckStatus.restartReady) {
-          _showRestartPrompt(_pendingVersion());
+          _showRestartPrompt();
         }
       case UpdateCheckOutcome.restartReady:
         ref.read(updateAvailableProvider.notifier).set(true);
@@ -127,7 +127,7 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
         // flexible update until the user actually restarts, so an unguarded
         // prompt re-appears on every throttled resume for the rest of the
         // process. The latched row carries the same 'Restart' action.
-        if (!rowAlreadyLit) _showRestartPrompt(_pendingVersion());
+        if (!rowAlreadyLit) _showRestartPrompt();
     }
   }
 
@@ -136,7 +136,8 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
     return version == null || version.isEmpty ? null : version;
   }
 
-  void _showUpdateAvailablePrompt(String? version) {
+  void _showUpdateAvailablePrompt() {
+    final version = _pendingVersion();
     showAppToastOverlay(
       context,
       toast: AppToast(
@@ -150,7 +151,8 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
     );
   }
 
-  void _showRestartPrompt(String? version) {
+  void _showRestartPrompt() {
+    final version = _pendingVersion();
     showAppToastOverlay(
       context,
       toast: AppToast(

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../providers/agent_setup.dart';
 import '../../providers/new_session_picker.dart';
 import '../agent_setup.dart';
+import '../carbon_disclosure_button.dart';
 import 'environment_menu.dart';
 
 class NewSessionAgentSetup extends ConsumerStatefulWidget {
@@ -100,20 +101,12 @@ class _NewSessionAgentSetupState extends ConsumerState<NewSessionAgentSetup> {
                 compactButtons: false,
               ),
               const SizedBox(height: CarbonSpacing.spacing03),
-              CarbonButton(
+              CarbonDisclosureButton(
                 label: _customExpanded
                     ? 'Cancel custom command'
                     : 'Use a custom command',
-                kind: CarbonButtonKind.ghost,
-                neutral: true,
-                flushStart: true,
                 size: CarbonButtonSize.small,
-                icon: CarbonIcon(
-                  _customExpanded
-                      ? CarbonIcons.chevronUp
-                      : CarbonIcons.chevronDown,
-                ),
-                expanded: _customExpanded,
+                open: _customExpanded,
                 onPressed: () =>
                     setState(() => _customExpanded = !_customExpanded),
               ),

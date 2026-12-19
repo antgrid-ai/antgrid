@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../design/widgets/ab_agent_mark.dart';
 import '../../models/scheduler.dart';
+import '../carbon_disclosure_button.dart';
 import 'scheduler_format.dart';
 import 'scheduler_status_glyph.dart';
 
@@ -474,22 +475,14 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
 
   /// [flush] for the phone card, where it sits under the card's lines; the
   /// table keeps it inset among its other actions.
-  Widget _detailsToggle(ScheduleRun r, {bool flush = false}) {
-    final open = _expanded.contains(r.id);
-    final icon = CarbonIcon(
-      open ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-    );
-    return CarbonButton(
-      label: 'Details',
-      kind: CarbonButtonKind.ghost,
-      neutral: true,
-      flushStart: flush,
-      size: CarbonButtonSize.small,
-      expanded: open,
-      icon: icon,
-      onPressed: () => _toggle(r),
-    );
-  }
+  Widget _detailsToggle(ScheduleRun r, {bool flush = false}) =>
+      CarbonDisclosureButton(
+        label: 'Details',
+        flushStart: flush,
+        size: CarbonButtonSize.small,
+        open: _expanded.contains(r.id),
+        onPressed: () => _toggle(r),
+      );
 
   String _trigger(ScheduleRun r) =>
       // The status cell already carries the wait, and a missed record's status

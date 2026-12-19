@@ -9,6 +9,7 @@ import '../util/detached.dart';
 import '../util/external_url.dart';
 import '../utils/platform_utils.dart';
 import 'carbon_confirm.dart';
+import 'carbon_disclosure_button.dart';
 import 'new_session/picker_sources.dart';
 
 Future<void> showAgentSetup(BuildContext context, AgentSetupMachine machine) =>
@@ -211,19 +212,12 @@ class _AgentSetupHelpState extends ConsumerState<AgentSetupHelp> {
                 onPressed: () =>
                     detached('AgentSetup', 'choose computer', _chooseComputer),
               ),
-            CarbonButton(
+            CarbonDisclosureButton(
               label: failed ? 'Troubleshoot' : 'Already installed?',
-              kind: CarbonButtonKind.ghost,
-              neutral: true,
               // Flush only when nothing precedes it in the row.
               flushStart: widget.inDialog || !widget.showComputerChoice,
               size: CarbonButtonSize.small,
-              icon: CarbonIcon(
-                _troubleshooting
-                    ? CarbonIcons.chevronUp
-                    : CarbonIcons.chevronDown,
-              ),
-              expanded: _troubleshooting,
+              open: _troubleshooting,
               onPressed: () =>
                   setState(() => _troubleshooting = !_troubleshooting),
             ),

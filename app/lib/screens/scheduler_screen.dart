@@ -1320,6 +1320,7 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
 
   Widget _attentionCard(AgentSchedule s, ScheduleRun run, DateTime now) {
     final t = _t;
+    final open = run.sessionId == null ? 'View run' : 'Open session';
     return CarbonLayerSurface(
       border: true,
       padding: const EdgeInsets.all(CarbonSpacing.spacing05),
@@ -1356,17 +1357,10 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: CarbonLink(
-              label: run.sessionId == null ? 'View run' : 'Open session',
+              label: open,
               button: true,
-              semanticLabel:
-                  '${run.sessionId == null ? 'View run' : 'Open session'} for ${s.name}',
-              onPressed: _writable
-                  ? () => detached(
-                      'Scheduler',
-                      'action failed',
-                      () => _openOrView(run),
-                    )
-                  : null,
+              semanticLabel: '$open for ${s.name}',
+              onPressed: _guarded(() => _openOrView(run)),
             ),
           ),
         ],
@@ -1424,10 +1418,13 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     semanticLabel: '$label for $name',
     kind: CarbonButtonKind.ghost,
     size: CarbonButtonSize.small,
-    onPressed: _writable
-        ? () => detached('Scheduler', 'action failed', action)
-        : null,
+    onPressed: _guarded(action),
   );
+
+  /// [action] as a press handler, or null while the scheduler is read-only.
+  VoidCallback? _guarded(Future<void> Function() action) => _writable
+      ? () => detached('Scheduler', 'action failed', action)
+      : null;
 
   void _editSchedule(AgentSchedule schedule) => setState(() {
     _editing = true;

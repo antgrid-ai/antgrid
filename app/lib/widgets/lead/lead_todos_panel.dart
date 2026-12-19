@@ -15,6 +15,7 @@ import '../../models/lead_state.dart';
 import '../../providers/now_ticker.dart';
 import '../../util/relative_time.dart';
 import '../carbon_bottom_sheet.dart';
+import '../carbon_disclosure_button.dart';
 import 'lead_issue_link.dart';
 import 'lead_panel_focus.dart';
 
@@ -336,7 +337,7 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
           ),
           const SizedBox(width: CarbonSpacing.spacing03),
           CarbonLink(
-            label: kLeadOpenArrow,
+            label: kLeadOpen,
             icon: const CarbonIcon(CarbonIcons.arrowRight),
             button: true,
             onPressed: () => _openTask(task.id),
@@ -401,15 +402,9 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
               constraints: BoxConstraints(minHeight: t.touchTarget),
               child: Center(
                 widthFactor: 1,
-                child: CarbonButton(
+                child: CarbonDisclosureButton(
                   label: leadSuggestsHeading(suggestions.length),
-                  kind: CarbonButtonKind.ghost,
-                  neutral: true,
-                  flushStart: true,
-                  icon: CarbonIcon(
-                    collapsed ? CarbonIcons.chevronDown : CarbonIcons.chevronUp,
-                  ),
-                  expanded: !collapsed,
+                  open: !collapsed,
                   onPressed: () =>
                       setState(() => _suggestionsOpen = !_suggestionsOpen),
                 ),
@@ -439,15 +434,9 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
       children: [
         Align(
           alignment: AlignmentDirectional.centerStart,
-          child: CarbonButton(
+          child: CarbonDisclosureButton(
             label: leadDroppedToggle(count),
-            kind: CarbonButtonKind.ghost,
-            neutral: true,
-            flushStart: true,
-            icon: CarbonIcon(
-              _droppedOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
-            ),
-            expanded: _droppedOpen,
+            open: _droppedOpen,
             onPressed: () => setState(() => _droppedOpen = !_droppedOpen),
           ),
         ),

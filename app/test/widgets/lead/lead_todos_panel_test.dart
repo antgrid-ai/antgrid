@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/icon_beside.dart';
 import '../../lead/lead_fixtures.dart';
 
 LeadTaskDetailModel _detail(String id, {Map<String, Object?>? todos}) {
@@ -128,16 +129,6 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
   await tester.pump();
 }
 
-/// The chevron drawn beside [text], in the nearest row that holds both.
-CarbonIcons chevronBeside(WidgetTester tester, Finder text) {
-  final row = find.ancestor(of: text, matching: find.byType(Row)).first;
-  return tester
-      .widget<CarbonIcon>(
-        find.descendant(of: row, matching: find.byType(CarbonIcon)),
-      )
-      .icon;
-}
-
 void main() {
   testWidgets('shows every section with its heading', (tester) async {
     await _pump(tester);
@@ -208,12 +199,12 @@ void main() {
 
     expect(find.textContaining('dropped by you'), findsNothing);
     expect(
-      chevronBeside(tester, find.text('Dropped · 2')),
+      iconBeside(tester, find.text('Dropped · 2')),
       CarbonIcons.chevronDown,
     );
     await _tap(tester, find.text('Dropped · 2'));
     expect(
-      chevronBeside(tester, find.text('Dropped · 2')),
+      iconBeside(tester, find.text('Dropped · 2')),
       CarbonIcons.chevronUp,
     );
     expect(
@@ -506,11 +497,11 @@ void main() {
     final sent = await _pump(tester, phone: true);
 
     final suggests = find.text('Orchestrator suggests · 1');
-    expect(chevronBeside(tester, suggests), CarbonIcons.chevronDown);
+    expect(iconBeside(tester, suggests), CarbonIcons.chevronDown);
     expect(find.text('Add a test for the theme switch'), findsNothing);
     await _tap(tester, suggests);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
-    expect(chevronBeside(tester, suggests), CarbonIcons.chevronUp);
+    expect(iconBeside(tester, suggests), CarbonIcons.chevronUp);
     expect(find.text('Start confirmed items in order'), findsOneWidget);
 
     for (final b in find.byType(CarbonButton).evaluate()) {

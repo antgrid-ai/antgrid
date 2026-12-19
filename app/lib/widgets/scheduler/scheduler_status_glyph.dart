@@ -79,9 +79,6 @@ class SchedulerStatusGlyph extends StatelessWidget {
                _ => 'Scheduled',
              };
 
-  /// The largest side a glyph takes: 20 under touch density, 16 compact.
-  static const double extent = 20;
-
   final CarbonIconIndicatorKind _kind;
   final String _word;
   final String? semanticLabel;
