@@ -693,7 +693,7 @@ class _FileFilterResults extends StatelessWidget {
         return CarbonEmptyState(
           error: true,
           heading: 'Search failed',
-          body: '$failure',
+          body: failure,
           action: CarbonButton(label: 'Retry', onPressed: onRetry),
         );
       }
