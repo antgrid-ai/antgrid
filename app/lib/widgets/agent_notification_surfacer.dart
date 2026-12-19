@@ -1,15 +1,15 @@
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:push/push.dart';
 
 import '../design/app_toast.dart';
 import '../models/ab_message.dart';
-import '../models/handler_state.dart' show HandlerEscalation;
+import '../models/session_entry.dart' show SessionEntry;
 import '../navigation/notification_route.dart';
 import '../project/project_session_registry.dart'
-    show projectSessionProvider;
+    show projectSessionProvider, projectSessionRegistryProvider;
 import '../providers/demo_mode.dart';
 import '../providers/device_provisioning.dart' show localDeviceUuidProvider;
 import '../providers/notification_route_apply.dart';
@@ -25,20 +25,9 @@ import '../services/push_identity.dart';
 import '../util/ab_log.dart';
 import '../util/detached.dart';
 import '../utils/notification_routing.dart';
-import 'handler/handler_why.dart' show handlerFallbackQuestion;
 
-/// HAND-MIRRORED in `composePush`'s `handler:escalation` branch
-/// (`bridge/src/push/compose.ts`); CI does not couple the two.
-@visibleForTesting
-String handlerEscalationTitle(HandlerEscalation esc) {
-  if (esc.urgency == 'high') return 'Handler — urgent';
-  // Raised after Handler already replied, so the work went on: the title
-  // must not say the session stopped.
-  return esc.nonBlocking ? 'Handler has a question' : 'Handler needs you';
-}
-
-/// Surfaces agent and Handler attention requests from every warm project; wraps
-/// the root screen because the event streams have no replay.
+/// Surfaces agent attention requests from every warm project; wraps the root
+/// screen because the event streams have no replay.
 class AgentNotificationSurfacer extends ConsumerStatefulWidget {
   const AgentNotificationSurfacer({super.key, required this.child});
 
@@ -110,7 +99,10 @@ class _AgentNotificationSurfacerState
           // The widget can be disposed while decodePush awaits; `context` (used
           // by _onAgentNotification's toast path) is dead after that.
           if (!mounted || decoded == null) return;
-          // Dedup key shared with the live handler stream; null means show it.
+          final route = routeOfPush(decoded);
+          if (_leadOwnsPush(route?.terminalId)) return;
+          // Dedup key shared with the live notification streams; null means
+          // show it.
           final key = pushDedupKey(decoded);
           if (key != null && !_markNotified(key)) {
             return; // already surfaced (this surface or the live stream)
@@ -120,7 +112,7 @@ class _AgentNotificationSurfacerState
           _onAgentNotification(
             title: decoded.title,
             body: decoded.body,
-            route: routeOfPush(decoded),
+            route: route,
           );
         } catch (e) {
           // Async listener: an uncaught throw here is an unhandled rejection.
@@ -132,18 +124,6 @@ class _AgentNotificationSurfacerState
         }
       });
     }
-    ref.listenManual<AsyncValue<ProjectScoped<HandlerEscalation>>>(
-      handlerEscalationsProvider,
-      (prev, next) {
-        final scoped = next.value;
-        if (scoped == null) return;
-        final esc = scoped.message;
-        // Dedup key shared with the FCM path; keying on escalationId alone
-        // keeps the provider's per-rebuild re-seed idempotent.
-        if (!_markNotified(esc.escalationId)) return; // once/id
-        _onHandlerEscalation(esc, scoped.entryId);
-      },
-    );
   }
 
   @override
@@ -167,6 +147,7 @@ class _AgentNotificationSurfacerState
     // A session terminal's id IS the session id (service PTYs use their own,
     // which never matches an active session).
     if (_isViewingSession(msg.terminalId)) return;
+    if (leadOwnsAgentNotification(_sessionOf(entryId, msg.terminalId))) return;
     final hasBody = msg.body != null && msg.body!.isNotEmpty;
     final hasTitle = msg.title != null && msg.title!.isNotEmpty;
     final taskLabel = hasTitle ? msg.title! : 'Agent';
@@ -209,36 +190,39 @@ class _AgentNotificationSurfacerState
 
   /// The name of [sessionId] in [entryId]'s project, or null when it is not
   /// listed. Reads the notification's own project: this spans every warm one.
-  String? _sessionTitle(String entryId, String? sessionId) {
+  String? _sessionTitle(String entryId, String? sessionId) =>
+      _sessionOf(entryId, sessionId)?.name;
+
+  /// The entry for [sessionId] in [entryId]'s project. Walks the unfiltered
+  /// session list on purpose: a hidden worker must still be found so its
+  /// notifications can be suppressed.
+  SessionEntry? _sessionOf(String entryId, String? sessionId) {
     if (sessionId == null || sessionId.isEmpty) return null;
     final session = ref.read(projectSessionProvider(entryId)).value;
     final sessions = session?.sessionsService.currentState.sessions;
     if (sessions == null) return null;
     for (final s in sessions) {
-      if (s.id == sessionId) return s.name;
+      if (s.id == sessionId) return s;
     }
     return null;
   }
 
-  /// Whether [entryId]'s Handler holds an armed slot for [sessionId]. Reads the
-  /// notification's own project: this spans every warm project.
-  bool _handlerArmed(String entryId, String? sessionId) {
-    if (sessionId == null) return false;
-    final session = ref.read(projectSessionProvider(entryId)).value;
-    return session?.handlerService.currentState.sessions[sessionId] != null;
+  /// A push names a session id but no drawer entry the surfacer can trust, so
+  /// every warm project is searched; session ids are minted per session.
+  /// A Lead-run session's notification belongs to the Lead, which surfaces what
+  /// needs the user itself.
+  bool _leadOwnsPush(String? sessionId) {
+    for (final entryId in ref.read(projectSessionRegistryProvider)) {
+      if (leadOwnsAgentNotification(_sessionOf(entryId, sessionId))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   void _onAgentNotificationPush(NotificationPushMessage msg, String entryId) {
     if (_isViewingSession(msg.sessionId)) return;
-    // An armed slot's question is surfaced by [_onHandlerEscalation]; dropping
-    // the agent's copy avoids two buzzes for one question.
-    if (handlerAnnouncesAgentNotification(
-      notificationType: msg.notificationType,
-      sessionId: msg.sessionId,
-      handlerArmed: _handlerArmed(entryId, msg.sessionId),
-    )) {
-      return;
-    }
+    if (leadOwnsAgentNotification(_sessionOf(entryId, msg.sessionId))) return;
     final text = agentNotificationText(
       notificationType: msg.notificationType,
       message: msg.message,
@@ -254,33 +238,6 @@ class _AgentNotificationSurfacerState
         terminalId: msg.sessionId,
         kind: 'agent',
         sourceMessageId: msg.id,
-      ),
-    );
-  }
-
-  void _onHandlerEscalation(HandlerEscalation esc, String entryId) {
-    // Handler escalations name their session in `terminalId`.
-    if (_isViewingSession(esc.terminalId)) return;
-    // Route through the shared surfacer so an escalation from ANY warm project
-    // is surfaced, not just the focused one.
-    final label = handlerEscalationTitle(esc);
-    final question = esc.question.isNotEmpty
-        ? esc.question
-        : handlerFallbackQuestion;
-    final title = notificationHeadline(
-      taskLabel: label,
-      sessionTitle: _sessionTitle(entryId, esc.terminalId),
-    );
-    _onAgentNotification(
-      title: title,
-      // The headline names the session, so the escalation's own title moves
-      // down with the question.
-      body: title == label ? question : '$label — $question',
-      route: NotificationRoute(
-        registrationId: entryId,
-        terminalId: esc.terminalId,
-        kind: 'handler',
-        sourceMessageId: esc.escalationId,
       ),
     );
   }

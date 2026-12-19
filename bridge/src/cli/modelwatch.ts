@@ -1,5 +1,5 @@
 // `antgrid calls`: the headless model calls this machine spawns on the user's own
-// provider accounts — a session title, the handler's decision, its extraction.
+// provider accounts — a session title.
 // Netwatch's sibling and its opposite in shape: that capture is a firehose of
 // frames read seconds after the fact, this one is a few hundred calls a day where
 // the one worth reading happened an hour ago and is three records long.
@@ -44,7 +44,7 @@ export interface ModelwatchCliOptions {
   purpose?: string;
   /**
    * Record the prompt parts the bridge itself authored — the scaffold, the
-   * handler goal, a count for the backlog and a digest for the transcript — for
+   * goal, a count for the backlog and a digest for the transcript — for
    * the life of this run. Metadata is always in the ring; nothing the user or
    * the agent wrote ever is unless someone asked out loud, which is what this
    * flag does.
@@ -59,7 +59,7 @@ export interface ModelwatchCliOptions {
   context?: boolean;
 }
 
-const PURPOSES: readonly ModelCallPurpose[] = ["title", "decision", "extraction"];
+const PURPOSES: readonly ModelCallPurpose[] = ["title"];
 
 /**
  * How much of the ring to replay when nothing was asked for.
@@ -76,8 +76,7 @@ const DEFAULT_LIMIT = 600;
 /**
  * Below this, a retry cannot land, whatever the arithmetic says it is owed.
  *
- * A judge's two attempts share ONE budget (`runWithRetry` in handler/judge.ts),
- * so what the first leaves is the whole of what the second gets. The floor is
+ * A call's two attempts share ONE budget, so what the first leaves is the whole of what the second gets. The floor is
  * not a preference: every headless call pays process startup plus a vendor
  * preamble of twelve to twenty-three thousand tokens before it reads a word of
  * the prompt, and the fastest such call measured on a developer machine still
@@ -260,7 +259,7 @@ function modelCell(a: Attempt): string {
  * Whether the caller ended up USING this attempt's answer.
  *
  * Matched on the outcome's words rather than enumerated, because the vocabulary
- * belongs to the callers (`note` in handler/judge.ts, the title path's own) and a
+ * belongs to the callers (each call path's own) and a
  * closed list here would silently classify the next verb they invent as a
  * success. Every failing leg any of them records names itself with one of these:
  * the answer would not parse, broke a stated rule, ran out of budget, hung,
@@ -567,7 +566,7 @@ export async function runModelwatchCli(opts: ModelwatchCliOptions): Promise<numb
   }
 
   if (!opts.json) {
-    const scope = opts.purpose ? `${opts.purpose} calls only` : "titles, decisions and extractions";
+    const scope = opts.purpose ? `${opts.purpose} calls only` : "titles";
     console.error(paint(`# watching ${host.agentVersion} (pid ${host.pid}) — ${scope}`, "dim", color));
   }
 

@@ -66,6 +66,7 @@ const MARKER = ${JSON.stringify(HOOK_TRIGGER_MARKER)};
 const RUN_HOOK = ${JSON.stringify(RUN_HOOK_SCRIPT)};
 const BUN_EXE = ${JSON.stringify(BUN_EXECUTABLE)};
 try { process.stdin.setRawMode(true); } catch {}
+try { fs.appendFileSync(sink, "RUN_ID:" + process.env.ANTGRID_TERMINAL_ID + ":" + process.env.ANTGRID_RUN_ID + "\\n"); } catch {}
 process.stdout.write("\\u001b[?2004h.");
 process.stdin.on("data", (d) => {
   try { fs.appendFileSync(sink, d); } catch {}
@@ -173,6 +174,24 @@ export function persistedSessions(abDir: string, projectId: string): any[] {
 
 export function sinkText(path: string): string {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
+/**
+ * The run id the bridge stamped on a sink session, read from the sink file.
+ * Callers on `/session-bus/*` must present it: the slot alone is a claim any
+ * local process can make, and the run id is what only the session's own
+ * process tree was handed. Undefined when the session never announced one,
+ * so the call then fails with the refusal a bare caller deserves.
+ */
+export async function sinkRunId(sinkPath: string, terminalId: string, timeoutMs = 10_000): Promise<string | undefined> {
+  const deadline = Date.now() + timeoutMs;
+  const re = new RegExp(`RUN_ID:${terminalId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:(\\S+)`, "g");
+  for (;;) {
+    const found = [...sinkText(sinkPath).matchAll(re)].at(-1)?.[1];
+    if (found) return found;
+    if (Date.now() >= deadline) return undefined;
+    await sleep(50);
+  }
 }
 
 export function countMarkers(text: string, marker: string): number {
@@ -292,10 +311,14 @@ export interface BusCall {
 export async function busCall(
   abDir: string,
   path: string,
-  opts: { terminalId: string; body?: unknown; query?: Record<string, string> },
+  opts: { terminalId: string; runId?: string; body?: unknown; query?: Record<string, string> },
 ): Promise<BusCall> {
   const port = await apiPort(abDir);
-  const params = new URLSearchParams({ terminalId: opts.terminalId, ...opts.query });
+  const params = new URLSearchParams({
+    terminalId: opts.terminalId,
+    ...(opts.runId ? { runId: opts.runId } : {}),
+    ...opts.query,
+  });
   const url = `http://127.0.0.1:${port}/session-bus/${path}?${params.toString()}`;
   const res = await fetch(
     url,
@@ -309,6 +332,15 @@ export async function busCall(
   } catch {
     throw new Error(`${url} -> ${res.status} ${text.slice(0, 200)}`);
   }
+}
+
+/** `busCall` as the sink session named by `terminalId`, presenting the run id that session announced. */
+export async function busCallFor(
+  machine: { abDir: string; sinkPath: string },
+  path: string,
+  opts: { terminalId: string; body?: unknown; query?: Record<string, string> },
+): Promise<BusCall> {
+  return busCall(machine.abDir, path, { ...opts, runId: await sinkRunId(machine.sinkPath, opts.terminalId) });
 }
 
 /** One project verb, answered on its own requestId. `session:result` carries no

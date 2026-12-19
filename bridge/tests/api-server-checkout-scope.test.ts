@@ -65,13 +65,14 @@ function ctx(over: Partial<AgentContext> = {}): AgentContext {
     project: () => ({ id: "p1", path: MAIN.path } as any),
     sendAb: () => {},
     checkoutFor,
+    isLiveRun: () => true,
     ...over,
   };
 }
 
 function url(port: number, path: string, terminalId?: string): string {
   const base = `http://127.0.0.1:${port}${path}`;
-  return terminalId ? `${base}${path.includes("?") ? "&" : "?"}terminalId=${terminalId}` : base;
+  return terminalId ? `${base}${path.includes("?") ? "&" : "?"}terminalId=${terminalId}&runId=run-1` : base;
 }
 
 describe("checkout-scoped loopback routes", () => {
@@ -90,10 +91,10 @@ describe("checkout-scoped loopback routes", () => {
     } finally { srv.stop(); }
   });
 
-  test("a caller that names no terminal still gets the project's own checkout", async () => {
+  test("a caller outside every isolated checkout gets the project's own checkout", async () => {
     const srv = startApiServer(ctx());
     try {
-      const res = await fetch(url(srv.port, "/commands/build/run"), { method: "POST" });
+      const res = await fetch(url(srv.port, "/commands/build/run", "main-agent"), { method: "POST" });
       const body = await res.json() as { output: string };
       expect(realpathSync(body.output.trim())).toBe(MAIN_DIR);
     } finally { srv.stop(); }
@@ -112,7 +113,7 @@ describe("checkout-scoped loopback routes", () => {
   test("a command the caller's checkout does not define is unknown to it", async () => {
     const srv = startApiServer(ctx());
     try {
-      const res = await fetch(url(srv.port, "/commands/iso-only/run"), { method: "POST" });
+      const res = await fetch(url(srv.port, "/commands/iso-only/run", "main-agent"), { method: "POST" });
       expect(res.status).toBe(404);
     } finally { srv.stop(); }
   });

@@ -18,7 +18,6 @@ extension WorkspaceViewUI on WorkspaceView {
     WorkspaceView.files => 'Files',
     WorkspaceView.git => 'Git',
     WorkspaceView.terminals => 'Terminals',
-    WorkspaceView.handler => 'Handler',
   };
 
   CarbonIcons get carbonIcon => switch (this) {
@@ -26,7 +25,6 @@ extension WorkspaceViewUI on WorkspaceView {
     WorkspaceView.files => CarbonIcons.folder,
     WorkspaceView.git => CarbonIcons.branch,
     WorkspaceView.terminals => CarbonIcons.terminal,
-    WorkspaceView.handler => CarbonIcons.security,
   };
 }
 

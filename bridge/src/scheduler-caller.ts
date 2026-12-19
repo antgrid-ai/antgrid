@@ -6,6 +6,10 @@ export interface SchedulerCallerDeps {
   /** Side-effect free: see `SessionManager.isLiveRun`. */
   isLiveRun(id: string, runId: string): boolean;
   launchedBySchedule(id: string): boolean;
+  /** Any row with a lead role, the unreadable marker included. */
+  leadRow(id: string): boolean;
+  /** A lead-made worker, the marker included. */
+  leadOwned(id: string): boolean;
   /** The agent the live run `runId` was LAUNCHED as: the session's own tool,
    *  else what its checkout's antgrid.yaml named at that launch (a worktree
    *  reads its own file). Never the file as it reads now, which can have been
@@ -36,6 +40,9 @@ export function resolveSchedulerCaller(
   if (!terminalId || !runId) throw new SchedulerRefusal("NOT_A_SESSION", NOT_A_SESSION);
   const entry = deps.session(terminalId);
   if (!entry || entry.archived || !deps.isLiveRun(terminalId, runId)) {
+    throw new SchedulerRefusal("NOT_A_SESSION", NOT_A_SESSION);
+  }
+  if (deps.leadRow(terminalId) || deps.leadOwned(terminalId)) {
     throw new SchedulerRefusal("NOT_A_SESSION", NOT_A_SESSION);
   }
 

@@ -14,6 +14,7 @@ function deps(entry = session(), overrides: Partial<MemoryCallerDeps> = {}): Mem
     isLiveRun: (id, run) => id === entry.id && run === "live-run",
     runAgent: () => "codex",
     checkoutExists: (id) => id === "checkout",
+    leadRow: () => false,
     ...overrides,
   };
 }
@@ -45,6 +46,12 @@ describe("memory caller binding", () => {
       deps(session(), { runAgent: () => undefined }),
       deps(session({ command: "custom" })),
     ]) expect(() => resolveMemoryCaller(d, "session", "live-run")).toThrow();
+  });
+
+  test("refuses a row whose lead role is unreadable, not the Lead itself", () => {
+    expect(() => resolveMemoryCaller(deps(session(), { leadRow: () => true }), "session", "live-run")).toThrow();
+    expect(resolveMemoryCaller(deps(session({ mode: "chat", role: "lead" } as Partial<SessionEntry>)), "session", "live-run"))
+      .toMatchObject({ session_id: "session", run_id: "live-run" });
   });
 
   test("resolves a live chat session like a terminal one", () => {

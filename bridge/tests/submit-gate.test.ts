@@ -30,7 +30,7 @@ test("a submit into a guest already reading goes synchronously", () => {
 
   gate.run("t1", () => sent.push("reply"));
 
-  // Not after a tick: the Handler auto-reply and the `continue` nudge take this
+  // Not after a tick: a supervisor reply and the `continue` nudge take this
   // path on every turn, and a scheduling hop here would be paid forever.
   expect(sent).toEqual(["reply"]);
 });

@@ -140,19 +140,11 @@ class LocalNotificationService {
   /// throw into the swallowed log below — after which Windows notifications
   /// silently stop appearing.
   ///
-  /// Still no `actions:`, because an escalation's quick choices have nowhere to
-  /// go: they are not in the sealed payload, and an answer must be sealed on a
-  /// live peer session (`HandlerService.reply` → `ProjectSession.send`), which a
-  /// background/headless isolate does not have and no offline queue holds. On
-  /// iOS the escalation notification is not ours at all — the NSE in
-  /// `ios/NotificationService` renders the APNs alert, and the forked `push`
-  /// plugin never forwards `response.actionIdentifier`.
-  ///
-  /// TODO(handler): quick-choice notification actions need, in order:
-  /// `choices` sealed into the push payload and carried through `DecodedPush`;
-  /// a pending-answer store flushed once `handler:status` replays the
-  /// still-unanswered escalation; then `showsUserInterface: true` actions here
-  /// so the tap resumes the app instead of a headless isolate.
+  /// No `actions:`: an answer must go out on a live peer session, which a
+  /// background/headless isolate does not have. On iOS the notification is not
+  /// ours at all — the NSE in `ios/NotificationService` renders the APNs alert,
+  /// and the forked `push` plugin never forwards `response.actionIdentifier`.
+  /// A tap opens the task in the app.
   ///
   /// [tag] makes the notification REPLACE whatever this app last posted under
   /// the same tag, so a thread shows only its latest state: the id becomes

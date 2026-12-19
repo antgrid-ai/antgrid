@@ -19,6 +19,7 @@ class TurnFoldRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
+    final touch = theme.isTouch;
     final buf = StringBuffer(
       data.duration == null
           ? 'Worked'
@@ -34,12 +35,16 @@ class TurnFoldRow extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: theme.typography.label.copyWith(
-          color: theme.colors.textSecondary,
+          color: touch ? theme.colors.textHelper : theme.colors.textSecondary,
         ),
       ),
       trailing: [
         if (data.hasError) const TranscriptStatusIcon('error'),
-        Text('${data.hiddenCount} hidden', style: transcriptHelperStyle(context)),
+        if (!touch)
+          Text(
+            '${data.hiddenCount} hidden',
+            style: transcriptHelperStyle(context),
+          ),
       ],
     );
   }

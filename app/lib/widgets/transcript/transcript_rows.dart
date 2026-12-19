@@ -6,7 +6,25 @@ import 'explore_items.dart';
 /// children keep identity while the transcript streams.
 sealed class TranscriptRow {
   const TranscriptRow();
+
+  /// A row that a feature outside the transcript renders through the builder
+  /// it registered for [kind]. [key] must be unique among that kind's rows.
+  const factory TranscriptRow.extension(
+    String kind,
+    Object payload, {
+    required String key,
+  }) = ExtensionRowData;
+
   String get rowKey;
+}
+
+class ExtensionRowData extends TranscriptRow {
+  final String kind;
+  final Object payload;
+  final String key;
+  const ExtensionRowData(this.kind, this.payload, {required this.key});
+  @override
+  String get rowKey => 'ext:$kind:$key';
 }
 
 class MessageRowData extends TranscriptRow {
@@ -17,12 +35,17 @@ class MessageRowData extends TranscriptRow {
   // real source time the bridge stamped. Null when unknown.
   final DateTime? timestamp;
   final AgentTokenUsage? usage;
+
+  /// The settled turn's closing assistant message; it carries the turn's Copy
+  /// action.
+  final bool isReply;
   const MessageRowData(
     this.item, {
     this.turnId = '',
     required this.isUser,
     this.timestamp,
     this.usage,
+    this.isReply = false,
   });
   @override
   String get rowKey => 'msg:${item.itemId}';
@@ -434,6 +457,26 @@ _TurnRows _deriveTurn(
         );
       } else {
         turnRows.add(UsageRowData(anchorKey: turn.turnId, usage: turnUsage));
+      }
+    }
+  }
+
+  // Last, so the usage rebuilds above cannot drop the flag. Only a settled
+  // turn: a streaming turn's last message changes under the reader, and a Copy
+  // button appearing and vanishing would jump the list.
+  if (settled) {
+    final i = turnRows.lastIndexWhere((r) => r is MessageRowData);
+    if (i >= 0) {
+      final row = turnRows[i] as MessageRowData;
+      if (!row.isUser) {
+        turnRows[i] = MessageRowData(
+          row.item,
+          turnId: row.turnId,
+          isUser: false,
+          timestamp: row.timestamp,
+          usage: row.usage,
+          isReply: true,
+        );
       }
     }
   }

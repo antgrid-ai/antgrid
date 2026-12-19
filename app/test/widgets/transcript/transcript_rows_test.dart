@@ -502,6 +502,64 @@ void main() {
     expect(keys.toSet().length, keys.length);
   });
 
+  group('closing reply', () {
+    List<MessageRowData> messages(AgentSessionState state) => deriveRows(
+      state,
+      expandedTurnIds: const {'t1'},
+    ).whereType<MessageRowData>().toList();
+
+    test("only a settled turn's closing assistant message is the reply", () {
+      final items = [
+        _item('u1', 'message', role: 'user', text: 'go'),
+        _item('a1', 'message', role: 'assistant', text: 'looking'),
+        _item('c1', 'tool_call'),
+        _item('a2', 'message', role: 'assistant', text: 'done'),
+      ];
+      final settled = messages(_turn(items));
+      expect(settled.map((m) => m.isReply), [false, false, true]);
+
+      expect(
+        messages(_turn(items, settled: false)).any((m) => m.isReply),
+        isFalse,
+      );
+
+      final endsOnUser = messages(
+        _turn([
+          _item('a1', 'message', role: 'assistant', text: 'hm'),
+          _item('u1', 'message', role: 'user', text: 'wait'),
+        ]),
+      );
+      expect(endsOnUser.any((m) => m.isReply), isFalse);
+    });
+
+    test('the reply keeps usage and timestamp', () {
+      final when = DateTime(2026, 7, 3, 12);
+      final state = AgentSessionState(
+        turns: [
+          AgentTurn(
+            turnId: 't1',
+            stopReason: 'end_turn',
+            items: [
+              _item('u1', 'message', role: 'user', text: 'go'),
+              _item(
+                'a1',
+                'message',
+                role: 'assistant',
+                text: 'done',
+                timestamp: when,
+              ),
+            ],
+          ),
+        ],
+        usageByTurn: {'t1': const AgentTokenUsage(totalTokens: 1200)},
+      );
+      final reply = messages(state).last;
+      expect(reply.isReply, isTrue);
+      expect(reply.usage?.totalTokens, 1200);
+      expect(reply.timestamp, when);
+    });
+  });
+
   group('usage footers', () {
     AgentSessionState settledTurn({
       Map<String, AgentTokenUsage> usageByItem = const {},
@@ -835,5 +893,6 @@ String _describe(TranscriptRow r) {
       'Prompt ${r.rowKey} id=${r.id} permission=${r.isPermission}',
     UsageRowData() =>
       'Usage ${r.rowKey} anchor=${r.anchorKey} usage=${id(r.usage)}',
+    ExtensionRowData() => 'Extension ${r.rowKey} payload=${id(r.payload)}',
   };
 }

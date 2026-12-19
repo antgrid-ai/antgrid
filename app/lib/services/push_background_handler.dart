@@ -11,8 +11,8 @@ import '../util/ab_log.dart';
 import 'local_notification_service.dart';
 import 'push_identity.dart';
 
-/// Decoded push payload. `kind` distinguishes handler-escalation urgency from
-/// ordinary agent notifications; the routing ids say what the push is about.
+/// Decoded push payload. `kind` distinguishes Lead pushes from ordinary agent
+/// notifications; the routing ids say what the push is about.
 /// Split across two bridge files: `compose.ts` narrows the message union and so
 /// is the only place `terminalId`, `sourceMessageId`, `kind` and the strings can
 /// be read; `push-dispatcher.ts` stamps `projectId` and `machineUuid`, which the
@@ -45,6 +45,8 @@ typedef DecodedPush = ({
   String? machineUuid,
   String? terminalId,
   String? sourceMessageId,
+  String? taskId,
+  String? leadEvent,
   DateTime? sentAt,
 });
 
@@ -81,17 +83,32 @@ const kPushLateAfter = Duration(minutes: 5);
 /// a burst, and only from 15 on (notification cooldown lowers the volume).
 const kPushAlertGap = Duration(seconds: 30);
 
+/// Lead events that always ring when on time: each is something only the user can answer.
+/// Mirrors LeadPushEvent in the bridge's push/compose.ts; a gate test fails on drift.
+const kLeadAlwaysRingEvents = {
+  'needs_you',
+  'worker_exited',
+  'lead_stopped',
+  'lead_unavailable',
+};
+
+/// Lead events that follow the ordinary burst rule.
+const kLeadOrdinaryEvents = {'done'};
+
 /// Whether [decoded], arriving at [now], should ring, given when the last push
 /// alert rang.
 ///
-/// A Handler escalation that arrives on time always rings: it is the one push
-/// the user must answer, so a burst of routine pushes must not mute it. A late
-/// one is as stale as any other. A [lastAlertAt] in the future means the device
+/// A Lead push that needs the user and arrives on time always rings, so a burst
+/// of routine pushes must not mute it; a Lead "done" is ordinary. A late one is
+/// as stale as any other. A [lastAlertAt] in the future means the device
 /// clock moved back, which says nothing about a burst.
 bool pushShouldAlert(DecodedPush decoded, DateTime now, DateTime? lastAlertAt) {
   final sentAt = decoded.sentAt;
   if (sentAt != null && now.difference(sentAt) > kPushLateAfter) return false;
-  if (decoded.kind == 'handler' || lastAlertAt == null) return true;
+  if (lastAlertAt == null) return true;
+  if (decoded.kind == 'lead' && kLeadAlwaysRingEvents.contains(decoded.leadEvent)) {
+    return true;
+  }
   return now.isBefore(lastAlertAt) ||
       now.difference(lastAlertAt) >= kPushAlertGap;
 }
@@ -147,11 +164,9 @@ typedef NotificationSlot = ({String tag, String groupKey});
 /// no slot rather than a guessed one, since a wrong slot silently erases an
 /// unrelated alert.
 ///
-/// A Handler escalation is a thread of its own, keyed by its escalation id: it
-/// is the one alert the user must answer, and the session it names keeps
-/// pushing after it, so sharing the session's tag would let a later "idle"
-/// replace the question. Mirrors `pushCollapseKey` in the bridge's
-/// `push-dispatcher.ts`, which keeps APNs from collapsing the two either.
+/// A Lead push is a thread per task: it mirrors the bridge collapse key
+/// `"lead:" + (taskId ?? "lead")`, so each task keeps its own notification and
+/// a later push for one task never replaces another's.
 NotificationSlot? notificationSlotOf(DecodedPush decoded) {
   final machineUuid = decoded.machineUuid;
   final projectId = decoded.projectId;
@@ -159,14 +174,10 @@ NotificationSlot? notificationSlotOf(DecodedPush decoded) {
   final groupKey = '$machineUuid|$projectId';
   final terminalId = decoded.terminalId;
   final thread = terminalId == null ? groupKey : '$groupKey|$terminalId';
-  if (decoded.kind != 'handler') return (tag: thread, groupKey: groupKey);
-  final escalationId = decoded.sourceMessageId;
-  return (
-    tag: escalationId == null
-        ? '$thread|handler'
-        : '$thread|handler|$escalationId',
-    groupKey: groupKey,
-  );
+  if (decoded.kind == 'lead') {
+    return (tag: '$thread|lead|${decoded.taskId ?? 'lead'}', groupKey: groupKey);
+  }
+  return (tag: thread, groupKey: groupKey);
 }
 
 /// The bridge's `sentAt` (epoch milliseconds) as a time, or null for anything
@@ -219,6 +230,7 @@ NotificationRoute? routeOfPush(DecodedPush decoded) {
     terminalId: terminalId,
     sourceMessageId: decoded.sourceMessageId,
     kind: decoded.kind,
+    taskId: decoded.taskId,
   );
 }
 
@@ -261,6 +273,8 @@ Future<DecodedPush?> decodePush(
       machineUuid: namedOrNull(m['machineUuid']),
       terminalId: namedOrNull(m['terminalId']),
       sourceMessageId: namedOrNull(m['sourceMessageId']),
+      taskId: namedOrNull(m['taskId']),
+      leadEvent: namedOrNull(m['leadEvent']),
       sentAt: _sentAtOrNull(m['sentAt']),
     );
   } catch (_) {

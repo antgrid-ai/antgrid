@@ -4,7 +4,6 @@ import '../models/pending_nav.dart';
 import '../models/workspace_view.dart';
 import 'agent_transport.dart' show selectedTargetProvider;
 import 'providers.dart';
-import 'sessions.dart' show activeSessionIdProvider;
 import 'value_controller.dart';
 
 /// Which workspace tab is actually ON SCREEN, or null when none is.
@@ -36,8 +35,8 @@ final visibleWorkspaceViewProvider =
 /// change, and clears it on consumption.
 ///
 /// Also the only safe way to reveal a view in the same turn as a SESSION
-/// switch, which is why the session kebab's attention row writes here rather
-/// than calling [revealWorkspaceViewControlProvider]: a focus change arms the
+/// switch, which is why such a caller writes here rather than calling
+/// [revealWorkspaceViewControlProvider]: a focus change arms the
 /// shell's per-session UI restore, and that restore re-applies the target
 /// session's own saved tab after any tab the caller selected first. The drain
 /// runs after it.
@@ -68,23 +67,6 @@ final pendingAgentPageProvider =
       () => ValueController(null),
     );
 
-/// Reveals the Handler tab right now, for a caller with no session switch to
-/// make.
-///
-/// The pending agent-page stamp is cleared first and that order is the whole
-/// point of the function: the shell drains that stamp LAST, so a request left
-/// by an earlier navigation would override the tab this just revealed. Every
-/// caller owes that clear, and a second hand-written copy of the pair is where
-/// one of them stops owing it.
-///
-/// The other half of the handover — the one that DOES move focus — belongs to
-/// `AgentPanel.openHandler`, which writes [pendingWorkspaceViewProvider]
-/// instead for the reason spelled out there.
-void revealHandlerTabNow(WidgetRef ref) {
-  ref.read(pendingAgentPageProvider.notifier).set(null);
-  ref.read(revealWorkspaceViewControlProvider)?.call(WorkspaceView.handler);
-}
-
 /// A file a navigation named, waiting for the file explorer to open it.
 ///
 /// Grouped with [pendingWorkspaceViewProvider] because a file is only reachable
@@ -113,62 +95,22 @@ final pendingFilePathProvider =
 /// the phone and nowhere else would ship green, because nothing iterating that
 /// enum is under test.
 ///
-/// Handler is the conditional view: offered only while the focused session is
-/// armed, or has a Handler question of its own still waiting. Disarming hides
-/// it at once — a pane showing it falls back to Files. Matched on the session's
-/// own id, so another session's Handler never puts the tab here.
-///
-/// A Handler state that has not been [HandlerState.heard] says nothing about
-/// arming, so it keeps the last answer for the same session instead: a host
-/// restart or a Retry builds the project a fresh, empty service, and reading
-/// that as a disarm blinks the tab away until the first status lands.
+/// Every view is offered today; the provider stays the single list all three
+/// surfaces read.
 final visibleWorkspaceViewsProvider =
     NotifierProvider<_VisibleWorkspaceViews, List<WorkspaceView>>(
       _VisibleWorkspaceViews.new,
       name: 'visibleWorkspaceViews',
     );
 
-/// One shared instance, as [WorkspaceView.values] is for the other branch: a
-/// fresh list is never `==` to the last one, so a rebuild that leaves the
-/// Handler hidden would still notify every surface rendering the tabs.
-final _withoutHandler = List<WorkspaceView>.unmodifiable([
-  for (final v in WorkspaceView.values)
-    if (v != WorkspaceView.handler) v,
-]);
-
 class _VisibleWorkspaceViews extends Notifier<List<WorkspaceView>> {
-  String? _answeredFor;
-  bool _handlerShown = false;
-
   @override
-  List<WorkspaceView> build() {
-    final activeId = ref.watch(activeSessionIdProvider);
-    final handler = ref.watch(
-      handlerStateProvider.select((v) {
-        final s = v.value;
-        if (s == null) return (on: false, heard: false);
-        final on =
-            activeId != null &&
-            (s.sessions.containsKey(activeId) ||
-                s.escalations.any((e) => e.terminalId == activeId));
-        return (on: on, heard: s.heard);
-      }),
-    );
-    final held = !handler.heard && _answeredFor == activeId && _handlerShown;
-    _answeredFor = activeId;
-    _handlerShown = handler.on || held;
-    return _handlerShown ? WorkspaceView.values : _withoutHandler;
-  }
+  List<WorkspaceView> build() => WorkspaceView.values;
 }
 
-/// Counts the workspace views advertise on their tab: unstaged git files, and
-/// escalations the handler is waiting on.
+/// Counts the workspace views advertise on their tab: unstaged git files.
 ///
-/// Both are scoped to what their tab actually shows — the focused checkout for
-/// git, the focused session for the handler. A handler badge counting the whole
-/// project would send the user to a tab narrowed past the escalation it
-/// promised; the session kebab's attention row is what carries the project-wide
-/// count, and it moves focus to the session it counted on the way in.
+/// Scoped to what the tab actually shows, the focused checkout.
 ///
 /// A provider rather than a WorkspaceShell method because the agent bar's
 /// workspace menu lists the same views from outside that State, and a menu that
@@ -176,24 +118,15 @@ class _VisibleWorkspaceViews extends Notifier<List<WorkspaceView>> {
 /// no badge at all.
 final workspaceBadgesProvider = Provider<Map<WorkspaceView, int>>((ref) {
   // `.select` so this provider only recomputes when the derived COUNT changes,
-  // not on every fileTreeStateProvider/handlerStateProvider emission — a plain
-  // `.watch` rebuilt WorkspaceMenuPanel and WorkspaceShellState.build() on any
-  // file-tree or handler-state churn, since the fresh `Map` literal returned
-  // below is never `==` to the last one and so always notified. Same hazard,
-  // same fix as [workspaceMenuControlProvider]'s doc.
+  // not on every fileTreeStateProvider emission — a plain `.watch` rebuilt
+  // WorkspaceMenuPanel and WorkspaceShellState.build() on any file-tree churn,
+  // since the fresh `Map` literal returned below is never `==` to the last one
+  // and so always notified. Same hazard, same fix as
+  // [workspaceMenuControlProvider]'s doc.
   final gitCount = ref.watch(
     fileTreeStateProvider.select((s) => s.value?.gitFileStatuses.length ?? 0),
   );
-  // Off the narrowed state rather than a second `sessions[activeId]` lookup of
-  // its own: the tab and its badge must never be able to answer differently
-  // about what the tab holds, and one narrowing rule is what guarantees it.
-  final pending = ref.watch(
-    focusedSessionHandlerStateProvider.select((s) => s.escalationBadgeCount),
-  );
-  return {
-    if (gitCount > 0) WorkspaceView.git: gitCount,
-    if (pending > 0) WorkspaceView.handler: pending,
-  };
+  return {if (gitCount > 0) WorkspaceView.git: gitCount};
 });
 
 /// Lines added and removed across the whole worktree vs HEAD.

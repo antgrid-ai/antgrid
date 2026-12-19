@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:antgrid/constants/breakpoints.dart';
 import 'package:antgrid/launcher/host_control_client.dart';
-import 'package:antgrid/models/handler_state.dart';
 import 'package:antgrid/models/terminal_models.dart';
 import 'package:antgrid/providers/account_agents.dart';
 import 'package:antgrid/providers/agent_transport.dart';
@@ -97,18 +96,14 @@ void main() {
             (_) async => 'test-local-device',
           ),
           selectedRegistrationIdProvider.overrideWith((ref) => projectId),
-          // A focused id makes projectSessionProvider reachable — the handler
-          // control resolves its service through serviceWhenReady — so hand
-          // that session a transport instead of letting the real family look
-          // for a folder and a socket.
+          // A focused id makes projectSessionProvider reachable, so hand that
+          // session a transport instead of letting the real family look for a
+          // folder and a socket.
           agentTransportForProvider.overrideWith(
             (ref, projectId) async => FakeAgentTransport(),
           ),
           terminalStateProvider.overrideWith(
             (ref) => Stream.value(const TerminalState()),
-          ),
-          handlerStateProvider.overrideWith(
-            (ref) => Stream.value(const HandlerState.initial()),
           ),
           windowChromeProvider.overrideWithValue(FakeWindowChrome()),
         ],
@@ -229,8 +224,7 @@ void main() {
   // The title bar carries no fallback for the session mode control — unlike
   // the old handover behavior, an unmounted agent bar (e.g. an expanded
   // context panel) leaves the mode control unreachable rather than relocating
-  // it up here, same as it carries none for the agent mark or the handler
-  // shield. The chip is machine-scoped and unaffected either way.
+  // it up here, same as it carries none for the agent mark. The chip is machine-scoped and unaffected either way.
   testWidgets(
     'the title bar never carries the session menu, mounted agent bar or not',
     (tester) async {
