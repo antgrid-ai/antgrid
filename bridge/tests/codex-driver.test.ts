@@ -533,7 +533,76 @@ describe("CodexDriver", () => {
     expect(requests.map((r) => r.method)).toEqual(["initialize", "thread/resume"]);
   });
 
-  it("resumes an existing thread and replays its history", async () => {
+  // What codex 0.177 does with a paginated thread: the resume carries no turns
+  // and the history comes back a page at a time.
+  it("resumes with excludeTurns and replays the history paged from thread/turns/list", async () => {
+    const sent: AbMessage[] = [];
+    const turn = (id: string) => ({ id, status: "completed", items: [
+      { id: `${id}-u`, type: "userMessage", content: [{ type: "text", text: `ask ${id}` }] },
+      { id: `${id}-a`, type: "agentMessage", text: `answer ${id}` },
+    ] });
+    const { ep, requests } = makeFakeEndpoint({
+      onRequest: (method, params) => {
+        if (method === "thread/resume") return { thread: { id: "th-p", historyMode: "paginated", turns: [] } };
+        if (method === "thread/turns/list") {
+          return params.cursor === "c1"
+            ? { data: [turn("t2")], nextCursor: null }
+            : { data: [turn("t0"), turn("t1")], nextCursor: "c1" };
+        }
+        return {};
+      },
+    });
+    const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: (m) => sent.push(m), cwd: "/x" });
+    await driver.start("th-p");
+
+    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-p", excludeTurns: true });
+    expect(requests.filter((r) => r.method === "thread/turns/list").map((r) => r.params)).toEqual([
+      { threadId: "th-p", sortDirection: "asc", itemsView: "full", limit: 100 },
+      { threadId: "th-p", sortDirection: "asc", itemsView: "full", limit: 100, cursor: "c1" },
+    ]);
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
+    const frames: any[] = (sent.find((m) => m.type === "agent:transcript-replay") as any).frames;
+    expect(frames.filter((f) => f.type === "agent:turn-start").map((f) => f.turnId)).toEqual(["t0", "t1", "t2"]);
+    expect(frames.filter((f) => f.type === "agent:item-added").map((f) => f.itemId)).toEqual(
+      ["t0-u", "t0-a", "t1-u", "t1-a", "t2-u", "t2-a"],
+    );
+  });
+
+  it("hydrates a resume through thread/read when codex lacks thread/turns/list", async () => {
+    const sent: AbMessage[] = [];
+    const { ep, requests } = makeFakeEndpoint({
+      onRequest: (method) => {
+        if (method === "thread/resume") return { thread: { id: "th-o", turns: [] } };
+        if (method === "thread/turns/list") throw new Error("unknown variant `thread/turns/list`, expected one of `thread/start`");
+        if (method === "thread/read") {
+          return { thread: { id: "th-o", turns: [{ id: "t0", items: [{ id: "i1", type: "agentMessage", text: "prior" }] }] } };
+        }
+        return {};
+      },
+    });
+    const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: (m) => sent.push(m), cwd: "/x" });
+    await driver.start("th-o");
+
+    expect(requests.find((r) => r.method === "thread/read")?.params).toEqual({ threadId: "th-o", includeTurns: true });
+    const frames: any[] = (sent.find((m) => m.type === "agent:transcript-replay") as any).frames;
+    expect(frames.filter((f) => f.type === "agent:item-added").map((f) => f.itemId)).toEqual(["i1"]);
+  });
+
+  it("fails the resume when paging the history fails for any other reason", async () => {
+    const { ep, requests } = makeFakeEndpoint({
+      onRequest: (method) => {
+        if (method === "thread/resume") return { thread: { id: "th-p", turns: [] } };
+        if (method === "thread/turns/list") throw new Error("request timed out");
+        return {};
+      },
+    });
+    const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: () => {}, cwd: "/x" });
+    await expect(driver.start("th-p")).rejects.toThrow("Could not resume Codex thread th-p: request timed out");
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
+  });
+
+  // A codex build that predates excludeTurns ignores it.
+  it("replays history the resume returns inline without paging it again", async () => {
     const sent: AbMessage[] = [];
     const { ep, requests } = makeFakeEndpoint({
       onRequest: (method) => {
@@ -554,6 +623,7 @@ describe("CodexDriver", () => {
     expect(id).toBeUndefined();
     expect(requests.some((r) => r.method === "thread/resume" && r.params.threadId === "th-resumed")).toBe(true);
     expect(requests.some((r) => r.method === "thread/start")).toBe(false);
+    expect(requests.some((r) => r.method === "thread/turns/list")).toBe(false);
     // Replayed history reaches the app as ONE batched frame: per-frame replay
     // exceeds the relay's rate limit, which drops the overflow (losing the
     // trailing turn-end) with no retransmit.
@@ -570,19 +640,17 @@ describe("CodexDriver", () => {
     expect(await driver.getTranscriptSnapshot()).toEqual([]);
   });
 
-  it("getTranscriptSnapshot re-derives completed turns via thread/read, excluding the in-progress turn", async () => {
+  it("getTranscriptSnapshot re-derives completed turns via thread/turns/list, excluding the in-progress turn", async () => {
     const { ep, requests } = makeFakeEndpoint({
       onRequest: (method) => {
         if (method === "thread/start") return { thread: { id: "th1" } };
-        if (method === "thread/read") {
+        if (method === "thread/turns/list") {
           return {
-            thread: {
-              id: "th1",
-              turns: [
-                { id: "t0", status: "completed", items: [{ id: "i1", type: "agentMessage", text: "done" }] },
-                { id: "t1", status: "inProgress", items: [{ id: "i2", type: "agentMessage", text: "streaming" }] },
-              ],
-            },
+            data: [
+              { id: "t0", status: "completed", items: [{ id: "i1", type: "agentMessage", text: "done" }] },
+              { id: "t1", status: "inProgress", items: [{ id: "i2", type: "agentMessage", text: "streaming" }] },
+            ],
+            nextCursor: null,
           };
         }
         return {};
@@ -592,25 +660,27 @@ describe("CodexDriver", () => {
     await driver.start();
     const frames = await driver.getTranscriptSnapshot();
 
-    expect(requests.some((r) =>
-      r.method === "thread/read" && r.params.threadId === "th1" && r.params.includeTurns === true,
-    )).toBe(true);
+    expect(requests.find((r) => r.method === "thread/turns/list")?.params).toEqual(
+      { threadId: "th1", sortDirection: "asc", itemsView: "full", limit: 100 },
+    );
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
     const turnStarts = frames.filter((m) => m.type === "agent:turn-start").map((m: any) => m.turnId);
     expect(turnStarts).toEqual(["t0"]);
     expect(frames.filter((m) => m.type === "agent:item-added").length).toBe(1);
   });
 
-  it("getTranscriptSnapshot fails soft to [] when thread/read throws", async () => {
-    const { ep } = makeFakeEndpoint({
+  it("getTranscriptSnapshot fails soft to [] when listing turns throws", async () => {
+    const { ep, requests } = makeFakeEndpoint({
       onRequest: (method) => {
         if (method === "thread/start") return { thread: { id: "th1" } };
-        if (method === "thread/read") throw new Error("boom");
+        if (method === "thread/turns/list") throw new Error("boom");
         return {};
       },
     });
     const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: () => {}, cwd: "/x" });
     await driver.start();
     expect(await driver.getTranscriptSnapshot()).toEqual([]);
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
   });
 
   // A driver whose thread holds turns t-a, t-b, t-c (seen live); `script`
@@ -1069,7 +1139,7 @@ describe("CodexDriver memory guidance", () => {
   it("resume sends developerInstructions and injects one developer message", async () => {
     const { start, requests } = run({ guidance: async () => GUIDE, resumeId: "th-r" });
     await start();
-    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r", developerInstructions: GUIDE });
+    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r", excludeTurns: true, developerInstructions: GUIDE });
     const inject = requests.find((r) => r.method === "thread/inject_items");
     expect(inject?.params).toEqual({
       threadId: "th-r",
@@ -1089,7 +1159,7 @@ describe("CodexDriver memory guidance", () => {
     const { start, requests } = run({ guidance: async () => undefined, resumeId: "th-r" });
     await start();
     expect(requests.some((r) => r.method === "thread/inject_items")).toBe(false);
-    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r" });
+    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r", excludeTurns: true });
   });
 });
 
