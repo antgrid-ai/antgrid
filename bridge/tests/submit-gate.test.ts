@@ -30,7 +30,7 @@ test("a submit into a guest already reading goes synchronously", () => {
 
   gate.run("t1", () => sent.push("reply"));
 
-  // Not after a tick: the Handler auto-reply and the `continue` nudge take this
+  // Not after a tick: a supervisor reply and the `continue` nudge take this
   // path on every turn, and a scheduling hop here would be paid forever.
   expect(sent).toEqual(["reply"]);
 });
@@ -190,6 +190,18 @@ test("a startup prompt on screen holds a submit past the readiness bound until i
   gate.startupScreen("t1", false);
   await tick();
   expect(sent).toEqual(["handoff"]);
+});
+
+test("startupPromptShowing is true only while a startup prompt is on screen", () => {
+  const gate = new SubmitGate(60_000);
+  gate.holdForStartup("t1");
+  expect(gate.startupPromptShowing("t1")).toBe(false);
+  gate.markReady("t1");
+  gate.startupScreen("t1", true);
+  expect(gate.startupPromptShowing("t1")).toBe(true);
+  gate.startupScreen("t1", false);
+  expect(gate.startupPromptShowing("t1")).toBe(false);
+  expect(gate.startupPromptShowing("never-held")).toBe(false);
 });
 
 // Cursor's dialog never enables the mode, so the guest is not reading when the

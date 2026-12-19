@@ -4,7 +4,7 @@
 //
 // DECODE, NEVER VERIFY, and that is the whole security story. The token arrived
 // over TLS from web into this process's own memory, and the only adversary a
-// bridge-side entitlement gate faces is the machine's owner — who can patch the
+// bridge-side reader of these claims faces is the machine's owner — who can patch the
 // binary regardless. Signature verification is the relay's job
 // (relay/src/license/verify.ts), which holds the JWKS; duplicating it here would
 // add an online dependency to a local feature and buy nothing.

@@ -36,7 +36,7 @@ export interface OpencodeClientLike {
   prompt(sessionId: string, text: string, opts?: OpencodePromptOpts): Promise<void>;
   abort(sessionId: string): Promise<void>;
   summarize(sessionId: string): Promise<void>;
-  replyPermission(sessionId: string, permissionId: string, response: "once" | "always" | "reject"): Promise<void>;
+  replyPermission(sessionId: string, permissionId: string, response: "once" | "always" | "reject", message?: string): Promise<void>;
   // null cancels the form.
   replyForm(sessionId: string, formId: string, content: McpElicitationContent | null): Promise<void>;
   listCommands(): Promise<any[]>;
@@ -576,10 +576,8 @@ export class OpencodeDriver extends ChatSession {
       // flag set would make the next turn's first busy status report a
       // limit_cleared that cancels this failure's own park before it can wake.
       this.retrying = false;
-      // Reported BEFORE the turn-end frame: both reach the handler engine on the
-      // same serialized chain, and only a park that is already in place swallows
-      // the turn boundary instead of spending a judge call on a failure the
-      // provider is refusing anyway.
+      // Reported BEFORE the turn-end frame, so a reader of the lifecycle sees the
+      // failure's cause before the turn boundary it explains.
       if (!cancelled) this.reportTerminalFailure(p?.error, error.category);
       this.closeTurn({
         stopReason: cancelled ? "cancelled" : "error",
@@ -620,10 +618,10 @@ export class OpencodeDriver extends ChatSession {
         { optionId: "always", label: "Always allow", kind: "allow_always" },
         { optionId: "reject", label: "Deny", kind: "reject" },
       ],
-    }, (optionId) => {
+    }, (optionId, note) => {
       if (optionId === null) return;
       const response = optionId === "once" || optionId === "always" ? optionId : "reject";
-      void this.client.replyPermission(sid, permissionId, response).catch(() => {});
+      void this.client.replyPermission(sid, permissionId, response, note).catch(() => {});
     });
   }
 

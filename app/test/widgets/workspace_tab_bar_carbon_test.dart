@@ -54,7 +54,7 @@ void main() {
           await _pump(
             tester,
             brightness: brightness,
-            badges: const {WorkspaceView.handler: 3},
+            badges: const {WorkspaceView.git: 3},
           );
 
           expect(find.byType(AbCarbonScope), findsOneWidget);

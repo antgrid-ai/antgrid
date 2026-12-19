@@ -39,7 +39,7 @@ function materializeClaudePlugin(
       SessionStart: [{ hooks: [claudeHook(command, "session-start")] }],
       Stop: [{ hooks: [claudeHook(command, "stop")] }],
       // A turn that died on a provider fault fires StopFailure INSTEAD of Stop,
-      // so without this an armed Handler sees nothing for the whole limit window.
+      // so without this the bridge sees nothing for the whole limit window.
       StopFailure: [{ hooks: [claudeHook(command, "stop-failure")] }],
       // Claude matches a Notification hook's `matcher` against `notification_type`
       // (its own hook metadata says so), so this is what keeps the hook process
@@ -150,12 +150,13 @@ type ClaudePayload = z.infer<typeof ClaudePayloadSchema>;
 // "user-prompt" (→ /turn-start + /session-title): Claude exposes a
 // UserPromptSubmit hook that fires before each new turn, and it is the ONLY
 // turn-start signal a terminal-mode Claude session has (chat sessions get
-// precise `agent:turn-start` frames from their driver instead). Codex declares
-// its own UserPromptSubmit-backed "user-prompt" independently (see
-// ../codex/hooks.ts). Cursor/Copilot expose no pre-turn hook at all, so their
-// terminal-mode sessions infer the start from a submitted keystroke — see
-// `needsKeystrokeTurnStart` in ../registry.ts, which reads the
-// `turnBoundaryEvents` declared below. Their turn-END hooks still deliver
+// precise `agent:turn-start` frames from their driver instead). Codex and
+// Copilot each declare their own "user-prompt" independently, backed by codex's
+// UserPromptSubmit and Copilot's userPromptSubmitted (see ../codex/hooks.ts and
+// ../github-copilot/hooks.ts). Cursor's integration declares no turn-start
+// event, so its terminal-mode sessions infer the start from a submitted
+// keystroke — see `needsKeystrokeTurnStart` in ../registry.ts, which reads the
+// `turnBoundaryEvents` each profile declares. Its turn-END hook still delivers
 // attention/error/done.
 //
 // "question"/"question-answered" are the AskUserQuestion pair, the second of
@@ -244,8 +245,8 @@ export async function toPosts(
         // Omitted when absent, never "": setAgentSession falls back to the path
         // it already holds only for a NULLISH one, so an empty string overwrites
         // it — and this post repeats for the life of the session, so a single
-        // report without a path would cost the handler's judge and the resume
-        // preflight the real one.
+        // report without a path would cost every transcript reader and the
+        // resume preflight the real one.
         ...(input.transcript_path ? { transcriptPath: input.transcript_path } : {}),
       }),
     );
@@ -339,9 +340,8 @@ export async function toPosts(
     // "working" that UserPromptSubmit set — the session would read as actively
     // working while the agent sits dead at its prompt, whatever the error
     // class. The hook always reports; whether a phone also hears about it is
-    // the dispatcher's call — push-dispatcher.ts suppresses this push on a
-    // slot the Handler is armed on, so a park, wrap-up or escalation the
-    // Handler already announced does not double as a second alert.
+    // the dispatcher's call — push-dispatcher.ts decides whether it is
+    // also pushed.
     posts.push({
       port,
       path: "/notify",
@@ -378,11 +378,10 @@ export async function toPosts(
         sessionId: input.session_id ?? "",
       },
     });
-    // Posted whether or not Handler is armed: it is what puts the slot on
+    // Posted unconditionally: it is what puts the slot on
     // "needs you" and what says WHAT was asked, and the notification it
     // pre-empts could only say the "Permission needed" every tool call gets.
-    // Whether it is also PUSHED is the host's call — an armed session already
-    // gets the escalation's push, carrying this same sentence.
+    // Whether it is also PUSHED is the host's call.
     posts.push({
       port,
       path: "/notify",

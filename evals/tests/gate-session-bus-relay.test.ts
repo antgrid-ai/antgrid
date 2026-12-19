@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { allocatePort, setMobileAccess, startRelay, type RelayHandle } from "../helpers/harness";
 import { setupRelayBusEnv, startSinkSession, type RelayBusEnv, type RelayBusMachine } from "../helpers/relay-bus-env";
 import {
-  authorityGrants, busCall, localVerb, lowerGrants, persistedSessions, setAgentReach, untilAsync,
+  authorityGrants, busCallFor, localVerb, lowerGrants, persistedSessions, setAgentReach, untilAsync,
 } from "../support/session-bus";
 import { createMessage } from "../../bridge/src/protocol";
 import { MAX_NOTIFIES_PER_PAIR_HOUR } from "../../bridge/src/session-bus/constants";
@@ -210,7 +210,7 @@ describe("gate: session bus relay, two bridges", () => {
     ({ machineId: m.machineId, projectId: m.projectId, sessionId });
 
   async function thread(m: RelayBusMachine, sessionId: string, threadId: string): Promise<any[]> {
-    const res = await busCall(m.abDir, "thread", { terminalId: sessionId, query: { threadId } });
+    const res = await busCallFor(m, "thread", { terminalId: sessionId, query: { threadId } });
     return res.status === 200 ? res.body.entries ?? [] : [];
   }
 
@@ -237,7 +237,7 @@ describe("gate: session bus relay, two bridges", () => {
   }
 
   async function notify(m: RelayBusMachine, from: string, body: object) {
-    return busCall(m.abDir, "notify", { terminalId: from, body });
+    return busCallFor(m, "notify", { terminalId: from, body });
   }
 
   /** The row a send needs in A's mirror arrives by A's own refresh over the
@@ -246,7 +246,7 @@ describe("gate: session bus relay, two bridges", () => {
     let last = "";
     try {
       await untilAsync(async () => {
-        const res = await busCall(a.abDir, "sessions", { terminalId: sa });
+        const res = await busCallFor(a, "sessions", { terminalId: sa });
         last = `${res.status} ${JSON.stringify(res.body.reach ?? res.body)}`;
         return res.status === 200 && (res.body.sessions ?? []).some((r: any) => r.sessionId === sb) ? true : undefined;
       }, DIRECTORY_TIMEOUT_MS, "B's session to appear in A's directory");
@@ -260,7 +260,7 @@ describe("gate: session bus relay, two bridges", () => {
     const sa = await startSinkSession(a, "alpha");
     const sb = await startSinkSession(b, "beta");
     await seedPeerRow(a, sa, b, sb);
-    const listed = await busCall(a.abDir, "sessions", { terminalId: sa });
+    const listed = await busCallFor(a, "sessions", { terminalId: sa });
     const row = listed.body.sessions.find((r: any) => r.sessionId === sb);
     expect(row.machineId).toBe(b.machineId);
     expect(row.title).toBe("beta");
@@ -269,7 +269,7 @@ describe("gate: session bus relay, two bridges", () => {
 
     await setAgentReach(b.abDir, false);
     const refused = await untilAsync(async () => {
-      const res = await busCall(a.abDir, "sessions", { terminalId: sa });
+      const res = await busCallFor(a, "sessions", { terminalId: sa });
       const m = res.body?.reach?.machines?.find((x: any) => x.machineId === b.machineId);
       return m?.status === "reach-refused" ? res.body : undefined;
     }, DIRECTORY_TIMEOUT_MS, "A's reach line to show B as reach-refused");
@@ -360,7 +360,7 @@ describe("gate: session bus relay, two bridges", () => {
     const sent = await notify(a, sa, { to: addressOf(b, sb), summary: "question", text: "which one?" });
     const threadId = sent.body.threadId as string;
     await awaitNotifications(b, sb);
-    const replied = await busCall(b.abDir, "notify", {
+    const replied = await busCallFor(b, "notify", {
       terminalId: sb,
       body: { threadId, summary: "answer", text: "the second" },
     });
@@ -414,7 +414,7 @@ describe("gate: session bus relay, orchestration", () => {
   }
 
   function request(a: RelayBusMachine, sa: string, b: RelayBusMachine, method: string, params: object) {
-    return busCall(a.abDir, "request", { terminalId: sa, body: { to: b.machineId, method, params, timeoutMs: 20_000 } });
+    return busCallFor(a, "request", { terminalId: sa, body: { to: b.machineId, method, params, timeoutMs: 20_000 } });
   }
 
   /** Repeats a request until its answer satisfies `done`, which is how a test
@@ -467,10 +467,10 @@ describe("gate: session bus relay, orchestration", () => {
     expect(created.status).toBe(200);
     const sessionId = created.body.result.session.id as string;
     await untilAsync(async () => {
-      const listed = await busCall(e.a.abDir, "sessions", { terminalId: e.sa });
+      const listed = await busCallFor(e.a, "sessions", { terminalId: e.sa });
       return listed.body.sessions?.some((row: any) => row.sessionId === sessionId && row.activity === "stopped") ? true : undefined;
     }, DIRECTORY_TIMEOUT_MS, "the stopped target in A's directory");
-    const sent = await busCall(e.a.abDir, "notify", {
+    const sent = await busCallFor(e.a, "notify", {
       terminalId: e.sa,
       body: { to: { machineId: e.b.machineId, projectId: e.b.projectId, sessionId }, summary: "wake and deliver", text: "automatic remote notification" },
     });
@@ -478,7 +478,7 @@ describe("gate: session bus relay, orchestration", () => {
     await requestUntil(e.a, e.sa, e.b, "sessions.list", { projectId: e.b.projectId }, (res) =>
       res.body?.result?.sessions?.some((row: any) => row.id === sessionId && row.running), "the notified target to be running");
     await untilAsync(async () => {
-      const history = await busCall(e.b.abDir, "thread", { terminalId: sessionId, query: { threadId: sent.body.threadId } });
+      const history = await busCallFor(e.b, "thread", { terminalId: sessionId, query: { threadId: sent.body.threadId } });
       return history.body.entries?.some((entry: any) => entry.direction === "in" && entry.summary === "wake and deliver") ? true : undefined;
     }, CROSS_TIMEOUT_MS, "the notification to reach the woken target");
   }, ROW_TIMEOUT_MS + DIRECTORY_TIMEOUT_MS + GRANT_TIMEOUT_MS);

@@ -9,15 +9,12 @@
 //
 // The property every test here is ultimately about: an observer must never break
 // the observed. A vendor that changes its envelope next month must cost the token
-// counts and nothing else — not a session name, not a supervision decision.
+// counts and nothing else — never a session name.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 
 import { runHeadless } from "../src/agents/headless";
 import { parseTitleFromOutput } from "../src/agents/title-generate";
-import { parseDecisionFromOutput } from "../src/handler/decision";
-import { parseExtractionOutput } from "../src/handler/extract";
-import { extractJsonObject } from "../src/handler/json-extract";
 import { AGENTS } from "../../packages/antgrid-agents/src/agents/registry";
 import {
   readClaudeCodeUsage, readCodexUsage, readCopilotUsage, readOpencodeUsage, unwrapEnvelope,
@@ -27,7 +24,6 @@ import {
   type ModelCallContext,
 } from "../src/modelwatch";
 import { generateTitleFromContext } from "../src/agents/title-generate";
-import { runDecision } from "../src/handler/judge";
 
 beforeEach(() => { __resetModelwatchForTest(); });
 afterEach(() => { __resetModelwatchForTest(); });
@@ -179,7 +175,7 @@ describe("claude-code's --output-format json envelope", () => {
     expect(readClaudeCodeUsage(CLAUDE_FAIL)!.failed).toBe(true);
   });
 
-  // The guard that keeps a judge's own answer — also one JSON object on stdout —
+  // The guard that keeps an answer that is itself one JSON object on stdout
   // from being read as a wrapper around itself.
   test("a plain JSON answer is not an envelope", () => {
     const decision = JSON.stringify({ decision: "continue", confidence: 0.9, reason: "ok" });
@@ -317,7 +313,6 @@ describe("github-copilot's --usage-output-file", () => {
 
 describe("the output parsers under an envelope", () => {
   const TITLE = "Add usage capture";
-  const DECISION = { decision: "continue", confidence: 0.9, reason: "the agent is working" };
 
   /** The envelope a vendor would produce for `answer`, per vendor. */
   const wrapped = {
@@ -338,20 +333,6 @@ describe("the output parsers under an envelope", () => {
   for (const [vendor, wrap] of Object.entries(wrapped)) {
     test(`a ${vendor} envelope still yields a title`, () => {
       expect(parseTitleFromOutput(wrap(TITLE))).toBe(TITLE);
-    });
-
-    // The worse of the two breaks: the envelope is itself a parseable object, so
-    // a scan for the first `{…}` returns it, the schema rejects it, and the
-    // judge burns its retry and fail-closed escalates on a correct answer.
-    test(`a ${vendor} envelope still yields a decision`, () => {
-      const out = parseDecisionFromOutput(wrap(JSON.stringify(DECISION)));
-      expect(out.decision).toEqual(DECISION as never);
-      expect(out.error).toBeUndefined();
-    });
-
-    test(`a ${vendor} envelope still yields an extraction`, () => {
-      const items = JSON.stringify({ items: [{ ref: "r1", text: "run the tests" }] });
-      expect(parseExtractionOutput(wrap(items)).items).toHaveLength(1);
     });
   }
 
@@ -388,18 +369,6 @@ describe("the output parsers under an envelope", () => {
       expect(parseTitleFromOutput("")).toBeNull();
       expect(parseTitleFromOutput("a ".repeat(40))).toBeNull();
     });
-
-    test("a decision is still found inside prose", () => {
-      const out = parseDecisionFromOutput(`Here you go: ${JSON.stringify(DECISION)} — hope that helps!`);
-      expect(out.decision).toEqual(DECISION as never);
-    });
-
-    // Bare JSON starting with `{` takes the envelope path far enough to attempt
-    // a parse, and must come out the other side identical.
-    test("a bare JSON answer parses exactly as before", () => {
-      expect(parseDecisionFromOutput(JSON.stringify(DECISION)).decision).toEqual(DECISION as never);
-      expect(parseDecisionFromOutput("{not json").error).toBe("no JSON object found in output");
-    });
   });
 
   describe("a malformed envelope costs the numbers and nothing else", () => {
@@ -416,15 +385,9 @@ describe("the output parsers under an envelope", () => {
       expect(parseTitleFromOutput(truncated)).toBeNull();
     });
 
-    test("an envelope in an unmeasured shape yields no usage and changes no parse", () => {
+    test("an envelope in an unmeasured shape yields no usage", () => {
       expect(readClaudeCodeUsage(drifted)?.usage).toBeUndefined();
-      // Not recognised as an envelope, so the scan runs on the raw text and
-      // reaches exactly the object it would have reached before any of this
-      // existed — here the drifted object itself, under the unchanged
-      // first-balanced-object rule.
-      const answer = `${drifted} ${JSON.stringify(DECISION)}`;
-      expect(extractJsonObject(answer)).toEqual(JSON.parse(drifted));
-      expect(parseDecisionFromOutput(answer).decision).toBeNull();
+      expect(unwrapEnvelope(drifted)).toBeNull();
     });
   });
 });
@@ -667,7 +630,7 @@ describe("an envelope the readers recognise but that carries no answer", () => {
   test("yields nothing to parse rather than the envelope itself", () => {
     const claudeEmpty = JSON.stringify({ type: "result", is_error: false, result: "", modelUsage: {} });
     expect(unwrapEnvelope(claudeEmpty)!.text).toBe("");
-    expect(parseDecisionFromOutput(claudeEmpty).error).toBe("no JSON object found in output");
+    expect(parseTitleFromOutput(claudeEmpty)).toBeNull();
 
     const codexNoMessage = [
       '{"type":"thread.started","thread_id":"t1"}',
@@ -675,7 +638,7 @@ describe("an envelope the readers recognise but that carries no answer", () => {
       '{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":2}}',
     ].join("\n");
     expect(unwrapEnvelope(codexNoMessage)!.text).toBe("");
-    expect(parseDecisionFromOutput(codexNoMessage).error).toBe("no JSON object found in output");
+    expect(parseTitleFromOutput(codexNoMessage)).toBeNull();
   });
 });
 
@@ -689,12 +652,8 @@ describe("a stream that does not open with a brace", () => {
   // the shipped binary's permission handler is not gated on the format flag.
   const noisy = (stream: string) => `! permission requested: edit (**); auto-rejecting\n${stream}`;
 
-  test("costs neither the title nor the decision", () => {
-    const decision = { decision: "continue", confidence: 0.9, reason: "the agent is working" };
+  test("does not cost the title", () => {
     expect(parseTitleFromOutput(noisy(opencodeStream("Add usage capture")))).toBe("Add usage capture");
-    const out = parseDecisionFromOutput(noisy(opencodeStream(JSON.stringify(decision))));
-    expect(out.decision).toEqual(decision as never);
-    expect(out.error).toBeUndefined();
     // The observation itself was never in doubt — the readers skip what they
     // cannot parse. It was the observed that a whole-stdout brace check broke.
     expect(readOpencodeUsage(noisy(opencodeStream("x")))!.usage?.inputTokens).toBe(7);
@@ -803,8 +762,8 @@ describe("the production call sites ask for the numbers", () => {
 
   const ends = () => modelwatch.snapshot().filter((e) => e.phase === "end");
 
-  // One line in each of the two call sites, and nothing else on the machine
-  // would report it missing: the flag simply stops being asked for and every row
+  // One line at the call site, and nothing else on the machine would report it
+  // missing: the flag simply stops being asked for and every row
   // goes back to timings with no numbers.
   test("a naming call carries claude's flag and records what the call billed", async () => {
     const { spawn, calls } = replay([claudeEnvelope("Add usage capture", 901)]);
@@ -815,48 +774,6 @@ describe("the production call sites ask for the numbers", () => {
     expect(calls[0]!.slice(-2)).toEqual(["--output-format", "json"]);
     expect(ends()[0]!.usage?.inputTokens).toBe(901);
     expect(ends()[0]!.actualModel).toBe("claude-opus-5");
-  });
-
-  // The judge rather than naming, because copilot bills a whole premium request
-  // per call and a naming spawn is now refused before it starts
-  // (AgentSpec.billsPerCall), leaving this as the vendor's only live headless
-  // call site. What is pinned has not changed: the side file is asked for, and
-  // its numbers reach the ring with copilot's plain-text stdout undisturbed.
-  //
-  // A second test went with the move rather than being re-pointed. A copilot
-  // usage file reporting no billed request used to reject the TITLE through
-  // `HeadlessResult.vendorFailed`, and naming was the only path by which a
-  // side-file verdict ever reached a decision — the judge does not read that
-  // field. Re-pointing it would have pinned that gap as though it were the
-  // intent, so it is stated here instead.
-  test("a judge call points github-copilot at a side file without touching its stdout", async () => {
-    const decision = { decision: "continue", confidence: 0.9, reason: "the agent is working" };
-    const { spawn, calls } = replay([JSON.stringify(decision)], COPILOT_OK);
-    const d = await runDecision({
-      tool: "github-copilot", instructions: ["migrate the auth module"], backlogText: "",
-      context: "C", cwd: ".", spawn,
-    });
-    expect(d?.decision).toBe("continue");
-    expect(calls[0]).toContain("--usage-output-file");
-    expect(ends()[0]!.usage?.inputTokens).toBe(13663);
-    expect(ends()[0]!.actualModel).toBe("mai-code-1.1-flash");
-  });
-
-  test("the judge carries the flag, and each attempt records its OWN numbers", async () => {
-    const decision = { decision: "continue", confidence: 0.9, reason: "the agent is working" };
-    const { spawn, calls } = replay([
-      claudeEnvelope("not a decision at all", 11),
-      claudeEnvelope(JSON.stringify(decision), 22),
-    ]);
-    const d = await runDecision({
-      tool: "claude-code", instructions: ["migrate the auth module"], backlogText: "",
-      context: "C", cwd: ".", spawn,
-    });
-    expect(d?.decision).toBe("continue");
-    expect(calls[0]!.slice(-2)).toEqual(["--output-format", "json"]);
-    // A retry that inherited the first attempt's numbers would make the pair
-    // read as one call costing twice what it did.
-    expect(ends().map((e) => e.usage?.inputTokens)).toEqual([11, 22]);
   });
 });
 

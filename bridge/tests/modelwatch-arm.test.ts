@@ -34,7 +34,7 @@ const MAX_TTL_MS = 3_600_000;
 const CONTEXT_MAX_TTL_MS = 300_000;
 
 /** Recognisable on sight in a recorded value. Stands in for what the context arm
- *  actually admits: the transcript and PTY excerpt a decision prompt is built
+ *  actually admits: the transcript and PTY excerpt a model prompt is built
  *  around, which is whatever the user typed and whatever the agent read back. */
 const SECRET = "sk-live-TRANSCRIPT-MUST-NOT-SURVIVE-A-DISARM";
 
@@ -43,7 +43,7 @@ type Recordable = Omit<ModelCallEvent, "seq" | "at"> & { at?: number };
 const callEvent = (over: Partial<Recordable> = {}): Recordable => ({
   callId: "mw-1",
   phase: "start",
-  purpose: "decision",
+  purpose: "title",
   attempt: 1,
   requestedTool: "claude-code",
   actualTool: "claude-code",
@@ -281,7 +281,7 @@ describe("GET /modelwatch", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("text/event-stream");
     const body = await res.text();
-    // The call worth reading about — the judge that timed out, the title that
+    // The call worth reading about — the title that
     // named itself after an error message — has already happened by the time
     // anyone attaches, so a feed that only followed would be empty exactly then.
     expect(body).toContain("replay-1");

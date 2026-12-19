@@ -28,6 +28,11 @@ export function allowedToolsArg(args: string[]): string[] | undefined {
   return tools?.length ? tools : undefined;
 }
 
+function withoutShellRules(tools: string[] | undefined): string[] | undefined {
+  const kept = tools?.filter((t) => !/^(Bash|PowerShell)(\(|$)/.test(t));
+  return kept?.length ? kept : undefined;
+}
+
 /** The value of a `--flag=value` token, the form the augmentation uses for flags
  *  whose separated form would swallow the user's next word. */
 function joinedFlagValue(args: string[], flag: string): string | undefined {
@@ -52,19 +57,44 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
     }
   };
   const chatAug = ctx.chatAugment();
-  const pluginDir = pluginDirArg(chatAug.args);
-  const mcpConfig = joinedFlagValue(chatAug.args, "--mcp-config");
-  const allowedTools = allowedToolsArg(chatAug.args);
   // `claude update` is install-method-sensitive, but this is detection
   // only; the run itself is fail-soft (see the agent:update handler).
   ctx.emitUpdateCheck();
+  const lead = ctx.lead;
+  if (lead) {
+    // The Lead's launch is built entirely from its profile: the shared plugin and
+    // MCP config would load the session-bus server, which the Lead must never hold.
+    return new ClaudeDriver({
+      sessionId: ctx.sessionId,
+      sendMessage: ctx.send,
+      cwd: ctx.projectPath,
+      lead: { onReadOnlyViolation: lead.onReadOnlyViolation },
+      spawn: ({ canUseTool, onElicitation, abort, resume, onExit }) =>
+        spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume, onExit,
+          onStderr: pushStderr, abortController: abort, extraEnv: chatAug.env,
+          lead }),
+      onSessionId: ctx.onAgentSession,
+      onExited: ctx.onExited,
+      stderrTail: () => stderrLines.join("\n"),
+    });
+  }
+  const pluginDir = pluginDirArg(chatAug.args);
+  const mcpConfig = joinedFlagValue(chatAug.args, "--mcp-config");
+  const augAllowed = allowedToolsArg(chatAug.args);
+  // A worker's mode comes from the Lead's profile, never from approvalPolicy, and
+  // it holds no standing shell allow rule, so the vendor's own prompt reaches the user.
+  const allowedTools = ctx.worker ? withoutShellRules(augAllowed) : augAllowed;
+  const approvalPolicy = ctx.worker ? "default" : ctx.approvalPolicy;
   return new ClaudeDriver({
     sessionId: ctx.sessionId,
     sendMessage: ctx.send,
     cwd: ctx.projectPath,
-    spawn: ({ canUseTool, onElicitation, abort, resume }) =>
-      spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume,
-        approvalPolicy: ctx.approvalPolicy,
+    ...(ctx.worker ? { worker: { mode: ctx.worker.mode ?? "default" } } : {}),
+    spawn: ({ canUseTool, onElicitation, abort, resume, onExit, workerMode }) =>
+      spawn({ cwd: ctx.projectPath, canUseTool, onElicitation, resume, onExit,
+        approvalPolicy,
+        // The driver's live value, so a mode set between construction and spawn is not lost.
+        ...(ctx.worker ? { worker: { mode: workerMode ?? ctx.worker.mode ?? "default" } } : {}),
         ...(allowedTools ? { allowedTools } : {}),
         onStderr: pushStderr, abortController: abort,
         extraArgs: {
@@ -73,6 +103,7 @@ export function createDriver(ctx: DriverCtx, spawn: typeof spawnClaude = spawnCl
         },
         extraEnv: chatAug.env }),
     onSessionId: ctx.onAgentSession,
+    onExited: ctx.onExited,
     stderrTail: () => stderrLines.join("\n"),
   });
 }

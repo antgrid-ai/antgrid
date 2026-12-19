@@ -13,8 +13,6 @@ export { agentRuntime };
 export const AGENTS = agentRuntime.agents;
 export const BY_HOOK_NAME = agentRuntime.byHookName;
 export const agentSpec = agentRuntime.get;
-export const judgeCapable = agentRuntime.judgeCapable;
-export const handlerObservable = agentRuntime.handlerObservable;
 export const isChatCapableTool = agentRuntime.isChatCapable;
 export const prepareTerminalLaunch = agentRuntime.prepareTerminal;
 export const resolveStructuredTitle = agentRuntime.resolveStructuredTitle;
@@ -38,7 +36,7 @@ export const suppressesOscNotifications = (tool: string, available: boolean | Te
 export const suppressesOscTitle = (tool: string, available: boolean | TerminalObservationAvailability | undefined) =>
   titleSourceFor(tool) === "structured" && (typeof available === "object" ? available.titles : available !== false);
 export const injectsHookAliveProbe = (tool: string) => agentSpec(tool)?.observation?.hookAlive === true;
-/** Does this agent announce the start of a turn? Only claude-code does, so a
+/** Does this agent announce the start of a turn? Most agents do not, so a
  *  caller that waits for one needs an answer for every other agent rather than
  *  a wait nothing ends. */
 export const reportsTurnStart = (tool: string | undefined) => !!tool && agentSpec(tool)?.observation?.turnStart === true;

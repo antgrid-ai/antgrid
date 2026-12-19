@@ -1,0 +1,67 @@
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/widgets.dart';
+
+import '../../lead/lead_strings.dart';
+import '../../models/lead_state.dart';
+
+/// The state mark of a Lead task: a dot or ring for the live states, an icon
+/// for the finished ones. An unknown state draws as working so a newer
+/// bridge's task still reads as live.
+class LeadGlyph extends StatelessWidget {
+  const LeadGlyph({super.key, required this.state, this.size});
+
+  final LeadTaskState state;
+
+  /// Diameter of a dot or ring; icons follow the surrounding IconTheme.
+  final double? size;
+
+  /// Ring thickness.
+  static const double _ring = 1.5;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = CarbonTheme.of(context);
+    final c = t.colors;
+    final d = size ?? t.typography.body.fontSize! * 0.6;
+
+    Widget dot(Color color) => SizedBox.square(
+      dimension: d,
+      child: DecoratedBox(
+        decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+      ),
+    );
+    Widget ring(Color color) => SizedBox.square(
+      dimension: d,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(color: color, width: _ring),
+        ),
+      ),
+    );
+
+    final Widget mark = switch (state) {
+      LeadTaskState.working || LeadTaskState.unknown => dot(c.supportInfo),
+      // A different shape from the working dot, not just a different colour:
+      // yellow on a light surface is under 3:1, and this is the state the
+      // user most needs to spot.
+      LeadTaskState.needsYou => CarbonStatusIcon(
+        CarbonStatusKind.warning,
+        size: d * 1.6,
+      ),
+      LeadTaskState.done => CarbonIcon(
+        CarbonIcons.checkmarkFilled,
+        color: c.supportSuccess,
+      ),
+      LeadTaskState.queued ||
+      LeadTaskState.draft ||
+      LeadTaskState.paused => ring(c.iconSecondary),
+      LeadTaskState.cancelled => CarbonIcon(
+        CarbonIcons.close,
+        color: c.iconSecondary,
+      ),
+      LeadTaskState.inControl => ring(c.supportInfo),
+    };
+    return Semantics(label: leadStateWord(state), child: mark);
+  }
+}

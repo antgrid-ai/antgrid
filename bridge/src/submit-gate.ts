@@ -204,7 +204,7 @@ type ScanState = "text" | "esc" | "csi" | "osc" | "oscEsc";
  * never sent, and two cards written seconds apart arrive welded onto one line.
  *
  * The window that matters is the agent's own startup — a session is started and
- * a queued session-bus card, a launch prompt, or a Handler reply drains into it
+ * a queued session-bus card, a launch prompt, or a supervisor reply drains into it
  * a moment later, long before the TUI has attached its reader. `initialPromptArgv`
  * exists because argv never races this; everything arriving afterwards has to
  * wait for the guest instead.
@@ -290,6 +290,12 @@ export class SubmitGate {
     return this.startup.has(terminalId);
   }
 
+  /** Whether a startup prompt only the user may answer is on screen now, so a
+   *  key the user sends answers it rather than reaching the composer. */
+  startupPromptShowing(terminalId: string): boolean {
+    return this.startup.get(terminalId) === "prompt";
+  }
+
   /**
    * What a settled screen showed. A prompt on screen holds every submit, past
    * the readiness bound, because the bound's guess that nobody will announce
@@ -354,7 +360,7 @@ export class SubmitGate {
    *  the PTY write. Absent where the caller has none to give. */
   run(terminalId: string, send: () => void, sha?: string): void {
     // Synchronous once the guest has announced itself and nothing is held: the
-    // steady-state path — a Handler reply, the `continue` nudge, a bus card into
+    // steady-state path — a supervisor reply, the `continue` nudge, a bus card into
     // a live agent — must not grow a scheduling hop, and a submit that jumped
     // ahead of one still waiting would reorder the two.
     if (this.reading(terminalId) && !this.chains.has(terminalId)) {

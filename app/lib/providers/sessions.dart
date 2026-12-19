@@ -107,8 +107,8 @@ final activeSessionIdProvider =
 ///
 /// The guard lives on the WRITE rather than at the call sites because there are
 /// eight of them and only some are reachable from a drawer row: a Back press
-/// replaying nav history, a deep link naming the session, and the handler
-/// screen's in-session escalation all write the id directly.
+/// replaying nav history and a deep link naming the session both write the id
+/// directly.
 /// [reconcileActiveSession] cannot cover those — it is registered on
 /// [selectableSessionsProvider], so it fires when the LIST changes, and an
 /// id-only write into an unchanged list never wakes it.

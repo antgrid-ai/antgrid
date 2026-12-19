@@ -14,7 +14,7 @@
 import { createMessage, createTranscriptReplay, type AbMessage, type AgentBackgroundTask, type AgentError, type AgentItem } from "../protocol";
 import { resolveConfigPick, type ConfigPick } from "./set-config";
 import type { AgentUsageBreakdown } from "./normalize";
-import type { StructuredDriver } from "./structured-driver";
+import type { PromptOrigin, StructuredDriver } from "./structured-driver";
 import { logger } from "../host";
 
 const log = logger.child({ component: "chat-session" });
@@ -69,7 +69,8 @@ class PromptGroupImpl implements PromptGroup {
 }
 
 interface Pending<V> {
-  answer: (value: V | null) => void;
+  /** `note` is the user's reason with a permission reject; never set for a question. */
+  answer: (value: V | null, note?: string) => void;
   /** The prompt as it went to the app, re-served by [liveFrames] to a client
    *  that was away when it was raised. */
   frame: AbMessage;
@@ -106,6 +107,8 @@ export interface ChatSessionOpts {
   sessionId: string;
   sendMessage: (m: AbMessage) => void;
   onAgentSession?: (id: string) => void;
+  /** The backend's process ended on its own after start() resolved. */
+  onExited?: (exit: { exitCode: number | null }) => void;
 }
 
 /** A permission prompt as a backend describes it. `permissionId` is supplied
@@ -116,6 +119,11 @@ export interface PermissionRequest {
   itemId?: string;
   title: string;
   reason?: string;
+  command?: string;
+  commandExact?: boolean;
+  /** The shell `command` is written for; cd paths and backslashes mean different things in each. */
+  commandShell?: "posix" | "powershell";
+  cwd?: string;
   detail?: string;
   options: ReadonlyArray<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>;
 }
@@ -131,6 +139,7 @@ export interface QuestionRequest {
 
 export abstract class ChatSession implements StructuredDriver {
   private readonly onAgentSession?: (id: string) => void;
+  private readonly onExited?: (exit: { exitCode: number | null }) => void;
   protected readonly sessionId: string;
   protected readonly send: (m: AbMessage) => void;
   protected abstract readonly profile: ChatSessionProfile;
@@ -146,6 +155,12 @@ export abstract class ChatSession implements StructuredDriver {
   /** Set by dispose(); every async continuation must check it before emitting. */
   protected disposed = false;
   private disposal?: Promise<void>;
+  private started = false;
+  private settleStart!: () => void;
+  /** Resolves once start() has returned or thrown. */
+  protected readonly startSettled = new Promise<void>((resolve) => { this.settleStart = resolve; });
+  private ended = false;
+  private endedReason?: string;
   private hasBackgroundTasks = false;
 
   // --- items ---
@@ -189,6 +204,7 @@ export abstract class ChatSession implements StructuredDriver {
 
   constructor(opts: ChatSessionOpts) {
     this.onAgentSession = opts.onAgentSession;
+    this.onExited = opts.onExited;
     this.sessionId = opts.sessionId;
     this.send = (message) => {
       if (!this.disposed) opts.sendMessage(message);
@@ -203,7 +219,7 @@ export abstract class ChatSession implements StructuredDriver {
    *  arrives asynchronously (claude reports it on system:init). */
   protected abstract startBackend(resumeId?: string): Promise<string>;
   /** Deliver one user turn. For turnSource "session" the turn is already open. */
-  protected abstract sendPrompt(text: string, commandId?: string): Promise<void>;
+  protected abstract sendPrompt(text: string, commandId?: string, origin?: PromptOrigin): Promise<void>;
   /** Stop the live turn. The session has already validated the turnId and
    *  recorded the cancel intent. */
   protected abstract interrupt(turnId: string): Promise<void>;
@@ -248,18 +264,26 @@ export abstract class ChatSession implements StructuredDriver {
     // loading state for this session before the backend has booted at all â€”
     // claude's SDK does not even spawn its subprocess until the first prompt.
     this.emitCapabilities();
-    const id = await this.startBackend(resumeId);
+    let id: string;
+    try {
+      id = await this.startBackend(resumeId);
+      if (this.ended) throw new Error(this.endedReason ?? "The agent's process has ended.");
+      this.started = true;
+    } finally {
+      this.settleStart();
+    }
     if (id && !this.disposed) this.onAgentSession?.(id);
   }
 
-  async prompt(text: string, commandId?: string): Promise<void> {
+  async prompt(text: string, commandId?: string, origin?: PromptOrigin): Promise<void> {
     if (this.disposed) throw new Error("Agent session is disposed");
+    if (this.ended) throw new Error("The agent's process has ended. Start the session again.");
     await this.preparePrompt();
     if (this.disposed) throw new Error("Agent session is disposed");
     // compact drives its own lifecycle (same contract as agent:session-action).
     if (commandId === "builtin:compact") return this.compact();
     if (this.profile.turnSource === "session") this.openTurn();
-    return this.sendPrompt(text, commandId);
+    return this.sendPrompt(text, commandId, origin);
   }
 
   async cancel(turnId?: string): Promise<boolean> {
@@ -346,13 +370,16 @@ export abstract class ChatSession implements StructuredDriver {
   // is gone, and every other client — plus a reconnect snapshot read before
   // the answer landed — would otherwise keep a card nothing clears. Sent before
   // the backend hears the answer, so the card leaves ahead of what follows it.
-  resolvePermission(permissionId: string, optionId: string): void {
+  resolvePermission(permissionId: string, optionId: string, note?: string): void {
     const pending = this.pendingApprovals.get(permissionId);
     if (!pending) return;
     this.pendingApprovals.delete(permissionId);
     this.settleGroup(permissionId, pending.group);
     this.send(createMessage("agent:request-retracted", { sessionId: this.sessionId, permissionId }));
-    pending.answer(optionId);
+    const options = (pending.frame as { options?: ReadonlyArray<{ optionId: string; kind: string }> }).options ?? [];
+    const rejects = options.find((o) => o.optionId === optionId)?.kind === "reject";
+    const reason = rejects ? note?.trim() : undefined;
+    pending.answer(optionId, reason ? reason : undefined);
   }
 
   resolveQuestion(questionId: string, answer: string | string[]): void {
@@ -516,6 +543,23 @@ export abstract class ChatSession implements StructuredDriver {
     this.send(frame);
   }
 
+  /** The backend's process is gone. Before start() resolves the failure is
+   *  start()'s to report; afterwards the frames go out first because the host
+   *  stops accepting events synchronously inside onExited. */
+  protected endSession(exit: { exitCode: number | null; error: AgentError }): void {
+    if (this.disposed || this.ended) return;
+    this.ended = true;
+    this.endedReason = exit.error.message;
+    if (!this.started) return;
+    this.emitError(exit.error);
+    if (this.activeTurnId) this.closeTurn({ stopReason: "error", error: exit.error });
+    this.onExited?.({ exitCode: exit.exitCode });
+  }
+
+  protected exitMessage(label: string, code: number | null): string {
+    return `${label} session ended unexpectedly${code !== null ? ` (exit ${code})` : ""}`;
+  }
+
   protected emitError(error: AgentError): void {
     this.send(createMessage("agent:error", { sessionId: this.sessionId, error }));
   }
@@ -556,7 +600,7 @@ export abstract class ChatSession implements StructuredDriver {
    *  backend whose provider names the prompt itself (opencode); the rest mint. */
   protected askPermission(
     req: PermissionRequest,
-    answer: (optionId: string | null) => void,
+    answer: (optionId: string | null, note?: string) => void,
     group?: PromptGroup,
   ): string {
     const permissionId = req.permissionId ?? `perm-${this.approvalCounter++}`;
@@ -567,6 +611,10 @@ export abstract class ChatSession implements StructuredDriver {
       ...(req.itemId !== undefined ? { itemId: req.itemId } : {}),
       title: req.title,
       ...(req.reason !== undefined ? { reason: req.reason } : {}),
+      ...(req.command !== undefined ? { command: req.command } : {}),
+      ...(req.commandExact !== undefined ? { commandExact: req.commandExact } : {}),
+      ...(req.commandShell !== undefined ? { commandShell: req.commandShell } : {}),
+      ...(req.cwd !== undefined ? { cwd: req.cwd } : {}),
       ...(req.detail !== undefined ? { detail: req.detail } : {}),
       options: req.options as Array<{ optionId: string; label: string; kind: "allow_once" | "allow_always" | "reject" }>,
     });

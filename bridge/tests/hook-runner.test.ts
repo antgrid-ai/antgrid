@@ -226,8 +226,8 @@ describe("Claude hooks", () => {
   });
 
   test("stop-failure reports a fatal error as a plain turn_end, not a transient", async () => {
-    // No wait fixes a bad key or a billing hold, so these must reach the judge
-    // immediately instead of spending the ceiling on two "continue" nudges.
+    // No wait fixes a bad key or a billing hold, so these must surface
+    // immediately as a turn end rather than as a transient to wait out.
     for (const error of [
       "authentication_failed", "oauth_org_not_allowed", "billing_error",
       "invalid_request", "model_not_found", "max_output_tokens",
@@ -728,7 +728,10 @@ describe("Codex hooks", () => {
     const start = harness({ agent: "codex", event: "session-start", stdin: "{}" });
     await Promise.all([permission.run(), stop.run(), start.run()]);
     expect(permission.posts).toEqual([]);
-    expect(stop.posts).toEqual([{ port: 43123, path: "/notify", body: { type: "task_complete", terminalId: "term-1" } }]);
+    expect(stop.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
+      { port: 43123, path: "/notify", body: { type: "task_complete", terminalId: "term-1" } },
+    ]);
     expect(start.posts).toEqual([{ port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } }]);
   });
 
@@ -818,6 +821,7 @@ describe("Codex hooks", () => {
     const h = harness({ agent: "codex", event: "post-tool-use", stdin: "{}" });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
       { port: 43123, path: "/turn-activity", body: { terminalId: "term-1" } },
     ]);
   });
@@ -836,6 +840,7 @@ describe("Codex hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
       { port: 43123, path: "/turn-start", body: { terminalId: "term-1" } },
       {
         port: 43123,
@@ -859,6 +864,7 @@ describe("Codex hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
       { port: 43123, path: "/turn-start", body: { terminalId: "term-1" } },
       { port: 43123, path: "/session-title", body: { terminalId: "term-1", sessionId: "s1", agent: "codex" } },
     ]);
@@ -896,6 +902,7 @@ describe("session capture hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43124, path: "/handler-event", body: { terminalId: "term-1", agent: "github-copilot", event: "turn_end" } },
       {
         port: 43124,
         path: "/session-title",

@@ -3,19 +3,26 @@ import { confirmOptions, confirmReply, planElicitation, McpElicitationContentSch
 import { type AbMessage } from "../../protocol";
 import type { ClaudeQueryLike, PromptStreamController } from "./spawn";
 import type { ConfigPick } from "../../structured/set-config";
+import type { PromptOrigin } from "../../structured/structured-driver";
 import {
   ChatSession,
   type ChatSessionProfile,
   type SelectionSnapshot,
 } from "../../structured/chat-session";
 import {
-  claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage, addUsage, mapResultError, mapFailureError,
+  claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage, contextTokensOf, addUsage, mapResultError, mapFailureError,
   type ClaudeUsageTotals, type ClaudeRateLimit,
 } from "./mapping";
+import { CLAUDE_IN_CHROME_SERVER, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, leadViolation } from "../lead-profile";
+import { BUS_MCP_SERVER } from "../mcp-commands";
+import { agentError } from "../../structured/agent-error";
+import { denyMessage, shellCommandText } from "../../structured/permission-command";
 import { adoptLiveTurn, claudeResumeReplay } from "./resume-replay";
 import { readClaudeTranscript } from "./transcript-read";
 import { logger } from "../../host";
-import { PERMISSION_MODES } from "./permission-modes";
+import { CLAUDE_WORKER_CHAT_MODES, PERMISSION_MODES, WORKER_FULL_ACCESS_ROW } from "./permission-modes";
+import type { WorkerPermissionMode } from "../types";
+import type { CapMode } from "../../structured/chat-session";
 const log = logger.child({ component: "claude-driver" });
 
 // The SDK's `displayName` is a bare family name ("Sonnet"); the version lives
@@ -44,9 +51,7 @@ export function prettyModelName(displayName: unknown, resolvedModel: unknown): s
 }
 
 // How long a rejection that named no reset time stays attributable to the
-// failure that follows it. Mirrors the handler's LIMIT_FALLBACK_MS — the same
-// "we were not told how long, assume this" answer on the other side of the same
-// event. Kept local so the driver layer does not import the supervisor.
+// failure that follows it: the "we were not told how long, assume this" answer.
 const UNDATED_LIMIT_TTL_MS = 30 * 60_000;
 
 type CatalogModel = { id: string; name: string; efforts?: string[] };
@@ -54,7 +59,7 @@ type CatalogModel = { id: string; name: string; efforts?: string[] };
 // ModelInfo = { value, displayName, resolvedModel, supportsEffort, supportedEffortLevels, ... }
 // — `value` is the id setModel takes; shared by initializationResult().models
 // and supportedModels() (identical shape, see spawn.ts's ClaudeQueryLike).
-function mapModelInfos(models: any[]): CatalogModel[] {
+function mapModelInfos(models: any[], opts: { ultracode: boolean }): CatalogModel[] {
   return models
     .filter((m: any) => m?.value)
     .map((m: any) => {
@@ -66,7 +71,7 @@ function mapModelInfos(models: any[]): CatalogModel[] {
       // orchestration), not a catalog effort level, but Claude Code surfaces it
       // as the top rung of the effort selector — mirror that. The SDK gates it
       // on an xhigh-capable model, so only offer it where xhigh is present.
-      const efforts = base.includes("xhigh") ? [...base, "ultracode"] : base;
+      const efforts = opts.ultracode && base.includes("xhigh") ? [...base, "ultracode"] : base;
       // Supported levels do not reveal the user's effective effort setting.
       return {
         id: String(m.value), name: prettyModelName(m.displayName ?? m.value, m.resolvedModel),
@@ -123,16 +128,33 @@ const RECENTLY_SETTLED_CAP = 20;
 // wedged control channel can't stall teardown.
 const BACKGROUND_REAP_GRACE_MS = 1_000;
 
+// The chat modes a worker may hold: the two read-only-ish picks plus the one its Lead mode maps to.
+// A pick outside this set is refused so the worker pane cannot widen what the Lead allows, and a
+// persisted mode left over from a looser Lead mode cannot be replayed after the Lead tightens it.
+function workerModeIds(mode: WorkerPermissionMode): ReadonlySet<string> {
+  return new Set(["default", "plan", CLAUDE_WORKER_CHAT_MODES[mode]]);
+}
+
+function shellPermission(toolName: string, command: unknown): { command: string; commandExact: boolean; commandShell: "posix" | "powershell" } | {} {
+  if (toolName !== "Bash" && toolName !== "PowerShell") return {};
+  const text = shellCommandText(command);
+  return text ? { ...text, commandShell: toolName === "PowerShell" ? "powershell" : "posix" } : {};
+}
+
 export interface ClaudeDriverOpts {
   sessionId: string;
   sendMessage: (m: AbMessage) => void;
   model?: string;
   // Injected so tests supply a fake query; agent-core passes real spawnClaude.
-  spawn: (args: { canUseTool: CanUseTool; onElicitation: OnElicitation; abort: AbortController; resume?: string }) => { query: ClaudeQueryLike; controller: PromptStreamController };
+  spawn: (args: { canUseTool: CanUseTool; onElicitation: OnElicitation; abort: AbortController; resume?: string; onExit?: (code: number | null) => void; workerMode?: WorkerPermissionMode }) => { query: ClaudeQueryLike; controller: PromptStreamController };
   // Project cwd — needed to locate Claude Code's on-disk transcript for
   // cold-resume backfill (getTranscriptSnapshot). Omitted by tests that don't
   // exercise disk backfill (then the in-memory fallback is used).
   cwd?: string;
+  /** The Lead: no mode list, no ultracode, and an init that must prove its tool set and mode. */
+  lead?: { onReadOnlyViolation(detail: string): void };
+  /** Lead-made worker: only the modes its Lead-set worker mode allows are offered or applied. */
+  worker?: { mode: WorkerPermissionMode };
   // Injected transcript reader (tests supply a fake; agent-core omits it to use
   // the real on-disk reader). Returns claudeResumeReplay-shaped history entries.
   readTranscript?: (cwd: string, agentSessionId: string) => Promise<any[]> | any[];
@@ -145,6 +167,7 @@ export interface ClaudeDriverOpts {
   // consume loop dies unexpectedly — the SDK's own stderr callback otherwise
   // has no other sink (see agent-core's factory ring buffer).
   stderrTail?: () => string;
+  onExited?: (exit: { exitCode: number | null }) => void;
 }
 
 export class ClaudeDriver extends ChatSession {
@@ -171,8 +194,8 @@ export class ClaudeDriver extends ChatSession {
 
   // The CLI announces a usage limit on its own `rate_limit_event` channel,
   // BEFORE the turn dies, and the failing result chunk names no cause. Holding
-  // the last rejection lets a failure be classified as a limit (which the
-  // handler lifecycle parks on) instead of a generic error.
+  // the last rejection lets a failure be classified as a limit (a session that
+  // waits rather than one that failed) instead of a generic error.
   // `at` is when WE saw it, not the CLI's clock: it is the only expiry a
   // rejection carrying no resetsAt has (see limitSnapshot).
   private rateLimited: { resetsAt?: number; at: number } | null = null;
@@ -183,6 +206,18 @@ export class ClaudeDriver extends ChatSession {
   // the newest response may seed the meter; an older pre-compaction response
   // must not overwrite the post-compaction occupancy.
   private contextUsageGeneration = 0;
+  // The context the session holds now, from the newest main-thread API call or
+  // getContextUsage, whichever came last; the result chunk sums the turn's
+  // calls, so it never stands in for this.
+  private contextTokens: number | undefined;
+  // One source for the ring's denominator: getContextUsage's maxTokens need not
+  // equal the result's modelUsage window, and alternating the two per turn
+  // would make the ring jump. maxTokens is used only until a result reports
+  // one. Every frame carries it because the newest frame alone is re-served to
+  // a client that attaches later. Cleared when the model changes.
+  private contextWindow: number | undefined;
+  // Re-sent with each context refresh: that frame replaces `total` wholesale in the app.
+  private costUsd: number | undefined;
 
   // In-memory transcript for getTranscriptSnapshot() — the SDK exposes no
   // transcript-read API (probe-verified), so this driver keeps its own
@@ -232,6 +267,15 @@ export class ClaudeDriver extends ChatSession {
   private readonly onSessionId?: (agentSessionId: string) => void;
   private readonly stderrTail?: () => string;
   private readonly cwd?: string;
+  private readonly lead?: ClaudeDriverOpts["lead"];
+  private readonly worker: boolean;
+  private workerMode?: WorkerPermissionMode;
+  private leadFailed = false;
+  // Recorded by the child's own exit event, which fires before the SDK's
+  // iterator ends or throws; undefined until then.
+  private childExitCode: number | null | undefined;
+  // The CLI's error tag on the current turn's main-thread assistant message.
+  private turnApiError?: string;
   private readonly readTranscript: (cwd: string, agentSessionId: string) => Promise<any[]> | any[];
   private resumeRequested?: string;
   // The Claude session id whose on-disk transcript backfills a cold resume.
@@ -240,15 +284,51 @@ export class ClaudeDriver extends ChatSession {
   private agentSessionId?: string;
 
   constructor(opts: ClaudeDriverOpts) {
-    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage });
+    super({ sessionId: opts.sessionId, sendMessage: opts.sendMessage, onExited: opts.onExited });
     this.spawnFn = opts.spawn;
     this.selModel = opts.model;
     this.modelExplicit = !!opts.model;
-    this.capModes = PERMISSION_MODES.map(({ gated: _gated, ...mode }) => mode);
+    this.lead = opts.lead;
+    this.worker = !!opts.worker;
+    this.workerMode = opts.worker?.mode;
+    this.capModes = this.buildCapModes();
     this.onSessionId = opts.onSessionId;
     this.stderrTail = opts.stderrTail;
     this.cwd = opts.cwd;
     this.readTranscript = opts.readTranscript ?? readClaudeTranscript;
+  }
+
+  private buildCapModes(): CapMode[] {
+    if (this.lead) return [];
+    if (!this.workerMode) return PERMISSION_MODES.map(({ gated: _gated, ...mode }) => mode);
+    const ids = workerModeIds(this.workerMode);
+    const rows: CapMode[] = PERMISSION_MODES.filter((mode) => ids.has(mode.id)).map(({ gated: _gated, ...mode }) => mode);
+    if (this.workerMode === "full") rows.push({ ...WORKER_FULL_ACCESS_ROW });
+    return rows;
+  }
+
+  /** The Lead changed how freely its workers run; applies to the live query at once. */
+  setWorkerMode(mode: WorkerPermissionMode): Promise<boolean> | boolean {
+    if (!this.worker || this.workerMode === mode) return true;
+    const prev = this.selMode;
+    const prevMode = this.workerMode;
+    const prevCaps = this.capModes;
+    this.workerMode = mode;
+    this.capModes = this.buildCapModes();
+    const id = CLAUDE_WORKER_CHAT_MODES[mode];
+    this.selMode = id;
+    const call = this.q?.setPermissionMode(id);
+    // The old mode is restored whole, so a later re-apply of the same mode is not short-circuited above.
+    this.guardPick(call, "mode", id, () => {
+      this.selMode = prev; this.workerMode = prevMode; this.capModes = prevCaps;
+      this.emitError(agentError({
+        category: "unknown",
+        message: "The worker could not switch its permission mode and keeps its previous one.",
+        retryable: true,
+      }));
+    });
+    this.emitCapabilities();
+    return call ? call.then(() => true, () => false) : true;
   }
 
   protected async startBackend(resumeId?: string): Promise<string> {
@@ -256,7 +336,9 @@ export class ClaudeDriver extends ChatSession {
     // Anchor on-disk transcript backfill to the resumed id up front (its file
     // holds the pre-resume conversation), before init reports anything.
     this.agentSessionId = resumeId;
-    const spawned = this.spawnFn({ canUseTool: this.makeCanUseTool(), onElicitation: this.elicitMcp, abort: this.abort, resume: resumeId });
+    const spawned = this.spawnFn({ canUseTool: this.makeCanUseTool(), onElicitation: this.elicitMcp, abort: this.abort, resume: resumeId,
+      onExit: (code) => { this.childExitCode = code; },
+      ...(this.workerMode ? { workerMode: this.workerMode } : {}) });
     this.q = spawned.query;
     this.controller = spawned.controller;
     // Stored (not fire-and-forget) so dispose() can await the loop actually
@@ -308,6 +390,8 @@ export class ClaudeDriver extends ChatSession {
   // rejection here would surface as an unhandled promise rejection instead.
   private async consumeLoop(): Promise<void> {
     if (!this.q) return;
+    let thrown: unknown;
+    let threw = false;
     try {
       for await (const chunk of this.q) {
         if (this.disposed) break;
@@ -315,24 +399,32 @@ export class ClaudeDriver extends ChatSession {
         catch (err) { log.error("claude chunk handler threw for %s: %s", (chunk as any)?.type, err); }
       }
     } catch (err) {
-      // dispose() closes the query/aborts the controller, which the SDK
-      // surfaces as an iterator error — not a real failure, so stay silent.
-      if (this.disposed) return;
-      log.warn("claude consume loop ended for session %s: %s", this.sessionId, err);
-      const tail = this.stderrTail?.() ?? "";
-      const message = tail
-        ? `claude session ended unexpectedly: ${err instanceof Error ? err.message : String(err)}\nstderr: ${tail.slice(-STDERR_TAIL_MAX_CHARS)}`
-        : `claude session ended unexpectedly: ${err instanceof Error ? err.message : String(err)}`;
-      this.emitError(mapFailureError(message, this.limitSnapshot()));
-      // The stream died mid-turn: no `result` chunk is coming, so onResult never
-      // fires and the app's active turn would spin forever. Close it out here —
-      // mirrors onResult's teardown minus the usage frame the dead stream can't
-      // supply.
-      if (this.activeTurnId) {
-        this.closeTurn({ stopReason: "error", error: mapFailureError(message, this.limitSnapshot()) });
-      }
-      this.clearBackgroundTasks();
+      threw = true;
+      thrown = err;
     }
+    // A stream that ends at once is still reported as an exit: the SDK spawns
+    // lazily, so start() itself never waits on the process.
+    await this.startSettled;
+    // dispose() closes the query/aborts the controller, which the SDK
+    // surfaces as an iterator error - not a real failure, so stay silent.
+    if (this.disposed || this.leadFailed) return;
+    const code = this.childExitCode !== undefined ? this.childExitCode : parseExitCode(thrown);
+    let message: string;
+    if (threw) {
+      log.warn("claude consume loop ended for session %s: %s", this.sessionId, thrown);
+      const tail = this.stderrTail?.() ?? "";
+      const reason = thrown instanceof Error ? thrown.message : String(thrown);
+      message = tail
+        ? `claude session ended unexpectedly: ${reason}\nstderr: ${tail.slice(-STDERR_TAIL_MAX_CHARS)}`
+        : `claude session ended unexpectedly: ${reason}`;
+    } else {
+      log.warn("claude consume loop ended for session %s without an error", this.sessionId);
+      message = this.exitMessage("claude", code);
+    }
+    // No `result` chunk is coming, so endSession also closes the turn the app
+    // would otherwise show spinning forever.
+    this.clearBackgroundTasks();
+    this.endSession({ exitCode: code, error: mapFailureError(message, this.limitSnapshot()) });
   }
 
   // Async so the init path (below) can await model discovery before flushing
@@ -384,14 +476,12 @@ export class ClaudeDriver extends ChatSession {
     const now = Date.now();
     // A window whose reset time has passed says nothing about THIS failure: the
     // CLI announces each rejection on its own event. Keeping it would classify
-    // an unrelated error as a limit and hand the handler a wake time already
-    // gone, which parks and resumes in the same tick.
+    // an unrelated error as a limit with a reset time already gone.
     //
     // A rejection with NO reset time needs the same expiry or it never gets one:
     // the only other reset is a turn that ends cleanly, which a session stuck
     // failing never reaches — so every later failure, including a dead backend,
-    // would report as a retryable rate limit forever. Assume the same window the
-    // handler assumes for an undated limit (keep in step with LIMIT_FALLBACK_MS).
+    // would report as a retryable rate limit forever.
     const expired = this.rateLimited.resetsAt !== undefined
       ? this.rateLimited.resetsAt * 1000 <= now
       : now - this.rateLimited.at >= UNDATED_LIMIT_TTL_MS;
@@ -408,13 +498,31 @@ export class ClaudeDriver extends ChatSession {
   // stays pinned to whatever system:init reported and drifts from the real
   // session state until the next reconnect. Only re-emit on an actual change.
   private onStatus(c: any): void {
+    if (this.lead) return;
     if (typeof c.permissionMode === "string" && c.permissionMode !== this.selMode) {
       this.selMode = c.permissionMode;
       this.emitCapabilities();
     }
   }
 
+  private failLeadClosed(detail: string): void {
+    if (this.leadFailed) return;
+    this.leadFailed = true;
+    log.error("claude lead %s stopped: %s", this.sessionId, detail);
+    try { this.lead?.onReadOnlyViolation(detail); } catch (err) { log.warn("lead violation hook threw: %s", err); }
+    const error = agentError({ category: "unknown", message: "The orchestrator stopped because its read-only setup could not be confirmed.", retryable: false });
+    this.emitError(error);
+    if (this.activeTurnId) this.closeTurn({ stopReason: "error", error });
+    this.controller?.end("lead-read-only-violation");
+    this.abort.abort();
+    try { this.q?.close(); } catch { /* already closing */ }
+  }
+
   private async onInit(c: any): Promise<void> {
+    if (this.lead) {
+      const violation = leadInitViolation(c);
+      if (violation) { this.failLeadClosed(violation); return; }
+    }
     if (c.session_id) {
       // v1 resume policy: if resume returned a different id, resume silently
       // failed/forked; accept the reported (fresh) id and continue. Checked
@@ -432,8 +540,11 @@ export class ClaudeDriver extends ChatSession {
       if (!this.agentSessionId && typeof c.session_id === "string") this.agentSessionId = c.session_id;
       this.onSessionId?.(c.session_id);
     }
-    if (!this.selMode && typeof c.permissionMode === "string") this.selMode = c.permissionMode;
-    if (typeof c.model === "string") this.resolvedModel = c.model;
+    if (!this.lead && !this.selMode && typeof c.permissionMode === "string") this.selMode = c.permissionMode;
+    if (typeof c.model === "string") {
+      if (c.model !== this.resolvedModel) this.contextWindow = undefined;
+      this.resolvedModel = c.model;
+    }
     this.ingestCommands(c.slash_commands);
     this.ingestSkills(c.skills);
     // Awaited (not fire-and-forget): a setConfig('model', ...) arriving before
@@ -471,6 +582,9 @@ export class ClaudeDriver extends ChatSession {
     const summary = typeof meta.trigger === "string"
       ? `Context compacted (${meta.trigger}): ${meta.pre_tokens ?? "?"} -> ${meta.post_tokens ?? "?"} tokens`
       : "Context compacted";
+    // The context just shrank, so the last call's count no longer describes
+    // it; an unknown count sends no meter frame rather than a stale one.
+    this.contextTokens = typeof meta.post_tokens === "number" && meta.post_tokens > 0 ? meta.post_tokens : undefined;
     this.emitItem(`compaction:${c?.uuid ?? this.turnCounter}`, { kind: "compaction", summary }, { turnId });
   }
 
@@ -682,7 +796,7 @@ export class ClaudeDriver extends ChatSession {
       const init = await this.q.initializationResult();
       if (Array.isArray(init?.models)) {
         this.rawModelCatalog = init.models;
-        this.capModels = mapModelInfos(init.models);
+        this.capModels = mapModelInfos(init.models, { ultracode: !this.lead });
         // A successful RPC can still carry an empty models array (or a list that
         // maps to nothing) — treat that like a failure, not a real catalog, so
         // the gate below stays closed and early picks aren't flushed against []
@@ -716,7 +830,7 @@ export class ClaudeDriver extends ChatSession {
       const models = await this.q.supportedModels();
       if (Array.isArray(models)) {
         this.rawModelCatalog = models;
-        this.capModels = mapModelInfos(models);
+        this.capModels = mapModelInfos(models, { ultracode: !this.lead });
         this.pickDefaultModelIfUnset();
       }
     } catch { /* capability refresh is best-effort */ }
@@ -740,15 +854,24 @@ export class ClaudeDriver extends ChatSession {
   }
 
   protected applySelection(pick: ConfigPick, prev: SelectionSnapshot): void {
+    // Second wall behind the bridge's refusal: the Lead's mode and ultracode never change.
+    if (this.lead && pick.key === "mode") { this.selMode = prev.mode; return; }
+    if (this.worker && pick.key === "mode" && !workerModeIds(this.workerMode ?? "default").has(pick.id)) { this.selMode = prev.mode; return; }
+    if (this.lead && pick.key === "effort" && pick.id === "ultracode") {
+      this.selEffort = prev.effort; this.effortExplicit = prev.effortExplicit; return;
+    }
     // The only backend whose apply is fallible: the CLI arbitrates picks it
     // never advertised and answers an unsupported one with a rejection, so each
     // call is guarded and rolls back only the axis it owns.
     if (pick.key === "model") {
       const prevResolved = this.resolvedModel;
+      const prevWindow = this.contextWindow;
       const raw = this.rawModelCatalog.find((m) => String(m?.value ?? "") === pick.id);
       this.resolvedModel = typeof raw?.resolvedModel === "string" ? raw.resolvedModel : pick.id;
+      if (this.resolvedModel !== prevResolved) this.contextWindow = undefined;
       this.guardPick(this.q?.setModel(pick.id), "model", pick.id, () => {
         this.selModel = prev.model; this.resolvedModel = prevResolved; this.modelExplicit = prev.modelExplicit;
+        this.contextWindow = prevWindow;
       });
       // Clearing a carried-over effort also lifts ultracode — it's a sticky
       // session flag, so a bare effortLevel:null wouldn't turn it off.
@@ -773,10 +896,10 @@ export class ClaudeDriver extends ChatSession {
     if (!this.controller) throw new Error("claude session not started");
   }
 
-  protected async sendPrompt(text: string, commandId?: string): Promise<void> {
+  protected async sendPrompt(text: string, commandId?: string, origin?: PromptOrigin): Promise<void> {
     const turnId = this.activeTurnId ?? "";
     // Slash command → send the literal "/name args"; the CLI parses it.
-    const body = commandId?.startsWith("cmd:") ? `/${commandId.slice(4)}${text.trim() ? " " + text : ""}` : text;
+    const body = !this.lead && commandId?.startsWith("cmd:") ? `/${commandId.slice(4)}${text.trim() ? " " + text : ""}` : text;
     // The Claude SDK stream never echoes the user turn back (unlike codex), so
     // emit the user message ourselves — otherwise it renders only on resume via
     // claudeResumeReplay, never live. Shape mirrors that replay path.
@@ -784,7 +907,12 @@ export class ClaudeDriver extends ChatSession {
     // Taken before the push, so the CLI's on-disk stamp for this prompt is never earlier.
     this.livePrompt = { turnId, prompt: body, at: Date.now() };
     this.pushHistory({ type: "user", message: { role: "user", content: body } });
-    this.controller?.push({ type: "user", message: { role: "user", content: body }, parent_tool_use_id: null } as any);
+    // Only a caller-supplied origin is forwarded: the CLI fails closed on an
+    // absent one, which is the right answer for any text no person typed.
+    this.controller?.push({
+      type: "user", message: { role: "user", content: body }, parent_tool_use_id: null,
+      ...(origin ? { origin } : {}),
+    } as any);
   }
 
   // Shape matches claudeResumeReplay's expected entries so transcriptSnapshot
@@ -799,8 +927,22 @@ export class ClaudeDriver extends ChatSession {
     if (this.history.length > HISTORY_MAX_ENTRIES) this.history.splice(0, this.history.length - HISTORY_MAX_ENTRIES);
   }
 
+  protected override clearTurnState(): void {
+    super.clearTurnState();
+    this.turnApiError = undefined;
+  }
+
   private onAssistant(c: any): void {
+    // A subagent's failure must not label the main turn.
+    if (typeof c?.error === "string" && c.parent_tool_use_id == null) this.turnApiError = c.error;
     const turnId = this.activeTurnId ?? "";
+    // A subagent's call runs in its own context window. Bumping the generation
+    // discards a getContextUsage answer requested before this call, which would
+    // otherwise rewind the meter.
+    if (!c?.parent_tool_use_id) {
+      const held = contextTokensOf(c?.message?.usage);
+      if (held !== undefined) { this.contextTokens = held; this.contextUsageGeneration++; }
+    }
     const { text, thinking, toolUses } = mapAssistantContent(c?.message?.content ?? []);
     if (thinking) this.emitItem(`reason:${c.uuid}`, { kind: "reasoning", role: "assistant", text: thinking }, { turnId });
     if (text) {
@@ -845,8 +987,8 @@ export class ClaudeDriver extends ChatSession {
     }
   }
 
-  // Missing support and teardown races simply defer meter initialization to
-  // the normal result-frame path.
+  // Runs at init and again after every turn. Missing support and teardown races
+  // simply defer meter initialization to the normal result-frame path.
   private async emitContextUsage(): Promise<void> {
     const generation = ++this.contextUsageGeneration;
     const fn = this.q?.getContextUsage?.bind(this.q);
@@ -857,7 +999,12 @@ export class ClaudeDriver extends ChatSession {
       const totalTokens = usage?.totalTokens;
       const maxTokens = usage?.maxTokens;
       if (typeof totalTokens !== "number" || typeof maxTokens !== "number" || maxTokens <= 0) return;
-      this.emitUsage({ total: { ...this.usageTotal }, last: { totalTokens }, contextWindow: maxTokens });
+      this.contextTokens = totalTokens;
+      this.emitUsage({
+        total: this.sessionTotal(),
+        last: { totalTokens },
+        contextWindow: this.contextWindow ?? maxTokens,
+      });
     } catch {
       // Best effort; see method doc.
     }
@@ -874,24 +1021,39 @@ export class ClaudeDriver extends ChatSession {
     if (c?.usage) {
       const last = mapUsage(c.usage);
       addUsage(this.usageTotal, last);
+      if (typeof c?.total_cost_usd === "number") this.costUsd = c.total_cost_usd;
       const modelUsage = this.resolvedModel ? c?.modelUsage?.[this.resolvedModel] : undefined;
       const contextWindow = modelUsage?.contextWindow;
-      this.emitUsage({
-        turnId,
-        // total_cost_usd is the SDK's own cumulative-for-the-query figure, which
-        // with one persistent query per session IS the session total.
-        total: { ...this.usageTotal, ...(typeof c?.total_cost_usd === "number" ? { costUsd: c.total_cost_usd } : {}) },
-        last,
-        ...(typeof contextWindow === "number" && contextWindow > 0 ? { contextWindow } : {}),
-      });
+      if (typeof contextWindow === "number" && contextWindow > 0) this.contextWindow = contextWindow;
+      const total = this.sessionTotal();
+      const window = this.contextWindow !== undefined ? { contextWindow: this.contextWindow } : {};
+      this.emitUsage({ turnId, total, last, ...window });
+      // The frame above is the turn's spend, for its footer; its totalTokens
+      // leaves out the cached prefix, so as occupancy it reads near zero. This
+      // unanchored frame follows at once with the context the last call left,
+      // so the meter never dips while getContextUsage is answering, and still
+      // reads right if that call is unsupported.
+      if (this.contextTokens !== undefined) {
+        this.emitUsage({ total, last: { totalTokens: this.contextTokens }, ...window });
+      }
     }
     this.closeTurn({
       stopReason,
       turnId,
-      ...(stopReason === "error" ? { error: mapResultError(c, limited) } : {}),
+      ...(stopReason === "error" ? { error: mapResultError(c, limited, this.turnApiError) } : {}),
     });
+    // The CLI's own count (system prompt, tools, memory) supersedes the
+    // API-call estimate once it answers; a newer call or turn drops a late
+    // answer via the generation.
+    if (!this.disposed) void this.emitContextUsage();
     // Do NOT end the prompt stream here: one persistent query serves the whole
     // session, so stdin stays open across turns; end() happens only in dispose().
+  }
+
+  private sessionTotal(): ClaudeUsageTotals & { costUsd?: number } {
+    // total_cost_usd is the SDK's own cumulative-for-the-query figure, which
+    // with one persistent query per session IS the session total.
+    return { ...this.usageTotal, ...(this.costUsd !== undefined ? { costUsd: this.costUsd } : {}) };
   }
 
   protected async interrupt(_turnId: string): Promise<void> {
@@ -948,11 +1110,13 @@ export class ClaudeDriver extends ChatSession {
     const abort = () => group.retract();
     signal.addEventListener("abort", abort, { once: true });
     try {
+      // The Lead is asked to confirm like any session, but never to remember an answer or fill a form.
+      if (this.lead && plan.mode !== "confirm") return { action: "decline" };
       if (plan.mode === "confirm") {
         return confirmReply(await new Promise<string | null>((resolve) => {
           this.askPermission({
             title: `${request.serverName}: ${plan.message || "Allow this request?"}`,
-            options: confirmOptions(plan.persist),
+            options: this.lead ? confirmOptions([]) : confirmOptions(plan.persist),
           }, resolve, group);
         }));
       }
@@ -981,26 +1145,35 @@ export class ClaudeDriver extends ChatSession {
 
   private makeCanUseTool(): CanUseTool {
     return (toolName, input, options): Promise<Awaited<ReturnType<CanUseTool>>> => {
+      // The tool list already leaves these out; refusing here keeps a vendor change from reaching the card path.
+      if (this.lead && leadRefusedTool(toolName)) return Promise.resolve({ behavior: "deny", message: "The orchestrator cannot use this tool." });
       // AskUserQuestion / ExitPlanMode are user-input tools, not local exec —
-      // intercept and surface as agent:question / plan approval.
-      if (toolName === "AskUserQuestion") return this.handleAskUserQuestion(input, options);
+      // intercept and surface as agent:question / plan approval. The Lead asks through its own ask_user.
+      if (toolName === "AskUserQuestion") {
+        return this.lead
+          ? Promise.resolve({ behavior: "deny", message: "Use ask_user to ask the user." })
+          : this.handleAskUserQuestion(input, options);
+      }
       return new Promise((resolve) => {
         // "Always" persists via the SDK's own suggestions (returned as
         // updatedPermissions per the CanUseTool doc) — without suggestions
         // there is nothing to persist, so the option isn't offered.
-        const suggestions = Array.isArray(options?.suggestions) ? options.suggestions : [];
+        // The Lead never remembers an answer: each call it makes is judged or asked again.
+        const suggestions = !this.lead && Array.isArray(options?.suggestions) ? options.suggestions : [];
         this.askPermission({
           itemId: `tool:${options?.toolUseID ?? ""}`,
           title: options?.title ?? `Allow ${toolName}?`,
           reason: options?.description !== undefined ? String(options.description) : undefined,
+          // A Claude shell call runs in the session's own shell, whose cwd the SDK does not report.
+          ...shellPermission(toolName, (input as any)?.command),
           options: [
             { optionId: "once", label: "Allow once", kind: "allow_once" as const },
             ...(suggestions.length ? [{ optionId: "always", label: "Always allow", kind: "allow_always" as const }] : []),
             { optionId: "reject", label: "Deny", kind: "reject" as const },
           ],
-        }, (optionId) => {
+        }, (optionId, note) => {
           if (optionId === "reject" || optionId == null) {
-            resolve({ behavior: "deny", message: "denied by user", ...(optionId == null ? { interrupt: true } : {}) });
+            resolve({ behavior: "deny", message: denyMessage(note), ...(optionId == null ? { interrupt: true } : {}) });
           } else {
             resolve({
               behavior: "allow", updatedInput: input,
@@ -1067,4 +1240,30 @@ export class ClaudeDriver extends ChatSession {
     ]);
     if (aborted === timedOut) throw new Error("Claude backend did not finish after abort");
   }
+}
+
+function leadRefusedTool(toolName: string): boolean {
+  return (LEAD_FORBIDDEN_TOOLS as readonly string[]).includes(toolName)
+    || toolName.startsWith(`mcp__${BUS_MCP_SERVER}__`) || toolName.startsWith(`mcp__${CLAUDE_IN_CHROME_SERVER}__`);
+}
+
+/** What the Lead's init must show: no tool that changes files or starts agents, no session-bus or browser
+ *  tool, its own server present, and a permission mode of auto or its fallback default (Claude reports
+ *  default when auto is unavailable). The user's own servers and tools are accepted. A missing Lead tool
+ *  is tolerated, since a stdio server may still be connecting and a missing tool grants nothing. */
+export function leadInitViolation(init: any): string | undefined {
+  if (!Array.isArray(init?.tools)) return leadViolation("toolsMismatch", "init carried no tool list");
+  const forbidden = init.tools.map(String).filter(leadRefusedTool);
+  if (forbidden.length) return leadViolation("toolsMismatch", `tools ${forbidden.join(",")}`);
+  const servers: string[] = Array.isArray(init?.mcp_servers) ? init.mcp_servers.map((s: any) => String(s?.name ?? "")) : [];
+  if (!servers.includes(LEAD_MCP_SERVER)) return leadViolation("toolsMismatch", `mcp server ${LEAD_MCP_SERVER} missing`);
+  if (init.permissionMode !== "auto" && init.permissionMode !== "default") {
+    return leadViolation("toolsMismatch", `permission mode ${JSON.stringify(init.permissionMode ?? null)}`);
+  }
+  return undefined;
+}
+
+function parseExitCode(err: unknown): number | null {
+  const m = /exited with code (-?\d+)/.exec(err instanceof Error ? err.message : String(err ?? ""));
+  return m ? Number(m[1]) : null;
 }

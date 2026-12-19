@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/agent_event.dart';
 import '../../../providers/now_ticker.dart';
+import '../../../util/detached.dart';
 import '../../../util/relative_time.dart';
 import '../markdown_body.dart';
 import '../selection/block_source.dart';
@@ -17,6 +20,12 @@ const _kUserCollapseLines = 8;
 // rough character budget (~8 lines of wrapped prose) — otherwise a pasted URL
 // or minified blob overflows the line cap uncollapsed.
 const _kUserCollapseChars = 400;
+
+// A prompt reads as the user's turn by hugging the end edge; capped so it never
+// spans the column like a reply.
+const _kUserBlockWidthFactor = 0.8;
+
+const _kCopiedFor = Duration(milliseconds: 1500);
 
 class MessageRow extends StatefulWidget {
   final MessageRowData data;
@@ -71,6 +80,7 @@ class _MessageRowState extends State<MessageRow> {
   @override
   Widget build(BuildContext context) {
     final theme = CarbonTheme.of(context);
+    final touch = theme.isTouch;
     final text = widget.data.item.text ?? '';
     // The same inset a disclosure row pads its content with, so message text
     // and row titles share one left edge.
@@ -78,22 +88,55 @@ class _MessageRowState extends State<MessageRow> {
       horizontal: CarbonSpacing.spacing03,
       vertical: CarbonSpacing.spacing02,
     );
+    final selection = TranscriptSelectionScope.of(context);
+    Widget revealed(Widget Function(bool revealed) content) => touch
+        ? content(true)
+        : TranscriptHoverReveal(builder: (_, revealed) => content(revealed));
+
     if (!widget.data.isUser) {
-      return Padding(
-        padding: inset,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SelectableBlock(
-              order: widget.rowIndex * 1000,
-              sourceBuilder: () => assistantSource(text),
-              child: _markdownFor(text),
-            ),
-            _MessageMetaRow(
-              when: widget.data.timestamp,
-              usage: widget.data.usage,
-            ),
-          ],
+      final canCopy = widget.data.isReply && text.isNotEmpty;
+      final copy = canCopy
+          ? _CopyReplyButton(
+              size: touch
+                  ? CarbonButtonSize.small
+                  : CarbonButtonSize.extraSmall,
+              onCopy: () => selection.copySource(assistantSource(text)),
+            )
+          : null;
+      final markdown = SelectableBlock(
+        order: widget.rowIndex * 1000,
+        sourceBuilder: () => assistantSource(text),
+        child: _markdownFor(text),
+      );
+      if (touch) {
+        return Padding(
+          padding: inset,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              markdown,
+              if (copy != null) SelectionContainer.disabled(child: copy),
+            ],
+          ),
+        );
+      }
+      return revealed(
+        (show) => Padding(
+          padding: inset,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              markdown,
+              _RevealedMeta(
+                visible: show,
+                child: _MessageMetaRow(
+                  when: widget.data.timestamp,
+                  usage: widget.data.usage,
+                  actions: [?copy],
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -101,74 +144,163 @@ class _MessageRowState extends State<MessageRow> {
     final lines = '\n'.allMatches(text).length + 1;
     final collapsible =
         lines > _kUserCollapseLines || text.length > _kUserCollapseChars;
-    return Padding(
-      padding: inset,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: double.infinity,
-            child: TranscriptBand(
-              rule: theme.colors.borderStrong01,
-              padding: const EdgeInsets.symmetric(
-                horizontal: CarbonSpacing.spacing05,
-                vertical: CarbonSpacing.spacing04,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final revert = widget.onRevert;
+    return revealed(
+      (show) => Padding(
+        padding: inset,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) => Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  SelectableBlock(
-                    order: widget.rowIndex * 1000,
-                    sourceBuilder: () =>
-                        plainTextSource(_visibleText(text, collapsible)),
-                    child: Text(
-                      text,
-                      maxLines: collapsible && !_expanded
-                          ? _kUserCollapseLines
-                          : null,
-                      overflow: collapsible && !_expanded
-                          ? TextOverflow.fade
-                          : TextOverflow.visible,
-                      style: transcriptTitleStyle(context),
-                    ),
-                  ),
-                  if (collapsible)
-                    // Chrome, not content: keep the toggle label out of any
-                    // selection that spans this row (matches the tool-call
-                    // Show-all links).
+                  if (revert != null) ...[
                     SelectionContainer.disabled(
-                      child: Padding(
-                        padding: const EdgeInsets.only(
-                          top: CarbonSpacing.spacing02,
+                      child: CarbonButton.iconOnly(
+                        icon: const CarbonIcon(CarbonIcons.undo),
+                        semanticLabel: 'Revert conversation',
+                        size: CarbonButtonSize.small,
+                        onPressed: revert,
+                      ),
+                    ),
+                    const SizedBox(width: CarbonSpacing.spacing03),
+                  ],
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * _kUserBlockWidthFactor,
+                      ),
+                      child: TranscriptBand(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: CarbonSpacing.spacing05,
+                          vertical: CarbonSpacing.spacing04,
                         ),
-                        child: CarbonLink(
-                          label: _expanded ? 'Show less' : 'Show more',
-                          size: CarbonLinkSize.small,
-                          onPressed: () =>
-                              setState(() => _expanded = !_expanded),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SelectableBlock(
+                              order: widget.rowIndex * 1000,
+                              sourceBuilder: () => plainTextSource(
+                                _visibleText(text, collapsible),
+                              ),
+                              child: Text(
+                                text,
+                                // The default basis reports the full max width
+                                // for wrapped text, so a short multi-line
+                                // prompt would never hug its longest line.
+                                textWidthBasis: TextWidthBasis.longestLine,
+                                maxLines: collapsible && !_expanded
+                                    ? _kUserCollapseLines
+                                    : null,
+                                overflow: collapsible && !_expanded
+                                    ? TextOverflow.fade
+                                    : TextOverflow.visible,
+                                style: transcriptProseStyle(context),
+                              ),
+                            ),
+                            if (collapsible)
+                              // Chrome, not content: keep the toggle label out
+                              // of any selection that spans this row (matches
+                              // the tool-call Show-all links).
+                              SelectionContainer.disabled(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: CarbonSpacing.spacing02,
+                                  ),
+                                  child: CarbonLink(
+                                    label: _expanded
+                                        ? 'Show less'
+                                        : 'Show more',
+                                    size: CarbonLinkSize.small,
+                                    onPressed: () =>
+                                        setState(() => _expanded = !_expanded),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),
+                  ),
                 ],
               ),
             ),
-          ),
-          _MessageMetaRow(
-            when: widget.data.timestamp,
-            actions: [
-              if (widget.onRevert != null)
-                CarbonButton.iconOnly(
-                  icon: const CarbonIcon(CarbonIcons.undo),
-                  semanticLabel: 'Revert conversation',
-                  size: CarbonButtonSize.small,
-                  onPressed: widget.onRevert,
+            if (!touch)
+              _RevealedMeta(
+                visible: show,
+                child: _MessageMetaRow(
+                  when: widget.data.timestamp,
+                  alignEnd: true,
                 ),
-            ],
-          ),
-        ],
+              ),
+          ],
+        ),
       ),
     );
   }
+}
+
+/// Keeps the meta line's space reserved while hidden so revealing it never
+/// moves the list, and keeps its buttons focusable so Tab reaches them.
+class _RevealedMeta extends StatelessWidget {
+  const _RevealedMeta({required this.visible, required this.child});
+
+  final bool visible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Visibility(
+    visible: visible,
+    maintainState: true,
+    maintainAnimation: true,
+    maintainSize: true,
+    maintainSemantics: true,
+    maintainFocusability: true,
+    child: child,
+  );
+}
+
+/// Copies the whole reply and confirms with a checkmark for a moment, since the
+/// clipboard write is otherwise invisible.
+class _CopyReplyButton extends StatefulWidget {
+  const _CopyReplyButton({required this.size, required this.onCopy});
+
+  final CarbonButtonSize size;
+  final Future<void> Function() onCopy;
+
+  @override
+  State<_CopyReplyButton> createState() => _CopyReplyButtonState();
+}
+
+class _CopyReplyButtonState extends State<_CopyReplyButton> {
+  Timer? _revert;
+  bool _copied = false;
+
+  @override
+  void dispose() {
+    _revert?.cancel();
+    super.dispose();
+  }
+
+  void _copy() => detached('AgentTranscript', 'copy reply failed', () async {
+    await widget.onCopy();
+    if (!mounted) return;
+    setState(() => _copied = true);
+    _revert?.cancel();
+    _revert = Timer(_kCopiedFor, () {
+      if (mounted) setState(() => _copied = false);
+    });
+  });
+
+  @override
+  Widget build(BuildContext context) => CarbonButton.iconOnly(
+    icon: CarbonIcon(_copied ? CarbonIcons.checkmark : CarbonIcons.copy),
+    semanticLabel: 'Copy reply',
+    size: widget.size,
+    onPressed: _copy,
+  );
 }
 
 /// Relative-time/usage/action line under a message, refreshing relative time on
@@ -177,10 +309,12 @@ class _MessageMetaRow extends ConsumerWidget {
   final DateTime? when;
   final AgentTokenUsage? usage;
   final List<Widget> actions;
+  final bool alignEnd;
   const _MessageMetaRow({
     required this.when,
     this.usage,
     this.actions = const [],
+    this.alignEnd = false,
   });
 
   @override
@@ -197,6 +331,10 @@ class _MessageMetaRow extends ConsumerWidget {
       child: Padding(
         padding: const EdgeInsets.only(top: CarbonSpacing.spacing02),
         child: Row(
+          mainAxisAlignment: alignEnd
+              ? MainAxisAlignment.end
+              : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             if (ts != null)
               CarbonTooltip(

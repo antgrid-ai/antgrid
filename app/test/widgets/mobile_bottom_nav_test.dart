@@ -22,17 +22,15 @@ Future<void> _pump(WidgetTester tester, Widget child) => pumpAntgrid(
 );
 
 void main() {
-  // Mobile is the surface Handler exists for, and its `NEEDS YOU` pill lives in
-  // the agent header — the OTHER swipe page. The shell computed this count for
-  // the desktop tab bar and had nowhere to put it here, so an unanswered
-  // escalation had nothing standing for it on the page the user was looking at.
+  // The shell computes the badge counts for the desktop tab bar; the phone's
+  // bottom nav draws the same map.
   testWidgets('a pending count renders on its tab', (tester) async {
     await _pump(
       tester,
       MobileBottomNav(
         selected: WorkspaceView.terminals,
         onSelected: (_) {},
-        badges: const {WorkspaceView.handler: 2},
+        badges: const {WorkspaceView.git: 2},
       ),
     );
     expect(find.text('2'), findsOneWidget);
@@ -55,7 +53,7 @@ void main() {
     await _pump(
       tester,
       MobileBottomNav(
-        selected: WorkspaceView.handler,
+        selected: WorkspaceView.git,
         onSelected: (_) {},
         badges: const {WorkspaceView.git: 250},
       ),
@@ -71,13 +69,13 @@ void main() {
     final handle = tester.ensureSemantics();
     await _pump(
       tester,
-      MobileBottomNav(selected: WorkspaceView.handler, onSelected: (_) {}),
+      MobileBottomNav(selected: WorkspaceView.git, onSelected: (_) {}),
     );
 
     expect(
-      tester.getSemantics(find.bySemanticsLabel('Handler')),
+      tester.getSemantics(find.bySemanticsLabel('Git')),
       matchesSemantics(
-        label: 'Handler',
+        label: 'Git',
         isButton: true,
         isSelected: true,
         hasSelectedState: true,
@@ -153,11 +151,11 @@ void main() {
       MobileBottomNav(
         selected: WorkspaceView.terminals,
         onSelected: (_) {},
-        badges: const {WorkspaceView.handler: 2},
+        badges: const {WorkspaceView.git: 2},
       ),
     );
 
-    expect(find.bySemanticsLabel('Handler, 2'), findsOneWidget);
+    expect(find.bySemanticsLabel('Git, 2'), findsOneWidget);
     expect(find.bySemanticsLabel('2'), findsNothing);
     handle.dispose();
   });

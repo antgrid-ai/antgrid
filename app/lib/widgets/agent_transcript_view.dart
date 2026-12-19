@@ -46,6 +46,81 @@ import 'transcript/transcript_rows.dart';
 // A readable measure for chat prose; wider and lines outrun the eye.
 const double _kTranscriptMaxWidth = 680.0;
 
+// Built-in rows pad their own content by spacing03, so adding spacing04 here
+// puts touch text 20pt from the screen edge, and spacing03 on desktop a 16pt
+// edge. Extension rows bring their own padding on top of this inset.
+const double _kTouchListInset = CarbonSpacing.spacing04;
+const double _kDesktopListInset = CarbonSpacing.spacing03;
+
+/// Builds the widget for an [ExtensionRowData] of the kind it was registered
+/// under.
+typedef TranscriptRowBuilder =
+    Widget Function(BuildContext context, String sessionId, Object payload);
+
+final _rowBuilders = <String, TranscriptRowBuilder>{};
+
+/// Registers the builder for rows made with `TranscriptRow.extension(kind, …)`.
+/// Registering a kind again replaces its builder.
+void registerTranscriptRowBuilder(String kind, TranscriptRowBuilder builder) =>
+    _rowBuilders[kind] = builder;
+
+/// What one feature adds around a session's transcript; null leaves it
+/// untouched.
+class TranscriptSessionExtras {
+  const TranscriptSessionExtras({
+    this.rows,
+    this.top,
+    this.beforeComposer,
+    this.composer,
+    this.allowRevert = true,
+    this.wrap,
+    this.showPermissionPrompts = true,
+  });
+
+  /// Must return the same list for the same inputs: the view keeps its row
+  /// widgets for as long as this result is identical.
+  final List<TranscriptRow> Function(List<TranscriptRow> base)? rows;
+
+  /// Above the list.
+  final Widget? top;
+
+  /// Between the list and the existing strips.
+  final Widget? beforeComposer;
+
+  /// Replaces the transcript composer.
+  final Widget? composer;
+  final bool allowRevert;
+  final Widget Function(Widget column)? wrap;
+
+  /// False where the feature shows the session's permission requests as its
+  /// own cards, so the same request is not offered twice.
+  final bool showPermissionPrompts;
+}
+
+typedef TranscriptExtrasFor =
+    TranscriptSessionExtras? Function(
+      WidgetRef ref,
+      BuildContext context,
+      String sessionId,
+    );
+
+TranscriptExtrasFor? _extrasFor;
+
+/// One registrant owns the per-session extras.
+void registerTranscriptExtras(TranscriptExtrasFor extrasFor) {
+  assert(
+    _extrasFor == null,
+    'registerTranscriptExtras: a registrant is already installed',
+  );
+  _extrasFor = extrasFor;
+}
+
+@visibleForTesting
+void debugResetTranscriptExtensions() {
+  _rowBuilders.clear();
+  _extrasFor = null;
+}
+
 /// Structured-agent transcript, rendered as a flat list of [TranscriptRow]s
 /// derived from [AgentSessionState] (see [deriveRows]). Sends prompts back
 /// through [AgentSessionService].
@@ -143,7 +218,17 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   // Row widgets, reused across rebuilds. A State field the row builder starts
   // reading must be folded into [_rowVariant] or the memo renders it stale.
   final _rowWidgets = TranscriptRowWidgetMemo();
+  // Keeps the list and composer mounted when an extra adds or drops a wrapper
+  // around the column (a feature's first state arriving, or a layout change).
+  final _columnKey = GlobalKey(debugLabel: 'transcript column');
   List<TranscriptRow>? _cachedRows;
+  // What the extras made of [_cachedRows]; the memo is trimmed when it changes.
+  List<TranscriptRow>? _lastShown;
+  // [_cachedRows] without permission markers, kept identical while the rows
+  // are, so the extras' memo and [_rowWidgets] see the same list.
+  List<TranscriptRow>? _unmarkedFrom;
+  List<TranscriptRow>? _unmarked;
+  bool _allowRevert = true;
   AgentSessionState? _cachedState;
   int _ephemeralVersion = 0;
   int _cachedVersion = -1;
@@ -457,6 +542,17 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     return true;
   }
 
+  List<TranscriptRow> _withoutPermissionMarkers(List<TranscriptRow> rows) {
+    if (!identical(rows, _unmarkedFrom)) {
+      _unmarkedFrom = rows;
+      _unmarked = [
+        for (final r in rows)
+          if (r is! PromptMarkerRowData || !r.isPermission) r,
+      ];
+    }
+    return _unmarked!;
+  }
+
   @override
   Widget build(BuildContext context) {
     _armHydration();
@@ -465,6 +561,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     // latter collapses AsyncValue.loading into the empty state, flashing
     // "Send a message to start" before a real session's history has loaded.
     final state = stateAsync.value;
+
+    final extras = _extrasFor?.call(ref, context, widget.sessionId);
+    _allowRevert = extras?.allowRevert ?? true;
 
     Widget body;
     if (state == null) {
@@ -485,11 +584,17 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           expandedGroupIds: _expandedGroupIds,
           dismissedErrorTurnIds: _dismissedErrorTurnIds,
         );
-        _rowWidgets.retainOnly(_cachedRows!);
         _cachedState = state;
         _cachedVersion = _ephemeralVersion;
       }
-      final rows = _cachedRows!;
+      final base = (extras?.showPermissionPrompts ?? true)
+          ? _cachedRows!
+          : _withoutPermissionMarkers(_cachedRows!);
+      final rows = extras?.rows?.call(base) ?? base;
+      if (!identical(rows, _lastShown)) {
+        _rowWidgets.retainOnly(rows);
+        _lastShown = rows;
+      }
 
       // What sits above the reader changed: the list was replaced (a reload,
       // or a pushed history) rather than grown at the bottom. "Load earlier"
@@ -554,8 +659,8 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
               // selection rects across mixed font sizes. Until then the painted
               // highlight is hardcoded to BoxHeightStyle.tight (per-glyph metrics),
               // so inline code / headings highlight at different heights than body
-              // text; markdown_body.dart size-matches inline code to body as a
-              // partial mitigation.
+              // text. Inline code sits a step below the prose on both densities,
+              // so its highlight is shorter.
               // Ctrl/Cmd+C hits SelectableRegion's built-in copy action, which
               // writes text/plain only and never reaches our resolver. That
               // action is registered via Action.overridable, so overriding
@@ -590,21 +695,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                   children: [
                     _transcriptList(state, rows),
                     if (!_following)
-                      Positioned(
-                        bottom: CarbonSpacing.spacing03,
-                        left: 0,
-                        right: 0,
-                        child: Center(
-                          child: CarbonButton(
-                            label: _newSinceScroll
-                                ? 'New messages · Jump to latest'
-                                : 'Jump to latest',
-                            kind: CarbonButtonKind.secondary,
-                            size: CarbonButtonSize.small,
-                            icon: const CarbonIcon(CarbonIcons.arrowDown),
-                            onPressed: _jumpToLatest,
-                          ),
-                        ),
+                      _JumpToLatest(
+                        newMessages: _newSinceScroll,
+                        onPressed: _jumpToLatest,
                       ),
                   ],
                 ),
@@ -654,10 +747,17 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         ),
         child: NotificationListener<SizeChangedLayoutNotification>(
           onNotification: _onComposerResized,
-          child: Column(
+          child: _wrapColumn(
+            extras,
+            Column(
+            key: _columnKey,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Both slots always exist, so the list keeps its position among
+              // the children when an extra appears or goes.
+              extras?.top ?? const SizedBox.shrink(),
               Expanded(child: body),
+              extras?.beforeComposer ?? const SizedBox.shrink(),
               BackgroundTasksStrip(
                 tasks: effectiveState.backgroundTasks?.tasks ?? const [],
                 onStop: (task) =>
@@ -688,14 +788,17 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                         ),
                 )),
               PendingPromptPanel(
-                permissions: effectiveState.pendingPermissions,
+                permissions: (extras?.showPermissionPrompts ?? true)
+                    ? effectiveState.pendingPermissions
+                    : const [],
                 questions: effectiveState.pendingQuestions,
                 inputFocusNode: _panelFocus,
-                onPermission: (request, optionId) =>
+                onPermission: (request, optionId, {note}) =>
                     _service()?.resolvePermission(
                       request.sessionId,
                       request.permissionId,
                       optionId,
+                      note: note,
                     ),
                 onQuestion: (question, answer) => _service()?.resolveQuestion(
                   question.sessionId,
@@ -703,14 +806,19 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
                   answer,
                 ),
               ),
-              TranscriptComposer(sessionId: widget.sessionId),
+              extras?.composer ??
+                  TranscriptComposer(sessionId: widget.sessionId),
             ],
+          ),
           ),
         ),
       ),
       ),
     );
   }
+
+  static Widget _wrapColumn(TranscriptSessionExtras? extras, Widget column) =>
+      extras?.wrap?.call(column) ?? column;
 
   @override
   void reassemble() {
@@ -730,6 +838,9 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           (_expandedItemIds.contains(r.item.itemId) ? 1 : 0) |
               (backgroundItemIds.contains(r.item.itemId) ? 2 : 0),
         TurnFoldRowData r => _expandedTurnIds.contains(r.turnId) ? 1 : 0,
+        // The revert affordance is not part of the row, so a memoised user
+        // row must not survive the switch.
+        MessageRowData r when r.isUser => _allowRevert ? 0 : 1,
         _ => 0,
       };
 
@@ -750,7 +861,14 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
           // The menu opens from the list's own context: the toolbar overlay
           // sits above AbCarbonScope.
           contextMenuBuilder: (_, s) => _selectionMenu(scoped, s),
-          child: _listBody(state, rows, backgroundItemIds),
+          child: _listBody(
+            state,
+            rows,
+            backgroundItemIds,
+            horizontalInset: CarbonTheme.of(scoped).isTouch
+                ? _kTouchListInset
+                : _kDesktopListInset,
+          ),
         );
       },
     );
@@ -759,11 +877,15 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
   Widget _listBody(
     AgentSessionState state,
     List<TranscriptRow> rows,
-    Set<String> backgroundItemIds,
-  ) {
+    Set<String> backgroundItemIds, {
+    required double horizontalInset,
+  }) {
     final showEarlier = state.hasEarlier && rows.isNotEmpty;
     return NotificationListener<UserScrollNotification>(
         onNotification: (notification) {
+          // A sideways drag on a wide fence or table notifies from the nested
+          // horizontal scrollable; only the list's own vertical scroll counts.
+          if (notification.depth != 0) return false;
           if (notification.direction == ScrollDirection.forward) {
             if (_following) setState(() => _following = false);
           } else if (_scroll.hasClients &&
@@ -780,7 +902,10 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
         },
         child: ListView.builder(
           controller: _scroll,
-          padding: const EdgeInsets.symmetric(vertical: CarbonSpacing.spacing03),
+          padding: EdgeInsets.symmetric(
+            vertical: CarbonSpacing.spacing03,
+            horizontal: horizontalInset,
+          ),
           itemCount: rows.length + (showEarlier ? 1 : 0),
           itemBuilder: (context, index) {
             if (showEarlier && index == 0) {
@@ -802,7 +927,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
               _rowVariant(row, backgroundItemIds),
               () => KeyedSubtree(
                 key: ValueKey(row.rowKey),
-                child: _buildRow(row, i, backgroundItemIds),
+                child: _buildRow(context, row, i, backgroundItemIds),
               ),
             );
           },
@@ -844,6 +969,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       : child;
 
   Widget _buildRow(
+    BuildContext context,
     TranscriptRow row,
     int rowIndex,
     Set<String> backgroundItemIds,
@@ -851,7 +977,7 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
     MessageRowData r => MessageRow(
       data: r,
       rowIndex: rowIndex,
-      onRevert: r.isUser
+      onRevert: r.isUser && _allowRevert
           ? () => _service()?.revert(
               widget.sessionId,
               turnId: r.turnId,
@@ -916,15 +1042,24 @@ class _AgentTranscriptViewState extends ConsumerState<AgentTranscriptView> {
       data: r,
       onTap: _focusPendingPanel,
     ),
-    UsageRowData r => Padding(
-      padding: const EdgeInsets.only(
-        left: CarbonSpacing.spacing03,
-        right: CarbonSpacing.spacing03,
-        top: CarbonSpacing.spacing01,
-        bottom: CarbonSpacing.spacing03,
-      ),
-      child: UsageFooterRow(usage: r.usage),
+    // Phones show no per-message token usage, so a turn with no reply to
+    // carry it shows none either.
+    UsageRowData r => Builder(
+      builder: (context) => CarbonTheme.of(context).isTouch
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(
+                left: CarbonSpacing.spacing03,
+                right: CarbonSpacing.spacing03,
+                top: CarbonSpacing.spacing01,
+                bottom: CarbonSpacing.spacing03,
+              ),
+              child: UsageFooterRow(usage: r.usage),
+            ),
     ),
+    ExtensionRowData r =>
+      _rowBuilders[r.kind]?.call(context, widget.sessionId, r.payload) ??
+          const SizedBox.shrink(),
   };
 }
 
@@ -1054,6 +1189,81 @@ class _HydrationRetryRow extends StatelessWidget {
             size: CarbonButtonSize.small,
             onPressed: onRetry,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Jump back to the live end of the transcript. Desktop keeps the labelled
+/// pill; touch shrinks it to a 44pt square so it covers as little text as
+/// possible, with a square dot standing in for "new messages".
+class _JumpToLatest extends StatelessWidget {
+  const _JumpToLatest({required this.newMessages, required this.onPressed});
+
+  final bool newMessages;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = CarbonTheme.of(context);
+    if (!theme.isTouch) {
+      return Positioned(
+        bottom: CarbonSpacing.spacing03,
+        left: 0,
+        right: 0,
+        child: Center(
+          child: CarbonButton(
+            label: newMessages
+                ? 'New messages · Jump to latest'
+                : 'Jump to latest',
+            kind: CarbonButtonKind.secondary,
+            size: CarbonButtonSize.small,
+            icon: const CarbonIcon(CarbonIcons.arrowDown),
+            onPressed: onPressed,
+          ),
+        ),
+      );
+    }
+    return PositionedDirectional(
+      end: _kTouchListInset + CarbonSpacing.spacing03,
+      bottom: CarbonSpacing.spacing03,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // The tile supplies its own fill so the ghost glyph stays legible
+          // over the text scrolling beneath it.
+          ColoredBox(
+            color: theme.colors.layer01,
+            child: DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                border: Border.all(color: theme.colors.borderSubtle01),
+              ),
+              child: CarbonButton.iconOnly(
+                icon: const CarbonIcon(CarbonIcons.arrowDown),
+                semanticLabel: newMessages
+                    ? 'Jump to latest, new messages'
+                    : 'Jump to latest',
+                kind: CarbonButtonKind.ghost,
+                size: CarbonButtonSize.small,
+                onPressed: onPressed,
+              ),
+            ),
+          ),
+          if (newMessages)
+            PositionedDirectional(
+              top: 0,
+              end: 0,
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: SizedBox.square(
+                    dimension: CarbonSpacing.spacing03,
+                    child: ColoredBox(color: theme.colors.backgroundBrand),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -213,6 +213,41 @@ test("sessions.list rows carry exactly the allowlist", async () => {
   expect(Object.keys(a.result.sessions[0]).sort()).toEqual([...BUS_SESSION_ROW_KEYS].sort());
 });
 
+test("sessions.list leaves out the lead and the agents it made", async () => {
+  const { core, inbound, projectId } = rig();
+  const row = { createdAt: 1, lastUsedAt: 2, archived: false, running: false, deleting: false, mode: "chat", approvalPolicy: "default" };
+  core.sessions.push(
+    { ...row, id: "plain", name: "plain" },
+    { ...row, id: "lead", name: "lead", role: "lead" },
+    { ...row, id: "worker", name: "worker", leadTaskId: "t1" },
+    { ...row, id: "marker", name: "marker", leadTaskId: "unreadable" },
+  );
+  const a = answerOf(await inbound(request("sessions.list", { projectId })));
+  expect(a.result.sessions.map((s: { id: string }) => s.id)).toEqual(["plain"]);
+});
+
+test("a bus frame addressed to a lead-contained session is refused", async () => {
+  const { h, inbound } = rig();
+  (h as any).controlPlaneRelay = { deviceId: SELF };
+  (h as any).sessionIndex.isLeadContained = (id: string) => id === "worker";
+  (h as any).sessionIndex.lookup = () => ({ projectId: "p" });
+  Object.defineProperty((h as any).sessionIndex, "hydrated", { value: true });
+  const frame = (to: string) => ({
+    from: PEER, id: randomUUID(), role: "agent",
+    header: { v: 1, from: PEER, to: SELF, id: randomUUID(), role: "agent", kind: "message", sentAt: 1, expiresAt: Date.now() + 60_000 },
+    body: createMessage("session-bus:notify", {
+      from: { machineId: PEER, projectId: "p-remote", sessionId: "a" },
+      to: { machineId: SELF, projectId: "p", sessionId: to },
+      contextId: "a", threadId: null,
+      envelope: {
+        messageId: randomUUID(), threadId: null, contextId: "a", parts: [{ kind: "text", text: "hi" }],
+        metadata: { peer: { machineId: PEER, projectId: "p-remote", sessionId: "a" }, summary: "s", timestamp: Date.now() },
+      },
+    }),
+  }) as unknown as VerifiedInbound;
+  expect(await inbound(frame("worker"))).toEqual({ outcome: "refused", code: "UNKNOWN_PEER" });
+});
+
 test("a project outside the catalog, or with an unsafe id, is UNKNOWN_PROJECT", async () => {
   const { inbound, core, setDirectory } = rig();
   setDirectory({ orchestrators: [PEER] });

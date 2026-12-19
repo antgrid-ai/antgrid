@@ -16,16 +16,13 @@ import '../utils/platform_utils.dart';
 import 'agent_transcript_view.dart';
 import 'command_bar.dart';
 import 'command_output_overlay.dart';
-import 'handler/handler_away_hint.dart';
-import 'handler/handler_escalation_overlay.dart';
-import 'handler/handler_layout.dart';
-import 'handler/handler_pa_bar.dart';
 import 'remote_access_control.dart';
 import 'session_agent_mark.dart';
 import 'session_approval_badge.dart';
 import 'workspace_tab_bar.dart' show workspaceStripHeight;
 import 'session_setup_banner.dart';
 import 'workspace_menu_button.dart';
+import 'lead/lead_pause_menu.dart';
 import 'display_visibility.dart';
 import 'workspace_readiness_chip.dart';
 import 'session_breadcrumb.dart';
@@ -45,23 +42,6 @@ class AgentPanel extends ConsumerWidget {
     // the view the user asked for on tap rather than when the bridge acks —
     // holding the old view up for the whole teardown reads as an ignored tap.
     final isChat = ref.watch(activeSessionModeProvider) == 'chat';
-    // A BOOLEAN through `.select`, never the state itself: this build is the
-    // whole panel, and a plain watch of the handler state rebuilds the terminal
-    // on every judge decision the focused session makes (the hazard
-    // `workspaceBadgesProvider` documents for this same provider).
-    //
-    // A BLOCKING row, not presence: the reserve's whole justification is that
-    // the `terminal:resize` it costs lands while the agent is stopped (see the
-    // mount below). An ask is raised on a pass that has ALREADY replied to the
-    // agent (`raiseAsk`, handler/engine.ts), so the agent is streaming past it
-    // right now — reserving for one reflows a running TUI mid-output, and again
-    // when it is answered. The card still floats over the terminal either way;
-    // what an ask does not get is the terminal's last line back.
-    final hasBlockingEscalation = ref.watch(
-      focusedSessionHandlerStateProvider.select(
-        (s) => s.escalations.any((e) => !e.nonBlocking),
-      ),
-    );
 
     return DisplayVisibility(
       // The column's own height is the only honest bound for the setup panel
@@ -73,7 +53,7 @@ class AgentPanel extends ConsumerWidget {
           // Two headers, one layout: mobile needs a button for its slide-in
           // drawer, desktop toggles that drawer from the window title bar
           // instead. Both carry the same session context (breadcrumb, agent
-          // mark, mode, handler); the title bar carries none of it and never
+          // mark, mode); the title bar carries none of it and never
           // renders the name.
           if (MediaQuery.sizeOf(context).width < kCompactBreakpoint)
             const _AgentStrip(
@@ -87,6 +67,7 @@ class AgentPanel extends ConsumerWidget {
                 // and, with no badge, is the whole gap to the breadcrumb.
                 SizedBox(width: CarbonSpacing.spacing04),
                 Expanded(child: _TitleAndReadiness()),
+                LeadPauseMenu(),
                 SizedBox(width: CarbonSpacing.spacing03),
                 SessionOverflowButton(compact: true),
               ],
@@ -110,50 +91,16 @@ class AgentPanel extends ConsumerWidget {
                     key: ValueKey(activeId),
                     sessionId: activeId,
                   )
-                // Both overlays are terminal-only; neither may paint over the
+                // The command overlay is terminal-only; it may not paint over the
                 // transcript, which owns its own inline resolution UI.
-                //
-                // The escalation card FLOATS and the terminal reserves only the
-                // collapsed strip beneath it: a height change on the terminal
-                // child sends a `terminal:resize` up the wire (see
-                // `_maybeSendResize` in terminal_view_wrapper.dart, whose row
-                // count comes off the incoming constraints), so reserving on a
-                // BLOCKING row costs one reflow when the question arrives and one
-                // when it goes — both at the moment the agent is stopped and
-                // drawing nothing — while reserving on expand/collapse would cost
-                // one per chevron tap. What the reserve buys is the terminal's
-                // last line, which is the line the user collapsed the card in
-                // order to read.
                 : Stack(
                     children: [
-                      Padding(
-                        padding: EdgeInsets.only(
-                          bottom: hasBlockingEscalation
-                              ? handlerEscalationCollapsedHeight(context)
-                              : 0,
-                        ),
-                        child: const TerminalScreen(),
-                      ),
-                      // Both of the following are opaque, full-width and pinned
-                      // to the same bottom edge, so their order IS the stacking
-                      // contract and belongs here rather than in either of them.
-                      // The escalation sits UNDER the command panel because only
-                      // one of the two can be dismissed: a failed command's
-                      // output stands until the user closes it, so an escalation
-                      // painted over it puts the close and rerun buttons out of
-                      // reach for as long as the question stands — and reading
-                      // that failure is routinely what answering the question
-                      // needs. The command panel retires and gives the card back.
-                      // Keyed by session for the reason the transcript above is:
-                      // the collapse flag must not leak from one session into
-                      // another.
-                      HandlerEscalationOverlay(key: ValueKey(activeId)),
+                      const TerminalScreen(),
                       const CommandOutputOverlay(),
-                      // Floats for the reason the escalation card does: a
-                      // height change on the terminal sends `terminal:resize`,
-                      // and a strip that appears, expands or goes would cost
-                      // one each time. Last, so its panel paints over the
-                      // bottom overlays too.
+                      // Floats because a height change on the terminal sends
+                      // `terminal:resize`, and a strip that appears, expands or
+                      // goes would cost one each time. Last, so its panel paints
+                      // over the bottom overlay too.
                       //
                       // Filled and top-aligned rather than pinned by `top`: a
                       // Stack measures a child pinned on one edge unbounded, so
@@ -169,8 +116,6 @@ class AgentPanel extends ConsumerWidget {
                     ],
                   ),
           ),
-          const HandlerAwayHint(),
-          const HandlerPaBar(),
           const CommandTray(),
         ],
         ),
@@ -284,8 +229,8 @@ class _ProjectsButton extends ConsumerWidget {
 /// Where the workspace side puts tabs, this side puts the session's identity —
 /// the breadcrumb and branch pill the window title bar used to carry. Moving
 /// them here is what makes them sit above the transcript they describe rather
-/// than above the whole window. The mode switch and the Handler arm/disarm
-/// row live one tap away, in [SessionOverflowButton]'s kebab — the same menu
+/// than above the whole window. The mode switch
+/// lives one tap away, in [SessionOverflowButton]'s kebab — the same menu
 /// the phone header opens, so both breakpoints reach them identically.
 ///
 /// Carries none of the pane-resizing controls, unlike the workspace side: the
@@ -341,6 +286,7 @@ class AgentBar extends ConsumerWidget {
         const SizedBox(width: CarbonSpacing.spacing04),
         const Expanded(child: TitleBarBreadcrumb()),
         const WorkspaceReadinessChip(),
+        const LeadPauseMenu(),
         const SizedBox(width: CarbonSpacing.spacing03),
         const WorkspaceMenuButton(),
         const SessionOverflowButton(compact: false),

@@ -156,7 +156,7 @@ test("string content (not a parts array) is read", async () => {
 });
 
 // A reader that wants N MESSAGES widens its window until it has them. The fixed
-// TAIL_BYTES window was the handler judge's whole corpus, and a transcript's
+// TAIL_BYTES window was a reader's whole corpus, and a transcript's
 // tool traffic shares its lines with its prose, so the window it filled held
 // almost none of what the reader keeps.
 function toolResult(bytes: number): string {
@@ -251,7 +251,7 @@ test("a window that already holds enough is the only one read", async () => {
 });
 
 // The ceiling is the point of the ladder: a wider bound, never no bound. Without
-// it, twenty enormous messages would be an unbounded read on the judge's hot path.
+// it, twenty enormous messages would be an unbounded read on a hot path.
 test("never reads past the widest window", async () => {
   const path = join(tempDir("tt-"), "huge.jsonl");
   const line = `${toolResult(64 * 1024)}\n`;
@@ -267,7 +267,7 @@ test("never reads past the widest window", async () => {
 });
 
 // An image read or a large file dump is one tool_result line. Counted against
-// the windows, ten of them fill the widest and leave the judge a handful of
+// the windows, ten of them fill the widest and leave the reader a handful of
 // the twenty messages it asked for.
 test("tool results larger than OVERSIZED_LINE_BYTES do not count against the windows", async () => {
   const lines: string[] = [];
@@ -309,6 +309,43 @@ test("an oversized typed prompt is still read", async () => {
     assistant("before"),
     JSON.stringify({ type: "user", message: { role: "user", content: big } }),
     toolResult(OVERSIZED_LINE_BYTES + 100_000),
+    assistant("after"),
+  ]);
+  expect(await readLastClaudeMessages(path, 20)).toEqual(["before", big, "after"]);
+});
+
+// Field order as Claude Code writes it: the record's own type and the prompt's
+// origin trail the prompt, so neither is in an oversized line's head.
+function queued(prompt: string, origin: object, commandMode = "prompt"): string {
+  return JSON.stringify({
+    parentUuid: "c16a3437-680a-477f-b431-ad3834e82178",
+    isSidechain: false,
+    attachment: { type: "queued_command", prompt, commandMode, origin },
+    type: "attachment",
+  });
+}
+
+// A prompt typed while a terminal turn runs is written only as an attachment;
+// without it the judge never sees the user's mid-turn steering.
+test("a prompt typed mid-turn is a message; a queued task notification or peer hand-back is not", async () => {
+  const path = fixture([
+    JSON.stringify({ type: "user", message: { role: "user", content: "fix the parser" } }),
+    assistant("running the tests"),
+    queued("also cover the empty file", { kind: "human" }),
+    queued("<task-notification>done</task-notification>", { kind: "task-notification", producer: "session-task" }, "task-notification"),
+    queued("[Subagent hand-back] report", { kind: "peer", from: "a3a0", senderTaskId: "a3a0" }),
+    assistant("covered"),
+  ]);
+  expect(await readLastClaudeMessages(path, 20))
+    .toEqual(["fix the parser", "running the tests", "also cover the empty file", "covered"]);
+});
+
+test("an oversized prompt typed mid-turn is still read", async () => {
+  const big = "q".repeat(OVERSIZED_LINE_BYTES + 100_000);
+  const path = fixture([
+    assistant("before"),
+    queued(big, { kind: "human" }),
+    queued(`<task-notification>${big}</task-notification>`, { kind: "task-notification" }, "task-notification"),
     assistant("after"),
   ]);
   expect(await readLastClaudeMessages(path, 20)).toEqual(["before", big, "after"]);

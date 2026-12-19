@@ -1,0 +1,156 @@
+import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_theme.dart';
+import 'package:antgrid/lead/lead_strings.dart';
+import 'package:antgrid/models/lead_state.dart';
+import 'package:antgrid/widgets/lead/lead_task_ledger.dart';
+import 'package:carbon_flutter/carbon_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../../lead/lead_fixtures.dart';
+
+Future<void> _pump(
+  WidgetTester tester, {
+  List<Map<String, Object?>>? sent,
+  String? base = 'development',
+}) async {
+  tester.view.physicalSize = const Size(1000, 900);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  final state = leadStateFixture();
+  final detail = LeadTaskDetailModel.fromJson(
+    {
+      ...Map<String, dynamic>.from(leadDetailJson()),
+      if (base != null)
+        'base': {'branch': base, 'by': 'user', 'at': leadAt(10, 3)},
+    },
+  );
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: leadTestOverrides(
+        state: state,
+        details: {'t1': detail},
+        sentLog: sent,
+      ),
+      child: MaterialApp(
+        theme: buildAbTheme(),
+        home: Scaffold(
+          body: AbCarbonScope(
+            density: CarbonDensity.compact,
+            child: SingleChildScrollView(
+              child: LeadTaskLedger(task: state.taskById('t1')!),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.tap(find.text('More ▸ Proof · Safeguards'));
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('only Proof and Safeguards are offered', (tester) async {
+    await _pump(tester);
+    final tabs = tester.widget<CarbonTabs<LeadLedgerSection>>(
+      find.byType(CarbonTabs<LeadLedgerSection>),
+    );
+    expect([for (final o in tabs.tabs) o.label], ['Proof', 'Safeguards']);
+  });
+
+  testWidgets('proof shows the needs line per kind', (tester) async {
+    await _pump(tester);
+    expect(
+      find.text("Toggle in app settings · needs the agent's report to say the tests pass"),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        "Merge into development · needs the agent's report to confirm the merge into development",
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        "Update the relay README · needs the agent's findings, quoted from its output",
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('routine safeguards fold', (tester) async {
+    await _pump(tester);
+    await tester.tap(find.text('Safeguards'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.textContaining('routine'), findsOneWidget);
+    expect(find.textContaining('git status'), findsNothing);
+    expect(find.text('1 routine ▸'), findsOneWidget);
+  });
+
+  testWidgets('safeguard Undo sends undo_safeguard', (tester) async {
+    final sent = <Map<String, Object?>>[];
+    await _pump(tester, sent: sent);
+    await tester.tap(find.text('Safeguards'));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('A copy was saved first.'), findsOneWidget);
+    await tester.tap(find.text('Undo'));
+    await tester.pump();
+    expect(sent.single['kind'], 'undo_safeguard');
+    expect(sent.single['safeguardId'], 'sg1');
+  });
+
+  testWidgets('a merge need with no base asks for one', (tester) async {
+    await _pump(tester, base: null);
+    expect(find.text('Merge into development · $kLeadBaseRequired'), findsOneWidget);
+  });
+
+  testWidgets('a merge need names the picked base', (tester) async {
+    await _pump(tester, base: 'main');
+    expect(
+      find.text('Merge into development · ${leadNeedsMerge('main')}'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a merge goal that names its branch wins over the base', (
+    tester,
+  ) async {
+    final state = leadStateFixture();
+    final detail = LeadTaskDetailModel.fromJson({
+      ...Map<String, dynamic>.from(leadDetailJson()),
+      'goals': [
+        {
+          ...Map<String, dynamic>.from(
+            (leadDetailJson()['goals']! as List)[2] as Map,
+          ),
+          'proof': {'kind': 'merge', 'into': 'release'},
+        },
+      ],
+    });
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: leadTestOverrides(state: state, details: {'t1': detail}),
+        child: MaterialApp(
+          theme: buildAbTheme(),
+          home: Scaffold(
+            body: AbCarbonScope(
+              density: CarbonDensity.compact,
+              child: SingleChildScrollView(
+                child: LeadTaskLedger(task: state.taskById('t1')!),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('More ▸ Proof · Safeguards'));
+    await tester.pump();
+    expect(
+      find.text('Merge into development · ${leadNeedsMerge('release')}'),
+      findsOneWidget,
+    );
+  });
+}

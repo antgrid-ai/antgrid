@@ -1,6 +1,6 @@
 import type { ResolvedTitle } from "../types";
 import { firstMessage, manualTitle, readOrNull } from "../title-read";
-import { isLocalCommandNoise, isNonHumanOrigin } from "./transcript-read";
+import { isLocalCommandNoise, isNonHumanOrigin, queuedHumanPrompt } from "./transcript-read";
 
 /** Extract plain text from a Claude message `content` field (string or parts array).
  *  Returns the FIRST text part — not the same function as ./transcript.ts's
@@ -48,7 +48,8 @@ function isUnauthoredUserRecord(obj: any): boolean {
  *      conversation with `/rename`. `LAST` wins because it can be revised in
  *      place over a long session.
  *   2. First {type:"user"} message's text that the user typed (see
- *      isUnauthoredUserRecord).
+ *      isUnauthoredUserRecord), or a prompt typed mid-turn, which is written
+ *      only as a queued_command attachment (see queuedHumanPrompt).
  *
  * Claude's OWN title rides the same file as {type:"ai-title", aiTitle} (and,
  * historically, {type:"summary"}). Both are deliberately not read: we generate
@@ -75,8 +76,10 @@ export async function resolveClaudeTranscriptTitle(transcriptPath: string): Prom
     try { obj = JSON.parse(t); } catch { continue; }
     if (obj?.type === "custom-title") {
       lastCustom = titleField(obj.customTitle) ?? lastCustom;
-    } else if (obj?.type === "user" && firstUser === null && !isUnauthoredUserRecord(obj)) {
-      const text = messageText(obj.message?.content);
+    } else if (firstUser === null) {
+      const text = obj?.type === "user"
+        ? isUnauthoredUserRecord(obj) ? null : messageText(obj.message?.content)
+        : queuedHumanPrompt(obj);
       if (text) firstUser = text;
     }
   }

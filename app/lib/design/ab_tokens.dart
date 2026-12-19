@@ -274,6 +274,16 @@ abstract final class AbTokens {
   static const double appleLargeTitle = 34.0;
   static const double appleLargeTitleLine = 41.0;
 
+  // ── Transcript reading text ──
+  // A reply is read, not scanned, so the transcript reads larger and looser
+  // than chrome: desktop steps up from the 14 chrome body to Carbon body-02,
+  // and both densities share a 24 line so long replies breathe.
+  static const double transcriptDesktopProse = 16.0;
+  static const double transcriptProseLine = 24.0;
+  // One fence size on both densities: below the prose so code reads as a
+  // block, at the touch code size so desktop fences do not shrink to 12.
+  static const double transcriptFenceFont = 13.0;
+
   // ── Sizes ──
   /// Width of the heading-outline rail beside a markdown document. Sized to
   /// hold a nested `h3` label at [fontXs] without ellipsizing every entry.

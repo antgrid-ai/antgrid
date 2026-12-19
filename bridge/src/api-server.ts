@@ -6,6 +6,7 @@ import { memoryBootstrapFrom } from "antgrid-agents/memory-guidance";
 import { logger } from "./logger";
 import { resolveAbDir } from "./antgrid-dir";
 import { memoryFailure } from "./memory";
+import { LEAD_ERRORS, LeadRefusal, type LeadToolResult } from "./lead/contracts";
 const log = logger.child({ component: "api-server" });
 import { agentNotification, createMessage, type AbMessage } from "./protocol";
 import { AGENTS, BY_HOOK_NAME } from "./agent-runtime";
@@ -20,7 +21,7 @@ import {
   type SessionBusApi,
 } from "./session-bus/api";
 import { ARTIFACT_CHUNK_BYTES, BUS_RUNG_REPORT_WAIT_MS } from "./session-bus/constants";
-import { SESSION_BUS_ERRORS, isRefusal, type SessionBusRefusal } from "./session-bus/errors";
+import { SESSION_BUS_ERRORS, isRefusal, refuse, type SessionBusRefusal } from "./session-bus/errors";
 import {
   SCHEDULER_AGENT_ERRORS,
   SchedulerRefusal,
@@ -91,7 +92,7 @@ export interface AgentContext {
    *  drift apart.
    *
    *  ABSENT MEANS FORWARD, and that is the safe direction: a genuine mid-turn
-   *  block that never reaches the Handler leaves a blocked agent unsupervised,
+   *  block that never reaches the core leaves a blocked agent unnoticed,
    *  with no further event able to raise it. */
   isStaleIdleNudge?: (terminalId: string) => boolean;
   /** /notify only: when this slot has nothing on record waiting on the user,
@@ -110,7 +111,7 @@ export interface AgentContext {
    *  schedules a permission notification seconds after any prompt appears, so
    *  the same block is announced twice: once with the question text, once as a
    *  generic "Permission needed". Wired in buildAgentCore rather than read off
-   *  the Handler engine, because the second announcement has to be suppressed
+   *  any one consumer, because the second announcement has to be suppressed
    *  for an UNARMED session too.
    *
    *  Asked about a PROMPT, never about the slot: an agent batches
@@ -155,6 +156,16 @@ export interface AgentContext {
    *  plumbing at all, and every route answers SCHEDULER_UNAVAILABLE. */
   scheduler?: (call: SchedulerCall) => Promise<Record<string, unknown>>;
   memory?: (call: MemoryCall) => Promise<Record<string, unknown>>;
+  /** `LeadService.tool`. Absent while the lead is off or not built in this
+   *  process, which `/lead/tool` answers as unavailable rather than as a
+   *  refusal the caller could mistake for a wrong secret. */
+  lead?: (call: { terminalId?: string; secret?: unknown; name: unknown; args: unknown; callId?: string }) => Promise<LeadToolResult>;
+  /** A lead-made worker (its marker counts). */
+  leadOwned?: (sessionId: string) => boolean;
+  /** Any row with a lead role (its marker counts). */
+  leadRow?: (sessionId: string) => boolean;
+  /** Side-effect free; see `SessionManager.isLiveRun`. Absent reads as no live run. */
+  isLiveRun?: (sessionId: string, runId: string) => boolean;
 }
 
 const VERSION = "0.1.0";
@@ -263,6 +274,18 @@ function json(data: unknown, status = 200) {
   });
 }
 
+/** A lead refusal in the body the MCP profile relays to the agent. `status`
+ *  overrides the code's own for the two answers that are about the route
+ *  rather than the call (wrong method, no lead service). */
+function leadJson(
+  code: keyof typeof LEAD_ERRORS,
+  message: string,
+  status: number = LEAD_ERRORS[code],
+  detail?: Record<string, unknown>,
+): Response {
+  return json({ ok: false, error: { code, message, ...(detail ? { detail } : {}) } }, status);
+}
+
 function textResponse(data: string, status = 200) {
   return new Response(data, { status, headers: { "Content-Type": "text/plain" } });
 }
@@ -354,6 +377,23 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       ?? { id: "main", path: ctx.project().path, config: ctx.config() };
   }
 
+  /** Whether `?terminalId=&runId=` name a live run. The slot alone proves
+   *  nothing: `GET /terminals?all=true` lists agent slot ids, and the run id is
+   *  what only the session's own process tree was handed. */
+  function callerRun(url: URL): boolean {
+    const terminalId = url.searchParams.get("terminalId");
+    const runId = url.searchParams.get("runId");
+    return !!terminalId && !!runId && ctx.isLiveRun?.(terminalId, runId) === true;
+  }
+
+  const LEAD_OWNED_CALLER_MESSAGE = "This session cannot use this tool.";
+
+  /** Whether the query names a lead row as the caller. */
+  function leadRowCaller(url: URL): boolean {
+    const terminalId = url.searchParams.get("terminalId");
+    return !!terminalId && ctx.leadRow?.(terminalId) === true;
+  }
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -361,11 +401,46 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       const url = new URL(req.url);
       const path = url.pathname;
 
+      // The lead's tool surface. The route passes raw input through: the
+      // service's choke point is what decides who is calling and what is valid.
+      if (path === "/lead/tool") {
+        if (req.method !== "POST") return leadJson("INVALID_ARGUMENT", "The orchestrator's tool route takes POST.", 405);
+        if (req.headers.get("host") !== `127.0.0.1:${server.port}`
+          || !(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
+          return leadJson("NOT_THE_LEAD", "This tool is only for this project's orchestrator.");
+        }
+        if (!ctx.lead) return leadJson("INTERNAL", "The orchestrator is not available in this process.", 503);
+        // Hex and dashes only, so a header cannot put anything else into the log.
+        const rawCallId = req.headers.get("x-antgrid-lead-call") ?? "";
+        const callId = /^[0-9a-f-]{1,64}$/.test(rawCallId) ? rawCallId : undefined;
+        // Logged before the body is read, so a stall reading it is told apart from a call that never arrived.
+        log.info({ component: "lead", callId }, "lead_tool_arrived");
+        let raw: unknown;
+        try { raw = await req.json(); } catch { raw = undefined; }
+        const body = (typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+        log.info({ component: "lead", callId, tool: typeof body.name === "string" ? body.name : "?" }, "lead_tool_received");
+        try {
+          const result = await ctx.lead({
+            terminalId: url.searchParams.get("terminalId") ?? undefined,
+            secret: body.secret,
+            name: body.name,
+            args: body.args,
+            ...(callId ? { callId } : {}),
+          });
+          return json(result);
+        } catch (err) {
+          if (err instanceof LeadRefusal) return leadJson(err.code, err.message, undefined, err.detail);
+          log.warn({ component: "lead", errorName: err instanceof Error ? err.name : typeof err }, "lead tool failed");
+          return leadJson("INTERNAL", "The orchestrator's tool failed.");
+        }
+      }
+
       if (req.method === "GET" && path === "/health") {
         return json({ ok: true, version: VERSION });
       }
 
       if (req.method === "GET" && path === "/config") {
+        if (leadRowCaller(url)) return json({ error: "LEAD_OWNED_CALLER" }, 403);
         const config = callerCheckout(url).config;
         return json({
           commands: config.commands ?? [],
@@ -375,6 +450,7 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       }
 
       if (req.method === "GET" && path === "/terminals") {
+        if (leadRowCaller(url)) return json({ error: "LEAD_OWNED_CALLER" }, 403);
         const mgr = ctx.manager();
         if (!mgr) return json({ error: "Agent not ready" }, 503);
 
@@ -395,6 +471,7 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
       }
 
       if (req.method === "GET" && path.startsWith("/terminals/") && path.endsWith("/scrollback")) {
+        if (leadRowCaller(url)) return json({ error: "LEAD_OWNED_CALLER" }, 403);
         const scrollbackMatch = path.match(/^\/terminals\/([^/]+)\/scrollback$/);
         if (!scrollbackMatch) return json({ error: "Not found" }, 404);
         const mgr = ctx.manager();
@@ -417,6 +494,13 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         const cmdMatch = path.match(/^\/commands\/([^/]+)\/run$/);
         if (!cmdMatch) return json({ error: "Not found" }, 404);
         const commandName = decodeURIComponent(cmdMatch[1]);
+        const commandCaller = url.searchParams.get("terminalId");
+        if (commandCaller && (ctx.leadRow?.(commandCaller) || ctx.leadOwned?.(commandCaller))) {
+          return json({ error: "LEAD_OWNED_CALLER" }, 403);
+        }
+        // The slot is only a claim; without a live run behind it any process
+        // that read the slot list could run the project's commands.
+        if (!callerRun(url)) return json({ error: "NOT_A_SESSION" }, 403);
         // Both the definition and the tree it runs in come from the CALLER's
         // checkout: an isolated session's agent running `build` against main's
         // working tree builds another session's uncommitted work and reads the
@@ -652,8 +736,8 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         // The agent's notification hook is stateless: it fires the identical
         // "waiting for your input" signal for a real mid-turn block and for its
         // idle nudge after the turn already ended. Only the host knows which,
-        // and forwarding the second costs the Handler a context assemble plus a
-        // judge spawn on a turn nothing can change any more. Asked for this ONE
+        // and forwarding the second costs the core a wasted pass on a turn
+        // nothing can change any more. Asked for this ONE
         // event kind — the turn/limit kinds are unambiguous and must never be
         // gated on turn state. Still 200: the hook must not see a failure.
         //
@@ -662,8 +746,8 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         // issued alongside this one and lands after), so turn state alone would
         // classify a genuine mid-turn block as an idle nudge whenever the slot's
         // last notification was a turn-end — reachable from a lost /turn-start, or
-        // from Handler's own park push, which writes task_complete for the slot.
-        // The Handler would then never hear the block while the same invocation's
+        // from a push of the bridge's own, which writes task_complete for the slot.
+        // The core would then never hear the block while the same invocation's
         // /notify dotted the session "needs you", and nothing re-raises it.
         // `idleNudge` is the poster's own reading of the message, which is exactly
         // what /notify branches on: unless it says this is the nudge shape, forward.
@@ -672,10 +756,9 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         // arrives spuriously: the agent is displaying this tool's own prompt,
         // already reported as a `question` carrying its text, and the CLI's
         // permission notification re-announces that block seconds later saying
-        // nothing new. Forwarding it costs a context assemble plus a judge spawn
-        // over an agent that can read neither. It is asked about the TOOL the
+        // nothing new. Forwarding it costs the core a wasted pass. It is asked about the TOOL the
         // post names, so a parallel batch's Bash approval still reaches the
-        // Handler, and it fails toward forwarding on every unknown — an unnamed
+        // core, and it fails toward forwarding on every unknown — an unnamed
         // tool and an unwired owner both answer no.
         if (parsed.data.event === "awaiting_input" && parsed.data.idleNudge === true
           && ctx.isStaleIdleNudge?.(parsed.data.terminalId)) {
@@ -698,6 +781,8 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
           || !(req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) {
           return json({ error: { code: "NOT_A_SESSION", message: "Memory requires a live Antgrid session." } }, 403);
         }
+        // No lead-row refusal here: the Lead uses Memory like any session, and the caller
+        // binding (resolveMemoryCaller) refuses only a lead row whose role is damaged.
         if (!ctx.memory) return json({ error: { code: "UNAVAILABLE", message: "Memory is unavailable in this process." } }, 503);
         let raw: unknown;
         try { raw = await req.json(); } catch { raw = undefined; }
@@ -773,6 +858,15 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
         const terminalId = url.searchParams.get("terminalId") ?? undefined;
         const rest = path.slice("/session-bus/".length);
 
+        if (leadRowCaller(url)) {
+          return json({ error: LEAD_OWNED_CALLER_MESSAGE, code: "LEAD_OWNED_CALLER" }, LEAD_ERRORS.LEAD_OWNED_CALLER);
+        }
+        // Same reason as /commands: the slot alone is a claim any local process can make.
+        if (!callerRun(url)) {
+          return sessionBusJson(refuse("NOT_MEMBER", "This request did not come from a live session."));
+        }
+        const leadMade = terminalId !== undefined && ctx.leadOwned?.(terminalId) === true;
+
         if (req.method === "GET") {
           if (rest === "artifacts") return sessionBusJson(bus.listArtifacts(terminalId));
           if (rest === "sessions") return sessionBusJson(await bus.listSessions(terminalId));
@@ -806,6 +900,9 @@ export function startApiServer(ctx: AgentContext): ApiServerHandle {
 
         if (rest === "artifacts") {
           return sessionBusPost(PublishArtifactBodySchema, body, (b) => bus.publishArtifact(terminalId, b));
+        }
+        if (leadMade && (rest === "notify" || rest === "request")) {
+          return sessionBusJson(refuse("SESSION_NOT_BUS_ELIGIBLE", "A session started by the orchestrator sends nothing on the bus."));
         }
         if (rest === "notify") {
           return sessionBusSend(bus, SendBodySchema, body, (b) => bus.notify(terminalId, b));

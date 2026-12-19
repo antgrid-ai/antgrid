@@ -78,18 +78,12 @@ void main() {
       List<RecentSessionRow> recents = const [],
       List<DeviceSummary> phones = const [],
       Set<String> latched = const {},
-      bool handlerArmed = false,
       Map<String, String?> tools = const {},
     }) async {
       useInMemoryPrefs();
       final firstRunStore = await FirstRunStore.open();
-      if (latched.isNotEmpty || handlerArmed) {
-        await firstRunStore.write(
-          FirstRunState(
-            completedSteps: latched,
-            handlerArmedOnce: handlerArmed,
-          ),
-        );
+      if (latched.isNotEmpty) {
+        await firstRunStore.write(FirstRunState(completedSteps: latched));
       }
       final projectStore = await ProjectStore.open();
       if (withProject) {
@@ -186,18 +180,6 @@ void main() {
         )[FirstRunStepIds.detectAgent],
         isTrue,
       );
-    });
-
-    test('Handler still persists independently of the checklist', () async {
-      final (container, _) = await build(signedIn: null);
-      var done = _doneById(container.read(desktopFirstRunStepsProvider));
-      expect(done.containsKey('armHandler'), isFalse);
-
-      container.read(firstRunProvider.notifier).markHandlerArmed();
-      done = _doneById(container.read(desktopFirstRunStepsProvider));
-      expect(done.containsKey('armHandler'), isFalse);
-      // Fire-and-forget persist has landed in the WithCache cache already.
-      expect((await FirstRunStore.open()).read().handlerArmedOnce, isTrue);
     });
   });
 
@@ -407,21 +389,6 @@ void main() {
       final s = (await FirstRunStore.open()).read();
       expect(s.nudgeSoftDismissed, isTrue);
       expect(s.nudgeDeviceDismissed, isTrue);
-      expect(s.checklistDismissed, isFalse);
-    });
-
-    test('dismissHandlerAwayHint persists independently of the rest', () async {
-      useInMemoryPrefs();
-      final store = await FirstRunStore.open();
-      final container = ProviderContainer(
-        overrides: [firstRunStoreProvider.overrideWithValue(store)],
-      );
-      addTearDown(container.dispose);
-
-      container.read(firstRunProvider.notifier).dismissHandlerAwayHint();
-      final s = (await FirstRunStore.open()).read();
-      expect(s.handlerAwayHintDismissed, isTrue);
-      expect(s.handlerArmedOnce, isFalse);
       expect(s.checklistDismissed, isFalse);
     });
   });

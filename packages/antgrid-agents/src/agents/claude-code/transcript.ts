@@ -5,6 +5,7 @@ import {
   readTranscriptTail,
 } from "../../transcript-tail";
 import type { TranscriptOpts } from "../types";
+import { queuedHumanPrompt } from "./transcript-read";
 
 /** Plain text from a Claude message `content` field (string or parts array). */
 export function messageText(content: unknown): string | null {
@@ -47,17 +48,23 @@ export async function lastAssistantText(
 
 // Mirrors ./title.ts's JSONL iteration, but collects a rolling window of the
 // last N message texts instead of title-specific fields. Both conversation roles
-// are included: the handler needs conversation context, not just the agent's
+// are included: a reader needs conversation context, not just the agent's
 // turn. Only user/assistant records are conversation — Claude Code also writes
 // `api-request-blob` records into the same file, each a `message` carrying a
 // request's system prompt, tool list or replayed turns, which would otherwise
-// crowd the real messages out of the window.
+// crowd the real messages out of the window. A prompt typed mid-turn is the
+// exception: it is written only as an attachment (see queuedHumanPrompt).
 function claudeMessagesIn(raw: string): string[] {
   const out: string[] = [];
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
     try {
       const obj = JSON.parse(line);
+      const queued = queuedHumanPrompt(obj);
+      if (queued !== undefined) {
+        out.push(queued);
+        continue;
+      }
       if (obj?.type !== "user" && obj?.type !== "assistant") continue;
       const text = messageText(obj?.message?.content);
       if (text) out.push(text);
@@ -71,8 +78,8 @@ export async function readLastClaudeMessages(transcriptPath: string, n: number):
   // Widened until it HAS n, rather than whatever one fixed byte window happened
   // to hold: a Claude transcript carries its tool results inline, and
   // messageText keeps only `text` parts, so the entries that fill the window are
-  // mostly the ones this drops. See TAIL_WINDOW_BYTES for what that cost the
-  // handler's judge before it was measured.
+  // mostly the ones this drops. See TAIL_WINDOW_BYTES for what that cost before
+  // it was measured.
   return (await readTailUntil(transcriptPath, n, claudeMessagesIn, { keepOversized: hasTextContent })).slice(-n);
 }
 
@@ -80,8 +87,11 @@ export async function readLastClaudeMessages(transcriptPath: string, n: number):
 // part. Claude writes one content block per line, and a tool result opens with
 // tool_use_id or tool_result instead. Only the FIRST "content" counts, since a
 // tool result nests a string content of its own. An assistant line names its
-// own type after the message, past the head, so the content is what tells.
+// own type after the message, past the head, so the content is what tells. A
+// queued prompt names its attachment type ahead of the prompt, but its origin
+// trails it, so every queued command is claimed and the parser decides.
 const hasTextContent = (head: string) => {
+  if (head.includes('"attachment":{"type":"queued_command"')) return true;
   const at = head.indexOf('"content":');
   return at >= 0 && /^(?:"|\[\{"type":"text")/.test(head.slice(at + '"content":'.length));
 };

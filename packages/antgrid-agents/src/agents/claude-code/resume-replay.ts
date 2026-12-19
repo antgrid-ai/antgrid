@@ -1,6 +1,6 @@
 import { createMessage, type AbMessage } from "../../protocol";
 import { clipStrings } from "../../structured/tool-display";
-import { claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage } from "./mapping";
+import { addUsage, claudeToolDisplay, mapAssistantContent, mapToolKind, mapUsage, type ClaudeUsageTotals } from "./mapping";
 
 // Claude Code stamps each transcript entry with an ISO-8601 `timestamp`. Carry
 // it onto the emitted frame's envelope (overriding createMessage's Date.now())
@@ -24,6 +24,11 @@ interface ReplayTurn {
   items: AbMessage[];
   firstTs?: number;
   lastTs?: number;
+  /** Sum of the turn's distinct API responses, the figure the live result frame reports for the turn. */
+  usage?: ClaudeUsageTotals;
+  /** The turn's last visible assistant message, where the app shows the turn's usage. */
+  lastTextItemId?: string;
+  lastTextTs?: number;
 }
 
 // Is this entry a user prompt, and what does it render as? Claude writes a
@@ -79,7 +84,8 @@ export function claudeResumeReplay(sessionId: string, history: any[], cwd?: stri
   };
 
   // Claude persists one API response as multiple content-block entries that
-  // repeat message.id and usage. Emit usage once, under its visible text item.
+  // repeat message.id and usage. Count each response once and report the turn's sum,
+  // as the live result frame does, so a reconnect shows the number the live turn showed.
   const usageEmitted = new Set<string>();
   for (const h of Array.isArray(history) ? history : []) {
     const at = parseTs(h?.timestamp);
@@ -107,20 +113,18 @@ export function claudeResumeReplay(sessionId: string, history: any[], cwd?: stri
       const { text, toolUses } = mapAssistantContent(h?.message?.content ?? []);
       if (!text && toolUses.length === 0) continue;
       const t = turnFor(at);
+      const msgKey = h?.message?.id ?? h?.uuid;
+      if (h?.message?.usage && msgKey != null && !usageEmitted.has(String(msgKey))) {
+        usageEmitted.add(String(msgKey));
+        t.usage ??= { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0 };
+        addUsage(t.usage, mapUsage(h.message.usage));
+      }
       if (text) {
         const itemId = `msg:${h.uuid ?? t.items.length}`;
         t.items.push(stamped(createMessage("agent:item-added", { sessionId, turnId: t.turnId, itemId,
           item: { itemId, kind: "message", role: "assistant", text } }), at));
-        const msgKey = h?.message?.id ?? h?.uuid;
-        if (h?.message?.usage && msgKey != null && !usageEmitted.has(String(msgKey))) {
-          usageEmitted.add(String(msgKey));
-          t.items.push(stamped(createMessage("agent:usage", {
-            sessionId, turnId: t.turnId, itemId,
-            // History does not expose a reconstructible cumulative total.
-            total: {},
-            last: mapUsage(h.message.usage),
-          }), at));
-        }
+        t.lastTextItemId = itemId;
+        t.lastTextTs = at;
       }
       for (const tu of toolUses) {
         const itemId = `tool:${tu.id}`;
@@ -142,6 +146,15 @@ export function claudeResumeReplay(sessionId: string, history: any[], cwd?: stri
     if (t.items.length === 0) continue; // a prompt whose entries were all skipped
     out.push(stamped(createMessage("agent:turn-start", { sessionId, turnId: t.turnId }), t.firstTs));
     out.push(...t.items);
+    // Anchored to an item, not turn-level: a replayed frame without an itemId would overwrite the live session meter.
+    if (t.usage && t.lastTextItemId) {
+      out.push(stamped(createMessage("agent:usage", {
+        sessionId, turnId: t.turnId, itemId: t.lastTextItemId,
+        // History does not expose a reconstructible cumulative total.
+        total: {},
+        last: t.usage,
+      }), t.lastTextTs));
+    }
     out.push(stamped(createMessage("agent:turn-end", { sessionId, turnId: t.turnId, stopReason: "end_turn" }), t.lastTs));
   }
   return out;

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:antgrid/billing/pricing_visibility.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/screens/device_cap_dialog.dart';
 import 'package:antgrid/services/devices_api.dart';
@@ -42,6 +43,7 @@ Future<void> _pump(
   List<Override> overrides = const [],
   DeviceCapInfo? info,
   double textScale = 1,
+  bool offerWaitlist = true,
 }) {
   return tester.pumpWidget(
     ProviderScope(
@@ -53,7 +55,10 @@ Future<void> _pump(
           ).copyWith(textScaler: TextScaler.linear(textScale)),
           child: child!,
         ),
-        home: DeviceCapDialog(info: info ?? _info()),
+        home: DeviceCapDialog(
+          info: info ?? _info(),
+          offerWaitlist: offerWaitlist,
+        ),
       ),
     ),
   );
@@ -149,6 +154,32 @@ void main() {
     final stacked = join.bottom <= close.top + 0.5;
     expect(inRow || stacked, isTrue);
     expect(close.width, closeTo(join.width, 0.5));
+  });
+
+  testWidgets('with pricing surfaces off the worker footer is Close alone', (
+    tester,
+  ) async {
+    await _pump(tester, info: _workerInfo(), offerWaitlist: false);
+
+    expect(find.text('Machine limit reached'), findsOneWidget);
+    expect(_button('Join the waitlist'), findsNothing);
+    expect(find.text('More machines aren\'t on sale yet.'), findsNothing);
+    expect(_buttonWidget(tester, 'Close').kind, CarbonButtonKind.secondary);
+  });
+
+  testWidgets('the shipped dialog offers the waitlist only with pricing on', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(home: DeviceCapDialog(info: _workerInfo())),
+      ),
+    );
+
+    expect(
+      _button('Join the waitlist'),
+      kPricingSurfacesEnabled ? findsOneWidget : findsNothing,
+    );
   });
 
   testWidgets('the not-on-sale line sits in the body above the device list', (

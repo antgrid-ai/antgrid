@@ -1,6 +1,7 @@
-import 'dart:ui' show Tristate;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:antgrid/design/ab_carbon.dart';
+import 'package:antgrid/design/ab_tokens.dart';
 import 'package:antgrid/widgets/transcript/transcript_carbon_kit.dart';
 import 'package:carbon_flutter/carbon_flutter.dart';
 import 'package:flutter/material.dart';
@@ -241,7 +242,6 @@ void main() {
       await _pump(
         tester,
         TranscriptBand(
-          rule: const Color(0xFF123456),
           child: Builder(
             builder: (context) {
               inner = CarbonLayer.of(context);
@@ -264,29 +264,86 @@ void main() {
           .firstWhere((d) => d.color != null);
       expect(fill.color, theme.layer(1));
     });
+  });
 
-    testWidgets('draws a 3px left rule only when asked', (tester) async {
+  group('TranscriptHoverReveal', () {
+    testWidgets('reveals while hovered and hides again on exit', (
+      tester,
+    ) async {
       await _pump(
         tester,
-        const TranscriptBand(rule: Color(0xFF123456), child: Text('body')),
+        TranscriptHoverReveal(
+          builder: (context, revealed) =>
+              SizedBox(height: 40, child: Text(revealed ? 'on' : 'off')),
+        ),
       );
-      BorderDirectional? ruleOf() => tester
-          .widgetList<DecoratedBox>(
-            find.descendant(
-              of: find.byType(TranscriptBand),
-              matching: find.byType(DecoratedBox),
-            ),
-          )
-          .map((d) => d.decoration)
-          .whereType<BoxDecoration>()
-          .map((d) => d.border)
-          .whereType<BorderDirectional>()
-          .firstOrNull;
-      expect(ruleOf()!.start.width, 3);
-      expect(ruleOf()!.start.color, const Color(0xFF123456));
+      expect(find.text('off'), findsOneWidget);
 
-      await _pump(tester, const TranscriptBand(child: Text('body')));
-      expect(ruleOf(), isNull);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(900, 500));
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(find.byType(TranscriptHoverReveal)));
+      await tester.pump();
+      expect(find.text('on'), findsOneWidget);
+
+      await mouse.moveTo(const Offset(900, 500));
+      await tester.pump();
+      expect(find.text('off'), findsOneWidget);
     });
+
+    testWidgets('reveals while focus is inside and hides when it leaves', (
+      tester,
+    ) async {
+      final inner = FocusNode(debugLabel: 'inner');
+      addTearDown(inner.dispose);
+      await _pump(
+        tester,
+        TranscriptHoverReveal(
+          builder: (context, revealed) => Focus(
+            focusNode: inner,
+            child: Text(revealed ? 'on' : 'off'),
+          ),
+        ),
+      );
+      expect(find.text('off'), findsOneWidget);
+
+      inner.requestFocus();
+      await tester.pumpAndSettle();
+      expect(find.text('on'), findsOneWidget);
+
+      inner.unfocus();
+      await tester.pumpAndSettle();
+      expect(find.text('off'), findsOneWidget);
+    });
+  });
+
+  group('transcriptProseStyle', () {
+    for (final (density, size) in [
+      (CarbonDensity.touch, AbTokens.appleBody),
+      (CarbonDensity.compact, AbTokens.transcriptDesktopProse),
+    ]) {
+      testWidgets('$density sets $size on the 24pt line', (tester) async {
+        late TextStyle style;
+        late CarbonThemeData theme;
+        await _pump(
+          tester,
+          Builder(
+            builder: (context) {
+              style = transcriptProseStyle(context);
+              theme = CarbonTheme.of(context);
+              return Text('one line', style: style);
+            },
+          ),
+          density: density,
+        );
+        expect(style.fontSize, size);
+        expect(style.color, theme.colors.textPrimary);
+        expect(style.letterSpacing, 0);
+        expect(
+          tester.getSize(find.text('one line')).height,
+          closeTo(AbTokens.transcriptProseLine, 0.5),
+        );
+      });
+    }
   });
 }

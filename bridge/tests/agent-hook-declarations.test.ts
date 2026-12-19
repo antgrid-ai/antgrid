@@ -3,8 +3,8 @@
 // Pinned per agent because the whole point of pushing them into the profiles is
 // that a per-agent change cannot silently move a cross-agent verdict.
 import { describe, expect, test } from "bun:test";
-import { AGENTS, handlerObservable, needsKeystrokeTurnStart, transcriptInterruptFor } from "../../packages/antgrid-agents/src/agents/registry";
-import { injectsHookAliveProbe } from "../src/agent-runtime";
+import { AGENTS, needsKeystrokeTurnStart, transcriptInterruptFor } from "../../packages/antgrid-agents/src/agents/registry";
+import { injectsHookAliveProbe, opensProvisionalTurn } from "../src/agent-runtime";
 import type { AgentKey } from "../../packages/antgrid-agents/src/agents/types";
 
 const AGENT_KEYS = [
@@ -34,7 +34,7 @@ describe("hook profile declarations", () => {
       // NOT derivable from its (empty) `events`.
       opencode: ["/session-title", "/turn-start", "/turn-activity", "/notify", "/handler-event", "/memory/bootstrap"],
       "cursor-agent": ["/session-title", "/notify"],
-      "github-copilot": ["/session-title"],
+      "github-copilot": ["/session-title", "/turn-start", "/turn-activity", "/handler-event"],
       // Posted by the bare-`node` hook script agy's global hooks.json runs, so
       // this list is not derivable from its (empty) `events` either.
       antigravity: ["/session-title", "/notify"],
@@ -60,12 +60,12 @@ describe("needsKeystrokeTurnStart", () => {
   test("true only for agents that report turn ends and no turn start", () => {
     const expected: PerAgent<boolean> = {
       "claude-code": false,
-      // Codex has a real UserPromptSubmit turn-start hook, so it is not in
-      // the inferred set — cursor/copilot are its only members now.
+      // Codex (UserPromptSubmit) and Copilot (userPromptSubmitted) report
+      // their own turn start, so neither is in the inferred set.
       codex: false,
       opencode: false,
       "cursor-agent": true,
-      "github-copilot": true,
+      "github-copilot": false,
       antigravity: false,
       kilo: false,
       kimi: false,
@@ -78,51 +78,29 @@ describe("needsKeystrokeTurnStart", () => {
     expect(needsKeystrokeTurnStart("some-shell")).toBe(false);
     expect(needsKeystrokeTurnStart(undefined)).toBe(false);
   });
+
+  // expireTurns exempts these sessions from the idle decay because nothing can
+  // re-assert a falsely decayed turn; an agent here that gained a tool hook
+  // would make that exemption unnecessary.
+  test("no keystroke-inferred agent posts /turn-activity", () => {
+    for (const key of AGENT_KEYS) {
+      if (needsKeystrokeTurnStart(key)) expect(AGENTS[key].hooks?.posts).not.toContain("/turn-activity");
+    }
+  });
+});
+
+describe("opensProvisionalTurn", () => {
+  test("codex and copilot open a submitted prompt's turn ahead of their start hook", () => {
+    for (const key of AGENT_KEYS) {
+      expect(opensProvisionalTurn(key)).toBe(key === "codex" || key === "github-copilot");
+    }
+  });
 });
 
 describe("injectsHookAliveProbe", () => {
   test("codex alone probes the hook channel at session start", () => {
     for (const key of AGENT_KEYS) expect(injectsHookAliveProbe(key)).toBe(key === "codex");
     expect(injectsHookAliveProbe("some-shell")).toBe(false);
-  });
-});
-
-describe("handlerObservable", () => {
-  test("terminal mode needs an integration that posts /handler-event", () => {
-    const expected: PerAgent<boolean> = {
-      "claude-code": true,
-      codex: true,
-      opencode: true,
-      "cursor-agent": false,
-      "github-copilot": false,
-      antigravity: false,
-      kilo: false,
-      kimi: false,
-      "mistral-vibe": false,
-    };
-    for (const key of AGENT_KEYS) expect(handlerObservable(key, "terminal")).toBe(expected[key]);
-  });
-
-  test("chat mode needs only a driver — the engine taps its frames in-process", () => {
-    const expected: PerAgent<boolean> = {
-      "claude-code": true,
-      codex: true,
-      opencode: true,
-      "cursor-agent": false,
-      "github-copilot": false,
-      antigravity: false,
-      kilo: false,
-      kimi: false,
-      "mistral-vibe": false,
-    };
-    for (const key of AGENT_KEYS) expect(handlerObservable(key, "chat")).toBe(expected[key]);
-  });
-
-  test("an unknown tool and an unnamed one are unobservable in both modes", () => {
-    for (const mode of ["terminal", "chat"] as const) {
-      expect(handlerObservable("some-shell", mode)).toBe(false);
-      expect(handlerObservable(undefined, mode)).toBe(false);
-    }
   });
 });
 

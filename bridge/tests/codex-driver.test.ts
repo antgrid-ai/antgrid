@@ -533,7 +533,76 @@ describe("CodexDriver", () => {
     expect(requests.map((r) => r.method)).toEqual(["initialize", "thread/resume"]);
   });
 
-  it("resumes an existing thread and replays its history", async () => {
+  // What codex 0.177 does with a paginated thread: the resume carries no turns
+  // and the history comes back a page at a time.
+  it("resumes with excludeTurns and replays the history paged from thread/turns/list", async () => {
+    const sent: AbMessage[] = [];
+    const turn = (id: string) => ({ id, status: "completed", items: [
+      { id: `${id}-u`, type: "userMessage", content: [{ type: "text", text: `ask ${id}` }] },
+      { id: `${id}-a`, type: "agentMessage", text: `answer ${id}` },
+    ] });
+    const { ep, requests } = makeFakeEndpoint({
+      onRequest: (method, params) => {
+        if (method === "thread/resume") return { thread: { id: "th-p", historyMode: "paginated", turns: [] } };
+        if (method === "thread/turns/list") {
+          return params.cursor === "c1"
+            ? { data: [turn("t2")], nextCursor: null }
+            : { data: [turn("t0"), turn("t1")], nextCursor: "c1" };
+        }
+        return {};
+      },
+    });
+    const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: (m) => sent.push(m), cwd: "/x" });
+    await driver.start("th-p");
+
+    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-p", excludeTurns: true });
+    expect(requests.filter((r) => r.method === "thread/turns/list").map((r) => r.params)).toEqual([
+      { threadId: "th-p", sortDirection: "asc", itemsView: "full", limit: 100 },
+      { threadId: "th-p", sortDirection: "asc", itemsView: "full", limit: 100, cursor: "c1" },
+    ]);
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
+    const frames: any[] = (sent.find((m) => m.type === "agent:transcript-replay") as any).frames;
+    expect(frames.filter((f) => f.type === "agent:turn-start").map((f) => f.turnId)).toEqual(["t0", "t1", "t2"]);
+    expect(frames.filter((f) => f.type === "agent:item-added").map((f) => f.itemId)).toEqual(
+      ["t0-u", "t0-a", "t1-u", "t1-a", "t2-u", "t2-a"],
+    );
+  });
+
+  it("hydrates a resume through thread/read when codex lacks thread/turns/list", async () => {
+    const sent: AbMessage[] = [];
+    const { ep, requests } = makeFakeEndpoint({
+      onRequest: (method) => {
+        if (method === "thread/resume") return { thread: { id: "th-o", turns: [] } };
+        if (method === "thread/turns/list") throw new Error("unknown variant `thread/turns/list`, expected one of `thread/start`");
+        if (method === "thread/read") {
+          return { thread: { id: "th-o", turns: [{ id: "t0", items: [{ id: "i1", type: "agentMessage", text: "prior" }] }] } };
+        }
+        return {};
+      },
+    });
+    const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: (m) => sent.push(m), cwd: "/x" });
+    await driver.start("th-o");
+
+    expect(requests.find((r) => r.method === "thread/read")?.params).toEqual({ threadId: "th-o", includeTurns: true });
+    const frames: any[] = (sent.find((m) => m.type === "agent:transcript-replay") as any).frames;
+    expect(frames.filter((f) => f.type === "agent:item-added").map((f) => f.itemId)).toEqual(["i1"]);
+  });
+
+  it("fails the resume when paging the history fails for any other reason", async () => {
+    const { ep, requests } = makeFakeEndpoint({
+      onRequest: (method) => {
+        if (method === "thread/resume") return { thread: { id: "th-p", turns: [] } };
+        if (method === "thread/turns/list") throw new Error("request timed out");
+        return {};
+      },
+    });
+    const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: () => {}, cwd: "/x" });
+    await expect(driver.start("th-p")).rejects.toThrow("Could not resume Codex thread th-p: request timed out");
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
+  });
+
+  // A codex build that predates excludeTurns ignores it.
+  it("replays history the resume returns inline without paging it again", async () => {
     const sent: AbMessage[] = [];
     const { ep, requests } = makeFakeEndpoint({
       onRequest: (method) => {
@@ -554,6 +623,7 @@ describe("CodexDriver", () => {
     expect(id).toBeUndefined();
     expect(requests.some((r) => r.method === "thread/resume" && r.params.threadId === "th-resumed")).toBe(true);
     expect(requests.some((r) => r.method === "thread/start")).toBe(false);
+    expect(requests.some((r) => r.method === "thread/turns/list")).toBe(false);
     // Replayed history reaches the app as ONE batched frame: per-frame replay
     // exceeds the relay's rate limit, which drops the overflow (losing the
     // trailing turn-end) with no retransmit.
@@ -570,19 +640,17 @@ describe("CodexDriver", () => {
     expect(await driver.getTranscriptSnapshot()).toEqual([]);
   });
 
-  it("getTranscriptSnapshot re-derives completed turns via thread/read, excluding the in-progress turn", async () => {
+  it("getTranscriptSnapshot re-derives completed turns via thread/turns/list, excluding the in-progress turn", async () => {
     const { ep, requests } = makeFakeEndpoint({
       onRequest: (method) => {
         if (method === "thread/start") return { thread: { id: "th1" } };
-        if (method === "thread/read") {
+        if (method === "thread/turns/list") {
           return {
-            thread: {
-              id: "th1",
-              turns: [
-                { id: "t0", status: "completed", items: [{ id: "i1", type: "agentMessage", text: "done" }] },
-                { id: "t1", status: "inProgress", items: [{ id: "i2", type: "agentMessage", text: "streaming" }] },
-              ],
-            },
+            data: [
+              { id: "t0", status: "completed", items: [{ id: "i1", type: "agentMessage", text: "done" }] },
+              { id: "t1", status: "inProgress", items: [{ id: "i2", type: "agentMessage", text: "streaming" }] },
+            ],
+            nextCursor: null,
           };
         }
         return {};
@@ -592,25 +660,27 @@ describe("CodexDriver", () => {
     await driver.start();
     const frames = await driver.getTranscriptSnapshot();
 
-    expect(requests.some((r) =>
-      r.method === "thread/read" && r.params.threadId === "th1" && r.params.includeTurns === true,
-    )).toBe(true);
+    expect(requests.find((r) => r.method === "thread/turns/list")?.params).toEqual(
+      { threadId: "th1", sortDirection: "asc", itemsView: "full", limit: 100 },
+    );
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
     const turnStarts = frames.filter((m) => m.type === "agent:turn-start").map((m: any) => m.turnId);
     expect(turnStarts).toEqual(["t0"]);
     expect(frames.filter((m) => m.type === "agent:item-added").length).toBe(1);
   });
 
-  it("getTranscriptSnapshot fails soft to [] when thread/read throws", async () => {
-    const { ep } = makeFakeEndpoint({
+  it("getTranscriptSnapshot fails soft to [] when listing turns throws", async () => {
+    const { ep, requests } = makeFakeEndpoint({
       onRequest: (method) => {
         if (method === "thread/start") return { thread: { id: "th1" } };
-        if (method === "thread/read") throw new Error("boom");
+        if (method === "thread/turns/list") throw new Error("boom");
         return {};
       },
     });
     const driver = new CodexDriver({ sessionId: "s1", endpoint: ep, sendMessage: () => {}, cwd: "/x" });
     await driver.start();
     expect(await driver.getTranscriptSnapshot()).toEqual([]);
+    expect(requests.some((r) => r.method === "thread/read")).toBe(false);
   });
 
   // A driver whose thread holds turns t-a, t-b, t-c (seen live); `script`
@@ -1069,7 +1139,7 @@ describe("CodexDriver memory guidance", () => {
   it("resume sends developerInstructions and injects one developer message", async () => {
     const { start, requests } = run({ guidance: async () => GUIDE, resumeId: "th-r" });
     await start();
-    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r", developerInstructions: GUIDE });
+    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r", excludeTurns: true, developerInstructions: GUIDE });
     const inject = requests.find((r) => r.method === "thread/inject_items");
     expect(inject?.params).toEqual({
       threadId: "th-r",
@@ -1089,7 +1159,7 @@ describe("CodexDriver memory guidance", () => {
     const { start, requests } = run({ guidance: async () => undefined, resumeId: "th-r" });
     await start();
     expect(requests.some((r) => r.method === "thread/inject_items")).toBe(false);
-    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r" });
+    expect(requests.find((r) => r.method === "thread/resume")?.params).toEqual({ threadId: "th-r", excludeTurns: true });
   });
 });
 
@@ -1123,5 +1193,112 @@ describe("createDriver memory guidance", () => {
     const requests = await started(undefined);
     expect(requests.some((r) => r.method === "config/read")).toBe(false);
     expect(requests.find((r) => r.method === "thread/start")?.params.developerInstructions).toBeUndefined();
+  });
+});
+
+describe("CodexDriver process exit", () => {
+  async function exiting(opts?: { lead?: boolean; endpoint?: ReturnType<typeof makeFakeEndpoint> }) {
+    const fake = opts?.endpoint ?? makeFakeEndpoint();
+    const sent: AbMessage[] = [];
+    const exits: Array<{ exitCode: number | null }> = [];
+    const violations: string[] = [];
+    const driver = new CodexDriver({
+      sessionId: "s1", endpoint: fake.ep, sendMessage: (m) => sent.push(m), cwd: "/x",
+      onExited: (e) => exits.push(e),
+      ...(opts?.lead ? { lead: { instructions: "LEAD", onReadOnlyViolation: (d: string) => violations.push(d) } } : {}),
+    });
+    return { driver, fake, sent, exits, violations };
+  }
+  const turnEnds = (sent: AbMessage[]) => sent.filter((m) => m.type === "agent:turn-end");
+
+  it("closes an open turn with the exit message and reports the code when stdout never closed", async () => {
+    const { driver, fake, sent, exits } = await exiting();
+    await driver.start();
+    await driver.prompt("go");
+    fake.fire("turn/started", { turn: { id: "tn1" } });
+    driver.processExited(137);
+    const ends = turnEnds(sent);
+    expect(ends).toHaveLength(1);
+    const end = ends[0]!;
+    expect(end.type === "agent:turn-end" && end.stopReason).toBe("error");
+    expect(end.type === "agent:turn-end" && end.error?.message).toBe("codex session ended unexpectedly (exit 137)");
+    expect(exits).toEqual([{ exitCode: 137 }]);
+  });
+
+  it("reports once when the endpoint's close already ended the turn", async () => {
+    const { driver, fake, sent, exits } = await exiting();
+    await driver.start();
+    await driver.prompt("go");
+    fake.fire("turn/started", { turn: { id: "tn1" } });
+    fake.close();
+    driver.processExited(1);
+    expect(turnEnds(sent)).toHaveLength(1);
+    expect(exits).toEqual([{ exitCode: 1 }]);
+  });
+
+  it("is silent after dispose()", async () => {
+    const { driver, sent, exits } = await exiting();
+    await driver.start();
+    await driver.dispose();
+    const before = sent.length;
+    driver.processExited(1);
+    expect(sent.length).toBe(before);
+    expect(exits).toEqual([]);
+  });
+
+  it("is silent for a running Lead that failed its read-only check", async () => {
+    const leadEcho = {
+      thread: { id: "th1" }, sandbox: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request",
+      approvalsReviewer: "auto_review", model: "gpt-5.2", activePermissionProfile: { id: ":read-only" },
+    };
+    const endpoint = makeFakeEndpoint({
+      onRequest: (m) => {
+        if (m === "config/read") {
+          return { config: { mcp_servers: { antgrid_lead: {} } }, layers: [], origins: {} };
+        }
+        if (m === "thread/start") return leadEcho;
+        return {};
+      },
+    });
+    const { driver, fake, exits, violations } = await exiting({ lead: true, endpoint });
+    await driver.start();
+    expect(violations).toEqual([]);
+    fake.fire("mcpServer/startupStatus/updated", { name: "codex_apps", status: "starting" });
+    expect(violations).toHaveLength(1);
+    driver.processExited(1);
+    expect(exits).toEqual([]);
+  });
+
+  describe("createDriver", () => {
+    function build(exited: Promise<number>) {
+      const { ep } = makeFakeEndpoint({ onRequest: (m) => (m === "thread/start" ? { thread: { id: "th1" } } : {}) });
+      const exits: Array<{ exitCode: number | null }> = [];
+      const driver = createDriver({
+        sessionId: "s1", projectPath: "/x", approvalPolicy: "default", send: () => {},
+        onAgentSession: () => {}, emitUpdateCheck: () => {}, onExited: (e: { exitCode: number | null }) => exits.push(e),
+        chatAugment: () => ({ args: [], env: {} }),
+      } as any, () => ({ endpoint: ep, failureDiagnosis: Promise.resolve(null), kill: async () => {}, exited }));
+      return { driver, exits };
+    }
+
+    it("forwards a process that exits after start to onExited", async () => {
+      let exit!: (code: number) => void;
+      const { driver, exits } = build(new Promise<number>((r) => { exit = r; }));
+      await driver.start();
+      exit(1);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(exits).toEqual([{ exitCode: 1 }]);
+    });
+
+    it("reports nothing when the process exits during the driver's own dispose()", async () => {
+      let exit!: (code: number) => void;
+      const { driver, exits } = build(new Promise<number>((r) => { exit = r; }));
+      await driver.start();
+      const disposing = driver.dispose();
+      exit(0);
+      await disposing;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(exits).toEqual([]);
+    });
   });
 });

@@ -19,6 +19,10 @@ if (!SITE_REPO && process.env.CI) {
   throw new Error("No antgrid-site checkout found; set ANTGRID_SITE_REPO");
 }
 
+export function siteHasFile(path: string): boolean {
+  return !!SITE_REPO && existsSync(resolve(SITE_REPO, path));
+}
+
 export function siteFile(path: string): string {
   if (!SITE_REPO) throw new Error(`No antgrid-site checkout to read ${path} from`);
   return readFileSync(resolve(SITE_REPO, path), "utf8");

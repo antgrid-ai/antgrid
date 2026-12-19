@@ -382,3 +382,48 @@ describe("turn-boundary delivery", () => {
     expect(existsSync(join(abDir, "agents", "project-one"))).toBe(false);
   });
 });
+
+describe("confirm result and requeueFront", () => {
+  test("confirm returns the line it removed", () => {
+    const h = harness(tempDir(), { confirmable: true });
+    h.queue.queue(line({ id: "c-1", text: "carried" }));
+    const confirmed = h.queue.confirm(SESSION);
+    expect(confirmed?.id).toBe("c-1");
+    expect(confirmed?.text).toBe("carried");
+    expect(h.queue.confirm(SESSION)).toBeUndefined();
+  });
+
+  test("a requeued line goes to the head unsent with attempts reset, persists, and does not drain", () => {
+    const abDir = tempDir();
+    const h = harness(abDir, { confirmable: true });
+    h.queue.queue(line({ id: "first" }));
+    h.queue.queue(line({ id: "second" }));
+    h.queue.queue(line({ id: "other-1", sessionId: "s2" }));
+    const sent = h.queue.confirm(SESSION)!;
+    expect(sent.sentAt).toBe(1_000);
+    // The session is at a boundary, so any drain here would inject.
+    const injectedBefore = h.injected.length;
+
+    h.queue.requeueFront(SESSION, { ...sent, attempts: MAX_SUBMIT_ATTEMPTS });
+
+    const mine = h.queue.lines.filter((l) => l.sessionId === SESSION);
+    expect(mine.map((l) => l.id)).toEqual(["first", "second"]);
+    expect(mine[0]!.sentAt).toBeUndefined();
+    expect(mine[0]!.attempts).toBe(0);
+    expect(h.queue.lines.map((l) => l.id)).toEqual(["first", "second", "other-1"]);
+    expect(h.injected).toHaveLength(injectedBefore);
+    const persisted = loadDeliveries(abDir, PROJECT).lines;
+    expect(persisted.map((l) => l.id)).toEqual(["first", "second", "other-1"]);
+    expect(persisted[0]!.sentAt).toBeUndefined();
+    expect(persisted[0]!.attempts).toBe(0);
+  });
+
+  test("requeueFront leaves other sessions' order unchanged", () => {
+    const h = harness(tempDir(), { live: false });
+    h.queue.queue(line({ id: "a1", sessionId: "s2" }));
+    h.queue.queue(line({ id: "b1", sessionId: SESSION }));
+    h.queue.queue(line({ id: "a2", sessionId: "s2" }));
+    h.queue.requeueFront(SESSION, { id: "b0", sessionId: SESSION, kind: "notify", text: "back", queuedAt: 1 });
+    expect(h.queue.lines.map((l) => l.id)).toEqual(["a1", "b0", "b1", "a2"]);
+  });
+});

@@ -18,18 +18,6 @@ file tree, git review with diffs, and a live browser preview. The same workspace
 a phone, over a connection that is end-to-end encrypted between your devices. Our servers
 never see your code, prompts or terminal output.
 
-Antgrid's Handler feature takes on the follow-ups for long-running coding tasks.
-Start with your agent and do as much as you want together. When you're ready to
-step away, tell Handler what's left, how to proceed and when to ask you.
-It checks the agent's responses against your
-instructions and asks for evidence before moving on. It notifies you when it needs
-your input or your instructions say to
-check with you. Its judgement can be wrong; review its decisions and cited evidence.
-
-Handler is opt-in on a running session and included free during the beta. It is a Pro
-feature once paid plans are live. See [pricing](https://antgrid.ai/pricing) for current
-terms; your agent provider's usage charges still apply.
-
 Antgrid does not replace your agent and ships no model of its own.
 
 > [!NOTE]
@@ -43,10 +31,6 @@ Antgrid does not replace your agent and ships no model of its own.
 
 ## Features
 
-- **Handler.** Hand over the follow-ups on long-running tasks. Tell it what's left,
-  how to proceed and when to ask you. Handler
-  asks for evidence before moving on and brings questions to you when needed or
-  instructed. It doesn't start new sessions or jobs.
 - **Bring your own agent.** Claude Code, Codex, OpenCode 2+, Cursor, GitHub Copilot,
   Antigravity, Kilo, Kimi and Mistral Vibe are wired for notifications and session naming
   — the current set is `AGENTS` in [`packages/antgrid-agents/src/agents/registry.ts`](packages/antgrid-agents/src/agents/registry.ts).
@@ -66,9 +50,22 @@ Antgrid does not replace your agent and ships no model of its own.
 - **Remote control.** Sign in and your machines are listed — no pairing ceremony. Read the
   terminal, answer a prompt, review a diff and commit from a phone. Push notifications
   reach you over APNs and FCM when an agent finishes or needs a decision.
+- **Orchestrator** — one planning agent per project that hands the work to other agents and checks what they report.
 - **Fleet view.** One account supervises projects across every machine you sign in on —
   laptop, workstation, a server — with each machine deciding for itself whether it is
   reachable from mobile at all.
+
+### Orchestrator
+
+Start an orchestrator for a project and describe what you want. It turns your words into tasks
+with goals, hands each task to an agent working in its own copy of the repo, and keeps you
+posted. The agents do the work, including running checks, merging, pushing or opening a pull
+request when a goal asks for it. The orchestrator marks a goal done only by quoting the agent's
+report, and asks the agent again when the report lacks what the goal expects. How a task ends
+(left on its branch, merged, or a pull request) comes from what you said, or from a question
+when the work is done. The orchestrator plans and talks but does not edit files. Destructive
+instructions from it, and any request an agent's CLI raises, wait for you; what an agent may do
+inside its own copy without asking is set by that CLI's own sandbox and permission settings.
 
 ## Security model
 

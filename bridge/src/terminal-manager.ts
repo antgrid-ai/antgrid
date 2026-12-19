@@ -295,6 +295,10 @@ export class TerminalManager {
   hookAliveProbeAgent(terminalId: string): string | undefined {
     return this.sessions.get(terminalId)?.hookAliveProbeAgent;
   }
+  /** See {@link SubmitGate.startupPromptShowing}. */
+  startupPromptShowing(terminalId: string): boolean {
+    return this.submitGate.startupPromptShowing(terminalId);
+  }
   /** Live and not already on its way out — narrower than {@link has}. */
   isRunning(terminalId: string): boolean {
     return this.sessions.get(terminalId)?.isRunning ?? false;
@@ -386,8 +390,8 @@ export class TerminalManager {
       // The replaced run's exit lands later, on a slot this spawn now owns,
       // where the same-id gate below drops it — its bookkeeping included. So
       // the bookkeeping runs HERE, while the id still means the old run.
-      // Ordering is the whole point: `namer.forget` and
-      // `handlerEngine.onTerminalExit` are keyed by terminal id, so dispatching
+      // Ordering is the whole point: `namer.forget` and the
+      // other exit bookkeeping are keyed by terminal id, so dispatching
       // them once the replacement has registered would reclaim the LIVE run's
       // state instead of the dead one's. Only the callback fires, never the
       // `terminal:exited` frame — an exit frame for a slot a live session holds
@@ -1106,7 +1110,7 @@ export class TerminalManager {
 
   /**
    * Raw scrollback tail, for readers that want the program's OUTPUT — the
-   * handler's LLM context and the local API. App viewing uses frame subscriptions.
+   * the local API and anything that reads the output as context. App viewing uses frame subscriptions.
    */
   getScrollback(terminalId: string): { text: string; seq: number } | null {
     const buf = this.scrollbacks.get(terminalId);

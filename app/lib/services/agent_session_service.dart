@@ -1132,16 +1132,20 @@ class AgentSessionService {
     );
   }
 
+  /// [note] is the user's reason for a deny; the bridge drops it with any
+  /// other option.
   void resolvePermission(
     String sessionId,
     String permissionId,
-    String optionId,
-  ) {
+    String optionId, {
+    String? note,
+  }) {
     session.send(
       createAbMessage('agent:permission-resolve', {
         'sessionId': sessionId,
         'permissionId': permissionId,
         'optionId': optionId,
+        'note': ?note,
       }),
     );
     _inflight[sessionId]?.retractedPermissions.add(permissionId);

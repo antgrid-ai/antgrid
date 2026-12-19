@@ -14,6 +14,7 @@ import 'agent_transport.dart';
 import 'demo_mode.dart';
 import 'device_provisioning.dart';
 import 'open_target_session.dart';
+import 'pending_lead_task.dart';
 import 'recent_sessions.dart';
 import 'sessions.dart';
 import 'ui_attention_providers.dart';
@@ -181,7 +182,7 @@ Future<bool> _apply(
     // ignore: use_build_context_synchronously
     return _applyAcrossProjects(navContext, ref, route, loc, target);
   }
-  return _applyInFocusedProject(ref, loc);
+  return _applyInFocusedProject(ref, route, loc);
 }
 
 /// The project the route names is not the focused one.
@@ -240,6 +241,7 @@ Future<bool> _applyAcrossProjects(
 
   ref.read(workbenchSurfaceProvider.notifier).set(WorkbenchSurface.workspace);
   _handOverSurface(ref, loc);
+  _handOverLeadTask(ref, route, loc);
   ref.read(navControllerProvider.notifier).commit(loc);
   return true;
 }
@@ -250,7 +252,11 @@ Future<bool> _applyAcrossProjects(
 /// drain a pending id here (the bootstrap's listener returns on an unchanged
 /// project), and while one is set `reconcileActiveSession` selects null instead
 /// of falling back once the current session leaves the list.
-bool _applyInFocusedProject(ProviderContainer ref, NavLocation loc) {
+bool _applyInFocusedProject(
+  ProviderContainer ref,
+  NotificationRoute route,
+  NavLocation loc,
+) {
   final sessionId = loc.sessionId;
   // Only ever true for a route that NAMED a session and did not get it. A route
   // that names none is a project destination and keeps its surface.
@@ -294,8 +300,36 @@ bool _applyInFocusedProject(ProviderContainer ref, NavLocation loc) {
     return true;
   }
   _handOverSurface(ref, loc);
+  _handOverLeadTask(ref, route, loc);
   ref.read(navControllerProvider.notifier).commit(loc);
   return true;
+}
+
+/// Queues the task a Lead push named for the Lead chat to show once it is on
+/// screen, and drops any earlier one when this route names none: a stale task
+/// must not scroll a later, unrelated chat.
+void _handOverLeadTask(
+  ProviderContainer ref,
+  NotificationRoute route,
+  NavLocation loc,
+) {
+  final sessionId = loc.sessionId;
+  final taskId = route.taskId;
+  final target = loc.target;
+  ref
+      .read(pendingLeadTaskProvider.notifier)
+      .set(
+        route.kind == 'lead' &&
+                taskId != null &&
+                sessionId != null &&
+                target != null
+            ? PendingLeadTask(
+                entryId: target.registrationId,
+                sessionId: sessionId,
+                taskId: taskId,
+              )
+            : null,
+      );
 }
 
 /// Hands the destination surface to WorkspaceShell as pending state.
@@ -332,4 +366,6 @@ void _handOverSurface(ProviderContainer ref, NavLocation loc) {
 void _clearSurfaceHandovers(ProviderContainer ref) {
   ref.read(pendingWorkspaceViewProvider.notifier).set(null);
   ref.read(pendingAgentPageProvider.notifier).set(null);
+  // A route that lost its session must not leave a task for a later chat.
+  ref.read(pendingLeadTaskProvider.notifier).set(null);
 }

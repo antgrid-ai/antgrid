@@ -55,6 +55,25 @@ const Map<String, ToolVerb> kToolVerbs = {
   'plan': ToolVerb('Presented plan', 'Presenting plan', takesTarget: false),
 };
 
+/// Tool-row headers are scanned, not read, so on touch they step down to the
+/// label role in the quiet colour and leave prose to the replies. Desktop keeps
+/// the reading style.
+TextStyle transcriptToolTitleStyle(BuildContext context) {
+  final theme = CarbonTheme.of(context);
+  return theme.isTouch
+      ? theme.typography.label.copyWith(color: theme.colors.textSecondary)
+      : transcriptTitleStyle(context);
+}
+
+/// Mono counterpart of [transcriptToolTitleStyle] for paths, commands and raw
+/// tool ids.
+TextStyle transcriptToolDataStyle(BuildContext context) {
+  final theme = CarbonTheme.of(context);
+  return theme.isTouch
+      ? theme.typography.code.copyWith(color: theme.colors.textSecondary)
+      : transcriptDataStyle(context);
+}
+
 /// The header text for a tool row, or null when the caller should fall back to
 /// its raw title. Tense follows `item.status`: running or pending is
 /// progressive, anything else is past. [failed] paints every span in the error
@@ -67,10 +86,10 @@ InlineSpan? toolHeaderSpan(
   final d = item.display;
   if (d == null) return null;
   final colors = CarbonTheme.of(context).colors;
-  final sans = transcriptTitleStyle(
+  final sans = transcriptToolTitleStyle(
     context,
   ).copyWith(color: failed ? colors.textError : null);
-  final mono = transcriptDataStyle(
+  final mono = transcriptToolDataStyle(
     context,
   ).copyWith(color: failed ? colors.textError : null);
 

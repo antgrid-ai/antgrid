@@ -3,7 +3,13 @@ import type { SDKMessage, SDKUserMessage, CanUseTool, OnElicitation } from "@ant
 import { spawn } from "node:child_process";
 import { stripInheritedCertOverrides } from "../../host";
 import { stripParentClaudeSession } from "./parent-session";
-import type { ApprovalPolicy } from "../types";
+import type { ApprovalPolicy, DriverLeadProfile, WorkerPermissionMode } from "../types";
+import { CLAUDE_WORKER_CHAT_MODES } from "./permission-modes";
+import {
+  LEAD_DENIED_MCP_RULES, LEAD_FORBIDDEN_TOOLS, LEAD_MCP_SERVER, LEAD_NEVER_ASK_TOOLS, leadBuiltinTools,
+} from "../lead-profile";
+import { MEMORY_MCP_SERVER, MEMORY_PREAPPROVED_TOOLS } from "../../memory-guidance";
+import { LEAD_MCP_ENV_VARS } from "../codex/mcp";
 
 // The slice of the SDK Query object the driver needs (injectable for tests —
 // same rationale as CodexEndpoint). The SDK does not export Query cleanly.
@@ -51,10 +57,16 @@ export interface SpawnClaudeOpts {
   onElicitation?: OnElicitation;
   onStderr: (line: string) => void;
   abortController: AbortController;
+  /** Fires with the child's exit code (null for a signal). Registered before the SDK sees the child so the code is known by the time its iterator ends. */
+  onExit?: (code: number | null) => void;
   extraArgs?: Record<string, string | null>;
   extraEnv?: Record<string, string>;
   approvalPolicy?: ApprovalPolicy;
   allowedTools?: string[];
+  /** A lead-made worker: its permission mode follows the Lead. */
+  worker?: { mode: WorkerPermissionMode };
+  /** Read-only Lead profile. When set, every other permission input on this object is ignored. */
+  lead?: DriverLeadProfile;
 }
 
 export interface SpawnedClaude {
@@ -116,8 +128,56 @@ export function createPersistentPromptStream(initial?: SDKUserMessage): {
   };
 }
 
+// The bridge's own state (host token, run ids) lives here; the Lead never needs it.
+const LEAD_READ_DENY = ["Read(~/.antgrid/**)", "Read(~/.antgrid-dev/**)"] as const;
+
+// Placeholders only: Claude expands ${VAR} from its own environment, so a secret never appears in argv or in this object.
+const placeholders = (vars: readonly string[]) => Object.fromEntries(vars.map((v) => [v, `\${${v}}`]));
+
+// The Memory server identifies its caller by run id; the Lead's own server does not use one.
+const LEAD_MEMORY_ENV_VARS = ["ANTGRID_API_PORT", "ANTGRID_TERMINAL_ID", "ANTGRID_RUN_ID"] as const;
+
+export function leadOptions(lead: DriverLeadProfile, platform: NodeJS.Platform = process.platform) {
+  const memory = lead.memory;
+  return {
+    tools: leadBuiltinTools(platform),
+    allowedTools: [
+      ...LEAD_NEVER_ASK_TOOLS,
+      ...lead.mcp.toolNames.map((n) => `mcp__${LEAD_MCP_SERVER}__${n}`),
+      ...(memory ? MEMORY_PREAPPROVED_TOOLS.map((t) => `mcp__${MEMORY_MCP_SERVER}__${t}`) : []),
+    ],
+    disallowedTools: [...LEAD_READ_DENY, ...LEAD_DENIED_MCP_RULES, ...LEAD_FORBIDDEN_TOOLS],
+    // No strictMcpConfig: the user's own servers and connectors load, judged by the vendor like any other call.
+    mcpServers: {
+      [LEAD_MCP_SERVER]: {
+        type: "stdio" as const,
+        command: lead.mcp.command.binary,
+        args: [...lead.mcp.command.preargs],
+        env: placeholders(LEAD_MCP_ENV_VARS),
+        // The Lead's own tools are its core loop, so they skip tool search; the user's servers stay deferred.
+        alwaysLoad: true,
+      },
+      ...(memory
+        ? {
+          [MEMORY_MCP_SERVER]: {
+            type: "stdio" as const,
+            command: memory.command.binary,
+            args: [...memory.command.preargs],
+            env: placeholders(LEAD_MEMORY_ENV_VARS),
+          },
+        }
+        : {}),
+    },
+    // Claude falls back to its own default mode when auto is unavailable (model, plan, provider or disableAutoMode):
+    // every call off the allow list then reaches canUseTool as a card. The init check accepts only those two modes.
+    permissionMode: "auto" as const,
+    systemPrompt: { type: "preset" as const, preset: "claude_code" as const, append: lead.instructions },
+  };
+}
+
 export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = query): SpawnedClaude {
   const { iterable, controller } = createPersistentPromptStream();
+  const lead = opts.lead;
   const q = sdkQuery({
     prompt: iterable,
     options: {
@@ -125,8 +185,17 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       cwd: opts.cwd,
       settingSources: ["user", "project", "local"],
       systemPrompt: { type: "preset", preset: "claude_code" },
-      ...(opts.approvalPolicy === "bypass"
+      ...(!lead && !opts.worker && opts.approvalPolicy === "bypass"
         ? { permissionMode: "bypassPermissions", allowDangerouslySkipPermissions: true }
+        : {}),
+      // Explicit, because the SDK's `default` is stripped by nativeClaudeArgs and a native
+      // `permissions.defaultMode` of auto or bypass would then answer Bash without the bridge.
+      ...(!lead && opts.worker
+        ? {
+          permissionMode: CLAUDE_WORKER_CHAT_MODES[opts.worker.mode],
+          // A later switch to full needs the flag at launch: the CLI refuses setPermissionMode("bypassPermissions") without it.
+          allowDangerouslySkipPermissions: true,
+        }
         : {}),
       // Owning the spawn is the only way to drop the SDK's forced default mode
       // (see nativeClaudeArgs). It also turns the SDK's `stderr` option inert,
@@ -134,6 +203,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       spawnClaudeCodeProcess: (options) => {
         const child = spawn(options.command, nativeClaudeArgs(options.args),
           { cwd: options.cwd, env: options.env, signal: options.signal, stdio: "pipe", windowsHide: true });
+        child.once("exit", (code) => opts.onExit?.(code));
         child.stderr.on("data", (chunk: Buffer) => opts.onStderr(chunk.toString()));
         return child;
       },
@@ -143,11 +213,12 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
       abortController: opts.abortController,
       ...(opts.model ? { model: opts.model } : {}),
       ...(opts.resume ? { resume: opts.resume } : {}),
-      ...(opts.extraArgs ? { extraArgs: opts.extraArgs } : {}),
+      ...(!lead && opts.extraArgs ? { extraArgs: opts.extraArgs } : {}),
       // Allow rules, not canUseTool: the user's deny rules still outrank them. The SDK
       // warns (CLAUDE_SDK_CAN_USE_TOOL_SHADOWED) that canUseTool is skipped for these
       // tools on every query; that is the intent, not a misconfiguration.
-      ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
+      ...(!lead && opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
+      ...(lead ? leadOptions(lead) : {}),
     },
   }) as unknown as ClaudeQueryLike;
   return { query: q, controller };
@@ -159,6 +230,7 @@ export function spawnClaude(opts: SpawnClaudeOpts, sdkQuery: typeof query = quer
 export function nativeClaudeArgs(args: string[]): string[] {
   const result = [...args];
   const at = result.indexOf("--permission-mode");
+  // Only `default` is stripped. An explicit mode such as `auto` must reach the CLI; without the flag, project settings would pick the mode.
   if (at >= 0 && result[at + 1] === "default") result.splice(at, 2);
   return result;
 }
