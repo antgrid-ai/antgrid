@@ -282,9 +282,6 @@ class _AgentNotificationSurfacerState
             () => applyNotificationRoute(toastContext, container, route!),
           ),
         ),
-        // 8s, not the 4s default: give the user a real window to notice and
-        // tap this before it goes.
-        duration: const Duration(seconds: 8),
       );
       return;
     }

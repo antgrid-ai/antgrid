@@ -100,7 +100,7 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
         // Announce only the false→true transition (Windows' optional tier
         // keeps returning updateAvailable while lit); after that the latched
         // row is the durable affordance.
-        if (!rowAlreadyLit) _showUpdateAvailablePrompt();
+        if (!rowAlreadyLit) _showUpdateAvailablePrompt(_pendingVersion());
       case UpdateCheckOutcome.updateAvailableQuiet:
         ref.read(updateAvailableProvider.notifier).set(true);
         // Quiet means "don't ask", not "don't drain": the strategy already
@@ -119,7 +119,7 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
             !rowAlreadyLit &&
             container.read(updateCheckControllerProvider).result?.status ==
                 UpdateCheckStatus.restartReady) {
-          _showRestartPrompt();
+          _showRestartPrompt(_pendingVersion());
         }
       case UpdateCheckOutcome.restartReady:
         ref.read(updateAvailableProvider.notifier).set(true);
@@ -127,30 +127,37 @@ class _UpdateGateState extends ConsumerState<UpdateGate>
         // flexible update until the user actually restarts, so an unguarded
         // prompt re-appears on every throttled resume for the rest of the
         // process. The latched row carries the same 'Restart' action.
-        if (!rowAlreadyLit) _showRestartPrompt();
+        if (!rowAlreadyLit) _showRestartPrompt(_pendingVersion());
     }
   }
 
-  void _showUpdateAvailablePrompt() {
+  String? _pendingVersion() {
+    final version = ref.read(updateCheckControllerProvider).result?.version;
+    return version == null || version.isEmpty ? null : version;
+  }
+
+  void _showUpdateAvailablePrompt(String? version) {
     showAppToastOverlay(
       context,
-      duration: const Duration(seconds: 10),
       toast: AppToast(
         title: 'Update available',
-        subtitle: 'A new version is available to install.',
+        subtitle: version == null
+            ? 'You can install it now.'
+            : 'Version $version is ready to install.',
         actionLabel: 'Update',
         onAction: () => _startInstall(),
       ),
     );
   }
 
-  void _showRestartPrompt() {
+  void _showRestartPrompt(String? version) {
     showAppToastOverlay(
       context,
-      duration: const Duration(seconds: 30),
       toast: AppToast(
         title: 'Update ready',
-        subtitle: 'A new version has been downloaded.',
+        subtitle: version == null
+            ? 'Restart to finish installing.'
+            : 'Restart to finish installing version $version.',
         actionLabel: 'Restart',
         onAction: () => _startInstall(),
       ),

@@ -252,6 +252,57 @@ void main() {
   });
 
   group('action', () {
+    testWidgets('renders as one tertiary button', (tester) async {
+      final ctx = await _pumpHost(tester);
+      showAppToastOverlay(
+        ctx,
+        toast: AppToast(title: 'Ready', actionLabel: 'Open', onAction: () {}),
+      );
+      await tester.pump();
+
+      final button = tester.widget<CarbonButton>(
+        find.widgetWithText(CarbonButton, 'Open'),
+      );
+      expect(button.kind, CarbonButtonKind.tertiary);
+    });
+
+    testWidgets('a toast with an action stays until the user acts, whatever '
+        'duration the caller passes', (tester) async {
+      final ctx = await _pumpHost(tester);
+      var acted = false;
+      showAppToastOverlay(
+        ctx,
+        toast: AppToast(
+          title: 'Ready',
+          actionLabel: 'Open',
+          onAction: () => acted = true,
+        ),
+        duration: const Duration(seconds: 1),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(minutes: 5));
+
+      expect(find.text('Ready'), findsOneWidget);
+
+      await tester.tap(find.text('Open'));
+      await tester.pump();
+      expect(acted, isTrue);
+      expect(find.text('Ready'), findsNothing);
+    });
+
+    testWidgets('a toast without an action still times out', (tester) async {
+      final ctx = await _pumpHost(tester);
+      showAppToastOverlay(
+        ctx,
+        toast: const AppToast(title: 'Saved'),
+        duration: const Duration(seconds: 2),
+      );
+      await tester.pump();
+      expect(find.text('Saved'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Saved'), findsNothing);
+    });
+
     testWidgets('dismisses the toast, then runs the callback', (tester) async {
       final ctx = await _pumpHost(tester);
       final log = <String>[];
@@ -930,7 +981,7 @@ void main() {
         )
         .focusNode!;
 
-    final openButton = find.widgetWithText(CarbonLink, 'Open');
+    final openButton = find.widgetWithText(CarbonButton, 'Open');
 
     testWidgets('F6 with no toast showing reaches the page, not the host', (
       tester,

@@ -81,6 +81,10 @@ class AppToaster extends ChangeNotifier {
 
   /// Shows [toast], auto-dismissing [duration] after it comes into view.
   ///
+  /// A toast with an action ignores [duration] and stays until the user takes
+  /// the action or closes it: Carbon keeps actionable toasts up until
+  /// dismissed.
+  ///
   /// A toast with the same title, subtitle and kind as one already queued,
   /// and no action on either, replaces that one: one card, with a full timer,
   /// in the newest position. A toast with an action never replaces another,
@@ -412,7 +416,8 @@ class _ToastStackView extends StatelessWidget {
   }
 }
 
-/// Owns the one auto-dismiss [Timer] for [active], started when the card is
+/// Owns the one auto-dismiss [Timer] for [active] (none for a toast with an
+/// action, which only the user ends), started when the card is
 /// first built and cancelled in [dispose] — bound to the toast's OWN widget
 /// lifecycle, so a toast that is queued but never shown (waiting past the
 /// visible limit, or a test that ends without a further `pump`) never starts a
@@ -476,6 +481,7 @@ class _DismissingToastState extends State<_DismissingToast> {
 
   void _syncTimer() {
     if (_closing) return;
+    if (widget.active.toast.onAction != null) return;
     if (_hovered || _focused || _screenReader) {
       _timer?.cancel();
       _timer = null;
@@ -544,6 +550,7 @@ class _DismissingToastState extends State<_DismissingToast> {
             ? null
             : CarbonNotificationAction(
                 label: toast.actionLabel!,
+                kind: CarbonButtonKind.tertiary,
                 onPressed: () {
                   _dismissNow();
                   onAction();
