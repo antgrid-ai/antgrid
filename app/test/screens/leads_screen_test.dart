@@ -152,7 +152,7 @@ void main() {
       summaries: {'alpha': _summary(tool: 'codex')},
     );
     await _pumpRow(tester, container, 'alpha');
-    expect(find.text(kLeadsOpen), findsNothing);
+    expect(find.text('Open'), findsNothing);
     expect(find.byType(CarbonLink), findsOneWidget);
     expect(
       find.descendant(of: find.byType(CarbonLink), matching: find.text('alpha')),
@@ -169,7 +169,7 @@ void main() {
     final container = await _container();
     await _pumpRow(tester, container, 'alpha');
     expect(find.text(leadsStartWith('Claude')), findsOneWidget);
-    expect(find.text(kLeadsOpen), findsNothing);
+    expect(find.text('Open'), findsNothing);
   });
 
   testWidgets('Start remembers the tool last picked', (tester) async {
@@ -186,16 +186,15 @@ void main() {
   ) async {
     final container = await _container();
     await _pumpRow(tester, container, 'alpha');
-    expect(find.bySemanticsLabel('More start options'), findsOneWidget);
+    expect(find.bySemanticsLabel(kLeadsMoreStartOptions), findsOneWidget);
     expect(find.byType(CarbonOverflowMenu), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('More start options').first);
+    await tester.tap(find.bySemanticsLabel(kLeadsMoreStartOptions).first);
     await tester.pumpAndSettle();
     expect(find.text(leadsStartWith('Codex')), findsOneWidget);
     // Claude is the button's own tool and Gemini cannot be a Lead.
     expect(find.text(leadsStartWith('Gemini')), findsNothing);
     // One match is the button's own; a Claude menu entry would make two.
     expect(find.text(leadsStartWith('Claude')), findsOneWidget);
-    expect(find.text(kLeadPickerGroupCan), findsNothing);
 
     await tester.tap(find.text(leadsStartWith('Codex')));
     await tester.pump(const Duration(seconds: 11));
@@ -210,6 +209,6 @@ void main() {
     await _pumpRow(tester, container, 'alpha');
     expect(find.text(leadsStartWith('Claude')), findsOneWidget);
     expect(find.byType(CarbonOverflowMenu), findsNothing);
-    expect(find.bySemanticsLabel('More start options'), findsNothing);
+    expect(find.bySemanticsLabel(kLeadsMoreStartOptions), findsNothing);
   });
 }

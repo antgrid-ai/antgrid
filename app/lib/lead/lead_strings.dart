@@ -419,9 +419,8 @@ const String kLeadsColProject = 'Project';
 const String kLeadsColLead = 'Orchestrator';
 const String kLeadsColTasks = 'Tasks';
 const String kLeadsNoLead = 'No orchestrator';
-const String kLeadsOpen = 'Open';
 String leadsStartWith(String tool) => 'Start with $tool';
-const String kLeadsChooseTool = 'Choose the orchestrator tool';
+const String kLeadsMoreStartOptions = 'More start options';
 String leadsLeadCell(String state, String? tool) =>
     tool == null || tool.isEmpty ? state : '$state · $tool';
 String leadsTasksCell(int tasks, int needsYou) =>
@@ -432,8 +431,6 @@ const String kLeadsMachineUnsupported =
     "This machine's Antgrid can't run an orchestrator. Update it to use orchestrators.";
 const String kLeadsNoMachine = 'Connect a machine to start an orchestrator.';
 const String kLeadStateStopped = 'Stopped';
-const String kLeadPickerGroupCan = 'Orchestrator runs on';
-const String kLeadPickerGroupCannot = "Can't be the orchestrator";
 const String kLeadUnavailableNotYet =
     'Not available as the orchestrator yet. The orchestrator can still use it for the work.';
 const String kLeadUnavailableNoReadOnly =

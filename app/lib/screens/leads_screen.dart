@@ -280,8 +280,6 @@ class _HeaderRow extends StatelessWidget {
   }
 }
 
-const String _kMoreStartOptions = 'More start options';
-
 /// One project: its Lead at a glance. The name opens an existing Lead; a
 /// project without one offers Start with the remembered tool.
 class LeadsProjectRow extends ConsumerStatefulWidget {
@@ -505,8 +503,8 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
         : CarbonOverflowMenu(
             size: CarbonButtonSize.small,
             icon: const CarbonIcon(CarbonIcons.overflowMenuVertical),
-            semanticLabel: _kMoreStartOptions,
-            menuLabel: _kMoreStartOptions,
+            semanticLabel: kLeadsMoreStartOptions,
+            menuLabel: kLeadsMoreStartOptions,
             enabled: !_busy,
             entries: [
               for (final d in others)
@@ -518,7 +516,7 @@ class _LeadsProjectRowState extends ConsumerState<LeadsProjectRow> {
           );
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: [Flexible(child: start), if (picker != null) picker],
+      children: [Flexible(child: start), ?picker],
     );
   }
 }

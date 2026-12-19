@@ -39,10 +39,11 @@ CarbonIconIndicatorKind schedulerRunIndicator(String status, {String? trigger}) 
   };
 }
 
-/// The state glyph beside a schedule or run: Carbon's icon indicator without
-/// its visible label, so every state is the same size and shape family.
+/// The state glyph beside a schedule or run: Carbon's icon indicator, so every
+/// state is the same size and shape family.
 ///
-/// The status word shows as a tooltip. Without a [semanticLabel] the glyph is
+/// Compact by default, with the status word as a tooltip; [labelled] shows the
+/// word beside the glyph instead. Without a [semanticLabel] a compact glyph is
 /// decorative and belongs beside text that names the state.
 class SchedulerStatusGlyph extends StatelessWidget {
   /// A run outcome.
