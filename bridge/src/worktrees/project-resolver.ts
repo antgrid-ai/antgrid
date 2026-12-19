@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { resolveAbDir } from "../antgrid-dir";
-import { spawnGit } from "../git-spawn";
+import { spawnGit, type GitSpawnOptions } from "../git-spawn";
 import { computeProjectId } from "../project-id";
 import { CheckoutStore } from "./checkout-store";
 import { parseWorktreeList } from "./git-worktree-list";
@@ -61,7 +61,7 @@ async function readBounded(stream: ReadableStream<Uint8Array> | null): Promise<s
   return new TextDecoder().decode(out);
 }
 
-export const runGit: GitRunner = async (args, cwd) => {
+export const runGit = async (args: string[], cwd: string, opts?: GitSpawnOptions): Promise<GitCommandResult> => {
   // A spawn that never starts is reported as a failed command, never thrown:
   // `git` missing from PATH and a cwd that no longer exists both make
   // Bun.spawn throw synchronously, and every caller here already treats a
@@ -69,7 +69,7 @@ export const runGit: GitRunner = async (args, cwd) => {
   // HostServer.open — which resolves before anything else — fail for plain
   // non-Git projects on a machine without Git.
   try {
-    const proc = spawnGit(cwd, args);
+    const proc = spawnGit(cwd, args, opts);
     const [stdout, stderr, exitCode] = await Promise.all([
       readBounded(proc.stdout),
       readBounded(proc.stderr),

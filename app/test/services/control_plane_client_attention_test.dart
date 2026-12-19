@@ -83,4 +83,61 @@ void main() {
     expect(list[1].sessionAttention, isNull);
     expect(list[1].lastActiveAt, isNull);
   });
+
+  group('Orchestrator summary parsing', () {
+    const wire = {
+      'open': true,
+      'status': 'running',
+      'tasks': 2,
+      'unfinished': 1,
+      'needsYou': 0,
+      'needsYouItems': <Object>[],
+    };
+
+    test('an advert project carries orchestrator and tolerates its absence', () {
+      final p = AdvertisedProject.fromJson({
+        'projectId': 'p',
+        'running': true,
+        'lead': wire,
+      })!;
+      expect(p.lead?.tasks, 2);
+      expect(
+        AdvertisedProject.fromJson({'projectId': 'p', 'running': true})!.lead,
+        isNull,
+      );
+    });
+
+    test('projectList parses the orchestrator summary and tolerates its absence',
+        () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final body = jsonDecode(await utf8.decoder.bind(req).join()) as Map;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(
+          jsonEncode({
+            'id': body['id'],
+            'ok': true,
+            'type': 'project:list',
+            'projects': [
+              {
+                'projectId': 'a',
+                'path': '/a',
+                'running': true,
+                'mode': 'local',
+                'lead': wire,
+              },
+              {'projectId': 'b', 'path': '/b', 'running': false, 'mode': 'local'},
+            ],
+          }),
+        );
+        await req.response.close();
+      });
+      final client = HostControlClient(port: server.port, token: 't');
+      addTearDown(client.close);
+      final list = await client.projectList();
+      expect(list[0].lead?.open, isTrue);
+      expect(list[1].lead, isNull);
+    });
+  });
 }

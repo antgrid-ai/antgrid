@@ -63,8 +63,7 @@ Future<bool> offerSyncFailureToAgent({
 /// The closing instruction is the load-bearing line and belongs in the text
 /// rather than in the user's head: it is what keeps a helpful agent from
 /// reaching for `reset --hard` or `push --force` to make the error go away. It
-/// is a request, not a guarantee — the Handler's own destructive floor is what
-/// actually bounds a force push if one is proposed.
+/// is a request, not a guarantee.
 ///
 /// Separated from the dialog so it can be tested without a widget tree.
 String composeSyncFailureReport({

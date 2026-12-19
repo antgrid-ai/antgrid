@@ -12,7 +12,7 @@ import '../services/command_service.dart';
 import '../services/config_service.dart';
 import '../services/file_service.dart';
 import '../services/agent_session_service.dart';
-import '../services/handler_service.dart';
+import '../services/lead_service.dart';
 import '../services/opening_starts.dart';
 import '../services/preview_service.dart';
 import '../services/search_service.dart';
@@ -108,7 +108,7 @@ class ProjectSession {
   SearchService get searchService => _mainCheckoutServices.searchService;
   CommandService get commandService => _mainCheckoutServices.commandService;
   PreviewService get previewService => _mainCheckoutServices.previewService;
-  late final HandlerService handlerService;
+  late final LeadService leadService;
   late final AgentSessionService agentSessionService;
   UploadService get uploadService => _mainCheckoutServices.uploadService;
   StreamSubscription? _messageTooLargeSub;
@@ -230,7 +230,8 @@ class ProjectSession {
       _sweepCheckouts(live);
     });
     _checkoutRefusalSub = statusStream.listen(_onCheckoutRefusal);
-    handlerService = HandlerService.fromSession(this);
+    // Subscribes before any replayed `lead:state` can pass.
+    leadService = LeadService.fromSession(this);
     agentSessionService = AgentSessionService.fromSession(this);
     if (transport is StreamTransport) {
       // MessageTooLarge is per-machine (every project stream on a machine
@@ -717,7 +718,7 @@ class ProjectSession {
       if (_establishedSub != null) _establishedSub!.cancel(),
       if (_machineStatusSub != null) _machineStatusSub!.cancel(),
       sessionsService.dispose(),
-      handlerService.dispose(),
+      leadService.dispose(),
       agentSessionService.dispose(),
       for (final bundle in _checkoutServices.values) bundle.dispose(),
       ..._checkoutDisposals,

@@ -4,7 +4,6 @@ import { withAgentHost, bindAgentHost, bindAgentOperations } from "./host";
 import type { AgentRegistry } from "./agents/create-registry";
 import { snapshotDefinition } from "./agents/create-registry";
 import type { AgentSpec, DriverCtx, TitleArgs } from "./agents/types";
-import { pickHeadlessFrom } from "./agents/types";
 import { prepareCliTerminalLaunch, type TerminalLaunchRequest } from "./agents/terminal-launch";
 import { AgentOutputEventSchema } from "./protocol";
 import { resolveApprovalPolicy } from "./agent-approval-policy";
@@ -18,6 +17,12 @@ const SpecRegistrationSchema = z.object({
   driver: Operation.optional(), prepareTerminal: Operation.optional(), discover: Operation.optional(),
   fork: z.object({ kind: z.enum(["native-fork", "native-transcript", "terminal-transcript"]), snapshot: Operation, events: Operation }).passthrough(),
   approvalPolicies: z.object({ bypass: z.object({ terminal: z.literal(true).optional(), chat: z.literal(true).optional(), risk: z.enum(["bypasses-approvals", "bypasses-approvals-and-sandbox"]) }).optional() }),
+  lead: z.union([
+    z.object({ capable: z.literal(true) }),
+    z.object({ capable: z.literal(false), reason: z.enum(["not_yet", "no_read_only"]) }),
+  ]).optional(),
+  leadWorker: z.literal(true).optional(),
+  leadWorkerShell: z.literal("bash").optional(),
   headless: z.partialRecord(z.enum(["sealed", "readonly", "transcript"]), z.union([
     z.object({ cmd: Operation, noHistory: z.enum(["flag", "ephemeral-store", "stateless"]) }).passthrough(),
     z.object({ run: Operation, noHistory: z.enum(["ephemeral-store", "stateless"]) }).passthrough(),
@@ -64,10 +69,11 @@ export function createAgentRuntime(options: {
     host,
     get,
     isChatCapable: (id: string) => get(id)?.driver !== undefined,
-    judgeCapable: (id: string) => pickHeadlessFrom(get(id)?.headless, "repo") !== null,
-    handlerObservable(id: string | undefined, mode: "terminal" | "chat") {
-      const spec = id ? get(id) : undefined;
-      return mode === "chat" ? !!spec?.driver : spec?.observation?.handler === true;
+    leadCapable: (id: string) => get(id)?.lead?.capable === true,
+    leadUnavailable(id: string): "not_yet" | "no_read_only" | undefined {
+      const lead = get(id)?.lead;
+      if (lead?.capable === true) return undefined;
+      return lead?.reason ?? "no_read_only";
     },
     createDriver(id: string, context: DriverCtx) {
       const factory = get(id)?.driver;

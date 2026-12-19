@@ -1,7 +1,9 @@
 import { CodexDriver, type CodexEndpoint } from "./chat-backend";
+import { isAbsolute, join } from "node:path";
 import { spawnCodex } from "./spawn";
+import { codexLeadMcpArgs } from "./mcp";
 import type { StructuredDriver } from "../../structured/structured-driver";
-import type { DriverCtx } from "../types";
+import type { DriverCtx, DriverWorkerProfile } from "../types";
 
 // codex app-server rejects the -c hooks.* args that augmentAgentLaunch emits for
 // the interactive TUI (its -c parser errors on hooks.state={...} — "expected a
@@ -28,7 +30,28 @@ export function codexUnifiedExecArgs(): string[] {
   return ["-c", "experimental_use_unified_exec_tool=true"];
 }
 
-type CodexProcess = { endpoint: CodexEndpoint; failureDiagnosis: Promise<string | null>; kill: () => Promise<void> };
+/** The narrow git paths a linked-worktree commit writes. Never the common dir itself:
+ *  its hooks and config run code the next time anyone runs git in the project. */
+export function codexWorkerWritableRoots(roots: DriverWorkerProfile["gitRoots"]): string[] {
+  // A worker in the project folder commits nothing, so it gets only the sandbox's own workspace root.
+  if (roots === undefined) return [];
+  // A relative or escaping root would widen the sandbox.
+  if (!isAbsolute(roots.common)) throw new Error("worker git roots must be absolute");
+  const family = roots.branchFamily.split("/");
+  if (
+    !roots.worktreeId || /[\\/]/.test(roots.worktreeId) || roots.worktreeId.includes("..")
+    || family.some((seg) => seg === "" || seg === "." || seg === "..")
+  ) throw new Error("unsafe worker git roots");
+  return [
+    join(roots.common, "objects"),
+    join(roots.common, "worktrees", roots.worktreeId),
+    join(roots.common, "refs", "heads", ...family),
+    join(roots.common, "logs", "refs", "heads", ...family),
+  ];
+}
+
+// `exited` is optional so a test double without a real process stays valid.
+type CodexProcess = { endpoint: CodexEndpoint; failureDiagnosis: Promise<string | null>; kill: () => Promise<void>; exited?: Promise<number> };
 
 export function createDriver(
   ctx: DriverCtx,
@@ -54,6 +77,7 @@ export function createDriver(
   let guidance: Promise<string | undefined> | undefined;
   const driver = new CodexDriver({
     onAgentSession: ctx.onAgentSession,
+    onExited: ctx.onExited,
     sessionId: ctx.sessionId,
     endpoint,
     sendMessage: ctx.send,
@@ -64,6 +88,10 @@ export function createDriver(
     diagnoseStartFailure: () =>
       spawned ? Promise.race([spawned.failureDiagnosis, Bun.sleep(1_500).then(() => null)]) : Promise.resolve(null),
     memoryGuidance: () => guidance ?? Promise.resolve(undefined),
+    lead: ctx.lead ? { instructions: ctx.lead.instructions, onReadOnlyViolation: ctx.lead.onReadOnlyViolation } : undefined,
+    worker: ctx.worker
+      ? { writableRoots: codexWorkerWritableRoots(ctx.worker.gitRoots), ...(ctx.worker.gitRoots ? { gitCommonDir: ctx.worker.gitRoots.common } : {}), mode: ctx.worker.mode ?? "default" }
+      : undefined,
   });
   // Tie the spawned process lifetime to the driver's dispose. dispose
   // resolves only once codex has fully exited (spawned.kill awaits
@@ -84,18 +112,26 @@ export function createDriver(
     return starting ??= (async () => {
       const chatAug = ctx.chatAugment();
       // Started before the spawn so Memory's status read overlaps codex startup.
-      guidance = ctx.memoryGuidance?.();
-      spawned = spawn({
-        cwd: ctx.projectPath,
-        args: [
+      // The Lead's Memory server carries its own usage notes.
+      guidance = ctx.lead ? undefined : ctx.memoryGuidance?.();
+      // The Lead's argv is rendered here from its own profile and ignores the
+      // augmentation, so no session-bus or notify entry can reach it; its Memory
+      // server comes from the profile. A worker's mode is set by its thread and turn params, never by the bypass argv.
+      const args = ctx.lead
+        ? ["app-server", ...codexUnifiedExecArgs(), ...codexLeadMcpArgs(ctx.lead.mcp, ctx.lead.memory)]
+        : [
           "app-server", ...codexUnifiedExecArgs(),
-          ...(ctx.approvalPolicy === "bypass"
+          ...(ctx.approvalPolicy === "bypass" && !ctx.worker
             ? ["-c", 'approval_policy="never"', "-c", 'sandbox_mode="danger-full-access"']
             : []),
           ...codexChatAugmentArgs(chatAug.args),
-        ],
+        ];
+      spawned = spawn({
+        cwd: ctx.projectPath,
+        args,
         env: chatAug.env,
       });
+      void spawned.exited?.then((code) => driver.processExited(code), () => driver.processExited(null));
       for (const register of registrations) register(spawned.endpoint);
       ctx.emitUpdateCheck();
       return start(resumeId);

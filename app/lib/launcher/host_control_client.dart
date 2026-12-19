@@ -12,6 +12,7 @@ import '../models/agent_descriptor.dart';
 import '../models/branch_remote_status.dart';
 import '../models/device_stats.dart';
 import '../models/git_branch.dart';
+import '../models/lead_advert.dart';
 import '../models/session_attention.dart';
 import '../models/session_entry.dart';
 
@@ -107,6 +108,10 @@ class ProjectSummary {
   /// session activity. Null on an older host.
   final String? lastActiveAt;
 
+  /// The project's Lead at a glance; null for a cold core, a host with the
+  /// Lead off, or one too old to send it.
+  final LeadAdvertSummary? lead;
+
   /// Normalized origin, the key that matches this repo across machines. Read
   /// only when [gitRemoteProbed]: null then means "no remote", while an
   /// unprobed project (or an older host) has not answered at all.
@@ -121,6 +126,7 @@ class ProjectSummary {
     this.sessionStatuses,
     this.sessionAttention,
     this.lastActiveAt,
+    this.lead,
     this.gitRemote,
     this.gitRemoteProbed = false,
   });
@@ -496,6 +502,7 @@ class HostControlClient {
             sessionStatuses: parseSessionStatuses(e['sessionStatuses']),
             sessionAttention: parseSessionAttention(e['sessionAttention']),
             lastActiveAt: e['lastActiveAt'] as String?,
+            lead: LeadAdvertSummary.fromJson(e['lead']),
             gitRemote: e['gitRemote'] as String?,
             gitRemoteProbed: e.containsKey('gitRemote'),
           );

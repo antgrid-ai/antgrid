@@ -17,6 +17,7 @@ import 'package:antgrid/providers/agent_transport.dart';
 import 'package:antgrid/providers/device_provisioning.dart';
 import 'package:antgrid/providers/drawer_entries.dart';
 import 'package:antgrid/providers/notification_route_apply.dart';
+import 'package:antgrid/providers/pending_lead_task.dart';
 import 'package:antgrid/providers/recent_sessions.dart';
 import 'package:antgrid/providers/sessions.dart';
 import 'package:antgrid/providers/ui_attention_providers.dart';
@@ -131,9 +132,95 @@ void main() {
     );
   });
 
+  test('an orchestrator route leaves a pending task for the orchestrator chat', () async {
+    final container = _container(
+      sessions: [_entry(_sessionId)],
+      focused: const LocalProject(_projectId),
+    );
+
+    final applied = await applyNotificationRoute(
+      null,
+      container,
+      const NotificationRoute(
+        registrationId: _projectId,
+        terminalId: _sessionId,
+        kind: 'lead',
+        taskId: 'task-3',
+      ),
+    );
+
+    expect(applied, isTrue);
+    expect(
+      container.read(pendingLeadTaskProvider),
+      const PendingLeadTask(
+        entryId: _projectId,
+        sessionId: _sessionId,
+        taskId: 'task-3',
+      ),
+    );
+    expect(container.read(pendingWorkspaceViewProvider), isNull);
+  });
+
+  test('a route that loses its session leaves nothing pending', () async {
+    final container = _container(
+      sessions: [_entry(_sessionId, deleting: true)],
+      focused: const LocalProject(_projectId),
+    );
+    container
+        .read(pendingLeadTaskProvider.notifier)
+        .set(
+          const PendingLeadTask(
+            entryId: _projectId,
+            sessionId: 'old',
+            taskId: 'old-task',
+          ),
+        );
+
+    await applyNotificationRoute(
+      null,
+      container,
+      const NotificationRoute(
+        registrationId: _projectId,
+        terminalId: _sessionId,
+        kind: 'lead',
+        taskId: 'task-3',
+      ),
+    );
+
+    expect(container.read(pendingLeadTaskProvider), isNull);
+  });
+
+  test('a non-orchestrator route clears a pending task', () async {
+    final container = _container(
+      sessions: [_entry(_sessionId)],
+      focused: const LocalProject(_projectId),
+    );
+    container
+        .read(pendingLeadTaskProvider.notifier)
+        .set(
+          const PendingLeadTask(
+            entryId: _projectId,
+            sessionId: 'old',
+            taskId: 'old-task',
+          ),
+        );
+
+    await applyNotificationRoute(
+      null,
+      container,
+      const NotificationRoute(
+        registrationId: _projectId,
+        terminalId: _sessionId,
+        kind: 'agent',
+      ),
+    );
+
+    expect(container.read(pendingLeadTaskProvider), isNull);
+  });
+
   // The transcript is not a workspace tab, so an agent-kind route hands over
-  // the agent page; a handler-kind one hands over the tab instead. Never both.
-  test('agent hands over the page, handler hands over the tab', () async {
+  // the agent page and no tab.
+  test('agent hands over the page and no tab', () async {
     final agent = _container(
       sessions: [_entry(_sessionId)],
       focused: const LocalProject(_projectId),
@@ -152,25 +239,6 @@ void main() {
       value: true,
     ));
     expect(agent.read(pendingWorkspaceViewProvider), isNull);
-
-    final handler = _container(
-      sessions: [_entry(_sessionId)],
-      focused: const LocalProject(_projectId),
-    );
-    await applyNotificationRoute(
-      null,
-      handler,
-      const NotificationRoute(
-        registrationId: _projectId,
-        terminalId: _sessionId,
-        kind: 'handler',
-      ),
-    );
-    expect(handler.read(pendingWorkspaceViewProvider), (
-      target: const LocalProject(_projectId),
-      value: WorkspaceView.handler,
-    ));
-    expect(handler.read(pendingAgentPageProvider), isNull);
   });
 
   // The write is silently refused for a session the bridge is deleting, so the
@@ -200,7 +268,7 @@ void main() {
       const NotificationRoute(
         registrationId: _projectId,
         terminalId: _sessionId,
-        kind: 'handler',
+        kind: 'agent',
       ),
     );
 
@@ -295,7 +363,7 @@ void main() {
       const NotificationRoute(
         registrationId: _projectId,
         terminalId: _sessionId,
-        kind: 'handler',
+        kind: 'agent',
       ),
     );
 
@@ -315,9 +383,9 @@ void main() {
       WorkbenchSurface.workspace,
     );
     // Stamped with the target it just moved to, not the one it left.
-    expect(container.read(pendingWorkspaceViewProvider), (
+    expect(container.read(pendingAgentPageProvider), (
       target: const LocalProject(_projectId),
-      value: WorkspaceView.handler,
+      value: true,
     ));
     // `recordProjectFocus` stands down while a session activation is queued, so
     // the applier's own commit is the only entry one tap records.
@@ -636,7 +704,7 @@ void main() {
     final applied = await applyNotificationRoute(
       null,
       container,
-      const NotificationRoute(projectId: _projectId, kind: 'handler'),
+      const NotificationRoute(projectId: _projectId, kind: 'agent'),
     );
 
     expect(applied, isFalse);

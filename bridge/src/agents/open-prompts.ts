@@ -6,7 +6,7 @@
  * prompt fires first, and the CLI schedules a generic permission notification
  * seconds later that can only say "Permission needed". The api-server reads this
  * to drop the second — for an UNARMED session too, which is why the state lives
- * here rather than in the Handler engine.
+ * here rather than in any one consumer.
  *
  * The tool is what makes it a prompt latch rather than a slot latch, and that is
  * the whole difference: an agent batches AskUserQuestion alongside a Bash call
@@ -21,7 +21,7 @@ export class OpenAgentPrompts {
    *  rather than dropped: the report still proves a prompt is on screen, and its
    *  completion arrives spelled the same way, so open and close still pair.
    *  Nothing outside this class ever sees it — an uncorrelatable id must never
-   *  reach the Handler engine, where "no id" means "every prompt is gone". */
+   *  reach a consumer, where "no id" means "every prompt is gone". */
   private static readonly UNIDENTIFIED = "";
 
   private static key(promptId: string | undefined): string {

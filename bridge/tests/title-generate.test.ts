@@ -93,8 +93,7 @@ describe("parseTitleFromOutput", () => {
 });
 
 describe("generateSessionTitle", () => {
-  // The other half of the judge's cwd invariant (see tests/handler/judge.test.ts):
-  // a naming spawn must NOT run in the session's tree. Everything it needs is in
+  // A naming spawn must NOT run in the session's tree. Everything it needs is in
   // the prompt, and the agents whose resume picker is scoped by directory would
   // otherwise file it where the user's own --continue finds it.
   test("spawns in a throwaway directory, never the caller's cwd", async () => {
@@ -118,7 +117,7 @@ describe("generateSessionTitle", () => {
     });
     expect(title).toBe("Add upload retry backoff");
     expect(calls).toHaveLength(1);
-    // The conversation is inlined, so the judge needs no tool access and gets
+    // The conversation is inlined, so the naming call needs no tool access and gets
     // no transcript path to follow.
     const prompt = calls[0]!.join(" ");
     expect(prompt).toContain("add a retry to the uploader");

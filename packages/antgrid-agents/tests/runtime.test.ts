@@ -19,8 +19,6 @@ test("two runtimes isolate factories, discovery, host services and native identi
   const second = createAgentRuntime({ registry, host: host("two") });
   expect(await first.discover("service")).toEqual({ status: "available" });
   expect(await second.discover("service")).toEqual({ status: "available" });
-  expect(first.handlerObservable("service", "terminal")).toBe(true);
-  expect(first.judgeCapable("service")).toBe(true);
   const identities: string[] = [];
   const context = { sessionId: "slot", projectId: "project", projectPath: "unused", approvalPolicy: "default" as const,
     scope: createAgentRunScope({ runId: "test", isCurrent: () => true, emit: () => {} }),

@@ -421,14 +421,14 @@ describe("model-call folding and formatting, run for real off the shipped source
       callId: "c1",
       attempt: 1,
       phase: "start",
-      purpose: "decision",
+      purpose: "title",
       at: 1000,
       requestedTool: "claude-code",
       actualTool: "claude-code",
       reach: "repo",
     });
     expect(start.ended).toBe(false);
-    expect(start.purpose).toBe("decision");
+    expect(start.purpose).toBe("title");
     expect(start.wallMs).toBeUndefined();
   });
 
@@ -551,7 +551,6 @@ describe("model-call folding and formatting, run for real off the shipped source
     h.mcView.purpose = "title";
     h.mcView.query = "";
     expect(h.mcMatches({ purpose: "title" })).toBe(true);
-    expect(h.mcMatches({ purpose: "decision" })).toBe(false);
     expect(h.mcMatches({})).toBe(false);
     h.mcView.purpose = "all";
     h.mcView.query = "sonnet";
@@ -578,7 +577,7 @@ describe("model-call folding and formatting, run for real off the shipped source
     // says, so shrinking that array is what this test is for.
     const h = loadHelpers();
     const start = h.mcFoldInto(null, {
-      callId: "c1", attempt: 1, phase: "start", purpose: "decision", at: 1000,
+      callId: "c1", attempt: 1, phase: "start", purpose: "title", at: 1000,
       requestedTool: "claude-code", actualTool: "claude-code", reach: "repo",
     });
     const end = h.mcFoldInto(start, {

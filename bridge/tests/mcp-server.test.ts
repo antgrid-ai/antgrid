@@ -726,7 +726,7 @@ describe("the scheduler tools", () => {
   test("every call carries the slot in the query and the run id in the body", async () => {
     const requests = stub(() => Response.json({ header: { timezone: "UTC", available: true, agents: [] }, schedules: [] }));
     await callSchedulerTool("antgrid_list_schedules", {}, NOW);
-    expect(requests[0]).toEqual({ path: "/scheduler/list", body: { runId: "run-9" }, search: "?terminalId=term-1" });
+    expect(requests[0]).toEqual({ path: "/scheduler/list", body: { runId: "run-9" }, search: "?terminalId=term-1&runId=run-9" });
   });
 
   test("a body carries only what was said, and keeps an explicit null base branch", () => {

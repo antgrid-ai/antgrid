@@ -93,7 +93,7 @@ class _ToolCallCardState extends State<ToolCallCard> {
                   item.title ?? item.toolKind ?? 'tool',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: transcriptDataStyle(
+                  style: transcriptToolDataStyle(
                     context,
                   ).copyWith(color: failed ? colors.textError : null),
                 ),

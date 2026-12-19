@@ -3,6 +3,7 @@ import 'package:flutter/material.dart' show showDialog;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../billing/pricing_visibility.dart';
 import '../design/ab_carbon.dart';
 import '../providers/auth.dart';
 import '../providers/device_provisioning.dart';
@@ -41,11 +42,19 @@ Future<void> showDeviceCapDialog(
 /// same way: revoke one of the listed devices, then retry provisioning this
 /// machine. Only the copy differs — `appDeviceLimit` is an abuse ceiling that
 /// pricing never mentions, so its variant never offers upgrading, while the
-/// worker cap is the paid axis and points at the founding-price waitlist.
+/// worker cap is the paid axis and points at the founding-price waitlist when
+/// pricing surfaces are on.
 class DeviceCapDialog extends ConsumerStatefulWidget {
-  const DeviceCapDialog({super.key, required this.info});
+  const DeviceCapDialog({
+    super.key,
+    required this.info,
+    this.offerWaitlist = kPricingSurfacesEnabled,
+  });
 
   final DeviceCapInfo info;
+
+  /// Whether the worker variant points at the founding-price waitlist.
+  final bool offerWaitlist;
 
   @override
   ConsumerState<DeviceCapDialog> createState() => _DeviceCapDialogState();
@@ -67,6 +76,8 @@ class _DeviceCapDialogState extends ConsumerState<DeviceCapDialog> {
   final _modalKey = GlobalKey();
 
   bool get _isWorker => _info.kind == DeviceCapKind.worker;
+
+  bool get _offersWaitlist => _isWorker && widget.offerWaitlist;
 
   Future<void> _remove(CappedDevice d) async {
     final devicesApi = ref.read(devicesApiProvider);
@@ -172,7 +183,7 @@ class _DeviceCapDialogState extends ConsumerState<DeviceCapDialog> {
                         color: t.colors.textPrimary,
                       ),
                     ),
-                    if (_isWorker) ...[
+                    if (_offersWaitlist) ...[
                       const SizedBox(height: CarbonSpacing.spacing03),
                       // The machine slot cannot be bought during the beta, so
                       // the paid path leads somewhere that works instead of
@@ -224,7 +235,7 @@ class _DeviceCapDialogState extends ConsumerState<DeviceCapDialog> {
                     kind: CarbonButtonKind.secondary,
                     onPressed: busy ? null : close,
                   ),
-                  if (_isWorker)
+                  if (_offersWaitlist)
                     CarbonModalAction(
                       label: 'Join the waitlist',
                       onPressed: () => detached(

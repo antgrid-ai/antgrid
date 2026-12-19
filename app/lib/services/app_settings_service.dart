@@ -32,6 +32,13 @@ final _kSidebarGroupBy = scopedStorageKey('antgrid.sidebar_group_by.v1');
 final _kHideGitIgnoredFiles = scopedStorageKey(
   'antgrid.hide_git_ignored_files.v1',
 );
+final _kShowLeadSessions = scopedStorageKey(
+  'antgrid.show_lead_sessions.v1',
+);
+final _kShowLeadRawTranscript = scopedStorageKey(
+  'antgrid.show_lead_raw_transcript.v1',
+);
+final _kLastLeadTool = scopedStorageKey('antgrid.last_lead_tool.v1');
 
 /// Every key AppSettings persists. The WithCache instance backing app settings
 /// must allow exactly these — reads/writes of any other key throw.
@@ -50,6 +57,9 @@ final appSettingsPrefsKeys = <String>{
   _kSidebarHidden,
   _kSidebarGroupBy,
   _kHideGitIgnoredFiles,
+  _kShowLeadRawTranscript,
+  _kShowLeadSessions,
+  _kLastLeadTool,
 };
 
 /// How the session sidebar and the phone home arrange sessions.
@@ -69,6 +79,9 @@ class AppSettings {
     this.sidebarHidden = false,
     this.sidebarGroupBy = SidebarGroupBy.date,
     this.hideGitIgnoredFiles = false,
+    this.showLeadRawTranscript = false,
+    this.showLeadSessions = false,
+    this.lastLeadTool,
   });
 
   final String? defaultRelayUrl;
@@ -104,6 +117,18 @@ class AppSettings {
   /// until focus lands on it.
   final bool hideGitIgnoredFiles;
 
+  /// Developer toggle: shows the lead's chat untouched (prefix lines,
+  /// deliveries and work machinery included) for diagnosing it.
+  final bool showLeadRawTranscript;
+
+  /// Lists lead-made sessions in the session lists, which hide them by default.
+  final bool showLeadSessions;
+
+  /// The tool the user last started a Lead with, which the Leads screen's
+  /// Start button offers first. App-wide: it is a preference about vendors,
+  /// not about one project or machine.
+  final String? lastLeadTool;
+
   static const defaults = AppSettings();
 
   AppSettings copyWith({
@@ -119,6 +144,9 @@ class AppSettings {
     bool? sidebarHidden,
     SidebarGroupBy? sidebarGroupBy,
     bool? hideGitIgnoredFiles,
+    bool? showLeadRawTranscript,
+    bool? showLeadSessions,
+    String? lastLeadTool,
   }) {
     return AppSettings(
       defaultRelayUrl: clearDefaultRelayUrl
@@ -135,6 +163,10 @@ class AppSettings {
       sidebarHidden: sidebarHidden ?? this.sidebarHidden,
       sidebarGroupBy: sidebarGroupBy ?? this.sidebarGroupBy,
       hideGitIgnoredFiles: hideGitIgnoredFiles ?? this.hideGitIgnoredFiles,
+      showLeadRawTranscript:
+          showLeadRawTranscript ?? this.showLeadRawTranscript,
+      showLeadSessions: showLeadSessions ?? this.showLeadSessions,
+      lastLeadTool: lastLeadTool ?? this.lastLeadTool,
     );
   }
 
@@ -163,6 +195,11 @@ class AppSettings {
       ),
       hideGitIgnoredFiles:
           prefs.getBool(_kHideGitIgnoredFiles) ?? d.hideGitIgnoredFiles,
+      showLeadRawTranscript:
+          prefs.getBool(_kShowLeadRawTranscript) ?? d.showLeadRawTranscript,
+      showLeadSessions:
+          prefs.getBool(_kShowLeadSessions) ?? d.showLeadSessions,
+      lastLeadTool: prefs.getString(_kLastLeadTool),
     );
   }
 }
@@ -272,6 +309,21 @@ class AppSettingsService extends Notifier<AppSettings> {
     await _prefs.setBool(_kHideGitIgnoredFiles, hidden);
   }
 
+  Future<void> setShowLeadRawTranscript(bool on) async {
+    state = state.copyWith(showLeadRawTranscript: on);
+    await _prefs.setBool(_kShowLeadRawTranscript, on);
+  }
+
+  Future<void> setShowLeadSessions(bool value) async {
+    state = state.copyWith(showLeadSessions: value);
+    await _prefs.setBool(_kShowLeadSessions, value);
+  }
+
+  Future<void> setLastLeadTool(String tool) async {
+    state = state.copyWith(lastLeadTool: tool);
+    await _prefs.setString(_kLastLeadTool, tool);
+  }
+
   /// Restores what the Appearance section shows — theme and accent — and
   /// nothing else. A button inside that section that also reached privacy or
   /// connection settings would silently undo an analytics opt-out for someone
@@ -307,6 +359,9 @@ class AppSettingsService extends Notifier<AppSettings> {
       _prefs.remove(_kSidebarHidden),
       _prefs.remove(_kSidebarGroupBy),
       _prefs.remove(_kHideGitIgnoredFiles),
+      _prefs.remove(_kShowLeadRawTranscript),
+      _prefs.remove(_kShowLeadSessions),
+      _prefs.remove(_kLastLeadTool),
     ]);
   }
 }
@@ -357,6 +412,11 @@ final appSettingsServiceProvider =
 /// answer rather than on the prefs-seeded settings service.
 final sidebarGroupByProvider = Provider<SidebarGroupBy>(
   (ref) => ref.watch(appSettingsServiceProvider.select((s) => s.sidebarGroupBy)),
+);
+
+/// Whether the session lists include lead-made sessions.
+final showLeadSessionsProvider = Provider<bool>(
+  (ref) => ref.watch(appSettingsServiceProvider.select((s) => s.showLeadSessions)),
 );
 
 /// The user's crash/telemetry consent, as a single boolean.

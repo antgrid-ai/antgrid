@@ -963,6 +963,62 @@ describe("SessionManager start/stop", () => {
     sm.flushNow();
   });
 
+  it("chatExited stops the live run of a running chat row and lets a later start bind a new run", async () => {
+    const starts: string[] = [];
+    const stops: string[] = [];
+    const sm = new SessionManager({
+      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
+      agentSpec: { command: "claude", name: "claude-code" }, sendMessage: () => {},
+      onStartChat: (o) => { starts.push(o.sessionId); },
+      onStopChat: (id) => { stops.push(id); },
+    });
+    const s = sm.create("c", { tool: "codex", mode: "chat" });
+    await sm.start(s.id);
+    const token = sm.hookRunId(s.id)!;
+    expect(sm.chatExited(s.id, token)).toBe(true);
+    expect(sm.get(s.id)?.running).toBe(false);
+    expect(stops).toEqual([s.id]);
+    expect(sm.acceptsHookRun(s.id, token)).toBe(false);
+    await sm.start(s.id);
+    expect(starts.length).toBe(2);
+    expect(sm.hookRunId(s.id)).not.toBe(token);
+    sm.flushNow();
+  });
+
+  it("chatExited ignores a stale run, a terminal row and a chat row that is not running", async () => {
+    const stops: string[] = [];
+    const sm = new SessionManager({
+      projectId: "p1", storeDir: dir, projectPath: dir, terminalManager: makeFakeTerm() as any,
+      agentSpec: { command: "claude", name: "claude-code" }, sendMessage: () => {},
+      onStartChat: () => {},
+      onStopChat: (id) => { stops.push(id); },
+    });
+    const chat = sm.create("c", { tool: "codex", mode: "chat" });
+    await sm.start(chat.id);
+    const replaced = sm.hookRunId(chat.id)!;
+    await sm.stop(chat.id);
+    await sm.start(chat.id);
+    stops.length = 0;
+    expect(sm.chatExited(chat.id, replaced)).toBe(false);
+    expect(sm.chatExited(chat.id, undefined)).toBe(false);
+    expect(sm.get(chat.id)?.running).toBe(true);
+    expect(sm.acceptsHookRun(chat.id, sm.hookRunId(chat.id))).toBe(true);
+    const idle = sm.create("i", { tool: "codex", mode: "chat" });
+    await sm.start(idle.id);
+    const idleRun = sm.hookRunId(idle.id)!;
+    await sm.stop(idle.id);
+    stops.length = 0;
+    expect(sm.chatExited(idle.id, idleRun)).toBe(false);
+    const term = sm.create("t", { tool: "codex" });
+    await sm.start(term.id);
+    const termRun = sm.hookRunId(term.id);
+    expect(termRun).toBeDefined();
+    expect(sm.chatExited(term.id, termRun)).toBe(false);
+    expect(sm.get(term.id)?.running).toBe(true);
+    expect(stops).toEqual([]);
+    sm.flushNow();
+  });
+
   it("start() passes a persisted agentSessionId as resumeId for chat", () => {
     // Empty codexHome → resume pre-flight is optimistic → resumes.
     const codexHome = tempDir();

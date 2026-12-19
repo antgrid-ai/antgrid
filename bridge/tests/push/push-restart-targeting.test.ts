@@ -18,14 +18,17 @@ import type { AttachStreamOpts } from "../../src/project-streams";
 
 let cleanup: Array<() => void> = [];
 let abDir: string;
+let prevAbDir: string | undefined;
 
 beforeEach(() => {
+  prevAbDir = process.env.ANTGRID_DIR;
   abDir = mkdtempSync(join(tmpdir(), "antgrid-push-restart-"));
   process.env.ANTGRID_DIR = abDir;
 });
 
 afterEach(() => {
   for (const fn of cleanup.splice(0)) try { fn(); } catch {}
+  if (prevAbDir === undefined) delete process.env.ANTGRID_DIR; else process.env.ANTGRID_DIR = prevAbDir;
   rmSync(abDir, { recursive: true, force: true });
 });
 
