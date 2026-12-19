@@ -56,6 +56,8 @@ import { authoredText } from "antgrid-agents/handoff";
 import { memoryRegistered } from "antgrid-agents/memory-guidance";
 import { createInterruptConfirmer, type InterruptConfirmDeps } from "./interrupt-confirm";
 import { HOOK_ALIVE_PROBE_MS, HookAliveProbe } from "./hook-alive-probe";
+import type { ProgramStatus } from "./notification-scanner";
+import { programStatusSignal } from "./program-status";
 import { AGENT_GRACE_MS, killChildTree, processGroupSpawn } from "./terminal-session";
 import { createConnState, type ConnState } from "./conn-state";
 import type { PeerSessionView, SendTarget, TerminalStreamHooks } from "./project-streams";
@@ -3263,6 +3265,32 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
     ? new StatusShadowTracker({ oldStatusFor: opts.sessionWorkStatusFor })
     : null;
 
+  /** An OSC 7501 report from an agent whose CLI declares it ({@link AgentSpec.programStatus}),
+   *  folded into the same turn and attention signals a hook would send. Other
+   *  agents are ignored: codex and copilot also emit 7501, but their hooks
+   *  already report these facts and a second source would fire each twice. */
+  function handleProgramStatus(terminalId: string, status: ProgramStatus): void {
+    const session = sessions?.get(terminalId);
+    const tool = session?.tool ?? (session?.command ? undefined : terminalOwner(terminalId).runtime.config.agent?.tool);
+    if (!session || session.mode !== "terminal" || !tool || agentSpec(tool)?.programStatus !== true) return;
+    const signal = programStatusSignal(status);
+    switch (signal.kind) {
+      case "turn-start":
+        openAgentPrompts.clear(terminalId);
+        sessions?.observeScheduledSession(terminalId, sessions.hookRunId(terminalId), "running");
+        opts.onTurnStart?.(terminalId);
+        break;
+      case "notify":
+        sendNotifying(agentNotification({
+          notificationType: signal.notificationType, message: signal.message,
+          sessionId: session.id, sessionTitle: session.name, projectId: project.id,
+        }));
+        break;
+      case "turn-end": opts.onHookTurnEnd?.(terminalId); break;
+      case "answered": opts.onAnswer?.(terminalId); break;
+    }
+  }
+
   // Kept as the single funnel for notification:push producers even though it now
   // only forwards: the work reduction folds these off the bus
   // (ProjectCore.observeWorkStatus), so a producer that bypassed sendAb entirely
@@ -4654,6 +4682,7 @@ export async function buildAgentCore(opts: BuildAgentCoreOptions): Promise<Agent
       // A notification (osc9/osc777) means the session did something worth
       // surfacing — float it up the drawer. No-ops for non-session terminals.
       onTerminalNotification: (id) => sessions?.touch(id),
+      onTerminalProgramStatus: (id, status) => handleProgramStatus(id, status),
       // OSC 0/2 terminal title → auto-name policy. Translate an agent's raw OSC
       // title to a usable session name: most agents publish a good name (claude →
       // "Claude Code", cursor → "Cursor Agent"), but antigravity's agy publishes

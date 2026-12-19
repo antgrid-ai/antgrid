@@ -502,6 +502,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
   antigravity: {
     platformIntegration: { matches: isAntigravityBinary, windowsShell: true, prepare: primeAntigravityCertCache },
     bin: "agy",
+    programStatus: true,
     observeTitles: observeAntigravityTitles,
     label: "Antigravity",
     installUrl: "https://antigravity.google/docs/getting-started?tab=cli",
@@ -615,6 +616,7 @@ const BUILTIN_AGENTS: Record<AgentKey, BuiltinAgentSpec> = {
   // reports session identity and titles.
   "mistral-vibe": {
     bin: "vibe",
+    programStatus: true,
     label: "Mistral Vibe",
     installUrl: "https://github.com/mistralai/mistral-vibe",
     defaultApprovalGated: true,
