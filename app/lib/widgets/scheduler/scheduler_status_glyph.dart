@@ -51,6 +51,7 @@ class SchedulerStatusGlyph extends StatelessWidget {
     super.key,
     String? trigger,
     this.semanticLabel,
+    this.labelled = false,
   }) : _kind = schedulerRunIndicator(status, trigger: trigger),
        _word = schedulerRunStatusWord(status, trigger: trigger);
 
@@ -61,6 +62,7 @@ class SchedulerStatusGlyph extends StatelessWidget {
     required ScheduleRun? active,
     required bool resting,
     this.semanticLabel,
+    this.labelled = false,
   }) : _kind = resting
            ? CarbonIconIndicatorKind.notStarted
            : switch (active?.status) {
@@ -83,8 +85,13 @@ class SchedulerStatusGlyph extends StatelessWidget {
   final String _word;
   final String? semanticLabel;
 
+  /// Shows the status word beside the glyph, for a Status column, where the
+  /// word is the state's name and a tooltip would hide it.
+  final bool labelled;
+
   @override
   Widget build(BuildContext context) {
+    if (labelled) return CarbonIconIndicator(kind: _kind, label: _word);
     final label = semanticLabel;
     final glyph = CarbonIconIndicator(
       kind: _kind,

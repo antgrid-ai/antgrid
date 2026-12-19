@@ -846,8 +846,8 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
       title: title,
       description: description,
       columns: const [
-        CarbonDataTableColumn(label: '', width: _statusColumnWidth),
         CarbonDataTableColumn(label: 'Schedule', flex: 24),
+        CarbonDataTableColumn(label: 'Status', width: _statusColumnWidth),
         CarbonDataTableColumn(label: 'Repeats', flex: 12),
         CarbonDataTableColumn(label: 'Next run', flex: 11),
         CarbonDataTableColumn(label: 'Recent runs', width: _recentRunsWidth),
@@ -973,9 +973,9 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     );
   }
 
-  // Both table widths include the 32px cell padding the table adds.
-  static const _statusColumnWidth =
-      SchedulerStatusGlyph.extent + CarbonSpacing.spacing07;
+  // Both table widths include the 32px cell padding the table adds. Wide
+  // enough for the glyph and "Needs input".
+  static const _statusColumnWidth = 148.0;
   // Fits Open session, Stop, the toggle and the menu on one line in the
   // common case; the cell's Wrap takes anything wider to a second line rather
   // than starving the text columns.
@@ -1056,15 +1056,6 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     );
   }
 
-  String _stateWord(ScheduleRun? active, bool resting, bool finished) {
-    if (resting) return finished ? 'Finished' : 'Paused';
-    return switch (active?.status) {
-      'needs-input' => 'Needs input',
-      'running' || 'preparing' => 'Running',
-      _ => 'Idle',
-    };
-  }
-
   String _zoneCity(String zone) => zone.split('/').last.replaceAll('_', ' ');
 
   ({String main, String? sub, Color color, bool mono}) _nextCell(
@@ -1143,12 +1134,12 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     return CarbonDataTableRow(
       key: ValueKey('scheduler-schedule-${s.id}'),
       cells: [
+        _identity(snapshot, s),
         SchedulerStatusGlyph.schedule(
           active: active,
           resting: resting,
-          semanticLabel: _stateWord(active, resting, finished),
+          labelled: true,
         ),
-        _identity(snapshot, s),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: CarbonSpacing.spacing02,
@@ -1221,7 +1212,6 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
             active.sessionId == null ? 'View run' : 'Open session',
             s.name,
             () => _openOrView(active),
-            kind: CarbonButtonKind.primary,
           ),
           _action(
             'Stop run',
@@ -1363,12 +1353,21 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
               ),
             ],
           ),
-          _action(
-            run.sessionId == null ? 'View run' : 'Open session',
-            s.name,
-            () => _openOrView(run),
-            kind: CarbonButtonKind.primary,
-            expand: true,
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: CarbonLink(
+              label: run.sessionId == null ? 'View run' : 'Open session',
+              button: true,
+              semanticLabel:
+                  '${run.sessionId == null ? 'View run' : 'Open session'} for ${s.name}',
+              onPressed: _writable
+                  ? () => detached(
+                      'Scheduler',
+                      'action failed',
+                      () => _openOrView(run),
+                    )
+                  : null,
+            ),
           ),
         ],
       ),
@@ -1420,14 +1419,11 @@ class _SchedulerScreenState extends ConsumerState<SchedulerScreen>
     String name,
     Future<void> Function() action, {
     String? display,
-    CarbonButtonKind kind = CarbonButtonKind.ghost,
-    bool expand = false,
   }) => CarbonButton(
     label: display ?? label,
     semanticLabel: '$label for $name',
-    kind: kind,
-    size: expand ? null : CarbonButtonSize.small,
-    expand: expand,
+    kind: CarbonButtonKind.ghost,
+    size: CarbonButtonSize.small,
     onPressed: _writable
         ? () => detached('Scheduler', 'action failed', action)
         : null,

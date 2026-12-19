@@ -435,10 +435,7 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
             key: ValueKey('scheduler-run-open-${r.id}'),
             label: 'Open session',
             onTap: widget.onOpenSession,
-            // Needs-input is the one state a person must act on.
-            kind: r.status == 'needs-input'
-                ? CarbonButtonKind.primary
-                : CarbonButtonKind.ghost,
+            kind: CarbonButtonKind.ghost,
             icon: const CarbonIcon(CarbonIcons.launch),
           ),
         if (details) _detailsToggle(r),
@@ -448,11 +445,9 @@ class _SchedulerRunsViewState extends State<SchedulerRunsView> {
 
   /// The phone card's actions. A ghost button's label sits a button's padding
   /// in from its edge, out of line with the card's other lines, so the
-  /// everyday Open session is a link flush with them. Needs input keeps the
-  /// primary button: it is the one state a person must act on.
+  /// Open session is a link flush with them.
   Widget _tileActions(ScheduleRun r) {
     if (r.sessionId == null) return _actions(r, flushStart: true);
-    if (r.status == 'needs-input') return _actions(r);
     return Wrap(
       spacing: CarbonSpacing.spacing05,
       runSpacing: CarbonSpacing.spacing03,
