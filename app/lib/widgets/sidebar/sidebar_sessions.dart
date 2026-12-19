@@ -286,8 +286,8 @@ class _OlderToggle extends StatelessWidget {
                 children: [
                   CarbonIcon(
                     expanded
-                        ? CarbonIcons.chevronUp
-                        : CarbonIcons.chevronDown,
+                        ? CarbonIcons.chevronDown
+                        : CarbonIcons.chevronRight,
                     color: state.hovered ? c.iconPrimary : c.iconSecondary,
                   ),
                   const SizedBox(width: CarbonSpacing.spacing02),
