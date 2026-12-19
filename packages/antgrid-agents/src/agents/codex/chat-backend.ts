@@ -199,13 +199,17 @@ export class CodexDriver extends ChatSession {
     const workerParams = this.worker ? this.workerThreadParams() : {};
     if (resumeId) {
       try {
+        // Without excludeTurns codex hydrates the full history into the
+        // response, which it deprecates for paginated threads (each such resume
+        // draws a deprecationNotice); the history is paged afterwards instead.
         const res = (await this.ep.request("thread/resume", {
-          threadId: resumeId, ...instructions, ...workerParams, ...this.reviewerParams(),
+          threadId: resumeId, excludeTurns: true, ...instructions, ...workerParams, ...this.reviewerParams(),
         })) as any;
         this.verifyWorkerEcho(res);
         this.threadId = res?.thread?.id ?? resumeId;
-        this.seedFromThreadResponse(res);
-        this.emitTranscriptReplay(codexResumeReplay(this.sessionId, res?.thread, this.cwd));
+        const thread = { ...res?.thread, turns: await this.resumedTurns(res?.thread) };
+        this.seedFromThreadResponse({ ...res, thread });
+        this.emitTranscriptReplay(codexResumeReplay(this.sessionId, thread, this.cwd));
         if (guidance) await this.injectGuidance(guidance);
         void this.discoverCapabilities();
         return this.threadId;
@@ -445,20 +449,34 @@ export class CodexDriver extends ChatSession {
 
   // On-demand re-derivation of this thread's completed-turn transcript, for a
   // client attaching to an already-running session (see session.transcriptSnapshot
-  // in agent-core.ts). Unlike start(resumeId)'s thread/resume, thread/read does
-  // NOT load/subscribe the thread as active — safe to call against a live thread
-  // without disturbing it. The in-progress turn (if any) is excluded by status,
-  // not by comparing to activeTurnId, so it stays correct even if the turn
-  // completes in the gap between the request and the response.
+  // in agent-core.ts). Listing turns only reads history, so it is safe against
+  // a live thread. The in-progress turn (if any) is excluded by status, not by
+  // comparing to activeTurnId, so it stays correct even if the turn completes
+  // in the gap between the request and the response.
   protected async transcriptSnapshot(): Promise<AbMessage[]> {
     if (!this.threadId) return [];
-    const res = (await this.ep.request("thread/read", {
-      threadId: this.threadId,
-      includeTurns: true,
-    })) as any;
-    const turns: any[] = Array.isArray(res?.thread?.turns) ? res.thread.turns : [];
+    const turns = await this.hydratedTurns();
     const completed = turns.filter((t) => t?.status === "completed");
-    return codexResumeReplay(this.sessionId, { ...res?.thread, turns: completed }, this.cwd);
+    return codexResumeReplay(this.sessionId, { turns: completed }, this.cwd);
+  }
+
+  // A codex build that predates excludeTurns ignores it and still returns the
+  // history inline.
+  private async resumedTurns(thread: any): Promise<any[]> {
+    if (Array.isArray(thread?.turns) && thread.turns.length > 0) return thread.turns;
+    return this.hydratedTurns();
+  }
+
+  // thread/read with includeTurns is deprecated for paginated threads, so it
+  // serves only a codex build that lacks thread/turns/list.
+  private async hydratedTurns(): Promise<any[]> {
+    try {
+      return await this.listTurns();
+    } catch (err) {
+      if (!isUnknownMethod(err, "thread/turns/list")) throw err;
+    }
+    const res = (await this.ep.request("thread/read", { threadId: this.threadId, includeTurns: true })) as any;
+    return Array.isArray(res?.thread?.turns) ? res.thread.turns : [];
   }
 
   protected async sendPrompt(text: string, commandId?: string): Promise<void> {
@@ -645,14 +663,15 @@ export class CodexDriver extends ChatSession {
       if (!rollbackMayServe(err)) throw err;
       return this.rolledBackTurns(turnId, err);
     }
+    // thread/revert's response carries no turns (thread.turns is always empty).
     return this.listTurns();
   }
 
-  // thread/revert's response carries no turns (thread.turns is always empty);
-  // codex hydrates retained history through thread/turns/list. thread/read with
-  // includeTurns would return the same turns, but it is deprecated for
-  // paginated threads — the only kind thread/revert accepts — and answers every
-  // such call with a deprecationNotice.
+  // codex's supported way to hydrate history: thread/read or thread/resume
+  // would return the same turns, but both are deprecated for paginated threads
+  // and answer every such call with a deprecationNotice. Legacy threads list
+  // too. itemsView defaults to "summary", which keeps only the user and final
+  // agent messages of each turn.
   private async listTurns(): Promise<any[]> {
     const turns: any[] = [];
     let cursor: string | null = null;
