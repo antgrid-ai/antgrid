@@ -53,25 +53,29 @@ export interface ManagedTomlHook {
   /** Recognizes a previous install by what it runs, since an agent's own config
    * writer may drop the marker comments and a relocated bridge changes the command. */
   isManaged: (hook: unknown) => boolean;
-  /** Written in this order; every value must be a TOML-compatible JSON scalar. */
-  fields: Record<string, string | number>;
+  /** One `[[hooks]]` table per entry, written in this order; every value must be
+   * a TOML-compatible JSON scalar. */
+  fields: Record<string, string | number> | Record<string, string | number>[];
   agent: string;
 }
 
 /** Throws rather than write when the merge would alter anything but our table. */
-export function installManagedTomlHook({ path, begin, end, isManaged, fields, agent }: ManagedTomlHook): void {
+export function installManagedTomlHook({ path, begin, end, isManaged, fields: fieldSets, agent }: ManagedTomlHook): void {
+  const tables = Array.isArray(fieldSets) ? fieldSets : [fieldSets];
   const original = existsSync(path) ? readFileSync(path, "utf8") : "";
   const before = Config.parse(Bun.TOML.parse(original));
   let base = withoutHooksTables(original, begin, end, isManaged);
   const inline = inlineHooks(base, begin, end);
   if (inline?.length) throw new Error(`Cannot add a hook table beside an inline ${agent} hooks array`);
   if (inline) base = base.replace(EMPTY_INLINE_HOOKS, "");
-  const body = Object.entries(fields).map(([key, value]) => `${key} = ${JSON.stringify(value)}\n`).join("");
-  const next = `${base.trimEnd()}\n\n${begin}\n[[hooks]]\n${body}${end}\n`;
+  const body = tables
+    .map((fields) => `[[hooks]]\n${Object.entries(fields).map(([key, value]) => `${key} = ${JSON.stringify(value)}\n`).join("")}`)
+    .join("");
+  const next = `${base.trimEnd()}\n\n${begin}\n${body}${end}\n`;
   const after = Config.parse(Bun.TOML.parse(next));
   if (inlineHooks(next, begin, end) !== undefined
     || !equal(withoutHooks(before), withoutHooks(after))
-    || !equal(after.hooks, [...(before.hooks ?? []).filter((hook) => !isManaged(hook)), fields])) {
+    || !equal(after.hooks, [...(before.hooks ?? []).filter((hook) => !isManaged(hook)), ...tables])) {
     throw new Error(`${agent} hook injection would change user configuration`);
   }
   if (original !== next) atomicWriteFile(path, next, { fileMode: 0o600 });

@@ -17,9 +17,20 @@ const end = "# END ANTGRID KIMI IDENTITY";
 // old binary, which Kimi would otherwise keep running beside the new one.
 function isManaged(hook: unknown): boolean {
   const { event, command } = (hook ?? {}) as { event?: unknown; command?: unknown };
-  return event === "SessionStart" && typeof command === "string"
-    && /(["'])kimi\1\s+(["'])session-start\2\s*$/.test(command);
+  return typeof event === "string" && typeof command === "string"
+    && HOOKED.some(([kimiEvent, name]) => kimiEvent === event
+      && new RegExp(`(["'])kimi\\1\\s+(["'])${name}\\2\\s*$`).test(command));
 }
+
+// Kimi's own event names mapped to our hook events. TurnStarted is not used:
+// UserPromptSubmit is the one that carries the submitted prompt's session.
+// Interrupt closes a turn Stop never reports.
+const HOOKED = [
+  ["SessionStart", "session-start"],
+  ["UserPromptSubmit", "user-prompt"],
+  ["Stop", "stop"],
+  ["Interrupt", "interrupt"],
+] as const;
 
 export function inject({ kimiHome, hookCommand }: HookInjectCtx): LaunchAugmentation {
   // Kimi exposes only user-level hooks.
@@ -30,11 +41,14 @@ export function inject({ kimiHome, hookCommand }: HookInjectCtx): LaunchAugmenta
     // PowerShell. Every kimi on the machine runs this hook and waits for it, so
     // outside an Antgrid terminal, where its post would be dropped anyway, the
     // shell skips starting the bridge binary at all.
-    const run = hookShellCommand(hookCommand, "kimi", "session-start", { callOperator: false });
-    const command = process.platform === "win32"
-      ? `if defined ANTGRID_TERMINAL_ID ${run}`
-      : `test -z "$ANTGRID_TERMINAL_ID" || ${run}`;
-    installManagedTomlHook({ path, begin, end, isManaged, agent: "Kimi", fields: { event: "SessionStart", command, timeout: 5 } });
+    const fields = HOOKED.map(([event, name]) => {
+      const run = hookShellCommand(hookCommand, "kimi", name, { callOperator: false });
+      const command = process.platform === "win32"
+        ? `if defined ANTGRID_TERMINAL_ID ${run}`
+        : `test -z "$ANTGRID_TERMINAL_ID" || ${run}`;
+      return { event, command, timeout: 5 };
+    });
+    installManagedTomlHook({ path, begin, end, isManaged, agent: "Kimi", fields });
     return { args: [], env: {}, observation };
   } catch (error) {
     logger.warn("Could not install Kimi session identity hook: %s", error);
@@ -42,14 +56,31 @@ export function inject({ kimiHome, hookCommand }: HookInjectCtx): LaunchAugmenta
   }
 }
 
-export const events = ["session-start"] as const;
-export const turnBoundaryEvents = { start: [], end: [] } as const;
-export const posts = ["/session-title"] as const;
-export const observation = { notifications: false, titles: true, handler: false, turnStart: false, turnEnd: false, hookAlive: false } as const;
+export const events = ["session-start", "user-prompt", "stop", "interrupt"] as const;
+export const turnBoundaryEvents = { start: ["user-prompt"], end: ["stop", "interrupt"] } as const;
+export const posts = ["/session-title", "/turn-start", "/notify", "/handler-event"] as const;
+// notifications stays false: the audible/OSC 9 signal is still the source, and
+// Stop posts a task_complete only to close the turn.
+export const observation = { notifications: false, titles: true, handler: false, turnStart: true, turnEnd: true, hookAlive: false } as const;
 const Payload = z.object({ session_id: z.string().nullish(), session_title: z.string().nullish() });
 
 export async function toPosts(invocation: HookInvocation, { port, terminalId, readStdin }: HookPostCtx): Promise<HookPost[]> {
-  if (invocation.event !== "session-start" || !terminalId) return [];
+  if (!terminalId) return [];
   const payload = parseOrEmpty(Payload, await readStdin());
-  return payload ? compact([titlePost(port, terminalId, payload.session_id, "kimi", payload.session_title ? { title: payload.session_title } : {})]) : [];
+  if (!payload) return [];
+  switch (invocation.event) {
+    case "session-start":
+      return compact([titlePost(port, terminalId, payload.session_id, "kimi", payload.session_title ? { title: payload.session_title } : {})]);
+    case "user-prompt":
+      return [{ port, path: "/turn-start", body: { terminalId } }];
+    case "stop":
+      return [
+        { port, path: "/notify", body: { type: "task_complete", agent: "kimi", terminalId } },
+        { port, path: "/handler-event", body: { terminalId, agent: "kimi", event: "turn_end", transcriptPath: "", sessionId: payload.session_id ?? "" } },
+      ];
+    case "interrupt":
+      return [{ port, path: "/handler-event", body: { terminalId, agent: "kimi", event: "turn_interrupted", transcriptPath: "", sessionId: payload.session_id ?? "" } }];
+    default:
+      return [];
+  }
 }

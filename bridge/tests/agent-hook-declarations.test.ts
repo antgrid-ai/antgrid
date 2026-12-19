@@ -39,7 +39,7 @@ describe("hook profile declarations", () => {
       // this list is not derivable from its (empty) `events` either.
       antigravity: ["/session-title", "/notify"],
       kilo: ["/session-title"],
-      kimi: ["/session-title"],
+      kimi: ["/session-title", "/turn-start", "/notify", "/handler-event"],
       "mistral-vibe": ["/session-title"],
     };
     for (const key of AGENT_KEYS) {
