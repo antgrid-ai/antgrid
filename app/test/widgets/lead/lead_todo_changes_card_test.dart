@@ -197,7 +197,7 @@ void main() {
     });
 
     expect(find.text("Don't ask each time?"), findsOneWidget);
-    await tester.tap(find.text('Turn on keep going ▸'));
+    await tester.tap(find.text('Turn on keep going'));
     await tester.pump();
     expect(rig.sent.last, {'kind': LeadActionKind.setKeepGoing, 'on': true});
   });
@@ -208,7 +208,7 @@ void main() {
     await _pump(tester, keepGoing: true);
 
     expect(find.text('Next up'), findsOneWidget);
-    expect(find.text('Turn on keep going ▸'), findsNothing);
+    expect(find.text('Turn on keep going'), findsNothing);
   });
 
   testWidgets('a started next item shows no buttons', (tester) async {

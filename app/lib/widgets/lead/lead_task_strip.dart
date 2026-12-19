@@ -160,13 +160,9 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       children: [
         _header(
           t,
-          leadStripCollapsed(
-            total,
-            needsYou,
-            phone: true,
-            open: _listOpen,
-            upNext: upNext,
-          ),
+          leadStripCollapsed(total, needsYou, upNext: upNext),
+          // The phone's list opens downward from a top strip.
+          icon: _listOpen ? CarbonIcons.chevronUp : CarbonIcons.chevronDown,
         ),
         if (_listOpen)
           _capped(context, [
@@ -221,18 +217,18 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         width;
 
     if (collapse) {
-      final label = leadStripCollapsed(
-        total,
-        needsYou,
-        phone: false,
-        open: _listOpen,
-        upNext: upNext,
-      );
+      final label = leadStripCollapsed(total, needsYou, upNext: upNext);
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(t, label),
+          _header(
+            t,
+            label,
+            icon: _listOpen
+                ? CarbonIcons.chevronDown
+                : CarbonIcons.chevronRight,
+          ),
           if (_listOpen)
             _capped(context, [
               for (final task in [...active, ...finished])
@@ -259,21 +255,22 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
               if (hasTodos)
                 _pill(
                   context,
-                  leadUpNextToggle(upNext, open: widget.todosOpen),
+                  leadUpNextToggle(upNext),
                   pressed: widget.todosOpen,
                   onPressed: _toggleTodos,
                 ),
               if (_decisions case final n?)
                 _pill(
                   context,
-                  leadDecisionsRow(n, open: widget.decisionsOpen),
+                  leadDecisionsRow(n),
                   pressed: widget.decisionsOpen,
                   onPressed: _toggleDecisions,
                 ),
               if (finished.isNotEmpty)
                 _pill(
                   context,
-                  leadDoneToggle(finished.length, open: _doneOpen),
+                  leadDoneToggle(finished.length),
+                  open: _doneOpen,
                   onPressed: () => setState(() => _doneOpen = !_doneOpen),
                 ),
             ],
@@ -377,6 +374,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     }
 
     final glyph = t.typography.body.fontSize! * 0.6;
+    final chevron = _gap + t.iconSize;
     var sum = 0.0;
     for (final task in active) {
       sum += _padX * 2 + glyph + _gap + textWidth(_chipSpan(t, task)) + _gap;
@@ -385,22 +383,16 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       sum +=
           _padX * 2 +
           textWidth(
-            TextSpan(
-              text: leadUpNextToggle(upNext, open: true),
-              style: _chipStyle(t),
-            ),
+            TextSpan(text: leadUpNextToggle(upNext), style: _chipStyle(t)),
           ) +
+          chevron +
           _gap;
     }
     if (_decisions case final n?) {
       sum +=
           _padX * 2 +
-          textWidth(
-            TextSpan(
-              text: leadDecisionsRow(n, open: true),
-              style: _chipStyle(t),
-            ),
-          ) +
+          textWidth(TextSpan(text: leadDecisionsRow(n), style: _chipStyle(t))) +
+          chevron +
           _gap;
     }
     if (finished.isNotEmpty) {
@@ -408,10 +400,11 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
           _padX * 2 +
           textWidth(
             TextSpan(
-              text: leadDoneToggle(finished.length, open: false),
+              text: leadDoneToggle(finished.length),
               style: _chipStyle(t),
             ),
-          );
+          ) +
+          chevron;
     }
     return sum;
   }
@@ -445,8 +438,10 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
     String label, {
     required VoidCallback onPressed,
     bool pressed = false,
+    bool? open,
   }) {
     final t = CarbonTheme.of(context);
+    final isOpen = open ?? pressed;
     return Semantics(
       toggled: pressed,
       child: CarbonInteraction(
@@ -455,7 +450,16 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         builder: (context, s, _) => _surface(
           t,
           s,
-          Text(label, maxLines: 1, style: _chipStyle(t)),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(label, maxLines: 1, style: _chipStyle(t)),
+              const SizedBox(width: _gap),
+              CarbonIcon(
+                isOpen ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
+              ),
+            ],
+          ),
           selected: pressed,
         ),
       ),
@@ -487,7 +491,11 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         ),
       );
 
-  Widget _header(CarbonThemeData t, String label) => Align(
+  Widget _header(
+    CarbonThemeData t,
+    String label, {
+    required CarbonIcons icon,
+  }) => Align(
     alignment: AlignmentDirectional.centerStart,
     child: ConstrainedBox(
       constraints: BoxConstraints(minHeight: t.controlHeight),
@@ -495,6 +503,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
         widthFactor: 1,
         child: CarbonLink(
           label: label,
+          icon: CarbonIcon(icon),
           button: true,
           expanded: _listOpen,
           onPressed: () => setState(() => _listOpen = !_listOpen),
@@ -506,7 +515,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
   /// The to-do list is reached from the task list where the desktop pill and the
   /// phone header have no room for a second target.
   Widget _todosRow(BuildContext context, int upNext) =>
-      _openRow(context, leadUpNextToggle(upNext, open: false), widget.onOpenTodos);
+      _openRow(context, leadUpNextToggle(upNext), widget.onOpenTodos);
 
   /// Under the to-do row, for the same reason; null with no decisions.
   Widget? _decisionsRow(BuildContext context) => switch (_decisions) {
@@ -527,9 +536,8 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
             decoration: BoxDecoration(color: _fill(t, s, null)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: _padX),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(label, maxLines: 1, style: _chipStyle(t)),
+              child: _withChevron(
+                Text(label, maxLines: 1, style: _chipStyle(t)),
               ),
             ),
           ),
@@ -537,6 +545,14 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
       ),
     );
   }
+
+  Widget _withChevron(Widget text, {Color? color}) => Row(
+    children: [
+      Flexible(child: text),
+      const SizedBox(width: _gap),
+      CarbonIcon(CarbonIcons.chevronRight, color: color),
+    ],
+  );
 
   Widget _listRow(BuildContext context, LeadTaskModel task) {
     final t = CarbonTheme.of(context);
@@ -587,7 +603,7 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
   Widget _doneRow(BuildContext context, LeadTaskModel task) {
     final t = CarbonTheme.of(context);
     final label = task.state == LeadTaskState.cancelled
-        ? '${task.title} · $kLeadStateCancelled ▸'
+        ? '${task.title} · $kLeadStateCancelled'
         : leadDoneStripRow(
             task.title,
             clockTime(
@@ -606,14 +622,14 @@ class _LeadTaskStripState extends ConsumerState<LeadTaskStrip> {
             decoration: BoxDecoration(color: _fill(t, s, null)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: _padX),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
+              child: _withChevron(
+                Text(
                   label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: _chipStyle(t).copyWith(color: t.colors.textSecondary),
                 ),
+                color: t.colors.iconSecondary,
               ),
             ),
           ),

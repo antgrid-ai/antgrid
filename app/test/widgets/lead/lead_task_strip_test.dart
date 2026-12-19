@@ -12,6 +12,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../lead/lead_fixtures.dart';
 
+/// The chevron drawn beside [text], in the nearest row that holds both.
+CarbonIcons chevronBeside(WidgetTester tester, Finder text) {
+  final row = find.ancestor(of: text, matching: find.byType(Row)).first;
+  return tester
+      .widget<CarbonIcon>(
+        find.descendant(of: row, matching: find.byType(CarbonIcon)),
+      )
+      .icon;
+}
+
 void main() {
   var todoTaps = 0;
   var decisionTaps = 0;
@@ -79,7 +89,7 @@ void main() {
       for (final l in labels) tester.getCenter(find.textContaining(l)).dx,
     ];
     expect(dxs, [...dxs]..sort(), reason: 'needs-you first, then by order');
-    expect(find.text('1 done ▸'), findsOneWidget);
+    expect(find.text('1 done'), findsOneWidget);
 
     await tester.tap(find.textContaining('Rate limit 1/4'));
     expect(opened, ['t1']);
@@ -112,7 +122,7 @@ void main() {
       );
       expect(
         tester.getTopLeft(mode).dx,
-        greaterThan(tester.getTopRight(find.text('1 done ▸')).dx),
+        greaterThan(tester.getTopRight(find.text('1 done')).dx),
       );
     });
 
@@ -127,7 +137,7 @@ void main() {
     testWidgets('on the phone they are in the opened list', (tester) async {
       await pump(tester, withMode(), phone: true, width: 390);
       expect(mode, findsNothing);
-      await tester.tap(find.text('5 tasks · 1 needs you ▾'));
+      await tester.tap(find.text('5 tasks · 1 needs you'));
       await tester.pump();
       expect(mode, findsOneWidget);
     });
@@ -154,12 +164,19 @@ void main() {
     ];
     await pump(tester, leadStateFixture(tasks: tasks));
 
-    expect(find.text('6 tasks · 1 needs you ▸'), findsOneWidget);
+    expect(find.text('6 tasks · 1 needs you'), findsOneWidget);
     expect(find.textContaining('Dark mode 1/3'), findsNothing);
 
-    await tester.tap(find.text('6 tasks · 1 needs you ▸'));
+    expect(
+      chevronBeside(tester, find.text('6 tasks · 1 needs you')),
+      CarbonIcons.chevronRight,
+    );
+    await tester.tap(find.text('6 tasks · 1 needs you'));
     await tester.pump();
-    expect(find.text('6 tasks · 1 needs you ▾'), findsOneWidget);
+    expect(
+      chevronBeside(tester, find.text('6 tasks · 1 needs you')),
+      CarbonIcons.chevronDown,
+    );
     expect(find.text('Dark mode tokens'), findsOneWidget);
     expect(find.text('1 of 3'), findsOneWidget);
   });
@@ -172,7 +189,7 @@ void main() {
     ];
     await pump(tester, leadStateFixture(tasks: tasks), width: 360);
 
-    expect(find.text('3 tasks ▸'), findsOneWidget);
+    expect(find.text('3 tasks'), findsOneWidget);
     expect(find.textContaining('Alpha task'), findsNothing);
   });
 
@@ -180,30 +197,35 @@ void main() {
     await pump(tester, fourActive());
 
     expect(find.textContaining('Review PR #371'), findsNothing);
-    await tester.tap(find.text('1 done ▸'));
+    expect(
+      chevronBeside(tester, find.text('1 done')),
+      CarbonIcons.chevronRight,
+    );
+    await tester.tap(find.text('1 done'));
     await tester.pump();
 
-    expect(find.text('1 done ▾'), findsOneWidget);
-    expect(
-      find.text('Review PR #371 · Done 11:02 · 5 risks listed ▸'),
-      findsOneWidget,
-    );
+    expect(chevronBeside(tester, find.text('1 done')), CarbonIcons.chevronDown);
+    final row = find.text('Review PR #371 · Done 11:02 · 5 risks listed');
+    expect(row, findsOneWidget);
+    expect(chevronBeside(tester, row), CarbonIcons.chevronRight);
   });
 
-  testWidgets('phone strip is collapsed with an up arrow and 44pt rows', (
+  testWidgets('phone strip is collapsed with a down chevron and 44pt rows', (
     tester,
   ) async {
     await pump(tester, fourActive(), phone: true, width: 390);
 
-    const header = '5 tasks · 1 needs you ▾';
+    const header = '5 tasks · 1 needs you';
     expect(find.text(header), findsOneWidget);
     expect(
       tester.getSize(find.byType(CarbonLink)).height,
       greaterThanOrEqualTo(44),
     );
 
+    expect(chevronBeside(tester, find.text(header)), CarbonIcons.chevronDown);
     await tester.tap(find.text(header));
     await tester.pump();
+    expect(chevronBeside(tester, find.text(header)), CarbonIcons.chevronUp);
 
     final rows = find.byType(CarbonInteraction);
     // The header link is the first interaction; the five task rows follow.
@@ -231,13 +253,20 @@ void main() {
   ) async {
     await pump(tester, withUpNext(6));
 
-    expect(find.text('6 up next ▸'), findsOneWidget);
-    await tester.tap(find.text('6 up next ▸'));
+    expect(find.text('6 up next'), findsOneWidget);
+    await tester.tap(find.text('6 up next'));
     expect(todoTaps, 1);
 
+    expect(
+      chevronBeside(tester, find.text('6 up next')),
+      CarbonIcons.chevronRight,
+    );
+
     await pump(tester, withUpNext(6), todosOpen: true);
-    expect(find.text('6 up next ▾'), findsOneWidget);
-    expect(find.text('6 up next ▸'), findsNothing);
+    expect(
+      chevronBeside(tester, find.text('6 up next')),
+      CarbonIcons.chevronDown,
+    );
   });
 
   testWidgets('the pill is hidden when nothing is queued', (tester) async {
@@ -260,11 +289,11 @@ void main() {
     );
     await pump(tester, state, phone: true, width: 390);
 
-    expect(find.text('1 task · 6 up next ▾'), findsOneWidget);
-    await tester.tap(find.text('1 task · 6 up next ▾'));
+    expect(find.text('1 task · 6 up next'), findsOneWidget);
+    await tester.tap(find.text('1 task · 6 up next'));
     await tester.pump();
 
-    await tester.tap(find.text('6 up next ▸'));
+    await tester.tap(find.text('6 up next'));
     expect(todoTaps, 1);
   });
 
@@ -277,7 +306,7 @@ void main() {
     );
     container.read(leadTodosPanelProvider.notifier).set('s-lead');
 
-    await tester.tap(find.text('6 up next ▾'));
+    await tester.tap(find.text('6 up next'));
     await tester.pump();
 
     expect(container.read(leadTodosPanelProvider), isNull);
@@ -295,16 +324,16 @@ void main() {
     );
 
     await pump(tester, state);
-    await tester.tap(find.text('1 up next ▸'));
+    await tester.tap(find.text('1 up next'));
     expect(todoTaps, 1);
 
     await pump(tester, state, phone: true, width: 390);
     expect(find.textContaining('task'), findsNothing);
-    await tester.tap(find.text('1 up next ▸'));
+    await tester.tap(find.text('1 up next'));
     expect(todoTaps, 1);
     expect(
       tester.getSize(find.ancestor(
-        of: find.text('1 up next ▸'),
+        of: find.text('1 up next'),
         matching: find.byType(CarbonInteraction),
       )).height,
       greaterThanOrEqualTo(44),
@@ -329,9 +358,9 @@ void main() {
     );
     await pump(tester, state, phone: true, width: 390);
 
-    await tester.tap(find.text('1 task ▾'));
+    await tester.tap(find.text('1 task'));
     await tester.pump();
-    await tester.tap(find.text('0 up next ▸'));
+    await tester.tap(find.text('0 up next'));
     expect(todoTaps, 1);
   });
 
@@ -355,13 +384,21 @@ void main() {
   ) async {
     await pump(tester, withDecisions());
 
-    expect(find.text('Decisions · 2 ▸'), findsOneWidget);
-    await tester.tap(find.text('Decisions · 2 ▸'));
+    expect(find.text('Decisions · 2'), findsOneWidget);
+    await tester.tap(find.text('Decisions · 2'));
     expect(decisionTaps, 1);
     expect(todoTaps, 0);
 
+    expect(
+      chevronBeside(tester, find.text('Decisions · 2')),
+      CarbonIcons.chevronRight,
+    );
+
     await pump(tester, withDecisions(), decisionsOpen: true);
-    expect(find.text('Decisions · 2 ▾'), findsOneWidget);
+    expect(
+      chevronBeside(tester, find.text('Decisions · 2')),
+      CarbonIcons.chevronDown,
+    );
   });
 
   testWidgets('pressing the decisions pill while the panel shows closes it', (
@@ -373,7 +410,7 @@ void main() {
     );
     container.read(leadDecisionsPanelProvider.notifier).set('s-lead');
 
-    await tester.tap(find.text('Decisions · 2 ▾'));
+    await tester.tap(find.text('Decisions · 2'));
     await tester.pump();
 
     expect(container.read(leadDecisionsPanelProvider), isNull);
@@ -402,7 +439,7 @@ void main() {
         ],
       ),
     );
-    expect(find.text('Decisions ▸'), findsOneWidget);
+    expect(find.text('Decisions'), findsOneWidget);
   });
 
   testWidgets('the phone lists the decisions row under the tasks', (
@@ -410,9 +447,9 @@ void main() {
   ) async {
     await pump(tester, withDecisions(), phone: true, width: 390);
 
-    await tester.tap(find.text('5 tasks · 1 needs you ▾'));
+    await tester.tap(find.text('5 tasks · 1 needs you'));
     await tester.pump();
-    final row = find.text('Decisions · 2 ▸');
+    final row = find.text('Decisions · 2');
     final lastTask = tester.getTopLeft(find.text('Review PR #371')).dy;
     expect(tester.getTopLeft(row).dy, greaterThan(lastTask));
     expect(
@@ -435,12 +472,12 @@ void main() {
     final state = withDecisions(tasks: const []);
 
     await pump(tester, state);
-    await tester.tap(find.text('Decisions · 2 ▸'));
+    await tester.tap(find.text('Decisions · 2'));
     expect(decisionTaps, 1);
 
     await pump(tester, state, phone: true, width: 390);
     expect(find.textContaining('up next'), findsNothing);
-    await tester.tap(find.text('Decisions · 2 ▸'));
+    await tester.tap(find.text('Decisions · 2'));
     expect(decisionTaps, 1);
   });
 }

@@ -279,7 +279,7 @@ void main() {
     );
     expect(find.textContaining('OK, start'), findsNothing);
 
-    await tester.tap(find.text('Open to-do list ▸'));
+    await tester.tap(find.text('Open to-do list'));
     await tester.pump();
     expect(rig.container.read(leadTodosPanelProvider), 's-lead');
   });
@@ -291,7 +291,7 @@ void main() {
     );
 
     expect(find.text('To-do · 2 items'), findsOneWidget);
-    expect(find.text('Open to-do list ▸'), findsNothing);
+    expect(find.text('Open to-do list'), findsNothing);
     expect(find.textContaining('OK, start'), findsNothing);
   });
 

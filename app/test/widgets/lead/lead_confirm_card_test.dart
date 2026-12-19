@@ -83,6 +83,9 @@ Finder _button(String label) => find.byWidgetPredicate(
 Finder _link(String label) =>
     find.byWidgetPredicate((w) => w is CarbonLink && w.label == label);
 
+CarbonIcons? _chevron(WidgetTester tester, String label) =>
+    (tester.widget<CarbonLink>(_link(label)).icon as CarbonIcon?)?.icon;
+
 const _leadWithMode = {
   'sessionId': 's-lead',
   'tool': 'claude',
@@ -232,7 +235,7 @@ void main() {
     await _pump(tester, full: false);
     expect(find.text('2 goals · Add the toggle'), findsOneWidget);
     expect(find.text('Goals'), findsNothing);
-    await tester.tap(_link('Details ▸'));
+    await tester.tap(_link('Details'));
     await tester.pump();
     expect(find.text('Goals'), findsOneWidget);
     expect(find.text('2 goals · Add the toggle'), findsNothing);
@@ -549,9 +552,10 @@ void main() {
       ],
     );
     expect(find.text('Use the existing token set'), findsNothing);
-    await tester.tap(_link('2 decisions ▸'));
+    expect(_chevron(tester, '2 decisions'), CarbonIcons.chevronRight);
+    await tester.tap(_link('2 decisions'));
     await tester.pump();
-    expect(_link('2 decisions ▾'), findsOneWidget);
+    expect(_chevron(tester, '2 decisions'), CarbonIcons.chevronDown);
     expect(find.text('Use the existing token set'), findsOneWidget);
     expect(find.text('No new packages'), findsOneWidget);
     expect(find.text('Other task'), findsNothing);

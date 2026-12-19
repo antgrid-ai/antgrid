@@ -60,6 +60,7 @@ class _LeadTaskLedgerState extends ConsumerState<LeadTaskLedger> {
         alignment: Alignment.centerLeft,
         child: CarbonLink(
           label: kLeadMoreProofSafeguards,
+          icon: const CarbonIcon(CarbonIcons.chevronRight),
           button: true,
           expanded: false,
           onPressed: () => setState(() => _open = true),
@@ -105,6 +106,7 @@ class _LeadTaskLedgerState extends ConsumerState<LeadTaskLedger> {
             alignment: Alignment.centerLeft,
             child: CarbonLink(
               label: kLeadMoreExpanded,
+              icon: const CarbonIcon(CarbonIcons.chevronDown),
               button: true,
               expanded: true,
               onPressed: () => setState(() => _open = false),
@@ -292,6 +294,11 @@ class _SafeguardsSection extends ConsumerWidget {
             alignment: Alignment.centerLeft,
             child: CarbonLink(
               label: leadRoutineToggle(routine.length),
+              icon: CarbonIcon(
+                routineOpen
+                    ? CarbonIcons.chevronDown
+                    : CarbonIcons.chevronRight,
+              ),
               button: true,
               expanded: routineOpen,
               onPressed: onToggleRoutine,

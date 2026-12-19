@@ -117,9 +117,8 @@ const String kLeadAddGoalAria = 'Add a goal';
 
 /// "Edit goal {i}" for the inline goal field's accessible name.
 String leadEditGoalAria(int i) => 'Edit goal $i';
-String leadDecisionsToggle(int n, {required bool open}) =>
-    '$n ${n == 1 ? 'decision' : 'decisions'} ${open ? '▾' : '▸'}';
-const String kLeadDetails = 'Details ▸';
+String leadDecisionsToggle(int n) => '$n ${n == 1 ? 'decision' : 'decisions'}';
+const String kLeadDetails = 'Details';
 
 /// "{i} · {title} “{quote}”"; the quote is left off when there is none.
 String leadGoalRow(int i, String title, String? quote) =>
@@ -161,9 +160,9 @@ const String kLeadTaskMenuAria =
     "Task menu: Rename, Move up, Cancel task, Show how it's done";
 const String kLeadClosePanelAria = 'Close task panel';
 const String kLeadAnswerIt = 'Answer it';
-const String kLeadStepInArrow = 'Step in ▸';
+const String kLeadStepInArrow = 'Step in';
 const String kLeadAddToTask = 'Add to this task…';
-const String kLeadMoreProofSafeguards = 'More ▸ Proof · Safeguards';
+const String kLeadMoreProofSafeguards = 'More · Proof · Safeguards';
 const String kLeadMoveUp = 'Move up';
 const String kLeadCancelTask = 'Cancel task';
 const String kLeadShowHowItsDone = "Show how it's done";
@@ -184,30 +183,20 @@ String leadChipQueued(String short) => '$short Queued';
 String leadChipDone(String short) => '$short Done';
 String leadChipNeedsYouTitle(String task) => '$task · needs you';
 
-/// Collapsed strip label. The arrow points where the list goes: down from the
-/// phone's top strip, right-then-down on desktop.
-String leadStripCollapsed(
-  int n,
-  int needsYou, {
-  required bool phone,
-  bool open = false,
-  int upNext = 0,
-}) {
-  final arrow = phone ? (open ? '▴' : '▾') : (open ? '▾' : '▸');
+String leadStripCollapsed(int n, int needsYou, {int upNext = 0}) {
   final tasks = n == 1 ? 'task' : 'tasks';
   final queued = upNext > 0 ? ' · $upNext up next' : '';
-  if (needsYou == 0) return '$n $tasks$queued $arrow';
+  if (needsYou == 0) return '$n $tasks$queued';
   final verb = needsYou == 1 ? 'needs' : 'need';
-  return '$n $tasks · $needsYou $verb you$queued $arrow';
+  return '$n $tasks · $needsYou $verb you$queued';
 }
 
-String leadDoneToggle(int n, {required bool open}) =>
-    '$n done ${open ? '▾' : '▸'}';
+String leadDoneToggle(int n) => '$n done';
 
 String leadDoneStripRow(String task, String time, String? summary) =>
     summary == null || summary.isEmpty
-    ? '$task · Done $time ▸'
-    : '$task · Done $time · $summary ▸';
+    ? '$task · Done $time'
+    : '$task · Done $time · $summary';
 
 String leadWaitsOn(String goalRef) => 'Waits on $goalRef';
 
@@ -329,7 +318,7 @@ String leadCancelConfirmBody(
 const String kLeadLedger = 'Ledger';
 const String kLeadProofHeading = 'Proof';
 const String kLeadProofCaption = 'what each goal needs to count as done';
-const String kLeadLedgerOpen = 'Open ▸';
+const String kLeadLedgerOpen = 'Open';
 const String kLeadNeedsReport =
     "needs the agent's findings, quoted from its output";
 const String kLeadNeedsPullRequest =
@@ -341,13 +330,13 @@ const String kLeadUndoUntilNextCommit = 'Undo · until its next commit';
 const String kLeadHowItsDoneIntro =
     'The orchestrator picked these agents. You never need to manage them.';
 const String kLeadHowItsDoneHidden =
-    "These sessions stay out of your session list. Turn on “Show orchestrator's sessions” in the SESSIONS ▾ menu to list them.";
+    "These sessions stay out of your session list. Turn on “Show orchestrator's sessions” in the Sessions menu to list them.";
 
 String leadNeedsReportOf(String expects) =>
     "needs the agent's report to say $expects";
 String leadNeedsMerge(String base) =>
     "needs the agent's report to confirm the merge into $base";
-String leadRoutineToggle(int n) => '$n routine ▸';
+String leadRoutineToggle(int n) => '$n routine';
 String leadOwnCopy(String branch) => 'its own copy · $branch';
 
 // ---- Done card -------------------------------------------------------------
@@ -404,7 +393,7 @@ const String kLeadTaskMenuAriaPhone =
     "Task menu: rename, move up, cancel task, show how it's done";
 const String kLeadAddToTaskAria = 'Add to this task';
 const String kLeadOpenTheDiff = 'Open the diff';
-const String kLeadMoreExpanded = 'More ▾';
+const String kLeadMoreExpanded = 'More';
 const String kLeadUndo = 'Undo';
 const String kLeadUntilNextCommit = '· until its next commit';
 
@@ -623,18 +612,14 @@ const String kLeadDecisionReplacedTag = 'Replaced';
 String leadDecisionReplacedBy(String t) => 'Replaced by: $t';
 String leadDecisionWhy(String q) => 'Why: “$q”';
 /// The task panel's one decisions link: "Decisions · 1 here, 2 from the
-/// project ▸".
-String leadDecisionsLink({
-  required int here,
-  required int project,
-  required bool open,
-}) {
+/// project".
+String leadDecisionsLink({required int here, required int project}) {
   final parts = [
     if (here > 0) '$here here',
     if (project > 0) '$project from the project',
   ];
   final counts = parts.isEmpty ? '' : ' · ${parts.join(', ')}';
-  return 'Decisions$counts ${open ? '▾' : '▸'}';
+  return 'Decisions$counts';
 }
 const String kLeadDecisionsAria = 'Decisions for this task';
 String leadDecisionsEarlier(int n) => 'Earlier · $n';
@@ -650,8 +635,7 @@ const String kLeadCloseDecisionsAria = 'Close decisions';
 
 /// The task strip's way into the Decisions panel; the count is the live
 /// decisions the panel lists.
-String leadDecisionsRow(int n, {bool open = false}) =>
-    '${n == 0 ? 'Decisions' : 'Decisions · $n'} ${open ? '▾' : '▸'}';
+String leadDecisionsRow(int n) => n == 0 ? 'Decisions' : 'Decisions · $n';
 const String kLeadDecisionMenuAria = 'Decision options';
 const String kLeadDecisionGone = 'That decision is no longer there.';
 
@@ -681,8 +665,7 @@ String leadReplacedBy(String t) => 'Replaced by $t';
 
 // ---- To-do ---------------------------------------------------------------
 
-String leadUpNextToggle(int n, {required bool open}) =>
-    '$n up next ${open ? '▾' : '▸'}';
+String leadUpNextToggle(int n) => '$n up next';
 const String kLeadTodosTitle = 'To-do';
 
 /// Null with no [file]: the section headings already carry the counts. The
@@ -701,7 +684,7 @@ const String kLeadKeepGoingHelpPhone = 'Start confirmed items in order';
 const String kLeadKeepGoingWaits = 'Keep going waits for you';
 String leadTodosRunning(int n) => 'Running · $n';
 String leadRunningPhone(String now) => 'Running · $now';
-const String kLeadOpenArrow = 'Open ▸';
+const String kLeadOpenArrow = 'Open';
 String leadUpNextHeading(int n) => 'Up next · $n';
 const String kLeadSourceAgentFound = 'Agent found';
 const String kLeadSourceLeadSuggested = 'Orchestrator suggested';
@@ -717,11 +700,9 @@ const String kLeadMoveToTop = 'Move to top';
 const String kLeadMoveDown = 'Move down';
 const String kLeadDrop = 'Drop';
 String leadSuggestsHeading(int n) => 'Orchestrator suggests · $n';
-String leadSuggestsCollapsed(int n) => 'Orchestrator suggests · $n ▸';
 const String kLeadAdd = 'Add';
 const String kLeadDismiss = 'Dismiss';
-String leadDroppedToggle(int n, {required bool open}) =>
-    'Dropped · $n ${open ? '▾' : '▸'}';
+String leadDroppedToggle(int n) => 'Dropped · $n';
 String leadDroppedRow(
   String title,
   String time, {
@@ -760,7 +741,7 @@ String leadPlanConfirmedHeading(String? file, int n) =>
     : 'To-do from $file · $n items';
 String leadPlanConfirmed(String time, int q) =>
     'You confirmed it at $time · $q ${q == 1 ? 'question' : 'questions'} answered';
-const String kLeadOpenTodos = 'Open to-do list ▸';
+const String kLeadOpenTodos = 'Open to-do list';
 String leadPlanNewBranchNote(int item, String name, String from) =>
     'Item #$item is worked on a new branch, $name, made from $from when its agent starts.';
 
@@ -782,7 +763,7 @@ String leadStartItem(String t) => 'Start $t';
 String leadStartedItem(String t) => 'Started $t';
 const String kLeadNotNow = 'Not now';
 const String kLeadDontAsk = "Don't ask each time?";
-const String kLeadTurnOnKeepGoing = 'Turn on keep going ▸';
+const String kLeadTurnOnKeepGoing = 'Turn on keep going';
 
 // ---- New branches and pull requests ---------------------------------------
 

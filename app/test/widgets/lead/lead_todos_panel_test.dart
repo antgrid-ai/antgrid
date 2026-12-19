@@ -128,6 +128,16 @@ Future<void> _tap(WidgetTester tester, Finder f) async {
   await tester.pump();
 }
 
+/// The chevron drawn beside [text], in the nearest row that holds both.
+CarbonIcons chevronBeside(WidgetTester tester, Finder text) {
+  final row = find.ancestor(of: text, matching: find.byType(Row)).first;
+  return tester
+      .widget<CarbonIcon>(
+        find.descendant(of: row, matching: find.byType(CarbonIcon)),
+      )
+      .icon;
+}
+
 void main() {
   testWidgets('shows every section with its heading', (tester) async {
     await _pump(tester);
@@ -153,7 +163,7 @@ void main() {
     expect(find.text('adds a command'), findsOneWidget);
     expect(find.text('Orchestrator suggests · 1'), findsOneWidget);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
-    expect(find.text('Dropped · 2 ▸'), findsOneWidget);
+    expect(find.text('Dropped · 2'), findsOneWidget);
     expect(
       find.text('To split, rewrite or add items, ask the orchestrator in the chat.'),
       findsNothing,
@@ -184,8 +194,15 @@ void main() {
     expect(sent.last, {'kind': LeadActionKind.setKeepGoing, 'on': false});
 
     expect(find.textContaining('dropped by you'), findsNothing);
-    await _tap(tester, find.text('Dropped · 2 ▸'));
-    expect(find.text('Dropped · 2 ▾'), findsOneWidget);
+    expect(
+      chevronBeside(tester, find.text('Dropped · 2')),
+      CarbonIcons.chevronRight,
+    );
+    await _tap(tester, find.text('Dropped · 2'));
+    expect(
+      chevronBeside(tester, find.text('Dropped · 2')),
+      CarbonIcons.chevronDown,
+    );
     expect(
       find.text('Old sidebar tweaks · dropped by you, 10:07'),
       findsOneWidget,
@@ -213,7 +230,7 @@ void main() {
         ],
       ),
     );
-    await _tap(tester, find.text('Dropped · 1 ▸'));
+    await _tap(tester, find.text('Dropped · 1'));
     expect(
       find.text('Stale idea · dropped, 10:07 · Its message moved to another task'),
       findsOneWidget,
@@ -475,10 +492,12 @@ void main() {
   ) async {
     final sent = await _pump(tester, phone: true);
 
-    expect(find.text('Orchestrator suggests · 1 ▸'), findsOneWidget);
+    final suggests = find.text('Orchestrator suggests · 1');
+    expect(chevronBeside(tester, suggests), CarbonIcons.chevronRight);
     expect(find.text('Add a test for the theme switch'), findsNothing);
-    await _tap(tester, find.text('Orchestrator suggests · 1 ▸'));
+    await _tap(tester, suggests);
     expect(find.text('Add a test for the theme switch'), findsOneWidget);
+    expect(chevronBeside(tester, suggests), CarbonIcons.chevronDown);
     expect(find.text('Start confirmed items in order'), findsOneWidget);
 
     for (final b in find.byType(CarbonButton).evaluate()) {

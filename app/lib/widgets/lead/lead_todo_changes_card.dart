@@ -289,6 +289,7 @@ class _LeadTodosChangesCardState
                 ),
                 CarbonLink(
                   label: kLeadTurnOnKeepGoing,
+                  icon: const CarbonIcon(CarbonIcons.chevronRight),
                   size: CarbonLinkSize.small,
                   button: true,
                   onPressed: () => unawaited(

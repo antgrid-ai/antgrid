@@ -375,6 +375,7 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                 ] else
                   CarbonLink(
                     label: kLeadStepInArrow,
+                    icon: const CarbonIcon(CarbonIcons.chevronRight),
                     size: CarbonLinkSize.small,
                     onPressed: () => onStepIn(worker!.sessionId),
                   ),
@@ -636,9 +637,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: CarbonLink(
-                      label: leadDoneToggle(
-                        doneGoals.length,
-                        open: _doneOpen,
+                      label: leadDoneToggle(doneGoals.length),
+                      icon: CarbonIcon(
+                        _doneOpen
+                            ? CarbonIcons.chevronDown
+                            : CarbonIcons.chevronRight,
                       ),
                       button: true,
                       expanded: _doneOpen,
@@ -666,7 +669,11 @@ class _LeadTaskPanelState extends ConsumerState<LeadTaskPanel> {
                       label: leadDecisionsLink(
                         here: decisionsLive.length,
                         project: projectLive.length,
-                        open: _decisionsOpen,
+                      ),
+                      icon: CarbonIcon(
+                        _decisionsOpen
+                            ? CarbonIcons.chevronDown
+                            : CarbonIcons.chevronRight,
                       ),
                       size: CarbonLinkSize.small,
                       button: true,

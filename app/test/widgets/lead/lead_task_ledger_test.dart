@@ -47,8 +47,18 @@ Future<void> _pump(
     ),
   );
   await tester.pump();
-  await tester.tap(find.text('More ▸ Proof · Safeguards'));
+  await tester.tap(find.text('More · Proof · Safeguards'));
   await tester.pump();
+}
+
+/// The chevron drawn beside [text], in the nearest row that holds both.
+CarbonIcons chevronBeside(WidgetTester tester, Finder text) {
+  final row = find.ancestor(of: text, matching: find.byType(Row)).first;
+  return tester
+      .widget<CarbonIcon>(
+        find.descendant(of: row, matching: find.byType(CarbonIcon)),
+      )
+      .icon;
 }
 
 void main() {
@@ -86,7 +96,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.textContaining('routine'), findsOneWidget);
     expect(find.textContaining('git status'), findsNothing);
-    expect(find.text('1 routine ▸'), findsOneWidget);
+    expect(
+      chevronBeside(tester, find.text('1 routine')),
+      CarbonIcons.chevronRight,
+    );
+    await tester.tap(find.text('1 routine'));
+    await tester.pump();
+    expect(find.textContaining('routine'), findsNWidgets(2));
+    expect(
+      chevronBeside(tester, find.text('1 routine')),
+      CarbonIcons.chevronDown,
+    );
   });
 
   testWidgets('safeguard Undo sends undo_safeguard', (tester) async {
@@ -146,7 +166,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('More ▸ Proof · Safeguards'));
+    await tester.tap(find.text('More · Proof · Safeguards'));
     await tester.pump();
     expect(
       find.text('Merge into development · ${leadNeedsMerge('release')}'),

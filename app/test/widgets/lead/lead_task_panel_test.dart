@@ -114,7 +114,7 @@ void main() {
     // lives under Show how it's done.
     expect(find.textContaining('“add per-IP'), findsNothing);
     expect(find.textContaining('Working · '), findsNothing);
-    expect(find.text('More ▸ Proof · Safeguards'), findsNothing);
+    expect(find.text('More · Proof · Safeguards'), findsNothing);
   });
 
   testWidgets('goal rows show proof, working, waits on and added after start',
@@ -251,7 +251,7 @@ void main() {
         expect(find.text('Waiting for your answer'), findsOneWidget);
         expect(find.text('Working'), findsNothing);
         expect(find.text('Step in on your computer.'), findsNothing);
-        expect(find.text('Step in ▸'), phone ? findsNothing : findsOneWidget);
+        expect(find.text('Step in'), phone ? findsNothing : findsOneWidget);
         await _pump(
           tester,
           phone: phone,
@@ -290,13 +290,13 @@ void main() {
 
   testWidgets('no Step in without a handler', (tester) async {
     await _pump(tester, stepIn: false);
-    expect(find.text('Step in ▸'), findsNothing);
+    expect(find.text('Step in'), findsNothing);
   });
 
   testWidgets('Step in shows with a handler on desktop', (tester) async {
     String? got;
     await _pump(tester, onStepIn: (s) => got = s);
-    await tester.tap(find.text('Step in ▸'));
+    await tester.tap(find.text('Step in'));
     expect(got, 'w1');
   });
 
@@ -448,8 +448,12 @@ void main() {
         leadDecisionJson('d2', taskId: 't1', text: 'No new packages'),
       ],
     );
-    const closed = 'Decisions \u00b7 2 here \u25b8';
+    const closed = 'Decisions \u00b7 2 here';
     expect(link(closed), findsOneWidget);
+    expect(
+      (tester.widget<CarbonLink>(link(closed)).icon as CarbonIcon?)?.icon,
+      CarbonIcons.chevronRight,
+    );
     expect(decisionsSection(), findsOneWidget);
     double y(Finder f) => tester.getTopLeft(f.first).dy;
     expect(
@@ -460,7 +464,10 @@ void main() {
     expect(find.text('Use the existing token set'), findsNothing);
     await tester.tap(link(closed));
     await tester.pump();
-    expect(link('Decisions \u00b7 2 here \u25be'), findsOneWidget);
+    expect(
+      (tester.widget<CarbonLink>(link(closed)).icon as CarbonIcon?)?.icon,
+      CarbonIcons.chevronDown,
+    );
     expect(find.text('Use the existing token set'), findsOneWidget);
     expect(find.text('No new packages'), findsOneWidget);
   });
@@ -487,7 +494,7 @@ void main() {
         leadDecisionJson('d2', taskId: 't1', text: 'Use tabs', state: 'undone'),
       ],
     );
-    await tester.tap(link('Decisions \u00b7 1 here \u25b8'));
+    await tester.tap(link('Decisions \u00b7 1 here'));
     await tester.pump();
     expect(find.text('Use tabs'), findsNothing);
     expect(link('Earlier \u00b7 1'), findsOneWidget);
@@ -518,7 +525,7 @@ void main() {
       ],
     );
     await tester.tap(
-      link('Decisions \u00b7 1 here, 2 from the project \u25b8'),
+      link('Decisions \u00b7 1 here, 2 from the project'),
     );
     await tester.pump();
     expect(link('From the project \u00b7 2'), findsOneWidget);
@@ -536,7 +543,7 @@ void main() {
       decisions: [leadDecisionJson('p1', scope: 'project', taskId: null)],
     );
     expect(find.byType(LeadDecisionList), findsNothing);
-    await tester.tap(link('Decisions \u00b7 1 from the project \u25b8'));
+    await tester.tap(link('Decisions \u00b7 1 from the project'));
     await tester.pump();
     expect(find.byType(LeadDecisionList), findsNothing);
     expect(link('From the project \u00b7 1'), findsOneWidget);

@@ -337,6 +337,7 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
           const SizedBox(width: CarbonSpacing.spacing03),
           CarbonLink(
             label: kLeadOpenArrow,
+            icon: const CarbonIcon(CarbonIcons.chevronRight),
             button: true,
             onPressed: () => _openTask(task.id),
           ),
@@ -401,9 +402,12 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
               child: Center(
                 widthFactor: 1,
                 child: CarbonLink(
-                  label: collapsed
-                      ? leadSuggestsCollapsed(suggestions.length)
-                      : leadSuggestsHeading(suggestions.length),
+                  label: leadSuggestsHeading(suggestions.length),
+                  icon: CarbonIcon(
+                    collapsed
+                        ? CarbonIcons.chevronRight
+                        : CarbonIcons.chevronDown,
+                  ),
                   button: true,
                   expanded: !collapsed,
                   onPressed: () =>
@@ -436,7 +440,10 @@ class _LeadTodosPanelState extends ConsumerState<LeadTodosPanel> {
         Align(
           alignment: AlignmentDirectional.centerStart,
           child: CarbonLink(
-            label: leadDroppedToggle(count, open: _droppedOpen),
+            label: leadDroppedToggle(count),
+            icon: CarbonIcon(
+              _droppedOpen ? CarbonIcons.chevronDown : CarbonIcons.chevronRight,
+            ),
             button: true,
             expanded: _droppedOpen,
             onPressed: () => setState(() => _droppedOpen = !_droppedOpen),

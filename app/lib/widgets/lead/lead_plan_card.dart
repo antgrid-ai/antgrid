@@ -127,6 +127,7 @@ class _LeadPlanCardState extends ConsumerState<LeadPlanCard> {
               const SizedBox(height: CarbonSpacing.spacing02),
               CarbonLink(
                 label: kLeadOpenTodos,
+                icon: const CarbonIcon(CarbonIcons.chevronRight),
                 button: true,
                 onPressed: () => openLeadTodos(context, ref, sessionId),
               ),
