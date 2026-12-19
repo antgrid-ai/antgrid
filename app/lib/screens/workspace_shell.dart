@@ -3176,50 +3176,56 @@ class _LocalBootStatusState extends ConsumerState<_LocalBootStatus> {
 
   @override
   Widget build(BuildContext context) {
+    final session = ref.watch(activeSessionOrCachedProvider);
+    final catalog = ref.watch(agentCatalogProvider);
+    final agentLabel = session == null
+        ? 'agent'
+        : sessionAgentDisplayLabel(session, catalog);
     final secs = DateTime.now().difference(_since).inSeconds;
-    final detail = secs >= 1 ? ' · ${secs}s' : '';
     return _EscToCancel(
       onCancel: _cancel,
       child: AbCarbonScope(
         child: Builder(
           builder: (scoped) {
             final t = CarbonTheme.of(scoped);
-            final mono = t.typography.code;
             return ColoredBox(
               color: t.colors.background,
               child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(CarbonSpacing.spacing05),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '▸ ',
-                            style: mono.copyWith(
-                              color: t.colors.interactive,
-                              fontWeight: FontWeight.w600,
-                            ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: Padding(
+                    padding: const EdgeInsets.all(CarbonSpacing.spacing05),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Starting $agentLabel',
+                          style: t.typography.heading.copyWith(
+                            color: t.colors.textPrimary,
                           ),
-                          Text(
-                            'starting agent',
-                            style: mono.copyWith(color: t.colors.textPrimary),
+                        ),
+                        const SizedBox(height: CarbonSpacing.spacing04),
+                        _PhaseRow(
+                          phase: _Phase(
+                            'local',
+                            'Connecting to this computer',
+                            '',
+                            _PhaseStatus.running,
+                            secs >= 1 ? '${secs}s' : '',
                           ),
-                          Text(
-                            detail,
-                            style: mono.copyWith(color: t.colors.textHelper),
-                          ),
-                        ],
-                      ),
-                      // A local bridge that never says hello strands here just as
-                      // hard as a remote one on the phased screen — the same
-                      // escape hatch, so no boot surface is ever a dead end.
-                      const SizedBox(height: CarbonSpacing.spacing04),
-                      _CancelLink(onTap: _cancel),
-                    ],
+                        ),
+                        // A local bridge that never says hello strands here
+                        // just as hard as a remote one on the phased screen —
+                        // the same escape hatch, so no boot surface is ever a
+                        // dead end.
+                        const SizedBox(height: CarbonSpacing.spacing04),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: _CancelLink(onTap: _cancel),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),

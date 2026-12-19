@@ -136,19 +136,38 @@ class _FixedCatalog extends AgentCatalogNotifier {
 }
 
 void main() {
-  testWidgets('a local target renders the phase-less local boot status', (
-    tester,
-  ) async {
-    // No terminal state ever emitted, so readiness is pinned at
-    // openingSession (a holding state) for the life of the test — no race
-    // against the fake transport's own session-resolve time.
-    await _withBootShell(tester, (container, terminal) async {
-      expect(find.text('starting agent'), findsOneWidget);
-      expect(find.text('Cancel, back to projects'), findsOneWidget);
-      expect(find.byType(AgentPanel), findsNothing);
-      expect(find.text('Opening session'), findsNothing);
-    });
-  });
+  testWidgets(
+    'a local target renders one connecting step under the Starting heading',
+    (tester) async {
+      // No terminal state ever emitted, so readiness is pinned at
+      // openingSession (a holding state) for the life of the test — no race
+      // against the fake transport's own session-resolve time.
+      await _withBootShell(
+        tester,
+        (container, terminal) async {
+          expect(find.text('Starting Claude Code'), findsOneWidget);
+          expect(find.text('Connecting to this computer'), findsOneWidget);
+          expect(find.text('Cancel, back to projects'), findsOneWidget);
+          expect(find.byType(AgentPanel), findsNothing);
+          expect(find.text('Opening session'), findsNothing);
+        },
+        extraOverrides: [
+          agentCatalogProvider.overrideWith(_FixedCatalog.new),
+          activeSessionOrCachedProvider.overrideWithValue(
+            const SessionEntry(
+              id: 's1',
+              name: 's1',
+              createdAt: 0,
+              lastUsedAt: 0,
+              archived: false,
+              running: true,
+              tool: 'claude-code',
+            ),
+          ),
+        ],
+      );
+    },
+  );
 
   testWidgets(
     'a remote target with a resolved registration id renders the phased boot status',
@@ -158,7 +177,7 @@ void main() {
         (container, terminal) async {
           expect(find.text('Opening session'), findsOneWidget);
           expect(find.text('Loading terminal'), findsOneWidget);
-          expect(find.text('starting agent'), findsNothing);
+          expect(find.text('Connecting to this computer'), findsNothing);
           expect(find.byType(AgentPanel), findsNothing);
         },
         target: _remoteTarget,
@@ -375,7 +394,7 @@ void main() {
 
           expect(find.byType(AgentPanel), findsOneWidget);
           expect(find.text('Opening session'), findsNothing);
-          expect(find.text('starting agent'), findsNothing);
+          expect(find.text('Connecting to this computer'), findsNothing);
         },
         target: _remoteTarget,
         extraOverrides: [
