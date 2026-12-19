@@ -13,6 +13,7 @@ import { buildAgentCore, type AgentCore } from "../src/agent-core";
 import { MessageBus } from "../src/message-bus";
 import { createMessage, type AbMessage } from "../src/protocol";
 import { StructuredAgentManager } from "../src/structured/structured-manager";
+import { runHookInvocation } from "../src/hook-runner";
 
 let prevAbDir: string | undefined;
 let abDir: string;
@@ -173,6 +174,67 @@ test("a question latches the slot, and only the tool it belongs to is silenced",
   expect((await post(port, "/notify", permission("t1", "Bash", 2))).status).toBe(200);
   expect(await waitFor(() => pushes(sent).length === 1)).toBe(true);
   expect(pushes(sent)[0]!.message).toBe("Permission needed 2");
+});
+
+/** Runs one Claude hook invocation through the real hook runner and the
+ *  claude-code adapter's own toPosts, against the core's api server, and
+ *  returns what each route answered. */
+async function claudeHook(port: number, event: string, payload: unknown): Promise<Record<string, unknown>> {
+  const answers: Record<string, unknown> = {};
+  await runHookInvocation({ agent: "claude", event }, {
+    env: { ANTGRID_API_PORT: String(port), ANTGRID_TERMINAL_ID: "t1" },
+    readStdin: async () => JSON.stringify(payload),
+    readFile: () => { throw new Error("no files"); },
+    post: async ({ path, body }) => { answers[path] = await (await post(port, path, body)).json(); },
+  });
+  return answers;
+}
+
+// The bare message Claude's TUI sends for every permission dialog, the
+// question's included: no "to use <tool>" (issue #258).
+const bareNotification = {
+  hook_event_name: "Notification", session_id: "s1", transcript_path: "",
+  message: "Claude needs your permission", notification_type: "permission_prompt",
+};
+
+test("an AskUserQuestion pushes once: the tool-less permission notification after it is dropped", async () => {
+  const { sent, port } = await wire();
+  sent.length = 0;
+
+  await claudeHook(port, "question", {
+    hook_event_name: "PreToolUse", session_id: "s1", transcript_path: "",
+    tool_name: "AskUserQuestion", tool_use_id: "toolu_1",
+    tool_input: { questions: [{ question: "Which env?", options: [{ label: "prod" }] }] },
+  });
+  expect(await waitFor(() => pushes(sent).length === 1)).toBe(true);
+
+  const answers = await claudeHook(port, "notification", bareNotification);
+  expect(answers["/notify"]).toEqual({ ok: true, suppressed: true });
+  expect(answers["/handler-event"]).toEqual({ ok: true, stale: true });
+
+  // A later push on another slot lands only after anything the dropped
+  // notification could still have emitted.
+  await post(port, "/notify", { type: "task_complete", terminalId: "t9" });
+  expect(await waitFor(() => pushes(sent).length === 2)).toBe(true);
+  expect(pushes(sent).map((p) => p.notificationType)).toEqual(["question", "task_complete"]);
+});
+
+test("a second tool-less permission notification while the question is open still pushes", async () => {
+  // The same bare text comes from blocks no hook reported, such as a
+  // subagent's permission prompt, so only the question's own follow-up goes.
+  const { sent, port } = await wire();
+  await claudeHook(port, "question", {
+    session_id: "s1", tool_name: "AskUserQuestion", tool_use_id: "toolu_1",
+    tool_input: { questions: [{ question: "Which env?" }] },
+  });
+  expect((await claudeHook(port, "notification", bareNotification))["/notify"]).toEqual({ ok: true, suppressed: true });
+  sent.length = 0;
+
+  const answers = await claudeHook(port, "notification", bareNotification);
+  expect(answers["/notify"]).toEqual({ ok: true });
+  expect(answers["/handler-event"]).toEqual({ ok: true });
+  expect(await waitFor(() => pushes(sent).length === 1)).toBe(true);
+  expect(pushes(sent)[0]!.notificationType).toBe("permission_request");
 });
 
 test("prompt_answered retires the prompt it names", async () => {

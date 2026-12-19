@@ -301,6 +301,44 @@ describe("POST /notify — the open-prompt suppression", () => {
   });
 });
 
+describe("POST /notify — an unnamed permission_request after an open prompt", () => {
+  test("is dropped when the slot claims it as the prompt's follow-up, asked on the notify channel", async () => {
+    // A terminal Claude sends the bare "Claude needs your permission" after
+    // every AskUserQuestion (issue #258): no tool name for the named predicate
+    // to match.
+    const asked: Array<[string, string]> = [];
+    const sent: AbMessage[] = [];
+    const srv = startApiServer(ctx({
+      sendAb: (m) => sent.push(m),
+      claimUnnamedPromptFollowUp: (id, channel) => { asked.push([id, channel]); return true; },
+    }));
+    try {
+      const res = await post(srv.port, { type: "permission_request", terminalId: "t1", message: "Claude needs your permission" });
+      expect(await res.json()).toEqual({ ok: true, suppressed: true });
+      expect(asked).toEqual([["t1", "notify"]]);
+      expect(sent).toHaveLength(0);
+    } finally { srv.stop(); }
+  });
+
+  test("is emitted when the slot declines, and a named or non-block kind never asks", async () => {
+    const asked: string[] = [];
+    const sent: AbMessage[] = [];
+    const srv = startApiServer(ctx({
+      sendAb: (m) => sent.push(m),
+      claimUnnamedPromptFollowUp: (id) => { asked.push(id); return false; },
+    }));
+    try {
+      await post(srv.port, { type: "permission_request", terminalId: "t1", message: "Claude needs your permission" });
+      // Named: answered by hasOpenAgentPrompt alone, so a Bash approval beside
+      // a question cannot spend the question's claim.
+      await post(srv.port, { type: "permission_request", terminalId: "t1", promptTool: "Bash" });
+      await post(srv.port, { type: "task_complete", terminalId: "t1" });
+      expect(asked).toEqual(["t1"]);
+      expect(sent.map((m) => (m as any).notificationType)).toEqual(["permission_request", "permission_request", "task_complete"]);
+    } finally { srv.stop(); }
+  });
+});
+
 describe("POST /notify — an idle nudge with nothing waiting on the user", () => {
   test("is absorbed: the slot is asked to close its turn and nothing is emitted", async () => {
     // Without it, a turn whose Stop never fired reads "needs you" on the
