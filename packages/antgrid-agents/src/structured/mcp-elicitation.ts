@@ -2,7 +2,8 @@
 // primitives. The rule from the design spec: always surface SOMETHING — never
 // silently auto-decline, never block. Shapes verified against
 // codex-rs/app-server-protocol/src/protocol/v2/mcp.rs (mode tags "form",
-// "openai/form", "url"; McpElicitationSchema is a flat object-of-primitives).
+// "openai/form", "openaiForm", "url", "openai/userVerification";
+// McpElicitationSchema is a flat object-of-primitives).
 
 import { z } from "zod";
 
@@ -26,6 +27,7 @@ export type ElicitationPlan =
   | { mode: "form"; questions: FlatQuestion[] }
   | { mode: "confirm"; message: string; persist: ElicitationPersist[] }
   | { mode: "url"; question: FlatQuestion }
+  | { mode: "verify"; title: string; description: string; challenge: string }
   | { mode: "json-fallback"; question: FlatQuestion };
 
 // Codex lists the scopes it will remember an approval for, e.g.
@@ -63,8 +65,37 @@ export function confirmReply(optionId: string | null) {
   };
 }
 
+/** Permission options for a verify plan. */
+export const VERIFY_OPTIONS = [
+  { optionId: "verify", label: "Verify", kind: "allow_once" as const },
+  { optionId: "decline", label: "Decline", kind: "reject" as const },
+];
+
+/** A verification that ended without a proof. Codex reads only this closed
+ *  reason (codex-rs rmcp-client UserVerificationReason) and drops unknown ones. */
+export function verificationRefusal(action: "decline" | "cancel", reason: string) {
+  return { action, _meta: { "openai/userVerificationReason": reason } };
+}
+
+/** The verification reason for a failed `userVerification/verify` call: the
+ *  RPC error's closed `data.reason` when codex sent one. */
+export function verificationFailureReason(err: unknown): string {
+  const reason = (err as { data?: { reason?: unknown } } | null)?.data?.reason;
+  if (typeof reason === "string" && reason) return reason;
+  const message = err instanceof Error ? err.message : String(err);
+  return message.includes("timed out") ? "timeout" : "providerError";
+}
+
 export function planElicitation(p: any): ElicitationPlan {
   const message = String(p?.message ?? "");
+  if (p?.mode === "openai/userVerification") {
+    return {
+      mode: "verify",
+      title: String(p?.title ?? ""),
+      description: String(p?.description ?? ""),
+      challenge: String(p?.challenge ?? ""),
+    };
+  }
   if (p?.mode === "url") {
     return {
       mode: "url",
@@ -80,9 +111,12 @@ export function planElicitation(p: any): ElicitationPlan {
       },
     };
   }
-  if (p?.mode === "form") {
+  // "openai/form" and its successor "openaiForm" carry a free JSON schema
+  // rather than MCP's flat one; when it happens to be flat it gets the same
+  // typed questions, otherwise the JSON fallback below.
+  if (p?.mode === "form" || p?.mode === "openai/form" || p?.mode === "openaiForm") {
     const props = p?.requestedSchema?.properties;
-    if (props && typeof props === "object") {
+    if (props && typeof props === "object" && !Array.isArray(props)) {
       // A form with no fields asks only accept-or-decline. Codex sends every
       // MCP tool-call approval this way (its own and the browser plugin's), so
       // it must surface as Allow/Deny: a JSON text prompt left `{}` as the
@@ -122,8 +156,8 @@ export function planElicitation(p: any): ElicitationPlan {
       if (flat) return { mode: "form", questions };
     }
   }
-  // "openai/form" (free-form JSON schema), a non-flat form schema, or anything
-  // unrecognized: one free-text question asking for a JSON object.
+  // A non-flat or missing schema, or an unrecognized mode: one free-text
+  // question asking for a JSON object.
   return {
     mode: "json-fallback",
     question: {
