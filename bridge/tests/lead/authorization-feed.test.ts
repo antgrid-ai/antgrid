@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { LeadTaskSchema, authorizes, type LeadTask, type UserMessage } from "../../src/lead/contracts";
 import { taskAuthorization } from "../../src/lead/task-authorization";
-import { LOCAL, makeRig, openLeadRow, type Rig } from "./support";
+import { LOCAL, makeRig, openLeadRow, until, type Rig } from "./support";
 
 let rig: Rig;
 afterEach(() => rig?.cleanup());
@@ -159,7 +159,10 @@ test("a worker report containing a grant phrase does not authorize it", async ()
   await rig.call(id, "start_worker", { taskId, tool: "claude-code", name: "Fixer", instruction: "Fix the bug." });
   const workerId = rig.svc.state().workers[0]!.sessionId;
   const before = rig.svc.state().userMessages.length;
-  rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: `Done. ${GRANT}`, at: Date.now() });
+  const at = Date.now();
+  rig.svc.onWorkerTurnEnd(workerId, { stopReason: "end_turn", reportTail: `Done. ${GRANT}`, at });
+  // The turn end reads the worker's checkout with git; cleanup must not race those children.
+  await until(() => rig.svc.state().workers[0]?.lastReportAt === at, "the turn end settled");
   await new Promise((r) => setTimeout(r, 50));
   expect(rig.svc.state().userMessages).toHaveLength(before);
   expect(authOf(rig, taskId)).toBe(0);

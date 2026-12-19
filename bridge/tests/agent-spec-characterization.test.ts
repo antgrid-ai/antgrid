@@ -904,6 +904,7 @@ describe("hook posts", () => {
         stdin: JSON.stringify({ last_assistant_message: "  Refactored the parser  " }),
       });
       expect(posts).toEqual([
+        { port: PORT, path: "/hook-alive", body: { terminalId: TERM } },
         {
           port: PORT,
           path: "/notify",
@@ -917,6 +918,7 @@ describe("hook posts", () => {
       // survive a payload we cannot read.
       for (const stdin of ["not json at all", JSON.stringify({ last_assistant_message: null })]) {
         expect(await hookPosts({ agent: name, event: "stop", stdin })).toEqual([
+          { port: PORT, path: "/hook-alive", body: { terminalId: TERM } },
           { port: PORT, path: "/notify", body: { type: "task_complete", terminalId: TERM } },
         ]);
       }
@@ -941,8 +943,16 @@ describe("hook posts", () => {
 
     test("post-tool-use posts /turn-activity", async () => {
       expect(await hookPosts({ agent: name, event: "post-tool-use", stdin: "{}" })).toEqual([
+        { port: PORT, path: "/hook-alive", body: { terminalId: TERM } },
         { port: PORT, path: "/turn-activity", body: { terminalId: TERM } },
       ]);
+    });
+
+    test("every command hook answers the hook-alive probe, not only session-start", async () => {
+      for (const event of ["session-start", "user-prompt", "post-tool-use", "stop"]) {
+        const posts = await hookPosts({ agent: name, event, stdin: "{}" });
+        expect(posts).toContainEqual({ port: PORT, path: "/hook-alive", body: { terminalId: TERM } });
+      }
     });
   });
 

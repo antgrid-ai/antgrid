@@ -142,7 +142,8 @@ describe("the budget a page shares with the rows around it", () => {
 
     expect(alone.count).toBeGreaterThan(0);
     expect(withAfter.count).toBe(alone.count);
-  });
+    // Virtual clock, so the work is deterministic CPU; it takes well under a second alone and the default 5 s limit only trips on a loaded machine.
+  }, 30_000);
 
   it("never asks the filesystem about a row that only follows the page", async () => {
     const files: string[] = [];

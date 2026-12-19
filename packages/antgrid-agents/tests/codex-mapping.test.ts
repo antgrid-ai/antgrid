@@ -35,6 +35,50 @@ describe("mapThreadItem", () => {
     expect(item).toEqual({ itemId: "i1", kind: "message", role: "assistant", text: "hello" });
   });
 
+  describe("agentMessage moderation", () => {
+    const moderated = (display: unknown, moderatedFlag = true) => mapThreadItem({
+      type: "agentMessage", id: "m1", text: "ORIGINAL ANSWER",
+      moderation: { moderated: moderatedFlag, display },
+    });
+
+    it("shows the original text for display show, null display and no moderation", () => {
+      expect(moderated({ mode: "show", version: 1, trustedContacts: "skip" })?.text).toBe("ORIGINAL ANSWER");
+      expect(moderated(null)?.text).toBe("ORIGINAL ANSWER");
+      expect(mapThreadItem({ type: "agentMessage", id: "m1", text: "ORIGINAL ANSWER", moderation: null })?.text)
+        .toBe("ORIGINAL ANSWER");
+    });
+
+    it("hide shows the helpline replacement instead of the original text", () => {
+      const item = moderated({ mode: "hide", version: 1, replacement: { kind: "wellbeingPromptHelpline" } });
+      expect(item).toEqual({
+        itemId: "m1", kind: "message", role: "assistant",
+        text: "Codex hid this answer. If you are going through a hard time, you can talk to someone at a helpline: https://findahelpline.com",
+      });
+    });
+
+    it("hide with an unknown replacement still withholds the original text", () => {
+      expect(moderated({ mode: "hide", version: 1, replacement: { kind: "somethingNew" } })?.text)
+        .toBe("Codex hid this answer.");
+    });
+
+    it("block shows the reason instead of the original text", () => {
+      expect(moderated({ mode: "block", version: 1, reason: { kind: "protection", protectionType: "x" } })?.text)
+        .toBe("Codex blocked this answer under its safety policy.");
+      expect(moderated({ mode: "block", version: 1, reason: { kind: "cyber", trustedAccess: null } })?.text)
+        .toBe("Codex blocked this answer under its cybersecurity policy.");
+    });
+
+    it("block with an unknown or missing reason still withholds the original text", () => {
+      expect(moderated({ mode: "block", version: 1, reason: { kind: "constructor" } })?.text).toBe("Codex blocked this answer.");
+      expect(moderated({ mode: "block", version: 1 })?.text).toBe("Codex blocked this answer.");
+    });
+
+    it("an unknown display mode withholds a moderated answer and shows an unmoderated one", () => {
+      expect(moderated({ mode: "redact", version: 2 })?.text).toBe("Codex hid this answer.");
+      expect(moderated({ mode: "redact", version: 2 }, false)?.text).toBe("ORIGINAL ANSWER");
+    });
+  });
+
   it("maps reasoning -> reasoning item (joins content)", () => {
     const item = mapThreadItem({ type: "reasoning", id: "i2", summary: ["s"], content: ["a", "b"] });
     expect(item?.kind).toBe("reasoning");
