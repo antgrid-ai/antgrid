@@ -728,7 +728,10 @@ describe("Codex hooks", () => {
     const start = harness({ agent: "codex", event: "session-start", stdin: "{}" });
     await Promise.all([permission.run(), stop.run(), start.run()]);
     expect(permission.posts).toEqual([]);
-    expect(stop.posts).toEqual([{ port: 43123, path: "/notify", body: { type: "task_complete", terminalId: "term-1" } }]);
+    expect(stop.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
+      { port: 43123, path: "/notify", body: { type: "task_complete", terminalId: "term-1" } },
+    ]);
     expect(start.posts).toEqual([{ port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } }]);
   });
 
@@ -818,6 +821,7 @@ describe("Codex hooks", () => {
     const h = harness({ agent: "codex", event: "post-tool-use", stdin: "{}" });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
       { port: 43123, path: "/turn-activity", body: { terminalId: "term-1" } },
     ]);
   });
@@ -836,6 +840,7 @@ describe("Codex hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
       { port: 43123, path: "/turn-start", body: { terminalId: "term-1" } },
       {
         port: 43123,
@@ -859,6 +864,7 @@ describe("Codex hooks", () => {
     });
     await h.run();
     expect(h.posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
       { port: 43123, path: "/turn-start", body: { terminalId: "term-1" } },
       { port: 43123, path: "/session-title", body: { terminalId: "term-1", sessionId: "s1", agent: "codex" } },
     ]);

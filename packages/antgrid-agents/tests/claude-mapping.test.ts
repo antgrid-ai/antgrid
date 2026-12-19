@@ -124,7 +124,10 @@ describe("turn-activity re-assert (tool completion between turn-start and turn-e
       { agent: "codex", event: "post-tool-use" },
       { port: 43123, terminalId: "term-1", readStdin: async () => "{}" },
     );
-    expect(posts).toEqual([{ port: 43123, path: "/turn-activity", body: { terminalId: "term-1" } }]);
+    expect(posts).toEqual([
+      { port: 43123, path: "/hook-alive", body: { terminalId: "term-1" } },
+      { port: 43123, path: "/turn-activity", body: { terminalId: "term-1" } },
+    ]);
   });
 
   it("neither posts without a terminal id", async () => {

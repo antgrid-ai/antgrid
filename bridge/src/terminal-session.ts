@@ -629,7 +629,7 @@ export class TerminalSession {
    *  seconds a grace is worth they would otherwise contradict each other. */
   get isRunning(): boolean { return this._running && !this.closing; }
   get shellBinary(): string { return this.command ?? this.shell; }
-  // The agent whose injection includes a SessionStart /hook-alive ping — the
+  // The agent whose injected hooks ping /hook-alive — the
   // drift probe arms for these and no others, and names this in its warning.
   get hookAliveProbeAgent(): string | undefined { return this._hookAliveProbeAgent; }
   /** This agent's declared grace, or undefined for the platform default. */

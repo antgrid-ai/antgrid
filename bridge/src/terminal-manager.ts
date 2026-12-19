@@ -295,6 +295,10 @@ export class TerminalManager {
   hookAliveProbeAgent(terminalId: string): string | undefined {
     return this.sessions.get(terminalId)?.hookAliveProbeAgent;
   }
+  /** See {@link SubmitGate.startupPromptShowing}. */
+  startupPromptShowing(terminalId: string): boolean {
+    return this.submitGate.startupPromptShowing(terminalId);
+  }
   /** Live and not already on its way out — narrower than {@link has}. */
   isRunning(terminalId: string): boolean {
     return this.sessions.get(terminalId)?.isRunning ?? false;
