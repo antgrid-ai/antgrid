@@ -290,6 +290,45 @@ void main() {
       expect(find.text('Ready'), findsNothing);
     });
 
+    testWidgets('a pressable toast opens on a press of the card and times '
+        'out like a plain one', (tester) async {
+      final ctx = await _pumpHost(tester);
+      var opened = 0;
+      void notify() => showAppToastOverlay(
+        ctx,
+        toast: AppToast(title: 'Waiting for input', onTap: () => opened++),
+        duration: const Duration(seconds: 2),
+      );
+
+      notify();
+      await tester.pump();
+      expect(_closeButton, findsOneWidget, reason: 'no action button');
+      await tester.tap(find.text('Waiting for input'));
+      await tester.pump();
+      expect(opened, 1);
+      expect(find.text('Waiting for input'), findsNothing);
+
+      notify();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('Waiting for input'), findsNothing);
+      expect(opened, 1);
+    });
+
+    testWidgets('closing a pressable toast does not open it', (tester) async {
+      final ctx = await _pumpHost(tester);
+      var opened = false;
+      showAppToastOverlay(
+        ctx,
+        toast: AppToast(title: 'Finished', onTap: () => opened = true),
+      );
+      await tester.pump();
+      await tester.tap(_closeButton);
+      await tester.pump();
+      expect(opened, isFalse);
+      expect(find.text('Finished'), findsNothing);
+    });
+
     testWidgets('a toast without an action still times out', (tester) async {
       final ctx = await _pumpHost(tester);
       showAppToastOverlay(

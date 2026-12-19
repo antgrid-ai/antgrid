@@ -364,7 +364,6 @@ void _offerRetry(
         }
       }),
     ),
-    duration: const Duration(seconds: 8),
   );
 }
 

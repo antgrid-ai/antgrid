@@ -27,9 +27,14 @@ class AppToast {
     this.kind = ToastKind.info,
     this.actionLabel,
     this.onAction,
+    this.onTap,
   }) : assert(
          (actionLabel == null) == (onAction == null),
          'an action needs both a label and a callback',
+       ),
+       assert(
+         onAction == null || onTap == null,
+         'a card with an action button is not itself pressable',
        );
 
   /// Often an unbounded program-chosen string (a URL, an exception's
@@ -42,9 +47,17 @@ class AppToast {
   final String? actionLabel;
   final VoidCallback? onAction;
 
+  /// Pressing the card itself, anywhere but its close button: for a toast
+  /// that only points somewhere, such as a session. The card closes first.
+  /// Unlike [onAction], it does not keep the toast up: it times out as a plain
+  /// toast does.
+  final VoidCallback? onTap;
+
   bool _isRepeatOf(AppToast other) =>
       onAction == null &&
       other.onAction == null &&
+      onTap == null &&
+      other.onTap == null &&
       title == other.title &&
       subtitle == other.subtitle &&
       kind == other.kind;
@@ -87,8 +100,8 @@ class AppToaster extends ChangeNotifier {
   ///
   /// A toast with the same title, subtitle and kind as one already queued,
   /// and no action on either, replaces that one: one card, with a full timer,
-  /// in the newest position. A toast with an action never replaces another,
-  /// since each carries its own callback.
+  /// in the newest position. A pressable toast never replaces another, since
+  /// each carries its own callback.
   void show(AppToast toast, {Duration duration = _kDefaultToastDuration}) {
     // A captured toaster can outlive its owner — a reply landing after the
     // app, or a test's container, has been torn down.
@@ -561,6 +574,21 @@ class _DismissingToastState extends State<_DismissingToast> {
         ),
       ),
     );
+    final onTap = toast.onTap;
+    final body = onTap == null
+        ? card
+        // The close button inside still wins its own taps: the innermost
+        // recognizer takes the gesture.
+        : CarbonInteraction(
+            label: toast.title,
+            onPressed: () {
+              _dismissNow();
+              onTap();
+            },
+            builder: (_, s, child) =>
+                CarbonFocusRing(visible: s.focusVisible, child: child!),
+            child: card,
+          );
     final attended = MouseRegion(
       onEnter: (_) {
         _hovered = true;
@@ -586,7 +614,7 @@ class _DismissingToastState extends State<_DismissingToast> {
           _dismissNow();
           return KeyEventResult.handled;
         },
-        child: card,
+        child: body,
       ),
     );
     if (!isMobilePlatform) return attended;
